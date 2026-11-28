@@ -99,6 +99,18 @@ public sealed class ConventionAggregateRulesTests
     }
 
     [Theory]
+    [DataInline(false)]
+    [DataInline(true)]
+    public void Missing_Subdomain_Should_Not_Hide_A_Missing_Repository(bool declared)
+    {
+        var source = Domain.Replace("Sample.Domain.QA.Order", "Sample.Domain.Order", StringComparison.Ordinal) +
+                     (declared ? Contract : "");
+        var facts = Facts(Compilation(source).WithAssemblyName("Sample.Domain"), "Domain", "Order/OrderEntity.cs");
+        ConventionAggregateRepositoryAnalysis.Analyze(facts);
+        facts.Diagnostics.Count(item => item.Id == "DRNREPOSITORY003").Should().Be(declared ? 0 : 1);
+    }
+
+    [Theory]
     [DataInline(false, false, true)]
     [DataInline(true, false, true)]
     [DataInline(true, true, false)]
