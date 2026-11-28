@@ -34,7 +34,7 @@ internal static class ConventionNamingAnalysis
                 Properties(type), name, suffix));
             return;
         }
-        if (aggregate) CheckEntityPlacement(facts, type, location);
+        if (aggregate && type.ContainingType is null) CheckEntityPlacement(facts, type, location);
     }
 
     private static void CheckEntityPlacement(ConventionFacts facts, INamedTypeSymbol type, Location location)

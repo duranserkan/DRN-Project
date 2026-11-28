@@ -72,14 +72,13 @@ internal static class ConventionBoundUseAnalysis
         }
 
         var role = facts.Role(declaredType).Role;
-        if (!IsBoundUseType(facts, declaredType, role))
+        var scope = TypeScope.Create(facts, declaredType, role);
+        if (scope.DomainService is null && !IsBoundUseType(facts, declaredType, role))
         {
             if (typeDeclaration is TypeDeclarationSyntax skippedType)
                 ScanNestedTypes(facts, tracker, tree, ref model, skippedType.Members, generated);
             return;
         }
-
-        var scope = TypeScope.Create(facts, declaredType, role);
         var typeConsumer = UserConsumer(facts, declaredType, tracker.InputAnchors);
         if (typeConsumer is not null)
             ScanTypeHeader(facts, tracker, model, typeDeclaration, typeConsumer, scope, generated);
@@ -116,7 +115,7 @@ internal static class ConventionBoundUseAnalysis
         {
             for (var current = type; current is not null; current = current.ContainingType)
                 if (facts.Symbols.IsKnown(current, facts.Symbols.DomainService, facts.Cancellation) ||
-                    ConventionBoundaryAnalysis.IsNamedDomainService(current, role))
+                    ConventionBoundaryAnalysis.IsNamedDomainService(facts, current, role))
                     return new(type, role, current);
             return new(type, role, null);
         }
@@ -244,7 +243,9 @@ internal static class ConventionBoundUseAnalysis
     }
 
     private static bool IsBoundUseType(ConventionFacts facts, INamedTypeSymbol type, string role) =>
-        facts.HasSubdomainBoundary(type) || role is (ConventionArchitecture.Domain or
+        facts.HasSubdomainBoundary(type) ||
+        facts.Symbols.IsKnown(type, facts.Symbols.DomainService, facts.Cancellation) ||
+        role is (ConventionArchitecture.Domain or
             ConventionArchitecture.Contract or ConventionArchitecture.SharedKernel or ConventionArchitecture.Utils);
 
     private static bool IsNamespaceName(SyntaxNode node) => node.Parent is BaseNamespaceDeclarationSyntax ns && ns.Name == node;
@@ -261,7 +262,7 @@ internal static class ConventionBoundUseAnalysis
         {
             if (!generated)
             {
-                if (purityConsumer is { } service && DomainServiceDependency(facts, entity, tracker) is { } operation)
+                if (purityConsumer is { } service && DomainServiceDependency(facts, service, entity, tracker) is { } operation)
                     tracker.RecordForbidden(service, (true, operation), node.GetLocation());
                 if (ForbiddenUse(facts, scope.Role, entity, tracker.TransportTypes) is { } family)
                     tracker.RecordForbidden(scope.Type, (false, family), node.GetLocation());
@@ -318,7 +319,7 @@ internal static class ConventionBoundUseAnalysis
         foreach (var entity in NamedDependencies(memberDependencies, tracker.PendingDependencies,
                      tracker.VisitedDependencies, facts.Cancellation))
         {
-            if (service is not null && DomainServiceDependency(facts, entity, tracker) is { } operation)
+            if (service is not null && DomainServiceDependency(facts, service, entity, tracker) is { } operation)
                 tracker.RecordForbidden(service, (true, operation), facts.Location(service));
             tracker.RecordUse(facts, consumer, entity, Location.None, false);
             foreach (var location in member.Locations.Where(location => location.SourceTree is { } source &&
@@ -444,8 +445,10 @@ internal static class ConventionBoundUseAnalysis
         symbols.IsKnown(dependency, symbols.Repository, cancellation) ||
         dependency.TypeKind != TypeKind.Interface && symbols.IsKnown(dependency, symbols.RepositoryContract, cancellation);
 
-    private static string? DomainServiceDependency(ConventionFacts facts, INamedTypeSymbol dependency, BoundUseTracker tracker)
+    private static string? DomainServiceDependency(ConventionFacts facts, INamedTypeSymbol service,
+        INamedTypeSymbol dependency, BoundUseTracker tracker)
     {
+        if (SymbolEqualityComparer.Default.Equals(service, dependency)) return null;
         if (tracker.DomainDependencies.TryGetValue(dependency, out var result)) return result;
         result = ClassifyDomainServiceDependency(facts, dependency, tracker);
         tracker.DomainDependencies.Add(dependency, result);
@@ -479,7 +482,7 @@ internal static class ConventionBoundUseAnalysis
         return UnwrapMemberSymbol(symbol);
     }
 
-    private static ISymbol? UnwrapMemberSymbol(ISymbol? symbol)
+    internal static ISymbol? UnwrapMemberSymbol(ISymbol? symbol)
     {
         while (symbol is not null)
         {

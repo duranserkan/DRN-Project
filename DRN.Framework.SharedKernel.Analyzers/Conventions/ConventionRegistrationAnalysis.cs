@@ -49,15 +49,18 @@ internal static class ConventionRegistrationAnalysis
         INamedTypeSymbol[] implementations, ConventionCompositionReader.Composition? composition = null)
     {
         Dictionary<INamedTypeSymbol, HashSet<INamedTypeSymbol>>? failures = null;
+        foreach (var type in facts.Types)
+        {
+            facts.Cancellation.ThrowIfCancellationRequested();
+            if (type.TypeKind == TypeKind.Class && !type.IsAbstract && !facts.Symbols.IsOpen(type, facts.Cancellation) &&
+                facts.Symbols.RequiresTransient(type, facts.Cancellation))
+                CheckTransientService(facts, type, composition);
+        }
         var matched = new List<INamedTypeSymbol>();
         foreach (var implementation in implementations)
         {
             facts.Cancellation.ThrowIfCancellationRequested();
-            if (facts.Symbols.RequiresTransient(implementation, facts.Cancellation))
-            {
-                CheckTransientService(facts, implementation, composition);
-                if (facts.Role(implementation).Role is not (ConventionArchitecture.Application or ConventionArchitecture.Infra)) continue;
-            }
+            if (facts.Role(implementation).Role is not (ConventionArchitecture.Application or ConventionArchitecture.Infra)) continue;
             matched.Clear();
             foreach (var service in implementation.AllInterfaces)
             {
@@ -85,18 +88,26 @@ internal static class ConventionRegistrationAnalysis
         ConventionCompositionReader.Composition? composition)
     {
         var binding = GetLifetime(facts, implementation);
-        if (binding.Attribute is null && !binding.Ambiguous && composition?.ManualTransient.Contains(implementation) is true) return;
+        if (binding.Attribute is null && !binding.Ambiguous &&
+            (!IsServiceImplementation(facts, implementation) || composition?.ManualTransient.Contains(implementation) is true ||
+             facts.Symbols.LifetimeAttribute is null && facts.Role(implementation).Role == ConventionArchitecture.Domain)) return;
         if (binding.Attribute is { } attribute && IsTransient(facts, attribute) is not false)
         {
             var service = binding.Service;
             // A custom attribute's metadata can omit the constructor body that supplies its binding or lifetime.
-            if (service is null || (SymbolEqualityComparer.Default.Equals(service, implementation) || service.TypeKind == TypeKind.Interface) &&
-                facts.Compilation.ClassifyCommonConversion(implementation, service).IsImplicit) return;
+            if (service is null || service.SpecialType != SpecialType.System_Object &&
+                IsAssignableService(facts, implementation, service)) return;
         }
         var location = facts.Location(implementation);
         if (location != Location.None)
             facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.TransientService, location,
                 ConventionBoundaryAnalysis.Properties(implementation), implementation.Name));
+    }
+
+    private static bool IsAssignableService(ConventionFacts facts, INamedTypeSymbol implementation, INamedTypeSymbol service)
+    {
+        var conversion = facts.Compilation.ClassifyCommonConversion(implementation, service);
+        return conversion.IsIdentity || conversion.IsImplicit && conversion.IsReference;
     }
 
     private static bool? IsTransient(ConventionFacts facts, AttributeData attribute)
@@ -236,10 +247,12 @@ internal static class ConventionRegistrationAnalysis
     {
         next = null;
         forwarded = new(SymbolEqualityComparer.Default);
+        if (constructor.IsImplicitlyDeclared)
+            return facts.IsLocal(constructor.ContainingType) && TryResolveImplicitBaseConstructor(facts, constructor, out next, forwarded);
         if (constructor.DeclaringSyntaxReferences is not [var reference] ||
             !facts.Compilation.ContainsSyntaxTree(reference.SyntaxTree)) return false;
         var initializer = GetConstructorInitializer(reference.GetSyntax(facts.Cancellation));
-        if (initializer is null) return false;
+        if (initializer is null) return TryResolveImplicitBaseConstructor(facts, constructor, out next, forwarded);
         var semantic = facts.SemanticModel(reference.SyntaxTree);
         if (semantic.GetSymbolInfo(initializer, facts.Cancellation).Symbol is not IMethodSymbol resolved) return false;
         var arguments = initializer is ConstructorInitializerSyntax ordinary
@@ -255,6 +268,36 @@ internal static class ConventionRegistrationAnalysis
         foreach (var parameter in resolved.Parameters)
             if (parameter.HasExplicitDefaultValue) forwarded.TryAdd(parameter, parameter.ExplicitDefaultValue);
         next = resolved;
+        return true;
+    }
+
+    private static bool TryResolveImplicitBaseConstructor(ConventionFacts facts, IMethodSymbol constructor,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IMethodSymbol? next,
+        Dictionary<IParameterSymbol, object?> forwarded)
+    {
+        next = null;
+        if (constructor.ContainingType.BaseType is not { } baseType) return false;
+        IMethodSymbol? candidate = null;
+        var ambiguous = false;
+        foreach (var baseCtor in baseType.InstanceConstructors)
+        {
+            facts.Cancellation.ThrowIfCancellationRequested();
+            if (!facts.Compilation.IsSymbolAccessibleWithin(baseCtor, constructor.ContainingType)) continue;
+            if (baseCtor.Parameters.Length == 0)
+            {
+                next = baseCtor;
+                return true;
+            }
+            if (baseCtor.Parameters.All(parameter => parameter.IsOptional && parameter.HasExplicitDefaultValue))
+            {
+                if (candidate is not null) ambiguous = true;
+                candidate = baseCtor;
+            }
+        }
+        if (candidate is null || ambiguous) return false;
+        foreach (var parameter in candidate.Parameters)
+            if (parameter.HasExplicitDefaultValue) forwarded.TryAdd(parameter, parameter.ExplicitDefaultValue);
+        next = candidate;
         return true;
     }
 
@@ -485,9 +528,9 @@ internal static class ConventionRegistrationAnalysis
     internal static bool IsServiceImplementation(ConventionFacts facts, INamedTypeSymbol type)
     {
         if (type.TypeKind != TypeKind.Class || type.IsAbstract || type.IsStatic || facts.Symbols.IsOpen(type, facts.Cancellation)) return false;
-        if (facts.Symbols.RequiresTransient(type, facts.Cancellation)) return true;
-        if (facts.Role(type).Role is not (ConventionArchitecture.Application or ConventionArchitecture.Infra) ||
-            facts.IsEntity(type) || facts.IsNeutralValue(type) || facts.Symbols.IsTransport(type, facts.Cancellation) ||
+        if (facts.Role(type).Role is not (ConventionArchitecture.Application or ConventionArchitecture.Infra) &&
+            !facts.Symbols.RequiresTransient(type, facts.Cancellation)) return false;
+        if (facts.IsEntity(type) || facts.IsNeutralValue(type) || facts.Symbols.IsTransport(type, facts.Cancellation) ||
             facts.Symbols.IsContext(type, facts.Cancellation)) return false;
         return !facts.Symbols.IsKnown(type, facts.Symbols.Dto, facts.Cancellation) &&
                !facts.Symbols.IsKnown(type, facts.Symbols.Configuration, facts.Cancellation) &&

@@ -69,6 +69,61 @@ public sealed class ConventionBoundaryTests
         facts.Diagnostics.Select(item => item.Id).Should().Contain("DRNARCHITECTURE007").And.Contain("DRNARCHITECTURE008");
     }
 
+    [Fact]
+    public void Non_Service_Domain_Types_Named_Service_Should_Not_Trigger_Domain_Service_Rules()
+    {
+        var compilation = Compilation("""
+            using DRN.Framework.SharedKernel.Domain;
+            using DRN.Framework.SharedKernel.Domain.Repository;
+            namespace Sample.Domain.QA;
+            public abstract class Order : AggregateRoot;
+            public class ManagedService : SourceKnownEntity { public override Dto ToDto() => new(this); }
+            public sealed record PostalService(string Code);
+            public class PricingService<T>;
+            public class OrderService(ISourceKnownRepository<Order> repository) : ISourceKnownService<Order>
+            {
+                public ISourceKnownRepository<Order> Repository => repository;
+            }
+            public class DualService(ISourceKnownRepository<Order> repository) : ISourceKnownService<Order>, IDomainService
+            {
+                public ISourceKnownRepository<Order> Repository => repository;
+            }
+            """).WithAssemblyName("Sample.Domain");
+        compilation.AssertNoCompilerErrors();
+        var neutralValue = new ConventionInput("Ownership", "Sample.Domain.QA.PostalService",
+            ImmutableDictionary<string, string>.Empty.Add("Subdomain", "QA").Add("Kind", "Value"), Location.None);
+        var facts = new ConventionFacts(compilation, new(true, "Sample.Domain", "Domain", "Sample.Domain", "Sample.Domain", []),
+            new([neutralValue], []), AnalyzerTestCompilation.EmptyOptionsProvider, CancellationToken.None);
+        ConventionBoundaryAnalysis.Analyze(facts);
+        facts.Diagnostics.Should().NotContain(item => item.Id == "DRNARCHITECTURE008");
+        facts.Diagnostics.Where(item => item.Id == "DRNARCHITECTURE007")
+            .Select(item => item.Properties["Target"]).Distinct().Should().Equal("T:Sample.Domain.QA.DualService");
+        facts.Diagnostics.Where(item => item.Id == "DRNARCHITECTURE004")
+            .Select(item => item.Properties["Target"]).Should().BeEquivalentTo(
+                "T:Sample.Domain.QA.OrderService", "T:Sample.Domain.QA.DualService");
+    }
+
+    [Theory]
+    [DataInline("Normalize(path)", false)]
+    [DataInline("System.IO.File.ReadAllText(path)", true)]
+    public void Misplaced_Domain_Service_Body_Should_Also_Be_Checked_For_Purity(string expression, bool impure)
+    {
+        var facts = Facts($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            namespace Sample.Hosted;
+            public class Pricing : IDomainService
+            {
+                private static string Normalize(string path) => path.Trim();
+                public string Read(string path) => {{expression}};
+            }
+            """, "Hosted");
+        ConventionBoundaryAnalysis.Analyze(facts);
+        facts.Diagnostics.Should().Contain(item => item.Id == "DRNARCHITECTURE004");
+        var violations = facts.Diagnostics.Where(item => item.Id == "DRNARCHITECTURE007");
+        if (impure) violations.Should().ContainSingle().Which.GetMessage().Should().Contain("external I/O");
+        else violations.Should().BeEmpty();
+    }
+
     [Theory]
     [DataInline("Hosted", "public class Consumer : Microsoft.AspNetCore.Mvc.RazorPages.PageModel", false)]
     [DataInline("Hosted", "public class Consumer : Microsoft.AspNetCore.Mvc.ControllerBase", false)]

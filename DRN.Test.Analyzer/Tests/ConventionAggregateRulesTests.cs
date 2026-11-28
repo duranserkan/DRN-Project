@@ -84,6 +84,29 @@ public sealed class ConventionAggregateRulesTests
         else facts.Diagnostics.Should().ContainSingle().Which.Id.Should().Be(expected);
     }
 
+    [Fact]
+    public void Nested_Domain_Entities_Should_Not_Require_Stem_Folder_Placement()
+    {
+        const string source = """
+            namespace Sample.Domain.Sales.Order;
+            public class OrderEntity : DRN.Framework.SharedKernel.Domain.AggregateRoot
+            {
+                public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this);
+                public class NestedEntity : DRN.Framework.SharedKernel.Domain.AggregateRoot
+                {
+                    public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this);
+                }
+                public class NestedLine : DRN.Framework.SharedKernel.Domain.SourceKnownEntity
+                {
+                    public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this);
+                }
+            }
+            """;
+        var facts = Facts(Compilation(source, "Sales/Order/OrderEntity.cs").WithAssemblyName("Sample.Domain"), "Domain", "Sales/Order/OrderEntity.cs");
+        ConventionNamingAnalysis.Analyze(facts);
+        facts.Diagnostics.Should().BeEmpty();
+    }
+
     [Theory]
     [DataInline(false)]
     [DataInline(true)]

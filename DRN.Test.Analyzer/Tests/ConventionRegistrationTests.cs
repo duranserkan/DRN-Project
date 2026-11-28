@@ -23,8 +23,14 @@ public sealed class ConventionRegistrationTests
     [DataInlineUnit("[Transient<IPricing>]", false)]
     [DataInlineUnit("[TransientWithKey<IPricing>(\"pricing\")]", false)]
     [DataInlineUnit("[Lifetime<IPricing>(ServiceLifetime.Transient)]", false)]
+    [DataInlineUnit("[Transient<PricingBase>]", false)]
+    [DataInlineUnit("[Transient<PricingAdapter>]", true)]
+    [DataInlineUnit("[Transient<object>]", true)]
     [DataInlineUnit("[Custom]", false)]
     [DataInlineUnit("[Defaulted]", true)]
+    [DataInlineUnit("[ImplicitDefaulted]", true)]
+    [DataInlineUnit("[OmittedBase]", true)]
+    [DataInlineUnit("[ImplicitOverloaded]", true)]
     [DataInlineUnit("[Scoped<IPricing>]", true)]
     [DataInlineUnit("[SingletonWithKey<IPricing>(\"pricing\")]", true)]
     [DataInlineUnit("", true)]
@@ -36,13 +42,95 @@ public sealed class ConventionRegistrationTests
             using Microsoft.Extensions.DependencyInjection;
             namespace Sample.Domain.QA;
             public interface IPricing : IDomainService;
+            public abstract class PricingBase : IPricing;
+            public class PricingAdapter
+            {
+                public static implicit operator PricingAdapter(Pricing value) => new();
+            }
             public class CustomAttribute() : LifetimeAttribute<IPricing>(ServiceLifetime.Transient);
             public class SelectLifetimeAttribute(ServiceLifetime lifetime = ServiceLifetime.Singleton) : LifetimeAttribute<IPricing>(lifetime);
             public class DefaultedAttribute() : SelectLifetimeAttribute();
+            public class ImplicitDefaultedAttribute : SelectLifetimeAttribute;
+            public class OmittedBaseAttribute : SelectLifetimeAttribute
+            {
+                public OmittedBaseAttribute() { }
+            }
+            public class OverloadedAttribute : LifetimeAttribute<IPricing>
+            {
+                public OverloadedAttribute(int number = 0) : base(ServiceLifetime.Transient) { }
+                public OverloadedAttribute(bool enabled = true) : base(ServiceLifetime.Transient) { }
+                public OverloadedAttribute() : base(ServiceLifetime.Scoped) { }
+            }
+            public class ImplicitOverloadedAttribute : OverloadedAttribute;
             {{attribute}}
-            public class Pricing : IPricing;
+            public class Pricing : PricingBase;
             """, role: "Domain", includeDemand: false, includeLifetime: true);
         facts.Diagnostics.Any(item => item.Id == "DRNDEPENDENCYINJECTION004").Should().Be(invalid);
+    }
+
+    [Theory]
+    [DataInlineUnit("", false)]
+    [DataInlineUnit("[Transient<OrdersController>]", false)]
+    [DataInlineUnit("[Scoped<OrdersController>]", true)]
+    public void Hosted_SourceKnown_Controller_Should_Validate_An_Explicit_Lifetime(string attribute, bool invalid)
+    {
+        var facts = Analyze($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            using DRN.Framework.SharedKernel.Domain.Repository;
+            using DRN.Framework.Utils.DependencyInjection.Attributes;
+            namespace Sample.Hosted.Controllers.QA;
+            public class OrderEntity : AggregateRoot { public override Dto ToDto() => new(this); }
+            {{attribute}}
+            public class OrdersController : Microsoft.AspNetCore.Mvc.ControllerBase, ISourceKnownService<OrderEntity>
+            {
+                public ISourceKnownRepository<OrderEntity> Repository => null!;
+            }
+            """, role: "Hosted", includeDemand: false, includeLifetime: true);
+        var violations = facts.Diagnostics.Where(item => item.Id == "DRNDEPENDENCYINJECTION004");
+        if (invalid) violations.Should().ContainSingle().Which.Properties["Target"].Should().Be("T:Sample.Hosted.Controllers.QA.OrdersController");
+        else violations.Should().BeEmpty();
+    }
+
+    [Theory]
+    [DataInlineUnit("", false)]
+    [DataInlineUnit("public static class Composition { public static void Register(Microsoft.Extensions.DependencyInjection.IServiceCollection services) => services.AddScoped<IPricing, Pricing>(); }", true)]
+    public void Domain_Project_Without_Utils_Should_Defer_Attribute_Checks_While_Checking_Manual_Lifetimes(string composition, bool invalid)
+    {
+        var compilation = Compilation($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            using Microsoft.Extensions.DependencyInjection;
+            namespace Sample.Domain.QA;
+            public interface IPricing : IDomainService;
+            public sealed class Pricing : IPricing;
+            {{composition}}
+            """).WithAssemblyName("Sample.Domain");
+        compilation.AssertNoCompilerErrors();
+        var options = AnalyzerTestCompilation.ConventionOptionsProvider("Sample.Domain");
+        var facts = new ConventionFacts(compilation, ConventionProject.Read(compilation, options.GlobalOptions),
+            new([], []), options, CancellationToken.None);
+        ConventionRegistrationAnalysis.AnalyzeAll(facts);
+        facts.Diagnostics.Count(item => item.Id == "DRNDEPENDENCYINJECTION004").Should().Be(invalid ? 1 : 0);
+    }
+
+    [Fact]
+    public void Manual_Lifetime_Violation_Inside_Lambda_Should_Report_Enclosing_Member_Target()
+    {
+        var facts = Analyze("""
+            using System;
+            using DRN.Framework.SharedKernel.Domain;
+            using DRN.Framework.Utils.DependencyInjection.Attributes;
+            using Microsoft.Extensions.DependencyInjection;
+            namespace Sample.Domain.QA;
+            public interface IPricing : IDomainService;
+            [Transient<IPricing>]
+            public sealed class Pricing : IPricing;
+            public static class Composition
+            {
+                public static Action<IServiceCollection> Configure() => services => services.AddScoped<IPricing, Pricing>();
+            }
+            """, includeDemand: false, role: "Domain", includeLifetime: true);
+        facts.Diagnostics.Where(item => item.Id == "DRNDEPENDENCYINJECTION004").Should().ContainSingle()
+            .Which.Properties["Target"].Should().Be("M:Sample.Domain.QA.Composition.Configure");
     }
 
     [Theory]

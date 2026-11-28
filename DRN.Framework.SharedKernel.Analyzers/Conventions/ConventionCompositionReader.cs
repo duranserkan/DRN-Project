@@ -185,8 +185,9 @@ internal sealed class ConventionCompositionReader(ConventionFacts facts)
             return;
         }
         if (facts.IsGenerated(invocation.SyntaxTree)) return;
+        var targetSymbol = ConventionBoundUseAnalysis.UnwrapMemberSymbol(scope) ?? target;
         evidence.InvalidServiceLifetimes.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.TransientService, invocation.GetLocation(),
-            ConventionBoundaryAnalysis.Properties(scope ?? target), target.Name));
+            ConventionBoundaryAnalysis.Properties(targetSymbol), target.Name));
     }
 
     private static INamedTypeSymbol? RegisteredArgumentType(ConventionFacts facts, SemanticModel semantic, InvocationExpressionSyntax invocation)

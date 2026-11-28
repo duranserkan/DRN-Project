@@ -1,7 +1,7 @@
 ---
 name: overview-drn-framework
 description: "Route DRN work to version-matched package guidance, configuration and environment safeguards."
-last-updated: 2026-11-13
+last-updated: 2026-11-28
 difficulty: basic
 ---
 

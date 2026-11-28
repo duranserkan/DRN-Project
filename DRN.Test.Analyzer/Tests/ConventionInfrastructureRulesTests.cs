@@ -27,21 +27,29 @@ public sealed class ConventionInfrastructureRulesTests
         AssertFolder(facts, invalid);
     }
 
-    [Fact]
-    public void A_Repository_With_A_Local_Context_Should_Use_Its_Database_Owner()
+    [Theory]
+    [DataInlineUnit("QA", false)]
+    [DataInlineUnit("Sales", true)]
+    [DataInlineUnit("Another", true)]
+    public void A_Repository_With_A_Local_Context_Should_Use_Its_Database_Owner(string repoOwner, bool misplaced)
     {
-        var compilation = Compilation(DatabaseContext, "Context.cs").AddSyntaxTrees(CSharpSyntaxTree.ParseText("""
-            using Sample.Infra.Databases.QA;
-            namespace Sample.Infra.Databases.Another.Repositories;
+        var domain = Compilation("""
+            namespace Sample.Domain.Sales.Order;
             public class OrderEntity : DRN.Framework.SharedKernel.Domain.AggregateRoot { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
+            """).WithAssemblyName("Sample.Domain");
+        domain.AssertNoCompilerErrors();
+        var compilation = Compilation(DatabaseContext, "Context.cs").AddReferences(domain.ToMetadataReference()).AddSyntaxTrees(CSharpSyntaxTree.ParseText($$"""
+            using Sample.Domain.Sales.Order;
+            using Sample.Infra.Databases.QA;
+            namespace Sample.Infra.Databases.{{repoOwner}}.Repositories;
             public class OrderRepository(QAContext context, DRN.Framework.Utils.Entity.IEntityUtils utils)
                 : DRN.Framework.EntityFramework.Domain.SourceKnownRepository<QAContext, OrderEntity>(context, utils);
             """, path: "Repo.cs"));
         var facts = Facts(compilation, [PathInput("Context.cs", "Databases/QA/Context.cs"),
-            PathInput("Repo.cs", "Databases/Another/Repositories/Repo.cs")]);
+            PathInput("Repo.cs", $"Databases/{repoOwner}/Repositories/Repo.cs")]);
         ConventionInfrastructureAnalysis.Analyze(facts);
-        AssertFolder(facts, invalid: true);
-        facts.Diagnostics.Single().GetMessage().Should().Contain("Databases/QA/Repositories");
+        AssertFolder(facts, misplaced);
+        if (misplaced) facts.Diagnostics.Single().GetMessage().Should().Contain("Databases/QA/Repositories");
     }
 
     [Theory]

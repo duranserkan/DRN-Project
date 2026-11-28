@@ -69,11 +69,15 @@ internal static class ConventionBoundaryAnalysis
     private static void AnalyzeRole(ConventionFacts facts, INamedTypeSymbol type, Location location)
     {
         var role = facts.Role(type).Role;
-        if (IsNamedDomainService(type, role) && type.TypeKind == TypeKind.Class && !type.IsAbstract && !type.IsStatic &&
-            facts.Symbols.DomainService is not null && !facts.Symbols.IsKnown(type, facts.Symbols.DomainService, facts.Cancellation))
+        if (role.Length == 0) return;
+        var isDomainService = facts.Symbols.IsKnown(type, facts.Symbols.DomainService, facts.Cancellation);
+        if (facts.IsNeutralValue(type) && !isDomainService) return;
+        var classification = ClassifyImplementationRole(facts, type);
+        if (classification is null && HasDomainServiceName(type, role) && type.TypeKind == TypeKind.Class && !type.IsAbstract &&
+            !type.IsStatic && !facts.Symbols.IsOpen(type, facts.Cancellation) &&
+            facts.Symbols.DomainService is not null && !isDomainService)
             facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.DomainServiceMarker, location, Properties(type), type.Name));
-        if (role.Length == 0 || facts.IsNeutralValue(type) && !facts.Symbols.IsKnown(type, facts.Symbols.DomainService, facts.Cancellation)) return;
-        if (ClassifyImplementationRole(facts, type) is not { Expected: var expected, Family: var family }) return;
+        if (classification is not { Expected: var expected, Family: var family }) return;
         var sharedAbstraction = role == ConventionArchitecture.SharedKernel &&
             (type.TypeKind == TypeKind.Interface || type.IsAbstract) &&
             expected is ConventionArchitecture.Domain or ConventionArchitecture.Contract or ConventionArchitecture.Application;
@@ -82,15 +86,16 @@ internal static class ConventionBoundaryAnalysis
                 Properties(type), type.Name, family, expected));
     }
 
-    internal static bool IsNamedDomainService(INamedTypeSymbol type, string role) =>
+    internal static bool IsNamedDomainService(ConventionFacts facts, INamedTypeSymbol type, string role) =>
+        HasDomainServiceName(type, role) && !facts.IsNeutralValue(type) && ClassifyImplementationRole(facts, type) is null;
+
+    private static bool HasDomainServiceName(INamedTypeSymbol type, string role) =>
         role == ConventionArchitecture.Domain && type.Name.Length > "Service".Length &&
         type.Name.EndsWith("Service", StringComparison.Ordinal);
 
     private static ImplementationRoleClassification? ClassifyImplementationRole(ConventionFacts facts, INamedTypeSymbol type)
     {
         var symbols = facts.Symbols;
-        if (symbols.IsKnown(type, symbols.DomainService, facts.Cancellation))
-            return new(ConventionArchitecture.Domain, "domain service");
         if (symbols.IsTransport(type, facts.Cancellation)) return new(ConventionArchitecture.Hosted, TransportFamily);
         if (symbols.IsContext(type, facts.Cancellation))
             return new(ConventionArchitecture.Infra, ContextFamily);
@@ -104,6 +109,8 @@ internal static class ConventionBoundaryAnalysis
         if (symbols.IsKnown(type, symbols.Dto, facts.Cancellation)) return new(ConventionArchitecture.Contract, DtoFamily);
         if (symbols.IsKnown(type, symbols.ServiceContract, facts.Cancellation))
             return new(ConventionArchitecture.Application, UseCaseServiceFamily);
+        if (symbols.IsKnown(type, symbols.DomainService, facts.Cancellation))
+            return new(ConventionArchitecture.Domain, "domain service");
         return null;
     }
 

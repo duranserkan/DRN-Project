@@ -42,9 +42,19 @@ internal static class ConventionInfrastructureAnalysis
         var repositories = facts.Symbols.Bindings(type, facts.Symbols.RepositoryContract, facts.Cancellation);
         if (!repositories.IsEmpty)
         {
-            var ownerType = facts.Symbols.Bindings(type, facts.Symbols.Repository, facts.Cancellation) is [var repository] &&
-                repository.TypeArguments[0] is INamedTypeSymbol context && facts.IsLocal(context) ? context : type;
-            CheckBoundFolder(facts, type, location, ConventionNames.Repositories, repositories.Select(binding => binding.TypeArguments[0]), ownerType);
+            if (facts.Symbols.Bindings(type, facts.Symbols.Repository, facts.Cancellation) is [var repository] &&
+                repository.TypeArguments[0] is INamedTypeSymbol context && facts.IsLocal(context))
+            {
+                if (facts.HasInvalidOwner(type) || facts.HasInvalidOwner(context)) return;
+                if (facts.Owner(context) is not null)
+                    CheckDatabaseFolder(facts, type, context, location, ConventionNames.Repositories);
+                else
+                    CheckBoundFolder(facts, type, location, ConventionNames.Repositories, repositories.Select(binding => binding.TypeArguments[0]), context);
+            }
+            else
+            {
+                CheckBoundFolder(facts, type, location, ConventionNames.Repositories, repositories.Select(binding => binding.TypeArguments[0]));
+            }
         }
         else if (type.AllInterfaces.Any(facts.IsRepositoryPort))
             CheckBoundFolder(facts, type, location, ConventionNames.Repositories, type.AllInterfaces.Where(facts.IsRepositoryPort));

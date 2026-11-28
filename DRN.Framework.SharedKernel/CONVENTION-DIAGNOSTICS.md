@@ -252,7 +252,7 @@ Roslyn category: `DRN.Conventions.Architecture`.
 
 > Infrastructure '{0}' requires populated Domain subdomain '{1}'.
 
-Every Infra project needs at least one populated subdomain namespace across its directly referenced Domain projects. Concrete Infra contexts and repositories must match a directly referenced Domain owner. Matching compares `(Domain, Subdomain)` pairs when either side uses `Folders` layout or an explicit domain declaration, and matches unannotated `Project`-layout owners by subdomain only. A type in `Shop.Domain.Sales` (Project layout) or `Platform.Domain.QA.Common` (Folders layout) establishes its owner in its declaring assembly. Same-named subdomains in different assemblies or different domains remain distinct owners. An empty directory or namespace with no types does not establish a subdomain. The message uses `<any>` when no populated Domain subdomain is available.
+Every Infra project needs at least one populated subdomain namespace across its directly referenced Domain projects. Concrete Infra contexts and repositories must match a directly referenced Domain owner. Matching compares `(Domain, Subdomain)` pairs when either side uses `Folders` layout, a named project module, or an explicit domain declaration, requires matching modules when both projects declare one, and matches unmodular, unannotated `Project`-layout owners by subdomain only. A type in `Shop.Domain.Sales` (Project layout) or `Platform.Domain.QA.Common` (Folders layout) establishes its owner in its declaring assembly. Same-named subdomains in different assemblies or different domains remain distinct owners. An empty directory or namespace with no types does not establish a subdomain. The message uses `<any>` when no populated Domain subdomain is available.
 
 Place real Domain types under the owning subdomain or correct misplaced Infra ownership. Intentional project exceptions use `SymbolTarget="<AssemblyName>:Domain"` (or the reported symbol's documentation comment ID). Do not add placeholder types or empty folders merely to silence the diagnostic. Missing required references are reported first, and incomplete reference evidence does not prove a missing subdomain. No automatic namespace move or project-reference fix is offered.
 
@@ -533,7 +533,9 @@ Roslyn category: `DRN.Conventions.Registration`.
 
 > Service '{0}' requires a transient registration. Use a matching transient lifetime for this service.
 
-Register each domain service and SourceKnown service as transient. For example, use `[Transient<IOrderService>]` for a repository-backed application service. The repository can stay scoped. Roslyn checks supported keyed and ordinary registrations. When a compiled custom attribute hides the selected lifetime, DRN validates its value during attribute-based registration. Runtime resolution through a custom DI container needs separate verification.
+Register each domain service and SourceKnown service as transient. For example, use `[Transient<IOrderService>]` for a repository-backed application service. The repository can stay scoped. Roslyn checks supported keyed and ordinary registrations. Domain projects that do not reference `DRN.Framework.Utils` defer attribute checks to the composition project's registrations. When a compiled custom attribute hides the selected lifetime, DRN validates its value during attribute-based registration. Runtime resolution through a custom DI container needs separate verification.
+
+A controller implementing a SourceKnown service contract can use normal MVC activation. If it has a lifetime attribute, use a transient binding to the controller itself, an implemented interface, or an assignable base class other than `object`. A user-defined conversion cannot supply a DI binding.
 
 ## Convention inputs
 
