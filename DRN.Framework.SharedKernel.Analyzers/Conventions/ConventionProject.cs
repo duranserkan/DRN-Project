@@ -12,6 +12,7 @@ internal sealed record ConventionProject(bool Enabled, string Name, string Role,
     internal string DomainLayout { get; init; } = ProjectLayout;
     internal string DefaultDomain { get; init; } = "";
     internal bool HasExplicitDomain { get; init; }
+    internal string Module { get; init; } = "";
 
     internal static bool IsRole(string role) => ConventionArchitecture.IsRole(role);
 
@@ -20,33 +21,34 @@ internal sealed record ConventionProject(bool Enabled, string Name, string Role,
         var diagnostics = ImmutableArray.CreateBuilder<Diagnostic>();
         var projectName = Property(options, "MSBuildProjectName");
         if (projectName.Length == 0) projectName = compilation.AssemblyName ?? "";
-        var (role, problem) = ConventionNames.Read(projectName);
-        if (problem.Length > 0)
+        var identity = ConventionNames.Read(projectName);
+        if (identity.Problem.Length > 0)
             return new(false, "", "", "", compilation.AssemblyName ?? "",
-                [InputIssue("MSBuildProjectName", problem, "project name with one role token")]);
-        if (role.Length == 0)
+                [InputIssue("MSBuildProjectName", identity.Problem, ConventionNames.ProjectNameFormat)]);
+        if (identity.Role.Length == 0)
             return new(false, "", "", "", compilation.AssemblyName ?? "", []);
 
         var rootNamespace = Property(options, "RootNamespace");
-        if (!IsNamespace(rootNamespace))
-            diagnostics.Add(InputIssue("RootNamespace", "missing or malformed", "namespace independent of AssemblyName"));
-
-        var (domainLayout, defaultDomain, hasExplicitDomain) = ReadDomainLayout(options, projectName, role, diagnostics);
-
+        if (rootNamespace != projectName)
+            diagnostics.Add(InputIssue("RootNamespace", "missing or different from the project name", "root namespace equal to " + projectName));
         var assemblyName = compilation.AssemblyName ?? "";
-        return new(true, projectName, role, rootNamespace, assemblyName, diagnostics.ToImmutable())
+        if (identity.IsSupportProject) return new(false, projectName, "", rootNamespace, assemblyName, diagnostics.ToImmutable());
+
+        var (domainLayout, defaultDomain, hasExplicitDomain) = ReadDomainLayout(options, identity, diagnostics);
+        return new(true, projectName, identity.Role, rootNamespace, assemblyName, diagnostics.ToImmutable())
         {
             DomainLayout = domainLayout,
             DefaultDomain = defaultDomain,
-            HasExplicitDomain = hasExplicitDomain
+            HasExplicitDomain = hasExplicitDomain,
+            Module = identity.Module
         };
     }
 
     private static (string Layout, string Domain, bool Explicit) ReadDomainLayout(AnalyzerConfigOptions options,
-        string projectName, string role, ImmutableArray<Diagnostic>.Builder diagnostics)
+        ConventionNames.ProjectIdentity identity, ImmutableArray<Diagnostic>.Builder diagnostics)
     {
         var (layout, domain, explicitDomain, errorKey, errorProblem, errorRemedy) = ConventionNames.ParseDomainLayout(
-            projectName, role, Property(options, "DrnDomainLayout"), Property(options, "DrnDomain"));
+            identity, Property(options, "DrnDomainLayout"), Property(options, "DrnDomain"));
         if (errorKey.Length > 0)
             diagnostics.Add(InputIssue(errorKey, errorProblem, errorRemedy));
         return (layout, domain, explicitDomain);

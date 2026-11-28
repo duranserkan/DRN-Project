@@ -9,7 +9,7 @@ internal static class ConventionGenerationPreflight
 
     internal readonly record struct ProjectMetadata(string Role, string Namespace, ProjectLayout Layout, string ProjectName = "");
 
-    internal sealed record ProjectLayout(string DomainLayout, string DefaultDomain, bool HasExplicitDomain, bool Valid)
+    internal sealed record ProjectLayout(string DomainLayout, string DefaultDomain, bool HasExplicitDomain, bool Valid, string Module = "")
     {
         internal bool IsFoldersLayout => DomainLayout == ConventionNames.FoldersLayout;
 
@@ -20,11 +20,11 @@ internal static class ConventionGenerationPreflight
             if (IsFoldersLayout)
             {
                 if (!ValidNamespaceSegment(sourceOwner.Domain)) return false;
-                targetOwner = new(sourceOwner.Domain, sourceOwner.Subdomain, HasFolderDomain: true, HasExplicitDomain: false);
+                targetOwner = new(sourceOwner.Domain, sourceOwner.Subdomain, HasFolderDomain: true, HasExplicitDomain: false, Module);
             }
             else
             {
-                targetOwner = new(DefaultDomain, sourceOwner.Subdomain, HasFolderDomain: false, HasExplicitDomain);
+                targetOwner = new(DefaultDomain, sourceOwner.Subdomain, HasFolderDomain: false, HasExplicitDomain, Module);
             }
             return sourceOwner.MatchesAcrossLayers(targetOwner);
         }
@@ -119,14 +119,14 @@ internal static class ConventionGenerationPreflight
         var global = project.AnalyzerOptions.AnalyzerConfigOptionsProvider.GlobalOptions;
         global.TryGetValue("build_property.MSBuildProjectName", out var msbuildName);
         var projectName = string.IsNullOrWhiteSpace(msbuildName) ? project.Name : msbuildName;
-        var (role, problem) = ConventionNames.Read(projectName);
-        if (problem.Length > 0) return new("", "", new("", "", false, false), projectName);
+        var identity = ConventionNames.Read(projectName);
+        if (!identity.AppliesApplicationConventions) return new("", "", new("", "", false, false), projectName);
         global.TryGetValue("build_property.DrnDomainLayout", out var rawLayout);
         global.TryGetValue("build_property.DrnDomain", out var rawDomain);
-        var layout = ParseLayoutForRole(projectName, role, rawLayout ?? "", rawDomain ?? "");
-        if (role.Length == 0) return new("", "", layout, projectName);
-        global.TryGetValue("build_property.RootNamespace", out var ns);
-        return new(role, string.IsNullOrEmpty(ns) ? projectName : ns, layout, projectName);
+        var layout = ParseLayout(identity, rawLayout ?? "", rawDomain ?? "");
+        var ns = global.TryGetValue("build_property.RootNamespace", out var configuredRoot)
+            ? configuredRoot : project.DefaultNamespace ?? projectName;
+        return ns == projectName ? new(identity.Role, ns, layout, projectName) : new("", "", new("", "", false, false), projectName);
     }
 
     internal static AssemblyConventionMetadata MetadataFromAssembly(IAssemblySymbol assembly)
@@ -144,32 +144,30 @@ internal static class ConventionGenerationPreflight
             metadata.Add(entry);
         }
         var parsed = ConventionNames.ParseReferenceMetadata(assembly.Name, metadata);
-        var hasInvalidMetadata = !parsed.Valid || hasRoleOverrides ||
-            (parsed.HasExplicitRootNamespace && !CodeFixSymbolFacts.ValidNamespace(parsed.RootNamespace));
-        if (hasInvalidMetadata)
+        if (!parsed.Valid || hasRoleOverrides)
             return new(new("", "", false, false), "", "", false, false, false, false, hasRoleOverrides, HasMetadataError: true, metadata);
 
-        var (role, problem) = ConventionNames.Read(parsed.ProjectName);
-        if (problem.Length > 0)
+        var identity = ConventionNames.Read(parsed.ProjectName);
+        if (!identity.AppliesApplicationConventions)
             return new(new("", "", false, false), parsed.ProjectName, parsed.RootNamespace,
                 parsed.HasExplicitProjectName, parsed.HasExplicitRootNamespace,
                 parsed.HasExplicitDomainLayout, parsed.HasExplicitDomain,
                 HasRoleOverrides: false, HasMetadataError: parsed.HasExplicitProjectName, metadata);
 
-        var layout = ParseLayoutForRole(parsed.ProjectName, role, parsed.DomainLayout, parsed.Domain);
+        var layout = ParseLayout(identity, parsed.DomainLayout, parsed.Domain);
         return new(layout, parsed.ProjectName, parsed.RootNamespace,
             parsed.HasExplicitProjectName, parsed.HasExplicitRootNamespace,
             parsed.HasExplicitDomainLayout, parsed.HasExplicitDomain,
             HasRoleOverrides: false, HasMetadataError: false, metadata);
     }
 
-    private static ProjectLayout ParseLayoutForRole(string projectName, string role, string rawLayout, string rawDomain)
+    private static ProjectLayout ParseLayout(ConventionNames.ProjectIdentity identity, string rawLayout, string rawDomain)
     {
         var (layout, domain, explicitDomain, errorKey, _, _) =
-            ConventionNames.ParseDomainLayout(projectName, role, rawLayout, rawDomain);
+            ConventionNames.ParseDomainLayout(identity, rawLayout, rawDomain);
         if (errorKey.Length > 0 && layout == ConventionNames.FoldersLayout)
             return new("", "", false, false);
-        return new(layout, domain, explicitDomain, errorKey.Length == 0);
+        return new(layout, domain, explicitDomain, errorKey.Length == 0, identity.Module);
     }
 
     internal static (string Role, string Namespace) Identity(Project project)

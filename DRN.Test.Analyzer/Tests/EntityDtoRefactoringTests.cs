@@ -141,9 +141,16 @@ public sealed class EntityDtoRefactoringTests
         (await Actions(Create(workspace, context, reference: false, contractName: contractName))).Should().BeEmpty();
     }
 
+    [Theory, DataInlineUnit]
+    public async Task Support_Project_With_A_Contract_Segment_Should_Not_Be_A_Dto_Destination(DrnTestContextUnit context)
+    {
+        using var workspace = new AdhocWorkspace();
+        (await Actions(Create(workspace, context, contractName: "Shop.Framework.Contract"))).Should().BeEmpty();
+    }
+
     [Theory]
     [DataInlineUnit("Other.Contract")]
-    [DataInlineUnit("Contract")]
+    [DataInlineUnit("DRN.Nexus.Contract")]
     public async Task Referenced_Contract_Should_Not_Require_A_Shared_Project_Prefix(DrnTestContextUnit context, string contractName)
     {
         using var workspace = new AdhocWorkspace();

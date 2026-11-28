@@ -517,7 +517,7 @@ Roslyn category: `DRN.Conventions.Configuration`.
 
 For a context/subdomain mismatch, prefer either conventional alignment before an alias: `DataProtection` with `DataProtectionContext`, or `DrnDataProtection` with `DrnDataProtectionContext`, with matching namespace and folder. Use a reasoned mapping only for an intentional exception.
 
-The analyzer needs an unambiguous project role and consistent ownership and logical-path evidence. Case-insensitive whole role tokens identify roles. Both `Infra` and `Shop.Infrastructure.Sql` are Infra, while `DomainHelpers` is unrecognized. No application-name prefix is required. A name with multiple role tokens is ambiguous. Conflicting owners, overlapping split roles, invalid paths or missing reference inventory are also invalid.
+Use `<organization alias>.<layer>[.<module>]` and set `RootNamespace` to the exact project name. For example, `DRN.Nexus.Infra` and `Acme.Infra.Orders` may coexist. A layer needs a preceding alias and allows one optional module. Multiple recognized layers and mismatched root namespaces are invalid. Projects such as `Acme.Telemetry` have no recognized layer and skip this convention. The analyzer also reports conflicting owners, overlapping role mappings, invalid logical paths and missing reference evidence. See [project identity by convention](CONVENTIONS.md#project-identity-by-convention).
 
 Use an unambiguous conventional project name or correct the reported compiler input. Custom activation/root/role properties do not establish identity. Unknown dependent facts remain unavailable. Input locations identify the declaration, while messages omit physical source paths. No automatic input fix is offered.
 

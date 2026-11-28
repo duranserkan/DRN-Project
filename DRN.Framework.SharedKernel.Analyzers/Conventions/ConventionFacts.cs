@@ -5,7 +5,7 @@ namespace DRN.Framework.SharedKernel.Analyzers.Conventions;
 
 // Represents resolved ownership identity by (AssemblyName, Domain, Subdomain) and project layout metadata.
 internal sealed record ConventionOwner(string AssemblyName, string Domain, string Subdomain, string Role, string RoleNamespace,
-    bool HasFolderDomain = false, bool HasExplicitDomain = false)
+    bool HasFolderDomain = false, bool HasExplicitDomain = false, string Module = "")
 {
     internal string NamespacePrefix => ConventionNames.OwnerNamespacePrefix(Domain, Subdomain, HasFolderDomain);
     internal string DisplayName => HasFolderDomain ? Domain + "/" + Subdomain : Subdomain;
@@ -15,8 +15,8 @@ internal sealed record ConventionOwner(string AssemblyName, string Domain, strin
 
     internal bool MatchesAcrossLayers(ConventionOwner other) =>
         ConventionNames.MatchesOwnerAcrossLayers(
-            new(Domain, Subdomain, HasFolderDomain, HasExplicitDomain),
-            new(other.Domain, other.Subdomain, other.HasFolderDomain, other.HasExplicitDomain));
+            new(Domain, Subdomain, HasFolderDomain, HasExplicitDomain, Module),
+            new(other.Domain, other.Subdomain, other.HasFolderDomain, other.HasExplicitDomain, other.Module));
 }
 
 internal sealed partial class ConventionFacts
@@ -454,11 +454,11 @@ internal sealed partial class ConventionFacts
             var hasFolderDomain = project.DomainLayout == ConventionProject.FoldersLayout;
             var hasExplicitDomain = project.HasExplicitDomain || declarations.Any(declaration => declaration.ExplicitDomain);
             return new(type.ContainingAssembly.Name, chosen.EffectiveDomain, chosen.Name, role.Role, role.Namespace,
-                hasFolderDomain, hasExplicitDomain);
+                hasFolderDomain, hasExplicitDomain, project.Module);
         }
         if (conventional is not { } inferred) return null;
         return new(type.ContainingAssembly.Name, inferred.Domain, inferred.Subdomain, role.Role, role.Namespace,
-            inferred.HasFolderDomain, project.HasExplicitDomain);
+            inferred.HasFolderDomain, project.HasExplicitDomain, project.Module);
     }
 
     private readonly record struct DeclaredOwnerEntry(string EffectiveDomain, string Name, string OwnershipReason,
@@ -638,12 +638,14 @@ internal sealed partial class ConventionFacts
         if (parsed.DomainLayout.Length > 0) values["build_property.DrnDomainLayout"] = parsed.DomainLayout;
         if (parsed.Domain.Length > 0) values["build_property.DrnDomain"] = parsed.Domain;
         ConventionProject? project = ConventionProject.Read(Compilation, new MetadataOptions(values)) with { AssemblyName = assembly.Name };
-        if (!project.Diagnostics.IsEmpty || !ValidReferenceRoles(metadata))
+        if (project.Diagnostics.IsEmpty && !project.Enabled) project = null;
+        else if (!project.Diagnostics.IsEmpty || !ValidReferenceRoles(metadata))
         {
-            Diagnostics.Add(ConventionProject.InputIssue(assembly.Name, "incomplete", "reference-visible project identity"));
+            // An ordinary package name can contain a layer token without declaring a DRN project.
+            if (metadata.Any(entry => entry.Key.StartsWith(ConventionProject.MetadataPrefix, StringComparison.Ordinal)))
+                Diagnostics.Add(ConventionProject.InputIssue(assembly.Name, "incomplete", "reference-visible project identity"));
             project = null;
         }
-        else if (!project.Enabled) project = null;
         _referenceProjects.Add(assembly, project);
         return project;
     }

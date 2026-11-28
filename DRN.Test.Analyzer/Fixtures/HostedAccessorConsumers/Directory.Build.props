@@ -16,7 +16,7 @@
   <Import Project="$(DrnSourceRoot)/DRN.Framework.SharedKernel/buildTransitive/DRN.Framework.SharedKernel.props"
           Condition="('$(MSBuildProjectName)' == 'ExternalSource' or '$(MSBuildProjectName)' == 'Consumer.Hosted.ExternalSource' or '$(MSBuildProjectName)' == 'SourceBridge') and '$(DrnSourceRoot)' != ''" />
   <PropertyGroup Condition="$(MSBuildProjectName.StartsWith('Consumer.Hosted.'))">
-    <RootNamespace>Consumer</RootNamespace>
+    <DefineConstants>$(DefineConstants);DRN_FIXTURE_$(MSBuildProjectName.Replace('Consumer.Hosted.', ''))</DefineConstants>
     <DefineConstants Condition="'$(DrnConventionFixtureSuppress)' == 'true'">$(DefineConstants);DRN_CONVENTION_EXCEPTION</DefineConstants>
     <BaseIntermediateOutputPath Condition="'$(DrnConventionIntermediateLayout)' == 'Relative'">obj/convention-paths/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
     <BaseIntermediateOutputPath Condition="'$(DrnConventionIntermediateLayout)' == 'Rooted'">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', 'obj/convention-paths/$(MSBuildProjectName)/'))</BaseIntermediateOutputPath>

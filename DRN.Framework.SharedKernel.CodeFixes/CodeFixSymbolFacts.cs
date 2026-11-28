@@ -161,7 +161,7 @@ internal static class CodeFixSymbolFacts
 
     internal const string OwnershipAttributeMetadataName = "DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomainAttribute";
 
-    internal sealed record OwnerKey(string Domain, string Subdomain, bool HasFolderDomain, bool HasExplicitDomain)
+    internal sealed record OwnerKey(string Domain, string Subdomain, bool HasFolderDomain, bool HasExplicitDomain, string Module = "")
     {
         internal string NamespacePrefix => ConventionNames.OwnerNamespacePrefix(Domain, Subdomain, HasFolderDomain);
         internal string? DomainFilter => Domain.Length > 0 ? Domain : null;
@@ -174,8 +174,8 @@ internal static class CodeFixSymbolFacts
 
         internal bool MatchesAcrossLayers(OwnerKey other) =>
             ConventionNames.MatchesOwnerAcrossLayers(
-                new(Domain, Subdomain, HasFolderDomain, HasExplicitDomain),
-                new(other.Domain, other.Subdomain, other.HasFolderDomain, other.HasExplicitDomain));
+                new(Domain, Subdomain, HasFolderDomain, HasExplicitDomain, Module),
+                new(other.Domain, other.Subdomain, other.HasFolderDomain, other.HasExplicitDomain, other.Module));
     }
 
     internal static bool TryReadSingleOptionalField(SeparatedSyntaxList<AttributeArgumentSyntax> arguments,
@@ -264,7 +264,7 @@ internal static class CodeFixSymbolFacts
         if (!ConventionGenerationPreflight.ValidNamespaceSegment(owner.Subdomain) ||
             owner.HasFolderDomain && !ConventionGenerationPreflight.ValidNamespaceSegment(owner.Domain))
             return null;
-        return new(owner.Domain, owner.Subdomain, owner.HasFolderDomain, layout.HasExplicitDomain);
+        return new(owner.Domain, owner.Subdomain, owner.HasFolderDomain, layout.HasExplicitDomain, layout.Module);
     }
 
     internal static bool TryGetOptionalStringArgument(AttributeData attribute, string name, out string? value)
@@ -356,7 +356,7 @@ internal static class CodeFixSymbolFacts
             return null;
         var resolved = new OwnerKey(effectiveDomain, subdomain,
             conventional?.HasFolderDomain ?? false,
-            (conventional?.HasExplicitDomain ?? false) || hasExplicitDomain);
+            (conventional?.HasExplicitDomain ?? false) || hasExplicitDomain, conventional?.Module ?? "");
         return conventional is not null && resolved.SameOwner(conventional) ? resolved : null;
     }
 }

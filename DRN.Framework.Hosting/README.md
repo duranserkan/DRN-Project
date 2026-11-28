@@ -21,6 +21,8 @@
 - **Local infrastructure**: `DRN.Framework.Testing` provides opt-in Postgres provisioning.
 - **Frontend**: Razor TagHelpers handle Vite manifests, CSP nonces, and HTMX CSRF headers.
 
+Use the `Hosted` layer for application entry points. The seven DDD project layers are `Application`, `Domain`, `Contract`, `Utils`, `Hosted`, `Infra` and `SharedKernel`. For example, `DRN.Nexus.Hosted.Orders` hosts the Orders module for the `DRN.Nexus` organization alias and uses that exact project name as its root namespace. A host can also omit the module, as in `Sample.Hosted`. Projects without a recognized layer skip this naming rule. See the [project conventions](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/CONVENTIONS.md#project-identity-by-convention).
+
 ## Table of Contents
 
 - [QuickStart: Beginner](#quickstart-beginner)

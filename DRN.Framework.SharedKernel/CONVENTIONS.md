@@ -6,30 +6,27 @@ Provider and composition analysis are bounded. Quiet analysis does not establish
 
 ## Terminology
 
-| Term | Meaning |
-|---|---|
-| **Domain** | Top-level business boundary. Inferred from the project stem or `<DrnDomain>` in `Project` layout, or declared by the first segment under the root namespace and folder in `Folders` layout. |
-| **Subdomain** | Business capability or technical area inside a Domain. Declared by the first segment in `Project` layout, the second segment in `Folders` layout, or `[SourceKnownSubdomain]`. |
-| **Project stem** | The dot-delimited project-name token immediately preceding the role token, or following it when the role token is first (for example, `Shop` in `Company.Shop.Domain`). |
-| **Entity / Role stem** | A type name minus its semantic role suffix (`OrderEntity` -> `Order`, `CategoryDto` -> `Category`, `SalesContext` -> `Sales`). |
+The SharedKernel README defines [project and ownership terminology](README.md#project-and-ownership-terminology), including the meaning of `<owner>` in paths, with examples for both domain layouts.
 
 ## Project identity by convention
 
-Project names determine roles without custom activation or identity properties. Match whole dot-delimited tokens case-insensitively:
+Name participating projects `<organization alias>.<layer>[.<module>]`. The analyzer recognizes seven DDD layers by whole, case-insensitive name segments.
 
-| Role | Accepted tokens |
+| Layer | Responsibility |
 |---|---|
-| Domain | `Domain` |
-| Contract | `Contract`, `Contracts` |
-| Infra | `Infra`, `Infrastructure` |
-| Application | `Application` |
-| Hosted | `Hosted`, `Host`, `Hosting` |
-| SharedKernel | `SharedKernel` |
-| Utils | `Utils` |
+| `Application` | Coordinates use cases and repository calls. |
+| `Domain` | Owns aggregates, value objects, pure domain services and repository contracts. |
+| `Contract` | Defines public requests, responses and shared contract enums. |
+| `Utils` | Supplies reusable technical utilities. |
+| `Hosted` | Hosts endpoints and composes application and infrastructure services. |
+| `Infra` | Implements repositories, database contexts and other infrastructure adapters. |
+| `SharedKernel` | Supplies common primitives and abstractions shared across layers. |
 
-A single role token can appear anywhere in the name. `Infra`, `Company.Shop.Infra` and `Company.Shop.Infrastructure.Postgres` all have role Infra. No application prefix or shared naming root is required. `DomainHelpers` does not contain a role token. Multiple role tokens, such as `Shop.Domain.Infra`, are ambiguous and report DRNCONVENTIONINPUT001 instead of selecting one. Project and assembly names identify individual projects and assemblies. Standard SDK `RootNamespace` controls namespace placement, not application membership.
+All segments before the layer form the organization alias. The layer can be followed by one module. Use valid C# namespace identifiers for the segments. In `DRN.Nexus.Application.Orders`, the alias is `DRN.Nexus`, the layer is `Application` and the module is `Orders`. The same solution can contain `DRN.Nexus.Application.Campaign`, `DRN.Nexus.Hosted` and `Sample.Hosted`.
 
-Projects with a whole `Framework`, `Test`, `Tests`, `Testing`, `Analyzer`, `Analyzers`, `CodeFixes`, `Generator` or `Generators` token are outside application checks. Unknown names also remain outside these checks. This keeps framework and test-support projects separate without project-specific opt-outs.
+Set `RootNamespace` to the exact project name, including letter case. The SDK default normally supplies it. The assembly name may differ. DRNCONVENTIONINPUT001 reports a missing alias (`Domain.Orders`), ambiguous layers (`Shop.Domain.Infra`), extra module segments (`Shop.Domain.Orders.EU`) and mismatched root namespaces. A name without any recognized layer, such as `Acme.Telemetry` or `Acme.Hosting`, falls outside the project naming and root namespace convention.
+
+Layer-bearing framework, test and tooling projects also follow the naming and root namespace convention. Whole segments `Framework`, `Test`, `Tests`, `Testing`, `Analyzer`, `Analyzers`, `CodeFixes`, `Generator` and `Generators` exclude these projects from application architecture and placement analysis.
 
 Build targets supply convention inputs and basic project metadata for C# projects. The analyzer uses inferred identity to decide which application rules apply. The input fragment's `Version("1")` is a data schema version, independent of project identity. Existing identity, classification and authorization analyzers remain active independently.
 
@@ -45,11 +42,11 @@ Concrete application-owned EF `DbContext` subclasses must implement `IDrnContext
 
 Business subdomain checks apply to Domain types and entities, persistence contexts/configurations, repository and service bindings, DI-registered Application/Infra services, and SourceKnown controllers. Nested helper types retain their owning type's boundary. Ordinary MVC controllers, Razor page models, tag helpers and unclassified helpers do not acquire business ownership from navigation or utility namespaces. Razor page models may use domain entities; their folders represent navigation. Public API contract checks still apply to MVC controllers, and project dependency and implementation-role checks remain independent. Existing DRNAUTHORIZATION001 enforcement still applies to SourceKnown controllers.
 
-The first namespace segment beneath the role owns the subdomain in single-domain projects (`DrnDomainLayout=Project`, the default). Hosted may first use `Controllers` or `Pages`, and Application may use `Services`. For single-domain projects, the project stem (or explicit `<DrnDomain>`) supplies the domain name. `QA.Domain.Ecommerce.Order.OrderEntity` owns `(QA, Ecommerce)`, `QA.Domain.QA.Order.OrderEntity` owns `(QA, QA)`, and `QA.Domain.Order.OrderEntity` lacks a subdomain. For multi-domain projects, set `<DrnDomainLayout>Folders</DrnDomainLayout>` so the first two segments declare `<Domain>/<Subdomain>`. `Sample.Domain.QA.Common.Order.OrderEntity` and `Sample.Domain.Billing.Common.Invoice.InvoiceEntity` have distinct `(Domain, Subdomain)` owners. Combining `DrnDomainLayout=Folders` with `DrnDomain`, or using a bare `Domain` project without `DrnDomain` or `Folders`, reports DRNCONVENTIONINPUT001.
+The first namespace segment beneath the role owns the subdomain in single-domain projects (`DrnDomainLayout=Project`, the default). Hosted may first use `Controllers` or `Pages`, Application may use `Services`, and Infra uses `Databases` for persistence. For single-domain projects, the project stem (or explicit `<DrnDomain>`) supplies the domain name. `QA.Domain.Ecommerce.Order.OrderEntity` owns `(QA, Ecommerce)`, `QA.Domain.QA.Order.OrderEntity` owns `(QA, QA)`, and `QA.Domain.Order.OrderEntity` lacks a subdomain. For multi-domain projects, set `<DrnDomainLayout>Folders</DrnDomainLayout>` so the first two segments declare `<Domain>/<Subdomain>`. `Sample.Domain.QA.Common.Order.OrderEntity` and `Sample.Domain.Billing.Common.Invoice.InvoiceEntity` have distinct `(Domain, Subdomain)` owners. Combining `DrnDomainLayout=Folders` with `DrnDomain` reports DRNCONVENTIONINPUT001. In Project layout an explicit domain must match a named project module.
 
 Domain grouping folders (`<Subdomain>/` in Project layout or `<Domain>/` and `<Domain>/<Subdomain>/` in Folders layout) may contain only folders (DRNSTRUCTURE008). Every Domain project must contain at least one populated subdomain folder (DRNOWNERSHIP004). Only root zero-type files (such as `Usings.cs` and assembly attributes) and application identity declarations (`EntityTypeAttribute<TApp>`, `IAppId`, and `[DomainOnly]` `byte` enums referenced as a parameter of a local `EntityTypeAttribute` subclass) may live at the Domain project root. An optional subdomain-scoped `<Subdomain>/_Shared/` (or `<Domain>/<Subdomain>/_Shared/`) folder is reserved strictly for shared value objects (non-static classes, records, or structs) and may never contain entities, repositories, services, enums, interfaces, delegates, static classes, or persistence types.
 
-Ownership retains the declaring assembly, domain, and subdomain. Bound Infra, Application or Hosted use of a referenced Domain entity can share its `(Domain, Subdomain)` across naming prefixes. Cross-layout references between `Folders`-layout and `Project`-layout projects match when their resolved `(Domain, Subdomain)` pairs agree. Unannotated `Project`-to-`Project` references remain prefix-independent by subdomain. Multi-domain `Project`-layout projects with colliding subdomain names should declare `<DrnDomain>` or use `Folders` layout. Two Domain assemblies remain distinct owners even when their domain and subdomain names match.
+Ownership retains the declaring assembly, domain, subdomain and named module. Infra, Application and Hosted projects can use Domain entities across organization aliases. Orders and Campaign modules keep distinct owners even when both contain a Sales subdomain. Cross-layout ownership checks compare the resolved domain and subdomain. Two unmodular Project-layout projects without explicit domains can share a subdomain across aliases.
 
 Use `[SourceKnownSubdomain("Identity", Reason = "Authentication account ownership")]` (with optional `Domain = "..."` in multi-domain layouts) for technical aliases. The attribute belongs to `DRN.Framework.SharedKernel.Attributes`. It does not waive placement warnings.
 
@@ -66,6 +63,8 @@ Application enums live once in Contract by default, and Domain uses that exact t
 Contract and Domain enums may define a `0` member only when marked with `[AllowZero]` (DRNENUM004), and `[AllowZero]` requires a named zero member (DRNENUM005). Both rules inspect every resolved member value, including implicit, computed, aliased, later, `[Flags]`, and `[DomainOnly]` zeros. `JsonStringEnumConverter` and default MVC model binding still accept numeric `0` and undefined integer enum values at runtime, so operations must explicitly validate allowed values (for example with allowlist checks or `Enum.IsDefined`).
 
 Endpoint checks include `[ProducesResponseType]` on actions, controllers, and their bases. An action's declarations take precedence over controller declarations for the same HTTP status code.
+
+Declare both generic HTTP models of `SourceKnownController<TEntity, TResponse, TCreateRequest>` in Contract projects. DRNDTO006 checks the concrete arguments through intermediate generic bases, including when the corresponding actions are disabled.
 
 Public endpoints and Contract messages must not return, accept, inherit from, or nest a `Dto` (DRNDTO005, excluding `[FromServices]` and `[FromKeyedServices]` parameters and inspecting referenced `Application` wrappers and `[ProducesResponseType]` metadata). Public operations returning aggregate data or accepting business payloads use explicit Contract `*Request` and `*Response` types across return types, `[ProducesResponseType]`, and complex `[FromQuery]` parameters (DRNDTO006), while route-only GETs, `StatusCodeResult` (including 204 `NoContentResult`), and untyped `IActionResult`/`ActionResult`/`IResult` need no empty wrappers. `DRNDTO003` verifies `[Personal]` and `[Sensitive]` preservation on both entity `ToDto()` projections and Contract `*Response` object initializers and positional/constructor projections (including nested entity/DTO reads and `abstract` or generic mappers). Apply `[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]` on strict Request types to reject unexpected caller fields while keeping shared `JsonConventions` compatible with EF JSONB and upstream HTTP payloads.
 
@@ -154,7 +153,7 @@ Convention rules default to Warning in enabled application projects, affecting w
 | DRNARCHITECTURE005 | Remove a forbidden layer dependency. | Domain uses an EF mapping attribute / Domain uses DbContext or EntityTypeBuilder. | Reports independently of implementation placement. |
 | DRNARCHITECTURE006 | Supply at least one direct project reference per required role. | Hosted directly references Application and shared Infra / Infra available only transitively. | No application-root restriction. Complete valid reference inventory is required for absence claims. |
 | DRNCONVENTIONEXCEPTION001 | Keep observable exceptions exact and reviewable. | Exact target with reason / wildcard, blank reason or due review. | Standard channels below. Source fingerprints bind reviewed content. External switches cannot be universally audited. |
-| DRNCONVENTIONINPUT001 | Supply unambiguous project identity and consistent facts. | `Shop.Infrastructure.Sql` / `Shop.Domain.Infra`, conflicting owners or invalid logical path. | Unknown names do not activate application checks. Missing evidence is not guessed. |
+| DRNCONVENTIONINPUT001 | Supply unambiguous project identity and consistent facts. | `Shop.Europe.Infra.Sql` / `Shop.Domain.Infra`, conflicting owners or invalid logical path. | Names without a recognized layer skip project naming checks. |
 | DRNDEPENDENCYINJECTION001 | Establish effective registration for explicit or inferred service relationships. | Matching supported registration / eligible service on an observed scan without matching lifetime binding. | Reasoned custom registration. Eligibility and unknown composition limits are described above. |
 | DRNOWNERSHIP001 | Give relevant entities and bound services a clear owner. | `Domain.Sales.Order.OrderEntity` / unowned `Domain.OrderEntity`. | Reasoned exact owner, including technical Identity. Abstract/open intermediates are excluded. |
 | DRNOWNERSHIP002 | Make intentional cross-subdomain entity coupling visible. | Same-owner CQRS membership / Sales code uses an Inventory entity without a narrow exception. | Use owning contracts or identifiers, correct misplaced ownership/code, or justify the exact reuse. Membership alone is not an exception. |

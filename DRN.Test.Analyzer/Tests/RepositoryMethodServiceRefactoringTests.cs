@@ -369,6 +369,9 @@ public sealed class RepositoryMethodServiceRefactoringTests
 
     [Theory]
     [DataInlineUnit(false, false, "Sample.Domain", "Sample.Application", "Sample.Domain.QA.Order", "QA/Order/IOrderRepository.cs", "", true)]
+    [DataInlineUnit(false, false, "DRN.Nexus.Domain.Orders", "DRN.Nexus.Application.Orders", "DRN.Nexus.Domain.Orders.QA.Order", "QA/Order/IOrderRepository.cs", "", true)]
+    [DataInlineUnit(false, false, "DRN.Nexus.Domain.Orders", "DRN.Nexus.Application.Campaign", "DRN.Nexus.Domain.Orders.QA.Order", "QA/Order/IOrderRepository.cs", "", false)]
+    [DataInlineUnit(true, true, "Abc.Domain.Orders", "Abc.Application.Campaign", "Abc.Domain.Orders.Billing.QA.Order", "Billing/QA/Order/IOrderRepository.cs", "", false)]
     [DataInlineUnit(false, false, "Sample.Domain", "Sample.Application", "Sample.Domain.QA.Order", "QA/Order/IOrderRepository.cs", """
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Role.Domain", "Sample.Domain")]
         """, false)]
@@ -484,8 +487,8 @@ public sealed class RepositoryMethodServiceRefactoringTests
     }
 
     [Theory]
-    [DataInlineUnit("build_property.DrnDomainLayout = Folders", "Billing.Application", "Domain.Billing.QA.Order", "Billing/QA/Order/IOrderRepository.cs", "", true)]
-    [DataInlineUnit("build_property.DrnDomain = Sales", "Sales.Application", "Domain.QA.Order", "QA/Order/IOrderRepository.cs", "", true)]
+    [DataInlineUnit("build_property.DrnDomainLayout = Folders", "Billing.Application", "Domain.Billing.QA.Order", "Billing/QA/Order/IOrderRepository.cs", "", false)]
+    [DataInlineUnit("build_property.DrnDomain = Sales", "Sales.Application", "Domain.QA.Order", "QA/Order/IOrderRepository.cs", "", false)]
     [DataInlineUnit("build_property.DrnDomain = Sales", "Other.Application", "Domain.QA.Order", "QA/Order/IOrderRepository.cs", "", false)]
     [DataInlineUnit("build_property.DrnDomainLayout = Folders", "Billing.Application", "Domain.Billing.QA.Order", "Billing/QA/Order/IOrderRepository.cs", """
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "Domain")]
@@ -493,7 +496,7 @@ public sealed class RepositoryMethodServiceRefactoringTests
     [DataInlineUnit("build_property.DrnDomainLayout = Folders", "Billing.Application", "Domain.Billing.QA.Order", "Billing/QA/Order/IOrderRepository.cs", """
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "Domain.Infra")]
         """, false)]
-    public async Task Bare_Domain_Project_Should_Allow_Absent_Metadata_Fallback_And_Reject_Invalid_Explicit_Identity(
+    public async Task Bare_Domain_Project_Should_Require_An_Organization_Even_With_Layout_Metadata(
         string configLine, string appName, string repoNamespace, string repoPath, string metadataAttributes, bool offered)
     {
         using var workspace = new AdhocWorkspace();
