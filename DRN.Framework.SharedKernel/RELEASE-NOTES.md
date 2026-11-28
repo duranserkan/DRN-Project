@@ -12,6 +12,8 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 * Place Domain entities in their stem folder directly below their owner. Place contexts in `Databases/<owner>/` and keep configurations, repositories and migrations in their respective flat subfolders. SourceKnown application services and controllers may use matching feature subfolders.
 
+* `DRNARCHITECTURE007` and `DRNARCHITECTURE008` check domain service purity and the `IDomainService` marker. `DRNDEPENDENCYINJECTION004` checks transient registration of domain and SourceKnown services.
+
 * SourceKnown application services and pure `IDomainService` implementations require transient registrations.
 
 * Aggregate review plans target contexts directly under `Databases/<owner>/` and list the corresponding repository, configuration and migration directories.

@@ -15,6 +15,12 @@ internal sealed class ConventionCallSites(ConventionFacts facts, bool includeCom
         return _composition ??= new();
     }
 
+    internal IReadOnlyList<Diagnostic> ReadManualLifetimeViolations()
+    {
+        if (_composition is not null) return _composition.InvalidServiceLifetimes;
+        return Scan(null, null, includeComposition: true, lifetimeCallsOnly: true)?.InvalidServiceLifetimes ?? [];
+    }
+
     internal IReadOnlySet<INamedTypeSymbol> ReadEfRegistrations(ConfigurationCall? visitConfigurationCall = null)
     {
         var registeredContexts = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
@@ -22,34 +28,37 @@ internal sealed class ConventionCallSites(ConventionFacts facts, bool includeCom
         return registeredContexts;
     }
 
-    private void Scan(HashSet<INamedTypeSymbol>? registeredContexts, ConfigurationCall? visitConfigurationCall, bool includeComposition)
+    private ConventionCompositionReader.Composition? Scan(HashSet<INamedTypeSymbol>? registeredContexts,
+        ConfigurationCall? visitConfigurationCall, bool includeComposition, bool lifetimeCallsOnly = false)
     {
         facts.Cancellation.ThrowIfCancellationRequested();
         var canRegister = registeredContexts is not null && (facts.Symbols.EfServiceCollectionExtensions is not null ||
                           facts.Symbols.DrnEfServiceCollectionExtensions is not null);
         var readComposition = includeComposition && _composition is null && (facts.Symbols.ServiceCollection is not null ||
             facts.Symbols.DiServiceCollectionExtensions is not null || facts.Symbols.DrnDiServiceCollectionExtensions is not null);
-        if (!readComposition && !canRegister && visitConfigurationCall is null) return;
+        if (!readComposition && !canRegister && visitConfigurationCall is null) return null;
         var composition = readComposition ? new ConventionCompositionReader(facts) : null;
 
         foreach (var tree in facts.Compilation.SyntaxTrees)
-            ScanTree(tree, composition, canRegister ? registeredContexts : null, visitConfigurationCall);
+            ScanTree(tree, composition, canRegister ? registeredContexts : null, visitConfigurationCall, lifetimeCallsOnly);
         var evidence = composition?.Complete();
         facts.Cancellation.ThrowIfCancellationRequested();
-        if (evidence is not null) _composition = evidence;
+        if (evidence is not null && !lifetimeCallsOnly) _composition = evidence;
+        return evidence;
     }
 
     private void ScanTree(SyntaxTree tree, ConventionCompositionReader? composition, HashSet<INamedTypeSymbol>? registeredContexts,
-        ConfigurationCall? visitConfigurationCall)
+        ConfigurationCall? visitConfigurationCall, bool lifetimeCallsOnly)
     {
         facts.Cancellation.ThrowIfCancellationRequested();
         SemanticModel? model = null;
         foreach (var node in tree.GetRoot(facts.Cancellation).DescendantNodes())
         {
             facts.Cancellation.ThrowIfCancellationRequested();
-            if (composition is not null && node is BaseObjectCreationExpressionSyntax { ArgumentList.Arguments.Count: > 0 } creation)
+            if (!lifetimeCallsOnly && composition is not null && node is BaseObjectCreationExpressionSyntax { ArgumentList.Arguments.Count: > 0 } creation)
                 composition.InspectCreation(model ??= facts.SemanticModel(tree), creation);
             if (node is not InvocationExpressionSyntax call) continue;
+            if (lifetimeCallsOnly && !ConventionCompositionReader.IsLifetimeRegistrationName(InvocationName(call))) continue;
             var callRegistrations = RegistrationTarget(call, registeredContexts);
             var callConfiguration = ConfigurationTarget(call, visitConfigurationCall);
             if (composition is null && callRegistrations is null && callConfiguration is null) continue;

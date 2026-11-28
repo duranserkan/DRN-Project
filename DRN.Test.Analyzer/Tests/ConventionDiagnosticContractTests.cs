@@ -73,12 +73,12 @@ public sealed class ConventionDiagnosticContractTests
             ["DRNDTO"] = [EntityDto, DtoFolder, DtoClassification, DtoMessagePlacement, DtoExposure, ExplicitContractMessage],
             ["DRNENUM"] = [DomainEnumRequiresMarker, DomainOnlyOutsideDomain, DomainOnlyEnumExposed, EnumZeroRequiresAllowZero, AllowZeroWithoutZeroMember],
             ["DRNHOSTING"] = [accessor, program.Single()],
-            ["DRNARCHITECTURE"] = [IncompleteContract, Contract, Reference, ImplementationRole, ForbiddenDependency, RequiredReference],
+            ["DRNARCHITECTURE"] = [IncompleteContract, Contract, Reference, ImplementationRole, ForbiddenDependency, RequiredReference, DomainServicePurity, DomainServiceMarker],
             ["DRNOWNERSHIP"] = [MissingOwnership, CrossSubdomain, DomainSubdomain, DomainSubdomainRequired],
             ["DRNSTRUCTURE"] = [Placement, ContextName, Destination, RoleSuffix, AggregatePlacement, InfrastructureFolder, ContextOptionsName, DomainFolderStructure],
             ["DRNPERSISTENCE"] = [ContextConstructor, Provider, BaseModel, Persistence, Configuration, Migration, ContextContract, DbSetAggregate, ContextOptionsRequired],
             ["DRNREPOSITORY"] = [Repository, Service, AggregateContract, AggregateRepository],
-            ["DRNDEPENDENCYINJECTION"] = [Registration, LifetimeRequired, ModuleScan],
+            ["DRNDEPENDENCYINJECTION"] = [Registration, LifetimeRequired, ModuleScan, TransientService],
             ["DRNCONVENTIONINPUT"] = [InvalidInput],
             ["DRNCONVENTIONEXCEPTION"] = [ConventionDiagnosticDescriptors.Exception]
         };
@@ -238,6 +238,9 @@ public sealed class ConventionDiagnosticContractTests
         "DRNENUM004",
         "DRNENUM005",
         "DRNARCHITECTURE006",
+        "DRNARCHITECTURE007",
+        "DRNARCHITECTURE008",
+        "DRNDEPENDENCYINJECTION004",
         "DRNOWNERSHIP003",
         "DRNOWNERSHIP004",
         "DRNPERSISTENCE008",
@@ -609,6 +612,23 @@ public sealed class ConventionDiagnosticContractTests
                 public class Reader { private Microsoft.EntityFrameworkCore.DbContext context; }
                 """, [], "T:Sample.Domain.QA.Reader", "Reader",
                 "Type 'Reader' in layer 'Domain' uses persistence APIs. Remove this dependency.", ConventionBoundaryAnalysis.Analyze),
+            "DRNARCHITECTURE007" => new("Domain", """
+                namespace Sample.Domain.QA;
+                public class OtherTarget;
+                public class Rule : DRN.Framework.SharedKernel.Domain.IDomainService
+                {
+                    public bool Read(string path) => System.IO.File.Exists(path);
+                }
+                """, [], "T:Sample.Domain.QA.Rule", "Rule",
+                "Domain service 'Rule' uses external I/O. Move the operation to an Application service and pass domain values to the rule.",
+                ConventionBoundaryAnalysis.Analyze),
+            "DRNARCHITECTURE008" => new("Domain", """
+                namespace Sample.Domain.QA;
+                public class OtherTarget;
+                public class PricingService;
+                """, [], "T:Sample.Domain.QA.PricingService", "PricingService",
+                "Domain service 'PricingService' must implement IDomainService directly or through its service contract.",
+                ConventionBoundaryAnalysis.Analyze),
             "DRNPERSISTENCE006" => new("Infra", """
                 namespace Sample.Infra.QA
                 {
@@ -829,6 +849,10 @@ public sealed class ConventionDiagnosticContractTests
                 [Input("Path", "ContractFixture.cs", ("LogicalPath", "Databases/QA/QAContext.cs"))], "T:Sample.Infra.Databases.QA.QAContext", "QAContext",
                 "Context 'QAContext' must directly declare a custom attribute derived from NpgsqlDbContextOptionsAttribute. Recommended name: 'QAContextNpgsqlDbContextOptionsAttribute'.",
                 ConventionInfrastructureAnalysis.Analyze, ExtraTree: CSharpSyntaxTree.ParseText("namespace Sample.Infra.QA; public class OtherTarget;", path: "OtherTarget.cs")),
+            "DRNDEPENDENCYINJECTION004" => new("Domain", "namespace Sample.Domain.QA; public class OtherTarget; public class Rule : DRN.Framework.SharedKernel.Domain.IDomainService;",
+                [], "T:Sample.Domain.QA.Rule", "Rule",
+                "Service 'Rule' requires a transient registration. Use a matching transient lifetime for this service.",
+                ConventionRegistrationAnalysis.AnalyzeLifetimeAttributes),
             "DRNDEPENDENCYINJECTION003" => new("Application", "namespace Sample.Application.QA; public class OtherTarget;",
                 [], "Sample.Application:Module", "none",
                 "Project 'Sample.Application' needs a public static *Module class with a public static method accepting and returning IServiceCollection. Call services.AddServicesWithAttributes() on that parameter to scan this project's assembly.",

@@ -66,6 +66,12 @@ internal static class ConventionDiagnosticDescriptors
     internal static readonly DiagnosticDescriptor RequiredReference = Create("DRNARCHITECTURE006", "Add a required direct reference",
         "Project '{0}' requires a direct project reference to its '{1}' layer.", ArchitectureArea);
 
+    internal static readonly DiagnosticDescriptor DomainServicePurity = Create("DRNARCHITECTURE007", "Keep domain services pure",
+        "Domain service '{0}' uses {1}. Move the operation to an Application service and pass domain values to the rule.", ArchitectureArea);
+
+    internal static readonly DiagnosticDescriptor DomainServiceMarker = Create("DRNARCHITECTURE008", "Identify concrete domain services",
+        "Domain service '{0}' must implement IDomainService directly or through its service contract.", ArchitectureArea);
+
     internal static readonly DiagnosticDescriptor MissingOwnership = Create("DRNOWNERSHIP001", "Declare business subdomain ownership",
         "'{0}' needs an unambiguous subdomain; use the conventional namespace or declare its owner.", OwnershipArea);
 
@@ -150,6 +156,9 @@ internal static class ConventionDiagnosticDescriptors
     internal static readonly DiagnosticDescriptor ModuleScan = Create("DRNDEPENDENCYINJECTION003", "Declare a project module with an attribute scan",
         "Project '{0}' needs a public static *Module class with a public static method accepting and returning IServiceCollection. Call services.AddServicesWithAttributes() on that parameter to scan this project's assembly.", RegistrationArea);
 
+    internal static readonly DiagnosticDescriptor TransientService = Create("DRNDEPENDENCYINJECTION004", "Register domain and SourceKnown services as transient",
+        "Service '{0}' requires a transient registration. Use a matching transient lifetime for this service.", RegistrationArea);
+
     internal static readonly DiagnosticDescriptor InvalidInput = Create("DRNCONVENTIONINPUT001", "Invalid or incomplete convention input",
         "Convention input '{0}' is {1}. {2}.", ConfigurationArea);
 
@@ -158,12 +167,12 @@ internal static class ConventionDiagnosticDescriptors
 
     internal static ImmutableArray<DiagnosticDescriptor> All { get; } =
     [
-        IncompleteContract, Contract, Reference, ImplementationRole, ForbiddenDependency, RequiredReference,
+        IncompleteContract, Contract, Reference, ImplementationRole, ForbiddenDependency, RequiredReference, DomainServicePurity, DomainServiceMarker,
         MissingOwnership, CrossSubdomain, DomainSubdomain, DomainSubdomainRequired,
         Placement, ContextName, Destination, RoleSuffix, AggregatePlacement, InfrastructureFolder, ContextOptionsName, DomainFolderStructure,
         ContextConstructor, Provider, BaseModel, Persistence, Configuration, Migration, ContextContract, DbSetAggregate, ContextOptionsRequired,
         Repository, Service, AggregateContract, AggregateRepository,
-        Registration, LifetimeRequired, ModuleScan, InvalidInput, Exception,
+        Registration, LifetimeRequired, ModuleScan, TransientService, InvalidInput, Exception,
         EntityDto, DtoFolder, DtoClassification, DtoMessagePlacement, DtoExposure, ExplicitContractMessage,
         DomainEnumRequiresMarker, DomainOnlyOutsideDomain, DomainOnlyEnumExposed, EnumZeroRequiresAllowZero, AllowZeroWithoutZeroMember
     ];

@@ -204,6 +204,22 @@ Hosted projects require at least one direct Application and one direct Infra pro
 
 Add the missing `ProjectReference` or correct a misidentified project name. Intentional project exceptions use `SymbolTarget="<AssemblyName>:Application"`, `<AssemblyName>:Infra`, `<AssemblyName>:Domain`, or `<AssemblyName>:Contract`. The analyzer does not create projects or references. Incomplete or invalid reference inventory defers absence claims. This rule is separate from DRNARCHITECTURE003, which rejects forbidden references.
 
+### DRNARCHITECTURE007: Keep domain services pure
+
+Roslyn category: `DRN.Conventions.Architecture`.
+
+> Domain service '{0}' uses {1}. Move the operation to an Application service and pass domain values to the rule.
+
+Keep repositories out of constructors, properties, method parameters and business-rule bodies. Load the inputs in Application and pass entities or value objects to the domain service. Roslyn can identify bound dependencies and known I/O APIs. A design review determines whether the service represents a business concept.
+
+### DRNARCHITECTURE008: Identify concrete domain services
+
+Roslyn category: `DRN.Conventions.Architecture`.
+
+> Domain service '{0}' must implement IDomainService directly or through its service contract.
+
+Implement `DRN.Framework.SharedKernel.Domain.IDomainService` on a concrete Domain service or its business interface.
+
 ## Ownership
 
 ### DRNOWNERSHIP001: Declare business subdomain ownership
@@ -486,7 +502,7 @@ DRNDEPENDENCYINJECTION002 takes precedence over DRNDEPENDENCYINJECTION001 for th
 
 Concrete, closed Application/Infra service implementations of an exact `I{Name}` interface require one lifetime attribute bound to that exact interface, including its generic arguments. Generic lifetime derivatives establish the binding through their service type argument. Custom nongeneric derivatives also count when source-visible explicit constructor chains forward a statically known type to LifetimeAttribute's serviceType parameter. Supported evidence includes typeof expressions, type-valued attribute arguments, parameter forwarding, named arguments, primary constructors and explicit base/this initializers. Arbitrary expressions and unavailable constructor bodies remain unproven. A nongeneric attribute name alone does not establish a binding. Direct lifetime attributes take precedence over inherited ones, matching runtime scanning. Multiple selected lifetime attributes, self-registration and other interface bindings do not satisfy the rule. Partial declarations are checked once. Choose a lifetime appropriate to the implementation's dependencies. The examples are alternatives, not interchangeable recommendations.
 
-The paired interface must have a recognized Application, Domain, Infra, SharedKernel, Utils, Contract or Hosted role. Unrecognized interfaces such as `System.IDisposable` do not establish pairing. Role recognition does not permit otherwise forbidden project references. An eligible `HostedServiceAttribute` implementation satisfies an `IHostedService` pair through its hosted-service registration. It does not satisfy unrelated interfaces or keyed `IHostedService` demands.
+The paired interface can come from a recognized DDD layer. The analyzer also pairs a class named `HostedService` with `Microsoft.Extensions.Hosting.IHostedService`. Other external interfaces, including `System.IDisposable`, are outside this naming convention. Project-reference rules still apply. `[HostedService]` registers eligible implementations under the unkeyed hosting contract. A keyed consumer requires a matching keyed registration.
 
 This binding rule applies without an observed attribute scan. Manual registrations and unknown custom composition do not waive it. Keyed matching bindings count. DRNDEPENDENCYINJECTION001 independently checks required keys and supported registration paths. DRNDEPENDENCYINJECTION002 does not certify runtime registration or lifetime safety. Abstract/open generic classes, entities, neutral values, DTOs, contexts, EF configurations, bound options and transport types such as Razor page models and controllers are excluded. Use an exact, justified convention exception for intentional departures.
 
@@ -510,6 +526,14 @@ public static class ApplicationModule
     }
 }
 ```
+
+### DRNDEPENDENCYINJECTION004: Register domain and SourceKnown services as transient
+
+Roslyn category: `DRN.Conventions.Registration`.
+
+> Service '{0}' requires a transient registration. Use a matching transient lifetime for this service.
+
+Register each domain service and SourceKnown service as transient. For example, use `[Transient<IOrderService>]` for a repository-backed application service. The repository can stay scoped. Roslyn checks supported keyed and ordinary registrations. When a compiled custom attribute hides the selected lifetime, DRN validates its value during attribute-based registration. Runtime resolution through a custom DI container needs separate verification.
 
 ## Convention inputs
 
