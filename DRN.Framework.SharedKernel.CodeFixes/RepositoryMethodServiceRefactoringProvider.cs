@@ -8,12 +8,14 @@ namespace DRN.Framework.SharedKernel.CodeFixes;
 [ExportCodeRefactoringProvider(LanguageNames.CSharp, Name = nameof(RepositoryMethodServiceRefactoringProvider)), Shared]
 public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoringProvider
 {
-    private static readonly bool[] ScopedOptions = [false, true];
     private static readonly string[] AsyncReturnTypeNames =
     [
         "System.Threading.Tasks.Task", "System.Threading.Tasks.Task`1",
         "System.Threading.Tasks.ValueTask", "System.Threading.Tasks.ValueTask`1"
     ];
+    private static readonly SymbolDisplayFormat ForwarderSignature = SymbolDisplayFormat.FullyQualifiedFormat
+        .WithMemberOptions(SymbolDisplayMemberOptions.IncludeType | SymbolDisplayMemberOptions.IncludeParameters)
+        .WithParameterOptions(SymbolDisplayParameterOptions.IncludeType | SymbolDisplayParameterOptions.IncludeModifiers);
 
     public override async Task ComputeRefactoringsAsync(CodeRefactoringContext context)
     {
@@ -30,29 +32,16 @@ public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoring
             context.CancellationToken.ThrowIfCancellationRequested();
             var targetBase = await ResolveTargetPlanBaseAsync(domainPreflight, selected, target, context.CancellationToken);
             if (targetBase is null) continue;
-            if (!TryRegisterForwardingServices(context, target, selected, targetBase)) return;
-        }
-    }
-
-    private static bool TryRegisterForwardingServices(CodeRefactoringContext context, Project target, Selection selected,
-        TargetPlanBase targetBase)
-    {
-        var snapshot = context.Document.Project.Solution;
-        foreach (var scoped in ScopedOptions)
-        {
-            if (scoped && !targetBase.SupportsScoped) continue;
-            var plan = RenderForwardingService(selected, targetBase, scoped);
-            if (!ReferenceEquals(snapshot.Workspace.CurrentSolution, snapshot)) return false;
+            var plan = RenderForwardingService(selected, targetBase);
+            if (!ReferenceEquals(snapshot.Workspace.CurrentSolution, snapshot)) return;
             context.RegisterRefactoring(CodeAction.Create(
-                "Add " + (scoped ? "scoped" : "unregistered") + " forwarding service: " + target.Name + " / " + plan.RelativePath +
-                " for " + selected.Method.Name,
-                token => Apply(context.Document, context.Span, target.Id, scoped, plan, snapshot, token),
-                "DrnRepositoryMethodService:" + target.Id + ":" + selected.Method.GetDocumentationCommentId() + ":" + scoped));
+                "Add transient forwarding service: " + target.Name + " / " + plan.RelativePath + " for " + selected.Method.Name,
+                token => Apply(context.Document, context.Span, target.Id, plan, snapshot, token),
+                "DrnRepositoryMethodService:" + target.Id + ":" + selected.Method.GetDocumentationCommentId()));
         }
-        return true;
     }
 
-    private static async Task<Solution> Apply(Document document, TextSpan span, ProjectId targetId, bool scoped,
+    private static async Task<Solution> Apply(Document document, TextSpan span, ProjectId targetId,
         ServicePlan expected, Solution snapshot, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -63,8 +52,8 @@ public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoring
         var domainInfo = ConventionGenerationPreflight.ReadProject(document.Project);
         var domainPreflight = await ResolveDomainPreflightAsync(document.Project, domainInfo, selected, token);
         var targetBase = domainPreflight is null ? null : await ResolveTargetPlanBaseAsync(domainPreflight, selected, target, token);
-        if (targetBase is null || scoped && !targetBase.SupportsScoped) return snapshot.Workspace.CurrentSolution;
-        var plan = RenderForwardingService(selected, targetBase, scoped);
+        if (targetBase is null) return snapshot.Workspace.CurrentSolution;
+        var plan = RenderForwardingService(selected, targetBase);
         if (plan != expected) return snapshot.Workspace.CurrentSolution;
         token.ThrowIfCancellationRequested();
         if (!ReferenceEquals(snapshot.Workspace.CurrentSolution, snapshot)) return snapshot.Workspace.CurrentSolution;
@@ -196,14 +185,12 @@ public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoring
         var effectiveOwner = repoOwner.WithExplicitDomain(
             repoAttrExplicit || entityAttrExplicit || entityInputExplicit || repoInputExplicit ||
             entityMetadataExplicit || repoMetadataExplicit);
-        var sourceSuffix = sourceNamespace[(domainInfo.Namespace.Length + 1)..];
-        var ownerPrefix = repoOwner.NamespacePrefix;
-        var namespaceTail = sourceSuffix.Length == ownerPrefix.Length ? "" : sourceSuffix[ownerPrefix.Length..];
+        var stem = ConventionGenerationPreflight.EntityStem(selected.Entity.Name);
         var operation = selected.Method.Name.EndsWith("Async", StringComparison.Ordinal) ? selected.Method.Name[..^5] : selected.Method.Name;
-        var serviceName = ConventionGenerationPreflight.EntityStem(selected.Entity.Name) + operation + "Service";
+        var serviceName = stem + operation + "Service";
         if (!SyntaxFacts.IsValidIdentifier(serviceName) || serviceName == selected.Method.Name || selected.Method.Name == "_repository")
             return null;
-        return new(domain, sourceService, effectiveOwner, entityName, repositoryName, namespaceTail, serviceName);
+        return new(domain, sourceService, effectiveOwner, entityName, repositoryName, serviceName);
     }
 
     private static async Task<TargetPlanBase?> ResolveTargetPlanBaseAsync(DomainServicePreflight domain, Selection selected,
@@ -222,7 +209,7 @@ public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoring
             return null;
         var effectiveOwner = domain.Owner.WithExplicitDomain(appEntityExplicit || appRepoExplicit);
         if (!applicationInfo.Layout.TryResolveTargetOwner(effectiveOwner, out var targetOwner)) return null;
-        var area = targetOwner.NamespacePrefix + domain.NamespaceTail;
+        var area = targetOwner.NamespacePrefix;
         var ns = applicationInfo.Namespace + ".Services." + area;
         if (!ValidNamespace(ns)) return null;
         var compilation = await application.GetCompilationAsync(token);
@@ -238,15 +225,29 @@ public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoring
             !compilation.IsSymbolAccessibleWithin(entity, compilation.Assembly) ||
             ConventionGenerationPreflight.SymbolCollision(compilation, ns, domain.ServiceName, token)) return null;
         var constructed = service.Construct(entity);
-        if (!CanConstructForwardingServiceBase(constructed, repository, compilation, selected, token))
+        if (!CanConstructForwardingServiceBase(constructed, repository, compilation, selected, token) ||
+            HasNestedForwarder(compilation, ns, domain.ServiceName, constructed, selected.Method, token))
             return null;
         var root = Path.GetDirectoryName(projectPath)!;
         var relative = "Services/" + area.Replace('.', '/') + "/" + domain.ServiceName + ".cs";
         var path = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
         if (!SafeDocumentDestination(application, root, path, token))
             return null;
-        var supportsScoped = SupportsScopedRegistration(compilation);
-        return new(repository, constructed, ns, domain.ServiceName, relative, path, supportsScoped);
+        if (!SupportsTransientRegistration(compilation)) return null;
+        return new(repository, constructed, ns, domain.ServiceName, relative, path);
+    }
+
+    private static bool HasNestedForwarder(Compilation compilation, string ownerNamespace, string name,
+        INamedTypeSymbol serviceBase, IMethodSymbol operation, CancellationToken token)
+    {
+        var signature = operation.ToDisplayString(ForwarderSignature);
+        return compilation.GetSymbolsWithName(name, SymbolFilter.Type, token).OfType<INamedTypeSymbol>()
+            .Where(type => type.ContainingType is null && !type.IsAbstract &&
+                type.ContainingNamespace.ToDisplayString().StartsWith(ownerNamespace + ".", StringComparison.Ordinal) &&
+                Bases(type).Contains(serviceBase, SymbolEqualityComparer.Default))
+            .SelectMany(type => type.GetMembers(operation.Name)).OfType<IMethodSymbol>()
+            .Any(method => !method.IsStatic && method.DeclaredAccessibility == Accessibility.Public &&
+                method.ToDisplayString(ForwarderSignature) == signature);
     }
 
     private static bool CanConstructForwardingServiceBase(INamedTypeSymbol constructed, INamedTypeSymbol repository,
@@ -261,28 +262,28 @@ public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoring
                selected.Method.Parameters.All(parameter => Available(parameter.Type, compilation, token));
     }
 
-    private static bool SupportsScopedRegistration(Compilation compilation)
+    private static bool SupportsTransientRegistration(Compilation compilation)
     {
-        var attribute = compilation.GetTypeByMetadataName("DRN.Framework.Utils.DependencyInjection.Attributes.ScopedAttribute`1");
+        var attribute = compilation.GetTypeByMetadataName("DRN.Framework.Utils.DependencyInjection.Attributes.TransientAttribute`1");
         return attribute is not null && compilation.IsSymbolAccessibleWithin(attribute, compilation.Assembly) &&
                attribute.InstanceConstructors.Any(constructor => constructor.DeclaredAccessibility == Accessibility.Public &&
                    constructor.Parameters.All(parameter => parameter.IsOptional));
     }
 
-    private static ServicePlan RenderForwardingService(Selection selected, TargetPlanBase target, bool scoped)
+    private static ServicePlan RenderForwardingService(Selection selected, TargetPlanBase target)
     {
         var format = SymbolDisplayFormat.FullyQualifiedFormat.WithMiscellaneousOptions(
             SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier | SymbolDisplayMiscellaneousOptions.EscapeKeywordIdentifiers);
         var parameters = string.Join(", ", selected.Method.Parameters.Select(parameter => parameter.Type.ToDisplayString(format) + " " + EscapeIdentifier(parameter.Name) +
             (selected.Syntax.ParameterList.Parameters[parameter.Ordinal].Default is null ? "" : " = default")));
         var arguments = string.Join(", ", selected.Method.Parameters.Select(parameter => EscapeIdentifier(parameter.Name)));
-        var registration = scoped ? "[global::DRN.Framework.Utils.DependencyInjection.Attributes.Scoped<" + target.Name + ">]\n" : "";
         var repositoryType = target.Repository.ToDisplayString(format);
         var code = $$"""
             #nullable enable
             namespace {{target.Namespace}};
 
-            {{registration}}public sealed class {{target.Name}} : {{target.Constructed.ToDisplayString(format)}}
+            [global::DRN.Framework.Utils.DependencyInjection.Attributes.Transient<{{target.Name}}>]
+            public sealed class {{target.Name}} : {{target.Constructed.ToDisplayString(format)}}
             {
                 private readonly {{repositoryType}} _repository;
 
@@ -331,9 +332,9 @@ public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoring
     }
 
     private sealed record DomainServicePreflight(Project Project, INamedTypeSymbol SourceService, OwnerKey Owner,
-        string EntityName, string RepositoryName, string NamespaceTail, string ServiceName);
+        string EntityName, string RepositoryName, string ServiceName);
     private sealed record TargetPlanBase(INamedTypeSymbol Repository, INamedTypeSymbol Constructed,
-        string Namespace, string Name, string RelativePath, string FullPath, bool SupportsScoped);
+        string Namespace, string Name, string RelativePath, string FullPath);
     private sealed record Selection(IMethodSymbol Method, INamedTypeSymbol Entity, MethodDeclarationSyntax Syntax);
     private sealed record ServicePlan(string Name, string RelativePath, string FullPath, string Source);
 }

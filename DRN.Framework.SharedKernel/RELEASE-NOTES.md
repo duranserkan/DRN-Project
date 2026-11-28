@@ -10,6 +10,8 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 * SourceKnown application services and pure `IDomainService` implementations require transient registrations.
 
+* The repository method refactoring generates a transient forwarding service directly in `Services/<owner>/` and requires transient registration support in the target project.
+
 * DRNDTO006 also checks the concrete HTTP model arguments of SourceKnown controllers when actions are disabled.
 
 *   **Target framework**: Requires .NET 11. Analyzer and code-fix assemblies target .NET 10 for IDE host compatibility and require Roslyn 5.12 APIs.

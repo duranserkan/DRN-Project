@@ -13,14 +13,13 @@ public sealed class RepositoryMethodServiceRefactoringTests
     private const string Method = "System.Threading.Tasks.Task<int> CountVisibleAsync(string filter, System.Threading.CancellationToken cancellationToken = default);";
 
     [Fact]
-    public async Task Selected_Operation_Should_Be_Forwarded_With_Exact_Cancellation_And_Explicit_Registration_Choice()
+    public async Task Selected_Operation_Should_Be_Forwarded_With_Exact_Cancellation_And_Transient_Registration()
     {
         using var workspace = new AdhocWorkspace();
         var document = Create(workspace);
         var original = await document.GetTextAsync();
         var actions = await Actions(document);
-        actions.Should().HaveCount(2);
-        var action = actions.Single(item => item.Title.StartsWith("Add scoped", StringComparison.Ordinal));
+        var action = actions.Should().ContainSingle().Which;
         action.Title.Should().Contain("OrderCountVisibleService.cs").And.Contain("CountVisibleAsync");
         var changed = await action.GetChangedSolutionAsync();
         var added = changed.GetChanges(workspace.CurrentSolution).GetProjectChanges().Single();
@@ -28,9 +27,10 @@ public sealed class RepositoryMethodServiceRefactoringTests
         added.GetChangedDocuments().Should().BeEmpty();
         added.GetAddedProjectReferences().Should().BeEmpty();
         var service = changed.GetDocument(added.GetAddedDocuments().Single())!;
+        service.FilePath.Should().Be(SourcePath("Sample.Application", "Services", "QA", "OrderCountVisibleService.cs"));
         var source = (await service.GetTextAsync()).ToString();
-        source.Should().Contain("namespace Sample.Application.Services.QA.Orders;")
-            .And.Contain("Scoped<OrderCountVisibleService>")
+        source.Should().Contain("namespace Sample.Application.Services.QA;")
+            .And.Contain("Transient<OrderCountVisibleService>")
             .And.Contain("SourceKnownService<global::Sample.Domain.QA.Orders.Order>")
             .And.Contain("global::System.Threading.CancellationToken cancellationToken = default")
             .And.Contain("=> this._repository.CountVisibleAsync(filter, cancellationToken);")
@@ -41,15 +41,39 @@ public sealed class RepositoryMethodServiceRefactoringTests
         (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!)).Should().BeEmpty();
     }
 
+    [Theory]
+    [DataInline("QA.Order", false, false)]
+    [DataInline("QA.Moderation.Reviews", false, false)]
+    [DataInline("QAArchive", false, true)]
+    [DataInline("QA.Order", true, true)]
+    public async Task Existing_Forwarder_In_An_Optional_Subfolder_Should_Count_Only_For_Its_Owner_And_Operation(
+        string area, bool differentOverload, bool offered)
+    {
+        using var workspace = new AdhocWorkspace();
+        var repository = Create(workspace);
+        var application = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Application");
+        var preview = await (await Actions(repository)).Single().GetChangedSolutionAsync();
+        var service = preview.GetProject(application.Id)!.Documents.Single();
+        var source = (await service.GetTextAsync()).ToString().Replace("namespace Sample.Application.Services.QA;",
+            "namespace Sample.Application.Services." + area + ";", StringComparison.Ordinal);
+        if (differentOverload)
+            source = source.Replace(" CountVisibleAsync(", " CountVisibleAsync(int page, ", StringComparison.Ordinal);
+        var existing = application.AddDocument(service.Name, source,
+            filePath: SourcePath(["Sample.Application", "Services", .. area.Split('.'), service.Name]));
+        (await existing.Project.GetCompilationAsync())!.AssertNoCompilerErrors();
+        workspace.TryApplyChanges(existing.Project.Solution).Should().BeTrue();
+        (await Actions(workspace.CurrentSolution.GetDocument(repository.Id)!)).Count.Should().Be(offered ? 1 : 0);
+    }
+
     [Fact]
-    public async Task Unregistered_Selection_Should_Not_Invent_A_Lifetime()
+    public async Task Target_Without_Transient_Registration_Support_Should_Not_Offer_A_Service()
     {
         using var workspace = new AdhocWorkspace();
         var document = Create(workspace);
-        var action = (await Actions(document)).Single(item => item.Title.StartsWith("Add unregistered", StringComparison.Ordinal));
-        var changed = await action.GetChangedSolutionAsync();
-        var service = changed.Projects.Single(project => project.Name == "Sample.Application").Documents.Single();
-        (await service.GetTextAsync()).ToString().Should().NotContain("Scoped");
+        var application = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Application");
+        var changed = application.RemoveMetadataReference(AnalyzerTestCompilation.UtilsReference).Solution;
+        workspace.TryApplyChanges(changed).Should().BeTrue();
+        (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!)).Should().BeEmpty();
     }
 
     [Fact]
@@ -123,16 +147,16 @@ public sealed class RepositoryMethodServiceRefactoringTests
 
     [Theory]
     [DataInline("Other.Application")]
-    [DataInline("Application")]
+    [DataInline("Abc.Application")]
     public async Task Referencing_Application_Should_Not_Require_A_Shared_Project_Prefix(string target)
     {
         using var workspace = new AdhocWorkspace();
         var document = Create(workspace, targetName: target);
-        var action = (await Actions(document)).Single(item => item.Title.StartsWith("Add scoped", StringComparison.Ordinal));
+        var action = (await Actions(document)).Single(item => item.Title.StartsWith("Add transient", StringComparison.Ordinal));
         var changed = await action.GetChangedSolutionAsync();
         var application = changed.Projects.Single(project => project.Name == target);
         (await application.Documents.Single().GetTextAsync()).ToString()
-            .Should().Contain("namespace " + target + ".Services.QA.Orders;");
+            .Should().Contain("namespace " + target + ".Services.QA;");
         changed.GetChanges(workspace.CurrentSolution).GetProjectChanges().Should()
             .OnlyContain(change => !change.GetAddedProjectReferences().Any());
         (await application.GetCompilationAsync())!.AssertNoCompilerErrors();
@@ -145,7 +169,7 @@ public sealed class RepositoryMethodServiceRefactoringTests
         var document = Create(workspace);
         var application = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Application");
         var collision = application.AddDocument("ordercountvisibleservice.cs", "// keep", filePath:
-            SourcePath("Sample.Application", "Services", "QA", "Orders", "ordercountvisibleservice.cs"));
+            SourcePath("Sample.Application", "Services", "QA", "ordercountvisibleservice.cs"));
         workspace.TryApplyChanges(collision.Project.Solution).Should().BeTrue();
         (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!)).Should().BeEmpty();
     }
@@ -178,10 +202,10 @@ public sealed class RepositoryMethodServiceRefactoringTests
     }
 
     [Theory]
-    [DataInline("namespace Sample.Application.Services.QA.Orders.OrderCountVisibleService { public class Detail; }")]
+    [DataInline("namespace Sample.Application.Services.QA.OrderCountVisibleService { public class Detail; }")]
     [DataInline("namespace Sample.Application { public class Services; }")]
     [DataInline("namespace Sample.Application.Services { public class QA; }")]
-    [DataInline("namespace Sample.Application.Services.QA { public class Orders; }")]
+    [DataInline("namespace Sample.Application.Services.QA { public class OrderCountVisibleService; }")]
     public async Task Leaf_And_Namespace_Segment_Collisions_Should_Block_Forwarding_Service(string collision)
     {
         using var workspace = new AdhocWorkspace();
@@ -246,7 +270,7 @@ public sealed class RepositoryMethodServiceRefactoringTests
         workspace.TryApplyChanges(application.Solution).Should().BeTrue();
 
         var action = (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!))
-            .Single(item => item.Title.StartsWith("Add scoped", StringComparison.Ordinal));
+            .Single(item => item.Title.StartsWith("Add transient", StringComparison.Ordinal));
         action.Title.Should().Contain("OrderCountVisibleService.cs");
         var changed = await action.GetChangedSolutionAsync();
         var changedApp = changed.Projects.Single(project => project.Name == "Sample.Application");
@@ -263,7 +287,7 @@ public sealed class RepositoryMethodServiceRefactoringTests
             [assembly: DRN.Conventions.Reference({SourcePathLiteral("Sample.Domain/Sample.Domain.csproj")}, Stage = "Project", Source = {SourcePathLiteral("Sample.Domain/Sample.Domain.csproj")})]
             [assembly: DRN.Conventions.Reference({SourcePathLiteral("Sample.Domain/Sample.Domain.dll")}, Stage = "Resolved", Project = {SourcePathLiteral("Sample.Domain/Sample.Domain.csproj")})]
             [assembly: DRN.Conventions.Path({SourcePathLiteral("Sample.Application/ApplicationModule.cs")}, LogicalPath = "ApplicationModule.cs")]
-            [assembly: DRN.Conventions.Path({SourcePathLiteral("Sample.Application/Services/QA/Order/OrderCountVisibleService.cs")}, LogicalPath = "Services/QA/Order/OrderCountVisibleService.cs")]
+            [assembly: DRN.Conventions.Path({SourcePathLiteral("Sample.Application/Services/QA/OrderCountVisibleService.cs")}, LogicalPath = "Services/QA/OrderCountVisibleService.cs")]
             """);
         var diagnostics = await AnalyzerTestCompilation.Analyze(appCompilation,
             new Framework.SharedKernel.Analyzers.Conventions.SourceKnownConventionAnalyzer(),
@@ -284,14 +308,14 @@ public sealed class RepositoryMethodServiceRefactoringTests
             StringComparison.Ordinal);
         workspace.TryApplyChanges(document.WithText(SourceText.From(source)).Project.Solution).Should().BeTrue();
         var actions = await Actions(workspace.CurrentSolution.GetDocument(document.Id)!);
-        if (offered) actions.Should().HaveCount(2);
+        if (offered) actions.Should().ContainSingle();
         else actions.Should().BeEmpty();
     }
 
     [Theory]
-    [DataInlineUnit(true, "Sample.Domain", "Billing.Application", "Sample.Domain.Billing.QA.Order", "Billing/QA/Order/IOrderRepository.cs", true, "Billing.Application.Services.QA.Order", "Billing.Application/Services/QA/Order/OrderCountVisibleService.cs")]
+    [DataInlineUnit(true, "Sample.Domain", "Billing.Application", "Sample.Domain.Billing.QA.Order", "Billing/QA/Order/IOrderRepository.cs", true, "Billing.Application.Services.QA", "Billing.Application/Services/QA/OrderCountVisibleService.cs")]
     [DataInlineUnit(true, "Sample.Domain", "Sales.Application", "Sample.Domain.Billing.QA.Order", "Billing/QA/Order/IOrderRepository.cs", false, "", "")]
-    [DataInlineUnit(false, "Billing.Domain", "Sample.Application", "Billing.Domain.QA.Order", "QA/Order/IOrderRepository.cs", true, "Sample.Application.Services.Billing.QA.Order", "Sample.Application/Services/Billing/QA/Order/OrderCountVisibleService.cs")]
+    [DataInlineUnit(false, "Billing.Domain", "Sample.Application", "Billing.Domain.QA.Order", "QA/Order/IOrderRepository.cs", true, "Sample.Application.Services.Billing.QA", "Sample.Application/Services/Billing/QA/OrderCountVisibleService.cs")]
     public async Task Cross_Layout_Solutions_Should_Emit_Target_Layout_Namespace_And_Reject_Domain_Mismatch(
         bool domainFolders, string domainName, string appName, string repoNamespace, string repoPath,
         bool offered, string expectedNamespace, string expectedRelativePath)
@@ -334,7 +358,7 @@ public sealed class RepositoryMethodServiceRefactoringTests
             actions.Should().BeEmpty();
             return;
         }
-        var action = actions.Single(item => item.Title.StartsWith("Add scoped", StringComparison.Ordinal));
+        var action = actions.Single(item => item.Title.StartsWith("Add transient", StringComparison.Ordinal));
         var changed = await action.GetChangedSolutionAsync();
         var changedApp = changed.Projects.Single(project => project.Name == appName);
         var service = changedApp.Documents.Single();
@@ -455,7 +479,7 @@ public sealed class RepositoryMethodServiceRefactoringTests
 
         (await workspace.CurrentSolution.GetProject(domain.Id)!.GetCompilationAsync())!.AssertNoCompilerErrors();
         var actions = await Actions(workspace.CurrentSolution.GetDocument(document.Id)!);
-        if (offered) actions.Should().HaveCount(2);
+        if (offered) actions.Should().ContainSingle();
         else actions.Should().BeEmpty();
     }
 
@@ -502,7 +526,7 @@ public sealed class RepositoryMethodServiceRefactoringTests
 
         (await workspace.CurrentSolution.GetProject(domain.Id)!.GetCompilationAsync())!.AssertNoCompilerErrors();
         var actions = await Actions(workspace.CurrentSolution.GetDocument(document.Id)!);
-        if (offered) actions.Should().HaveCount(2);
+        if (offered) actions.Should().ContainSingle();
         else actions.Should().BeEmpty();
     }
 
@@ -548,7 +572,7 @@ public sealed class RepositoryMethodServiceRefactoringTests
 
         (await workspace.CurrentSolution.GetProject(domain.Id)!.GetCompilationAsync())!.AssertNoCompilerErrors();
         var actions = await Actions(workspace.CurrentSolution.GetDocument(document.Id)!);
-        if (offered) actions.Should().HaveCount(2);
+        if (offered) actions.Should().ContainSingle();
         else actions.Should().BeEmpty();
     }
 
