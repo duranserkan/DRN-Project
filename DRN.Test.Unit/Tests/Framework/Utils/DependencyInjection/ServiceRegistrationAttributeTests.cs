@@ -1,3 +1,7 @@
+using DRN.Framework.SharedKernel.Domain;
+using DRN.Framework.SharedKernel.Domain.Repository;
+using DRN.Test.Utils.Hosting;
+
 namespace DRN.Test.Unit.Tests.Framework.Utils.DependencyInjection;
 
 public class ServiceRegistrationAttributeTests
@@ -88,4 +92,37 @@ public class ServiceRegistrationAttributeTests
     }
 
     public sealed class SecondRegistrationAttribute() : ProbeRegistrationAttribute(typeof(SecondProbe));
+
+    [Fact]
+    public void Domain_Service_Attribute_Should_Require_A_Transient_Lifetime()
+    {
+        LifetimeAttribute.GetLifetime(typeof(TransientRule)).ServiceLifetime.Should().Be(ServiceLifetime.Transient);
+        Action readScoped = () => LifetimeAttribute.GetLifetime(typeof(ScopedRule));
+        Action readSingleton = () => LifetimeAttribute.GetLifetime(typeof(SingletonService));
+        readScoped.Should().ThrowExactly<ConfigurationException>().WithMessage("*must be registered as transient*");
+        readSingleton.Should().ThrowExactly<ConfigurationException>().WithMessage("*must be registered as transient*");
+    }
+
+    [Fact]
+    public void Attribute_Scan_Should_Resolve_A_Fresh_Domain_Service_Each_Time()
+    {
+        var assembly = Substitute.For<Assembly>();
+        assembly.GetTypes().Returns([typeof(TransientRule)]);
+        var services = new ServiceCollection();
+        services.AddServicesWithAttributes(assembly);
+        using var provider = services.BuildServiceProvider();
+        provider.GetRequiredService<IDomainService>().Should().NotBeSameAs(provider.GetRequiredService<IDomainService>());
+    }
+
+    [Transient<IDomainService>]
+    public sealed class TransientRule : IDomainService;
+
+    [Scoped<IDomainService>]
+    private sealed class ScopedRule : IDomainService;
+
+    [Singleton<SingletonService>]
+    private sealed class SingletonService : ISourceKnownService<SourceKnownRoutingEntity>
+    {
+        public ISourceKnownRepository<SourceKnownRoutingEntity> Repository => throw new NotSupportedException();
+    }
 }

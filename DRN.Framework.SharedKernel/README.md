@@ -408,6 +408,8 @@ var plainFromUtility = sourceKnownEntityIdUtils.ToPlain(secureFromUtility);
 
 `ISourceKnownRepository<TEntity>` defines queries, mutations, identity conversion and pagination for `AggregateRoot` entities. EntityFramework supplies the default implementation. Subclasses own entity updates, additional filters and query includes.
 
+Use `IDomainService` for pure business rules shared by domain objects. Pass the input values or aggregates into the rule. Keep persistence and orchestration in Application services. Register implementations of both `IDomainService` and `ISourceKnownService<TEntity>` as transient.
+
 `ISourceKnownService` contracts in `DRN.Framework.SharedKernel.Domain` provide progressive service abstractions for `AggregateRoot` entities:
 
 - `ISourceKnownService<TEntity>` exposes read-only `ISourceKnownRepository<TEntity> Repository`.

@@ -8,7 +8,7 @@ namespace Sample.Application.Services.QA.Tags;
 
 public interface ITagService : ISourceKnownService<TagEntity, TagResponse, TagPostRequest>;
 
-[Scoped<ITagService>]
+[Transient<ITagService>]
 public class TagService(ITagRepository repository)
     : SourceKnownService<TagEntity, TagResponse, TagPostRequest>(repository), ITagService
 {

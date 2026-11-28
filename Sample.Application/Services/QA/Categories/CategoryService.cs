@@ -10,7 +10,7 @@ public interface ICategoryService : ISourceKnownService<CategoryEntity, Category
     Task<CategoryEntity?> GetOrDefaultAsync(Guid id, CancellationToken cancellationToken = default);
 }
 
-[Scoped<ICategoryService>]
+[Transient<ICategoryService>]
 public class CategoryService(ICategoryRepository repository)
     : SourceKnownService<CategoryEntity, CategoryResponse, CategoryPostRequest>(repository), ICategoryService
 {

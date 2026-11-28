@@ -1,3 +1,4 @@
+using DRN.Framework.SharedKernel.Domain;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace DRN.Framework.Utils.DependencyInjection.Attributes;
@@ -26,6 +27,9 @@ public abstract class LifetimeAttribute(ServiceLifetime serviceLifetime, Type se
             attributes = GetLifetimeAttributes(type, true).ToArray();
 
         var attribute = attributes.Single();
+        if (attribute.ServiceLifetime != ServiceLifetime.Transient &&
+            (typeof(IDomainService).IsAssignableFrom(type) || type.GetInterfaces().Any(IsSourceKnownService)))
+            throw new ConfigurationException($"Service '{type.FullName}' must be registered as transient.");
         attribute.ImplementationType = type;
 
         return attribute;
@@ -33,6 +37,9 @@ public abstract class LifetimeAttribute(ServiceLifetime serviceLifetime, Type se
 
     private static IEnumerable<LifetimeAttribute> GetLifetimeAttributes(Type type, bool inherit) =>
         type.GetCustomAttributes(inherit).OfType<LifetimeAttribute>();
+
+    private static bool IsSourceKnownService(Type contract) =>
+        contract.IsGenericType && contract.GetGenericTypeDefinition() == typeof(ISourceKnownService<>);
 }
 
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = false)]

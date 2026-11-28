@@ -204,6 +204,8 @@ For DRN Hosting rate limiting, use `HybridCache` to cache tenant plan, feature f
 > [!NOTE]
 > `[Singleton<T>]`, `[Scoped<T>]`, `[Transient<T>]`, and their keyed variants accept an optional `tryAdd` parameter (default: `true`). When `true`, `TryAdd` is used so existing registrations are not overwritten. Set it to `false` to allow multiple implementations of the same service type.
 
+Register `IDomainService` and `ISourceKnownService<TEntity>` implementations with a transient lifetime. For example, use `[Transient<IOrderService>]` on a SourceKnown application service. Its repository can use `[Scoped<IOrderRepository>]`. DRN checks the effective service lifetime during attribute registration.
+
 Repeating registration for the same assembly on one service collection is idempotent. Registrations and startup validation remain independent across service collections and providers.
 
 ### Hosted Services
