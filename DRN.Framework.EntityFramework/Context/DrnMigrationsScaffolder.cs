@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.EntityFrameworkCore.Migrations.Design;
 
 namespace DRN.Framework.EntityFramework.Context;
@@ -25,15 +26,21 @@ public class DrnMigrationsScaffolder(MigrationsScaffolderDependencies dependenci
 
     public override ScaffoldedMigration ScaffoldMigration(string migrationName, string? rootNamespace, string? subNamespace = null, string? language = null, bool dryRun = false)
     {
-        var relativeNamespaceForMigration = $"{GetRelativeNamespace(Dependencies.CurrentContext.Context)}.Migrations";
+        var contextNamespace = GetRelativeNamespace(Dependencies.CurrentContext.Context);
+        var relativeNamespaceForMigration = contextNamespace.Length == 0 ? "Migrations" : contextNamespace + ".Migrations";
         return base.ScaffoldMigration(migrationName, rootNamespace, subNamespace ?? relativeNamespaceForMigration, language, dryRun);
     }
 
     private static string GetRelativeNamespace(DbContext dbContext)
     {
         var dbContextType = dbContext.GetType();
-        var assemblyName = dbContextType.Assembly.GetName().Name!;
-
-        return dbContextType.Namespace!.Remove(0, assemblyName.Length).TrimStart('.');
+        var assembly = dbContextType.Assembly;
+        var root = assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .FirstOrDefault(attribute => attribute.Key == "DRN.Conventions.RootNamespace")?.Value
+            ?? assembly.GetName().Name!;
+        var contextNamespace = dbContextType.Namespace ?? "";
+        if (contextNamespace == root) return "";
+        return contextNamespace.StartsWith(root + ".", StringComparison.Ordinal)
+            ? contextNamespace[(root.Length + 1)..] : contextNamespace;
     }
 }

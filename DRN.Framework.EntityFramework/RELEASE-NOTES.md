@@ -13,6 +13,8 @@ Targets .NET 11.
 
 ### New Features
 
+* Migration scaffolding uses the declared project root namespace to locate the context when the assembly has a different name.
+
 *   **Convention persistence metadata**: Added `SourceKnownPersistenceAttribute` to record context and entity inclusion or exclusion for convention analysis without changing the EF model.
 
 ## Version 0.10.0
