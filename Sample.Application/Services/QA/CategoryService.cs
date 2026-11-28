@@ -3,7 +3,7 @@ using DRN.Framework.Utils.DependencyInjection.Attributes;
 using Sample.Contract.QA.Categories;
 using Sample.Domain.QA.Category;
 
-namespace Sample.Application.Services.QA.Categories;
+namespace Sample.Application.Services.QA;
 
 public interface ICategoryService : ISourceKnownService<CategoryEntity, CategoryResponse, CategoryPostRequest>
 {

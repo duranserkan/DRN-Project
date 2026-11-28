@@ -18,6 +18,8 @@ This guide covers local startup, developer tools, error handling, notifications,
 
 ## Run locally
 
+The QA controllers live directly in `Controllers/QA/`. Their application services live in `Sample.Application/Services/QA/`.
+
 Razor page folders represent navigation. Identity views and their page models remain together under `Pages/User` and `Pages/System` and may use identity domain entities. Business-subdomain ownership is enforced for SourceKnown controllers and application/domain/persistence roles, not arbitrary presentation namespaces. Controller accessor declarations preserve existing public endpoint groups.
 
 QA aggregates use `Entity` names under `Sample.Domain.QA.<AggregateName>`, with repository interfaces beside them. The QA `UserEntity` is separate from the authentication `SampleUser` in `Sample.Domain.SampleIdentity.Users`. Identity persistence uses `Sample.Infra.SampleIdentity`, and key-ring storage uses `Sample.Infra.DrnDataProtection`. Historical migration models retain their original type-name strings. `DrnDataProtectionContext` and its ASP.NET-owned `DataProtectionKeys` property carry narrow DRNOWNERSHIP003 and DRNPERSISTENCE008 exceptions because `IDataProtectionKeyContext` persists infrastructure key-ring state without Domain aggregates.

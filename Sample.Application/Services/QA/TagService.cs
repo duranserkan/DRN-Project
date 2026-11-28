@@ -4,7 +4,7 @@ using DRN.Framework.Utils.Scope;
 using Sample.Contract.QA.Tags;
 using Sample.Domain.QA.Tag;
 
-namespace Sample.Application.Services.QA.Tags;
+namespace Sample.Application.Services.QA;
 
 public interface ITagService : ISourceKnownService<TagEntity, TagResponse, TagPostRequest>;
 

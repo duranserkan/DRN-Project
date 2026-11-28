@@ -797,7 +797,7 @@ Every exposed action is virtual. Override it with MVC `[NonAction]` to remove it
 using DRN.Framework.Hosting.Controllers;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Sample.Application.Services.QA.Tags;
+using Sample.Application.Services.QA;
 using Sample.Contract.QA.Tags;
 using Sample.Domain.QA.Tag;
 

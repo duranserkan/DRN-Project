@@ -1,6 +1,6 @@
 using DRN.Framework.SharedKernel.Domain;
 using DRN.Framework.Utils.Scope;
-using Sample.Application.Services.QA.Tags;
+using Sample.Application.Services.QA;
 using Sample.Contract.QA.Tags;
 using Sample.Domain.QA.Tag;
 using Tag = Sample.Domain.QA.Tag.TagEntity;
