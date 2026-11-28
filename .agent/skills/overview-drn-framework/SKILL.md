@@ -19,6 +19,8 @@ In a framework source checkout, use the repository profile or discover the ownin
 
 ## Framework Stack
 
+Identify a project's DDD layer from a whole name segment matching `Application`, `Domain`, `Contract`, `Utils`, `Hosted`, `Infra` or `SharedKernel`, ignoring case. All preceding segments form the organization alias. One optional module may follow. For `DRN.Nexus.Application.Orders`, use alias `DRN.Nexus` and module `Orders`. Check that the root namespace matches the full project name exactly. Skip the naming rule when the project has no recognized layer. The SharedKernel conventions guide owns the complete rules and exclusions.
+
 | When working on | Start with |
 |---|---|
 | Contracts, IDs, entities, exceptions, analyzers | [SharedKernel](../drn-sharedkernel/SKILL.md). Contract projects can depend on this package alone. |

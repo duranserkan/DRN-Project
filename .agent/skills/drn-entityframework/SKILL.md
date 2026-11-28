@@ -1,7 +1,7 @@
 ---
 name: drn-entityframework
 description: "Configure DRN PostgreSQL contexts, identity tracking, migrations, prototype safety, repositories and cancellation."
-last-updated: 2026-11-15
+last-updated: 2026-11-28
 difficulty: advanced
 ---
 
@@ -13,13 +13,15 @@ Read the installed `DRN.Framework.EntityFramework` package README for connection
 
 DRNSTRUCTURE003 infers conventional repository and migration destinations from the context namespace and logical source home, including Compile/Link and split-role prefixes. Context partials and associated artifacts must agree with that layout. Alternate or ambiguous destinations require explicit metadata, with a Reason for alternatives. Repository inference applies to aggregate DbSets, including inherited sets. Migration inference applies to associated migration/snapshot artifacts. Explicit destinations are validated even without artifacts. Empty contexts need no metadata. Prefer matching context names, subdomain namespaces and folders over alias mappings.
 
-Use immediate `Repositories`, `Configurations` and `Migrations` folders and matching final namespace segments for Infra repository implementations, EF configurations and DRN migrations/snapshots. Configuration classes end in `Config`. Domain repository interfaces stay beside their aggregates. Custom Npgsql options applied to a context start with its exact name and end in `Options` before an optional `Attribute`. Prefer `QAContextNpgsqlDbContextOptionsAttribute`, including `NpgsqlDbContext` in the name. Concrete, closed DRN contexts must directly apply a custom `NpgsqlDbContextOptionsAttribute` descendant. Inherited options and framework defaults do not replace that declaration. Framework defaults remain exempt from naming checks. DRNSTRUCTURE006, DRNSTRUCTURE007 and DRNPERSISTENCE009 own folder/options checks. Destination override reasons do not waive them.
+Place DRN contexts and options directly in `Databases/<owner>/`. Under that owner, use flat `Configurations/`, `Repositories/` and `Migrations/` directories for EF configurations, repository implementations and migration artifacts respectively. Configuration classes end in `Config`. Domain repository interfaces stay beside their aggregates. DRNSTRUCTURE006 checks the logical directories and namespaces.
+
+Custom Npgsql options applied to a context start with its exact name and end in `Options` before an optional `Attribute`. Prefer `QAContextNpgsqlDbContextOptionsAttribute`, including `NpgsqlDbContext` in the name. Concrete, closed DRN contexts must directly apply a custom `NpgsqlDbContextOptionsAttribute` descendant. Inherited options and framework defaults do not replace that declaration. Framework defaults remain exempt from naming checks. DRNSTRUCTURE007 and DRNPERSISTENCE009 own the options checks. Destination override reasons do not waive the folder or options checks.
 
 For each aggregate assigned to an Infra context, provide a concrete `SourceKnownRepository<TContext,TEntity>` implementing its Domain subdomain's repository interface. One implementation can serve multiple contexts in that Infra. Merely referencing a Domain project does not require all its repositories. DRNREPOSITORY004 uses DbSets, explicit inclusion and supported configuration evidence, respecting exclusion/Ignore. See [aggregate naming and contracts](../drn-sharedkernel/SKILL.md#repository-contract).
 
 Expose only `AggregateRoot` descendants through instance `DbSet<TEntity>` properties on `DrnContext<TContext>`. DRNPERSISTENCE008 includes inherited properties and closed generic substitutions. Keep child entities behind aggregate boundaries. This rule excludes the separate `DrnContextIdentity` hierarchy and does not change EF mapping or Set/GetEntities constraints.
 
-Use `DrnContext<TContext>` for the standard DRN runtime pattern. Provide the options constructor and parameterless constructor for migrations. Register via attribute scanning. Use the context type name for its connection-string key. Put entity configurations in the same assembly, in the context namespace or a child namespace.
+Use `DrnContext<TContext>` for the standard DRN runtime pattern. Provide the options constructor and parameterless constructor for migrations. Register via attribute scanning. Use the context type name for its connection-string key. The default scan discovers the owner's `Configurations` namespace in the context assembly.
 
 Application conventions require concrete application-owned EF contexts to implement `IDrnContext`, directly or through inheritance. Use a narrow justified DRNPERSISTENCE007 exception for specialized contexts. The interface alone does not establish provider, model or lifecycle correctness. Consult SharedKernel's installed `CONVENTIONS.md` for architecture rules and exceptions.
 
