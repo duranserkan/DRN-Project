@@ -35,14 +35,32 @@ public abstract class ClientErrorControllerBase(IScopedLog scopedLog, IDiagnosti
 
         var safe = payload with
         {
-            Message = sanitizer.SanitizeText(payload.Message), Source = sanitizer.SanitizeText(payload.Source),
-            Stack = sanitizer.SanitizeText(payload.Stack), Url = sanitizer.SanitizeUrl(payload.Url),
+            Message = sanitizer.SanitizeText(payload.Message), Source = CaptureSource(payload.Source),
+            Stack = sanitizer.SanitizeText(payload.Stack), Url = CaptureUrlOrigin(payload.Url),
             UserAgent = sanitizer.SanitizeText(payload.UserAgent), Timestamp = sanitizer.SanitizeText(payload.Timestamp)
         };
         scopedLog.AddPropertiesWithPolicy("ClientError", safe, CapturePolicy);
         scopedLog.AddWarning("Client-side error reported. See the grouped ClientError fields.");
 
         return Ok();
+    }
+
+    private string CaptureSource(string? source)
+    {
+        var candidate = source?.Trim() ?? string.Empty;
+        return candidate.Contains('/') || candidate.Contains('\\') || candidate.Contains('?') || candidate.Contains('#') ||
+               Uri.TryCreate(candidate, UriKind.Absolute, out _)
+            ? CaptureUrlOrigin(candidate)
+            : sanitizer.SanitizeText(source);
+    }
+
+    private string CaptureUrlOrigin(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return string.Empty;
+
+        return Uri.TryCreate(value, UriKind.Absolute, out var url) && url.Scheme is "http" or "https"
+            ? sanitizer.SanitizeUrl(url.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped))
+            : DiagnosticSanitizer.Redacted;
     }
 }
 

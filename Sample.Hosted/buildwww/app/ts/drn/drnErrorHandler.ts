@@ -38,7 +38,8 @@ function serializeReport(payload: Report, maxReportBytes: number) {
             if (encoder.encode(JSON.stringify(report)).byteLength <= maxReportBytes) low = middle;
             else high = middle - 1;
         }
-        report[field] = characters.slice(0, low).join('');
+        const shortened = characters.slice(0, low).join('');
+        report[field] = field === 'message' ? actionMessageOrFallback(shortened) : shortened;
         json = JSON.stringify(report);
     }
     return encoder.encode(json).byteLength <= maxReportBytes ? json : null;
@@ -259,10 +260,19 @@ function buildPayload(message: string, source: string, line: number, column: num
         const end = /[\uD800-\uDBFF]/.test(safe.charAt(maximum - 1)) ? maximum - 1 : maximum;
         return safe.slice(0, end);
     }
+    const normalizedSource = source.trim().replaceAll('\\', '/');
+    const hasSourceScheme = /^[a-z][a-z\d+.-]*:/i.test(normalizedSource);
+    const sourceIsUrl = hasSourceScheme || /[/#?]/.test(normalizedSource);
+    let sourceValue = source;
+    if (sourceIsUrl) {
+        sourceValue = normalizedSource;
+        if (sourceValue.startsWith('//')) sourceValue = 'https:' + sourceValue;
+        else if (!hasSourceScheme && !sourceValue.startsWith('/')) sourceValue = '/' + sourceValue;
+    }
     const payload = {
         clientErrorId: createClientErrorId(),
         message: field(message, 500),
-        source: field(source, 200),
+        source: field(sourceValue, 200, sourceIsUrl),
         line: line || 0,
         column: column || 0,
         stack: field(stack, 2000),
@@ -302,7 +312,7 @@ function reportUnhandledError(...[event, isRejection]: [ErrorEvent, false] | [Pr
             title: 'An unexpected error occurred',
             message: messageForUser,
             clientErrorId: payload.clientErrorId,
-            clientErrorDetails: notificationDetails(message, source, line, column, stack, payload.url),
+            clientErrorDetails: notificationDetails(message, payload.source, line, column, stack, payload.url),
             operation: 'Page error',
         });
         if (record) window.DRN.Toast?.show({ type: 'error', message: messageForUser, record: false });

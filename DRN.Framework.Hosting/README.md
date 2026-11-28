@@ -1076,7 +1076,41 @@ Hosting applies a 3,600-byte request body limit to `Report` before model binding
 
 With [DRN rate limiting](#rate-limiting) enabled, derived controllers share a sliding-window quota per authenticated user, per application instance. It defaults to five requests per 60 seconds. Set `ClientErrorPermitLimit` and `ClientErrorWindowSeconds` under `DrnAppFeatures:DrnRateLimit` and restart the app to change the quota. Excess requests receive HTTP 429 immediately.
 
-The handler requires a scoped user ID, rejects missing or blank messages, and writes accepted reports to the scoped `ClientError` log group. `clientErrorId` correlates browser feedback with the server log independently of the request trace ID. Bounded browser text can be retained in the log, including the message, stack, and page URL.
+The handler requires a scoped user ID and writes accepted reports to the scoped `ClientError` log group. `clientErrorId` correlates browser feedback with the server log independently of the request trace ID. For `url` and URL-valued `source`, capture retains the HTTP(S) origin only and substitutes a redaction marker when no supported origin is available. Ordinary source labels, messages, and stacks use bounded text capture.
+
+#### `ClientErrorPayload` JSON fields
+
+String length limits count UTF-16 code units. The request body limit counts bytes for the whole JSON payload.
+
+| Field | JSON type | Validation |
+| --- | --- | --- |
+| `clientErrorId` | string or null | Optional. A nonempty value must contain exactly 32 lowercase hexadecimal characters. |
+| `message` | string | Required and nonblank. Maximum 500. |
+| `source` | string | Defaults to empty. Maximum 200. |
+| `line` | integer or null | Optional signed 32-bit integer. |
+| `column` | integer or null | Optional signed 32-bit integer. |
+| `stack` | string | Defaults to empty. Maximum 2,000. |
+| `url` | string | Defaults to empty. Maximum 500. |
+| `userAgent` | string | Defaults to empty. Maximum 300. |
+| `timestamp` | string | Defaults to empty. Maximum 30. |
+| `diagnosticRedacted` | boolean or null | Optional. Indicates that the browser redacted diagnostic values. |
+| `diagnosticLimited` | boolean or null | Optional. Indicates that the browser applied diagnostic limits. |
+
+```json
+{
+  "clientErrorId": "0123456789abcdef0123456789abcdef",
+  "message": "The save action failed.",
+  "source": "user-action",
+  "line": null,
+  "column": null,
+  "stack": "Error: The save action failed.",
+  "url": "https://example.test/profile",
+  "userAgent": "Example Browser",
+  "timestamp": "2026-11-28T12:00:00Z",
+  "diagnosticRedacted": false,
+  "diagnosticLimited": false
+}
+```
 
 Override the protected `CapturePolicy` property to supply application-authored review metadata. The default policy records the exemption for `ClientError.ClientErrorId`. Use a predefined policy authored in code. Explicit classifications control runtime redaction. See the [diagnostic capture contract](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md).
 

@@ -10,8 +10,11 @@ namespace DRN.Test.Unit.Tests.Sample.Controller;
 public class ClientErrorSanitizationTests
 {
     [Theory]
-    [DataInlineUnit]
-    public void Typed_Reports_Should_Preserve_Unclassified_Text_Without_Reapplying_Browser_Name_Rules(DrnTestContextUnit services)
+    [DataInlineUnit("user-action", "user-action")]
+    [DataInlineUnit("app.js", "app.js")]
+    [DataInlineUnit("https://user:credential@cdn.example.test:8443/token/source-path?token=source-query", "https://cdn.example.test:8443/")]
+    [DataInlineUnit("app.js?token=source-query", "[redacted]")]
+    public void Typed_Reports_Should_Project_Url_Fields_And_Preserve_Text(DrnTestContextUnit services, string source, string expectedSource)
     {
         var user = Substitute.For<IScopedUser>();
         user.Id.Returns("user-id");
@@ -21,19 +24,22 @@ public class ClientErrorSanitizationTests
         var payload = new ClientErrorPayload
         {
             ClientErrorId = new string('a', 32),
-            Message = "Save failed password=message-probe; RecoveryCodes=[\"first-probe\",\"second-probe\"]; retry",
-            Stack = "Service.Save\nAuthorization: Bearer stack-probe", Url = "https://example.test/?token=url-probe",
+            Message = "Save failed at https://example.test/?token=message-probe",
+            Source = source,
+            Stack = "Service.Save\nhttps://example.test/token/stack-probe",
+            Url = "https://example.test:8443/token/page-path?token=page-query#page-fragment",
             DiagnosticLimited = true
         };
 
         controller.Report(payload).Should().BeOfType<OkResult>();
 
-        log.ToString().Should().Contain("url-probe");
+        log.ToString().Should().NotContain("page-path").And.NotContain("page-query").And.NotContain("page-fragment")
+            .And.NotContain("source-path").And.NotContain("source-query").And.NotContain("credential");
         log.GetLogs()["ClientError.Message"].Should().Be(payload.Message);
         log.GetLogs()["ClientError.ClientErrorId"].Should().Be(payload.ClientErrorId);
         log.GetLogs()["ClientError.DiagnosticLimited"].Should().Be(true);
         log.GetLogs()["ClientError.Stack"].Should().Be(payload.Stack);
-        log.GetLogs()["ClientError.Url"].Should().Be(payload.Url);
-        payload.Message.Should().Contain("message-probe");
+        log.GetLogs()["ClientError.Source"].Should().Be(expectedSource);
+        log.GetLogs()["ClientError.Url"].Should().Be("https://example.test:8443/");
     }
 }
