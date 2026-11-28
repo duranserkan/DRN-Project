@@ -5,7 +5,7 @@ using DRN.Framework.Utils.Data.Encodings;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Sample.Infra;
-using Sample.Infra.QA;
+using Sample.Infra.Databases.QA;
 
 namespace DRN.Test.Integration.Tests.Framework.EntityFramework;
 

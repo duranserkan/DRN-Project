@@ -1,7 +1,7 @@
 using DRN.Framework.Testing.Contexts.RabbitMQ;
 using Microsoft.EntityFrameworkCore;
 using Sample.Infra;
-using Sample.Infra.QA;
+using Sample.Infra.Databases.QA;
 
 namespace DRN.Test.Integration.Tests.Framework.Testing;
 

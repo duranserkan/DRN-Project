@@ -1,4 +1,4 @@
-using Sample.Infra.QA;
+using Sample.Infra.Databases.QA;
 
 namespace DRN.Test.Integration.Tests.Sample.Infra.QA;
 

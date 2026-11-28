@@ -11,7 +11,7 @@ using Category = Sample.Domain.QA.Category.CategoryEntity;
 using Sample.Domain.QA.Tag;
 using Tag = Sample.Domain.QA.Tag.TagEntity;
 using Sample.Infra;
-using Sample.Infra.QA;
+using Sample.Infra.Databases.QA;
 
 namespace DRN.Test.Integration.Tests.Sample.Infra.QA.Repositories;
 

@@ -13,7 +13,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using Sample.Hosted.Filters;
-using Sample.Infra.QA;
+using Sample.Infra.Databases.QA;
 using NexusGet = DRN.Nexus.Hosted.Helpers.Get;
 // ReSharper disable AccessToDisposedClosure
 // ReSharper disable ShortLivedHttpClient

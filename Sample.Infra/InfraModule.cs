@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
-using Sample.Infra.SampleIdentity;
+using Sample.Infra.Databases.SampleIdentity;
 using Sample.Utils;
 
 namespace Sample.Infra;

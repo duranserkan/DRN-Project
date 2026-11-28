@@ -14,7 +14,7 @@ using Sample.Contract.QA.Categories;
 using Sample.Domain.QA.Category;
 using Sample.Domain.QA.Tag;
 using Sample.Hosted.Controllers.QA;
-using Sample.Infra.QA;
+using Sample.Infra.Databases.QA;
 using Swashbuckle.AspNetCore.Swagger;
 
 namespace DRN.Test.Integration.Tests.Sample.Controller.QA;
