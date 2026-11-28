@@ -240,6 +240,15 @@ internal static class CodeFixSymbolFacts
         return ResolveOwnerKey(type, ns[(rootNamespace.Length + 1)..].Split('.'), layout);
     }
 
+    internal static OwnerKey? ResolveDatabaseOwner(INamedTypeSymbol context, string rootNamespace,
+        ConventionGenerationPreflight.ProjectLayout layout)
+    {
+        var databaseRoot = rootNamespace + "." + ConventionNames.Databases;
+        var owner = ResolveNamespaceOwnerKey(context, databaseRoot, layout);
+        return owner is not null && context.ContainingNamespace.ToDisplayString() == databaseRoot + "." + owner.NamespacePrefix
+            ? owner : null;
+    }
+
     internal static OwnerKey? ResolveSuffixOwnerKey(INamedTypeSymbol type, string suffix,
         ConventionGenerationPreflight.ProjectLayout layout) =>
         layout.Valid ? ResolveOwnerKey(type, suffix.Split('.'), layout) : null;

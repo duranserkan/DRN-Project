@@ -10,6 +10,8 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 * SourceKnown application services and pure `IDomainService` implementations require transient registrations.
 
+* Aggregate review plans target contexts directly under `Databases/<owner>/` and list the corresponding repository, configuration and migration directories.
+
 * The repository method refactoring generates a transient forwarding service directly in `Services/<owner>/` and requires transient registration support in the target project.
 
 * DRNDTO006 also checks the concrete HTTP model arguments of SourceKnown controllers when actions are disabled.

@@ -44,14 +44,14 @@ Select an existing Domain aggregate identifier to request **Create aggregate rev
 
 This example assumes the explicitly selected application is `Shop`, subdomain Sales, Infra namespace `Shop.Infra`, and new context `SalesContext`. Replace these values with the reviewed selection. Do not apply it to rename an existing persisted context.
 
-File `Shop.Infra/Sales/SalesContext.cs`:
+File `Shop.Infra/Databases/Sales/SalesContext.cs`:
 
 ```csharp
 using DRN.Framework.EntityFramework.Context;
 using DRN.Framework.EntityFramework.Attributes;
 using Microsoft.EntityFrameworkCore;
 
-namespace Shop.Infra.Sales;
+namespace Shop.Infra.Databases.Sales;
 
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = false)]
 public class SalesContextNpgsqlDbContextOptionsAttribute : NpgsqlDbContextOptionsAttribute
@@ -70,13 +70,13 @@ public class SalesContext : DrnContext<SalesContext>
 
 The existing DRN base supplies its normal convention/default path. It is an example, not a mandatory base class. Enabled application conventions require concrete application contexts to implement `IDrnContext`, including inherited implementations. The interface alone is not proof of runtime safeguards. Concrete DRN contexts must directly apply a custom options attribute. Prefer a name such as `SalesContextNpgsqlDbContextOptionsAttribute`. Add configuration overrides only for actual selected values.
 
-The conventional `Sales/Repositories` and `Sales/Migrations` destinations need no project entry. An explicit declaration remains supported when needed to resolve ambiguity:
+The conventional `Databases/Sales/Repositories` and `Databases/Sales/Migrations` destinations need no project entry. An explicit declaration remains supported when needed to resolve ambiguity:
 
 ```xml
 <ItemGroup>
-  <DrnConventionContext Include="Shop.Infra.Sales.SalesContext"
-                        Repositories="Sales/Repositories"
-                        Migrations="Sales/Migrations" />
+  <DrnConventionContext Include="Shop.Infra.Databases.Sales.SalesContext"
+                        Repositories="Databases/Sales/Repositories"
+                        Migrations="Databases/Sales/Migrations" />
 </ItemGroup>
 ```
 
@@ -84,14 +84,14 @@ Project-name tokens supply roles without custom properties or an application-roo
 
 ## Optional entity configuration
 
-The user must select the existing entity and target context. This example assumes `Shop.Domain.Sales.Order.OrderEntity` already exists and its mapping is attribute-based. File `Shop.Infra/Sales/Configurations/OrderConfig.cs`:
+The user must select the existing entity and target context. This example assumes `Shop.Domain.Sales.Order.OrderEntity` already exists and its mapping is attribute-based. File `Shop.Infra/Databases/Sales/Configurations/OrderConfig.cs`:
 
 ```csharp
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Shop.Domain.Sales.Order;
 
-namespace Shop.Infra.Sales.Configurations;
+namespace Shop.Infra.Databases.Sales.Configurations;
 
 public sealed class OrderConfig : IEntityTypeConfiguration<OrderEntity>
 {
@@ -110,8 +110,8 @@ Contexts in the global namespace are not configuration-generation candidates.
 An intended association can be declared explicitly:
 
 ```xml
-<DrnConventionConfiguration Include="Shop.Infra.Sales.Configurations.OrderConfig"
-                            Context="Shop.Infra.Sales.SalesContext" />
+<DrnConventionConfiguration Include="Shop.Infra.Databases.Sales.Configurations.OrderConfig"
+                            Context="Shop.Infra.Databases.Sales.SalesContext" />
 ```
 
 ## Optional repository
@@ -134,7 +134,7 @@ namespace Shop.Domain.Sales.Order;
 public interface IOrderRepository : ISourceKnownRepository<OrderEntity>;
 ```
 
-File `Shop.Infra/Sales/Repositories/OrderRepository.cs`:
+File `Shop.Infra/Databases/Sales/Repositories/OrderRepository.cs`:
 
 ```csharp
 using DRN.Framework.EntityFramework.Domain;
@@ -142,7 +142,7 @@ using DRN.Framework.Utils.DependencyInjection.Attributes;
 using DRN.Framework.Utils.Entity;
 using Shop.Domain.Sales.Order;
 
-namespace Shop.Infra.Sales.Repositories;
+namespace Shop.Infra.Databases.Sales.Repositories;
 
 [Scoped<IOrderRepository>]
 public class OrderRepository(SalesContext context, IEntityUtils utils)
