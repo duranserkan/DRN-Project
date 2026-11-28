@@ -19,6 +19,7 @@ async function fixture() {
         toastFails: false,
         beaconAccepted: true,
         reportOwner: 'account-a',
+        reportByteLimit: undefined as string | undefined,
         duringPublish: null as (() => void) | null,
     };
     let timestamp = Date.now();
@@ -51,7 +52,12 @@ async function fixture() {
         document: {
             querySelector: (selector: string) =>
                 selector === '[data-notification-context]'
-                    ? { dataset: { notificationOwner: state.reportOwner } }
+                    ? {
+                          dataset: {
+                              notificationOwner: state.reportOwner,
+                              clientErrorMaxRequestBodyBytes: state.reportByteLimit,
+                          },
+                      }
                     : { content: '/app/' },
         },
         navigator: {
@@ -223,8 +229,13 @@ test('actions tolerate missing or failing feedback services', async () => {
     assert.equal(handler.reportActionError(new Error('Original failure'), { operation: 'Save' }), null);
 });
 
-test('UTF-8 and JSON escaping stay within the byte budget on both transports', async () => {
+test.each([
+    { renderedLimit: undefined, maxBytes: 3600 },
+    { renderedLimit: '800', maxBytes: 800 },
+    { renderedLimit: '0', maxBytes: 3600 },
+])('UTF-8 reports fit $maxBytes bytes with cap $renderedLimit', async ({ renderedLimit, maxBytes }) => {
     const { state, handler, window, reports, notifications, listeners, nextWindow } = await fixture();
+    state.reportByteLimit = renderedLimit;
     for (const accepted of [true, false]) {
         state.beaconAccepted = accepted;
         for (const character of ['a', '界', '😀', '\u0001']) {
@@ -238,7 +249,7 @@ test('UTF-8 and JSON escaping stay within the byte budget on both transports', a
             assert.ok(record);
             assert.equal(reports.length, reportsBefore + 1);
             const body = reports.at(-1)!.body;
-            assert.ok(body.size <= 3600);
+            assert.ok(body.size <= maxBytes);
             const payload = JSON.parse(await body.text());
             assert.equal(payload.clientErrorId, record.clientErrorId);
             assert.ok(payload.message.length > 0);
@@ -249,11 +260,28 @@ test('UTF-8 and JSON escaping stay within the byte budget on both transports', a
             listeners.error({ message: error.message, filename: character.repeat(200), error });
             assert.equal(reports.length, reportsBefore + 2);
             const globalBody = reports.at(-1)!.body;
-            assert.ok(globalBody.size <= 3600);
+            assert.ok(globalBody.size <= maxBytes);
             const globalPayload = JSON.parse(await globalBody.text());
             assert.equal(globalPayload.clientErrorId, notifications.at(-1)!.clientErrorId);
         }
     }
+});
+
+test('reporting uses the latest rendered byte limit and keeps feedback when no report fits', async () => {
+    const { handler, reports, state, toasts } = await fixture();
+    const error = new Error('Save failed');
+    error.stack = '界'.repeat(2000);
+
+    state.reportByteLimit = '7200';
+    const report = handler.reportActionError(error, { operation: 'Save' });
+    assert.ok(report);
+    assert.equal(reports.length, 1);
+    assert.ok(reports[0]!.body.size > 3600 && reports[0]!.body.size <= 7200);
+
+    state.reportByteLimit = '1';
+    assert.ok(handler.reportActionError(error, { operation: 'Save' }));
+    assert.equal(reports.length, 1);
+    assert.equal(toasts.length, 2);
 });
 
 test('action and global diagnostics redact URL secrets and report truncation', async () => {

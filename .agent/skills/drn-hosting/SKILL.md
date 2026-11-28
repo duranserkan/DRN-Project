@@ -78,6 +78,16 @@ README **Rate Limiting** and **Telemetry** own settings, examples, metrics, and 
 - Use stable user IDs plus scheme, not display names. Scoped rules use `IScopedUser`/`RateLimitFor`. Preload policy data for sync evaluation. Pass immutable values to partition factories, never captured `HttpContext` or scoped services.
 - Rejected IP/partition fields log keyed hashes (`PlainText` only for controlled dev/encrypted audit sinks). State is process-local. Hard multi-replica quotas require edge or custom distributed enforcement, not `HybridCache` alone.
 
+## HTMX Toast Notifications
+
+Use `SendToast` from `DRN.Framework.Hosting.Extensions` before the response starts. Apps supply the `showToast` browser listener. See README **HTMX Toast Notifications** for header behavior.
+
+## Browser Error Reports
+
+Derive from `ClientErrorControllerBase` and define the app route prefix. The base supplies `[Authorize]`, `[ApiController]` validation, and virtual `POST Report`. Set `DrnAppFeatures:ClientErrorMaxRequestBodyBytes` to change the 3,600-byte default. Derived controllers share a per-user sliding window when DRN rate limiting is enabled. Configure `ClientErrorPermitLimit` and `ClientErrorWindowSeconds` in `DrnAppFeatures:DrnRateLimit`. README **Browser Error Reports** owns the contract.
+
+Override `CapturePolicy` for code-defined review metadata. Explicit classifications control runtime redaction.
+
 ## TagHelpers
 
 Activate in `_ViewImports.cshtml`:

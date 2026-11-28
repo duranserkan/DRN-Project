@@ -1,7 +1,7 @@
 using System.Text.Json;
-using Sample.Hosted.Extensions;
+using DRN.Framework.Hosting.Extensions;
 
-namespace DRN.Test.Unit.Tests.Sample;
+namespace DRN.Test.Unit.Tests.Framework.Hosting;
 
 public class HttpResponseToastTests
 {

@@ -2,16 +2,17 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
-namespace Sample.Hosted.Extensions;
+namespace DRN.Framework.Hosting.Extensions;
 
 /// <summary>
 /// Extension methods for sending toast notifications to the client via HTMX HX-Trigger headers.
-/// The client-side notification handler renders the showToast event.
+/// The application supplies a client-side listener for the showToast event.
 /// </summary>
 public static class HttpResponseToastExtensions
 {
     private const string HxTriggerHeader = "HX-Trigger";
     private const string ToastEvent = "showToast";
+    private const string TargetPropertyName = "target";
 
     /// <summary>
     /// Sets the showToast event in the HX-Trigger header while preserving other events.
@@ -58,7 +59,7 @@ public static class HttpResponseToastExtensions
     private static void PreserveInheritedTarget(JsonObject triggers)
     {
         if (!triggers.TryGetPropertyValue(ToastEvent, out var toast, out var toastIndex) ||
-            toast is not JsonObject toastDetails || !toastDetails.TryGetPropertyValue("target", out var target))
+            toast is not JsonObject toastDetails || !toastDetails.TryGetPropertyValue(TargetPropertyName, out var target))
             return;
 
         // HTMX carries the target forward, so only the next event needs to set it.
@@ -69,13 +70,13 @@ public static class HttpResponseToastExtensions
         var nextEvent = triggers.GetAt(nextIndex).Value;
         if (nextEvent is JsonObject details)
         {
-            if (!details.ContainsKey("target"))
-                details["target"] = target?.DeepClone();
+            if (!details.ContainsKey(TargetPropertyName))
+                details[TargetPropertyName] = target?.DeepClone();
             return;
         }
 
         // HTMX exposes non-object details through the value property.
-        triggers.SetAt(nextIndex, new JsonObject { ["value"] = nextEvent?.DeepClone(), ["target"] = target?.DeepClone() });
+        triggers.SetAt(nextIndex, new JsonObject { ["value"] = nextEvent?.DeepClone(), [TargetPropertyName] = target?.DeepClone() });
     }
 
     /// <summary>Sends a success toast.</summary>
@@ -96,7 +97,7 @@ public static class HttpResponseToastExtensions
 }
 
 /// <summary>
-/// Toast severity types matching the client-side DRN.Toast ICON_MAP keys.
+/// Toast severity types supported by the showToast event.
 /// </summary>
 public enum ToastType
 {

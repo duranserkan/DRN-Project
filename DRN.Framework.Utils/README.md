@@ -432,6 +432,7 @@ This JSON shows Development defaults. Replace `SeedKey` with private key materia
     "SeedKey": "Peace at home! Peace in the world! - Mustafa Kemal Atatürk (1931)",
     "DisableRequestBuffering": false,
     "MaxRequestBufferingSize": 0,
+    "ClientErrorMaxRequestBodyBytes": 3600,
     "DrnRateLimit": {
       "Disabled": false,
       "TokenLimit": 250,
@@ -442,7 +443,9 @@ This JSON shows Development defaults. Replace `SeedKey` with private key materia
       "PreAuthTokensPerPeriod": 2500,
       "PostAuthTokenLimit": 0,
       "PostAuthReplenishmentSeconds": 0,
-      "PostAuthTokensPerPeriod": 0
+      "PostAuthTokensPerPeriod": 0,
+      "ClientErrorPermitLimit": 5,
+      "ClientErrorWindowSeconds": 60
     }
   }
 }
@@ -480,6 +483,7 @@ Changing `SeedKey` changes app-specific names, rate-limit keyed hashes, Developm
 | `UseMonotonicDateTimeProvider` | `bool` | `false` | Reserved experimental flag for monotonic time-provider behavior data; it is not wired as a provider switch. |
 | `DisableRequestBuffering` | `bool` | `false` | Disables request body buffering entirely. Use for high-throughput services (e.g., file upload endpoints). |
 | `MaxRequestBufferingSize` | `int` | `0` (→ 30,000) | Maximum request body size to buffer in bytes. Values below 10,000 are ignored; 0 uses the 30,000-byte default. |
+| `ClientErrorMaxRequestBodyBytes` | `int` | `3600` | Maximum request body size in bytes for Hosting's browser error report action. Must be positive. |
 | `DrnRateLimit.Disabled` | `bool` | `false` | Disables both pre-auth and post-auth DRN Hosting rate limiting layers. |
 | `DrnRateLimit.PartitionLogMode` | `RateLimitPartitionLogMode` | `KeyedHash` | Controls rejected IP/partition logging. `KeyedHash` logs deterministic keyed hashes for correlation; `PlainText` logs raw values and should be limited to controlled development or dedicated audit sinks. |
 | `DrnRateLimit.TokenLimit` | `int` | `250` | Token bucket burst capacity. Must be positive. |
@@ -491,6 +495,8 @@ Changing `SeedKey` changes app-specific names, rate-limit keyed hashes, Developm
 | `DrnRateLimit.PostAuthTokenLimit` | `int` | `0` | Optional post-auth burst capacity. 0 inherits `TokenLimit`. |
 | `DrnRateLimit.PostAuthReplenishmentSeconds` | `int` | `0` | Optional post-auth replenishment period. 0 inherits `ReplenishmentSeconds`. |
 | `DrnRateLimit.PostAuthTokensPerPeriod` | `int` | `0` | Optional post-auth tokens per period. 0 inherits `TokensPerPeriod`. |
+| `DrnRateLimit.ClientErrorPermitLimit` | `int` | `5` | Requests per authenticated user across client error controllers in each sliding window. Must be positive. |
+| `DrnRateLimit.ClientErrorWindowSeconds` | `int` | `60` | Client error sliding window length in seconds. Must be positive. |
 
 > [!TIP]
 > Request buffering and rate limiting settings are consumed by `DRN.Framework.Hosting`. See the [Hosting README](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Hosting/README.md) for middleware details.

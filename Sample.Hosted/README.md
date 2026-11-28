@@ -167,9 +167,9 @@ try {
 
 The reporter creates one notification and a brief toast. Its `clientErrorId` is shared with any backend report and retained in the backend scoped log. This is a correlation reference, not a distributed trace ID. Provide only safe public text in `message` and `operation`. Select Show details to reveal client-side diagnostic messages, sources, line and column, page URLs, and stacks as selectable text. Select Hide details to collapse them again. These searchable `clientErrorDetails` retain the original browser values except for page URLs, which use diagnostic URL redaction before display or persistence. Details are limited to 4,000 characters. They follow the notification's account isolation, persistence, and retention limits. Reports sent to the server continue to use diagnostic capture with redaction. Action diagnostics show the message from an `Error` or the text of a thrown primitive, including `0` and `false`. Empty or whitespace-only messages appear as `Action failed`, as do other objects, functions, `null`, and `undefined`. Toasts keep the public message. `persist: false` keeps the notification in memory. Use `DRN.Problem.show` for backend Problem Details rather than reporting the same failure again as a browser error. Backend exception details are not included.
 
-The server captures ClientErrorPayload using explicit annotations and capture budgets. It does not repeat browser name checks or apply configured runtime paths. Unclassified string fields, including Url, retain their values. Explicitly classified properties remain redacted. Browser data carries no server classification authority.
+The server uses Hosting's `ClientErrorControllerBase` and `ClientErrorPayload`. Unclassified string fields can retain their values within the capture limits. Browser data carries no server classification authority. See [Browser Error Reports](../DRN.Framework.Hosting/README.md#browser-error-reports) for the server contract.
 
-Action reporting returns `null` when notification services are unavailable or feedback fails, so a reporting error does not replace the original failure. Serialized reports are capped at 3,600 UTF-8 bytes, including JSON escaping, loss flags, and the client error reference. Diagnostics are sanitized before clipping. `diagnosticRedacted` and `diagnosticLimited` describe browser capture; the server independently enforces its policy.
+Action reporting returns `null` when notification services are unavailable or feedback fails, so a reporting error does not replace the original failure. The browser uses the rendered `DrnAppFeatures:ClientErrorMaxRequestBodyBytes` value for its UTF-8 payload cap, including JSON escaping, loss flags, and the client error reference. It falls back to 3,600 bytes if the rendered value is missing or invalid. If the minimum payload cannot fit, local feedback still appears. Diagnostics are sanitized before clipping. `diagnosticRedacted` and `diagnosticLimited` describe browser capture. The server independently enforces its own limit.
 
 `DRN.Diagnostics` imports the shared catalog at bundle time. Application JavaScript can call `DRN.Diagnostics.configure({ sensitiveFieldPaths: ['Checkout.Value'] })` to extend browser rules. Backend configuration is not sent automatically. Backend runtime uses explicit attributes or dictionary classifications instead of name rules. Free text remains bounded without content scanning. See the [diagnostic contract](../DRN.Framework.Utils/Logging/Diagnostics/README.md). Browser script changes require the normal frontend bundle build before deployment.
 
@@ -183,7 +183,7 @@ Reports remain best effort, with a shared browser limit of five reports per minu
 
 The browser sends diagnostics only when the rendered notification context identifies a signed-in account and the store is not suspended. Reports before that context is available are skipped. A reference may have no backend report when offline, unauthenticated, or throttled. Reporting failures do not prevent local feedback. Suspended accounts receive no new history entries.
 
-The endpoint independently requires authentication. `ClientErrorRateLimitRule` composes with [DRN's rate limiting](../DRN.Framework.Hosting/README.md#rate-limiting) to apply a per-user sliding-window limit of five requests per minute per application instance, with no queue and HTTP 429 on rejection. Keep framework rate limiting enabled for this server limit to apply.
+The endpoint requires authentication and uses Hosting's shared client-error quota when DRN rate limiting is enabled. See [Browser Error Reports](../DRN.Framework.Hosting/README.md#browser-error-reports) for the server limits.
 
 ## Notification history
 
@@ -246,7 +246,9 @@ DRN.Toast.show({ type: 'warning', message: 'Review this operation.', persist: fa
 DRN.Notifications.publish({ type: 'info', title: 'Report ready', message: 'Open Reports to view it.' });
 ```
 
-Server handlers can use `SendToast` for immediate `HX-Trigger: showToast` feedback. Replacing a toast preserves other events and their inherited targets. If the existing trigger JSON is malformed, the response sends only the toast event. A Problem Details body takes precedence over a toast header. Other error responses display a nonempty string toast message when supplied, or a generic error otherwise. Use `DRN.Toast.show` for client feedback. Delayed `showToast` DOM events are unsupported. See the [notification API declarations](buildwww/types/drnNotifications.types.ts) for available options and history operations.
+Server handlers can import `DRN.Framework.Hosting.Extensions` to use `SendToast` for immediate feedback. See [HTMX toast notifications](../DRN.Framework.Hosting/README.md#htmx-toast-notifications) for the server contract.
+
+A Problem Details body takes precedence over a toast header. Other error responses display a nonempty string toast message when supplied, or a generic error otherwise. Use `DRN.Toast.show` for client feedback. Delayed `showToast` DOM events are unsupported. See the [notification API declarations](buildwww/types/drnNotifications.types.ts) for available options and history operations.
 
 ## Frontend assets
 

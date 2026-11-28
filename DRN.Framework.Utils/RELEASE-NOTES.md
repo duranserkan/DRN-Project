@@ -15,6 +15,8 @@ Targets .NET 11 with Microsoft.Extensions and System dependencies upgraded to 11
 *   **Scoped public errors**: Added `ScopeContext.Problem` for public Problem Details defaults and `ExceptionFor`-matching throwing helpers.
 *   **HTTP diagnostics**: Flurl exception logs sanitize URLs, proxy headers, and bounded error-body capture. Added `AddLinkerdProxyDiagnostics` for explicitly handled responses.
 *   **Property discovery**: Added `GetPropertiesOfType<T>` to find properties with an exact declared type.
+*   **Client error rate limiting**: Added `DrnRateLimit.ClientErrorPermitLimit` and `ClientErrorWindowSeconds` for Hosting's per-user browser error quota. Defaults are five requests per 60 seconds.
+*   **Client error request size**: Added `DrnAppFeatures.ClientErrorMaxRequestBodyBytes` for Hosting's browser error report action. Defaults to 3,600 bytes.
 
 ### Changed
 

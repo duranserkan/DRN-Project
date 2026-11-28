@@ -1,6 +1,6 @@
 using System.Net.Http.Json;
+using DRN.Framework.Hosting.Controllers;
 using DRN.Test.Integration.Tests.Sample.Controller.Helpers;
-using Sample.Hosted.Controllers.Sample;
 
 namespace DRN.Test.Integration.Tests.Sample.Controller;
 
@@ -8,7 +8,7 @@ public class ClientErrorControllerTests
 {
     [Theory]
     [DataInline]
-    public async Task Reports_Should_Require_Authentication_And_Limit_Each_User(DrnTestContext context)
+    public async Task Reports_Should_Require_Authentication_Validate_Payloads_And_Limit_Each_User(DrnTestContext context)
     {
         context.AddToConfiguration("DrnAppFeatures:DrnRateLimit:Disabled", "false");
         using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
@@ -38,5 +38,8 @@ public class ClientErrorControllerTests
             Url = "https://example.test/?token=direct-url-probe", DiagnosticRedacted = false, DiagnosticLimited = true
         });
         otherUser.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var invalid = await client.PostAsJsonAsync(path, payload with { ClientErrorId = "invalid" });
+        invalid.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 }

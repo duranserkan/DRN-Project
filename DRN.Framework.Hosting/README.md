@@ -33,6 +33,7 @@
 - [Endpoint Management](#endpoint-management)
 - [Razor TagHelpers](#razor-taghelpers)
 - [Developer Diagnostics](#developer-diagnostics)
+- [Browser Error Reports](#browser-error-reports)
 - [API Failure Responses](#api-failure-responses)
 - [Modern HTTP Standards](#modern-http-standards)
 - [Static Asset Compression](#static-asset-compression)
@@ -637,6 +638,7 @@ Configure defaults under `DrnAppFeatures:DrnRateLimit`. Read them through `IAppS
 | `TokenLimit`, `ReplenishmentSeconds`, `TokensPerPeriod` | `250`, `60`, `250` | Shared fallback | Base token bucket values for both phases. |
 | `PreAuthTokenLimit`, `PreAuthReplenishmentSeconds`, `PreAuthTokensPerPeriod` | `2500`, `60`, `2500` | Pre-auth | Coarse IP limits before authentication. `0` inherits the shared value. |
 | `PostAuthTokenLimit`, `PostAuthReplenishmentSeconds`, `PostAuthTokensPerPeriod` | `0`, `0`, `0` | Post-auth | Authenticated user or anonymous IP limits after `ScopedUserMiddleware`. `0` inherits the shared value. |
+| `ClientErrorPermitLimit`, `ClientErrorWindowSeconds` | `5`, `60` | Post-auth | Shared per-user sliding-window quota for [browser error reports](#browser-error-reports). Both values must be positive. |
 
 #### Rule Extension Points
 
@@ -1066,6 +1068,18 @@ When generated, the report can include:
 -   Environment details and configuration snapshots.
 -   Scoped logs leading up to the crash.
 
+### Browser Error Reports
+
+Derive an application controller from `ClientErrorControllerBase` in `DRN.Framework.Hosting.Controllers` and define its route prefix. The base supplies `[Authorize]`, `[ApiController]` model validation, and `POST Report`. Override `Report` to customize handling and call `base.Report(payload)` to retain the default processing.
+
+Hosting applies a 3,600-byte request body limit to `Report` before model binding. Set the positive integer `DrnAppFeatures:ClientErrorMaxRequestBodyBytes` and restart the app to change it. Explicit request-size metadata on an action override takes precedence.
+
+With [DRN rate limiting](#rate-limiting) enabled, derived controllers share a sliding-window quota per authenticated user, per application instance. It defaults to five requests per 60 seconds. Set `ClientErrorPermitLimit` and `ClientErrorWindowSeconds` under `DrnAppFeatures:DrnRateLimit` and restart the app to change the quota. Excess requests receive HTTP 429 immediately.
+
+The handler requires a scoped user ID, rejects missing or blank messages, and writes accepted reports to the scoped `ClientError` log group. `clientErrorId` correlates browser feedback with the server log independently of the request trace ID. Bounded browser text can be retained in the log, including the message, stack, and page URL.
+
+Override the protected `CapturePolicy` property to supply application-authored review metadata. The default policy records the exemption for `ClientError.ClientErrorId`. Use a predefined policy authored in code. Explicit classifications control runtime redaction. See the [diagnostic capture contract](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md).
+
 ### API Failure Responses
 
 DRN Hosting returns `application/problem+json` for API failures with any 4xx or 5xx status (400 through 599). This covers MVC and typed problems, validation, exceptions, and empty authentication, authorization, rate-limit, and missing-route responses. The format applies in every environment, regardless of the Accept header.
@@ -1158,6 +1172,12 @@ services.Configure<DrnApiErrorOptions>(options => options.HandleHtmxRequests = t
 Authentication, cookie redirects, endpoint opt-outs, and custom non-problem bodies retain their existing behavior. Normal navigation uses browser error pages and Development diagnostics. Opted-in HTMX exceptions return Problem Details instead of invoking `WriteProductionErrorResponseAsync` or displaying the Development exception page.
 
 Razor handlers choose validation representation explicitly. `Page()` with invalid ModelState retains HTML. To select JSON, return an `ObjectResult` containing `ValidationProblemDetails(ModelState)` with status 400 or 422. Use safe public messages, exact posted field names, and an empty key for form-level errors. The browser client must present Problem Details as data and explicitly support any HTML validation swaps. See the [Sample error handling conventions](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/README.md#error-handling-conventions) for examples.
+
+#### HTMX Toast Notifications
+
+Import `DRN.Framework.Hosting.Extensions` and call `Response.SendToastSuccess("Saved.")` before the response starts. Use `SendToast` to choose a `ToastType` and optionally set the duration in milliseconds.
+
+The extension writes a `showToast` event to `HX-Trigger`. Each call replaces the previous toast and preserves the other events and their inherited targets. Malformed trigger JSON is replaced with a header containing only the toast. The app supplies a browser listener that renders the event. See [Sample notifications](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/README.md#notification-history) for a client example.
 
 ### Custom Error Pages
 

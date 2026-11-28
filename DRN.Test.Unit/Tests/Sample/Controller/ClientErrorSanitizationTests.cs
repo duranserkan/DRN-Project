@@ -1,3 +1,4 @@
+using DRN.Framework.Hosting.Controllers;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Logging.Diagnostics;
 using DRN.Framework.Utils.Scope;
