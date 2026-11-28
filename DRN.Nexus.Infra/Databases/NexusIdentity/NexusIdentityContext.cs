@@ -2,7 +2,7 @@ using DRN.Framework.EntityFramework.Context.Identity;
 using DRN.Nexus.Domain.NexusIdentity.Users;
 using Microsoft.EntityFrameworkCore;
 
-namespace DRN.Nexus.Infra.NexusIdentity;
+namespace DRN.Nexus.Infra.Databases.NexusIdentity;
 
 //https://learn.microsoft.com/en-us/aspnet/core/security/authentication/identity-api-authorization
 [NexusIdentityContextNpgsqlDbContextOptions]

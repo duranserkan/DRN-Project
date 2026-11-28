@@ -1,7 +1,7 @@
 using DRN.Framework.EntityFramework.Context;
 using DRN.Framework.SharedKernel.Domain;
 using DRN.Nexus.Domain.NexusIdentity.Users;
-using DRN.Nexus.Infra.NexusIdentity;
+using DRN.Nexus.Infra.Databases.NexusIdentity;
 using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -55,7 +55,7 @@ public sealed class SourceKnownNormalizationModelTests
     [Theory]
     [DataInlineUnit("QA", "Sample.Infra.QA.QAContext", "Sample.Infra.QA.Migrations.QAContextModelSnapshot", "qa_context", "qa_context_history")]
     [DataInlineUnit("SampleIdentity", "Sample.Infra.SampleIdentity.SampleIdentityContext", "Sample.Infra.SampleIdentity.Migrations.SampleIdentityContextModelSnapshot", "sample_identity_context", "sample_identity_context_history")]
-    [DataInlineUnit("NexusIdentity", "DRN.Nexus.Infra.NexusIdentity.NexusIdentityContext", "DRN.Nexus.Infra.NexusIdentity.Migrations.NexusIdentityContextModelSnapshot", "nexus_identity_context", "nexus_identity_context_history")]
+    [DataInlineUnit("NexusIdentity", "DRN.Nexus.Infra.Databases.NexusIdentity.NexusIdentityContext", "DRN.Nexus.Infra.Databases.NexusIdentity.Migrations.NexusIdentityContextModelSnapshot", "nexus_identity_context", "nexus_identity_context_history")]
     [DataInlineUnit("DataProtection", "Sample.Infra.DrnDataProtection.DrnDataProtectionContext", "Sample.Infra.DrnDataProtection.Migrations.DrnDataProtectionContextModelSnapshot", "__drn_data_protection_context", "drn_data_protection_context_history")]
     public void Context_Snapshot_Schema_And_History_Identities_Should_Remain_Stable(string selection, string contextName,
         string snapshotName, string schema, string historyTable)

@@ -7,6 +7,7 @@ internal static class ConventionNames
 {
     internal const string ProjectLayout = "Project";
     internal const string FoldersLayout = "Folders";
+    internal const string Databases = "Databases";
     internal const string MetadataPrefix = "DRN.Conventions.";
     internal const string ProjectNameMetadataKey = MetadataPrefix + "ProjectName";
     internal const string RootNamespaceMetadataKey = MetadataPrefix + RootNamespaceProperty;

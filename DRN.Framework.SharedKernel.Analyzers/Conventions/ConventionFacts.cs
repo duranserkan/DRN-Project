@@ -595,7 +595,8 @@ internal sealed partial class ConventionFacts
     internal static int OwnerSegmentOffset(string role, string[] parts) =>
         parts.Length > 0 &&
         (role == ConventionArchitecture.Hosted && parts[0] is "Controllers" or "Pages" ||
-         role == ConventionArchitecture.Application && parts[0] == "Services")
+         role == ConventionArchitecture.Application && parts[0] == "Services" ||
+         role == ConventionArchitecture.Infra && parts[0] == ConventionNames.Databases)
             ? 1
             : 0;
 

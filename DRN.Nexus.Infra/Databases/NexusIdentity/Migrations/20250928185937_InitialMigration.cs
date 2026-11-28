@@ -4,7 +4,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 
 #nullable disable
 
-namespace DRN.Nexus.Infra.NexusIdentity.Migrations
+namespace DRN.Nexus.Infra.Databases.NexusIdentity.Migrations
 {
     /// <inheritdoc />
     public partial class InitialMigration : Migration
