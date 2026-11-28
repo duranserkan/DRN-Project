@@ -175,7 +175,7 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
         if (context.ContainingNamespace.IsGlobalNamespace || !HasMembership(context, entity, compilation) ||
             context.DeclaringSyntaxReferences.Length == 0) return null;
         var contextNamespace = context.ContainingNamespace.ToDisplayString();
-        var contextOwner = ResolveNamespaceOwnerKey(context, home.Namespace, home.Layout);
+        var contextOwner = ResolveDatabaseOwner(context, home.Namespace, home.Layout);
         if (!ValidNamespace(contextNamespace) || contextOwner is null ||
             ResolveCompatibleContextOwner(context, contextOwner, infraInputs, compilation, token) is not { } effectiveContextOwner ||
             !effectiveContextOwner.MatchesAcrossLayers(entityOwner)) return null;
@@ -203,7 +203,7 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
         ConventionGenerationPreflight.ProjectLayout infraLayout, CompilationUnitSyntax infraInputs, CancellationToken token) =>
         affected.Any(item => SymbolEqualityComparer.Default.Equals(item, context)) &&
         !affected.Any(item => !HasMembership(item, resolved.Entity, resolved.Compilation) ||
-            ResolveNamespaceOwnerKey(item, infraNamespace, infraLayout) is not { } itemOwner ||
+            ResolveDatabaseOwner(item, infraNamespace, infraLayout) is not { } itemOwner ||
             ResolveCompatibleContextOwner(item, itemOwner, infraInputs, resolved.Compilation, token) is not { } effectiveItemOwner ||
             !effectiveItemOwner.MatchesAcrossLayers(resolved.EntityOwner));
 

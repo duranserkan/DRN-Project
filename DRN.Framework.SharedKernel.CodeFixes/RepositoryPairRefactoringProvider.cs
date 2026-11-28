@@ -197,7 +197,7 @@ public sealed class RepositoryPairRefactoringProvider : CodeRefactoringProvider
         Compilation compilation, INamedTypeSymbol importedEntity, InfraSymbols symbols,
         INamedTypeSymbol context, CancellationToken token)
     {
-        var conventionalContextOwner = ResolveNamespaceOwnerKey(context, project.Namespace, project.Layout);
+        var conventionalContextOwner = ResolveDatabaseOwner(context, project.Namespace, project.Layout);
         var contextOwner = conventionalContextOwner is null ? null : DeclaredOwner(context, conventionalContextOwner, compilation);
         if (!DefaultDiscovery(context, compilation, token) || !EntityConfigurationRefactoringProvider.HasMembership(context, importedEntity, compilation) ||
             conventionalContextOwner is null || contextOwner is null || !contextOwner.SameOwner(conventionalContextOwner) ||

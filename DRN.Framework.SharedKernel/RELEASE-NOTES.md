@@ -36,6 +36,8 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### Bug Fixes
 
+* Repository and configuration refactorings recognize context owners under `Databases`.
+
 * DRNREPOSITORY003 now reports a missing repository interface even when the aggregate's subdomain is unresolved.
 
 *   **Entity diagnostics**: `DRNENTITY009` and `DRNENTITY010` now check converted constants passed through nullable numeric casts. `DRNENTITY013` reports an invalid repository type initializer once. `DRNENTITY006` verifies `IAppId.AppId` getters against published constants when source is available, and `DRNENTITY002` checks collisions across transitive project references while skipping `System.*`, `Microsoft.*`, and external framework dependencies. Incomplete primary-constructor base lists no longer cause analyzer failures on derived entity attributes.
