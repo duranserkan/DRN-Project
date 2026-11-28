@@ -1999,6 +1999,36 @@ public sealed class ConventionDtoTests
         });
     }
 
+    [Theory]
+    [DataInline("OrderResponse", "OrderRequest", 0)]
+    [DataInline("string", "OrderRequest", 1)]
+    [DataInline("OrderResponse", "LocalRequest", 1)]
+    [DataInline("OrderResponse[]", "LocalRequest", 2)]
+    public void Closed_Controller_Arguments_Require_Contract_Ownership_Independently_Of_Actions(
+        string response, string request, int expected)
+    {
+        var contract = EmitProjectReference("Sample.Contract.Orders", "/models/Sample.Contract.Orders.dll",
+            "namespace Sample.Contract.Orders; public class OrderResponse; public class OrderRequest;");
+        var hosted = Compilation($$"""
+            using DRN.Framework.Hosting.Controllers;
+            using DRN.Framework.SharedKernel.Domain;
+            using Microsoft.AspNetCore.Mvc;
+            using Sample.Contract.Orders;
+            namespace Sample.Hosted.Orders;
+            public class OrderEntity : AggregateRoot { public override Dto ToDto() => new(this); }
+            public class LocalRequest;
+            public abstract class OrderOperations<TRequest,TResponse>(ISourceKnownService<OrderEntity,TResponse,TRequest> service)
+                : SourceKnownController<OrderEntity,TResponse,TRequest>(service) where TRequest : class where TResponse : class;
+            [NonController]
+            public class OrdersController(ISourceKnownService<OrderEntity,{{response}},{{request}}> service)
+                : OrderOperations<{{request}},{{response}}>(service);
+            """).WithAssemblyName("Sample.Hosted").AddReferences(contract, AnalyzerTestCompilation.HostingReference);
+        hosted.AssertNoCompilerErrors();
+        var diagnostics = Analyze(hosted, "Hosted").Where(item => item.Id == "DRNDTO006").ToArray();
+        diagnostics.Should().HaveCount(expected);
+        diagnostics.All(item => item.Properties["Target"] == "T:Sample.Hosted.Orders.OrdersController").Should().BeTrue();
+    }
+
     [Fact]
     public void Inherited_Application_Actions_Should_Report_Contracts_For_Each_Endpoint()
     {

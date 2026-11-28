@@ -759,6 +759,8 @@ Use `DRN.Framework.Hosting.Controllers` to expose a service-backed `ISourceKnown
 | `SourceKnownController<TEntity, TResponse, TCreateRequest>` | Combines **all read actions** with create/delete actions using `ISourceKnownService<TEntity, TResponse, TCreateRequest>`. |
 | `SourceKnownWriteOnlyController<TEntity, TResponse, TCreateRequest>` | Exposes only create/delete HTTP actions using `ISourceKnownService<TEntity, TResponse, TCreateRequest>`. |
 
+Define the response and create-request types of combined and write-only controllers in Contract projects. This also applies when an intermediate base supplies the type arguments or the concrete controller disables an inherited action.
+
 All three variants expose the backing service and its repository through the protected `Service` and `Repository` properties. Built-in actions call `Service.CreateResponseAsync` and `Service.CreateResponsesAsync` directly. `SourceKnownService<TEntity, TResponse>` validates projection results. Custom implementations must return a non-null response for each entity and preserve input order in batches.
 
 `TEntity` derives from `AggregateRoot`. Use explicit public Contract classes for `TResponse` and `TCreateRequest`. DRNDTO005, DRNDTO006, and DRNARCHITECTURE002 check the public endpoint signatures and nested models.

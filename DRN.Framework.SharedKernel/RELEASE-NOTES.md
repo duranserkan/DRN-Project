@@ -10,6 +10,8 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 * SourceKnown application services and pure `IDomainService` implementations require transient registrations.
 
+* DRNDTO006 also checks the concrete HTTP model arguments of SourceKnown controllers when actions are disabled.
+
 *   **Target framework**: Requires .NET 11. Analyzer and code-fix assemblies target .NET 10 for IDE host compatibility and require Roslyn 5.12 APIs.
 *   **Diagnostic IDs**: Replace `DRN0001` through `DRN0014` with `DRNENTITY001` through `DRNENTITY014` (keeping the same numbers) in `.editorconfig`, `NoWarn`, `WarningsAsErrors`, `#pragma warning`, and `SuppressMessage`.
 *   **Entity type declarations**: `DRNENTITY008` now requires a domain attribute with a byte-backed enum parameter instead of direct `[EntityType<TApp>(n)]`, `[TestEntityType(n)]`, or raw-byte wrappers. Assign each enum member its existing byte value, keep the same `TApp` partition to preserve stored IDs, and rebuild referenced domain assemblies that still use byte-based annotations.
