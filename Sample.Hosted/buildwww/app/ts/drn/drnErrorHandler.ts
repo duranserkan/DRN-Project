@@ -16,19 +16,18 @@ const MAX_ERRORS_PER_WINDOW = 5;
 const RATE_WINDOW_MS = 60000;
 const DEDUP_WINDOW_MS = 10000;
 const REPORT_ENDPOINT = '~/Api/Sample/ClientError/Report';
-// Must match ClientErrorController's RequestSizeLimit, including JSON overhead.
-const MAX_REPORT_BYTES = 3600;
+const DEFAULT_MAX_REPORT_BYTES = 3600;
 
 type Report = ReturnType<typeof buildPayload>;
 type ActionContext = Partial<Parameters<IDRN['ErrorHandler']['reportActionError']>[1]>;
 
-function serializeReport(payload: Report) {
+function serializeReport(payload: Report, maxReportBytes: number) {
     const encoder = new TextEncoder();
     const report = { ...payload };
     let json = JSON.stringify(report);
     // Preserve the correlation ID and trim less useful diagnostics first.
     for (const field of ['stack', 'userAgent', 'url', 'source', 'message'] as const) {
-        if (encoder.encode(json).byteLength <= MAX_REPORT_BYTES) return json;
+        if (encoder.encode(json).byteLength <= maxReportBytes) return json;
         report.diagnosticLimited = true;
         const characters = Array.from(report[field]);
         let low = field === 'message' ? 1 : 0;
@@ -36,13 +35,14 @@ function serializeReport(payload: Report) {
         while (low < high) {
             const middle = Math.ceil((low + high) / 2);
             report[field] = characters.slice(0, middle).join('');
-            if (encoder.encode(JSON.stringify(report)).byteLength <= MAX_REPORT_BYTES) low = middle;
+            if (encoder.encode(JSON.stringify(report)).byteLength <= maxReportBytes) low = middle;
             else high = middle - 1;
         }
-        report[field] = characters.slice(0, low).join('');
+        const shortened = characters.slice(0, low).join('');
+        report[field] = field === 'message' ? actionMessageOrFallback(shortened) : shortened;
         json = JSON.stringify(report);
     }
-    return encoder.encode(json).byteLength <= MAX_REPORT_BYTES ? json : null;
+    return encoder.encode(json).byteLength <= maxReportBytes ? json : null;
 }
 
 let errorCount = 0;
@@ -94,9 +94,17 @@ function sendReport(payload: Report) {
 }
 
 function dispatchReport(payload: Report) {
-    const owner = document.querySelector<HTMLElement>('[data-notification-context]')?.dataset.notificationOwner;
-    if (!owner || owner === 'anonymous' || window.DRN?.Notifications?.isActive?.() === false) return;
-    const json = serializeReport(payload);
+    const context = document.querySelector<HTMLElement>('[data-notification-context]')?.dataset;
+    if (
+        !context?.notificationOwner ||
+        context.notificationOwner === 'anonymous' ||
+        window.DRN?.Notifications?.isActive?.() === false
+    )
+        return;
+    const configuredLimit = Number(context.clientErrorMaxRequestBodyBytes);
+    const maxReportBytes =
+        Number.isSafeInteger(configuredLimit) && configuredLimit > 0 ? configuredLimit : DEFAULT_MAX_REPORT_BYTES;
+    const json = serializeReport(payload, maxReportBytes);
     if (json === null) return;
     const endpoint = drnApp.url(REPORT_ENDPOINT);
 
@@ -252,10 +260,19 @@ function buildPayload(message: string, source: string, line: number, column: num
         const end = /[\uD800-\uDBFF]/.test(safe.charAt(maximum - 1)) ? maximum - 1 : maximum;
         return safe.slice(0, end);
     }
+    const normalizedSource = source.trim().replaceAll('\\', '/');
+    const hasSourceScheme = /^[a-z][a-z\d+.-]*:/i.test(normalizedSource);
+    const sourceIsUrl = hasSourceScheme || /[/#?]/.test(normalizedSource);
+    let sourceValue = source;
+    if (sourceIsUrl) {
+        sourceValue = normalizedSource;
+        if (sourceValue.startsWith('//')) sourceValue = 'https:' + sourceValue;
+        else if (!hasSourceScheme && !sourceValue.startsWith('/')) sourceValue = '/' + sourceValue;
+    }
     const payload = {
         clientErrorId: createClientErrorId(),
         message: field(message, 500),
-        source: field(source, 200),
+        source: field(sourceValue, 200, sourceIsUrl),
         line: line || 0,
         column: column || 0,
         stack: field(stack, 2000),
@@ -295,7 +312,7 @@ function reportUnhandledError(...[event, isRejection]: [ErrorEvent, false] | [Pr
             title: 'An unexpected error occurred',
             message: messageForUser,
             clientErrorId: payload.clientErrorId,
-            clientErrorDetails: notificationDetails(message, source, line, column, stack, payload.url),
+            clientErrorDetails: notificationDetails(message, payload.source, line, column, stack, payload.url),
             operation: 'Page error',
         });
         if (record) window.DRN.Toast?.show({ type: 'error', message: messageForUser, record: false });

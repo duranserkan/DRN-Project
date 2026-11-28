@@ -1,3 +1,4 @@
+using DRN.Framework.Hosting.Controllers;
 using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Middlewares.ApiErrors;
 using DRN.Framework.SharedKernel.Json;
@@ -30,7 +31,11 @@ public static class HostingModule
             .Validate(apiOptions => apiOptions.PathPrefixes != null && apiOptions.PathPrefixes.All(DrnApiErrorOptions.IsValidPrefix),
                 "API path prefixes must be absolute application paths such as /Api, without a trailing slash, query, or fragment.")
             .ValidateOnStart();
-        sc.Configure<MvcOptions>(mvcOptions => mvcOptions.Filters.AddService<DrnApiProblemDetailsFilter>(int.MaxValue));
+        sc.AddOptions<MvcOptions>().Configure<DrnAppFeatures>((mvcOptions, features) =>
+        {
+            mvcOptions.Filters.AddService<DrnApiProblemDetailsFilter>(int.MaxValue);
+            mvcOptions.Conventions.Add(new ClientErrorRequestSizeConvention(features.ClientErrorMaxRequestBodyBytes));
+        });
         sc.AddLogging();
         sc.AddEndpointsApiExplorer();
         sc.AddHttpContextAccessor();

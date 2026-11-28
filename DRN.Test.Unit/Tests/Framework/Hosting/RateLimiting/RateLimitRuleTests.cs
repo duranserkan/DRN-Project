@@ -1,5 +1,6 @@
 using System.Net;
 using System.Threading.RateLimiting;
+using DRN.Framework.Hosting.Controllers;
 using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.Hosting.RateLimiting;
@@ -8,7 +9,10 @@ using DRN.Framework.Utils.Extensions;
 using DRN.Framework.Utils.Logging.Diagnostics;
 using DRN.Framework.Utils.Scope;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.RateLimiting;
+using Sample.Hosted.Controllers.Sample;
 using Sample.Hosted.Helpers;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.RateLimiting;
@@ -17,7 +21,7 @@ public class RateLimitRuleTests
 {
     [Theory]
     [DataInlineUnit]
-    public void Default_Rules_Should_Register_Through_SingletonRule_Base_Class(DrnTestContextUnit context)
+    public void Framework_Rules_Should_Register_Through_Rule_Base_Classes(DrnTestContextUnit context)
     {
         context.ServiceCollection.AddSingleton(new DrnAppFeatures());
         context.ServiceCollection.AddServicesWithAttributes(typeof(DefaultPreAuthRateLimitRule).Assembly);
@@ -26,6 +30,72 @@ public class RateLimitRuleTests
 
         rules.Should().ContainSingle(rule => rule is DefaultPreAuthRateLimitRule);
         rules.Should().ContainSingle(rule => rule is DefaultPostAuthRateLimitRule);
+        context.GetServices<IScopedRateLimitRule>().Should().ContainSingle(rule => rule is ClientErrorRateLimitRule);
+    }
+
+    [Theory]
+    [DataInlineUnit(typeof(ClientErrorController), "user-1")]
+    [DataInlineUnit(typeof(AlternateClientErrorController), "user-1")]
+    [DataInlineUnit(typeof(ControllerBase), null)]
+    public void Client_Error_Rule_Should_Select_The_User_Partition_For_Derived_Controllers(Type controllerType, string? expectedPartition)
+    {
+        var user = Substitute.For<IScopedUser>();
+        user.Authenticated.Returns(true);
+        user.Id.Returns("user-1");
+        var context = new DefaultHttpContext();
+        var action = new ControllerActionDescriptor { ControllerTypeInfo = controllerType.GetTypeInfo() };
+        context.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(action), controllerType.Name));
+
+        var result = new ClientErrorRateLimitRule(user, new DrnAppFeatures()).EvaluatePostAuth(context);
+
+        var partition = result?.PartitionKey;
+        partition.Should().Be(expectedPartition);
+    }
+
+    [Fact]
+    public void Client_Error_Rule_Should_Use_The_Configured_Quota_And_Window()
+    {
+        using var settings = SettingsProvider.Development(new
+        {
+            DrnAppFeatures = new { DrnRateLimit = new DrnRateLimitOptions { ClientErrorPermitLimit = 3, ClientErrorWindowSeconds = 30 } }
+        });
+        var user = Substitute.For<IScopedUser>();
+        user.Authenticated.Returns(true);
+        user.Id.Returns("user-1");
+        var context = new DefaultHttpContext();
+        var action = new ControllerActionDescriptor { ControllerTypeInfo = typeof(ClientErrorController).GetTypeInfo() };
+        context.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(action), nameof(ClientErrorController)));
+
+        var result = new ClientErrorRateLimitRule(user, settings.Features).EvaluatePostAuth(context);
+
+        result.Should().NotBeNull();
+        var partition = result.GetValueOrDefault().Partition;
+        using var limiter = (SlidingWindowRateLimiter)partition.Factory(partition.PartitionKey);
+        limiter.ReplenishmentPeriod.Should().Be(TimeSpan.FromSeconds(5));
+        using var accepted = limiter.AttemptAcquire(3);
+        using var rejected = limiter.AttemptAcquire();
+        accepted.IsAcquired.Should().BeTrue();
+        rejected.IsAcquired.Should().BeFalse();
+    }
+
+    [Theory]
+    [DataInlineUnit(0, 60, nameof(DrnRateLimitOptions.ClientErrorPermitLimit))]
+    [DataInlineUnit(5, 0, nameof(DrnRateLimitOptions.ClientErrorWindowSeconds))]
+    public void Client_Error_Rate_Limit_Settings_Should_Reject_Nonpositive_Values(int permitLimit, int windowSeconds, string setting)
+    {
+        var createSettings = () => SettingsProvider.Development(new
+        {
+            DrnAppFeatures = new
+            {
+                DrnRateLimit = new DrnRateLimitOptions
+                {
+                    ClientErrorPermitLimit = permitLimit,
+                    ClientErrorWindowSeconds = windowSeconds
+                }
+            }
+        });
+
+        createSettings.Should().Throw<ValidationException>().WithMessage($"*{setting}*");
     }
 
     [Fact]
@@ -672,6 +742,9 @@ public class RateLimitRuleTests
 
         tags.Should().Contain(tag => tag.Key == "drn.rate_limiting.action" && tag.Value != null && tag.Value.ToString() == "allow");
     }
+
+    private sealed class AlternateClientErrorController(IScopedLog log, IDiagnosticSanitizer sanitizer)
+        : ClientErrorControllerBase(log, sanitizer);
 
     private sealed class AccountRateLimitRule(DrnAppFeatures features) : ScopedRateLimitRule
     {

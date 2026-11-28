@@ -72,9 +72,10 @@ The profile-declared browser guide owns capture limits, display formatting, and 
 
 - Global failures produce one generic history entry and a toast with `record: false`. Preserve shared rate limits and deduplication.
 - Send bounded diagnostics only for a rendered authenticated owner with an active store. Preserve independent endpoint authentication and per-user quotas. Reporting failure must not replace the original error or suppress local feedback.
+- Render the server's browser error body limit in notification context. Apply it to the serialized UTF-8 payload for both reporting transports. Skip transport if the minimum payload cannot fit.
 - Browser rules come from the shared catalog at build time or `DRN.Diagnostics.configure`. Server `DiagnosticLogging:RuleFile` does not configure them. Apply browser name/URL redaction before clipping. Backend capture uses explicit classifications. Free text is bounded without content scanning.
 - Protected browser URL values use `redacted`. Bare fragments do not set the flag. Arrays retain at most 256 positions plus a truncation marker. Sparse holes become null. Do not invoke getters or inspect inherited properties.
-- Keep backend diagnostics out of notifications. Associate bounded `clientErrorDetails` with `clientErrorId`. Preserve original values except page URLs, which require redaction before display/storage. Show details as text on demand. Preserve the original stack without synthesizing a handler stack.
+- Keep backend diagnostics out of notifications. Associate bounded `clientErrorDetails` with `clientErrorId`. Redact page URLs and URL-valued sources before display/storage. Show details as text on demand. Preserve the original stack without synthesizing a handler stack.
 
 ### Notification History
 

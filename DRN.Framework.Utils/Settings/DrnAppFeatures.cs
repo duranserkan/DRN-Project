@@ -44,6 +44,11 @@ public class DrnAppFeatures : IValidatableObject
     /// </summary>
     public int MaxRequestBufferingSize { get; init; } = 0;
 
+    /// <summary>Maximum request body size in bytes for browser error reports.</summary>
+    [Range(1, int.MaxValue)]
+    [Sensitive(false, Justification = "Configured request size limit in bytes.")]
+    public int ClientErrorMaxRequestBodyBytes { get; init; } = 3600;
+
     /// <summary>
     /// DRN Hosting rate limiting settings. Bound from the DrnAppFeatures:DrnRateLimit configuration key.
     /// </summary>
@@ -147,6 +152,20 @@ public sealed class DrnRateLimitOptions
     [Range(0, int.MaxValue)]
     [Sensitive(false, Justification = "Rate limit replenishment quantity.")]
     public int PostAuthTokensPerPeriod { get; init; } = 0;
+
+    /// <summary>
+    /// Maximum requests per authenticated user across client error controllers in each sliding window.
+    /// </summary>
+    [Range(1, int.MaxValue)]
+    [Sensitive(false, Justification = "Configured request quota per window.")]
+    public int ClientErrorPermitLimit { get; init; } = 5;
+
+    /// <summary>
+    /// Length of the client error sliding window in seconds.
+    /// </summary>
+    [Range(1, int.MaxValue)]
+    [Sensitive(false, Justification = "Configured rate limit window duration.")]
+    public int ClientErrorWindowSeconds { get; init; } = 60;
 }
 
 /// <summary>

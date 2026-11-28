@@ -1,3 +1,5 @@
+@inject DrnAppFeatures AppFeatures
+
 @{
     var notificationIdentity = ScopeContext.UserId;
     var notificationOwner = "anonymous";
@@ -9,7 +11,8 @@
                 System.Text.Encoding.UTF8.GetBytes(notificationIdentity)));
     }
 }
-<div data-notification-context data-notification-app="@Url.Content("~/")" data-notification-owner="@notificationOwner">
+<div data-notification-context data-notification-app="@Url.Content("~/")" data-notification-owner="@notificationOwner"
+     data-client-error-max-request-body-bytes="@AppFeatures.ClientErrorMaxRequestBodyBytes.ToString(CultureInfo.InvariantCulture)">
     <output id="drn-notification-polite" class="visually-hidden" aria-live="polite" aria-atomic="true"></output>
     <div id="drn-notification-assertive" class="visually-hidden" role="alert" aria-live="assertive" aria-atomic="true"></div>
     <div id="offCanvasSidebarActionCanvasNotifications" class="offcanvas offcanvas-end" tabindex="-1"
