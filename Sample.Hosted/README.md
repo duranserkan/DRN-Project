@@ -18,7 +18,7 @@ This guide covers local startup, developer tools, error handling, notifications,
 
 ## Run locally
 
-The QA controllers live directly in `Controllers/QA/`. Their application services live in `Sample.Application/Services/QA/`.
+The QA controllers live directly in `Controllers/QA/`. Their application services live in `Sample.Application/Services/QA/`. Both folders can contain feature subfolders when their namespaces follow the same structure.
 
 The QA database context lives in `Sample.Infra/Databases/QA/`. Its flat `Configurations/`, `Repositories/` and `Migrations/` directories hold the EF mappings, repository implementations and migration files. See the [QA database layout](../Sample.Infra/Databases/QA).
 

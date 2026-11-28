@@ -70,7 +70,7 @@ public class SalesContext : DrnContext<SalesContext>
 
 The existing DRN base supplies its normal convention/default path. It is an example, not a mandatory base class. Enabled application conventions require concrete application contexts to implement `IDrnContext`, including inherited implementations. The interface alone is not proof of runtime safeguards. Concrete DRN contexts must directly apply a custom options attribute. Prefer a name such as `SalesContextNpgsqlDbContextOptionsAttribute`. Add configuration overrides only for actual selected values.
 
-The conventional `Databases/Sales/Repositories` and `Databases/Sales/Migrations` destinations need no project entry. An explicit declaration remains supported when needed to resolve ambiguity:
+The context's logical home supplies the default repository and migration directories. When an explicit declaration is needed to resolve ambiguity, use the complete paths.
 
 ```xml
 <ItemGroup>
@@ -80,11 +80,11 @@ The conventional `Databases/Sales/Repositories` and `Databases/Sales/Migrations`
 </ItemGroup>
 ```
 
-Project-name tokens supply roles without custom properties or an application-root identity. Reuse existing context items instead of duplicating them. Infra must directly reference at least one Domain project. The referenced Domain projects collectively supply populated subdomain namespaces matching concrete Infra contexts and repositories. Alternate destinations require explicit metadata and a Reason. Do not create fake files to retain empty directories. EF tooling remains the only owner of generated migrations. A context in `Sales.Read` can use `Sales/Read/Repositories` and `Sales/Read/Migrations`. Same-owner read/write membership is valid, but runtime read-only behavior is not inferred.
+IDE actions use the same DDD layer and optional module as the analyzer. For example, `DRN.Nexus.Infra.Orders` can target the Orders module through a direct Domain project reference. Reuse existing context items. Empty destinations need no placeholder files. Infra must reference at least one Domain project directly. The referenced Domain projects collectively supply populated subdomain namespaces matching concrete Infra contexts and repositories. Record existing alternate destinations with explicit metadata and a reason. DRNSTRUCTURE006 independently checks source placement. EF tooling owns generated migrations. Same-owner read/write membership is valid. Verify read-only behavior at runtime. See [project identity by convention](CONVENTIONS.md#project-identity-by-convention).
 
 ## Optional entity configuration
 
-The user must select the existing entity and target context. This example assumes `Shop.Domain.Sales.Order.OrderEntity` already exists and its mapping is attribute-based. File `Shop.Infra/Databases/Sales/Configurations/OrderConfig.cs`:
+Select the existing entity and target context. This example assumes `Shop.Domain.Sales.Order.OrderEntity` uses attribute-based mapping. The action creates `Shop.Infra/Databases/Sales/Configurations/OrderConfig.cs`.
 
 ```csharp
 using Microsoft.EntityFrameworkCore;
@@ -103,7 +103,7 @@ public sealed class OrderConfig : IEntityTypeConfiguration<OrderEntity>
 
 The deliberately empty body is the explicitly requested editable configuration starting point. It is not a model-correctness claim or required boilerplate. Preserve all existing annotations and Fluent bodies. Do not introduce inferred keys, relationships, column types or delete behavior.
 
-Confirm the selected context's real discovery path before adding this file. The action recognizes DRN's exact/child default scan, exact base forwarding, and straight-line local-assembly scans using a constant namespace equality predicate. For supported shared scans, the title names every affected context and all must have positive membership evidence. Unknown local or dependent-project discovery prevents the offer. Arbitrary predicates, external scans and custom destinations still need separate review. The lightbulb is a refactoring on valid code, with no fabricated missing-configuration warning.
+Confirm the selected context's real discovery path before adding this file. The action recognizes DRN's exact/child default scan, exact base forwarding, and straight-line local-assembly scans using a constant namespace equality predicate. When multiple contexts discover the same configuration file, one action previews that file and names every affected context. Each context must already include the entity. Unknown local or dependent-project discovery prevents the offer. Arbitrary predicates, external scans and custom destinations still need separate review. The lightbulb is a refactoring on valid code, with no fabricated missing-configuration warning.
 
 Contexts in the global namespace are not configuration-generation candidates.
 
@@ -116,13 +116,13 @@ An intended association can be declared explicitly:
 
 ## Optional repository
 
-On an existing Domain aggregate, the Add scoped repository pair action offers each eligible Infra context separately through the existing project-reference graph. It previews the Domain interface and Infra implementation together. The Infra project must already reference the selected Domain project and include the entity. A conventional Repositories destination is inferred when the context namespace and source home agree. Explicit destinations and intentional context aliases remain validated. Naming prefixes do not have to match. Existing repository bindings, conflicting ownership, unsafe destinations or unsupported discovery prevent the offer. It adds no project reference or destination metadata. The selected action requests scoped registration and names both files in its title.
+On an existing Domain aggregate, the Add scoped repository pair action offers each eligible Infra context separately through the existing project-reference graph. It previews the Domain interface and Infra implementation together. The Infra project must already reference the selected Domain project and include the entity. The action infers `Databases/<owner>/Repositories/` when the context namespace and logical directory agree. An explicit repository destination must resolve to that directory for the action to be offered. Intentional context aliases remain validated. Naming prefixes do not have to match. Existing repository bindings, conflicting ownership, unsafe destinations or unsupported discovery prevent the offer. It adds no project reference or destination metadata. The selected action requests scoped registration and names both files in its title.
 
 Choose **Add scoped repository pair and entity configuration** to request those two files plus the optional configuration in one solution change. Its title names the selected context and all three paths. The combined action is offered only when configuration discovery identifies that same single context. A shared configuration scan needs the separate configuration action with its all-context preview. An existing mapping or configuration collision prevents the combined action while an independently valid repository pair can remain available. Cancellation or a changed workspace invalidates the entire combined action. It never applies only part of the three-file selection.
 
 Reasoned entity or context ownership overrides do not authorize generation when the new interface or implementation would inherit a different owner from its namespace.
 
-Only create a custom repository when the selected use case needs that contract. This example assumes the existing `OrderEntity` aggregate is included in `SalesContext` and the requested service type is `IOrderRepository`.
+Give each concrete aggregate a domain repository contract. Add custom repository operations when a use case needs them. This example assumes the existing `OrderEntity` aggregate is included in `SalesContext` and the requested service type is `IOrderRepository`.
 
 File `Shop.Domain/Sales/Order/IOrderRepository.cs`:
 
@@ -134,7 +134,7 @@ namespace Shop.Domain.Sales.Order;
 public interface IOrderRepository : ISourceKnownRepository<OrderEntity>;
 ```
 
-File `Shop.Infra/Databases/Sales/Repositories/OrderRepository.cs`:
+The implementation goes in `Shop.Infra/Databases/Sales/Repositories/OrderRepository.cs`.
 
 ```csharp
 using DRN.Framework.EntityFramework.Domain;

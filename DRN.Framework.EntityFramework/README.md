@@ -599,6 +599,8 @@ Configurations are automatically discovered and applied if they:
 - Reside in the same assembly as the context
 - Share the context's namespace (or a sub-namespace)
 
+The application convention places each configuration directly in the context owner's `Configurations/` folder. Repository implementations use the sibling `Repositories/` folder. Migrations, their designers and the model snapshot share `Migrations/`.
+
 ```text
 Sample.Infra/Databases/QA/
 ├── QAContext.cs

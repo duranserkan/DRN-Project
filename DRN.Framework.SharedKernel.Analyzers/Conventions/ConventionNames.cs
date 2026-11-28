@@ -53,7 +53,7 @@ internal static class ConventionNames
     internal static string OwnerNamespacePrefix(string domain, string subdomain, bool hasFolderDomain) =>
         hasFolderDomain ? domain + "." + subdomain : subdomain;
 
-    internal static bool IsMissingAggregateSubdomain(string[] parts, int offset, bool isFoldersLayout, string typeName) =>
+    internal static bool IsMissingEntitySubdomain(string[] parts, int offset, bool isFoldersLayout, string typeName) =>
         isFoldersLayout
             ? parts.Length == offset + 2 && parts[offset + 1] == EntityStem(typeName)
             : parts.Length == offset + 1 && parts[offset] == EntityStem(typeName);

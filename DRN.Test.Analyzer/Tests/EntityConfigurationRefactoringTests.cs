@@ -44,12 +44,12 @@ public sealed class EntityConfigurationRefactoringTests
         var entity = CreateDocuments(workspace);
         var actions = await Actions(entity);
         var action = actions.Should().ContainSingle().Which;
-        action.Title.Should().Contain("Sample.Infra.QA.QAContext").And.Contain("QA/Configurations/UserConfig.cs");
+        action.Title.Should().Contain("Sample.Infra.Databases.QA.QAContext").And.Contain("Databases/QA/Configurations/UserConfig.cs");
         var changed = await action.GetChangedSolutionAsync();
         (await changed.GetDocument(entity.Id)!.GetTextAsync()).ToString().Should().Be(EntitySource);
         var added = changed.GetProject(entity.Project.Id)!.Documents.Single(document => document.Name == "UserConfig.cs");
         var source = (await added.GetTextAsync()).ToString();
-        source.Should().Contain("namespace Sample.Infra.QA.Configurations;")
+        source.Should().Contain("namespace Sample.Infra.Databases.QA.Configurations;")
             .And.Contain("IEntityTypeConfiguration<global::Sample.Domain.QA.User>")
             .And.Contain("public void Configure(").And.NotContain("HasKey").And.NotContain("ToTable");
         (await added.Project.GetCompilationAsync())!.AssertNoCompilerErrors();
@@ -104,7 +104,7 @@ public sealed class EntityConfigurationRefactoringTests
             ? "[DRN.Framework.EntityFramework.Attributes.SourceKnownPersistence(typeof(Sample.Domain.QA.User))]"
             : "";
         var source = $$"""
-            namespace Sample.Infra.QA;
+            namespace Sample.Infra.Databases.QA;
             public abstract class CustomSet<TEntity> : Microsoft.EntityFrameworkCore.DbSet<TEntity> where TEntity : class { }
             public abstract class BaseContext : DRN.Framework.EntityFramework.Context.DrnContext<QAContext>
             {
@@ -151,7 +151,7 @@ public sealed class EntityConfigurationRefactoringTests
         using var workspace = new AdhocWorkspace();
         var entity = CreateDocuments(workspace);
         var collision = entity.Project.AddDocument("userconfig.cs", "// preserved content",
-            filePath: SourcePath("Sample.Infra", "QA", "Configurations", "userconfig.cs"));
+            filePath: SourcePath("Sample.Infra", "Databases", "QA", "Configurations", "userconfig.cs"));
         workspace.TryApplyChanges(collision.Project.Solution).Should().BeTrue();
         (await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!)).Should().BeEmpty();
     }
@@ -164,7 +164,7 @@ public sealed class EntityConfigurationRefactoringTests
         using var workspace = new AdhocWorkspace();
         var entity = CreateDocuments(workspace);
         var id = DocumentId.CreateNewId(entity.Project.Id);
-        var path = SourcePath("Sample.Infra", "QA", "Configurations", "UserConfig.cs");
+        var path = SourcePath("Sample.Infra", "Databases", "QA", "Configurations", "UserConfig.cs");
         var text = SourceText.From("# Existing user content");
         var changed = analyzerConfig
             ? entity.Project.Solution.AddAnalyzerConfigDocument(id, "UserConfig.cs", text, filePath: path)
@@ -180,15 +180,15 @@ public sealed class EntityConfigurationRefactoringTests
     {
         using var workspace = new AdhocWorkspace();
         var entity = CreateDocuments(workspace);
-        var collision = entity.Project.AddDocument("InMemory.cs", "namespace Sample.Infra.QA.Configurations; public class userconfig;");
+        var collision = entity.Project.AddDocument("InMemory.cs", "namespace Sample.Infra.Databases.QA.Configurations; public class userconfig;");
         workspace.TryApplyChanges(collision.Project.Solution).Should().BeTrue();
         (await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!)).Should().BeEmpty();
     }
 
     [Theory]
-    [DataInline("QA/Configurations")]
-    [DataInline("QA/configurations")]
-    [DataInline("QA/Configurations/UserConfig.cs/notes.md")]
+    [DataInline("Databases/QA/Configurations")]
+    [DataInline("Databases/QA/configurations")]
+    [DataInline("Databases/QA/Configurations/UserConfig.cs/notes.md")]
     public async Task Workspace_File_And_Directory_Conflicts_Should_Decline_Configuration(string relativePath)
     {
         using var workspace = new AdhocWorkspace();
@@ -202,15 +202,20 @@ public sealed class EntityConfigurationRefactoringTests
         (await before.GetAdditionalDocument(collision.Id)!.GetTextAsync()).ToString().Should().Be("Existing user content");
     }
 
-    [Fact]
-    public async Task Existing_Directory_Casing_Should_Not_Be_Changed_By_A_New_File()
+    [Theory]
+    [DataInline("configurations", false)]
+    [DataInline("Configurations", true)]
+    [DataInline("Repositories", true)]
+    public async Task Existing_Directory_Casing_Should_Not_Be_Changed_By_A_New_File(string directory, bool offered)
     {
         using var workspace = new AdhocWorkspace();
         var entity = CreateDocuments(workspace);
         var existing = entity.Project.AddDocument("Other.cs", "// preserved content",
-            filePath: SourcePath("Sample.Infra", "QA", "configurations", "Other.cs"));
+            filePath: SourcePath("Sample.Infra", "Databases", "QA", directory, "Other.cs"));
         workspace.TryApplyChanges(existing.Project.Solution).Should().BeTrue();
-        (await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!)).Should().BeEmpty();
+        var actions = await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!);
+        if (offered) actions.Should().ContainSingle().Which.Title.Should().Contain("Databases/QA/Configurations/UserConfig.cs");
+        else actions.Should().BeEmpty();
     }
 
     [Fact]
@@ -283,8 +288,9 @@ public sealed class EntityConfigurationRefactoringTests
     }
 
     [Theory]
-    [DataInline("type.Namespace == \"Sample.Infra.QA.Configurations\"", true)]
-    [DataInline("\"Sample.Infra.QA.Configurations\" == type.Namespace", true)]
+    [DataInline("type.Namespace == \"Sample.Infra.Databases.QA.Configurations\"", true)]
+    [DataInline("\"Sample.Infra.Databases.QA.Configurations\" == type.Namespace", true)]
+    [DataInline("type.Namespace == \"Sample.Infra.Databases.QA.User\"", false)]
     [DataInline("type.Namespace == \"Sample.Infra.Other.Configurations\"", false)]
     [DataInline("type.Namespace!.StartsWith(\"Sample.Infra\")", false)]
     public async Task Exact_Custom_Assembly_Scan_Should_Offer_Only_Proven_Destination(string predicate, bool supported)
@@ -310,27 +316,39 @@ public sealed class EntityConfigurationRefactoringTests
         using var workspace = new AdhocWorkspace();
         var entity = CreateDocuments(workspace, contextMembers:
             "protected override void OnModelCreating(Microsoft.EntityFrameworkCore.ModelBuilder builder) { " +
-            "builder.ApplyConfigurationsFromAssembly(" + assembly + ", type => type.Namespace == \"Sample.Infra.QA.Configurations\"); " + suffix + " }");
+            "builder.ApplyConfigurationsFromAssembly(" + assembly + ", type => type.Namespace == \"Sample.Infra.Databases.QA.Configurations\"); " + suffix + " }");
         (await Actions(entity)).Should().BeEmpty();
     }
 
     [Theory]
-    [DataInline(true, true)]
-    [DataInline(false, false)]
-    public async Task Shared_Discovery_Should_Name_Every_Context_And_Require_Existing_Membership(bool member, bool supported)
+    [DataInline(true)]
+    [DataInline(false)]
+    public async Task Shared_Discovery_Should_Name_Every_Context_And_Require_Existing_Membership(bool member)
     {
         using var workspace = new AdhocWorkspace();
-        var entity = CreateDocuments(workspace, $$"""
-            namespace Sample.Infra.QA;
+        var entity = CreateDocuments(workspace);
+        var secondContext = entity.Project.AddDocument("QAReadContext.cs", $$"""
+            namespace Sample.Infra.Databases.QA;
             public class QAReadContext : DRN.Framework.EntityFramework.Context.DrnContext<QAReadContext>
             {
                 public QAReadContext() : base(null) { }
                 {{(member ? "public Microsoft.EntityFrameworkCore.DbSet<Sample.Domain.QA.User> Users { get; set; }" : "")}}
             }
-            """);
-        var actions = await Actions(entity);
-        actions.Should().HaveCount(supported ? 2 : 0);
-        foreach (var action in actions) action.Title.Should().Contain("Sample.Infra.QA.QAContext, Sample.Infra.QA.QAReadContext");
+            """, filePath: SourcePath("Sample.Infra", "Databases", "QA", "QAReadContext.cs"));
+        workspace.TryApplyChanges(secondContext.Project.Solution).Should().BeTrue();
+        var before = workspace.CurrentSolution;
+        var actions = await Actions(before.GetDocument(entity.Id)!);
+        if (!member)
+        {
+            actions.Should().BeEmpty();
+            return;
+        }
+        var action = actions.Should().ContainSingle().Which;
+        action.Title.Should().Be("Add entity configuration: Sample.Infra.Databases.QA.QAContext, Sample.Infra.Databases.QA.QAReadContext / Databases/QA/Configurations/UserConfig.cs");
+        var changed = await action.GetChangedSolutionAsync();
+        var added = changed.GetChanges(before).GetProjectChanges().Single().GetAddedDocuments().Single();
+        changed.GetDocument(added)!.FilePath.Should().Be(SourcePath("Sample.Infra", "Databases", "QA", "Configurations", "UserConfig.cs"));
+        (await changed.GetProject(entity.Project.Id)!.GetCompilationAsync())!.AssertNoCompilerErrors();
     }
 
     [Fact]
@@ -365,25 +383,25 @@ public sealed class EntityConfigurationRefactoringTests
     {
         using var workspace = new AdhocWorkspace();
         var entity = CreateDocuments(workspace);
-        var dependent = workspace.AddProject("Sample.Read.Infra", LanguageNames.CSharp)
+        var dependent = workspace.AddProject("Sample.Infra.Read", LanguageNames.CSharp)
             .WithCompilationOptions(new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
             .AddMetadataReferences(entity.Project.MetadataReferences)
             .AddProjectReference(new ProjectReference(entity.Project.Id));
         var document = dependent.AddDocument("ReadContext.cs", $$"""
-            namespace Sample.Read.Infra.QA;
+            namespace Sample.Infra.Read.QA;
             public class ReadContext() : DRN.Framework.EntityFramework.Context.DrnContext<ReadContext>(null)
             {
-                {{(externalScan ? "protected override void OnModelCreating(Microsoft.EntityFrameworkCore.ModelBuilder builder) => builder.ApplyConfigurationsFromAssembly(typeof(Sample.Infra.QA.QAContext).Assembly, type => type.Namespace == \"Sample.Infra.QA.Configurations\");" : "")}}
+                {{(externalScan ? "protected override void OnModelCreating(Microsoft.EntityFrameworkCore.ModelBuilder builder) => builder.ApplyConfigurationsFromAssembly(typeof(Sample.Infra.Databases.QA.QAContext).Assembly, type => type.Namespace == \"Sample.Infra.Databases.QA.Configurations\");" : "")}}
             }
-            """, filePath: SourcePath("Sample.Read.Infra", "QA", "ReadContext.cs"));
+            """, filePath: SourcePath("Sample.Infra.Read", "QA", "ReadContext.cs"));
         workspace.TryApplyChanges(document.Project.Solution).Should().BeTrue();
         (await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!)).Should().HaveCount(externalScan ? 0 : 1);
     }
 
     [Theory]
-    [DataInline("namespace Sample.Infra.QA.Configurations.UserConfig { public class Detail; }")]
-    [DataInline("namespace Sample.Infra.QA { public class Configurations; }")]
-    [DataInline("namespace Sample.Infra.QA { public class configurations; }")]
+    [DataInline("namespace Sample.Infra.Databases.QA.Configurations.UserConfig { public class Detail; }")]
+    [DataInline("namespace Sample.Infra.Databases.QA { public class Configurations; }")]
+    [DataInline("namespace Sample.Infra.Databases.QA { public class configurations; }")]
     public async Task Leaf_Namespaces_And_Namespace_Segment_Types_Should_Block_Configuration(string collision)
     {
         using var workspace = new AdhocWorkspace();
@@ -400,7 +418,7 @@ public sealed class EntityConfigurationRefactoringTests
     [DataInlineUnit("[assembly: DRN.Conventions.Version(\"1\")][assembly: DRN.Conventions.Path(\"/source/User.cs\", LogicalPath = \"../outside.cs\")]")]
     [DataInlineUnit("[assembly: DRN.Conventions.Version(\"1\")][assembly: DRN.Conventions.Reference(\"Inventory\", Stage = \"Custom\")]")]
     [DataInlineUnit("[assembly: DRN.Conventions.Version(\"1\")][assembly: DRN.Conventions.Ownership(\"Sample.Domain.QA.User\", Subdomain = \"QA\", Kind = \"Helper\")]")]
-    [DataInlineUnit("[assembly: DRN.Conventions.Version(\"1\")][assembly: DRN.Conventions.Context(\"Sample.Infra.QA.QAContext\", Repositories = \"../outside\")]")]
+    [DataInlineUnit("[assembly: DRN.Conventions.Version(\"1\")][assembly: DRN.Conventions.Context(\"Sample.Infra.Databases.QA.QAContext\", Repositories = \"../outside\")]")]
     [DataInlineUnit("[assembly: DRN.Conventions.Version(\"1\")][assembly: DRN.Conventions.Exception(\"DRNARCHITECTURE004\", SymbolTarget = \"T:Sample.Domain.QA.User\")]")]
     public async Task Invalid_Present_Input_Should_Not_Authorize_Default_Configuration_Paths(string input)
     {
@@ -445,7 +463,7 @@ public sealed class EntityConfigurationRefactoringTests
         using var workspace = new AdhocWorkspace();
         var entity = CreateDocuments(workspace);
         var context = entity.Project.Documents.Single(document => document.Name == "QAContext.cs");
-        var source = (await context.GetTextAsync()).ToString().Replace("namespace Sample.Infra.QA;", "", StringComparison.Ordinal);
+        var source = (await context.GetTextAsync()).ToString().Replace("namespace Sample.Infra.Databases.QA;", "", StringComparison.Ordinal);
         workspace.TryApplyChanges(context.WithText(SourceText.From(source)).Project.Solution).Should().BeTrue();
         entity = workspace.CurrentSolution.GetDocument(entity.Id)!;
         (await entity.Project.GetCompilationAsync())!.AssertNoCompilerErrors();
@@ -485,7 +503,7 @@ public sealed class EntityConfigurationRefactoringTests
 
         var infra = AddInfraProject(entityWorkspace, domainProjectId: domain.Id);
         var context = infra.AddDocument("QAContext.cs", """
-            namespace Sample.Infra.QA;
+            namespace Sample.Infra.Databases.QA;
             public sealed class QAContextNpgsqlDbContextOptionsAttribute : DRN.Framework.EntityFramework.Attributes.NpgsqlDbContextOptionsAttribute;
             [QAContextNpgsqlDbContextOptions]
             public class QAContext : DRN.Framework.EntityFramework.Context.DrnContext<QAContext>
@@ -503,7 +521,7 @@ public sealed class EntityConfigurationRefactoringTests
                     return services;
                 }
             }
-            """, filePath: SourcePath("Sample.Infra", "QA", "QAContext.cs"));
+            """, filePath: SourcePath("Sample.Infra", "Databases", "QA", "QAContext.cs"));
         entityWorkspace.TryApplyChanges(context.Project.Solution).Should().BeTrue();
 
         var actions = new List<CodeAction>();
@@ -512,7 +530,7 @@ public sealed class EntityConfigurationRefactoringTests
         await new EntityConfigurationRefactoringProvider().ComputeRefactoringsAsync(new CodeRefactoringContext(currentEntity,
             new TextSpan(text.IndexOf("OrderEntity :", StringComparison.Ordinal), 0), actions.Add, CancellationToken.None));
         var action = actions.Should().ContainSingle().Which;
-        action.Title.Should().Contain("QA/Configurations/OrderConfig.cs");
+        action.Title.Should().Contain("Databases/QA/Configurations/OrderConfig.cs");
         var changed = await action.GetChangedSolutionAsync();
         var added = changed.Projects.Single(project => project.Name == "Sample.Infra").Documents
             .Single(document => document.Name == "OrderConfig.cs");
@@ -534,13 +552,13 @@ public sealed class EntityConfigurationRefactoringTests
             .AddProjectReference(new ProjectReference(domain.Id, ["DomainAlias"]));
         var aliasedContext = infra.AddDocument("QAContext.cs", """
             extern alias DomainAlias;
-            namespace Sample.Infra.QA;
+            namespace Sample.Infra.Databases.QA;
             public class QAContext : DRN.Framework.EntityFramework.Context.DrnContext<QAContext>
             {
                 public QAContext() : base(null) { }
                 public Microsoft.EntityFrameworkCore.DbSet<DomainAlias::Sample.Domain.QA.Order.OrderEntity> Orders { get; set; }
             }
-            """, filePath: SourcePath("Sample.Infra", "QA", "QAContext.cs"));
+            """, filePath: SourcePath("Sample.Infra", "Databases", "QA", "QAContext.cs"));
         aliasWorkspace.TryApplyChanges(aliasedContext.Project.Solution).Should().BeTrue();
         var currentEntity = aliasWorkspace.CurrentSolution.GetDocument(entityDoc.Id)!;
         var entityText = (await currentEntity.GetTextAsync()).ToString();
@@ -552,7 +570,7 @@ public sealed class EntityConfigurationRefactoringTests
         using var crossOwnerWorkspace = new AdhocWorkspace();
         var crossEntity = CreateDocuments(crossOwnerWorkspace);
         var contextDoc = crossEntity.Project.Documents.Single(document => document.Name == "QAContext.cs");
-        var crossSource = (await contextDoc.GetTextAsync()).ToString().Replace("namespace Sample.Infra.QA;",
+        var crossSource = (await contextDoc.GetTextAsync()).ToString().Replace("namespace Sample.Infra.Databases.QA;",
             "namespace Sample.Infra.Legacy;\n[DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain(\"QA\", Reason = \"Legacy context namespace\")]",
             StringComparison.Ordinal);
         crossOwnerWorkspace.TryApplyChanges(contextDoc.WithText(SourceText.From(crossSource)).Project.Solution).Should().BeTrue();
@@ -562,7 +580,7 @@ public sealed class EntityConfigurationRefactoringTests
         var erroredEntity = CreateDocuments(erroredWorkspace);
         var erroredContextDoc = erroredEntity.Project.Documents.Single(document => document.Name == "QAContext.cs");
         var erroredContextSource = """
-            namespace Sample.Infra.QA;
+            namespace Sample.Infra.Databases.QA;
             [DRN.Framework.EntityFramework.Attributes.SourceKnownPersistence(typeof(Sample.Domain.QA.User), Inclusion = MissingInclusionValue)]
             public class QAContext : DRN.Framework.EntityFramework.Context.DrnContext<QAContext>
             {
@@ -573,7 +591,7 @@ public sealed class EntityConfigurationRefactoringTests
         var erroredCurrent = erroredWorkspace.CurrentSolution.GetDocument(erroredEntity.Id)!;
         var erroredCompilation = (await erroredCurrent.Project.GetCompilationAsync())!;
         EntityConfigurationRefactoringProvider.HasMembership(
-            erroredCompilation.GetTypeByMetadataName("Sample.Infra.QA.QAContext")!,
+            erroredCompilation.GetTypeByMetadataName("Sample.Infra.Databases.QA.QAContext")!,
             erroredCompilation.GetTypeByMetadataName("Sample.Domain.QA.User")!,
             erroredCompilation).Should().BeFalse();
         (await Actions(erroredCurrent)).Should().BeEmpty();
@@ -605,14 +623,14 @@ public sealed class EntityConfigurationRefactoringTests
         var contextName = foldersLayout ? "CommonContext" : "QAContext";
         var infra = AddInfraProject(workspace, domainProjectId: domain.Id)
             .AddDocument(contextName + ".cs", $$"""
-                namespace Sample.Infra.{{nsSegment}};
+                namespace Sample.Infra.Databases.{{nsSegment}};
                 [DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain({{contextAttr}})]
                 public class {{contextName}} : DRN.Framework.EntityFramework.Context.DrnContext<{{contextName}}>
                 {
                     public {{contextName}}() : base(null) { }
                     public Microsoft.EntityFrameworkCore.DbSet<Sample.Domain.{{nsSegment}}.User> Users { get; set; }
                 }
-                """, filePath: SourcePath(["Sample.Infra", .. pathSegment.Split('/'), contextName + ".cs"])).Project;
+                """, filePath: SourcePath(["Sample.Infra", "Databases", .. pathSegment.Split('/'), contextName + ".cs"])).Project;
         var solution = foldersLayout ? infra.Solution.WithFoldersLayout() : infra.Solution;
         workspace.TryApplyChanges(solution).Should().BeTrue();
         var current = workspace.CurrentSolution.GetDocument(entityDoc.Id)!;
@@ -631,7 +649,7 @@ public sealed class EntityConfigurationRefactoringTests
         var entity = CreateDocuments(workspace);
         var input = entity.Project.AddAdditionalDocument("DrnConventionInputs.g.cs", $$"""
             [assembly: DRN.Conventions.Version("1")]
-            [assembly: DRN.Conventions.Context("Sample.Infra.QA.QAContext", {{fields}})]
+            [assembly: DRN.Conventions.Context("Sample.Infra.Databases.QA.QAContext", {{fields}})]
             """);
         workspace.TryApplyChanges(input.Project.Solution).Should().BeTrue();
         var actions = await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!);
@@ -640,7 +658,7 @@ public sealed class EntityConfigurationRefactoringTests
     }
 
     [Fact]
-    public async Task Metadata_Only_Entity_Assembly_Should_Use_RootNamespace_Metadata_Without_Domain_Segment()
+    public async Task Metadata_Only_Entity_Assembly_Should_Reject_RootNamespace_That_Differs_From_Project_Name()
     {
         var metadataDomain = ClassificationTestFixture.Compilation("""
             [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "Sample.Domain")]
@@ -654,14 +672,14 @@ public sealed class EntityConfigurationRefactoringTests
         using var workspace = new AdhocWorkspace();
         var infra = AddInfraProject(workspace, extraReferences: [metadataRef]);
         const string contextSource = """
-            namespace Sample.Infra.QA;
+            namespace Sample.Infra.Databases.QA;
             public class QAContext : DRN.Framework.EntityFramework.Context.DrnContext<QAContext>
             {
                 public QAContext() : base(null) { }
                 public Microsoft.EntityFrameworkCore.DbSet<CustomRoot.QA.User> Users { get; set; }
             }
             """;
-        var contextDoc = infra.AddDocument("QAContext.cs", contextSource, filePath: SourcePath("Sample.Infra", "QA", "QAContext.cs"));
+        var contextDoc = infra.AddDocument("QAContext.cs", contextSource, filePath: SourcePath("Sample.Infra", "Databases", "QA", "QAContext.cs"));
         workspace.TryApplyChanges(contextDoc.Project.Solution).Should().BeTrue();
 
         var current = workspace.CurrentSolution.GetDocument(contextDoc.Id)!;
@@ -670,10 +688,7 @@ public sealed class EntityConfigurationRefactoringTests
         await new EntityConfigurationRefactoringProvider().ComputeRefactoringsAsync(new CodeRefactoringContext(current,
             new TextSpan(contextSource.IndexOf("CustomRoot.QA.User", StringComparison.Ordinal) + "CustomRoot.QA.".Length, 0),
             actions.Add, CancellationToken.None));
-        var action = actions.Should().ContainSingle().Which;
-        action.Title.Should().Contain("Sample.Infra.QA.QAContext").And.Contain("QA/Configurations/UserConfig.cs");
-        var changed = await action.GetChangedSolutionAsync();
-        (await changed.GetProject(current.Project.Id)!.GetCompilationAsync())!.AssertNoCompilerErrors();
+        actions.Should().BeEmpty();
     }
 
     [Theory]
@@ -713,14 +728,14 @@ public sealed class EntityConfigurationRefactoringTests
         using var workspace = new AdhocWorkspace();
         var infra = AddInfraProject(workspace, extraReferences: [metadataRef]);
         const string contextSource = """
-            namespace Sample.Infra.QA;
+            namespace Sample.Infra.Databases.QA;
             public class QAContext : DRN.Framework.EntityFramework.Context.DrnContext<QAContext>
             {
                 public QAContext() : base(null) { }
                 public Microsoft.EntityFrameworkCore.DbSet<Sample.Domain.QA.User> Users { get; set; }
             }
             """;
-        var contextDoc = infra.AddDocument("QAContext.cs", contextSource, filePath: SourcePath("Sample.Infra", "QA", "QAContext.cs"));
+        var contextDoc = infra.AddDocument("QAContext.cs", contextSource, filePath: SourcePath("Sample.Infra", "Databases", "QA", "QAContext.cs"));
         workspace.TryApplyChanges(contextDoc.Project.Solution).Should().BeTrue();
 
         var current = workspace.CurrentSolution.GetDocument(contextDoc.Id)!;
@@ -786,13 +801,13 @@ public sealed class EntityConfigurationRefactoringTests
 
         var infra = AddInfraProject(workspace, infraName, domain.Id)
             .AddDocument("QAContext.cs", $$"""
-                namespace {{infraName}}.QA;
+                namespace {{infraName}}.Databases.QA;
                 public class QAContext : DRN.Framework.EntityFramework.Context.DrnContext<QAContext>
                 {
                     public QAContext() : base(null) { }
                     public Microsoft.EntityFrameworkCore.DbSet<Sample.Domain.QA.User> Users { get; set; }
                 }
-                """, filePath: SourcePath(infraName, "QA", "QAContext.cs")).Project;
+                """, filePath: SourcePath(infraName, "Databases", "QA", "QAContext.cs")).Project;
         workspace.TryApplyChanges(infra.Solution).Should().BeTrue();
 
         (await workspace.CurrentSolution.GetProject(domain.Id)!.GetCompilationAsync())!.AssertNoCompilerErrors();
@@ -818,13 +833,13 @@ public sealed class EntityConfigurationRefactoringTests
 
         var infra = AddInfraProject(workspace, infraName, domain.Id)
             .AddDocument("QAContext.cs", $$"""
-                namespace {{infraName}}.QA;
+                namespace {{infraName}}.Databases.QA;
                 public class QAContext : DRN.Framework.EntityFramework.Context.DrnContext<QAContext>
                 {
                     public QAContext() : base(null) { }
                     public Microsoft.EntityFrameworkCore.DbSet<Sample.Domain.QA.User> Users { get; set; }
                 }
-                """, filePath: SourcePath(infraName, "QA", "QAContext.cs")).Project;
+                """, filePath: SourcePath(infraName, "Databases", "QA", "QAContext.cs")).Project;
         workspace.TryApplyChanges(infra.Solution).Should().BeTrue();
 
         var actions = await Actions(workspace.CurrentSolution.GetDocument(entityDoc.Id)!);
@@ -892,16 +907,16 @@ public sealed class EntityConfigurationRefactoringTests
     private static Document CreateDocuments(AdhocWorkspace workspace, string? extraSource = null, string contextMembers = "")
     {
         var project = AddInfraProject(workspace);
-        var entity = project.AddDocument("User.cs", EntitySource, filePath: SourcePath("Sample.Infra", "QA", "User.cs"));
+        var entity = project.AddDocument("User.cs", EntitySource, filePath: SourcePath("Sample.Infra", "Databases", "QA", "User.cs"));
         var context = entity.Project.AddDocument("QAContext.cs", $$"""
-            namespace Sample.Infra.QA;
+            namespace Sample.Infra.Databases.QA;
             public class QAContext : DRN.Framework.EntityFramework.Context.DrnContext<QAContext>
             {
                 public QAContext() : base(null) { }
                 public Microsoft.EntityFrameworkCore.DbSet<Sample.Domain.QA.User> Users { get; set; }
                 {{contextMembers}}
             }
-            """, filePath: SourcePath("Sample.Infra", "QA", "QAContext.cs"));
+            """, filePath: SourcePath("Sample.Infra", "Databases", "QA", "QAContext.cs"));
         var solution = context.Project.Solution;
         if (extraSource is not null)
             solution = context.Project.AddDocument("Existing.cs", extraSource, filePath: SourcePath("Sample.Infra", "Other", "Existing.cs")).Project.Solution;

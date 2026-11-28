@@ -7,24 +7,63 @@ internal static class ConventionInfrastructureAnalysis
         foreach (var type in facts.Types)
         {
             facts.Cancellation.ThrowIfCancellationRequested();
-            if (type.TypeKind != TypeKind.Class || type.IsAbstract || facts.Symbols.IsOpen(type, facts.Cancellation)) continue;
+            if (type.TypeKind is not (TypeKind.Class or TypeKind.Struct)) continue;
             var location = facts.Location(type);
+            if (type.IsAbstract || facts.Symbols.IsOpen(type, facts.Cancellation))
+            {
+                if (location != Location.None && IsDrnContext(facts, type))
+                    CheckDatabaseFolder(facts, type, type, location);
+                continue;
+            }
             AnalyzeInfraType(facts, type, location);
-            AnalyzeMigrationAttributes(facts, type, location);
+            if (type.TypeKind == TypeKind.Class) AnalyzeMigrationAttributes(facts, type, location);
         }
     }
 
     private static void AnalyzeInfraType(ConventionFacts facts, INamedTypeSymbol type, Location location)
     {
         if (location == Location.None) return;
-        if (facts.Role(type).Role == ConventionArchitecture.Infra)
+        if (facts.Role(type).Role == ConventionArchitecture.Infra) CheckPersistenceTypes(facts, type, location);
+        if (type.TypeKind == TypeKind.Class && IsDrnContext(facts, type))
         {
-            if (facts.Symbols.IsKnown(type, facts.Symbols.RepositoryContract, facts.Cancellation))
-                CheckFolder(facts, type, "Repositories", location);
-            if (facts.Symbols.IsKnown(type, facts.Symbols.Configuration, facts.Cancellation))
-                CheckFolder(facts, type, "Configurations", location);
+            CheckDatabaseFolder(facts, type, type, location);
+            if (facts.Symbols.IsKnown(type, facts.Symbols.DrnContext, facts.Cancellation) ||
+                facts.Symbols.IsKnown(type, facts.Symbols.DrnIdentityContext, facts.Cancellation))
+                CheckOptions(facts, type, location);
         }
-        if (IsDrnContext(facts, type)) CheckOptions(facts, type, location);
+    }
+
+    private static void CheckPersistenceTypes(ConventionFacts facts, INamedTypeSymbol type, Location location)
+    {
+        var configurations = facts.Symbols.Bindings(type, facts.Symbols.Configuration, facts.Cancellation);
+        if (!configurations.IsEmpty)
+            CheckBoundFolder(facts, type, location, ConventionNames.Configurations, configurations.Select(binding => binding.TypeArguments[0]));
+
+        var repositories = facts.Symbols.Bindings(type, facts.Symbols.RepositoryContract, facts.Cancellation);
+        if (!repositories.IsEmpty)
+        {
+            var ownerType = facts.Symbols.Bindings(type, facts.Symbols.Repository, facts.Cancellation) is [var repository] &&
+                repository.TypeArguments[0] is INamedTypeSymbol context && facts.IsLocal(context) ? context : type;
+            CheckBoundFolder(facts, type, location, ConventionNames.Repositories, repositories.Select(binding => binding.TypeArguments[0]), ownerType);
+        }
+        else if (type.AllInterfaces.Any(facts.IsRepositoryPort))
+            CheckBoundFolder(facts, type, location, ConventionNames.Repositories, type.AllInterfaces.Where(facts.IsRepositoryPort));
+    }
+
+    private static void CheckBoundFolder(ConventionFacts facts, INamedTypeSymbol type, Location location,
+        string folder, IEnumerable<ITypeSymbol> bindings, INamedTypeSymbol? ownerType = null)
+    {
+        ownerType ??= type;
+        var owner = facts.Owner(ownerType);
+        if (facts.HasInvalidOwner(type) || facts.HasInvalidOwner(ownerType)) return;
+        var owners = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var binding in bindings)
+        {
+            facts.Cancellation.ThrowIfCancellationRequested();
+            var prefix = binding is INamedTypeSymbol { TypeKind: not TypeKind.Error } source
+                ? facts.FeatureOwnerPrefix(owner, source) : owner?.NamespacePrefix;
+            if (owners.Add(prefix ?? "")) CheckDatabaseFolder(facts, type, ownerType, location, folder, ownerPrefix: prefix);
+        }
     }
 
     private static void AnalyzeMigrationAttributes(ConventionFacts facts, INamedTypeSymbol type, Location location)
@@ -38,18 +77,27 @@ internal static class ConventionInfrastructureAnalysis
                 attribute.ConstructorArguments is not [{ Value: INamedTypeSymbol context }] || !IsDrnContext(facts, context)) continue;
             var anchor = location != Location.None ? location : facts.Location(context);
             if (anchor == Location.None) anchor = facts.ContextInput(context)?.Location ?? Location.None;
-            CheckFolder(facts, type, "Migrations", anchor, includeGenerated: true);
+            CheckDatabaseFolder(facts, type, context, anchor, "Migrations", includeGenerated: true);
         }
     }
 
     private static bool IsDrnContext(ConventionFacts facts, INamedTypeSymbol type) =>
-        facts.Symbols.IsKnown(type, facts.Symbols.DrnContext, facts.Cancellation) ||
-        facts.Symbols.IsKnown(type, facts.Symbols.DrnIdentityContext, facts.Cancellation);
+        facts.Symbols.IsKnown(type, facts.Symbols.Context, facts.Cancellation) &&
+        facts.Symbols.IsKnown(type, facts.Symbols.DbContext, facts.Cancellation);
 
-    private static void CheckFolder(ConventionFacts facts, INamedTypeSymbol type, string folder, Location location,
-        bool includeGenerated = false)
+    private static void CheckDatabaseFolder(ConventionFacts facts, INamedTypeSymbol type, INamedTypeSymbol ownerType,
+        Location location, string? child = null, bool includeGenerated = false, string? ownerPrefix = null)
     {
-        var conflict = type.ContainingNamespace.Name != folder;
+        var role = facts.Role(type);
+        if (role.Role != ConventionArchitecture.Infra) return;
+        var owner = facts.Owner(ownerType);
+        if (facts.HasInvalidOwner(ownerType) || owner is null && !facts.IsLocal(ownerType)) return;
+        var folderDomain = facts.Project.DomainLayout == ConventionProject.FoldersLayout;
+        ownerPrefix ??= ConventionNames.OwnerNamespacePrefix(owner?.Domain ?? "<Domain>", owner?.Subdomain ?? "<Subdomain>", folderDomain);
+        var area = ConventionNames.Databases + "." + ownerPrefix + (child is null ? "" : "." + child);
+        var expectedNamespace = role.Namespace + "." + area;
+        var directoryName = (role.PathPrefix.Length > 0 ? role.PathPrefix + "/" : "") + area.Replace('.', '/');
+        var conflict = type.ContainingNamespace.ToDisplayString() != expectedNamespace;
         var missing = false;
         List<Location>? evidence = null;
         foreach (var reference in type.DeclaringSyntaxReferences)
@@ -59,17 +107,18 @@ internal static class ConventionInfrastructureAnalysis
             if (!includeGenerated && facts.IsGenerated(tree) || facts.HasInvalidPath(tree)) continue;
             var directory = facts.LogicalDirectory(tree);
             if (directory is null) { missing = true; continue; }
-            if (directory.Value.Name == folder) continue;
+            if (directory.Value.Directory == directoryName) continue;
             conflict = true;
             (evidence ??= []).Add(reference.GetSyntax(facts.Cancellation).GetLocation());
         }
-        // Ordinary ownership analysis already reports missing paths for repositories/configurations.
-        if (missing && includeGenerated)
+        // Ownership analysis already reports missing paths for ordinary contexts, repositories and configurations.
+        if (missing && (includeGenerated || facts.Symbols.IsKnown(type, facts.Symbols.ContextOptionsAttribute, facts.Cancellation) ||
+                        child == ConventionNames.Repositories && !facts.Symbols.IsKnown(type, facts.Symbols.RepositoryContract, facts.Cancellation)))
             facts.Diagnostics.Add(ConventionProject.InputIssue(ConventionSymbols.MetadataName(type),
                 "missing logical source placement", "Compile or Link path", location));
         if (conflict)
             facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.InfrastructureFolder, location,
-                additionalLocations: evidence, properties: Properties(type), messageArgs: [type.Name, folder]));
+                additionalLocations: evidence, properties: Properties(type), messageArgs: [type.Name, directoryName, expectedNamespace]));
     }
 
     private static void CheckOptions(ConventionFacts facts, INamedTypeSymbol context, Location location)
@@ -87,6 +136,11 @@ internal static class ConventionInfrastructureAnalysis
             facts.Cancellation.ThrowIfCancellationRequested();
             if (attribute.AttributeClass is not { } options ||
                 SymbolEqualityComparer.Default.Equals(options.ContainingAssembly, facts.Symbols.ContextOptionsAttribute.ContainingAssembly)) continue;
+            if (facts.IsLocal(options) && IsDirectContextAttribute(facts, context, attribute))
+            {
+                var optionsLocation = facts.Location(options);
+                if (optionsLocation != Location.None) CheckDatabaseFolder(facts, options, context, optionsLocation);
+            }
             if (IsValidOptionsName(options.Name, context.Name)) continue;
             var attributeLocation = IsDirectContextAttribute(facts, context, attribute)
                 ? attribute.ApplicationSyntaxReference!.GetSyntax(facts.Cancellation).GetLocation()

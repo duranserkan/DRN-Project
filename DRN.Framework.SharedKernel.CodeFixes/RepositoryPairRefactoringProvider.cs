@@ -142,13 +142,15 @@ public sealed class RepositoryPairRefactoringProvider : CodeRefactoringProvider
         ownerKey = ownerKey.WithExplicitDomain(domainExplicitDomain || producerExplicitDomain);
         var domainNamespace = entity.ContainingNamespace.ToDisplayString();
         var domainRoot = Path.GetDirectoryName(home.ProjectPath)!;
-        var expectedDomainRelative = domainNamespace[(home.Info.Namespace.Length + 1)..].Replace('.', '/');
-        if (!ValidNamespace(domainNamespace) ||
-            Path.GetRelativePath(domainRoot, Path.GetDirectoryName(domainDocumentPath)!).Replace('\\', '/') != expectedDomainRelative)
+        var stem = ConventionGenerationPreflight.EntityStem(entity.Name);
+        var expectedArea = ownerKey.NamespacePrefix + "." + stem;
+        var expectedDirectory = expectedArea.Replace('.', '/');
+        if (!ValidNamespace(domainNamespace) || domainNamespace != home.Info.Namespace + "." + expectedArea ||
+            Path.GetRelativePath(domainRoot, Path.GetDirectoryName(domainDocumentPath)!).Replace('\\', '/') != expectedDirectory ||
+            !HasLogicalHome(domain, entity, expectedDirectory, domainInputs, token))
             return null;
         var repositoryContract = domainCompilation.GetTypeByMetadataName("DRN.Framework.SharedKernel.Domain.Repository.ISourceKnownRepository`1");
         if (repositoryContract is null) return null;
-        var stem = ConventionGenerationPreflight.EntityStem(entity.Name);
         var interfaceName = "I" + stem + "Repository";
         var className = stem + "Repository";
         if (!SyntaxFacts.IsValidIdentifier(interfaceName) || !SyntaxFacts.IsValidIdentifier(className)) return null;
@@ -207,23 +209,23 @@ public sealed class RepositoryPairRefactoringProvider : CodeRefactoringProvider
         var matchesContextName = ConventionNames.IsConventionalContextName(context.Name, contextOwner.Domain,
             contextOwner.Subdomain, contextOwner.HasFolderDomain);
         var aliasRequired = !matchesContextName && !ReasonedSymbolOwner(context, contextOwner, compilation);
-        var conventionalDestination = context.ContainingNamespace.ToDisplayString()[(project.Namespace.Length + 1)..]
-            .Replace('.', '/') + "/Repositories";
-        var declaredDestination = RepositoryDestination(project.Inputs, (MetadataName(context), contextOwner, aliasRequired),
-            conventionalDestination, token, out var contextAttributeExplicitDomain);
-        if (declaredDestination is null) return null;
+        var contextNamespace = context.ContainingNamespace.ToDisplayString();
+        var contextDirectory = contextNamespace[(project.Namespace.Length + 1)..].Replace('.', '/');
+        var conventionalDestination = contextDirectory + "/" + ConventionNames.Repositories;
+        if (!HasCompatibleRepositoryDestination(project.Inputs, (MetadataName(context), contextOwner, aliasRequired),
+                conventionalDestination, token, out var contextAttributeExplicitDomain)) return null;
         var effectiveContextOwner = contextOwner.WithExplicitDomain(contextOwnershipExplicitDomain || contextAttributeExplicitDomain);
         if (!effectiveContextOwner.MatchesAcrossLayers(domainAggregate.Owner)) return null;
         var contextDocument = await ResolveEditableHomeAsync(project.Project, context, rejectSpanErrors: true, token);
-        if (contextDocument?.FilePath is null) return null;
-        var repositoryNamespace = context.ContainingNamespace.ToDisplayString() + ".Repositories";
+        if (contextDocument?.FilePath is null || !HasLogicalHome(project.Project, context, contextDirectory, project.Inputs, token)) return null;
+        var repositoryNamespace = contextNamespace + "." + ConventionNames.Repositories;
         if (!ValidNamespace(repositoryNamespace) ||
             ConventionGenerationPreflight.SymbolCollision(compilation, repositoryNamespace, domainAggregate.ClassName, token)) return null;
-        if (!TryFullPath(Path.Combine(Path.GetDirectoryName(contextDocument.FilePath)!, "Repositories",
+        if (!TryFullPath(Path.Combine(Path.GetDirectoryName(contextDocument.FilePath)!, ConventionNames.Repositories,
                 domainAggregate.ClassName + ".cs"), out var destination) ||
             !SafeDocumentDestination(project.Project, project.Directory, destination, token)) return null;
         var relative = Path.GetRelativePath(project.Directory, destination).Replace('\\', '/');
-        if (declaredDestination != relative[..relative.LastIndexOf('/')] ||
+        if (relative != conventionalDestination + "/" + domainAggregate.ClassName + ".cs" ||
             !SupportsRepositoryConstructor(symbols, context, importedEntity)) return null;
         return new(project.Project.Id, MetadataName(context), context.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             importedEntity.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), domainAggregate.InterfaceName,
@@ -274,11 +276,10 @@ public sealed class RepositoryPairRefactoringProvider : CodeRefactoringProvider
     private static bool RepositoryFor(INamedTypeSymbol type, INamedTypeSymbol contract, INamedTypeSymbol entity) =>
         type.AllInterfaces.Any(binding => Same(binding, contract) && SymbolEqualityComparer.Default.Equals(binding.TypeArguments[0], entity));
 
-    private static string? RepositoryDestination(CompilationUnitSyntax root, (string Name, OwnerKey Owner, bool AliasRequired) context,
+    private static bool HasCompatibleRepositoryDestination(CompilationUnitSyntax root, (string Name, OwnerKey Owner, bool AliasRequired) context,
         string conventionalDestination, CancellationToken token, out bool hasExplicitDomain)
     {
         hasExplicitDomain = false;
-        string? destination = null;
         var declaredContext = false;
         foreach (var list in root.AttributeLists)
         {
@@ -287,16 +288,16 @@ public sealed class RepositoryPairRefactoringProvider : CodeRefactoringProvider
                 token.ThrowIfCancellationRequested();
                 if (list.Target?.Identifier.ValueText != "assembly") continue;
                 if (!TryReadContextRepositoryAttribute(attribute, context, conventionalDestination,
-                        ref destination, ref declaredContext, ref hasExplicitDomain, token))
-                    return null;
+                        ref declaredContext, ref hasExplicitDomain, token))
+                    return false;
             }
         }
-        return context.AliasRequired && !declaredContext ? null : destination ?? conventionalDestination;
+        return !context.AliasRequired || declaredContext;
     }
 
     private static bool TryReadContextRepositoryAttribute(AttributeSyntax attribute,
         (string Name, OwnerKey Owner, bool AliasRequired) context, string conventionalDestination,
-        ref string? destination, ref bool declaredContext, ref bool hasExplicitDomain, CancellationToken token)
+        ref bool declaredContext, ref bool hasExplicitDomain, CancellationToken token)
     {
         if (ConventionInputSyntax.Kind(attribute) != ConventionInputSyntax.ContextKind ||
             attribute.ArgumentList is not { Arguments.Count: > 0 } arguments ||
@@ -305,25 +306,14 @@ public sealed class RepositoryPairRefactoringProvider : CodeRefactoringProvider
         if (arguments.Arguments[0].NameEquals is not null || arguments.Arguments[0].NameColon is not null) return false;
         if (!ValidateContextSubdomainAndAlias(arguments.Arguments, context.Owner, context.AliasRequired, token, out var attrExplicitDomain)) return false;
         hasExplicitDomain |= attrExplicitDomain;
-        var resolved = TryResolveContextRepositoryPath(arguments.Arguments, conventionalDestination, token);
-        if (resolved is null || destination is not null && destination != resolved) return false;
-        destination = resolved;
-        return true;
+        return TryReadSingleOptionalField(arguments.Arguments, ConventionInputSyntax.RepositoriesField, token, out var destination) &&
+               (destination.Length == 0 || destination.Replace('\\', '/') == conventionalDestination);
     }
 
     private static bool ValidateContextSubdomainAndAlias(SeparatedSyntaxList<AttributeArgumentSyntax> arguments,
         OwnerKey owner, bool aliasRequired, CancellationToken token, out bool hasExplicitDomain) =>
         ContextOwnerCompatible(arguments, owner, token, out var hasDeclaredSubdomain, out hasExplicitDomain) &&
         (!aliasRequired || hasDeclaredSubdomain && HasSingleNonBlankArgument(arguments, ConventionInputSyntax.ReasonField, token));
-
-    private static string? TryResolveContextRepositoryPath(SeparatedSyntaxList<AttributeArgumentSyntax> arguments,
-        string conventionalDestination, CancellationToken token)
-    {
-        if (!TryReadSingleOptionalField(arguments, ConventionInputSyntax.RepositoriesField, token, out var value)) return null;
-        var resolved = value.Length == 0 ? conventionalDestination : value.Replace('\\', '/');
-        if (resolved != conventionalDestination && !HasSingleNonBlankArgument(arguments, ConventionInputSyntax.ReasonField, token)) return null;
-        return resolved;
-    }
 
     private static bool HasSingleNonBlankArgument(SeparatedSyntaxList<AttributeArgumentSyntax> arguments,
         string name, CancellationToken token) =>

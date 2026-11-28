@@ -96,6 +96,32 @@ internal static class CodeFixSymbolFacts
         return home;
     }
 
+    internal static bool HasLogicalHome(Project project, INamedTypeSymbol type, string directory,
+        CompilationUnitSyntax inputs, CancellationToken token)
+    {
+        var sourcePaths = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var reference in type.DeclaringSyntaxReferences)
+        {
+            token.ThrowIfCancellationRequested();
+            var document = project.GetDocument(reference.SyntaxTree);
+            if (document is null || document.Folders.Count > 0 && string.Join("/", document.Folders) != directory) return false;
+            sourcePaths.Add(reference.SyntaxTree.FilePath.Replace('\\', '/'));
+        }
+        foreach (var attribute in inputs.AttributeLists.SelectMany(list => list.Attributes))
+        {
+            token.ThrowIfCancellationRequested();
+            if (ConventionInputSyntax.Kind(attribute) != ConventionInputSyntax.PathKind) continue;
+            var arguments = attribute.ArgumentList!.Arguments;
+            var sourcePath = ConventionInputSyntax.String(arguments[0].Expression, token)!.Replace('\\', '/');
+            if (!sourcePaths.Contains(sourcePath)) continue;
+            if (!TryReadSingleOptionalField(arguments, ConventionInputSyntax.LogicalPathField, token, out var logical)) return false;
+            logical = logical.Replace('\\', '/');
+            var separator = logical.LastIndexOf('/');
+            if (separator < 0 || logical[..separator] != directory) return false;
+        }
+        return true;
+    }
+
     private static async Task<bool> IsEditablePartAsync(Document document, SyntaxReference reference, bool rejectSpanErrors,
         CancellationToken token)
     {
@@ -256,8 +282,8 @@ internal static class CodeFixSymbolFacts
     private static OwnerKey? ResolveOwnerKey(INamedTypeSymbol type, string[] parts,
         ConventionGenerationPreflight.ProjectLayout layout)
     {
-        if (ConventionNames.IsMissingAggregateSubdomain(parts, 0, layout.IsFoldersLayout, type.Name) &&
-            Bases(type).Any(current => MetadataName(current) == "DRN.Framework.SharedKernel.Domain.AggregateRoot"))
+        if (ConventionNames.IsMissingEntitySubdomain(parts, 0, layout.IsFoldersLayout, type.Name) &&
+            Bases(type).Any(current => MetadataName(current) == "DRN.Framework.SharedKernel.Domain.SourceKnownEntity"))
             return null;
         if (ConventionNames.InferNamespaceOwner(parts, 0, layout.IsFoldersLayout, layout.DefaultDomain) is not { } owner)
             return null;

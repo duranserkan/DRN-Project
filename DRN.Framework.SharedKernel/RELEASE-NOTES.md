@@ -10,6 +10,8 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 * Participating project names use `<organization>.<layer>[.<module>]`, with a matching root namespace. Rename `Host` or `Hosting` to `Hosted`, `Contracts` to `Contract`, and `Infrastructure` to `Infra` to keep convention analysis active. Named modules distinguish owners across layers.
 
+* Place Domain entities in their stem folder directly below their owner. Place contexts in `Databases/<owner>/` and keep configurations, repositories and migrations in their respective flat subfolders. SourceKnown application services and controllers may use matching feature subfolders.
+
 * SourceKnown application services and pure `IDomainService` implementations require transient registrations.
 
 * Aggregate review plans target contexts directly under `Databases/<owner>/` and list the corresponding repository, configuration and migration directories.

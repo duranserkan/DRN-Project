@@ -258,6 +258,8 @@ Roslyn category: `DRN.Conventions.Structure`.
 
 Relevant handwritten declarations should agree with their role, owner and Compile/Link logical home. `Sales/Order.cs` in `Shop.Domain.Sales` is valid. A partial declaration in `Other/Order.More.cs` conflicts and is attached as additional evidence. Unclassified helpers are excluded. Ordinal case matters, while separator styles normalize.
 
+For SourceKnown controllers and application services, check the owner immediately below `Controllers` or `Services`. Further folders are optional and each must match its namespace segment. For example, a QA controller in `Controllers/QA/Moderation/` uses the namespace `Shop.Hosted.Controllers.QA.Moderation`.
+
 Correct the reviewed namespace/path or use an exact justified placement exception. Split-role prefixes and Link paths are supported. Missing logical paths do not become physical-path guesses. No automatic move is offered because persisted context names, shared configuration discovery and routes can be affected.
 
 ### DRNSTRUCTURE002: Context name must have a nonempty Context stem
@@ -276,7 +278,7 @@ Roslyn category: `DRN.Conventions.Structure`.
 
 > Context '{0}' has no valid {1} destination. Set {1}="{2}" on its DrnConventionContext item, or provide a Reason for an alternate destination.
 
-Conventional destinations are inferred without a `DrnConventionContext` entry. For a context in `Sample.Infra.Sales` whose logical source home is `Sales`, the defaults are `Sales/Repositories` and `Sales/Migrations`. All context partials must agree on that home. Existing context-bound repositories and migration/snapshot artifacts must have the corresponding namespace and logical directory. Compile/Link paths and split-role path prefixes are respected. No physical folder or placeholder file is required.
+For a context in `Sample.Infra.Databases.Sales`, the inferred directories are `Databases/Sales/Repositories` and `Databases/Sales/Migrations`. All handwritten context partials must agree on the logical home. The checks use Compile/Link paths and respect split-role path prefixes.
 
 Repository inference applies to contexts exposing aggregate DbSets, including inherited sets. Migration inference applies when associated migration/snapshot artifacts exist. Explicit repository and migration destinations are validated even without artifacts. Empty contexts need no destination metadata.
 
@@ -290,21 +292,23 @@ Roslyn category: `DRN.Conventions.Structure`.
 
 Concrete aggregates end in Entity. Repository contracts and implementations end in Repository. SourceKnown services, entity-bound application services/contracts and eligible attribute-registered application services end in Service. MVC controllers end in Controller. IEntityTypeConfiguration implementations end in Config. The interface prefix I alone is not a name stem. Abstract classes, open generic helpers, Razor PageModels and unrelated lookalikes are excluded. Context names retain DRNSTRUCTURE002.
 
-### DRNSTRUCTURE005: Place aggregates in their named directory and namespace
+### DRNSTRUCTURE005: Place Domain entities directly under their owner
 
 Roslyn category: `DRN.Conventions.Structure`.
 
-> Place aggregate '{0}' in a folder named '{1}' and a namespace ending in '.{1}'.
+> Place entity '{0}' in '{1}' and use the corresponding namespace '{2}'.
 
-OrderEntity belongs in a namespace ending in Order and a logical source directory ending in Order. Use Compile/Link paths, including every handwritten partial declaration. DRNSTRUCTURE001 still checks the full ownership path. Missing logical paths remain DRNCONVENTIONINPUT001 rather than guessed physical placement. Fix an invalid Entity suffix before placement is evaluated. No automatic public-type rename is offered.
+Place each top-level, concrete SourceKnown entity in its stem folder immediately below its owning subdomain. For example, use `QA/Order/OrderEntity.cs` and `<DomainRoot>.QA.Order`. An extra folder such as `QA/Archive/Order/` violates this rule. For child entities without an `Entity` suffix, use the complete type name as the stem. Every handwritten partial declaration uses the same logical directory, including linked files. Missing logical paths produce DRNCONVENTIONINPUT001.
 
-### DRNSTRUCTURE006: Use the dedicated infrastructure folder
+### DRNSTRUCTURE006: Keep database artifacts under their owner
 
 Roslyn category: `DRN.Conventions.Structure`.
 
-> Place '{0}' in a folder named '{1}' and a namespace ending in '.{1}'.
+> Place '{0}' in '{1}' and use the corresponding namespace '{2}'.
 
-Concrete Infra repository implementations belong immediately in Repositories and IEntityTypeConfiguration implementations in Configurations. Their final namespace segment must match. Domain interfaces stay beside aggregates. Migrations and model snapshots associated through DbContextAttribute with DrnContext or DrnContextIdentity descendants belong immediately in Migrations, including generated artifacts. Linked files use logical Compile/Link paths. Missing migration paths report incomplete input rather than guessing physical placement. Generated artifacts use a context or input reporting anchor when available. DRNPERSISTENCE006 still validates context identity and declared destination. Reasoned destination metadata does not waive this independent folder rule.
+Place the context and its custom options directly in `Databases/<owner>/`. Under that owner, use three flat directories. Put each EF configuration in `Configurations/`, each repository implementation in `Repositories/`, and each associated migration, designer and snapshot in `Migrations/`. For example, `Databases/QA/Configurations/OrderConfig.cs` belongs in `Sample.Infra.Databases.QA.Configurations`. An extra `Order/` segment in either the logical path or the namespace violates this rule. Domain repository interfaces live alongside their aggregates. DRNPERSISTENCE006 checks the context and migration destination.
+
+Roslyn identifies configurations by `IEntityTypeConfiguration<T>`. It recognizes repository implementations through `ISourceKnownRepository<T>` or a Domain or SharedKernel interface whose name ends in `Repository`. These checks cover concrete, closed classes and structs.
 
 ### DRNSTRUCTURE007: Name options for their context
 
@@ -388,7 +392,7 @@ Roslyn category: `DRN.Conventions.Migrations`.
 
 > Migration artifact '{0}' identifies context '{1}' inconsistently with declared destination '{2}'.
 
-Known migrations/snapshots must match their declared context, assembly and logical destination. A matching snapshot is valid. A known snapshot under a conflicting destination is invalid. Unrelated classes with migration-like names are excluded. Generated artifacts still supply identity evidence.
+Known migrations and snapshots must match their declared context, assembly, directory and namespace. Each partial, including the generated designer, belongs directly in the declared directory. Unrelated classes with migration-like names are excluded.
 
 Declare an intentional separate migration assembly/output path and review its compatibility. Do not rewrite historical migrations or snapshots to hide discrepancies. Compiler checks do not establish schema equivalence. EF-generated reconciliation and database actions retain separate execution/review gates.
 

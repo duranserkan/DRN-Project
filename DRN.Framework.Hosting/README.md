@@ -755,6 +755,8 @@ protected override void ConfigurePostAuthRateLimiterOptions(
 
 Use `DRN.Framework.Hosting.Controllers` to expose a service-backed `ISourceKnownRepository<TEntity>` through explicit Contract `*Response` types. See [conventions terminology](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/CONVENTIONS.md#terminology) for Domain, Subdomain, project stem, and role stem definitions.
 
+Put a SourceKnown controller directly under its owner, as in `Controllers/QA/TagController.cs`, or use a feature subfolder. Include the full folder path in the namespace.
+
 | Base | Behavior |
 |---|---|
 | `SourceKnownReadOnlyController<TEntity, TResponse>` | Exposes only bounded read actions using `ISourceKnownService<TEntity, TResponse>`. |

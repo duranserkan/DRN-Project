@@ -179,20 +179,23 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
         if (!ValidNamespace(contextNamespace) || contextOwner is null ||
             ResolveCompatibleContextOwner(context, contextOwner, infraInputs, compilation, token) is not { } effectiveContextOwner ||
             !effectiveContextOwner.MatchesAcrossLayers(entityOwner)) return null;
-        var configurationNamespace = contextNamespace + ".Configurations";
+        var stem = ConventionGenerationPreflight.EntityStem(entity.Name);
+        var configurationNamespace = contextNamespace + "." + ConventionNames.Configurations;
         var affected = discovery.Where(item => item.Scopes!.Any(scope => scope.Contains(configurationNamespace)))
             .Select(item => item.Context).ToArray();
         if (!AreAffectedContextsCompatible(affected, context, resolved, home.Namespace, home.Layout, infraInputs, token))
             return null;
         var contextDocument = await ResolveEditableHomeAsync(project, context, rejectSpanErrors: false, token);
-        if (contextDocument?.FilePath is null) return null;
-        var className = ConventionGenerationPreflight.EntityStem(entity.Name) + "Config";
+        var contextDirectory = contextNamespace[(home.Namespace.Length + 1)..].Replace('.', '/');
+        if (contextDocument?.FilePath is null || !HasLogicalHome(project, context, contextDirectory, infraInputs, token)) return null;
+        var className = stem + "Config";
         if (!SyntaxFacts.IsValidIdentifier(className) ||
             ConventionGenerationPreflight.SymbolCollision(compilation, configurationNamespace, className, token)) return null;
-        if (!TryFullPath(Path.Combine(Path.GetDirectoryName(contextDocument.FilePath)!, "Configurations", className + ".cs"), out var destination))
+        if (!TryFullPath(Path.Combine(Path.GetDirectoryName(contextDocument.FilePath)!, ConventionNames.Configurations, className + ".cs"), out var destination))
             return null;
         if (!SafeDocumentDestination(project, home.Directory, destination, token)) return null;
         var relative = Path.GetRelativePath(home.Directory, destination).Replace('\\', '/');
+        if (relative != contextDirectory + "/" + ConventionNames.Configurations + "/" + className + ".cs") return null;
         return new(string.Join(", ", affected.Select(CodeFixSymbolFacts.MetadataName).OrderBy(name => name, StringComparer.Ordinal)),
             configurationNamespace, className, entity.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), relative, destination,
             affected.Length == 1 ? CodeFixSymbolFacts.MetadataName(affected[0]) : null);

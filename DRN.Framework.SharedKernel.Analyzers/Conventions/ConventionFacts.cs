@@ -277,6 +277,10 @@ internal sealed partial class ConventionFacts
 
     internal bool IsEntity(INamedTypeSymbol type) => Symbols.IsEntity(type, Cancellation) || DeclaredKind(type) == "Entity";
 
+    internal bool IsRepositoryPort(INamedTypeSymbol type) =>
+        type.TypeKind == TypeKind.Interface && type.Name.EndsWith("Repository", StringComparison.Ordinal) &&
+        Role(type).Role is ConventionArchitecture.Domain or ConventionArchitecture.SharedKernel;
+
     internal bool HasSubdomainBoundary(INamedTypeSymbol type)
     {
         Cancellation.ThrowIfCancellationRequested();
@@ -560,6 +564,15 @@ internal sealed partial class ConventionFacts
         declarations.Any(declaration => declaration.ConsumerOverride &&
             (declaration.Name != inferred.Subdomain || declaration.EffectiveDomain != inferred.Domain));
 
+    internal string? FeatureOwnerPrefix(ConventionOwner? local, INamedTypeSymbol entity)
+    {
+        if (Role(entity).Role != ConventionArchitecture.Domain || Owner(entity) is not { } source) return local?.NamespacePrefix;
+        if (local is null) return ConventionNames.OwnerNamespacePrefix(source.Domain, source.Subdomain, Project.DomainLayout == ConventionProject.FoldersLayout);
+        if (local.MatchesAcrossLayers(source)) return local.NamespacePrefix;
+        var projected = local with { Domain = local.HasFolderDomain ? source.Domain : local.Domain, Subdomain = source.Subdomain };
+        return projected.MatchesAcrossLayers(source) ? projected.NamespacePrefix : local.NamespacePrefix;
+    }
+
     internal bool UsesOwnSubdomain(INamedTypeSymbol consumer, INamedTypeSymbol entity)
     {
         if (Owner(consumer) is not { } owner || Owner(entity) is not { } entityOwner) return false;
@@ -611,8 +624,8 @@ internal sealed partial class ConventionFacts
         if (ConventionNames.InferNamespaceOwner(parts, index, isFoldersLayout, project.DefaultDomain) is not { } inferred)
             return null;
         if (role == ConventionArchitecture.Domain &&
-            ConventionNames.IsMissingAggregateSubdomain(parts, index, isFoldersLayout, type.Name) &&
-            Symbols.IsKnown(type, Symbols.Aggregate, Cancellation))
+            ConventionNames.IsMissingEntitySubdomain(parts, index, isFoldersLayout, type.Name) &&
+            Symbols.IsKnown(type, Symbols.Entity, Cancellation))
             return null;
         return inferred;
     }

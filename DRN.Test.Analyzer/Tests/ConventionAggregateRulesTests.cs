@@ -51,10 +51,34 @@ public sealed class ConventionAggregateRulesTests
     [DataInline("Entity", "Order", "QA/Order/Entity.cs", "DRNSTRUCTURE004")]
     [DataInline("OrderEntity", "Orders", "QA/Orders/OrderEntity.cs", "DRNSTRUCTURE005")]
     [DataInline("OrderEntity", "Order", "QA/Orders/OrderEntity.cs", "DRNSTRUCTURE005")]
+    [DataInline("OrderEntity", "Archive.Order", "QA/Archive/Order/OrderEntity.cs", "DRNSTRUCTURE005")]
     public void Aggregate_Name_And_Placement_Should_Match(string name, string area, string path, string? expected)
     {
         var source = $"namespace Sample.Domain.QA.{area}; public class {name} : DRN.Framework.SharedKernel.Domain.AggregateRoot {{ public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }}";
         var facts = Facts(Compilation(source, path).WithAssemblyName("Sample.Domain"), "Domain", path);
+        ConventionNamingAnalysis.Analyze(facts);
+        if (expected is null) facts.Diagnostics.Should().BeEmpty();
+        else facts.Diagnostics.Should().ContainSingle().Which.Id.Should().Be(expected);
+    }
+
+    [Theory]
+    [DataInlineUnit("LineEntity", "Sales.Line", null)]
+    [DataInlineUnit("Line", "Sales.Line", null)]
+    [DataInlineUnit("LineEntity", "Sales.Archive.Line", "DRNSTRUCTURE005")]
+    [DataInlineUnit("LineEntity", "Sales.Lines", "DRNSTRUCTURE005")]
+    [DataInlineUnit("LineEntity", "Line", "DRNOWNERSHIP001")]
+    public void Domain_Child_Entity_Should_Belong_To_An_Owner_And_Exact_Stem(string name, string area, string? expected)
+    {
+        var source = $$"""
+            namespace Sample.Domain.{{area}};
+            public class {{name}} : DRN.Framework.SharedKernel.Domain.SourceKnownEntity
+            {
+                public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this);
+            }
+            """;
+        var path = area.Replace('.', '/') + "/" + name + ".cs";
+        var facts = Facts(Compilation(source, path).WithAssemblyName("Sample.Domain"), "Domain", path);
+        ConventionOwnershipAnalysis.Analyze(facts);
         ConventionNamingAnalysis.Analyze(facts);
         if (expected is null) facts.Diagnostics.Should().BeEmpty();
         else facts.Diagnostics.Should().ContainSingle().Which.Id.Should().Be(expected);

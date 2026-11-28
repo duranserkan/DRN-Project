@@ -75,7 +75,7 @@
 | DRNSTRUCTURE002 | DRN.Conventions.Context | Warning | Context name requires a nonempty Context stem |
 | DRNSTRUCTURE003 | DRN.Conventions.Structure | Warning | Infer conventional context destinations and require explicit alternate or ambiguous destinations |
 | DRNSTRUCTURE004 | DRN.Conventions.Structure | Warning | Require semantic Entity, Repository, Service, Controller and Config suffixes |
-| DRNSTRUCTURE005 | DRN.Conventions.Structure | Warning | Match aggregate namespace and directory to its name without Entity |
-| DRNSTRUCTURE006 | DRN.Conventions.Structure | Warning | Require dedicated Repositories, Configurations and Migrations folders |
+| DRNSTRUCTURE005 | DRN.Conventions.Structure | Warning | Group Domain SourceKnown entities directly under their owner by entity stem |
+| DRNSTRUCTURE006 | DRN.Conventions.Structure | Warning | Place database configurations, repository implementations and migrations directly in their role folder below the database owner |
 | DRNSTRUCTURE007 | DRN.Conventions.Context | Warning | Require context-prefixed custom options names ending in Options |
 | DRNSTRUCTURE008 | DRN.Conventions.Structure | Warning | Keep Domain grouping folders folders-only and restrict _Shared to subdomain value objects |

@@ -162,9 +162,9 @@ internal static class ConventionContextAnalysis
         var owner = facts.Owner(type);
         if (owner is null || facts.HasInvalidOwner(type)) return;
         var role = facts.Role(type);
-        var ns = type.ContainingNamespace.ToDisplayString();
-        if (!ns.StartsWith(role.Namespace + ".", StringComparison.Ordinal)) return;
-        var area = ns[(role.Namespace.Length + 1)..].Replace('.', '/');
+        var ownerArea = ConventionNames.Databases + "." + owner.NamespacePrefix;
+        var ns = role.Namespace + "." + ownerArea;
+        var area = ownerArea.Replace('.', '/');
         if (role.PathPrefix.Length > 0) area = role.PathPrefix + "/" + area;
         if (HasAggregateDbSet(facts, type) || artifacts.Repositories.ContainsKey(type) ||
             !string.IsNullOrWhiteSpace(input?.Get(ConventionInputSyntax.RepositoriesField)))
@@ -180,7 +180,7 @@ internal static class ConventionContextAnalysis
     {
         var expected = home.Directory + "/" + kind;
         var actual = input?.Get(kind) ?? "";
-        if (actual.Length == 0 && HasConventionalDestination(facts, type, input, artifacts, home, kind, expected)) return;
+        if (actual.Length == 0 && HasConventionalDestination(facts, type, input, artifacts, home, kind)) return;
         var valid = ConventionProject.IsLogicalPath(actual);
         var conventional = ConventionProject.NormalizeSeparators(actual) == expected;
         var reasonedOverride = !string.IsNullOrWhiteSpace(input?.Get(ConventionInputSyntax.ReasonField));
@@ -194,20 +194,20 @@ internal static class ConventionContextAnalysis
     }
 
     private static bool HasConventionalDestination(ConventionFacts facts, INamedTypeSymbol type, ConventionInput? input,
-        ContextArtifacts artifacts, (string Namespace, string Directory) home, string kind, string expected)
+        ContextArtifacts artifacts, (string Namespace, string Directory) home, string kind)
     {
         if (kind == ConventionInputSyntax.MigrationsField &&
             input?.Get(ConventionInputSyntax.MigrationsAssemblyField) is { Length: > 0 } assembly &&
             assembly != type.ContainingAssembly.Name) return false;
-        if (!HasLogicalHome(facts, type, home.Directory, ignoreGenerated: true)) return false;
+        if (type.ContainingNamespace.ToDisplayString() != home.Namespace ||
+            !HasLogicalHome(facts, type, home.Directory, ignoreGenerated: true)) return false;
         var index = kind == ConventionInputSyntax.RepositoriesField ? artifacts.Repositories : artifacts.Migrations;
         if (!index.TryGetValue(type, out var associated)) return true;
-        var expectedNamespace = home.Namespace + "." + kind;
         foreach (var artifact in associated)
         {
             facts.Cancellation.ThrowIfCancellationRequested();
-            if (artifact.ContainingNamespace.ToDisplayString() != expectedNamespace ||
-                !HasLogicalHome(facts, artifact, expected)) return false;
+            if (artifact.ContainingNamespace.ToDisplayString() != home.Namespace + "." + kind ||
+                !HasLogicalHome(facts, artifact, home.Directory + "/" + kind)) return false;
         }
         return true;
     }

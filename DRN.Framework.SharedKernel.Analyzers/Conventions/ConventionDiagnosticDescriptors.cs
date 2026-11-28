@@ -90,11 +90,11 @@ internal static class ConventionDiagnosticDescriptors
     internal static readonly DiagnosticDescriptor RoleSuffix = Create("DRNSTRUCTURE004", "Use the semantic role suffix",
         "Rename '{0}' to end with '{1}' and include a name before the suffix.", StructureArea);
 
-    internal static readonly DiagnosticDescriptor AggregatePlacement = Create("DRNSTRUCTURE005", "Place aggregates in their named directory and namespace",
-        "Place aggregate '{0}' in a folder named '{1}' and a namespace ending in '.{1}'.", StructureArea);
+    internal static readonly DiagnosticDescriptor AggregatePlacement = Create("DRNSTRUCTURE005", "Place Domain entities directly under their owner",
+        "Place entity '{0}' in '{1}' and use the corresponding namespace '{2}'.", StructureArea);
 
-    internal static readonly DiagnosticDescriptor InfrastructureFolder = Create("DRNSTRUCTURE006", "Use the dedicated infrastructure folder",
-        "Place '{0}' in a folder named '{1}' and a namespace ending in '.{1}'.", StructureArea);
+    internal static readonly DiagnosticDescriptor InfrastructureFolder = Create("DRNSTRUCTURE006", "Keep database artifacts under their owner",
+        "Place '{0}' in '{1}' and use the corresponding namespace '{2}'.", StructureArea);
 
     internal static readonly DiagnosticDescriptor ContextOptionsName = Create("DRNSTRUCTURE007", "Name options for their context",
         "Rename options '{0}' to start with '{1}' and end with 'Options'. An 'Attribute' suffix may follow. Recommended name: '{1}NpgsqlDbContextOptionsAttribute'.", ContextArea);
