@@ -24,6 +24,7 @@ internal sealed class ConventionContractMessages(ConventionFacts facts)
         if (!_byStem.TryAdd(key, placement) && _byStem[key] != placement) _byStem[key] = null;
     }
 
+    [SuppressMessage("SonarQube", "S3267", Justification = "Iterating DeclaringSyntaxReferences directly avoids a projection iterator and preserves cancellation before each syntax tree lookup.")]
     private string? DtoDirectory(INamedTypeSymbol dto)
     {
         string? directory = null;

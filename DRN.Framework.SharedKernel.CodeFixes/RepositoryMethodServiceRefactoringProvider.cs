@@ -223,7 +223,8 @@ public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoring
             !Bases(entity).Any(type => Same(type, compilation.GetTypeByMetadataName("DRN.Framework.SharedKernel.Domain.AggregateRoot"))) ||
             !compilation.IsSymbolAccessibleWithin(repository, compilation.Assembly) ||
             !compilation.IsSymbolAccessibleWithin(entity, compilation.Assembly) ||
-            ConventionGenerationPreflight.SymbolCollision(compilation, ns, domain.ServiceName, token)) return null;
+            ConventionGenerationPreflight.SymbolCollision(compilation, ns, domain.ServiceName, token) ||
+            !SupportsTransientRegistration(compilation)) return null;
         var constructed = service.Construct(entity);
         if (!CanConstructForwardingServiceBase(constructed, repository, compilation, selected, token) ||
             HasNestedForwarder(compilation, ns, domain.ServiceName, constructed, selected.Method, token))
@@ -233,7 +234,6 @@ public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoring
         var path = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
         if (!SafeDocumentDestination(application, root, path, token))
             return null;
-        if (!SupportsTransientRegistration(compilation)) return null;
         return new(repository, constructed, ns, domain.ServiceName, relative, path);
     }
 

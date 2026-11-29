@@ -11,21 +11,27 @@ internal static class ConventionSubdomainAliasAnalysis
         foreach (var type in facts.Types)
         {
             facts.Cancellation.ThrowIfCancellationRequested();
-            var namespaceIssue = DescribeNamespaceAlias(facts, type, foldersLayout);
-            foreach (var part in type.DeclaringSyntaxReferences)
-            {
-                var tree = part.SyntaxTree;
-                if (facts.IsGenerated(tree)) continue;
-                var folderIssue = DescribeFolderAlias(facts, tree, foldersLayout);
-                if (folderIssue is null && namespaceIssue is null) continue;
-                var issue = folderIssue is not null && namespaceIssue is not null
-                    ? folderIssue + " and " + namespaceIssue : folderIssue ?? namespaceIssue!;
-                ConventionBoundaryAnalysis.Report(facts, ConventionDiagnosticDescriptors.SubdomainAlias, type,
-                    ConventionBoundaryAnalysis.PartLocation(type, part, facts.Cancellation), type.Name, issue);
-            }
+            AnalyzeType(facts, type, foldersLayout);
         }
     }
 
+    private static void AnalyzeType(ConventionFacts facts, INamedTypeSymbol type, bool foldersLayout)
+    {
+        var namespaceIssue = DescribeNamespaceAlias(facts, type, foldersLayout);
+        foreach (var part in type.DeclaringSyntaxReferences)
+        {
+            var tree = part.SyntaxTree;
+            if (facts.IsGenerated(tree)) continue;
+            var folderIssue = DescribeFolderAlias(facts, tree, foldersLayout);
+            if (folderIssue is null && namespaceIssue is null) continue;
+            var issue = folderIssue is not null && namespaceIssue is not null
+                ? folderIssue + " and " + namespaceIssue : folderIssue ?? namespaceIssue!;
+            ConventionBoundaryAnalysis.Report(facts, ConventionDiagnosticDescriptors.SubdomainAlias, type,
+                ConventionBoundaryAnalysis.PartLocation(type, part, facts.Cancellation), type.Name, issue);
+        }
+    }
+
+    [SuppressMessage("SonarQube", "S3267", Justification = "Iterating DeclaringSyntaxReferences directly avoids allocating a projection iterator for each alias check.")]
     internal static bool HasAliasedDestination(ConventionFacts facts, INamedTypeSymbol type)
     {
         if (facts.SubdomainAliases.Count == 0 || facts.Project.DomainLayout.Length == 0) return false;

@@ -139,7 +139,6 @@ internal static class ConventionBoundaryAnalysis
             if (!ShouldAnalyzePublicShape(facts, type, member, transport, policy) ||
                 !TryGetReportingTarget(facts, type, member, out var reportingSymbol, out var location)) continue;
 
-            memberExposures.Clear();
             try
             {
                 if (!CollectMemberExposures(facts, policy, type, member, transport, endpointDtos))
@@ -224,7 +223,6 @@ internal static class ConventionBoundaryAnalysis
         }
         if (roots.Count == 0) return null;
         var exposures = facts.PublicShapeExposures;
-        exposures.Clear();
         try
         {
             var pending = facts.PublicShapePending;
@@ -232,7 +230,6 @@ internal static class ConventionBoundaryAnalysis
             foreach (var root in roots) pending.Push(root);
             if (!DrainExposedTypes(facts, policy, type, ref work))
                 facts.ReportIncompleteContract(type, type, location);
-            if (exposures.Count == 0) return null;
             HashSet<INamedTypeSymbol>? reported = null;
             foreach (var (definition, exposed) in exposures)
             {

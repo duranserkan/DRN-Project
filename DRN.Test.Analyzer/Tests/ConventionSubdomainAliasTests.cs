@@ -418,7 +418,7 @@ public sealed class ConventionSubdomainAliasTests
         AnalyzerTestCompilation.Analyze(compilation.WithAssemblyName("Sample.Contract"), new SourceKnownConventionAnalyzer(),
             AnalyzerTestCompilation.ConventionOptions("Sample.Contract", files: Inputs(alias, paths)));
 
-    private static AdditionalText Inputs(string alias, (string File, string LogicalPath)[] paths)
+    private static AnalyzerTestCompilation.InMemoryAdditionalText Inputs(string alias, (string File, string LogicalPath)[] paths)
     {
         var records = paths.Select(path => $"[assembly: DRN.Conventions.Path({SymbolDisplay.FormatLiteral(path.File, true)}, LogicalPath = {SymbolDisplay.FormatLiteral(path.LogicalPath, true)})]");
         return new AnalyzerTestCompilation.InMemoryAdditionalText(ConventionInputs.FileName, """

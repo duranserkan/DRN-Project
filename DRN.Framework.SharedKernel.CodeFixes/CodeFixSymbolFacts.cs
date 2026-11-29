@@ -96,6 +96,7 @@ internal static class CodeFixSymbolFacts
         return home;
     }
 
+    [SuppressMessage("SonarQube", "S3267", Justification = "Iterating DeclaringSyntaxReferences directly avoids a projection iterator and preserves cancellation before each syntax tree lookup.")]
     internal static bool HasLogicalHome(Project project, INamedTypeSymbol type, string directory,
         CompilationUnitSyntax inputs, CancellationToken token)
     {
