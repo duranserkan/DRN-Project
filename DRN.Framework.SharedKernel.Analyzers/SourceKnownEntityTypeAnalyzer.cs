@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using DRN.Framework.CompilerTools;
 
 namespace DRN.Framework.SharedKernel.Analyzers;
 

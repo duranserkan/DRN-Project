@@ -2,7 +2,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 
-namespace DRN.Framework.CompilerTools;
+namespace DRN.Framework.SharedKernel.Analyzers.Shared;
 
 internal static class GeneratedSource
 {

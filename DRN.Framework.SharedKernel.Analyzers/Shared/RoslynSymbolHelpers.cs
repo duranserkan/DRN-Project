@@ -1,6 +1,6 @@
 using Microsoft.CodeAnalysis.CSharp;
 
-namespace DRN.Framework.SharedKernel.Analyzers;
+namespace DRN.Framework.SharedKernel.Analyzers.Shared;
 
 internal static class RoslynSymbolHelpers
 {

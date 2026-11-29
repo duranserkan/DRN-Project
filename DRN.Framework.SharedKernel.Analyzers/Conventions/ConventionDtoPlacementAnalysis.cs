@@ -1,3 +1,4 @@
+using DRN.Framework.SharedKernel.Analyzers.Conventions.Projections;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace DRN.Framework.SharedKernel.Analyzers.Conventions;

@@ -1,4 +1,4 @@
-using DRN.Framework.CompilerTools;
+using DRN.Framework.SharedKernel.Analyzers.Conventions.Projections;
 using Microsoft.CodeAnalysis.CSharp;
 
 namespace DRN.Framework.SharedKernel.Analyzers.Conventions;

@@ -1,7 +1,7 @@
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Operations;
 
-namespace DRN.Framework.SharedKernel.Analyzers.Conventions;
+namespace DRN.Framework.SharedKernel.Analyzers.Conventions.Projections;
 
 internal static class ResponseReturnBranchAnalysis
 {

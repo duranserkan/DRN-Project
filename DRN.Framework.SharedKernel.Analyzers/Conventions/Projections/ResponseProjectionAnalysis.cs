@@ -1,7 +1,7 @@
 using Microsoft.CodeAnalysis.Operations;
 using static DRN.Framework.SharedKernel.Analyzers.ClassificationContract;
 
-namespace DRN.Framework.SharedKernel.Analyzers.Conventions;
+namespace DRN.Framework.SharedKernel.Analyzers.Conventions.Projections;
 
 // DRNDTO003 scope freeze: fix only real reported bugs here.
 // Do not expand selector dataflow or deferred query analysis speculatively.

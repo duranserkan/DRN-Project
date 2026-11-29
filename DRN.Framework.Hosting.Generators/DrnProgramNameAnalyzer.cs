@@ -1,5 +1,5 @@
 using System.Collections.Immutable;
-using DRN.Framework.CompilerTools;
+using DRN.Framework.SharedKernel.Analyzers.Shared;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 

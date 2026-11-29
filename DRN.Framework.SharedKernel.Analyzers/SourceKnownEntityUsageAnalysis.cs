@@ -1,4 +1,3 @@
-using DRN.Framework.CompilerTools;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Operations;
 

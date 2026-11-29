@@ -1,5 +1,3 @@
-using DRN.Framework.CompilerTools;
-
 namespace DRN.Framework.SharedKernel.Analyzers;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]

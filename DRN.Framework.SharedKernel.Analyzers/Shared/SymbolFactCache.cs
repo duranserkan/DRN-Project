@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.CodeAnalysis;
 
-namespace DRN.Framework.CompilerTools;
+namespace DRN.Framework.SharedKernel.Analyzers.Shared;
 
 // Owned by one compilation or generation pass. Values must be immutable, context-free facts.
 internal sealed class SymbolFactCache<TSymbol, TValue>(int capacity = 1024) where TSymbol : class, ISymbol
