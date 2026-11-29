@@ -6,7 +6,7 @@ using DRN.Test.Integration.Tests.Sample.Controller.Helpers;
 using Flurl;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
-using Sample.Contract.QA.Tags;
+using Sample.Contract.QA.Tag;
 using Sample.Hosted.Controllers.QA;
 
 namespace DRN.Test.Integration.Tests.Sample.Controller.QA;

@@ -138,10 +138,10 @@ Convention rules default to Warning in enabled application projects, affecting w
 | ID | Why and ordinary remedy | Valid / invalid example | Exception and limit |
 |---|---|---|---|
 | DRNARCHITECTURE001 | Review incomplete public contract inspection. | Public model fits the analysis budget / a member's nested model exhausts it. | Review the named member or reduce its public shape. |
-| DRNDTO001 | Each concrete, closed Domain SourceKnownEntity overrides public `ToDto()` returning its Contract DTO. | `public class CategoryEntity : AggregateRoot` with `public override CategoryDto ToDto() => new(this) { Name = Name };` | Metadata-only and partial projections are supported. |
-| DRNDTO002 | Put the DTO in its subdomain and plural entity folder. | QA/Categories/CategoryDto.cs | DRNSTRUCTURE001 checks logical source placement. |
+| DRNDTO001 | Each concrete, closed Domain SourceKnownEntity overrides public `ToDto()` returning its Contract DTO from the matching entity-stem group. | `public class CategoryEntity : AggregateRoot` with `public override CategoryDto ToDto() => new(this) { Name = Name };` | Metadata-only and partial projections are supported. |
+| DRNDTO002 | Put the DTO in its subdomain and entity-stem folder. | QA/Category/CategoryDto.cs | DRNSTRUCTURE001 checks logical source placement. |
 | DRNDTO003 | Preserve each mapped Personal or Sensitive property classification on DTO and Contract `*Response` properties. | A renamed personal property still requires Personal. | Omitted fields need no destination member. |
-| DRNDTO004 | Place entity-owned requests and responses beside their DTO. | QA/Categories/CreateCategoryRequest.cs | An exact mapping takes precedence over the longest matching entity stem. Shared messages may stay at subdomain scope. |
+| DRNDTO004 | Place entity-owned requests and responses beside their DTO. | QA/Category/CreateCategoryRequest.cs | An exact mapping takes precedence over the longest matching entity stem. Shared messages may stay at subdomain scope. |
 | DRNDTO005 | Keep `Dto` types out of public Contract messages and controller endpoints. | `CategoryResponse` with explicit fields / `OrderResponse : OrderDto` or endpoint returning `OrderDto`. | Honors `[NonAction]` and `[NonController]`. |
 | DRNDTO006 | Use explicit Contract `*Request` and `*Response` types on public endpoints. | `TagController` returning `TagResponse` / endpoint returning raw Contract model. | Route-only GET, `NoContentResult` (204), scalars, and pagination types are exempt. |
 | DRNENUM001 | Define application enums in Contract or mark internal Domain enums `[DomainOnly]`. | `TagType` in Contract, `[DomainOnly] SampleEntityTypes` in Domain / unmarked Domain enum. | Single definition per enum vocabulary. |
@@ -200,7 +200,14 @@ Each concrete Domain aggregate requires an interface derived from `ISourceKnownR
 | DRNSTRUCTURE006 | Place contexts and their options directly in `Databases/<owner>/`. Put EF configurations, repository implementations, and EF migrations and snapshots directly in `Configurations/`, `Repositories/`, and `Migrations/` respectively. Match the namespace to the logical directory. |
 | DRNSTRUCTURE007 | Start custom options names with the applied context name and end with Options, before an optional Attribute suffix. |
 
-For example, QA uses `Databases/QA/Configurations/OrderConfig.cs` and `Databases/QA/Repositories/OrderRepository.cs`. The Domain repository interface stays beside the aggregate in `QA/Order/`. The Contract DTO and related HTTP models share `QA/Orders/`.
+For example, QA uses `Databases/QA/Configurations/OrderConfig.cs` and `Databases/QA/Repositories/OrderRepository.cs`. Domain and Contract share the same entity-stem group folder directly below the owning subdomain. For `OrderEntity` in subdomain `Sales`, Domain uses `Sales/Order/OrderEntity.cs` (`<DomainRoot>.Sales.Order`) and `Sales/Order/IOrderRepository.cs`. Contract uses `Sales/Order/OrderDto.cs` and `Sales/Order/CreateOrderRequest.cs` (`<ContractRoot>.Sales.Order`). Former plural Contract entity folders such as `Sales/Orders` are rejected by `DRNDTO002` and `DRNDTO001`. A plural subdomain such as `Orders/Order` remains valid because the subdomain and entity group are checked independently.
+
+When migrating downstream solutions from plural Contract entity folders:
+
+1. Move Contract DTOs, entity-owned `*Request`/`*Response` types, and entity-scoped value models from the plural folder (such as `Sales/Orders/`) into the entity-stem group folder (`Sales/Order/`). Leave shared messages at subdomain scope (`Sales/`).
+2. Rename namespaces to match the new entity-stem folder (for example, `Sample.Contract.Sales.Orders` to `Sample.Contract.Sales.Order`).
+3. Update `using` imports and fully qualified type references across Domain, Application, Infra, Hosted, and test projects.
+4. Update explicit CLR metadata names where applicable, including `DrnContractMessage`, `DrnConventionException`, `DrnConventionOwnership`, and explicit type-name strings. Do not hand-edit historical EF Core migrations or model snapshots.
 
 Place SourceKnown application services under `Services/<owner>/` and controllers under `Controllers/<owner>/`. An owner is the subdomain in project layout or the domain and subdomain in folder layout. `Services/QA/OrderService.cs` and `Controllers/QA/OrderController.cs` are valid. Add an optional entity or use-case folder when it helps, such as `Controllers/QA/Moderation/ReviewController.cs`. The full namespace must match the logical directory, including any optional folders and linked files. Forwarding services generated from repository methods go directly into the owner folder.
 

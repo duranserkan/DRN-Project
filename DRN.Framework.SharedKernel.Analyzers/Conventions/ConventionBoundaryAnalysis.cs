@@ -141,7 +141,9 @@ internal static class ConventionBoundaryAnalysis
 
             try
             {
-                if (!CollectMemberExposures(facts, policy, type, member, transport, endpointDtos))
+                var actionDtos = endpointDtos is not null && IsInheritedStandardAction(facts, type, reportingSymbol, member)
+                    ? endpointDtos : null;
+                if (!CollectMemberExposures(facts, policy, type, member, transport, actionDtos))
                     facts.ReportIncompleteContract(reportingSymbol, member, location);
                 ReportMemberExposures(facts, policy, type, reportingSymbol, member, location, ref reportedOnType);
             }
@@ -151,6 +153,13 @@ internal static class ConventionBoundaryAnalysis
             }
         }
     }
+
+    internal static bool IsInheritedStandardAction(ConventionFacts facts, INamedTypeSymbol controller,
+        ISymbol reportingSymbol, ISymbol member) =>
+        SymbolEqualityComparer.Default.Equals(reportingSymbol, controller) &&
+        member is IMethodSymbol action &&
+        (ConventionSymbols.Same(action.ContainingType, facts.Symbols.SourceKnownReadOnlyController) ||
+         ConventionSymbols.Same(action.ContainingType, facts.Symbols.SourceKnownCombinedController));
 
     private static bool CollectMemberExposures(ConventionFacts facts, PublicShapePolicy policy, INamedTypeSymbol type,
         ISymbol member, bool transport, EndpointDtoExposures? endpointDtos)

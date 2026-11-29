@@ -197,7 +197,7 @@ public class DeveloperToolsAuthorizationTests
                 using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
                 document.RootElement.GetProperty("security")[0].GetProperty("bearer").GetArrayLength().Should().Be(0);
                 var paths = document.RootElement.GetProperty("paths");
-                foreach (var anonymousPath in new[] { "/Api/Sample/Private/anonymous", "/Api/Sample/WeatherForecast/Nexus" })
+                foreach (var anonymousPath in new[] { "/Api/Sample/Private/anonymous", "/Api/Diagnostics/WeatherForecast/Nexus" })
                     paths.GetProperty(anonymousPath).GetProperty("get").GetProperty("security").GetArrayLength().Should().Be(0);
                 paths.GetProperty("/Api/Sample/Private").GetProperty("get")
                     .TryGetProperty("security", out _).Should().BeFalse();

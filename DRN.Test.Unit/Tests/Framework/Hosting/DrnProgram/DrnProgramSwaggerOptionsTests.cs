@@ -4,7 +4,7 @@ using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.SharedKernel.Domain.Pagination;
 using DRN.Framework.SharedKernel.Json;
 using Microsoft.OpenApi;
-using Sample.Contract.QA.Tags;
+using Sample.Contract.QA.Tag;
 using Swashbuckle.AspNetCore.Swagger;
 using Swashbuckle.AspNetCore.SwaggerGen;
 using Swashbuckle.AspNetCore.SwaggerUI;

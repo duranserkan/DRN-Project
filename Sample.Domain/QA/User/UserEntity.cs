@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using DRN.Framework.SharedKernel.Attributes;
-using Sample.Contract.QA.Users;
+using Sample.Contract.QA.User;
 
 namespace Sample.Domain.QA.User;
 

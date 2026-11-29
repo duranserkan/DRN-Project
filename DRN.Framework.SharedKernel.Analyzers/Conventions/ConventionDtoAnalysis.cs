@@ -1,3 +1,5 @@
+using DRN.Framework.SharedKernel.Analyzers.Conventions.Projections;
+
 namespace DRN.Framework.SharedKernel.Analyzers.Conventions;
 
 internal static class ConventionDtoAnalysis

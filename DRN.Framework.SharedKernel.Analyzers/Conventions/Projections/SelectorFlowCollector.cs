@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.CodeAnalysis.Operations;
 
-namespace DRN.Framework.SharedKernel.Analyzers.Conventions;
+namespace DRN.Framework.SharedKernel.Analyzers.Conventions.Projections;
 
 // DRNDTO003 scope freeze: fix only real reported bugs (see ResponseProjectionAnalysis).
 internal sealed class SelectorFlowCollector

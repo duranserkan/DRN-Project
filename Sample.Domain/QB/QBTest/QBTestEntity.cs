@@ -1,6 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using DRN.Framework.SharedKernel.Attributes;
-using Sample.Contract.QB.QBTests;
+using Sample.Contract.QB.QBTest;
 
 namespace Sample.Domain.QB.QBTest;
 

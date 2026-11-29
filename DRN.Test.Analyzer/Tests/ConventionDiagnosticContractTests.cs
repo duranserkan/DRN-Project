@@ -14,7 +14,7 @@ public sealed class ConventionDiagnosticContractTests
     private static MetadataReference UtilsReference => AnalyzerTestCompilation.UtilsReference;
     private static readonly Lazy<(MetadataReference Reference, ConventionInput[] Records)> ItemContract =
         new(() => CreateReferenceFixture("Shared.Contract", """
-            namespace Shared.Contract.QA.Items;
+            namespace Shared.Contract.QA.Item;
             public class ItemDto(DRN.Framework.SharedKernel.Domain.SourceKnownEntity? entity = null)
                 : DRN.Framework.SharedKernel.Domain.Dto(entity)
             {
@@ -25,7 +25,7 @@ public sealed class ConventionDiagnosticContractTests
         new(() => CreateReferenceFixture("Shared.Contract", """
             [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "Shared.Contract")]
             [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.RootNamespace", "Shared.Contract")]
-            namespace Shared.Contract.QA.Orders;
+            namespace Shared.Contract.QA.Order;
             public class OrderView;
             """));
     private static readonly Lazy<(MetadataReference Reference, ConventionInput[] Records)> DomainOnlyEnum =
@@ -394,10 +394,10 @@ public sealed class ConventionDiagnosticContractTests
                 using System.Diagnostics.CodeAnalysis;
                 using DRN.Framework.SharedKernel.Domain;
                 [assembly: SuppressMessage("DRN.Conventions.Contract", "DRNDTO005", Scope = "member",
-                    Target = "~P:Sample.Contract.QA.Orders.OrderResponse.Item", Justification = "Reviewed legacy contract property.")]
+                    Target = "~P:Sample.Contract.QA.Order.OrderResponse.Item", Justification = "Reviewed legacy contract property.")]
                 [assembly: SuppressMessage("DRN.Conventions.Contract", "DRNDTO005", Scope = "member",
-                    Target = "~P:Sample.Contract.QA.Orders.OrderResponse.Value", Justification = "Reviewed legacy contract property.")]
-                namespace Sample.Contract.QA.Orders;
+                    Target = "~P:Sample.Contract.QA.Order.OrderResponse.Value", Justification = "Reviewed legacy contract property.")]
+                namespace Sample.Contract.QA.Order;
                 public class OrderDto : Dto;
                 public class OrderResponse
                 {
@@ -673,45 +673,45 @@ public sealed class ConventionDiagnosticContractTests
                 public class OtherTarget;
                 public class OrderDto : DRN.Framework.SharedKernel.Domain.Dto;
                 """, [], "T:Sample.Contract.QA.OrderDto", "OrderDto",
-                "Place 'OrderDto' under its subdomain in the 'Orders' folder and matching namespace.", ConventionDtoAnalysis.Analyze),
+                "Place 'OrderDto' under its subdomain in the 'Order' folder and matching namespace.", ConventionDtoAnalysis.Analyze),
             "DRNDTO003" => new("Domain", """
                 namespace Sample.Domain.QA;
                 public class OtherTarget;
                 public class ItemEntity : DRN.Framework.SharedKernel.Domain.SourceKnownEntity
                 {
                     [DRN.Framework.SharedKernel.Attributes.Personal] public string Name => "";
-                    public override Shared.Contract.QA.Items.ItemDto ToDto() => new(this) { Label = Name };
+                    public override Shared.Contract.QA.Item.ItemDto ToDto() => new(this) { Label = Name };
                 }
                 """, [.. ItemContract.Value.Records], "T:Sample.Domain.QA.ItemEntity", "Label = Name",
                 "Projected property 'Label' requires [Personal] from mapped property 'Name'.", ConventionDtoAnalysis.Analyze,
                 ExtraReferences: [ItemContract.Value.Reference]),
             "DRNDTO004" => new("Contract", """
-                namespace Sample.Contract.QA.Orders { public class OrderDto : DRN.Framework.SharedKernel.Domain.Dto; }
+                namespace Sample.Contract.QA.Order { public class OrderDto : DRN.Framework.SharedKernel.Domain.Dto; }
                 namespace Sample.Contract.QA { public class OtherTarget; public record OrderResponse; }
                 """, [Input("Path", "ContractFixture.cs", ("LogicalPath", "QA/ContractFixture.cs"))],
                 "T:Sample.Contract.QA.OrderResponse", "OrderResponse",
-                "Place 'OrderResponse' in 'QA' with namespace 'Sample.Contract.QA.Orders' alongside its entity DTO.",
+                "Place 'OrderResponse' in 'QA' with namespace 'Sample.Contract.QA.Order' alongside its entity DTO.",
                 ConventionDtoAnalysis.Analyze),
             "DRNDTO005" => new("Contract", """
                 namespace Sample.Contract.QA { public class OtherTarget; }
-                namespace Sample.Contract.QA.Orders
+                namespace Sample.Contract.QA.Order
                 {
                     public class OrderDto : DRN.Framework.SharedKernel.Domain.Dto;
                     public class OrderResponse { public OrderDto Item { get; init; } = new(); }
                 }
-                """, [Input("Path", "ContractFixture.cs", ("LogicalPath", "QA/Orders/ContractFixture.cs"))],
-                "P:Sample.Contract.QA.Orders.OrderResponse.Item", "Item",
-                "Public contract or endpoint 'Sample.Contract.QA.Orders.OrderResponse.Item' exposes DTO type 'Sample.Contract.QA.Orders.OrderDto'; use an explicit Contract Request or Response without inheriting or nesting a DTO.",
+                """, [Input("Path", "ContractFixture.cs", ("LogicalPath", "QA/Order/ContractFixture.cs"))],
+                "P:Sample.Contract.QA.Order.OrderResponse.Item", "Item",
+                "Public contract or endpoint 'Sample.Contract.QA.Order.OrderResponse.Item' exposes DTO type 'Sample.Contract.QA.Order.OrderDto'; use an explicit Contract Request or Response without inheriting or nesting a DTO.",
                 ConventionDtoAnalysis.Analyze),
             "DRNDTO006" => new("Hosted", """
                 namespace Sample.Hosted.QA;
                 public class OtherTarget;
                 public class OrdersController : Microsoft.AspNetCore.Mvc.ControllerBase
                 {
-                    public Shared.Contract.QA.Orders.OrderView Read() => new();
+                    public Shared.Contract.QA.Order.OrderView Read() => new();
                 }
                 """, [], "M:Sample.Hosted.QA.OrdersController.Read", "Read",
-                "Public endpoint 'Sample.Hosted.QA.OrdersController.Read()' must use an explicit Contract Response type instead of 'Shared.Contract.QA.Orders.OrderView'.",
+                "Public endpoint 'Sample.Hosted.QA.OrdersController.Read()' must use an explicit Contract Response type instead of 'Shared.Contract.QA.Order.OrderView'.",
                 ConventionDtoAnalysis.Analyze, ExtraReferences: [OrderViewContract.Value.Reference]),
             "DRNENUM001" => new("Domain", """
                 namespace Sample.Domain.QA { public class OtherTarget; }

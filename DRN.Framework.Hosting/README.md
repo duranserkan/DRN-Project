@@ -804,7 +804,7 @@ using DRN.Framework.Hosting.Controllers;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Sample.Application.Services.QA;
-using Sample.Contract.QA.Tags;
+using Sample.Contract.QA.Tag;
 using Sample.Domain.QA.Tag;
 
 [Route("api/tags")]

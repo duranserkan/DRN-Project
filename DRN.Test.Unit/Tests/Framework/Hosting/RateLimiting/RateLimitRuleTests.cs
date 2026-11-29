@@ -12,7 +12,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.RateLimiting;
-using Sample.Hosted.Controllers.Sample;
+using Sample.Hosted.Controllers.Diagnostics;
 using Sample.Hosted.Helpers;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.RateLimiting;

@@ -1,7 +1,7 @@
 using Sample.Domain.QA.Question;
 using Sample.Domain.QA.User;
 using Sample.Domain.QA.AnswerComment;
-using Sample.Contract.QA.Answers;
+using Sample.Contract.QA.Answer;
 
 namespace Sample.Domain.QA.Answer;
 

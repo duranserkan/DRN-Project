@@ -1,7 +1,7 @@
 using DRN.Framework.SharedKernel.Domain;
 using DRN.Framework.Utils.DependencyInjection.Attributes;
 using DRN.Framework.Utils.Scope;
-using Sample.Contract.QA.Tags;
+using Sample.Contract.QA.Tag;
 using Sample.Domain.QA.Tag;
 
 namespace Sample.Application.Services.QA;

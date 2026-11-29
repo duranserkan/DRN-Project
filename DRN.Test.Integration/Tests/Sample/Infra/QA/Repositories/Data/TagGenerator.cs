@@ -1,4 +1,4 @@
-using Sample.Contract.QA.Tags;
+using Sample.Contract.QA.Tag;
 using Tag = Sample.Domain.QA.Tag.TagEntity;
 
 namespace DRN.Test.Integration.Tests.Sample.Infra.QA.Repositories.Data;

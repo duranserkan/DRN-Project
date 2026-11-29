@@ -366,14 +366,13 @@ public sealed class EntityDtoRefactoringProvider : CodeRefactoringProvider
         if (owner is null || !PreservesOwnership(selection.Entity, sourceCompilation, sourceInputs, sourceInfo, owner, token, out var explicitDomain))
             return null;
         owner = owner.WithExplicitDomain(explicitDomain);
-        var stem = ConventionGenerationPreflight.EntityStem(selection.Entity.Name);
-        var folder = ConventionNames.DtoFolder(stem);
-        var dtoName = stem + "Dto";
-        if (!ConventionGenerationPreflight.ValidNamespaceSegment(folder) || !SyntaxFacts.IsValidIdentifier(dtoName) ||
+        var group = ConventionGenerationPreflight.EntityStem(selection.Entity.Name);
+        var dtoName = group + "Dto";
+        if (!ConventionGenerationPreflight.ValidNamespaceSegment(group) || !SyntaxFacts.IsValidIdentifier(dtoName) ||
             Bases(selection.Entity).Any(type => type.GetMembers("ToDto").Any(member =>
                 ConflictsWithMapper(member, sourceEntityBase, sourceCompilation, selection.Entity))))
             return null;
-        return new(source, sourceCompilation, sourceDto, owner, folder, dtoName);
+        return new(source, sourceCompilation, sourceDto, owner, group, dtoName);
     }
 
     private static bool ConflictsWithMapper(ISymbol member, INamedTypeSymbol sourceEntityBase,

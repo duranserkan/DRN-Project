@@ -1,6 +1,6 @@
 using DRN.Framework.SharedKernel.Attributes;
 using Sample.Domain.QA.Question;
-using Sample.Contract.QA.Authors;
+using Sample.Contract.QA.Author;
 
 namespace Sample.Domain.QA.Author;
 

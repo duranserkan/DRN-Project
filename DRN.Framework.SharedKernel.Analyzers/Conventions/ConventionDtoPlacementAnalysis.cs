@@ -1,3 +1,4 @@
+using DRN.Framework.SharedKernel.Analyzers.Conventions.Projections;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace DRN.Framework.SharedKernel.Analyzers.Conventions;
@@ -18,15 +19,14 @@ internal static class ConventionDtoPlacementAnalysis
         ConventionFacts facts, INamedTypeSymbol dto, ConventionContractMessages messages)
     {
         var owner = facts.Owner(dto);
-        var stem = dto.Name[..^3];
+        var group = ConventionNames.DtoStem(dto.Name);
         var location = facts.Location(dto);
         if (ConventionBoundaryAnalysis.IsPublic(dto) && location.IsInSource)
-            messages.AddDto(dto, owner, stem);
+            messages.AddDto(dto, owner, group);
         if (facts.HasInvalidOwner(dto)) return;
-        var folder = ConventionNames.DtoFolder(stem);
         // DRNSTRUCTURE001 independently verifies each declaration's logical folder against its namespace.
-        if (location != Location.None && !InDtoNamespace(facts, dto, owner, folder))
-            ConventionBoundaryAnalysis.Report(facts, ConventionDiagnosticDescriptors.DtoFolder, dto, location, dto.Name, folder);
+        if (location != Location.None && !InDtoNamespace(facts, dto, owner, group))
+            ConventionBoundaryAnalysis.Report(facts, ConventionDiagnosticDescriptors.DtoFolder, dto, location, dto.Name, group);
     }
 
     internal static void CheckMapper(
@@ -34,8 +34,8 @@ internal static class ConventionDtoPlacementAnalysis
     {
         var owner = facts.Owner(entity);
         if (facts.HasInvalidOwner(entity)) return;
-        var stem = ConventionNames.EntityStem(entity.Name);
-        var expectedDtoName = stem + "Dto";
+        var group = ConventionNames.EntityStem(entity.Name);
+        var expectedDtoName = group + "Dto";
         var method = FindParameterlessPublicToDto(entity);
         var overridesEntityToDto = method is { IsOverride: true } &&
             ConventionSymbols.Same(RoslynSymbolHelpers.RootOverriddenMethod(method).ContainingType, facts.Symbols.Entity);
@@ -51,7 +51,7 @@ internal static class ConventionDtoPlacementAnalysis
             ConstructsWithEntity(facts, creation) &&
             dto.Name == expectedDtoName &&
             IsPublicDtoType(dto) &&
-            InDtoNamespace(facts, dto, owner, ConventionNames.DtoFolder(stem));
+            InDtoNamespace(facts, dto, owner, group);
         if (!hasValidDtoConstruction)
             ConventionBoundaryAnalysis.Report(facts, ConventionDiagnosticDescriptors.EntityDto, entity,
                 facts.Location(entity), entity.Name, expectedDtoName);
@@ -72,12 +72,12 @@ internal static class ConventionDtoPlacementAnalysis
         return null;
     }
 
-    private static bool InDtoNamespace(ConventionFacts facts, INamedTypeSymbol dto, ConventionOwner? expectedOwner, string folder)
+    private static bool InDtoNamespace(ConventionFacts facts, INamedTypeSymbol dto, ConventionOwner? expectedOwner, string group)
     {
         if (expectedOwner is null || facts.Role(dto).Role != ConventionArchitecture.Contract) return false;
         var dtoOwner = facts.Owner(dto);
         if (dtoOwner is null || !expectedOwner.MatchesAcrossLayers(dtoOwner)) return false;
-        return dto.ContainingNamespace.ToDisplayString() == facts.Role(dto).Namespace + "." + dtoOwner.NamespacePrefix + "." + folder;
+        return facts.NamespaceName(dto.ContainingNamespace) == facts.Role(dto).Namespace + "." + dtoOwner.NamespacePrefix + "." + group;
     }
 
     [SuppressMessage("SonarQube", "S3267", Justification = "Scanning TypeArguments directly avoids boxing ImmutableArray and allocating a predicate delegate during recursive DTO checks.")]

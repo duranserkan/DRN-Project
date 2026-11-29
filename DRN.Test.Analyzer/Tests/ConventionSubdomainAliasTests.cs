@@ -61,10 +61,10 @@ public sealed class ConventionSubdomainAliasTests
     }
 
     [Fact]
-    public async Task Repeated_Root_Accepts_The_Dto_And_Preserves_Message_Placement()
+    public async Task Plural_Subdomain_Accepts_The_Entity_Group_Dto_And_Preserves_Message_Placement()
     {
         var compilation = Compilation("""
-            namespace Sample.Contract.Shipments.Shipments;
+            namespace Sample.Contract.Shipments.Shipment;
             public class ShipmentDto : DRN.Framework.SharedKernel.Domain.Dto;
             public record DispatchNote;
             """, "Projection.cs").AddSyntaxTrees(CSharpSyntaxTree.ParseText("""
@@ -72,7 +72,7 @@ public sealed class ConventionSubdomainAliasTests
             public record BookShipmentRequest;
             public record ShipmentTrackingResponse;
             """, path: "Messages.cs"));
-        var diagnostics = await AnalyzeContracts(compilation, Alias, ("Projection.cs", "Shipments/Shipments/ShipmentDto.cs"),
+        var diagnostics = await AnalyzeContracts(compilation, Alias, ("Projection.cs", "Shipments/Shipment/ShipmentDto.cs"),
             ("Messages.cs", "Shipments/Intake/Messages.cs"));
         var diagnostic = diagnostics.Should().ContainSingle().Which;
         diagnostic.Id.Should().Be("DRNDTO004");
@@ -82,14 +82,14 @@ public sealed class ConventionSubdomainAliasTests
     [Fact]
     public async Task A_Request_Under_An_Alias_Is_Owned_By_The_Dto_In_The_Canonical_Subdomain()
     {
-        var compilation = Compilation("namespace Sample.Contract.Shipments.Parcels; public class ParcelDto : DRN.Framework.SharedKernel.Domain.Dto;",
+        var compilation = Compilation("namespace Sample.Contract.Shipments.Parcel; public class ParcelDto : DRN.Framework.SharedKernel.Domain.Dto;",
             "Projection.cs").AddSyntaxTrees(CSharpSyntaxTree.ParseText(
             "namespace Sample.Contract.Dispatch; public record CreateParcelRequest;", path: "Messages.cs"));
-        var diagnostics = await AnalyzeContracts(compilation, Alias, ("Projection.cs", "Shipments/Parcels/Projection.cs"),
+        var diagnostics = await AnalyzeContracts(compilation, Alias, ("Projection.cs", "Shipments/Parcel/Projection.cs"),
             ("Messages.cs", "Dispatch/Messages.cs"));
         diagnostics.Select(d => d.Id).Should().BeEquivalentTo("DRNSTRUCTURE009", "DRNDTO004");
         diagnostics.Single(d => d.Id == "DRNDTO004").GetMessage().Should()
-            .Be("Place 'CreateParcelRequest' in 'Shipments/Parcels' with namespace 'Sample.Contract.Shipments.Parcels' alongside its entity DTO.");
+            .Be("Place 'CreateParcelRequest' in 'Shipments/Parcel' with namespace 'Sample.Contract.Shipments.Parcel' alongside its entity DTO.");
     }
 
     [Theory]
@@ -100,14 +100,14 @@ public sealed class ConventionSubdomainAliasTests
     public async Task Message_Placement_Resumes_At_The_Canonical_Dto_Destination(string dtoNamespace, string dtoFolder, bool deferred)
     {
         var compilation = Compilation(
-            $"namespace Sample.Contract.{dtoNamespace}.ParcelBatches; public class ParcelBatchDto : DRN.Framework.SharedKernel.Domain.Dto;",
+            $"namespace Sample.Contract.{dtoNamespace}.ParcelBatch; public class ParcelBatchDto : DRN.Framework.SharedKernel.Domain.Dto;",
             "Batch.cs").AddSyntaxTrees(
-            CSharpSyntaxTree.ParseText("namespace Sample.Contract.Shipments.Parcels; public class ParcelDto : DRN.Framework.SharedKernel.Domain.Dto;", path: "Parcel.cs"),
-            CSharpSyntaxTree.ParseText("namespace Sample.Contract.Shipments.ParcelBatches; public record CreateParcelBatchRequest;", path: "Request.cs"),
+            CSharpSyntaxTree.ParseText("namespace Sample.Contract.Shipments.Parcel; public class ParcelDto : DRN.Framework.SharedKernel.Domain.Dto;", path: "Parcel.cs"),
+            CSharpSyntaxTree.ParseText("namespace Sample.Contract.Shipments.ParcelBatch; public record CreateParcelBatchRequest;", path: "Request.cs"),
             CSharpSyntaxTree.ParseText("namespace Sample.Contract.Shipments; internal record WindowResponse;", path: "Response.cs"));
-        var mapping = $"""[assembly: DRN.Conventions.ContractMessage("Sample.Contract.Shipments.WindowResponse", Dto = "Sample.Contract.{dtoNamespace}.ParcelBatches.ParcelBatchDto")]""";
-        var diagnostics = await AnalyzeContracts(compilation, Alias + "\n" + mapping, ("Batch.cs", dtoFolder + "/ParcelBatches/Batch.cs"),
-            ("Parcel.cs", "Shipments/Parcels/Parcel.cs"), ("Request.cs", "Shipments/ParcelBatches/Request.cs"),
+        var mapping = $"""[assembly: DRN.Conventions.ContractMessage("Sample.Contract.Shipments.WindowResponse", Dto = "Sample.Contract.{dtoNamespace}.ParcelBatch.ParcelBatchDto")]""";
+        var diagnostics = await AnalyzeContracts(compilation, Alias + "\n" + mapping, ("Batch.cs", dtoFolder + "/ParcelBatch/Batch.cs"),
+            ("Parcel.cs", "Shipments/Parcel/Parcel.cs"), ("Request.cs", "Shipments/ParcelBatch/Request.cs"),
             ("Response.cs", "Shipments/Response.cs"));
 
         diagnostics.Should().NotContain(d => d.Id == "DRNCONVENTIONINPUT001" || d.Id == "AD0001");
@@ -129,25 +129,25 @@ public sealed class ConventionSubdomainAliasTests
     public async Task Same_Stem_Dtos_In_One_Folder_Keep_Their_Message_Destination()
     {
         var compilation = Compilation("""
-            namespace Sample.Contract.Sales.Orders;
+            namespace Sample.Contract.Sales.Order;
             public class OrderDto : DRN.Framework.SharedKernel.Domain.Dto;
             public record OrderResponse;
             """, "Order.cs").AddSyntaxTrees(
-            CSharpSyntaxTree.ParseText("namespace Sample.Contract.Sales.Orders; public class OrderDto<T> : DRN.Framework.SharedKernel.Domain.Dto;", path: "Generic.cs"),
+            CSharpSyntaxTree.ParseText("namespace Sample.Contract.Sales.Order; public class OrderDto<T> : DRN.Framework.SharedKernel.Domain.Dto;", path: "Generic.cs"),
             CSharpSyntaxTree.ParseText("namespace Sample.Contract.Sales; public record OrderRequest;", path: "Request.cs"));
-        var diagnostics = await AnalyzeContracts(compilation, "", ("Order.cs", "Sales/Orders/Order.cs"),
-            ("Generic.cs", "Sales/Orders/Generic.cs"), ("Request.cs", "Sales/Request.cs"));
+        var diagnostics = await AnalyzeContracts(compilation, "", ("Order.cs", "Sales/Order/Order.cs"),
+            ("Generic.cs", "Sales/Order/Generic.cs"), ("Request.cs", "Sales/Request.cs"));
         var diagnostic = diagnostics.Should().ContainSingle().Which;
         diagnostic.Id.Should().Be("DRNDTO004");
         AnalyzerTestCompilation.LocationText(diagnostic).Should().Be("OrderRequest");
-        diagnostic.GetMessage().Should().Contain("'Sales/Orders'").And.Contain("'Sample.Contract.Sales.Orders'");
+        diagnostic.GetMessage().Should().Contain("'Sales/Order'").And.Contain("'Sample.Contract.Sales.Order'");
     }
 
     [Fact]
     public async Task An_Exact_Mapping_Resolves_An_Ambiguous_Dto_And_Shared_Messages_Can_Stay_At_Subdomain_Scope()
     {
         const string mappings = """
-            [assembly: DRN.Conventions.ContractMessage("Sample.Contract.Shipments.GetParcelRequest", Dto = "Sample.Contract.Shipments.Parcels.ParcelDto")]
+            [assembly: DRN.Conventions.ContractMessage("Sample.Contract.Shipments.GetParcelRequest", Dto = "Sample.Contract.Shipments.Parcel.ParcelDto")]
             [assembly: DRN.Conventions.ContractMessage("Sample.Contract.Shipments.GetCrateResponse", Shared = "true")]
             """;
         var compilation = Compilation("""
@@ -157,29 +157,29 @@ public sealed class ConventionSubdomainAliasTests
             public record GetCrateResponse;
             public record WeeklyOverviewResponse;
             """, "Messages.cs").AddSyntaxTrees(
-            CSharpSyntaxTree.ParseText("namespace Sample.Contract.Shipments.Parcels; public class ParcelDto : DRN.Framework.SharedKernel.Domain.Dto;", path: "Parcel.cs"),
-            CSharpSyntaxTree.ParseText("namespace Sample.Contract.Shipments.Crates; public class CrateDto : DRN.Framework.SharedKernel.Domain.Dto;", path: "Crate.cs"),
+            CSharpSyntaxTree.ParseText("namespace Sample.Contract.Shipments.Parcel; public class ParcelDto : DRN.Framework.SharedKernel.Domain.Dto;", path: "Parcel.cs"),
+            CSharpSyntaxTree.ParseText("namespace Sample.Contract.Shipments.Crate; public class CrateDto : DRN.Framework.SharedKernel.Domain.Dto;", path: "Crate.cs"),
             CSharpSyntaxTree.ParseText("namespace Sample.Contract.Shipments.Archive; public class ParcelDto : DRN.Framework.SharedKernel.Domain.Dto;", path: "Archive.cs"));
         var diagnostics = await AnalyzeContracts(compilation, mappings, ("Messages.cs", "Shipments/Messages.cs"),
-            ("Parcel.cs", "Shipments/Parcels/Parcel.cs"), ("Crate.cs", "Shipments/Crates/Crate.cs"),
+            ("Parcel.cs", "Shipments/Parcel/Parcel.cs"), ("Crate.cs", "Shipments/Crate/Crate.cs"),
             ("Archive.cs", "Shipments/Archive/Archive.cs"));
         diagnostics.Select(d => d.Id).Should().BeEquivalentTo("DRNDTO004", "DRNDTO002");
         var message = diagnostics.Single(d => d.Id == "DRNDTO004");
         AnalyzerTestCompilation.LocationText(message).Should().Be("GetParcelRequest");
-        message.GetMessage().Should().Contain("'Shipments/Parcels'").And.Contain("'Sample.Contract.Shipments.Parcels'");
+        message.GetMessage().Should().Contain("'Shipments/Parcel'").And.Contain("'Sample.Contract.Shipments.Parcel'");
     }
 
     [Theory]
-    [DataInlineUnit("Shipments/Parcels", "Shipments.Parcels", false)]
-    [DataInlineUnit("Shipments", "Shipments.Parcels", true)]
-    [DataInlineUnit("Shipments/Parcels", "Shipments", true)]
+    [DataInlineUnit("Shipments/Parcel", "Shipments.Parcel", false)]
+    [DataInlineUnit("Shipments", "Shipments.Parcel", true)]
+    [DataInlineUnit("Shipments/Parcel", "Shipments", true)]
     public async Task Mapped_Responses_Follow_The_Logical_Dto_Folder_And_Namespace(string folder, string ns, bool misplaced)
     {
-        var compilation = Compilation("namespace Sample.Contract.Shipments.Parcels; public class ParcelDto : DRN.Framework.SharedKernel.Domain.Dto;",
+        var compilation = Compilation("namespace Sample.Contract.Shipments.Parcel; public class ParcelDto : DRN.Framework.SharedKernel.Domain.Dto;",
             "Projection.cs").AddSyntaxTrees(CSharpSyntaxTree.ParseText(
             $"namespace Sample.Contract.{ns}; internal record ReleaseWindowResponse;", path: "Messages.cs"));
-        var mapping = $"""[assembly: DRN.Conventions.ContractMessage("Sample.Contract.{ns}.ReleaseWindowResponse", Dto = "Sample.Contract.Shipments.Parcels.ParcelDto")]""";
-        var diagnostics = await AnalyzeContracts(compilation, mapping, ("Projection.cs", "Shipments/Parcels/Projection.cs"),
+        var mapping = $"""[assembly: DRN.Conventions.ContractMessage("Sample.Contract.{ns}.ReleaseWindowResponse", Dto = "Sample.Contract.Shipments.Parcel.ParcelDto")]""";
+        var diagnostics = await AnalyzeContracts(compilation, mapping, ("Projection.cs", "Shipments/Parcel/Projection.cs"),
             ("Messages.cs", folder + "/Messages.cs"));
         if (misplaced) diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNDTO004");
         else diagnostics.Should().BeEmpty();
@@ -188,15 +188,15 @@ public sealed class ConventionSubdomainAliasTests
     [Theory]
     [DataInlineUnit("Dto = \"Sample.Contract.Shipments.MissingDto\"")]
     [DataInlineUnit("Dto = \"Sample.Contract.Shipments.LabelDto\"")]
-    [DataInlineUnit("Dto = \"Sample.Contract.Shipments.Parcels.ParcelDto\", Shared = \"true\"")]
+    [DataInlineUnit("Dto = \"Sample.Contract.Shipments.Parcel.ParcelDto\", Shared = \"true\"")]
     [DataInlineUnit("Shared = \"false\"")]
     public async Task Invalid_Ownership_Reports_The_Mapping_And_Does_Not_Guess(string fields)
     {
-        var compilation = Compilation("namespace Sample.Contract.Shipments.Parcels; public class ParcelDto : DRN.Framework.SharedKernel.Domain.Dto;",
+        var compilation = Compilation("namespace Sample.Contract.Shipments.Parcel; public class ParcelDto : DRN.Framework.SharedKernel.Domain.Dto;",
             "Projection.cs").AddSyntaxTrees(CSharpSyntaxTree.ParseText(
             "namespace Sample.Contract.Shipments; public record GetParcelRequest; public record LabelDto;", path: "Messages.cs"));
         var mapping = $"""[assembly: DRN.Conventions.ContractMessage("Sample.Contract.Shipments.GetParcelRequest", {fields})]""";
-        var diagnostics = await AnalyzeContracts(compilation, mapping, ("Projection.cs", "Shipments/Parcels/Projection.cs"),
+        var diagnostics = await AnalyzeContracts(compilation, mapping, ("Projection.cs", "Shipments/Parcel/Projection.cs"),
             ("Messages.cs", "Shipments/Messages.cs"));
         var issue = diagnostics.Should().ContainSingle().Which;
         issue.Id.Should().Be("DRNCONVENTIONINPUT001");
@@ -248,28 +248,28 @@ public sealed class ConventionSubdomainAliasTests
     [Fact]
     public async Task An_Unavailable_Dto_Path_Still_Enforces_Its_Namespace()
     {
-        var compilation = Compilation("namespace Sample.Contract.Shipments.Parcels; public class ParcelDto : DRN.Framework.SharedKernel.Domain.Dto;",
+        var compilation = Compilation("namespace Sample.Contract.Shipments.Parcel; public class ParcelDto : DRN.Framework.SharedKernel.Domain.Dto;",
             "Projection.cs").AddSyntaxTrees(CSharpSyntaxTree.ParseText(
             "namespace Sample.Contract.Shipments; public record CreateParcelRequest;", path: "Messages.cs"));
         var diagnostics = await AnalyzeContracts(compilation, "", ("Messages.cs", "Shipments/Messages.cs"));
         var diagnostic = diagnostics.Where(d => d.Id == "DRNDTO004").Should().ContainSingle().Which;
-        diagnostic.GetMessage().Should().Contain("'<unknown>'").And.Contain("'Sample.Contract.Shipments.Parcels'");
+        diagnostic.GetMessage().Should().Contain("'<unknown>'").And.Contain("'Sample.Contract.Shipments.Parcel'");
     }
 
     [Fact]
     public async Task A_Dto_Split_Across_Folders_Enforces_Only_Its_Namespace_For_Messages()
     {
-        var compilation = Compilation("namespace Sample.Contract.Shipments.Parcels; public partial class ParcelDto : DRN.Framework.SharedKernel.Domain.Dto;",
+        var compilation = Compilation("namespace Sample.Contract.Shipments.Parcel; public partial class ParcelDto : DRN.Framework.SharedKernel.Domain.Dto;",
             "Parcel.cs").AddSyntaxTrees(
-            CSharpSyntaxTree.ParseText("namespace Sample.Contract.Shipments.Parcels; public partial class ParcelDto;", path: "Other.cs"),
-            CSharpSyntaxTree.ParseText("namespace Sample.Contract.Shipments.Parcels; public record ParcelRequest;", path: "Request.cs"),
+            CSharpSyntaxTree.ParseText("namespace Sample.Contract.Shipments.Parcel; public partial class ParcelDto;", path: "Other.cs"),
+            CSharpSyntaxTree.ParseText("namespace Sample.Contract.Shipments.Parcel; public record ParcelRequest;", path: "Request.cs"),
             CSharpSyntaxTree.ParseText("namespace Sample.Contract.Shipments; public record ParcelResponse;", path: "Response.cs"));
-        var diagnostics = await AnalyzeContracts(compilation, "", ("Parcel.cs", "Shipments/Parcels/Parcel.cs"),
+        var diagnostics = await AnalyzeContracts(compilation, "", ("Parcel.cs", "Shipments/Parcel/Parcel.cs"),
             ("Other.cs", "Shipments/Archive/Other.cs"), ("Request.cs", "Shipments/Intake/Request.cs"), ("Response.cs", "Shipments/Response.cs"));
         diagnostics.Should().NotContain(d => d.Id == "DRNCONVENTIONINPUT001" || d.Id == "AD0001");
         var issue = diagnostics.Where(d => d.Id == "DRNDTO004").Should().ContainSingle().Which;
         AnalyzerTestCompilation.LocationText(issue).Should().Be("ParcelResponse");
-        issue.GetMessage().Should().Contain("'<unknown>'").And.Contain("'Sample.Contract.Shipments.Parcels'");
+        issue.GetMessage().Should().Contain("'<unknown>'").And.Contain("'Sample.Contract.Shipments.Parcel'");
     }
 
     [Fact]

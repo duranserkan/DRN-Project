@@ -1,6 +1,6 @@
 using Microsoft.CodeAnalysis.CSharp;
 
-namespace DRN.Framework.SharedKernel.Analyzers;
+namespace DRN.Framework.SharedKernel.Analyzers.Shared;
 
 internal static class RoslynSymbolHelpers
 {
@@ -123,7 +123,6 @@ internal static class RoslynSymbolHelpers
         return -1;
     }
 
-    [SuppressMessage("SonarQube", "S3267", Justification = "Scanning BaseList.Types directly avoids boxing SeparatedSyntaxList and allocating an OfType iterator.")]
     internal static bool TryGetConstructorInitializer(SyntaxNode? declaration,
         [NotNullWhen(true)] out SyntaxNode? initializer, out SeparatedSyntaxList<ArgumentSyntax> arguments)
     {
@@ -135,9 +134,10 @@ internal static class RoslynSymbolHelpers
         }
         if (declaration is TypeDeclarationSyntax { BaseList: { } baseList })
         {
-            foreach (var baseType in baseList.Types)
+            var baseTypes = baseList.Types;
+            for (var index = 0; index < baseTypes.Count; index++)
             {
-                if (baseType is PrimaryConstructorBaseTypeSyntax primary)
+                if (baseTypes[index] is PrimaryConstructorBaseTypeSyntax primary)
                 {
                     initializer = primary;
                     arguments = primary.ArgumentList.Arguments;

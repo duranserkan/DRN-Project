@@ -72,7 +72,7 @@ Use `[DataInlineUnit]` for unit tests and `[DataInline]` for integration tests. 
 
     // Integration test: uses DataInline with full DrnTestContext, ApplicationContext, and auto-mocking
     [Theory]
-    [DataInline("/Api/Sample/WeatherForecast", 100)]
+    [DataInline("/Api/Diagnostics/WeatherForecast", 100)]
     public async Task DataInlineIntegrationDemonstration(DrnTestContext context, string endpoint, int maxLimit, IMockable autoInlinedDependency)
     {
         autoInlinedDependency.Max.Returns(maxLimit); // Dependency auto-mocked by NSubstitute and synced to ApplicationContext
@@ -305,7 +305,7 @@ public async Task MultiApp_Should_Route_Between_Services(DrnTestContext context)
     context.ApplicationContext.MapAddress<NexusProgram>("custom-nexus-host");
 
     // Outbound requests via IInternalRequest or HttpClient in SampleProgram route to NexusProgram in-memory
-    var forecasts = await sampleClient.GetFromJsonAsync<WeatherForecast[]>("/Api/Sample/WeatherForecast/Nexus");
+    var forecasts = await sampleClient.GetFromJsonAsync<WeatherForecast[]>("/Api/Diagnostics/WeatherForecast/Nexus");
     forecasts.Should().NotBeNull();
 }
 ```
@@ -434,7 +434,7 @@ For outbound calls to external dependencies (e.g. `IExternalRequest`, payment ga
         await context.ContainerContext.Postgres.ApplyMigrationsAsync();
         
         var client = webApplication.CreateClient();
-        var forecasts = await client.GetFromJsonAsync<WeatherForecast[]>("/Api/Sample/WeatherForecast");
+        var forecasts = await client.GetFromJsonAsync<WeatherForecast[]>("/Api/Diagnostics/WeatherForecast");
         forecasts.Should().NotBeNull();
 
         var appSettingsFromWebApplication = webApplication.Services.GetRequiredService<IAppSettings>();

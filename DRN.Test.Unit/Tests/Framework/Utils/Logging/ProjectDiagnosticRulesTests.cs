@@ -4,7 +4,7 @@ using System.Reflection;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.SharedKernel.Diagnostics;
 using DRN.Framework.Utils.Logging.Diagnostics;
-using DRN.Test.Shared;
+using DRN.Test.Unit.Tests.Framework.Utils.Logging.ProjectRules;
 using static DRN.Test.Unit.Tests.Framework.Utils.Logging.DiagnosticTestSupport;
 
 namespace DRN.Test.Unit.Tests.Framework.Utils.Logging;

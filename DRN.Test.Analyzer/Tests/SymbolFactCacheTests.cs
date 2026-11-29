@@ -1,5 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
-using DRN.Framework.CompilerTools;
+using DRN.Framework.SharedKernel.Analyzers.Shared;
 using static DRN.Test.Analyzer.Tests.ClassificationTestFixture;
 
 namespace DRN.Test.Analyzer.Tests;

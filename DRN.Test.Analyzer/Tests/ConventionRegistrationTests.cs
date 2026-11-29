@@ -36,6 +36,14 @@ public sealed class ConventionRegistrationTests
     [DataInlineUnit("[ForwardedUnchecked(0x1_0000_0001L)]", true)]
     [DataInlineUnit("[RoundedLong(0x1_0000_0002L)]", true)]
     [DataInlineUnit("[RoundedDouble(1.99999999)]", false)]
+    [DataInlineUnit("[UnboxedLifetime(ServiceLifetime.Transient)]", false)]
+    [DataInlineUnit("[UnboxedLifetime(ServiceLifetime.Scoped)]", true)]
+    [DataInlineUnit("[UnboxedLifetime(1L)]", false)]
+    [DataInlineUnit("[UnboxedLifetime((byte)1)]", false)]
+    [DataInlineUnit("[UnboxedLifetime(1.0)]", false)]
+    [DataInlineUnit("[BoxedShortToLifetime(1)]", false)]
+    [DataInlineUnit("[BoxedShortViaShort(1)]", true)]
+    [DataInlineUnit("[BoxedShortViaShort(2)]", false)]
     [DataInlineUnit("[Defaulted]", true)]
     [DataInlineUnit("[ImplicitDefaulted]", true)]
     [DataInlineUnit("[OmittedBase]", true)]
@@ -64,6 +72,10 @@ public sealed class ConventionRegistrationTests
             public class ForwardedUncheckedAttribute(long lifetime) : LifetimeAttribute<IPricing>(unchecked((ServiceLifetime)lifetime));
             public class RoundedLongAttribute(long lifetime) : LifetimeAttribute<IPricing>(unchecked((ServiceLifetime)(long)(float)lifetime));
             public class RoundedDoubleAttribute(double lifetime) : LifetimeAttribute<IPricing>((ServiceLifetime)(int)(float)lifetime);
+            public class UnboxedLifetimeAttribute(object lifetime) : LifetimeAttribute<IPricing>((ServiceLifetime)lifetime);
+            public class BoxedShortToLifetimeAttribute(int lifetime) : UnboxedLifetimeAttribute((short)lifetime);
+            public class UnboxedShortAttribute(object lifetime) : LifetimeAttribute<IPricing>((ServiceLifetime)(short)lifetime);
+            public class BoxedShortViaShortAttribute(long lifetime) : UnboxedShortAttribute((short)lifetime);
             public class SelectLifetimeAttribute(ServiceLifetime lifetime = ServiceLifetime.Singleton) : LifetimeAttribute<IPricing>(lifetime);
             public class DefaultedAttribute() : SelectLifetimeAttribute();
             public class ImplicitDefaultedAttribute : SelectLifetimeAttribute;

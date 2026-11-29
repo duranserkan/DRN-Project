@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using DRN.Framework.CompilerTools;
 
 namespace DRN.Framework.SharedKernel.Analyzers;
 

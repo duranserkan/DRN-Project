@@ -72,6 +72,7 @@ dotnet run --project DRN.Test.Integration/DRN.Test.Integration.csproj
 
 ## Conventions
 
+- C# namespaces follow the project root namespace and folder path. The root `.editorconfig` sets IDE0130 to warning, and code style checks run during the build.
 - Downgrades, weaker enforcement and convention exceptions require [explicit user approval](../AGENTS.md#convention-exceptions).
 - DI/config: use DRN attributes, not duplicate manual registrations (`overview-drn-framework`, `drn-utils`).
 - `DRN.Framework.SharedKernel/CONVENTIONS.md` owns the DDD layer vocabulary, multipart organization aliases, optional modules and matching root namespaces. Declare alternate or ambiguous context destinations. Shared dependencies may belong to different aliases.

@@ -61,7 +61,7 @@ Hosted requires direct project references to Application and Infra. Infra requir
 | **Subdomain** | A business capability or technical area within a domain. Its name normally comes from the owning namespace and folder. | `QA` in `Sample.Domain.QA.Tag` |
 | **Domain layout** | `Project` (default) takes the domain from the project stem or an explicit `DrnDomain`. `Folders` takes the domain and subdomain from the first two ownership folders. In project layout, an explicit domain must match a named module. | For a Billing domain and Sales subdomain, the owner path is `Sales/` in project layout and `Billing/Sales/` in folder layout. |
 | **Owner / owner path** | The domain and subdomain responsible for a type. In a path such as `Databases/<owner>/`, substitute the subdomain in project layout or `<domain>/<subdomain>` in folder layout. The analyzer also tracks the declaring assembly and named module when comparing owners. | `Databases/QA/` or `Databases/Billing/Sales/` |
-| **Entity stem / role stem** | The type name with its role suffix removed. The entity stem names the entity's folder inside its subdomain. | `TagEntity` gives `Tag`, `CategoryDto` gives `Category`, and `SalesContext` gives `Sales`. |
+| **Entity stem / role stem** | The type name with its role suffix removed. The entity stem names the entity's group folder inside its subdomain in both Domain and Contract. | `TagEntity` gives `Tag`, `CategoryDto` gives `Category`, and `SalesContext` gives `Sales`. |
 
 In the Sample app, `Sample.Domain/QA/Tag/TagEntity.cs` puts the `Tag` entity stem inside the `QA` subdomain. Its repository lives at `Sample.Infra/Databases/QA/Repositories/TagRepository.cs`. Both paths identify the same owner: domain `Sample`, subdomain `QA`. See [ownership and persistence](CONVENTIONS.md#ownership-and-persistence) for explicit subdomain mappings and cross-project ownership checks.
 
@@ -106,7 +106,7 @@ The constructor alone does not assign `EntityId` or `CreatedAt`. The event reads
 
 ## QuickStart: Advanced
 
-Place the example `UserDto` in the Contract project's subdomain and `Users` folder. The example exposes inherited identity and timestamps only. Use the `UserEntity` above with a repository implementation. This service maps entities to DTOs, filters by creation date, and reports missing users:
+Place the example `UserDto` in the Contract project's subdomain and `User` folder. The example exposes inherited identity and timestamps only. Use the `UserEntity` above with a repository implementation. This service maps entities to DTOs, filters by creation date, and reports missing users:
 
 ```csharp
 using System;

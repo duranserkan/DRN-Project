@@ -10,7 +10,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Sample.Application.Services.QA;
-using Sample.Contract.QA.Categories;
+using Sample.Contract.QA.Category;
 using Sample.Domain.QA.Category;
 using Sample.Domain.QA.Tag;
 using Sample.Hosted.Controllers.QA;

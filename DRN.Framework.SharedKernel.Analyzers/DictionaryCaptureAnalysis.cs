@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using DRN.Framework.CompilerTools;
 using DRN.Framework.SharedKernel.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 

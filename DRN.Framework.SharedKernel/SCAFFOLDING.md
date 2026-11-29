@@ -163,7 +163,7 @@ The service forwards the selected method to the repository. Asynchronous (`Task`
 
 For DTO and public contract assistance, list each external field, its type, classification, validation owner and mapping source first. Keep internal Contract DTOs separate from explicit public `*Request` and `*Response` contracts. Internal DTOs derive from `Dto` in Contract, preserve `Id`, `CreatedAt` and `ModifiedAt` mapping, and are produced by overriding public parameterless `ToDto()` on the Domain entity. Public HTTP endpoints expose explicit Contract `*Request` and `*Response` models that never inherit or nest a `Dto`. Do not introduce a Contract-to-Domain reference just to simplify mapping.
 
-To request the bounded DTO action, select the complete declarations of the public readable scalar properties to expose on an existing Domain entity. The action offers a loaded Contract project only when the selected Domain project already references it, regardless of naming prefix. Preview includes a Contract DTO in the owning `(Domain, Subdomain)` plural entity folder plus a `public override {Stem}Dto ToDto()` method on the selected entity. The DTO constructor forwards the source entity to Dto, preserving identity and timestamps. The mapper initializes every selected field. Nonnullable reference fields are required init properties, without invented defaults. Known classification attributes are retained. Internal numeric *Id properties (long or long?), `[DomainOnly]` enum properties, partial properties, unsupported types or unprojected classification metadata prevent the action. This does not generate a creation request, validation, endpoint or authorization behavior.
+To request the bounded DTO action, select the complete declarations of the public readable scalar properties to expose on an existing Domain entity. The action offers a loaded Contract project only when the selected Domain project already references it, regardless of naming prefix. Preview includes a Contract DTO in the owning `(Domain, Subdomain)` entity-stem folder plus a `public override {Stem}Dto ToDto()` method on the selected entity. The DTO constructor forwards the source entity to Dto, preserving identity and timestamps. The mapper initializes every selected field. Nonnullable reference fields are required init properties, without invented defaults. Known classification attributes are retained. Internal numeric *Id properties (long or long?), `[DomainOnly]` enum properties, partial properties, unsupported types or unprojected classification metadata prevent the action. This does not generate a creation request, validation, endpoint or authorization behavior.
 
 The selected entity file must exist inside its Domain project. A symbolic link at the file, its project root or an intervening directory prevents the edit. If the path becomes unsafe after preview, both project edits are discarded. An existing instance overload callable without arguments prevents the action. The action also checks extension calls in the loaded solution, including dependent projects. A call that would bind to the new mapper prevents the action.
 
@@ -176,7 +176,7 @@ For example, only after the user selects a public `Number` field, a Contract DTO
 ```csharp
 using DRN.Framework.SharedKernel.Domain;
 
-namespace Shop.Contract.Sales.Orders;
+namespace Shop.Contract.Sales.Order;
 
 public sealed class OrderDto(SourceKnownEntity? entity = null) : Dto(entity)
 {

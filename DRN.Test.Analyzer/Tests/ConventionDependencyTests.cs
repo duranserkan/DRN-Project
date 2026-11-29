@@ -185,7 +185,41 @@ public sealed class ConventionDependencyTests
     [Theory]
     [DataInline(true)]
     [DataInline(false)]
-    public void Invalid_Transitive_Project_Metadata_Should_Be_Reported_In_Either_Reference_Order(bool contractFirst)
+    public void Invalid_Direct_Project_Metadata_Should_Be_Reported_In_Either_Reference_Order(bool contractFirst)
+    {
+        var fixture = Create("Business.Domain", dependencies: [new("Public.Contract")]);
+        const string path = "/dependency-tests/External.Models.dll";
+        var projectPath = ProjectPath("External.Models");
+        var producer = Compilation("""
+            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "")]
+            public class Marker;
+            """).WithAssemblyName("External.Models");
+        var declaredContract = fixture.Records.Single(record => record.Get("Stage") == "Project");
+        var resolvedContract = fixture.Records.Single(record => record.Get("Stage") == "Resolved");
+        var declaredInvalid = declaredContract with
+        {
+            Identity = projectPath,
+            Fields = declaredContract.Fields.SetItem("Source", projectPath)
+        };
+        var resolvedInvalid = resolvedContract with
+        {
+            Identity = path,
+            Fields = resolvedContract.Fields.SetItem("Project", projectPath)
+        };
+        var declaredIndex = fixture.Records.IndexOf(declaredContract);
+        var records = fixture.Records
+            .Insert(contractFirst ? declaredIndex + 1 : declaredIndex, declaredInvalid)
+            .Add(resolvedInvalid);
+        var diagnostics = Analyze(fixture with
+        {
+            Compilation = fixture.Compilation.AddReferences(AnalyzerTestCompilation.EmitReference(producer, filePath: path)),
+            Records = records
+        });
+        diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNCONVENTIONINPUT001");
+    }
+
+    [Fact]
+    public void Invalid_Transitive_Metadata_Should_Not_Suppress_Missing_Direct_Contract()
     {
         var fixture = Create("Business.Domain", dependencies: [new("Public.Contract", Kind: "Transitive")]);
         const string path = "/dependency-tests/External.Models.dll";
@@ -195,13 +229,12 @@ public sealed class ConventionDependencyTests
             """).WithAssemblyName("External.Models");
         var contract = fixture.Records.Single(record => record.Get("Stage") == "Resolved");
         var invalid = contract with { Identity = path, Fields = contract.Fields.SetItem("Project", ProjectPath("External.Models")) };
-        var index = fixture.Records.IndexOf(contract);
         var diagnostics = Analyze(fixture with
         {
             Compilation = fixture.Compilation.AddReferences(AnalyzerTestCompilation.EmitReference(producer, filePath: path)),
-            Records = fixture.Records.Insert(contractFirst ? index + 1 : index, invalid)
+            Records = fixture.Records.Add(invalid)
         });
-        diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNCONVENTIONINPUT001");
+        diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNARCHITECTURE006");
     }
 
     [Theory]
@@ -405,7 +438,7 @@ public sealed class ConventionDependencyTests
                 .Add("OriginalProject", ProjectPath("Finance.Domain")), location)
         ];
         var facts = Facts(new Fixture("Storage.Infra", compilation, [.. references]));
-        var resolved = ConventionDependencyAnalysis.ReadDirectProjects(facts, references, out _);
+        var resolved = ConventionDependencyAnalysis.ReadDirectProjects(facts, references);
         resolved.Should().NotBeNull();
         resolved.Select(item => item.Project.AssemblyName).Should().Equal("Commerce.Domain", "Finance.Domain");
     }

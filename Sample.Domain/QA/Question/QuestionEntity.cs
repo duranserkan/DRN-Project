@@ -3,7 +3,7 @@ using Sample.Domain.QA.Category;
 using Sample.Domain.QA.Tag;
 using Sample.Domain.QA.User;
 using Sample.Domain.QA.QuestionComment;
-using Sample.Contract.QA.Questions;
+using Sample.Contract.QA.Question;
 
 namespace Sample.Domain.QA.Question;
 

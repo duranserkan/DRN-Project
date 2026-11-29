@@ -1,4 +1,5 @@
 using DRN.Framework.SharedKernel.Analyzers.Conventions;
+using DRN.Framework.SharedKernel.Analyzers.Conventions.Projections;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 using static DRN.Test.Analyzer.Tests.ClassificationTestFixture;

@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis.Operations;
 using static DRN.Framework.SharedKernel.Analyzers.ClassificationContract;
 
-namespace DRN.Framework.SharedKernel.Analyzers.Conventions;
+namespace DRN.Framework.SharedKernel.Analyzers.Conventions.Projections;
 
 internal static class ProjectionLimits
 {

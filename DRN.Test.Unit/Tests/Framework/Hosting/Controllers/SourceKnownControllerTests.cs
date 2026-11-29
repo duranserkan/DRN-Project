@@ -11,8 +11,8 @@ using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
-using Sample.Contract.QA.Categories;
-using Sample.Contract.QA.Tags;
+using Sample.Contract.QA.Category;
+using Sample.Contract.QA.Tag;
 using Sample.Domain.QA.Category;
 using Tag = Sample.Domain.QA.Tag.TagEntity;
 

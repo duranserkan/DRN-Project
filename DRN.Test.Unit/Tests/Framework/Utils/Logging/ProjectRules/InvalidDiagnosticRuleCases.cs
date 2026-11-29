@@ -1,4 +1,4 @@
-namespace DRN.Test.Shared;
+namespace DRN.Test.Unit.Tests.Framework.Utils.Logging.ProjectRules;
 
 internal static class InvalidDiagnosticRuleCases
 {

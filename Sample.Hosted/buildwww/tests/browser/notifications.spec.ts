@@ -17,8 +17,8 @@ test.beforeEach(async ({ page }) => {
 
 test('a browser action failure shares its copyable reference with the backend report', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-    await page.route('**/Api/Sample/ClientError/Report', (route) => route.fulfill({ status: 200, body: '' }));
-    const reportRequest = page.waitForRequest('**/Api/Sample/ClientError/Report');
+    await page.route('**/Api/Diagnostics/ClientError/Report', (route) => route.fulfill({ status: 200, body: '' }));
+    const reportRequest = page.waitForRequest('**/Api/Diagnostics/ClientError/Report');
     const entry = await page.evaluate(() =>
         window.DRN.ErrorHandler.reportActionError(new Error('Private implementation detail'), {
             operation: 'Save profile',
@@ -96,8 +96,8 @@ test('client error details render markup literally after history reload', async 
 
 for (const kind of ['error', 'unhandledrejection']) {
     test(`${kind} appears in notification history with a shared client reference`, async ({ page }) => {
-        await page.route('**/Api/Sample/ClientError/Report', (route) => route.fulfill({ status: 200, body: '' }));
-        const reportRequest = page.waitForRequest('**/Api/Sample/ClientError/Report');
+        await page.route('**/Api/Diagnostics/ClientError/Report', (route) => route.fulfill({ status: 200, body: '' }));
+        const reportRequest = page.waitForRequest('**/Api/Diagnostics/ClientError/Report');
         await page.evaluate((kind) => {
             if (kind === 'error') {
                 setTimeout(() => {
@@ -127,7 +127,7 @@ for (const kind of ['error', 'unhandledrejection']) {
 
 test('uncaught error floods keep three visible toasts and five unique history entries', async ({ page }) => {
     const reports = [];
-    await page.route('**/Api/Sample/ClientError/Report', (route) => {
+    await page.route('**/Api/Diagnostics/ClientError/Report', (route) => {
         reports.push(route.request().postDataJSON());
         return route.fulfill({ status: 200, body: '' });
     });
@@ -746,7 +746,7 @@ test('new and existing tabs share actionbar attendance and unseen notifications'
 
 test('the bell stays visible and counts only unseen failures without a page banner', async ({ page }) => {
     const clientReports: Request[] = [];
-    await page.route('**/Api/Sample/ClientError/Report', (route) => {
+    await page.route('**/Api/Diagnostics/ClientError/Report', (route) => {
         clientReports.push(route.request());
         return route.fulfill({ status: 200, body: '' });
     });

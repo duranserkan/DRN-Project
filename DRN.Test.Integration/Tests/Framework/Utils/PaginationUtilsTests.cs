@@ -3,7 +3,7 @@ using DRN.Framework.SharedKernel.Domain.Pagination;
 using DRN.Framework.Testing.Extensions;
 using DRN.Framework.Utils.Entity;
 using DRN.Framework.Utils.Ids;
-using Sample.Contract.QA.Tags;
+using Sample.Contract.QA.Tag;
 using Sample.Domain.QA.Tag;
 using Tag = Sample.Domain.QA.Tag.TagEntity;
 using Sample.Infra.Databases.QA;

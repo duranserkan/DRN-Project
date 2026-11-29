@@ -14,11 +14,11 @@
     "brotliOnly": true
   },
   "buildwww/lib/bootstrap/bootstrapBundle.ts": {
-    "file": "bootstrapBundle.Ry13jASSzq8Wx35n.js",
+    "file": "bootstrapBundle.CR3_XQY_YXvTsFYa.js",
     "name": "bootstrapBundle",
     "src": "buildwww/lib/bootstrap/bootstrapBundle.ts",
     "isEntry": true,
-    "hash": "8MB+w4ydUfF87NCbr1ehIvECBnBnsENHYovR97F+q5o=",
+    "hash": "pFcr2+QePpLylUZXqaXVT55xNw6SV/L58C9dSElljgg=",
     "brotliOnly": true
   },
   "node_modules/bootstrap-icons/font/fonts/bootstrap-icons.woff2": {

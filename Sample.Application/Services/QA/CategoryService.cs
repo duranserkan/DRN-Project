@@ -1,6 +1,6 @@
 using DRN.Framework.SharedKernel.Domain;
 using DRN.Framework.Utils.DependencyInjection.Attributes;
-using Sample.Contract.QA.Categories;
+using Sample.Contract.QA.Category;
 using Sample.Domain.QA.Category;
 
 namespace Sample.Application.Services.QA;

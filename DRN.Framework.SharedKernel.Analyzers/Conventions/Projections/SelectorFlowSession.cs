@@ -1,7 +1,7 @@
 using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.Text;
 
-namespace DRN.Framework.SharedKernel.Analyzers.Conventions;
+namespace DRN.Framework.SharedKernel.Analyzers.Conventions.Projections;
 
 internal sealed class SelectorFlowSession
 {
