@@ -199,8 +199,7 @@ public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoring
         if (application.Language != LanguageNames.CSharp) return null;
         var applicationInfo = ConventionGenerationPreflight.ReadProject(application);
         if (applicationInfo.Role != "Application" || !applicationInfo.Layout.Valid || !ValidNamespace(applicationInfo.Namespace) ||
-            !application.ProjectReferences.Any(reference => reference.ProjectId == domain.Project.Id &&
-                (reference.Aliases.IsEmpty || reference.Aliases.Contains("global", StringComparer.Ordinal))) ||
+            !HasGlobalReference(application, domain.Project.Id) ||
             application.FilePath is null || !TryFullPath(application.FilePath, out var projectPath)) return null;
         var applicationInputs = await ReadInputsWithoutRoleOverrideAsync(application, required: false, token);
         if (applicationInputs is null) return null;
@@ -236,6 +235,10 @@ public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoring
         if (!SupportsTransientRegistration(compilation)) return null;
         return new(repository, constructed, ns, domain.ServiceName, relative, path);
     }
+
+    private static bool HasGlobalReference(Project project, ProjectId targetId) =>
+        project.ProjectReferences.Any(reference => reference.ProjectId == targetId &&
+            (reference.Aliases.IsEmpty || reference.Aliases.Contains("global", StringComparer.Ordinal)));
 
     private static bool HasNestedForwarder(Compilation compilation, string ownerNamespace, string name,
         INamedTypeSymbol serviceBase, IMethodSymbol operation, CancellationToken token)

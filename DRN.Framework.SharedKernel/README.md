@@ -46,7 +46,7 @@
 
 Name a participating project `<organization alias>.<layer>[.<module>]`. For example, `DRN.Nexus.Domain.Orders` has the organization alias `DRN.Nexus`, the layer `Domain` and the module `Orders`. Projects without a recognized layer skip this naming rule. See [layer responsibilities and naming examples](CONVENTIONS.md#project-identity-by-convention).
 
-Hosted requires direct references to Application and Infra, Infra requires Domain with corresponding subdomains, and Domain requires Contract. Each can reference multiple projects. See the [diagnostic reference](CONVENTION-DIAGNOSTICS.md) and [scaffolding guide](SCAFFOLDING.md).
+Hosted requires direct project references to Application and Infra. Infra requires a direct Domain project reference with corresponding subdomains. Each Domain project must directly reference at least one Contract project and may consume additional Contract packages. See the [diagnostic reference](CONVENTION-DIAGNOSTICS.md) and [scaffolding guide](SCAFFOLDING.md).
 
 ### Project and ownership terminology
 

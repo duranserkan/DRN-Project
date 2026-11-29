@@ -194,15 +194,17 @@ Roslyn category: `DRN.Conventions.Architecture`.
 
 A Domain class that uses `DbContext` or `ModelBuilder` must remove that persistence dependency. Lightweight EF mapping attributes such as `Owned` remain valid. Repeated uses of the same dependency family appear as evidence on one finding per type. A misplaced DTO can also report DRNARCHITECTURE004. Moving it into Contract resolves placement, while any forbidden persistence dependency still requires a separate fix.
 
-### DRNARCHITECTURE006: Add a required direct reference
+### DRNARCHITECTURE006: Add a required layer reference
 
 Roslyn category: `DRN.Conventions.Architecture`.
 
-> Project '{0}' requires a direct project reference to its '{1}' layer.
+> Project '{0}' requires {1}.
 
-Hosted projects require at least one direct Application and one direct Infra project reference. Infra requires at least one Domain. Domain requires at least one Contract. These requirements apply whenever the corresponding layer exists, even before its code uses the dependency. Naming prefixes do not constrain references. Multiple Hosted projects may share Infra, and multiple Domain or Contract references are valid. Packages and transitive references do not satisfy a direct project requirement. Every direct reference must still obey DRNARCHITECTURE003's allowed direction.
+Hosted projects require at least one direct Application and one direct Infra project reference. Infra requires at least one direct Domain project reference. Each Domain project requires a direct `ProjectReference` to at least one recognized Contract project. Additional Contract packages and transitive Contract references are allowed. A Domain project with only those references triggers this diagnostic. These requirements apply even before code uses the dependency. Naming prefixes do not constrain references. Every direct reference must still obey DRNARCHITECTURE003's allowed direction.
 
-Add the missing `ProjectReference` or correct a misidentified project name. Intentional project exceptions use `SymbolTarget="<AssemblyName>:Application"`, `<AssemblyName>:Infra`, `<AssemblyName>:Domain`, or `<AssemblyName>:Contract`. The analyzer does not create projects or references. Incomplete or invalid reference inventory defers absence claims. This rule is separate from DRNARCHITECTURE003, which rejects forbidden references.
+Add the missing direct project reference or correct a misidentified project name. See the [dependency guidance](CONVENTIONS.md#progressive-dependency-rules).
+
+Intentional project exceptions use `SymbolTarget="<AssemblyName>:Application"`, `<AssemblyName>:Infra`, `<AssemblyName>:Domain`, or `<AssemblyName>:Contract`. The analyzer defers the warning when the inventory is incomplete or invalid, including when it cannot match a declared direct project reference to a compilation assembly.
 
 ### DRNARCHITECTURE007: Keep domain services pure
 

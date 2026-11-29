@@ -39,7 +39,8 @@ internal static class ConventionDtoAnalysis
             ConventionEndpointContractAnalysis.CheckContractDtoExposure(facts, type);
         }
         var exposedController = ConventionBoundaryAnalysis.IsExposedController(facts, type);
-        if (exposedController || !type.IsAbstract && facts.Symbols.IsKnown(type, facts.Symbols.SourceKnownCombinedController, facts.Cancellation))
+        if (exposedController || !type.IsAbstract && !facts.Symbols.IsOpen(type, facts.Cancellation) &&
+            facts.Symbols.IsKnown(type, facts.Symbols.SourceKnownReadOnlyController, facts.Cancellation))
             ConventionEndpointContractAnalysis.CheckControllerContracts(facts, type, exposedController);
 
         var mayProjectResponses = role is ConventionArchitecture.Hosted or ConventionArchitecture.Application or

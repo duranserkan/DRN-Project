@@ -99,7 +99,7 @@ internal static class CodeFixSymbolFacts
     internal static bool HasLogicalHome(Project project, INamedTypeSymbol type, string directory,
         CompilationUnitSyntax inputs, CancellationToken token)
     {
-        var sourcePaths = new HashSet<string>(StringComparer.Ordinal);
+        var sourcePaths = new HashSet<string>(StringComparer.FromComparison(ConventionGenerationPreflight.RootComparison));
         foreach (var reference in type.DeclaringSyntaxReferences)
         {
             token.ThrowIfCancellationRequested();

@@ -63,8 +63,8 @@ internal static class ConventionDiagnosticDescriptors
     internal static readonly DiagnosticDescriptor ForbiddenDependency = Create("DRNARCHITECTURE005", "Remove a forbidden layer dependency",
         "Type '{0}' in layer '{1}' uses {2} APIs. Remove this dependency.", ArchitectureArea);
 
-    internal static readonly DiagnosticDescriptor RequiredReference = Create("DRNARCHITECTURE006", "Add a required direct reference",
-        "Project '{0}' requires a direct project reference to its '{1}' layer.", ArchitectureArea);
+    internal static readonly DiagnosticDescriptor RequiredReference = Create("DRNARCHITECTURE006", "Add a required layer reference",
+        "Project '{0}' requires {1}.", ArchitectureArea);
 
     internal static readonly DiagnosticDescriptor DomainServicePurity = Create("DRNARCHITECTURE007", "Keep domain services pure",
         "Domain service '{0}' uses {1}. Move the operation to an Application service and pass domain values to the rule.", ArchitectureArea);

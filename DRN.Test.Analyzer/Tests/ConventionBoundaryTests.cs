@@ -129,6 +129,39 @@ public sealed class ConventionBoundaryTests
         else violations.Should().BeEmpty();
     }
 
+    [Fact]
+    public void Misplaced_Generic_Domain_Service_Should_Allow_Constructed_Self_Reference()
+    {
+        var facts = Facts("""
+            using DRN.Framework.SharedKernel.Domain;
+            namespace Sample.Hosted;
+            public class Pricing<T> : IDomainService
+            {
+                public Pricing<int> Create() => new();
+            }
+            """, "Hosted");
+        ConventionBoundaryAnalysis.Analyze(facts);
+        facts.Diagnostics.Should().Contain(item => item.Id == "DRNARCHITECTURE004");
+        facts.Diagnostics.Should().NotContain(item => item.Id == "DRNARCHITECTURE007");
+    }
+
+    [Fact]
+    public void Misplaced_Domain_Service_Should_Check_Nested_Delegate_Dependencies()
+    {
+        var facts = Facts("""
+            using DRN.Framework.SharedKernel.Domain;
+            namespace Sample.Hosted;
+            public class Pricing : IDomainService
+            {
+                private delegate void Fetch(System.IO.FileStream stream);
+            }
+            """, "Hosted");
+        ConventionBoundaryAnalysis.Analyze(facts);
+        facts.Diagnostics.Should().Contain(item => item.Id == "DRNARCHITECTURE004");
+        facts.Diagnostics.Where(item => item.Id == "DRNARCHITECTURE007").Should().ContainSingle()
+            .Which.GetMessage().Should().Contain("external I/O");
+    }
+
     [Theory]
     [DataInline("Hosted", "public class Consumer : Microsoft.AspNetCore.Mvc.RazorPages.PageModel", false)]
     [DataInline("Hosted", "public class Consumer : Microsoft.AspNetCore.Mvc.ControllerBase", false)]

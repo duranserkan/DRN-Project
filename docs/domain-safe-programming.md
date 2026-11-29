@@ -8,7 +8,7 @@ Roles come from recognized project-name tokens. References need no matching pref
 
 | Area | Analyzer checks |
 |---|---|
-| Required references | DRNARCHITECTURE006 requires Hosted → Application and Infra, Infra → Domain, and Domain → Contract. At least one direct project per required role suffices. Shared and multiple dependencies are allowed. |
+| Required references | DRNARCHITECTURE006 requires Hosted to reference Application and Infra projects directly, Infra to reference a Domain project directly, and Domain to reference at least one Contract project directly. Additional Contract packages are allowed. |
 | Dependency direction | DRNARCHITECTURE003 reports forbidden direct references. DRNARCHITECTURE005 reports bound uses of forbidden APIs, such as a Domain class using DbContext. |
 | Domain subdomains | DRNOWNERSHIP003 matches recognized concrete, closed Infra contexts and repositories against directly referenced Domain owners. It compares `(Domain, Subdomain)` pairs when either side uses `Folders` layout or an explicit domain declaration. Otherwise, unannotated `Project`-layout owners match by subdomain only. DRNOWNERSHIP004 requires every project carrying the Domain role to contain at least one populated subdomain folder. |
 | Ownership and placement | DRNCONVENTIONINPUT001 validates generated convention inputs and `DrnDomainLayout`/`DrnDomain` metadata. DRNOWNERSHIP001, DRNSTRUCTURE001, DRNARCHITECTURE004, DRNOWNERSHIP002, DRNSTRUCTURE004, DRNSTRUCTURE005, DRNSTRUCTURE006, and DRNSTRUCTURE008 check semantic naming, folders-only Domain grouping folders, `_Shared` value-object boundaries, dedicated directories, and cross-subdomain entity uses. |

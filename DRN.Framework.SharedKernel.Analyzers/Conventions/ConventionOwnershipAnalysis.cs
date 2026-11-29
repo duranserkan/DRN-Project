@@ -35,8 +35,8 @@ internal static class ConventionOwnershipAnalysis
         }
         if (role.Namespace.Length == 0) return;
 
-        var (ns, expectedNamespace, expectedDirectory) = ComputeExpectedPlacement(facts, type, role, owner);
-        AnalyzeTypePlacement(facts, type, location, ns, expectedNamespace, expectedDirectory);
+        var (expectedNamespace, expectedDirectory) = ComputeExpectedPlacement(facts, type, role, owner);
+        AnalyzeTypePlacement(facts, type, location, expectedNamespace, expectedDirectory);
     }
 
     private static bool TryClassifyOwnedType(ConventionFacts facts, INamedTypeSymbol type, string role,
@@ -54,21 +54,25 @@ internal static class ConventionOwnershipAnalysis
         return entity || context || configuration || repository || service || dto || transport;
     }
 
-    private static (string CurrentNamespace, string ExpectedNamespace, string ExpectedDirectory) ComputeExpectedPlacement(
+    private static (string ExpectedNamespace, string ExpectedDirectory) ComputeExpectedPlacement(
         ConventionFacts facts, INamedTypeSymbol type, (string Role, string Namespace, string PathPrefix) role, ConventionOwner owner)
     {
-        var ns = type.ContainingNamespace.ToDisplayString();
+        var ns = facts.NamespaceName(type.ContainingNamespace);
         var suffix = ns.StartsWith(role.Namespace + ".", StringComparison.Ordinal)
             ? ns[(role.Namespace.Length + 1)..] : "";
         var service = role.Role == ConventionArchitecture.Application;
-        var contract = service ? facts.Symbols.ServiceContract :
-            role.Role == ConventionArchitecture.Hosted ? facts.Symbols.SourceKnownReadOnlyController : null;
+        var contract = role.Role switch
+        {
+            ConventionArchitecture.Application => facts.Symbols.ServiceContract,
+            ConventionArchitecture.Hosted => facts.Symbols.SourceKnownReadOnlyController,
+            _ => null
+        };
         var bindings = facts.Symbols.Bindings(type, contract, facts.Cancellation);
         if (bindings is [var binding] && binding.TypeArguments[0] is INamedTypeSymbol { TypeKind: not TypeKind.Error } entity)
         {
             var ownerArea = (service ? "Services." : "Controllers.") + facts.FeatureOwnerPrefix(owner, entity);
             var area = ConventionProject.IsNamespaceWithin(suffix, ownerArea) ? suffix : ownerArea;
-            return (ns, role.Namespace + "." + area, (role.PathPrefix.Length == 0 ? "" : role.PathPrefix + "/") + area.Replace('.', '/'));
+            return (role.Namespace + "." + area, (role.PathPrefix.Length == 0 ? "" : role.PathPrefix + "/") + area.Replace('.', '/'));
         }
         var parts = suffix.Length == 0 ? [] : suffix.Split('.');
         var index = ConventionFacts.OwnerSegmentOffset(role.Role, parts);
@@ -77,7 +81,7 @@ internal static class ConventionOwnershipAnalysis
         var expectedSuffix = string.Join(".", expectedParts);
         var expectedNamespace = role.Namespace + "." + expectedSuffix;
         var expectedDirectory = (role.PathPrefix.Length == 0 ? "" : role.PathPrefix + "/") + expectedSuffix.Replace('.', '/');
-        return (ns, expectedNamespace, expectedDirectory);
+        return (expectedNamespace, expectedDirectory);
     }
 
     private static void ApplyOwnerSegments(List<string> expectedParts, int index, ConventionOwner owner)
@@ -98,28 +102,31 @@ internal static class ConventionOwnershipAnalysis
     }
 
     internal static void AnalyzeTypePlacement(ConventionFacts facts, INamedTypeSymbol type, Location location,
-        string ns, string expectedNamespace, string? expectedDirectory, DiagnosticDescriptor? descriptor = null, bool reportMissingPath = true)
+        string expectedNamespace, string? expectedDirectory, DiagnosticDescriptor? descriptor = null, bool reportMissingPath = true)
     {
-        var namespaceConflict = ns != expectedNamespace;
+        var namespaceConflict = facts.NamespaceName(type.ContainingNamespace) != expectedNamespace;
         var (conflictingParts, missing) = FindConflictingParts(facts, type, namespaceConflict, expectedDirectory);
         if (missing && reportMissingPath)
             facts.Diagnostics.Add(ConventionProject.InputIssue(ConventionSymbols.MetadataName(type),
                 "missing logical source placement", "Compile or Link path", location));
-        if (namespaceConflict || conflictingParts.Count != 0)
+        if (namespaceConflict || conflictingParts is { Count: > 0 })
         {
-            conflictingParts.Remove(location);
+            conflictingParts?.Remove(location);
+            var additional = conflictingParts is { Count: > 0 }
+                ? conflictingParts.OrderBy(part => facts.LogicalPath(part.SourceTree!) ?? part.SourceTree!.FilePath, StringComparer.Ordinal)
+                    .ThenBy(part => part.SourceSpan.Start)
+                : null;
             facts.Diagnostics.Add(Diagnostic.Create(descriptor ?? ConventionDiagnosticDescriptors.Placement, location,
-                conflictingParts.OrderBy(part => facts.LogicalPath(part.SourceTree!) ?? part.SourceTree!.FilePath, StringComparer.Ordinal)
-                    .ThenBy(part => part.SourceSpan.Start),
+                additional,
                 properties: descriptor is null ? null : ImmutableDictionary<string, string?>.Empty.Add("Target", type.GetDocumentationCommentId()),
                 messageArgs: [type.Name, expectedDirectory ?? "<unknown>", expectedNamespace]));
         }
     }
 
-    private static (HashSet<Location> Conflicts, bool MissingPlacement) FindConflictingParts(ConventionFacts facts,
+    private static (HashSet<Location>? Conflicts, bool MissingPlacement) FindConflictingParts(ConventionFacts facts,
         INamedTypeSymbol type, bool namespaceConflict, string? expectedDirectory)
     {
-        var conflicts = new HashSet<Location>();
+        HashSet<Location>? conflicts = null;
         var missingPlacement = false;
         foreach (var reference in type.DeclaringSyntaxReferences)
         {
@@ -133,7 +140,7 @@ internal static class ConventionOwnershipAnalysis
             }
             var directoryConflict = expectedDirectory is not null && placement.Value.Directory != expectedDirectory;
             if (!directoryConflict && !namespaceConflict) continue;
-            conflicts.Add(ConventionBoundaryAnalysis.PartLocation(type, reference, facts.Cancellation));
+            (conflicts ??= []).Add(ConventionBoundaryAnalysis.PartLocation(type, reference, facts.Cancellation));
         }
         return (conflicts, missingPlacement);
     }

@@ -11,9 +11,10 @@ internal sealed partial class ConventionFacts
         type = type.OriginalDefinition;
         var producer = IsLocal(type) ? null : ReferenceOwnership(type);
         if (HasInvalidOwner(type)) return "";
+        var exported = producer?.Kind ?? "";
+        if (_ownership.Count == 0) return exported;
         var name = ConventionSymbols.MetadataName(type);
         var local = _ownership.TryGetValue(name, out var input) ? input.Get("Kind") : "";
-        var exported = producer?.Kind ?? "";
         if (local.Length > 0 && exported.Length > 0 && local != exported)
         {
             InvalidOwner(type, name, "a consumer redefinition of the producer's entity/value classification", input!.Location);
@@ -30,7 +31,7 @@ internal sealed partial class ConventionFacts
             owners = ReadReferenceOwnership(assembly);
             _referenceOwnership.Add(assembly, owners);
         }
-        return owners.TryGetValue(ConventionSymbols.MetadataName(type), out var owner) ? owner : null;
+        return owners.Count > 0 && owners.TryGetValue(ConventionSymbols.MetadataName(type), out var owner) ? owner : null;
     }
 
     private Dictionary<string, ProducerOwnership> ReadReferenceOwnership(IAssemblySymbol assembly)

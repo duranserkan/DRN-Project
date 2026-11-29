@@ -10,7 +10,7 @@ internal static class ConventionDependencyAnalysis
             record.Identity == ConventionInputSyntax.InventoryIdentity &&
             record.Get(ConventionInputSyntax.StageField) == ConventionInputSyntax.CompleteStage).ToArray();
         if (inventories is not [var inventory]) return;
-        var direct = ReadDirectProjects(facts, references);
+        var direct = ReadDirectProjects(facts, references, out var metadata);
         // An unresolved declared edge is incomplete evidence, not proof that a layer is absent.
         if (direct is null || facts.Diagnostics.Any(diagnostic => diagnostic.Descriptor == ConventionDiagnosticDescriptors.InvalidInput)) return;
         var roles = facts.Records.Where(record => record.Kind == ConventionInputSyntax.RoleKind).Select(record => record.Identity)
@@ -20,23 +20,52 @@ internal static class ConventionDependencyAnalysis
             foreach (var dependency in ConventionArchitecture.Required(role))
             {
                 var matches = direct.Where(item => item.Project.Role == dependency).ToArray();
-                if (matches.Length == 0)
-                    facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.RequiredReference, inventory.Location,
-                        ImmutableDictionary<string, string?>.Empty.Add("Target", facts.Project.AssemblyName + ":" + dependency),
-                        facts.Project.Name, dependency));
+                if (matches.Length == 0) CheckMissingLayer(facts, role, dependency, references, metadata, inventory.Location);
                 else if (role == ConventionArchitecture.Infra) AnalyzeSubdomains(facts, matches, inventory.Location);
             }
         }
     }
 
+    private static void CheckMissingLayer(ConventionFacts facts, string role, string dependency, ConventionInput[] references,
+        Dictionary<string, PortableExecutableReference> metadata, Location location)
+    {
+        if (role == ConventionArchitecture.Domain && dependency == ConventionArchitecture.Contract)
+        {
+            ValidateResolvedProjectMetadata(facts, references, metadata);
+            if (facts.Diagnostics.Any(diagnostic => diagnostic.Descriptor == ConventionDiagnosticDescriptors.InvalidInput)) return;
+        }
+        facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.RequiredReference, location,
+            ImmutableDictionary<string, string?>.Empty.Add("Target", facts.Project.AssemblyName + ":" + dependency),
+            facts.Project.Name, $"a direct project reference to its '{dependency}' layer"));
+    }
+
+    private static void ValidateResolvedProjectMetadata(ConventionFacts facts, ConventionInput[] references,
+        Dictionary<string, PortableExecutableReference> metadata)
+    {
+        foreach (var record in references)
+        {
+            facts.Cancellation.ThrowIfCancellationRequested();
+            if (record.Get(ConventionInputSyntax.StageField) != "Resolved") continue;
+            if (record.Get(ConventionInputSyntax.PackageField).Length == 0 && record.Get(ConventionInputSyntax.ProjectField).Length == 0 &&
+                record.Get(ConventionInputSyntax.OriginalProjectField).Length == 0) continue;
+            if (!metadata.TryGetValue(ConventionProject.NormalizeSeparators(record.Identity), out var reference) ||
+                facts.Compilation.GetAssemblyOrModuleSymbol(reference) is not IAssemblySymbol assembly) continue;
+            // Reading each producer's metadata also reports invalid convention inputs.
+            facts.ReferenceProject(assembly);
+        }
+    }
+
     internal static List<(IAssemblySymbol Assembly, ConventionProject Project)>? ReadDirectProjects(
-        ConventionFacts facts, ConventionInput[] references)
+        ConventionFacts facts, ConventionInput[] references, out Dictionary<string, PortableExecutableReference> metadata)
     {
         var result = new List<(IAssemblySymbol, ConventionProject)>();
-        var metadata = facts.Compilation.References.OfType<PortableExecutableReference>()
-            .Where(reference => reference.FilePath is not null)
-            .GroupBy(reference => ConventionProject.NormalizeSeparators(reference.FilePath!), StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+        metadata = new Dictionary<string, PortableExecutableReference>(StringComparer.Ordinal);
+        foreach (var reference in facts.Compilation.References)
+        {
+            facts.Cancellation.ThrowIfCancellationRequested();
+            if (reference is PortableExecutableReference { FilePath: { } filePath } pe)
+                metadata.TryAdd(ConventionProject.NormalizeSeparators(filePath), pe);
+        }
         var (byProject, byOriginalProject) = IndexResolvedReferences(facts, references);
         var matched = new List<(int Index, ConventionInput Record)>();
         foreach (var declared in references.Where(record =>

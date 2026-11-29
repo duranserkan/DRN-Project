@@ -10,7 +10,7 @@
 | DRNARCHITECTURE003 | DRN.Conventions.Architecture | Warning | Respect declared direct role references |
 | DRNARCHITECTURE004 | DRN.Conventions.Architecture | Warning | Place semantic implementations in their owning role |
 | DRNARCHITECTURE005 | DRN.Conventions.Architecture | Warning | Remove forbidden implementation dependencies from the consuming layer |
-| DRNARCHITECTURE006 | DRN.Conventions.Architecture | Warning | Require direct application-layer project references |
+| DRNARCHITECTURE006 | DRN.Conventions.Architecture | Warning | Require application-layer references |
 | DRNARCHITECTURE007 | DRN.Conventions.Architecture | Warning | Move repository dependencies and infrastructure or application operations out of domain services |
 | DRNARCHITECTURE008 | DRN.Conventions.Architecture | Warning | Identify concrete Domain service classes with IDomainService |
 | DRNAUTHORIZATION001 | DRN.Security | Error | Source-Known controller actions require explicit named policies and cannot permit anonymous access |

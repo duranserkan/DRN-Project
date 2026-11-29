@@ -54,7 +54,7 @@ internal static class ConventionDtoPlacementAnalysis
             if (!dtoStems.TryGetValue(key, out var placement)) continue;
             if (placement is { } dto)
                 ConventionOwnershipAnalysis.AnalyzeTypePlacement(facts, message, facts.Location(message),
-                    message.ContainingNamespace.ToDisplayString(), dto.Namespace, dto.Directory,
+                    dto.Namespace, dto.Directory,
                     ConventionDiagnosticDescriptors.DtoMessagePlacement);
             return;
         }

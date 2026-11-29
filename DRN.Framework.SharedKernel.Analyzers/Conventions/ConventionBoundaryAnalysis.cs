@@ -13,11 +13,18 @@ internal readonly record struct PublicShapePolicy(
     Func<ConventionFacts, INamedTypeSymbol, bool> IsExposed,
     Func<ConventionFacts, INamedTypeSymbol, bool> ShouldExpand,
     bool IncludeExposedLocations,
-    bool ExpandExposedMembers = false);
+    bool ExpandExposedMembers = false,
+    HashSet<INamedTypeSymbol>? ReportedTypes = null);
 
 internal readonly record struct ImplementationRoleClassification(
     string Expected,
     string Family);
+
+internal sealed class EndpointDtoExposures
+{
+    internal HashSet<INamedTypeSymbol> Requests { get; } = new(SymbolEqualityComparer.Default);
+    internal HashSet<INamedTypeSymbol> Responses { get; } = new(SymbolEqualityComparer.Default);
+}
 
 internal static class ConventionBoundaryAnalysis
 {
@@ -121,7 +128,7 @@ internal static class ConventionBoundaryAnalysis
     }
 
     internal static void AnalyzeExposedPublicShape(ConventionFacts facts, INamedTypeSymbol type, bool transport,
-        PublicShapePolicy policy)
+        PublicShapePolicy policy, EndpointDtoExposures? endpointDtos = null)
     {
         var reportedOnType = transport ? null : ReportExposedTypeHeader(facts, type, policy);
         var memberExposures = facts.PublicShapeExposures;
@@ -135,9 +142,8 @@ internal static class ConventionBoundaryAnalysis
             memberExposures.Clear();
             try
             {
-                var roots = ExposureRootTypes(facts, type, member, transport);
-                CollectExposedTypes(facts, policy, roots, memberExposures, out var exhausted);
-                if (exhausted) facts.ReportIncompleteContract(reportingSymbol, member, location);
+                if (!CollectMemberExposures(facts, policy, type, member, transport, endpointDtos))
+                    facts.ReportIncompleteContract(reportingSymbol, member, location);
                 ReportMemberExposures(facts, policy, type, reportingSymbol, member, location, ref reportedOnType);
             }
             finally
@@ -145,6 +151,28 @@ internal static class ConventionBoundaryAnalysis
                 memberExposures.Clear();
             }
         }
+    }
+
+    private static bool CollectMemberExposures(ConventionFacts facts, PublicShapePolicy policy, INamedTypeSymbol type,
+        ISymbol member, bool transport, EndpointDtoExposures? endpointDtos)
+    {
+        var work = 0;
+        var pending = facts.PublicShapePending;
+        if (endpointDtos is null || member is not IMethodSymbol action)
+        {
+            pending.Clear();
+            PushExposureRoots(facts, type, member, transport, pending);
+            return DrainExposedTypes(facts, policy, type, ref work);
+        }
+
+        pending.Clear();
+        PushActionResponseTypes(facts, type, action, pending);
+        if (!DrainExposedTypes(facts, policy with { ReportedTypes = endpointDtos.Responses }, type, ref work))
+            return false;
+
+        pending.Clear();
+        PushParameterTypes(facts, action, transport: true, pending);
+        return DrainExposedTypes(facts, policy with { ReportedTypes = endpointDtos.Requests }, type, ref work);
     }
 
     private static void ReportMemberExposures(ConventionFacts facts, PublicShapePolicy policy, INamedTypeSymbol type,
@@ -199,8 +227,11 @@ internal static class ConventionBoundaryAnalysis
         exposures.Clear();
         try
         {
-            CollectExposedTypes(facts, policy, roots, exposures, out var exhausted, work);
-            if (exhausted) facts.ReportIncompleteContract(type, type, location);
+            var pending = facts.PublicShapePending;
+            pending.Clear();
+            foreach (var root in roots) pending.Push(root);
+            if (!DrainExposedTypes(facts, policy, type, ref work))
+                facts.ReportIncompleteContract(type, type, location);
             if (exposures.Count == 0) return null;
             HashSet<INamedTypeSymbol>? reported = null;
             foreach (var (definition, exposed) in exposures)
@@ -349,28 +380,22 @@ internal static class ConventionBoundaryAnalysis
         property.GetMethod?.DeclaredAccessibility == Accessibility.Public ||
         property.SetMethod?.DeclaredAccessibility == Accessibility.Public;
 
-    private static void CollectExposedTypes(ConventionFacts facts, PublicShapePolicy policy,
-        IEnumerable<ITypeSymbol> rootTypes, Dictionary<INamedTypeSymbol, INamedTypeSymbol> exposures,
-        out bool exhausted, int work = 0)
+    private static bool DrainExposedTypes(ConventionFacts facts, PublicShapePolicy policy, INamedTypeSymbol ownerType,
+        ref int work)
     {
         var pending = facts.PublicShapePending;
         var visited = facts.PublicShapeVisited;
         var clean = facts.CleanPublicShapeTypes(policy.Rule);
-        pending.Clear();
         visited.Clear();
-        exhausted = false;
         try
         {
-            foreach (var root in rootTypes) pending.Push(root);
             while (pending.TryPop(out var current))
             {
-                if (!TryVisitExposedType(facts, policy, current, clean, exposures, ref work))
-                {
-                    exhausted = true;
-                    return;
-                }
+                if (!TryVisitExposedType(facts, policy, ownerType, current, clean, ref work))
+                    return false;
             }
-            MarkCleanTypes(facts, clean, visited, exposures.Count == 0);
+            MarkCleanTypes(facts, clean, visited, facts.PublicShapeExposures.Count == 0);
+            return true;
         }
         finally
         {
@@ -379,8 +404,8 @@ internal static class ConventionBoundaryAnalysis
         }
     }
 
-    private static bool TryVisitExposedType(ConventionFacts facts, PublicShapePolicy policy, ITypeSymbol current,
-        HashSet<ITypeSymbol> clean, Dictionary<INamedTypeSymbol, INamedTypeSymbol> exposures, ref int work)
+    private static bool TryVisitExposedType(ConventionFacts facts, PublicShapePolicy policy, INamedTypeSymbol ownerType,
+        ITypeSymbol current, HashSet<ITypeSymbol> clean, ref int work)
     {
         var visited = facts.PublicShapeVisited;
         var pending = facts.PublicShapePending;
@@ -390,7 +415,8 @@ internal static class ConventionBoundaryAnalysis
         if (UnwrapNamedType(current, pending) is not { } named) return true;
         if (policy.IsExposed(facts, named))
         {
-            exposures.TryAdd(named.OriginalDefinition, named);
+            facts.PublicShapeExposures.TryAdd(named.OriginalDefinition, named);
+            if (!ConventionSymbols.Same(named, ownerType)) policy.ReportedTypes?.Add(named);
             if (policy.ExpandExposedMembers)
                 return ExpandNamedModel(facts, named, policy.ShouldExpand, pending, ref work);
             ConventionSymbols.PushTypeArguments(named, pending);
@@ -544,22 +570,12 @@ internal static class ConventionBoundaryAnalysis
 
     private static IParameterSymbol? FindEntityMappingParameter(ConventionFacts facts, SyntaxReference reference)
     {
-        SyntaxNode? initializer = reference.GetSyntax(facts.Cancellation) switch
-        {
-            ConstructorDeclarationSyntax constructorDeclaration => constructorDeclaration.Initializer,
-            TypeDeclarationSyntax typeDeclaration => typeDeclaration.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().FirstOrDefault(),
-            _ => null
-        };
-        if (initializer is null || !facts.Compilation.ContainsSyntaxTree(initializer.SyntaxTree)) return null;
+        if (!RoslynSymbolHelpers.TryGetConstructorInitializer(reference.GetSyntax(facts.Cancellation),
+                out var initializer, out var arguments) ||
+            !facts.Compilation.ContainsSyntaxTree(initializer.SyntaxTree)) return null;
         var model = facts.SemanticModel(initializer.SyntaxTree);
         if (model.GetSymbolInfo(initializer, facts.Cancellation).Symbol is not IMethodSymbol target ||
             !ConventionSymbols.Same(target.ContainingType, facts.Symbols.Dto)) return null;
-        var arguments = initializer switch
-        {
-            ConstructorInitializerSyntax ordinary => ordinary.ArgumentList.Arguments,
-            PrimaryConstructorBaseTypeSyntax primary => primary.ArgumentList.Arguments,
-            _ => default
-        };
         foreach (var argument in arguments)
         {
             if (model.GetSymbolInfo(argument.Expression, facts.Cancellation).Symbol is IParameterSymbol parameter &&
@@ -578,31 +594,45 @@ internal static class ConventionBoundaryAnalysis
         HasAttribute(parameter, facts.Symbols.FromServicesAttribute) ||
         HasAttribute(parameter, facts.Symbols.FromKeyedServicesAttribute);
 
-    [SuppressMessage("SonarQube", "S3267", Justification = "Iterating Parameters directly avoids boxing ImmutableArray and capturing mapping or facts in a predicate delegate.")]
-    private static IEnumerable<ITypeSymbol> ExposureRootTypes(ConventionFacts facts, INamedTypeSymbol ownerType, ISymbol member,
-        bool transport)
+    private static void PushExposureRoots(ConventionFacts facts, INamedTypeSymbol ownerType, ISymbol member,
+        bool transport, Stack<ITypeSymbol> pending)
     {
         if (member is not IMethodSymbol method)
         {
-            foreach (var type in SignatureTypes(member)) yield return type;
-            yield break;
+            foreach (var type in SignatureTypes(member)) pending.Push(type);
+            return;
         }
-        yield return method.ReturnType;
+        pending.Push(method.ReturnType);
+        PushParameterTypes(facts, method, transport, pending);
+        foreach (var parameter in method.TypeParameters)
+        {
+            foreach (var constraint in parameter.ConstraintTypes) pending.Push(constraint);
+        }
+        if (!transport) return;
+        foreach (var responseType in ProducesResponseTypes(facts, ownerType, method))
+            pending.Push(responseType);
+    }
+
+    private static void PushActionResponseTypes(ConventionFacts facts, INamedTypeSymbol ownerType, IMethodSymbol method,
+        Stack<ITypeSymbol> pending)
+    {
+        pending.Push(method.ReturnType);
+        foreach (var responseType in ProducesResponseTypes(facts, ownerType, method))
+            pending.Push(responseType);
+    }
+
+    [SuppressMessage("SonarQube", "S3267", Justification = "Iterating Parameters directly avoids boxing ImmutableArray and capturing mapping or facts in a predicate delegate.")]
+    private static void PushParameterTypes(ConventionFacts facts, IMethodSymbol method, bool transport,
+        Stack<ITypeSymbol> pending)
+    {
         var mapping = transport ? null : MappingParameter(facts, method);
         foreach (var parameter in method.Parameters)
         {
             if (SymbolEqualityComparer.Default.Equals(parameter, mapping) ||
                 transport && IsInjectedServiceParameter(facts, parameter))
                 continue;
-            yield return parameter.Type;
+            pending.Push(parameter.Type);
         }
-        foreach (var parameter in method.TypeParameters)
-        {
-            foreach (var constraint in parameter.ConstraintTypes) yield return constraint;
-        }
-        if (!transport) yield break;
-        foreach (var responseType in ProducesResponseTypes(facts, ownerType, method))
-            yield return responseType;
     }
 
     internal static ImmutableArray<ITypeSymbol> ProducesResponseTypes(ConventionFacts facts, INamedTypeSymbol ownerType, IMethodSymbol method)
