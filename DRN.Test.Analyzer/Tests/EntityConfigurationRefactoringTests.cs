@@ -57,6 +57,19 @@ public sealed class EntityConfigurationRefactoringTests
         (await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!)).Should().BeEmpty();
     }
 
+    [Theory]
+    [DataInlineUnit("QA", false)]
+    [DataInlineUnit("Configurations", true)]
+    public async Task Configuration_Uses_The_Subdomain_Below_Databases_For_The_Alias_Check(string alias, bool offered)
+    {
+        using var workspace = new AdhocWorkspace();
+        var entity = CreateDocuments(workspace);
+        workspace.TryApplyChanges(entity.Project.WithSubdomainAlias(alias, "Shipping")).Should().BeTrue();
+        var actions = await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!);
+        if (offered) actions.Should().ContainSingle();
+        else actions.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task Existing_Configuration_Even_Outside_Discovery_Should_Block_Duplicate_Action()
     {

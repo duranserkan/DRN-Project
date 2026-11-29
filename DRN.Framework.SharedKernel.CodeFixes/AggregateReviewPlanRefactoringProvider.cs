@@ -238,7 +238,8 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
         var contextPath = contextDocument?.FilePath ?? Path.Combine(infra.Directory, ConventionNames.Databases, ownerPath, contextName + ".cs");
         if (!TryFullPath(contextPath, out contextPath) ||
             !ConventionGenerationPreflight.IsUnderDirectory(contextPath, infra.Directory)) return null;
-        if (Path.GetDirectoryName(contextPath) != Path.Combine(infra.Directory, ConventionNames.Databases, ownerPath)) return null;
+        var expectedDirectory = ConventionNames.Databases + "/" + infra.Owner.NamespacePrefix.Replace('.', '/');
+        if (Path.GetRelativePath(infra.Directory, Path.GetDirectoryName(contextPath)!).Replace('\\', '/') != expectedDirectory) return null;
         if (selected is null && (infra.Types.Any(type => string.Equals(CodeFixSymbolFacts.MetadataName(type), contextSymbol, StringComparison.OrdinalIgnoreCase)) ||
                 !SafeDocumentDestination(infra.Project, infra.Directory, contextPath, token))) return null;
         return contextPath;

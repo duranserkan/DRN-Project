@@ -53,6 +53,32 @@ public sealed class RepositoryPairRefactoringTests
         (await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!)).Should().BeEmpty();
     }
 
+    [Theory]
+    [DataInlineUnit("Sample.Domain", "QA", false)]
+    [DataInlineUnit("Sample.Infra", "QA", false)]
+    [DataInlineUnit("Sample.Domain", "Order", true)]
+    [DataInlineUnit("Sample.Infra", "Repositories", true)]
+    public async Task Repository_Pair_And_Bundle_Check_Aliases_In_Both_Target_Projects(string projectName, string alias, bool offered)
+    {
+        using var workspace = new AdhocWorkspace();
+        var entity = CreateDocuments(workspace, destination: false);
+        var project = workspace.CurrentSolution.Projects.Single(candidate => candidate.Name == projectName);
+        workspace.TryApplyChanges(project.WithSubdomainAlias(alias, "Shipping")).Should().BeTrue();
+        var current = workspace.CurrentSolution.GetDocument(entity.Id)!;
+        var pairs = await Actions(current);
+        var bundles = await Actions(current, bundles: true);
+        if (offered)
+        {
+            pairs.Should().ContainSingle();
+            bundles.Should().ContainSingle();
+        }
+        else
+        {
+            pairs.Should().BeEmpty();
+            bundles.Should().BeEmpty();
+        }
+    }
+
     [Fact]
     public async Task Configuration_Collision_Should_Decline_The_Bundle_While_Keeping_The_Standalone_Pair()
     {

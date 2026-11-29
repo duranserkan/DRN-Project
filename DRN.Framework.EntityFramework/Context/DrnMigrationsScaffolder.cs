@@ -31,16 +31,22 @@ public class DrnMigrationsScaffolder(MigrationsScaffolderDependencies dependenci
         return base.ScaffoldMigration(migrationName, rootNamespace, subNamespace ?? relativeNamespaceForMigration, language, dryRun);
     }
 
-    private static string GetRelativeNamespace(DbContext dbContext)
+    internal static string GetRelativeNamespace(DbContext dbContext) => GetRelativeNamespace(dbContext.GetType());
+
+    internal static string GetRelativeNamespace(Type dbContextType)
     {
-        var dbContextType = dbContext.GetType();
         var assembly = dbContextType.Assembly;
-        var root = assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-            .FirstOrDefault(attribute => attribute.Key == "DRN.Conventions.RootNamespace")?.Value
-            ?? assembly.GetName().Name!;
-        var contextNamespace = dbContextType.Namespace ?? "";
-        if (contextNamespace == root) return "";
-        return contextNamespace.StartsWith(root + ".", StringComparison.Ordinal)
-            ? contextNamespace[(root.Length + 1)..] : contextNamespace;
+        var metadataRoot = assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .FirstOrDefault(attribute => attribute.Key == "DRN.Conventions.RootNamespace")?.Value;
+        return GetRelativeNamespace(dbContextType.Namespace, metadataRoot, assembly.GetName().Name);
+    }
+
+    internal static string GetRelativeNamespace(string? contextNamespace, string? metadataRoot, string? assemblyName)
+    {
+        var root = string.IsNullOrWhiteSpace(metadataRoot) ? assemblyName ?? "" : metadataRoot;
+        var current = contextNamespace ?? "";
+        if (current == root) return "";
+        return current.StartsWith(root + ".", StringComparison.Ordinal)
+            ? current[(root.Length + 1)..] : current;
     }
 }

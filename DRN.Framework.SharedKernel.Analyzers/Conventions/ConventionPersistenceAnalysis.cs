@@ -149,28 +149,42 @@ internal static partial class ConventionPersistenceAnalysis
         return declared;
     }
 
-    private static (Dictionary<string, List<INamedTypeSymbol>> ByNamespace,
+    private static (Dictionary<INamespaceSymbol, List<INamedTypeSymbol>> ByNamespace,
         Dictionary<INamedTypeSymbol, HashSet<INamedTypeSymbol>> ByEntity) IndexInfraContexts(
         ConventionFacts facts, Func<INamedTypeSymbol, ContextModel> model)
     {
-        var contextsByNamespace = new Dictionary<string, List<INamedTypeSymbol>>(StringComparer.Ordinal);
         var contextsByEntity = new Dictionary<INamedTypeSymbol, HashSet<INamedTypeSymbol>>(SymbolEqualityComparer.Default);
+        var contextsByNamespace = IndexLocalInfraContextsByNamespace(facts,
+            context => !facts.HasInvalidContext(context),
+            context => IndexContextEntities(context, model(context), contextsByEntity));
+        return (contextsByNamespace, contextsByEntity);
+    }
+
+    internal static Dictionary<INamespaceSymbol, List<INamedTypeSymbol>> IndexLocalInfraContextsByNamespace(
+        ConventionFacts facts, Func<INamedTypeSymbol, bool> include, Action<INamedTypeSymbol>? onAdded = null)
+    {
+        var contextsByNamespace = new Dictionary<INamespaceSymbol, List<INamedTypeSymbol>>(SymbolEqualityComparer.Default);
         foreach (var context in facts.Types)
         {
             facts.Cancellation.ThrowIfCancellationRequested();
             if (context.IsAbstract || facts.Symbols.IsOpen(context, facts.Cancellation) ||
-                !facts.Symbols.IsContext(context, facts.Cancellation) || facts.HasInvalidContext(context) ||
-                facts.Role(context).Role != ConventionArchitecture.Infra) continue;
-            var ns = context.ContainingNamespace.ToDisplayString();
-            if (!contextsByNamespace.TryGetValue(ns, out var area))
-            {
-                area = [];
-                contextsByNamespace.Add(ns, area);
-            }
-            area.Add(context);
-            IndexContextEntities(context, model(context), contextsByEntity);
+                facts.Role(context).Role != ConventionArchitecture.Infra ||
+                !facts.Symbols.IsContext(context, facts.Cancellation) || !include(context)) continue;
+            AddToMap(contextsByNamespace, context.ContainingNamespace, context);
+            onAdded?.Invoke(context);
         }
-        return (contextsByNamespace, contextsByEntity);
+        return contextsByNamespace;
+    }
+
+    internal static void AddToMap<TKey>(Dictionary<TKey, List<INamedTypeSymbol>> map, TKey key, INamedTypeSymbol value)
+        where TKey : notnull
+    {
+        if (!map.TryGetValue(key, out var list))
+        {
+            list = [];
+            map.Add(key, list);
+        }
+        list.Add(value);
     }
 
     private static void IndexContextEntities(INamedTypeSymbol context, ContextModel evidence,
@@ -190,7 +204,7 @@ internal static partial class ConventionPersistenceAnalysis
 
     private static void CheckImplicitConfigurations(ConventionFacts facts, Func<INamedTypeSymbol, ContextModel> model,
         Lazy<ConfigurationUses> uses, HashSet<INamedTypeSymbol> declared,
-        Dictionary<string, List<INamedTypeSymbol>> contextsByNamespace,
+        Dictionary<INamespaceSymbol, List<INamedTypeSymbol>> contextsByNamespace,
         Dictionary<INamedTypeSymbol, HashSet<INamedTypeSymbol>> contextsByEntity)
     {
         foreach (var configuration in facts.Types)
@@ -199,7 +213,7 @@ internal static partial class ConventionPersistenceAnalysis
             if (declared.Contains(configuration) || configuration.IsAbstract || facts.Symbols.IsOpen(configuration, facts.Cancellation) ||
                 facts.Role(configuration).Role != ConventionArchitecture.Infra || facts.Location(configuration) == Location.None ||
                 !facts.Symbols.IsKnown(configuration, facts.Symbols.Configuration, facts.Cancellation)) continue;
-            if (FindNearestAreaContexts(configuration, contextsByNamespace) is { } nearest)
+            if (FindNearestAreaContexts(configuration, contextsByNamespace, facts.Cancellation) is { } nearest)
             {
                 // Same-area contexts intentionally share the scan. Nested CQRS areas select their nearest context area.
                 foreach (var context in nearest)
@@ -211,11 +225,15 @@ internal static partial class ConventionPersistenceAnalysis
         }
     }
 
-    private static List<INamedTypeSymbol>? FindNearestAreaContexts(INamedTypeSymbol configuration,
-        Dictionary<string, List<INamedTypeSymbol>> contextsByNamespace)
+    internal static List<INamedTypeSymbol>? FindNearestAreaContexts(INamedTypeSymbol configuration,
+        Dictionary<INamespaceSymbol, List<INamedTypeSymbol>> contextsByNamespace, CancellationToken cancellation = default)
     {
+        if (contextsByNamespace.Count == 0) return null;
         for (var ns = configuration.ContainingNamespace; !ns.IsGlobalNamespace; ns = ns.ContainingNamespace)
-            if (contextsByNamespace.TryGetValue(ns.ToDisplayString(), out var nearest)) return nearest;
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (contextsByNamespace.TryGetValue(ns, out var nearest)) return nearest;
+        }
         return null;
     }
 

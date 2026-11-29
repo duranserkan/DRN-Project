@@ -156,6 +156,13 @@ public sealed class ConventionDtoTests
 
     [Theory]
     [DataInline("OrderRequest", "QA.Orders", "QA/Orders", false, false)]
+    [DataInline("CreateOrderRequest", "QA", "QA", false, true)]
+    [DataInline("DeleteOrderRequest", "QA.Orders", "QA/Orders", false, false)]
+    [DataInline("GetOrderHistoryResponse", "QA", "QA", false, true)]
+    [DataInline("UpdateProductBatchRequest", "QA.Products", "QA/Products", true, true)]
+    [DataInline("CreateOrderingRequest", "QA", "QA", false, false)]
+    [DataInline("GetawayOrderResponse", "QA", "QA", false, false)]
+    [DataInline("CreateOrderRequest", "Other", "Other", false, false)]
     [DataInline("OrderResponse", "QA.Orders", "QA/Other", false, true)]
     [DataInline("OrderRequest", "QA", "QA/Orders", false, true)]
     [DataInline("ProductBatchRequest", "QA.Products", "QA/Products", false, false)]
@@ -2027,6 +2034,305 @@ public sealed class ConventionDtoTests
         var diagnostics = Analyze(hosted, "Hosted").Where(item => item.Id == "DRNDTO006").ToArray();
         diagnostics.Should().HaveCount(expected);
         diagnostics.All(item => item.Properties["Target"] == "T:Sample.Hosted.Orders.OrdersController").Should().BeTrue();
+    }
+
+    [Fact]
+    public void Split_Role_Contract_Controller_Arguments_Should_Be_Accepted()
+    {
+        var splitRole = EmitProjectReference("Sample.SharedKernel", "/split-role-models/Sample.SharedKernel.dll", """
+            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Role.Contract", "Sample.SharedKernel.Contracts")]
+            namespace Sample.SharedKernel.Contracts;
+            public class OrderResponse;
+            public class OrderRequest;
+            """);
+        var hosted = Compilation("""
+            using DRN.Framework.Hosting.Controllers;
+            using DRN.Framework.SharedKernel.Domain;
+            using Microsoft.AspNetCore.Mvc;
+            using Sample.SharedKernel.Contracts;
+            namespace Sample.Hosted.Orders;
+            public class OrderEntity : AggregateRoot { public override Dto ToDto() => new(this); }
+            [NonController]
+            public class OrdersController(ISourceKnownService<OrderEntity, OrderResponse, OrderRequest> service)
+                : SourceKnownController<OrderEntity, OrderResponse, OrderRequest>(service);
+            """).WithAssemblyName("Sample.Hosted").AddReferences(splitRole, AnalyzerTestCompilation.HostingReference);
+        hosted.AssertNoCompilerErrors();
+        Analyze(hosted, "Hosted").Where(item => item.Id == "DRNDTO006").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Exposed_Controller_With_NonContract_Dto_Should_Report_Only_Dto_Exposure()
+    {
+        var contract = EmitProjectReference("Sample.Contract.Orders", "/exposed-dto/Sample.Contract.Orders.dll",
+            "namespace Sample.Contract.Orders; public class OrderRequest;");
+        var hosted = Compilation("""
+            using DRN.Framework.Hosting.Controllers;
+            using DRN.Framework.SharedKernel.Domain;
+            using Sample.Contract.Orders;
+            namespace Sample.Hosted.Orders;
+            public class OrderEntity : AggregateRoot { public override Dto ToDto() => new(this); }
+            public class LocalDto(SourceKnownEntity? entity = null) : Dto(entity);
+            public class OrdersController(ISourceKnownService<OrderEntity, LocalDto, OrderRequest> service)
+                : SourceKnownController<OrderEntity, LocalDto, OrderRequest>(service);
+            """).WithAssemblyName("Sample.Hosted").AddReferences(contract, AnalyzerTestCompilation.HostingReference);
+        hosted.AssertNoCompilerErrors();
+        var diagnostics = Analyze(hosted, "Hosted");
+        diagnostics.Should().Contain(item => item.Id == "DRNDTO005");
+        diagnostics.Should().NotContain(item => item.Id == "DRNDTO006");
+    }
+
+    [Fact]
+    public void Disabled_Post_With_A_NonContract_Request_Dto_Should_Report_Controller_Argument()
+    {
+        var contract = EmitProjectReference("Sample.Contract.Orders", "/disabled-post/Sample.Contract.Orders.dll",
+            "namespace Sample.Contract.Orders; public class OrderResponse;");
+        var hosted = Compilation("""
+            using System.Threading;
+            using System.Threading.Tasks;
+            using DRN.Framework.Hosting.Controllers;
+            using DRN.Framework.SharedKernel.Domain;
+            using Microsoft.AspNetCore.Mvc;
+            using Sample.Contract.Orders;
+            namespace Sample.Hosted.Orders;
+            public class OrderEntity : AggregateRoot { public override Dto ToDto() => new(this); }
+            public class LocalDto(SourceKnownEntity? entity = null) : Dto(entity);
+            public class OrdersController(ISourceKnownService<OrderEntity, OrderResponse, LocalDto> service)
+                : SourceKnownController<OrderEntity, OrderResponse, LocalDto>(service)
+            {
+                [NonAction]
+                public override Task<ActionResult<OrderResponse>> PostAsync(LocalDto request, CancellationToken cancellationToken)
+                    => throw new System.NotSupportedException();
+            }
+            """).WithAssemblyName("Sample.Hosted").AddReferences(contract, AnalyzerTestCompilation.HostingReference);
+        hosted.AssertNoCompilerErrors();
+        var diagnostics = Analyze(hosted, "Hosted");
+        diagnostics.Should().NotContain(item => item.Id == "DRNDTO005");
+        diagnostics.Where(item => item.Id == "DRNDTO006").Should().ContainSingle()
+            .Which.Properties["Target"].Should().Be("T:Sample.Hosted.Orders.OrdersController");
+    }
+
+    [Theory]
+    [DataInlineUnit("OrderDto", "OrderRequest", 1)]
+    [DataInlineUnit("OrderResponse", "OrderDto", 1)]
+    [DataInlineUnit("DtoResponse", "OrderRequest", 1)]
+    [DataInlineUnit("OrderView", "OrderInput", 2)]
+    [DataInlineUnit("Response", "Request", 2)]
+    [DataInlineUnit("OrderRequest", "OrderResponse", 2)]
+    public void Disabled_Controller_Arguments_Should_Reject_Contract_Dtos_And_Invalid_Contract_Message_Names(
+        string response, string request, int expected)
+    {
+        var contract = EmitProjectReference("Sample.Contract.Orders", "/disabled-contract-models/Sample.Contract.Orders.dll", """
+            using DRN.Framework.SharedKernel.Domain;
+            namespace Sample.Contract.Orders;
+            public class OrderDto(SourceKnownEntity? entity = null) : Dto(entity);
+            public class DtoResponse(SourceKnownEntity? entity = null) : OrderDto(entity);
+            public class OrderResponse;
+            public class OrderRequest;
+            public class OrderView;
+            public class OrderInput;
+            public class Response;
+            public class Request;
+            """);
+        var hosted = Compilation($$"""
+            using DRN.Framework.Hosting.Controllers;
+            using DRN.Framework.SharedKernel.Domain;
+            using Microsoft.AspNetCore.Mvc;
+            using Sample.Contract.Orders;
+            namespace Sample.Hosted.Orders;
+            public class OrderEntity : AggregateRoot { public override Dto ToDto() => new(this); }
+            [NonController]
+            public class OrdersController(ISourceKnownService<OrderEntity, {{response}}, {{request}}> service)
+                : SourceKnownController<OrderEntity, {{response}}, {{request}}>(service);
+            """).WithAssemblyName("Sample.Hosted").AddReferences(contract, AnalyzerTestCompilation.HostingReference);
+        hosted.AssertNoCompilerErrors();
+        var diagnostics = Analyze(hosted, "Hosted");
+        diagnostics.Should().NotContain(item => item.Id == "DRNDTO005");
+        var explicitMessages = diagnostics.Where(item => item.Id == "DRNDTO006").ToArray();
+        explicitMessages.Should().HaveCount(expected);
+        explicitMessages.Should().OnlyContain(item => item.Properties["Target"] == "T:Sample.Hosted.Orders.OrdersController");
+    }
+
+    [Fact]
+    public void Delete_Only_Write_Controller_With_Contract_Dtos_Should_Report_Both_Arguments()
+    {
+        var contract = EmitProjectReference("Sample.Contract.Orders", "/delete-only-dto/Sample.Contract.Orders.dll", """
+            using DRN.Framework.SharedKernel.Domain;
+            namespace Sample.Contract.Orders;
+            public class OrderDto(SourceKnownEntity? entity = null) : Dto(entity);
+            """);
+        var hosted = Compilation("""
+            using System.Threading;
+            using System.Threading.Tasks;
+            using DRN.Framework.Hosting.Controllers;
+            using DRN.Framework.SharedKernel.Domain;
+            using Microsoft.AspNetCore.Mvc;
+            using Sample.Contract.Orders;
+            namespace Sample.Hosted.Orders;
+            public class OrderEntity : AggregateRoot { public override Dto ToDto() => new(this); }
+            public class OrdersController(ISourceKnownService<OrderEntity, OrderDto, OrderDto> service)
+                : SourceKnownWriteOnlyController<OrderEntity, OrderDto, OrderDto>(service)
+            {
+                [NonAction]
+                public override Task<ActionResult<OrderDto>> PostAsync(OrderDto request, CancellationToken cancellationToken = default)
+                    => throw new System.NotSupportedException();
+            }
+            """).WithAssemblyName("Sample.Hosted").AddReferences(contract, AnalyzerTestCompilation.HostingReference);
+        hosted.AssertNoCompilerErrors();
+        var diagnostics = Analyze(hosted, "Hosted");
+        diagnostics.Should().NotContain(item => item.Id == "DRNDTO005");
+        var explicitMessages = diagnostics.Where(item => item.Id == "DRNDTO006").ToArray();
+        explicitMessages.Should().HaveCount(2);
+        explicitMessages.Should().OnlyContain(item => item.Properties["Target"] == "T:Sample.Hosted.Orders.OrdersController");
+        explicitMessages.Select(item => item.GetMessage()).Should()
+            .Contain(message => message.Contains("Response") && message.Contains("OrderDto"))
+            .And.Contain(message => message.Contains("Request") && message.Contains("OrderDto"));
+    }
+
+    [Fact]
+    public void ReadOnly_Controller_Arguments_Should_Be_Checked_When_Actions_Are_Disabled()
+    {
+        var contract = EmitProjectReference("Sample.Contract.Orders", "/readonly-disabled/Sample.Contract.Orders.dll", """
+            namespace Sample.Contract.Orders;
+            public class OrderView;
+            """);
+        var hosted = Compilation("""
+            #nullable enable
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using DRN.Framework.Hosting.Controllers;
+            using DRN.Framework.SharedKernel.Domain;
+            using DRN.Framework.SharedKernel.Domain.Pagination;
+            using Microsoft.AspNetCore.Mvc;
+            using Sample.Contract.Orders;
+            namespace Sample.Hosted.Orders;
+            public class OrderEntity : AggregateRoot { public override Dto ToDto() => new(this); }
+            public class LocalModel;
+            [NonController]
+            public class DisabledReadController(ISourceKnownService<OrderEntity, LocalModel> service)
+                : SourceKnownReadOnlyController<OrderEntity, LocalModel>(service);
+            public class CountOnlyReadController(ISourceKnownService<OrderEntity, OrderView> service)
+                : DisabledReads<OrderView>(service);
+            public class LocalDto(SourceKnownEntity? entity = null) : Dto(entity);
+            public class ImportController(ISourceKnownService<OrderEntity, LocalDto> service)
+                : DisabledReads<LocalDto>(service)
+            {
+                [HttpPost]
+                public void Import([FromBody] LocalDto item) { }
+            }
+            public abstract class DisabledReads<T>(ISourceKnownService<OrderEntity, T> service)
+                : SourceKnownReadOnlyController<OrderEntity, T>(service) where T : class
+            {
+                [NonAction]
+                public override Task<T> GetAsync(Guid id, CancellationToken cancellationToken = default)
+                    => throw new NotSupportedException();
+                [NonAction]
+                public override Task<T[]> GetManyAsync(Guid[] ids, CancellationToken cancellationToken = default)
+                    => throw new NotSupportedException();
+                [NonAction]
+                public override Task<PaginationResultModel<T>> PaginateAsync(PaginationRequest? request = null, CancellationToken cancellationToken = default)
+                    => throw new NotSupportedException();
+                [NonAction]
+                public override Task<PaginationResultModel<T>> PaginateWithOptionsAsync(PaginationOptions? options = null, CancellationToken cancellationToken = default)
+                    => throw new NotSupportedException();
+                [NonAction]
+                public override Task<PaginationResultModel<T>> PaginateWithBodyAsync(PaginationRequest request, CancellationToken cancellationToken = default)
+                    => throw new NotSupportedException();
+            }
+            """).WithAssemblyName("Sample.Hosted").AddReferences(contract, AnalyzerTestCompilation.HostingReference);
+        hosted.AssertNoCompilerErrors();
+        var diagnostics = Analyze(hosted, "Hosted");
+        diagnostics.Where(item => item.Id == "DRNDTO005").Should().ContainSingle()
+            .Which.Properties["Target"].Should().Be("M:Sample.Hosted.Orders.ImportController.Import(Sample.Hosted.Orders.LocalDto)");
+        diagnostics.Where(item => item.Id == "DRNDTO006")
+            .Select(item => (item.Properties["Target"], item.Properties["Entity"]))
+            .Should().BeEquivalentTo(new (string?, string?)[]
+            {
+                ("T:Sample.Hosted.Orders.DisabledReadController", "Sample.Hosted.Orders.LocalModel"),
+                ("T:Sample.Hosted.Orders.CountOnlyReadController", "Sample.Contract.Orders.OrderView"),
+                ("T:Sample.Hosted.Orders.ImportController", "Sample.Hosted.Orders.LocalDto")
+            });
+    }
+
+    [Fact]
+    public void Exposed_Controller_With_Generic_Dto_Arguments_Should_Suppress_Only_Active_Dto_Exposure()
+    {
+        var hosted = Compilation("""
+            using System.Threading;
+            using System.Threading.Tasks;
+            using DRN.Framework.Hosting.Controllers;
+            using DRN.Framework.SharedKernel.Domain;
+            using Microsoft.AspNetCore.Mvc;
+            namespace Sample.Hosted.Orders;
+            public class OrderEntity : AggregateRoot { public override Dto ToDto() => new(this); }
+            public class LocalDto<T>(SourceKnownEntity? entity = null) : Dto(entity);
+            public class ActiveGenericDtoController(ISourceKnownService<OrderEntity, LocalDto<int>, LocalDto<string>> service)
+                : SourceKnownController<OrderEntity, LocalDto<int>, LocalDto<string>>(service);
+            public class WriteOnlyGenericDtoController(ISourceKnownService<OrderEntity, LocalDto<int>, LocalDto<string>> service)
+                : SourceKnownWriteOnlyController<OrderEntity, LocalDto<int>, LocalDto<string>>(service);
+            public class DisabledPostGenericDtoController(ISourceKnownService<OrderEntity, LocalDto<int>, LocalDto<string>> service)
+                : SourceKnownController<OrderEntity, LocalDto<int>, LocalDto<string>>(service)
+            {
+                [HttpGet("preview")]
+                public LocalDto<string> Preview() => new();
+                [NonAction]
+                public override Task<ActionResult<LocalDto<int>>> PostAsync(LocalDto<string> request, CancellationToken cancellationToken = default)
+                    => throw new System.NotSupportedException();
+            }
+            """).WithAssemblyName("Sample.Hosted").AddReferences(AnalyzerTestCompilation.HostingReference);
+        hosted.AssertNoCompilerErrors();
+        var diagnostics = Analyze(hosted, "Hosted");
+        diagnostics.Where(item => item.Id == "DRNDTO005" && item.Properties["Target"] == "T:Sample.Hosted.Orders.ActiveGenericDtoController")
+            .Should().ContainSingle();
+        diagnostics.Where(item => item.Id == "DRNDTO006" && item.Properties["Target"] == "T:Sample.Hosted.Orders.ActiveGenericDtoController")
+            .Should().BeEmpty();
+        diagnostics.Where(item => item.Id == "DRNDTO005" && item.Properties["Target"] == "T:Sample.Hosted.Orders.WriteOnlyGenericDtoController")
+            .Should().ContainSingle();
+        diagnostics.Where(item => item.Id == "DRNDTO006" && item.Properties["Target"] == "T:Sample.Hosted.Orders.WriteOnlyGenericDtoController")
+            .Should().BeEmpty();
+        diagnostics.Where(item => item.Id == "DRNDTO005" && item.Properties["Target"] == "T:Sample.Hosted.Orders.DisabledPostGenericDtoController")
+            .Should().ContainSingle();
+        diagnostics.Where(item => item.Id == "DRNDTO005" && item.Properties["Target"] == "M:Sample.Hosted.Orders.DisabledPostGenericDtoController.Preview")
+            .Should().ContainSingle();
+        diagnostics.Where(item => item.Id == "DRNDTO006" && item.Properties["Target"] == "T:Sample.Hosted.Orders.DisabledPostGenericDtoController")
+            .Should().ContainSingle().Which.GetMessage().Should().Contain("Request").And.Contain("LocalDto<string>");
+    }
+
+    [Theory]
+    [DataInlineUnit("LocalModel[]")]
+    [DataInlineUnit("System.Collections.Generic.List<LocalModel>")]
+    public void Exposed_Controller_With_Wrapped_NonContract_Model_Should_Report_Once(string response)
+    {
+        var contract = EmitProjectReference("Sample.Contract.Orders", "/exposed-wrap/Sample.Contract.Orders.dll",
+            "namespace Sample.Contract.Orders; public class OrderRequest;");
+        var hosted = Compilation($$"""
+            using DRN.Framework.Hosting.Controllers;
+            using DRN.Framework.SharedKernel.Domain;
+            using Sample.Contract.Orders;
+            namespace Sample.Hosted.Orders;
+            public class OrderEntity : AggregateRoot { public override Dto ToDto() => new(this); }
+            public class LocalModel;
+            public class OrdersController(ISourceKnownService<OrderEntity, {{response}}, OrderRequest> service)
+                : SourceKnownController<OrderEntity, {{response}}, OrderRequest>(service);
+            """).WithAssemblyName("Sample.Hosted").AddReferences(contract, AnalyzerTestCompilation.HostingReference);
+        hosted.AssertNoCompilerErrors();
+        Analyze(hosted, "Hosted").Where(item => item.Id == "DRNDTO006").Should().ContainSingle();
+    }
+
+    [Fact]
+    public void Open_Generic_NonAbstract_Controller_Should_Not_Trigger_Concrete_Model_Check()
+    {
+        var hosted = Compilation("""
+            using DRN.Framework.Hosting.Controllers;
+            using DRN.Framework.SharedKernel.Domain;
+            namespace Sample.Hosted.Orders;
+            public class OrderEntity : AggregateRoot { public override Dto ToDto() => new(this); }
+            public class LocalRequest;
+            public class OpenOrdersController<TResponse>(ISourceKnownService<OrderEntity, TResponse, LocalRequest> service)
+                : SourceKnownController<OrderEntity, TResponse, LocalRequest>(service) where TResponse : class;
+            """).WithAssemblyName("Sample.Hosted").AddReferences(AnalyzerTestCompilation.HostingReference);
+        hosted.AssertNoCompilerErrors();
+        Analyze(hosted, "Hosted").Where(item => item.Id == "DRNDTO006").Should().BeEmpty();
     }
 
     [Fact]

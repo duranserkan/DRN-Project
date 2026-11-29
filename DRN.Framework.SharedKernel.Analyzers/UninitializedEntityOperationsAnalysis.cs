@@ -316,18 +316,9 @@ internal sealed class UninitializedEntityOperationsAnalysis
         cycleDetected = false;
         var declaration = constructor.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(_cancellation);
         if (declaration is not (null or ConstructorDeclarationSyntax or ClassDeclarationSyntax)) return false;
-        SyntaxNode? initializerSyntax = declaration switch
-        {
-            ConstructorDeclarationSyntax ordinary => ordinary.Initializer,
-            ClassDeclarationSyntax primary => primary.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().FirstOrDefault(),
-            _ => null
-        };
-        if (initializerSyntax != null)
+        if (RoslynSymbolHelpers.TryGetConstructorInitializer(declaration, out var initializerSyntax, out var arguments))
         {
             var model = _compilation.GetSemanticModel(initializerSyntax.SyntaxTree);
-            var arguments = initializerSyntax is ConstructorInitializerSyntax ordinary
-                ? ordinary.ArgumentList.Arguments
-                : ((PrimaryConstructorBaseTypeSyntax)initializerSyntax).ArgumentList.Arguments;
             if (arguments.Any(argument => !IsPassiveValue(model.GetOperation(argument.Expression, _cancellation)))) return false;
             return model.GetSymbolInfo(initializerSyntax, _cancellation).Symbol is IMethodSymbol target &&
                    IsPassiveConstructor(target, visited, out cycleDetected);

@@ -30,17 +30,50 @@ internal static class ConventionEndpointContractAnalysis
     {
         HashSet<INamedTypeSymbol>? reportedFrameworkResponses = null;
         HashSet<INamedTypeSymbol>? reportedFrameworkRequests = null;
+        var (response, request) = SourceKnownModels(facts, controller);
+        var trackDtoExposures = inspectActions &&
+            (response is INamedTypeSymbol responseType && IsDtoType(facts, responseType) ||
+             request is INamedTypeSymbol requestType && IsDtoType(facts, requestType));
+        var reportedDtos = trackDtoExposures ? new EndpointDtoExposures() : null;
+        if (inspectActions)
+            ConventionBoundaryAnalysis.AnalyzeExposedPublicShape(facts, controller, transport: true,
+                DtoExposurePolicy, reportedDtos);
+        if (response is not null)
+            CheckGenericModel(facts, controller, response, isResponse: true, inspectActions, reportedDtos?.Responses, ref reportedFrameworkResponses);
+        if (request is not null)
+            CheckGenericModel(facts, controller, request, isResponse: false, inspectActions, reportedDtos?.Requests, ref reportedFrameworkRequests);
+        if (inspectActions) CheckControllerActions(facts, controller, reportedFrameworkResponses, reportedFrameworkRequests);
+    }
+
+    private static (ITypeSymbol? Response, ITypeSymbol? Request) SourceKnownModels(
+        ConventionFacts facts, INamedTypeSymbol controller)
+    {
+        ITypeSymbol? response = null;
+        ITypeSymbol? request = null;
         foreach (var binding in facts.Symbols.Bindings(controller, facts.Symbols.SourceKnownCombinedController, facts.Cancellation))
         {
-            if (binding.TypeArguments is not [_, var response, var request]) continue;
-            CheckGenericModel(facts, controller, response, ConventionDtoPlacementAnalysis.ResponseSuffix, ref reportedFrameworkResponses);
-            CheckGenericModel(facts, controller, request, ConventionDtoPlacementAnalysis.RequestSuffix, ref reportedFrameworkRequests);
+            if (binding.TypeArguments is not [_, var combinedResponse, var combinedRequest]) continue;
+            response = combinedResponse;
+            request = combinedRequest;
             break;
         }
-        if (!inspectActions) return;
+        if (response is null)
+        {
+            foreach (var binding in facts.Symbols.Bindings(controller, facts.Symbols.SourceKnownReadOnlyController, facts.Cancellation))
+            {
+                if (binding.TypeArguments is not [_, var readResponse]) continue;
+                response = readResponse;
+                break;
+            }
+        }
+        return (response, request);
+    }
+
+    private static void CheckControllerActions(ConventionFacts facts, INamedTypeSymbol controller,
+        HashSet<INamedTypeSymbol>? reportedFrameworkResponses, HashSet<INamedTypeSymbol>? reportedFrameworkRequests)
+    {
         var nonAction = facts.Symbols.NonActionAttribute;
         var isSourceKnown = facts.Symbols.IsKnown(controller, facts.Symbols.SourceKnownReadOnlyController, facts.Cancellation);
-        ConventionBoundaryAnalysis.AnalyzeExposedPublicShape(facts, controller, transport: true, DtoExposurePolicy);
         foreach (var member in ConventionBoundaryAnalysis.PublicMembers(facts, controller, transport: true))
         {
             facts.Cancellation.ThrowIfCancellationRequested();
@@ -75,20 +108,32 @@ internal static class ConventionEndpointContractAnalysis
     }
 
     private static void CheckGenericModel(ConventionFacts facts, INamedTypeSymbol controller, ITypeSymbol model,
-        string suffix, ref HashSet<INamedTypeSymbol>? reported)
+        bool isResponse, bool inspectActions, HashSet<INamedTypeSymbol>? reportedDtos, ref HashSet<INamedTypeSymbol>? reported)
     {
         if (model.TypeKind is TypeKind.Error or TypeKind.TypeParameter) return;
+        var suffix = isResponse ? ConventionDtoPlacementAnalysis.ResponseSuffix : ConventionDtoPlacementAnalysis.RequestSuffix;
         var named = model as INamedTypeSymbol;
         if (named is not null)
         {
-            var project = facts.IsLocal(named) ? facts.Project : facts.ReferenceProject(named.ContainingAssembly);
-            if (project?.Role == ConventionArchitecture.Contract) return;
+            if (reportedDtos?.Contains(named) == true) return;
+            if (!IsDtoType(facts, named) && IsContractMessage(facts, named, suffix)) return;
             (reported ??= new(SymbolEqualityComparer.Default)).Add(named);
+        }
+        if (inspectActions)
+        {
+            var unwrapped = isResponse ? UnwrapResponsePayload(facts, model) : UnwrapRequestPayload(facts, model);
+            if (unwrapped is not null)
+                (reported ??= new(SymbolEqualityComparer.Default)).Add(unwrapped);
         }
         facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.ExplicitContractMessage,
             facts.Location(controller), ConventionBoundaryAnalysis.Properties(controller, named),
             controller.ToDisplayString(), suffix, model.ToDisplayString()));
     }
+
+    private static bool IsContractMessage(ConventionFacts facts, INamedTypeSymbol named, string suffix) =>
+        facts.Role(named).Role == ConventionArchitecture.Contract &&
+        named.Name.EndsWith(suffix, StringComparison.Ordinal) &&
+        named.Name.Length > suffix.Length;
 
     private static void CheckEndpointExplicitResponse(EndpointCheckContext context, ref HashSet<INamedTypeSymbol>? reported)
     {
@@ -104,10 +149,8 @@ internal static class ConventionEndpointContractAnalysis
         var payload = UnwrapResponsePayload(facts, responseType);
         if (payload is null || IsExemptResponseType(facts, payload)) return;
         if (IsDtoType(facts, payload)) return;
-        var isContractResponse = facts.Role(payload).Role == ConventionArchitecture.Contract &&
-            payload.Name.EndsWith(ConventionDtoPlacementAnalysis.ResponseSuffix, StringComparison.Ordinal) &&
-            payload.Name.Length > ConventionDtoPlacementAnalysis.ResponseSuffix.Length;
-        if (isContractResponse || !RequiresExplicitContractMessage(facts, payload, context.IsSourceKnown)) return;
+        if (IsContractMessage(facts, payload, ConventionDtoPlacementAnalysis.ResponseSuffix) ||
+            !RequiresExplicitContractMessage(facts, payload, context.IsSourceKnown)) return;
         ReportExplicitMessage(context, payload, ConventionDtoPlacementAnalysis.ResponseSuffix, ref reported);
     }
 
@@ -121,10 +164,8 @@ internal static class ConventionEndpointContractAnalysis
             var payload = UnwrapRequestPayload(facts, parameter.Type);
             if (payload is null || IsExemptRequestType(facts, payload)) continue;
             if (IsDtoType(facts, payload)) continue;
-            var isContractRequest = facts.Role(payload).Role == ConventionArchitecture.Contract &&
-                payload.Name.EndsWith(ConventionDtoPlacementAnalysis.RequestSuffix, StringComparison.Ordinal) &&
-                payload.Name.Length > ConventionDtoPlacementAnalysis.RequestSuffix.Length;
-            if (isContractRequest || !RequiresExplicitContractMessage(facts, payload, context.IsSourceKnown)) continue;
+            if (IsContractMessage(facts, payload, ConventionDtoPlacementAnalysis.RequestSuffix) ||
+                !RequiresExplicitContractMessage(facts, payload, context.IsSourceKnown)) continue;
             ReportExplicitMessage(context, payload, ConventionDtoPlacementAnalysis.RequestSuffix, ref reported);
         }
     }

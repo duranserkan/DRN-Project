@@ -99,6 +99,10 @@ Persist records via [Evidence Protocol](./sync-evidence.md). Unexplained state c
 
 Divide multi-area scopes or diffs >500 lines into dependency-ordered subscopes (`SS-NNN`). Each subscope owns exact paths, drift decisions, risk, rollback, and acceptance criteria.
 
+Check [published package reuse](./_shared/sync-shared.md#reuse-published-packages) before proposing source copies. Include the selected package version and affected callers in the preview.
+
+If adopting a source change would downgrade the target, weaken enforcement, or depart from a target convention, use a conforming adaptation or obtain [explicit user approval for that exception](../../AGENTS.md#convention-exceptions).
+
 On initial planning, persist the bound pair, scope, and ordered units with run status `planned`. Before first-unit processing, transition `planned` to `syncing`, including on resume. Already `syncing` runs retain that state. This does not authorize target mutation.
 
 Maintain exactly one active subscope. Later units remain `planned`. Verified zero-output units transition to `no-change`. Follow [Advance And Verify Run](./sync-execute.md#9-advance-and-verify-run) to revalidate the checkpoint and activate the next unit or verify the full run.

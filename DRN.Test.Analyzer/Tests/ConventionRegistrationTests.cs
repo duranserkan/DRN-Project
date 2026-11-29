@@ -28,6 +28,14 @@ public sealed class ConventionRegistrationTests
     [DataInlineUnit("[Transient<object>]", true)]
     [DataInlineUnit("[Custom]", false)]
     [DataInlineUnit("[Converted]", false)]
+    [DataInlineUnit("[ForwardedLong(LongLifetime.Transient)]", false)]
+    [DataInlineUnit("[ForwardedLong(LongLifetime.Scoped)]", true)]
+    [DataInlineUnit("[ForwardedByte(2)]", false)]
+    [DataInlineUnit("[ForwardedByte(1)]", true)]
+    [DataInlineUnit("[ForwardedUnchecked(0x1_0000_0002L)]", false)]
+    [DataInlineUnit("[ForwardedUnchecked(0x1_0000_0001L)]", true)]
+    [DataInlineUnit("[RoundedLong(0x1_0000_0002L)]", true)]
+    [DataInlineUnit("[RoundedDouble(1.99999999)]", false)]
     [DataInlineUnit("[Defaulted]", true)]
     [DataInlineUnit("[ImplicitDefaulted]", true)]
     [DataInlineUnit("[OmittedBase]", true)]
@@ -49,8 +57,13 @@ public sealed class ConventionRegistrationTests
                 public static implicit operator PricingAdapter(Pricing value) => new();
             }
             public class CustomAttribute() : LifetimeAttribute<IPricing>(ServiceLifetime.Transient);
-            public enum LongLifetime : long { Transient = (long)ServiceLifetime.Transient }
+            public enum LongLifetime : long { Scoped = (long)ServiceLifetime.Scoped, Transient = (long)ServiceLifetime.Transient }
             public class ConvertedAttribute() : LifetimeAttribute<IPricing>((ServiceLifetime)LongLifetime.Transient);
+            public class ForwardedLongAttribute(LongLifetime lifetime) : LifetimeAttribute<IPricing>((ServiceLifetime)lifetime);
+            public class ForwardedByteAttribute(byte lifetime) : LifetimeAttribute<IPricing>((ServiceLifetime)lifetime);
+            public class ForwardedUncheckedAttribute(long lifetime) : LifetimeAttribute<IPricing>(unchecked((ServiceLifetime)lifetime));
+            public class RoundedLongAttribute(long lifetime) : LifetimeAttribute<IPricing>(unchecked((ServiceLifetime)(long)(float)lifetime));
+            public class RoundedDoubleAttribute(double lifetime) : LifetimeAttribute<IPricing>((ServiceLifetime)(int)(float)lifetime);
             public class SelectLifetimeAttribute(ServiceLifetime lifetime = ServiceLifetime.Singleton) : LifetimeAttribute<IPricing>(lifetime);
             public class DefaultedAttribute() : SelectLifetimeAttribute();
             public class ImplicitDefaultedAttribute : SelectLifetimeAttribute;

@@ -72,6 +72,7 @@ dotnet run --project DRN.Test.Integration/DRN.Test.Integration.csproj
 
 ## Conventions
 
+- Downgrades, weaker enforcement and convention exceptions require [explicit user approval](../AGENTS.md#convention-exceptions).
 - DI/config: use DRN attributes, not duplicate manual registrations (`overview-drn-framework`, `drn-utils`).
 - `DRN.Framework.SharedKernel/CONVENTIONS.md` owns the DDD layer vocabulary, multipart organization aliases, optional modules and matching root namespaces. Declare alternate or ambiguous context destinations. Shared dependencies may belong to different aliases.
 - Identity and contracts: require explicit `NexusAppSettings:AppId` and `AppInstanceId` everywhere (`0` is valid). Use Source-Known IDs and entity metadata. Internal Contract DTOs derive from `Dto` in Contract projects and map via `SourceKnownEntity.ToDto()`. Public HTTP endpoints use explicit `*Request`/`*Response` contracts exposing `Guid` IDs, never `Dto` or entities (`drn-sharedkernel`, `drn-utils`).

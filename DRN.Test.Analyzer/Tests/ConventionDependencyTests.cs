@@ -131,11 +131,121 @@ public sealed class ConventionDependencyTests
     [Theory]
     [DataInline("Package")]
     [DataInline("Transitive")]
-    public void Package_And_Transitive_References_Should_Not_Satisfy_A_Direct_Project_Requirement(string kind)
+    public void Domain_Should_Require_A_Direct_Contract_Alongside_Additional_Contracts(string kind)
     {
-        var diagnostics = Analyze(Create("Business.Domain", dependencies: [new("Public.Contract", Kind: kind)]));
-        diagnostics.Should().ContainSingle().Which.GetMessage().Should().Be(
-            "Project 'Business.Domain' requires a direct project reference to its 'Contract' layer.");
+        var additional = new Dependency("Public.Contract", Kind: kind, PackageId: "External.Models");
+        Analyze(Create("Business.Domain", dependencies: [additional]))
+            .Should().ContainSingle().Which.Id.Should().Be("DRNARCHITECTURE006");
+        var facts = Facts(Create("Business.Domain", dependencies: [new("Business.Contract"), additional]));
+        ConventionBoundaryAnalysis.Analyze(facts);
+        facts.Diagnostics.Should().BeEmpty();
+    }
+
+    [Theory]
+    [DataInline("Package")]
+    [DataInline("Transitive")]
+    public void Unmapped_Indirect_Contracts_Should_Not_Defer_The_Missing_Direct_Reference(string kind)
+    {
+        var fixture = Create("Business.Domain", dependencies: [new("Public.Contract", Kind: kind)]);
+        var resolved = fixture.Records.Single(record => record.Get("Stage") == "Resolved");
+        var stale = resolved with { Identity = "/old-build/Public.Contract.dll" };
+        Analyze(fixture with { Records = fixture.Records.Replace(resolved, stale) })
+            .Should().ContainSingle().Which.Id.Should().Be("DRNARCHITECTURE006");
+    }
+
+    [Theory]
+    [DataInline("Public.Contract", null, null)]
+    [DataInline("External.Models", "Public.Contract", null)]
+    [DataInline("Public.Contract", "Other.Domain", "DRNARCHITECTURE006")]
+    [DataInline("Public.Contract", "", "DRNCONVENTIONINPUT001")]
+    public void Direct_Contract_Should_Use_Exported_Identity_Or_Fall_Back_To_Assembly_Name(
+        string assemblyName, string? exportedName, string? expectedDiagnostic)
+    {
+        var metadata = exportedName is null ? "" :
+            $"[assembly: System.Reflection.AssemblyMetadata(\"DRN.Conventions.ProjectName\", \"{exportedName}\")]";
+        var producer = Compilation(metadata + "\npublic class PackageMarker;").WithAssemblyName(assemblyName);
+        var path = "/dependency-tests/" + assemblyName + ".dll";
+        var reference = AnalyzerTestCompilation.EmitReference(producer, filePath: path);
+        var fixture = Create("Business.Domain");
+        var projectPath = ProjectPath(assemblyName);
+        var declared = new ConventionInput("Reference", projectPath,
+            ImmutableDictionary<string, string>.Empty.Add("Stage", "Project"), fixture.Records.Single().Location);
+        var resolved = new ConventionInput("Reference", path,
+            ImmutableDictionary<string, string>.Empty.Add("Stage", "Resolved").Add("Project", projectPath),
+            fixture.Records.Single().Location);
+        var diagnostics = Analyze(fixture with
+        {
+            Compilation = fixture.Compilation.AddReferences(reference),
+            Records = fixture.Records.Add(declared).Add(resolved)
+        });
+        if (expectedDiagnostic is null) diagnostics.Should().BeEmpty();
+        else diagnostics.Should().ContainSingle().Which.Id.Should().Be(expectedDiagnostic);
+    }
+
+    [Theory]
+    [DataInline(true)]
+    [DataInline(false)]
+    public void Invalid_Transitive_Project_Metadata_Should_Be_Reported_In_Either_Reference_Order(bool contractFirst)
+    {
+        var fixture = Create("Business.Domain", dependencies: [new("Public.Contract", Kind: "Transitive")]);
+        const string path = "/dependency-tests/External.Models.dll";
+        var producer = Compilation("""
+            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "")]
+            public class Marker;
+            """).WithAssemblyName("External.Models");
+        var contract = fixture.Records.Single(record => record.Get("Stage") == "Resolved");
+        var invalid = contract with { Identity = path, Fields = contract.Fields.SetItem("Project", ProjectPath("External.Models")) };
+        var index = fixture.Records.IndexOf(contract);
+        var diagnostics = Analyze(fixture with
+        {
+            Compilation = fixture.Compilation.AddReferences(AnalyzerTestCompilation.EmitReference(producer, filePath: path)),
+            Records = fixture.Records.Insert(contractFirst ? index + 1 : index, invalid)
+        });
+        diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNCONVENTIONINPUT001");
+    }
+
+    [Theory]
+    [DataInline(true)]
+    [DataInline(false)]
+    public void Resolved_Project_Metadata_Alone_Should_Not_Establish_A_Direct_Reference(bool hasOriginalProject)
+    {
+        var fixture = Create("Business.Domain", dependencies: [new("Public.Contract", Kind: "Transitive")]);
+        var resolved = fixture.Records.Single(record => record.Get("Stage") == "Resolved");
+        var fields = resolved.Fields.Remove("Project");
+        if (hasOriginalProject) fields = fields.Add("OriginalProject", ProjectPath("Public.Contract"));
+        var diagnostics = Analyze(fixture with { Records = fixture.Records.Replace(resolved, resolved with { Fields = fields }) });
+        diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNARCHITECTURE006");
+    }
+
+    [Theory]
+    [DataInline("External.Models", true)]
+    [DataInline("Public.Contract", false)]
+    public void Contract_Package_Id_Alone_Should_Not_Satisfy_Domain(string assemblyName, bool resolved)
+    {
+        Analyze(Create("Business.Domain", dependencies: [new(assemblyName, Kind: "Package", Resolved: resolved, PackageId: "Public.Contract")]))
+            .Should().ContainSingle().Which.Id.Should().Be("DRNARCHITECTURE006");
+    }
+
+    [Theory]
+    [DataInline("Package")]
+    [DataInline("Transitive")]
+    public void Hosted_And_Infra_Should_Still_Require_Direct_Projects(string kind)
+    {
+        var hosted = Analyze(Create("Business.Hosted", dependencies: [new("Public.Application", Kind: kind), new("Public.Infra", Kind: kind)]));
+        hosted.Should().OnlyContain(item => item.Id == "DRNARCHITECTURE006");
+        hosted.Select(item => item.Properties["Target"]).Should().BeEquivalentTo("Business.Hosted:Application", "Business.Hosted:Infra");
+        var infra = Analyze(Create("Business.Infra", dependencies: [new("Public.Domain", Kind: kind)]))
+            .Should().ContainSingle().Which;
+        infra.Id.Should().Be("DRNARCHITECTURE006");
+        infra.Properties["Target"].Should().Be("Business.Infra:Domain");
+    }
+
+    [Fact]
+    public void Transitive_Contract_Should_Not_Excuse_A_Forbidden_Direct_Project()
+    {
+        var facts = Facts(Create("Business.Domain", dependencies: [new("Public.Infra"), new("Public.Contract", Kind: "Transitive")]));
+        ConventionBoundaryAnalysis.Analyze(facts);
+        facts.Diagnostics.Select(item => item.Id).Should().BeEquivalentTo("DRNARCHITECTURE003", "DRNARCHITECTURE006");
     }
 
     [Theory]
@@ -295,7 +405,7 @@ public sealed class ConventionDependencyTests
                 .Add("OriginalProject", ProjectPath("Finance.Domain")), location)
         ];
         var facts = Facts(new Fixture("Storage.Infra", compilation, [.. references]));
-        var resolved = ConventionDependencyAnalysis.ReadDirectProjects(facts, references);
+        var resolved = ConventionDependencyAnalysis.ReadDirectProjects(facts, references, out _);
         resolved.Should().NotBeNull();
         resolved.Select(item => item.Project.AssemblyName).Should().Equal("Commerce.Domain", "Finance.Domain");
     }
@@ -434,11 +544,11 @@ public sealed class ConventionDependencyTests
                 records.Add(new("Reference", ProjectPath(dependency.Name), ImmutableDictionary<string, string>.Empty
                     .Add("Stage", "Project").Add("Source", ProjectPath(dependency.Name)), location));
             else if (dependency.Kind == "Package")
-                records.Add(new("Reference", dependency.Name, ImmutableDictionary<string, string>.Empty.Add("Stage", "Package"), location));
+                records.Add(new("Reference", dependency.PackageId ?? dependency.Name, ImmutableDictionary<string, string>.Empty.Add("Stage", "Package"), location));
             if (!dependency.Resolved) continue;
             var fields = ImmutableDictionary<string, string>.Empty.Add("Stage", "Resolved");
-            if (dependency.Kind == "Project") fields = fields.Add("Project", ProjectPath(dependency.Name));
-            if (dependency.Kind == "Package") fields = fields.Add("Package", dependency.Name);
+            if (dependency.Kind is "Project" or "Transitive") fields = fields.Add("Project", ProjectPath(dependency.Name));
+            if (dependency.Kind == "Package") fields = fields.Add("Package", dependency.PackageId ?? dependency.Name);
             records.Add(new("Reference", assemblyPath, fields, location));
         }
         compilation.AssertNoCompilerErrors();
@@ -446,6 +556,6 @@ public sealed class ConventionDependencyTests
     }
 
     private static string ProjectPath(string name) => "/dependency-tests/" + name + ".csproj";
-    private sealed record Dependency(string Name, string Subdomain = "QA", string Kind = "Project", bool Resolved = true);
+    private sealed record Dependency(string Name, string Subdomain = "QA", string Kind = "Project", bool Resolved = true, string? PackageId = null);
     private sealed record Fixture(string Name, CSharpCompilation Compilation, ImmutableArray<ConventionInput> Records);
 }

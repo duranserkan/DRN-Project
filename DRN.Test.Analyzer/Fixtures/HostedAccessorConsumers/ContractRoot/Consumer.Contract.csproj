@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <DrnContractMessage Include="Consumer.Contract.Shipments.BookShipmentRequest" Dto="Consumer.Contract.Shipments.Shipments.ShipmentDto" />
+    <PackageReference Include="DRN.Framework.SharedKernel" Version="$(DrnHostingPackageVersion)" Condition="'$(DrnContractReference)' == 'DirectPackage'" />
+    <ProjectReference Include="../PackageBridge/PackageBridge.csproj" Condition="'$(DrnContractReference)' == 'TransitivePackage'" />
+    <ProjectReference Include="$(DrnSourceRoot)/DRN.Framework.SharedKernel/DRN.Framework.SharedKernel.csproj" Condition="'$(DrnContractReference)' == 'DirectSource'" />
+    <ProjectReference Include="../SourceBridge/SourceBridge.csproj" Condition="'$(DrnContractReference)' == 'TransitiveSource'" />
+  </ItemGroup>
+</Project>

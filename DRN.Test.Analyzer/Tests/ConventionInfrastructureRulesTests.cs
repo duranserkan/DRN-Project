@@ -53,6 +53,40 @@ public sealed class ConventionInfrastructureRulesTests
     }
 
     [Theory]
+    [DataInlineUnit("QA", "Configurations", false, false)]
+    [DataInlineUnit("QA", "Configurations.Order", false, true)]
+    [DataInlineUnit("Sales", "Configurations", true, true)]
+    public void A_Configuration_With_A_Local_Context_Should_Use_Its_Database_Owner(string configOwner, string area,
+        bool explicitContext, bool misplaced)
+    {
+        var domain = Compilation("""
+            namespace Sample.Domain.Sales.Order;
+            public class OrderEntity : DRN.Framework.SharedKernel.Domain.AggregateRoot { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
+            """).WithAssemblyName("Sample.Domain");
+        domain.AssertNoCompilerErrors();
+        var compilation = Compilation(DatabaseContext, "Context.cs").AddReferences(domain.ToMetadataReference()).AddSyntaxTrees(CSharpSyntaxTree.ParseText($$"""
+            using Sample.Domain.Sales.Order;
+            using Microsoft.EntityFrameworkCore;
+            using Microsoft.EntityFrameworkCore.Metadata.Builders;
+            namespace Sample.Infra.Databases.{{configOwner}}.{{area}};
+            public class OrderConfig : IEntityTypeConfiguration<OrderEntity>
+            {
+                public void Configure(EntityTypeBuilder<OrderEntity> builder) { }
+            }
+            """, path: "Config.cs"));
+        var inputs = ImmutableArray.CreateBuilder<ConventionInput>();
+        inputs.Add(PathInput("Context.cs", "Databases/QA/Context.cs"));
+        inputs.Add(PathInput("Config.cs", $"Databases/{configOwner}/{area.Replace('.', '/')}/Config.cs"));
+        if (explicitContext)
+            inputs.Add(new ConventionInput("Configuration", $"Sample.Infra.Databases.{configOwner}.{area}.OrderConfig",
+                ImmutableDictionary<string, string>.Empty.Add("Context", "Sample.Infra.Databases.QA.QAContext"), Location.None));
+        var facts = Facts(compilation, inputs.ToImmutable());
+        ConventionInfrastructureAnalysis.Analyze(facts);
+        AssertFolder(facts, misplaced);
+        if (misplaced) facts.Diagnostics.Single().GetMessage().Should().Contain("Databases/QA/Configurations");
+    }
+
+    [Theory]
     [DataInlineUnit("OrderConfig", "Configurations", "Databases/QA/Configurations/Types.cs", false, false)]
     [DataInlineUnit("OrderConfiguration", "Configurations", "Databases/QA/Configurations/Types.cs", true, false)]
     [DataInlineUnit("OrderConfig", "Configurations.Order", "Databases/QA/Configurations/Order/Types.cs", false, true)]

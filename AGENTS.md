@@ -86,6 +86,12 @@ Use the profile first. If it is missing or silent, discover by convention:
 - After `/clarify`, route target edits through `/answer`, a valid `DEVELOP-*` handoff, and `/develop`. Manual mode waits for the next workflow invocation. Automatic progression must satisfy the owning autonomy and approval gates.
 - Run `git diff --check` after documentation or code edits unless blocked.
 
+### Convention exceptions
+
+Fix the underlying issue and keep enforcement enabled. Obtain explicit user approval before downgrading a dependency or tool, weakening an enforcement rule, or introducing, importing, or extending a convention exception. This includes temporary warning downgrades, suppressions, exclusions, baselines, and code that departs from a convention even when no diagnostic fires.
+
+Identify the rule or version, affected scope, reason, and conforming alternative. Record what the user explicitly allowed and keep the change within that scope. A general request to sync, migrate, or make a build pass does not authorize an exception. Continue independent conforming work while an exception is pending.
+
 ## Lessons Learned
 
 - File: `AGENTS.LessonsLearned.md` in the repository root, unless the profile overrides it.

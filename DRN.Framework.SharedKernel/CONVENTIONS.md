@@ -64,7 +64,7 @@ Contract and Domain enums may define a `0` member only when marked with `[AllowZ
 
 Endpoint checks include `[ProducesResponseType]` on actions, controllers, and their bases. An action's declarations take precedence over controller declarations for the same HTTP status code.
 
-Declare both generic HTTP models of `SourceKnownController<TEntity, TResponse, TCreateRequest>` in Contract projects. DRNDTO006 checks the concrete arguments through intermediate generic bases, including when the corresponding actions are disabled.
+Declare the generic HTTP models of `SourceKnownReadOnlyController<TEntity, TResponse>`, `SourceKnownController<TEntity, TResponse, TCreateRequest>`, and `SourceKnownWriteOnlyController<TEntity, TResponse, TCreateRequest>` as explicit Contract `*Response` and `*Request` types (never `Dto`s). DRNDTO006 checks the concrete arguments through intermediate generic bases, including when the corresponding actions are disabled.
 
 Public endpoints and Contract messages must not return, accept, inherit from, or nest a `Dto` (DRNDTO005, excluding `[FromServices]` and `[FromKeyedServices]` parameters and inspecting referenced `Application` wrappers and `[ProducesResponseType]` metadata). Public operations returning aggregate data or accepting business payloads use explicit Contract `*Request` and `*Response` types across return types, `[ProducesResponseType]`, and complex `[FromQuery]` parameters (DRNDTO006), while route-only GETs, `StatusCodeResult` (including 204 `NoContentResult`), and untyped `IActionResult`/`ActionResult`/`IResult` need no empty wrappers. `DRNDTO003` verifies `[Personal]` and `[Sensitive]` preservation on both entity `ToDto()` projections and Contract `*Response` object initializers and positional/constructor projections (including nested entity/DTO reads and `abstract` or generic mappers). Apply `[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]` on strict Request types to reject unexpected caller fields while keeping shared `JsonConventions` compatible with EF JSONB and upstream HTTP payloads.
 
@@ -76,6 +76,8 @@ When a response includes a collection of Contract models, classify each projecte
 |---|---|
 | `DrnConventionContext` | Exact context metadata name. Conventional `Repositories` and `Migrations` destinations are inferred from namespace and logical source homes. Declare destinations for alternate or ambiguous layouts, with `Reason` for alternatives. Optional `Domain`, `Subdomain`, `MigrationsAssembly`, `Factory`, `Provider`, `Reason`. Custom construction/provider declarations need a review reason and runtime/model evidence. |
 | `DrnConventionOwnership` | Exact type and `Subdomain`. Optional `Domain`, `Kind` (`Entity` or `Value`), and `Reason`. Persistence types cannot become neutral values. |
+| `DrnSubdomainAlias` | In shared `Directory.Build.props`, set `Include` to the forbidden subdomain segment and `Subdomain` to its canonical spelling. See [subdomain positions by layer](CONVENTION-DIAGNOSTICS.md#drnstructure009-use-the-canonical-subdomain-name). |
+| `DrnContractMessage` | In the declaring Contract project, use the exact message metadata name and either its `Dto` metadata name or `Shared="true"`. See [entity-owned and shared messages](CONVENTION-DIAGNOSTICS.md#entity-dtos-and-public-contracts). |
 | `DrnConventionConfiguration` | Exact configuration type and `Context`. Records intended association without requiring a configuration class for every entity. |
 | `DrnConventionRegistration` | Exact implementation and `Service`, optional `Key`. `Reason` documents a reviewed custom/external path whose runtime behavior still needs validation. |
 | `DrnConventionException` | Exact diagnostic, `SymbolTarget`, `Reason`, `Owner`, `Review` (`yyyy-MM-dd`). Optional exact `Entity` and `Context` narrow an exception further. |
@@ -88,16 +90,18 @@ Producers export basic project identity and declared type ownership/classificati
 
 ## Progressive dependency rules
 
-The layers present in an application determine its required direct project references:
+Each participating layer has the following minimum dependency requirements.
 
-| Existing layer | Minimum required direct project references |
+| Existing layer | Minimum required references |
 |---|---|
-| Hosted | At least one Application and at least one Infra |
-| Infra | At least one Domain |
-| Domain | At least one Contract |
+| Hosted | Direct project references to at least one Application and one Infra |
+| Infra | A direct project reference to at least one Domain |
+| Domain | A direct project reference to at least one recognized Contract project |
 | Application, Contract, SharedKernel, Utils | No additional required layer |
 
-These are directional `ProjectReference` requirements. At least one direct project of each required role satisfies the rule. There is no naming-prefix restriction, ordering requirement or upper limit. Multiple Hosted projects may share Infra, Infra may reference multiple Domain projects, and Domain may reference multiple Contract projects. A transitive reference or package dependency does not satisfy a direct project requirement. Every additional reference still has to obey the allowed direction. DRNARCHITECTURE006 identifies a missing required role. Absence checks require complete, valid reference inventory. Incomplete evidence is not proof of a missing dependency.
+Declare at least one Contract `ProjectReference` in each Domain project, even before Domain code uses a Contract type. Additional contracts may come from other projects, NuGet packages, or transitive dependencies.
+
+Domain can consume contracts published by another repository. The analyzer recognizes the Contract role from the resolved assembly's exported project identity or, when absent, its assembly name. There is no naming-prefix restriction, ordering requirement or upper limit. Multiple Hosted projects may share Infra, Infra may reference multiple Domain projects, and Domain may reference multiple Contract assemblies. Every direct reference must obey the allowed direction. DRNARCHITECTURE006 identifies a missing required role when the reference inventory is complete and valid.
 
 Every Infra project must reference Domain projects that collectively contain at least one populated subdomain namespace. For example, a type in `Shop.Domain.Sales` establishes Sales in that declaring assembly. Subdomain evidence is collected across directly referenced Domain projects. Concrete Infra contexts and repositories must have a matching Domain subdomain. Same-named subdomains in different assemblies retain distinct ownership identities. DRNOWNERSHIP003 reports missing Domain subdomain evidence. An empty directory or namespace with no types is insufficient compiler evidence. Missing required references are reported before dependent subdomain checks.
 
@@ -137,7 +141,7 @@ Convention rules default to Warning in enabled application projects, affecting w
 | DRNDTO001 | Each concrete, closed Domain SourceKnownEntity overrides public `ToDto()` returning its Contract DTO. | `public class CategoryEntity : AggregateRoot` with `public override CategoryDto ToDto() => new(this) { Name = Name };` | Metadata-only and partial projections are supported. |
 | DRNDTO002 | Put the DTO in its subdomain and plural entity folder. | QA/Categories/CategoryDto.cs | DRNSTRUCTURE001 checks logical source placement. |
 | DRNDTO003 | Preserve each mapped Personal or Sensitive property classification on DTO and Contract `*Response` properties. | A renamed personal property still requires Personal. | Omitted fields need no destination member. |
-| DRNDTO004 | Place public entity-prefixed requests and responses beside their DTO. | QA/Categories/CategoryPostRequest.cs | The longest matching entity stem in the Contract subdomain wins. |
+| DRNDTO004 | Place entity-owned requests and responses beside their DTO. | QA/Categories/CreateCategoryRequest.cs | An exact mapping takes precedence over the longest matching entity stem. Shared messages may stay at subdomain scope. |
 | DRNDTO005 | Keep `Dto` types out of public Contract messages and controller endpoints. | `CategoryResponse` with explicit fields / `OrderResponse : OrderDto` or endpoint returning `OrderDto`. | Honors `[NonAction]` and `[NonController]`. |
 | DRNDTO006 | Use explicit Contract `*Request` and `*Response` types on public endpoints. | `TagController` returning `TagResponse` / endpoint returning raw Contract model. | Route-only GET, `NoContentResult` (204), scalars, and pagination types are exempt. |
 | DRNENUM001 | Define application enums in Contract or mark internal Domain enums `[DomainOnly]`. | `TagType` in Contract, `[DomainOnly] SampleEntityTypes` in Domain / unmarked Domain enum. | Single definition per enum vocabulary. |
@@ -147,11 +151,12 @@ Convention rules default to Warning in enabled application projects, affecting w
 | DRNENUM005 | Require a named zero member whenever `[AllowZero]` is applied. | Remove `[AllowZero]` or declare an explicit `= 0` member. | Prevents misleading opt-ins. |
 | DRNOWNERSHIP004 | Ensure every Domain project contains at least one populated subdomain folder. | Domain project with `QA/Tag/TagEntity.cs` / Domain project with only root files. | Project-level exception target `<AssemblyName>:Domain`. |
 | DRNSTRUCTURE008 | Keep Domain grouping folders folders-only and `_Shared` subdomain-scoped for value objects. | `QA/Tag/TagEntity.cs`, `QA/_Shared/Money.cs`, root `Usings.cs` and `SampleEntityTypes.cs` / file directly under `QA/`. | Generated files are ignored; partial declarations are checked per file. |
+| DRNSTRUCTURE009 | Use the canonical subdomain in folders and namespaces. | With `Dispatch` mapped to `Shipments`, place Application services in `Services/Shipments/`. | The rule checks each handwritten declaration at the [subdomain position for its layer](CONVENTION-DIAGNOSTICS.md#drnstructure009-use-the-canonical-subdomain-name). |
 | DRNARCHITECTURE002 | Keep external contracts free of persistence objects. | Contract Request/Response or Guid / public collection containing an entity. | Approved neutral value model. Dto mapping constructors may accept their source entity. Complex or external graphs remain bounded. |
 | DRNARCHITECTURE003 | Respect direct application-role edges. | Application to Infra / Domain to Infra. | Exact reasoned integration edge. Direct provenance and resolved assembly/project identity are required. Package IDs do not establish roles. |
 | DRNARCHITECTURE004 | Place the implementation in its owning layer. | Context in Infra, controller in Hosted / DTO declared in Domain. | Exact reasoned role exception. |
 | DRNARCHITECTURE005 | Remove a forbidden layer dependency. | Domain uses an EF mapping attribute / Domain uses DbContext or EntityTypeBuilder. | Reports independently of implementation placement. |
-| DRNARCHITECTURE006 | Supply at least one direct project reference per required role. | Hosted directly references Application and shared Infra / Infra available only transitively. | No application-root restriction. Complete valid reference inventory is required for absence claims. |
+| DRNARCHITECTURE006 | Supply the required direct project references. | Domain directly references Contract and consumes another Contract package / Domain has only a packaged Contract. | Absence checks require complete, valid inventory. |
 | DRNCONVENTIONEXCEPTION001 | Keep observable exceptions exact and reviewable. | Exact target with reason / wildcard, blank reason or due review. | Standard channels below. Source fingerprints bind reviewed content. External switches cannot be universally audited. |
 | DRNCONVENTIONINPUT001 | Supply unambiguous project identity and consistent facts. | `Shop.Europe.Infra.Orders` / `Shop.Domain.Infra`, conflicting owners or invalid logical path. | Names without a recognized layer skip project naming checks. |
 | DRNDEPENDENCYINJECTION001 | Establish effective registration for explicit or inferred service relationships. | Matching supported registration / eligible service on an observed scan without matching lifetime binding. | Reasoned custom registration. Eligibility and unknown composition limits are described above. |

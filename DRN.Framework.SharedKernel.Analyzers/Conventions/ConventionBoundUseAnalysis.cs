@@ -167,10 +167,11 @@ internal static class ConventionBoundUseAnalysis
         model ??= facts.SemanticModel(tree);
         if (model.GetDeclaredSymbol(delegateDeclaration, facts.Cancellation) is not INamedTypeSymbol declaredType) return;
         var role = facts.Role(declaredType).Role;
-        if (!IsBoundUseType(facts, declaredType, role)) return;
+        var scope = TypeScope.Create(facts, declaredType, role);
+        if (scope.DomainService is null && !IsBoundUseType(facts, declaredType, role)) return;
         var consumer = UserConsumer(facts, declaredType, tracker.InputAnchors);
         if (consumer is null) return;
-        ScanExpressions(facts, tracker, model, delegateDeclaration, consumer, TypeScope.Create(facts, declaredType, role), generated);
+        ScanExpressions(facts, tracker, model, delegateDeclaration, consumer, scope, generated);
     }
 
     private static void ScanFieldDeclaration(ConventionFacts facts, BoundUseTracker tracker, SemanticModel model,
@@ -448,7 +449,7 @@ internal static class ConventionBoundUseAnalysis
     private static string? DomainServiceDependency(ConventionFacts facts, INamedTypeSymbol service,
         INamedTypeSymbol dependency, BoundUseTracker tracker)
     {
-        if (SymbolEqualityComparer.Default.Equals(service, dependency)) return null;
+        if (ConventionSymbols.Same(service, dependency)) return null;
         for (var owner = dependency.ContainingType; owner is not null; owner = owner.ContainingType)
             if (ConventionSymbols.Same(owner, service))
                 return ClassifyDomainServiceDependency(facts, dependency, tracker, checkProjectRole: false);

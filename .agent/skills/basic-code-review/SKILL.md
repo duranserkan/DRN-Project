@@ -49,7 +49,9 @@ Resolve contradictions with TRIZ first. Then evaluate every change in order:
 
 ## Diagnostic Suppressions
 
-Prefer suppression attributes when supported. In C#, apply `[SuppressMessage]` to the narrowest applicable member with the exact rule ID and a concrete `Justification`. Use the containing method for local-variable diagnostics. Avoid test-class suppressions when a property, fixture type, or method can own them. Use `#pragma warning disable` only when attributes cannot suppress the diagnostic at the required location. Explain why and restore it immediately afterward. Preserve instance getters used by reflection and interface dispatch coverage.
+Check [explicit user approval](../../../AGENTS.md#convention-exceptions) for any proposed downgrade, weaker enforcement, or convention deviation. Report a missing or out-of-scope approval as a blocking finding. Check build settings, severity overrides, exclusions and source suppressions as well as the code.
+
+For an approved suppression, prefer an attribute on the narrowest applicable member. In C#, use `[SuppressMessage]` with the exact rule ID and a concrete `Justification`. Use the containing method for local-variable diagnostics. Use `#pragma warning disable` only when attributes cannot suppress the diagnostic at the required location. Explain why and restore it immediately afterward. Preserve instance getters used by reflection and interface dispatch coverage.
 
 ## UI Accessibility
 

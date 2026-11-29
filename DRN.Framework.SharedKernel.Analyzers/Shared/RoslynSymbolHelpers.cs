@@ -122,4 +122,31 @@ internal static class RoslynSymbolHelpers
         }
         return -1;
     }
+
+    [SuppressMessage("SonarQube", "S3267", Justification = "Scanning BaseList.Types directly avoids boxing SeparatedSyntaxList and allocating an OfType iterator.")]
+    internal static bool TryGetConstructorInitializer(SyntaxNode? declaration,
+        [NotNullWhen(true)] out SyntaxNode? initializer, out SeparatedSyntaxList<ArgumentSyntax> arguments)
+    {
+        if (declaration is ConstructorDeclarationSyntax { Initializer: { } constructor })
+        {
+            initializer = constructor;
+            arguments = constructor.ArgumentList.Arguments;
+            return true;
+        }
+        if (declaration is TypeDeclarationSyntax { BaseList: { } baseList })
+        {
+            foreach (var baseType in baseList.Types)
+            {
+                if (baseType is PrimaryConstructorBaseTypeSyntax primary)
+                {
+                    initializer = primary;
+                    arguments = primary.ArgumentList.Arguments;
+                    return true;
+                }
+            }
+        }
+        initializer = null;
+        arguments = default;
+        return false;
+    }
 }

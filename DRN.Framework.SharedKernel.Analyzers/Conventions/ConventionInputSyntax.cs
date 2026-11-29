@@ -15,6 +15,8 @@ internal static class ConventionInputSyntax
     internal const string RoleKind = "Role";
     internal const string ContextKind = "Context";
     internal const string OwnershipKind = "Ownership";
+    internal const string SubdomainAliasKind = "SubdomainAlias";
+    internal const string ContractMessageKind = "ContractMessage";
     internal const string ExceptionKind = "Exception";
     internal const string ReferenceKind = "Reference";
     internal const string RegistrationKind = "Registration";
@@ -26,6 +28,8 @@ internal static class ConventionInputSyntax
     internal const string ReasonField = "Reason";
     internal const string DomainField = "Domain";
     internal const string SubdomainField = "Subdomain";
+    internal const string DtoField = "Dto";
+    internal const string SharedField = "Shared";
     internal const string RepositoriesField = "Repositories";
     internal const string MigrationsField = "Migrations";
     internal const string MigrationsAssemblyField = "MigrationsAssembly";
@@ -139,11 +143,18 @@ internal static class ConventionInputSyntax
         Dictionary<string, string> fields, CancellationToken token)
     {
         if (argument.NameEquals is not { } named || argument.NameColon is not null ||
-            String(argument.Expression, token) is not { } value)
+            FieldValue(argument, token) is not { } value)
             return false;
         var field = named.Name.Identifier.ValueText;
         if (kind == ExceptionKind && field == SymbolTargetField) field = TargetField;
         return IsField(kind, field) && fields.TryAdd(field, value);
+    }
+
+    internal static string? FieldValue(AttributeArgumentSyntax argument, CancellationToken token)
+    {
+        var value = String(argument.Expression, token);
+        return argument.NameEquals?.Name.Identifier.ValueText == SharedField &&
+            string.Equals(value, "true", StringComparison.OrdinalIgnoreCase) ? "true" : value;
     }
 
     private static bool ValidateVersionRecord(string kind, string identity, Dictionary<string, string> fields,
@@ -161,7 +172,7 @@ internal static class ConventionInputSyntax
         string kind, string identity, Dictionary<string, string> fields)
     {
         // Other kinds support multiple records for one identity (for example keyed services).
-        if (kind is not (ContextKind or OwnershipKind or PathKind)) return false;
+        if (kind is not (ContextKind or OwnershipKind or PathKind or SubdomainAliasKind or ContractMessageKind)) return false;
         var key = (kind, kind == PathKind ? identity.Replace('\\', '/') : identity);
         if (unique.TryGetValue(key, out var previous) && !SameFields(previous, fields))
             return true;
@@ -173,7 +184,7 @@ internal static class ConventionInputSyntax
         left.Count == right.Count && left.All(field => right.TryGetValue(field.Key, out var value) && value == field.Value);
 
     private static bool IsSupportedKind(string kind) => kind is VersionKind or PathKind or RoleKind or ContextKind or
-        OwnershipKind or ExceptionKind or ReferenceKind or RegistrationKind or ConfigurationKind;
+        OwnershipKind or SubdomainAliasKind or ContractMessageKind or ExceptionKind or ReferenceKind or RegistrationKind or ConfigurationKind;
 
     internal static string Kind(AttributeSyntax attribute)
     {
@@ -187,25 +198,30 @@ internal static class ConventionInputSyntax
     // structural values before interpreting any record as permission to use a conventional home.
     internal static bool SupportsGeneration(CompilationUnitSyntax root, CancellationToken token)
     {
+        Dictionary<string, string>? aliases = null;
         foreach (var attribute in root.AttributeLists.SelectMany(list => list.Attributes))
         {
             token.ThrowIfCancellationRequested();
-            if (!SupportsAttributeRecord(attribute, token)) return false;
+            if (!TryReadAttributeRecord(attribute, token, out var kind, out var identity, out var fields) ||
+                !SupportsAttributeRecord(kind, identity, fields)) return false;
+            if (kind == SubdomainAliasKind)
+            {
+                aliases ??= new(StringComparer.Ordinal);
+                aliases[identity] = fields[SubdomainField];
+            }
         }
-        return true;
+        return aliases is null || !aliases.Values.Any(aliases.ContainsKey);
     }
 
-    private static bool SupportsAttributeRecord(AttributeSyntax attribute, CancellationToken token)
+    private static bool SupportsAttributeRecord(string kind, string identity, Dictionary<string, string> fields)
     {
-        var arguments = attribute.ArgumentList!.Arguments;
-        var identity = String(arguments[0].Expression, token)!;
         if (string.IsNullOrWhiteSpace(identity)) return false;
-        var fields = arguments.Skip(1).ToDictionary(argument => argument.NameEquals!.Name.Identifier.ValueText,
-            argument => String(argument.Expression, token)!, StringComparer.Ordinal);
-        return Kind(attribute) switch
+        return kind switch
         {
             VersionKind => true,
             PathKind => IsLogicalPath(Field(fields, LogicalPathField)),
+            SubdomainAliasKind => IsSubdomainAlias(identity, Field(fields, SubdomainField)),
+            ContractMessageKind => IsContractMessageMapping(Field(fields, DtoField), Field(fields, SharedField)),
             ReferenceKind => SupportsReferenceRecord(identity, fields),
             OwnershipKind => (Field(fields, DomainField) is "" || SyntaxFacts.IsValidIdentifier(Field(fields, DomainField))) &&
                 SyntaxFacts.IsValidIdentifier(Field(fields, SubdomainField)) &&
@@ -268,8 +284,7 @@ internal static class ConventionInputSyntax
         var prefix = ConventionRulePrefix(identity);
         if (prefix is null || identity.Length != prefix.Length + 3 || !identity[^3..].All(char.IsAsciiDigit))
             return false;
-        var symbolTarget = Field(fields, SymbolTargetField);
-        var target = symbolTarget.Length > 0 ? symbolTarget : Field(fields, TargetField);
+        var target = Field(fields, TargetField);
         if (string.IsNullOrWhiteSpace(target) || target.Contains('*'))
             return false;
         if (string.IsNullOrWhiteSpace(Field(fields, ReasonField)) || string.IsNullOrWhiteSpace(Field(fields, OwnerField)))
@@ -280,6 +295,13 @@ internal static class ConventionInputSyntax
         var fingerprint = Field(fields, FingerprintField);
         return fingerprint.Length == 0 || fingerprint.Length == 64 && fingerprint.All(char.IsAsciiHexDigit);
     }
+
+    internal static bool IsSubdomainAlias(string alias, string subdomain) =>
+        SyntaxFacts.IsValidIdentifier(alias) && SyntaxFacts.IsValidIdentifier(subdomain) && alias != subdomain;
+
+    internal static bool IsContractMessageMapping(string dto, string shared) =>
+        shared.Length == 0 ? !string.IsNullOrWhiteSpace(dto) :
+        dto.Length == 0 && string.Equals(shared, "true", StringComparison.OrdinalIgnoreCase);
 
     internal static bool IsLogicalPath(string value)
     {
@@ -311,6 +333,8 @@ internal static class ConventionInputSyntax
     internal static bool IsField(string kind, string field) => kind switch
     {
         PathKind => field == LogicalPathField,
+        SubdomainAliasKind => field == SubdomainField,
+        ContractMessageKind => field is DtoField or SharedField,
         RoleKind => field is NamespacePrefixField or LogicalPathPrefixField or ReasonField,
         ContextKind => field is DomainField or SubdomainField or RepositoriesField or MigrationsField or MigrationsAssemblyField or FactoryField or ProviderField or ReasonField,
         OwnershipKind => field is DomainField or SubdomainField or KindField or ReasonField,

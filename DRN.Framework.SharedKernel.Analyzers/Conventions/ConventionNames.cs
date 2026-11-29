@@ -82,79 +82,58 @@ internal static class ConventionNames
     internal static ReferenceAssemblyMetadata ParseReferenceMetadata(
         string assemblyName, IEnumerable<KeyValuePair<string, string>> metadata)
     {
-        var projectName = assemblyName;
-        var rootNamespace = assemblyName;
-        var domainLayout = "";
-        var domain = "";
-        var hasProjectName = false;
-        var hasRootNamespace = false;
-        var hasDomainLayout = false;
-        var hasDomain = false;
+        string? projectName = null;
+        string? rootNamespace = null;
+        string? domainLayout = null;
+        string? domain = null;
         ReferenceAssemblyMetadata? invalidRoot = null;
         ReferenceAssemblyMetadata? invalidLayout = null;
         foreach (var (key, value) in metadata)
         {
-            var property = key switch
+            var error = key switch
             {
-                ProjectNameMetadataKey => "MSBuildProjectName",
-                RootNamespaceMetadataKey => RootNamespaceProperty,
-                DomainLayoutMetadataKey => DomainLayoutProperty,
-                DomainMetadataKey => DomainProperty,
+                ProjectNameMetadataKey => ReadMetadataValue("MSBuildProjectName", value, ref projectName),
+                RootNamespaceMetadataKey => ReadMetadataValue(RootNamespaceProperty, value, ref rootNamespace),
+                DomainLayoutMetadataKey => ReadMetadataValue(DomainLayoutProperty, value, ref domainLayout),
+                DomainMetadataKey => ReadMetadataValue(DomainProperty, value, ref domain),
                 _ => null
             };
-            if (property is null) continue;
-            var conflict = property switch
-            {
-                "MSBuildProjectName" => hasProjectName && projectName != value,
-                RootNamespaceProperty => hasRootNamespace && rootNamespace != value,
-                DomainLayoutProperty => hasDomainLayout && domainLayout != value,
-                DomainProperty => hasDomain && domain != value,
-                _ => false
-            };
-            if (string.IsNullOrWhiteSpace(value) || conflict)
-            {
-                var error = new ReferenceAssemblyMetadata("", "", false, false, false, false, "", "", property,
-                    conflict ? "contradictory" : "incomplete", conflict ? "reference-visible ownership fact" : "reference-visible project identity");
-                if (property == "MSBuildProjectName") return error;
-                // Support projects participate in naming checks and skip application layout checks.
-                if (property == RootNamespaceProperty) invalidRoot ??= error;
-                else invalidLayout ??= error;
-                continue;
-            }
+            if (error is null) continue;
+            if (key == ProjectNameMetadataKey) return error.Value;
+            if (key == RootNamespaceMetadataKey) invalidRoot ??= error;
+            else invalidLayout ??= error;
+        }
+        var name = projectName ?? assemblyName;
+        var result = new ReferenceAssemblyMetadata(name, rootNamespace ?? name, projectName is not null, rootNamespace is not null,
+            domainLayout is not null, domain is not null, domainLayout ?? "", domain ?? "", "", "", "");
+        return ValidateReferenceMetadata(result, invalidRoot, invalidLayout);
+    }
 
-            switch (property)
-            {
-                case "MSBuildProjectName":
-                    hasProjectName = true;
-                    projectName = value;
-                    break;
-                case RootNamespaceProperty:
-                    hasRootNamespace = true;
-                    rootNamespace = value;
-                    break;
-                case DomainLayoutProperty:
-                    hasDomainLayout = true;
-                    domainLayout = value;
-                    break;
-                case DomainProperty:
-                    hasDomain = true;
-                    domain = value;
-                    break;
-            }
-        }
-        if (!hasRootNamespace) rootNamespace = projectName;
-        if (hasProjectName || hasRootNamespace || invalidRoot.HasValue || invalidLayout.HasValue)
-        {
-            var identity = Read(projectName);
-            if (identity.Problem.Length > 0)
-                return new("", "", false, false, false, false, "", "", "MSBuildProjectName", identity.Problem, ProjectNameFormat);
-            if (identity.Role.Length > 0 && invalidRoot.HasValue) return invalidRoot.Value;
-            if (identity.Role.Length > 0 && rootNamespace != projectName)
-                return new("", "", false, false, false, false, "", "", RootNamespaceProperty,
-                    "different from the project name", "root namespace equal to " + projectName);
-            if (identity.AppliesApplicationConventions && invalidLayout.HasValue) return invalidLayout.Value;
-        }
-        return new(projectName, rootNamespace, hasProjectName, hasRootNamespace, hasDomainLayout, hasDomain, domainLayout, domain, "", "", "");
+    private static ReferenceAssemblyMetadata? ReadMetadataValue(string property, string value, ref string? previous)
+    {
+        if (previous is not null && previous != value)
+            return new("", "", false, false, false, false, "", "", property, "contradictory", "reference-visible ownership fact");
+        if (string.IsNullOrWhiteSpace(value))
+            return new("", "", false, false, false, false, "", "", property, "incomplete", "reference-visible project identity");
+        previous = value;
+        return null;
+    }
+
+    private static ReferenceAssemblyMetadata ValidateReferenceMetadata(ReferenceAssemblyMetadata result,
+        ReferenceAssemblyMetadata? invalidRoot, ReferenceAssemblyMetadata? invalidLayout)
+    {
+        if (!result.HasExplicitProjectName && !result.HasExplicitRootNamespace && invalidRoot is null && invalidLayout is null)
+            return result;
+        var identity = Read(result.ProjectName);
+        if (identity.Problem.Length > 0)
+            return new("", "", false, false, false, false, "", "", "MSBuildProjectName", identity.Problem, ProjectNameFormat);
+        if (identity.Role.Length > 0 && invalidRoot.HasValue) return invalidRoot.Value;
+        if (identity.Role.Length > 0 && result.RootNamespace != result.ProjectName)
+            return new("", "", false, false, false, false, "", "", RootNamespaceProperty,
+                "different from the project name", "root namespace equal to " + result.ProjectName);
+        // Support projects participate in naming checks and skip application layout checks.
+        if (identity.AppliesApplicationConventions && invalidLayout.HasValue) return invalidLayout.Value;
+        return result;
     }
 
     internal static string DtoFolder(string stem)
@@ -172,18 +151,40 @@ internal static class ConventionNames
 
     internal static string MetadataName(INamedTypeSymbol type)
     {
-        var typeParts = new Stack<string>();
+        if (type.ContainingType is null && type.ContainingNamespace is null or { IsGlobalNamespace: true })
+            return type.MetadataName;
+
+        var length = 0;
         INamespaceSymbol? outermostNamespace = null;
         for (var current = type; current is not null; current = current.ContainingType)
         {
-            typeParts.Push(current.MetadataName);
+            if (length > 0) length++;
+            length += current.MetadataName.Length;
             if (current.ContainingType is null) outermostNamespace = current.ContainingNamespace;
         }
-        var namespaceParts = new Stack<string>();
         for (var ns = outermostNamespace; ns is { IsGlobalNamespace: false }; ns = ns.ContainingNamespace)
-            namespaceParts.Push(ns.MetadataName);
-        var qualifiedType = string.Join("+", typeParts);
-        return namespaceParts.Count == 0 ? qualifiedType : string.Join(".", namespaceParts) + "." + qualifiedType;
+            length += ns.MetadataName.Length + 1;
+
+        return string.Create(length, (Type: type, Namespace: outermostNamespace), WriteMetadataName);
+    }
+
+    private static void WriteMetadataName(Span<char> span, (INamedTypeSymbol Type, INamespaceSymbol? Namespace) state)
+    {
+        var position = span.Length;
+        for (var current = state.Type; current is not null; current = current.ContainingType)
+        {
+            if (position < span.Length) span[--position] = '+';
+            var segment = current.MetadataName;
+            position -= segment.Length;
+            segment.AsSpan().CopyTo(span[position..]);
+        }
+        for (var ns = state.Namespace; ns is { IsGlobalNamespace: false }; ns = ns.ContainingNamespace)
+        {
+            span[--position] = '.';
+            var segment = ns.MetadataName;
+            position -= segment.Length;
+            segment.AsSpan().CopyTo(span[position..]);
+        }
     }
 
     internal static bool SameOwner(string leftDomain, string leftSubdomain, string rightDomain, string rightSubdomain) =>
@@ -249,23 +250,37 @@ internal static class ConventionNames
             return new("", "", "", "outside the organization, layer and optional module naming convention");
         var organization = string.Join(".", parts, 0, position);
         var module = position + 1 == parts.Length ? "" : parts[^1];
-        var support = parts.Any(part => part.ToUpperInvariant() is "FRAMEWORK" or "TEST" or "TESTS" or "TESTING" or
-            "ANALYZER" or "ANALYZERS" or "CODEFIXES" or "GENERATOR" or "GENERATORS");
+        var support = false;
+        for (var index = 0; index < parts.Length; index++)
+        {
+            if (IsSupportSegment(parts[index])) { support = true; break; }
+        }
         return new(organization, role, module, "", support);
     }
 
     private static bool IsProjectSegment(string value) =>
         SyntaxFacts.IsValidIdentifier(value) && !value.StartsWith('@') && SyntaxFacts.GetKeywordKind(value) == SyntaxKind.None;
 
-    private static string RoleToken(string part) => part.ToUpperInvariant() switch
+    private static bool IsSupportSegment(string part) =>
+        part.Equals("Framework", StringComparison.OrdinalIgnoreCase) ||
+        part.Equals("Test", StringComparison.OrdinalIgnoreCase) ||
+        part.Equals("Tests", StringComparison.OrdinalIgnoreCase) ||
+        part.Equals("Testing", StringComparison.OrdinalIgnoreCase) ||
+        part.Equals("Analyzer", StringComparison.OrdinalIgnoreCase) ||
+        part.Equals("Analyzers", StringComparison.OrdinalIgnoreCase) ||
+        part.Equals("CodeFixes", StringComparison.OrdinalIgnoreCase) ||
+        part.Equals("Generator", StringComparison.OrdinalIgnoreCase) ||
+        part.Equals("Generators", StringComparison.OrdinalIgnoreCase);
+
+    private static string RoleToken(string part)
     {
-        "INFRA" => "Infra",
-        "HOSTED" => "Hosted",
-        "CONTRACT" => "Contract",
-        "APPLICATION" => "Application",
-        "DOMAIN" => "Domain",
-        "SHAREDKERNEL" => "SharedKernel",
-        "UTILS" => "Utils",
-        _ => ""
-    };
+        if (part.Equals("Infra", StringComparison.OrdinalIgnoreCase)) return "Infra";
+        if (part.Equals("Hosted", StringComparison.OrdinalIgnoreCase)) return "Hosted";
+        if (part.Equals("Contract", StringComparison.OrdinalIgnoreCase)) return "Contract";
+        if (part.Equals("Application", StringComparison.OrdinalIgnoreCase)) return "Application";
+        if (part.Equals("Domain", StringComparison.OrdinalIgnoreCase)) return "Domain";
+        if (part.Equals("SharedKernel", StringComparison.OrdinalIgnoreCase)) return "SharedKernel";
+        if (part.Equals("Utils", StringComparison.OrdinalIgnoreCase)) return "Utils";
+        return "";
+    }
 }

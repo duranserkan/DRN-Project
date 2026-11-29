@@ -439,6 +439,47 @@ public sealed class EntityDtoRefactoringTests
         (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!)).Should().BeEmpty();
     }
 
+    [Theory]
+    [DataInlineUnit("Sample.Domain", "Shipments")]
+    [DataInlineUnit("Sample.Contract", "Dispatch")]
+    public async Task Indirect_Aliases_Prevent_Dto_Generation_Even_For_An_Unrelated_Subdomain(
+        DrnTestContextUnit context, string projectName, string finalTarget)
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = Create(workspace, context);
+        (await Actions(document)).Should().ContainSingle();
+        var project = workspace.CurrentSolution.Projects.Single(item => item.Name == projectName);
+        var input = project.AddAdditionalDocument("DrnConventionInputs.g.cs", $"""
+            [assembly: DRN.Conventions.Version("1")]
+            [assembly: DRN.Conventions.SubdomainAlias("Dispatch", Subdomain = "Transit")]
+            [assembly: DRN.Conventions.SubdomainAlias("Transit", Subdomain = "{finalTarget}")]
+            """);
+        workspace.TryApplyChanges(input.Project.Solution).Should().BeTrue();
+        (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!)).Should().BeEmpty();
+    }
+
+    [Theory]
+    [DataInlineUnit("Dispatch", false, false)]
+    [DataInlineUnit("Shipments", false, true)]
+    [DataInlineUnit("dispatch", false, true)]
+    [DataInlineUnit("Sales.Dispatch", true, false)]
+    [DataInlineUnit("Dispatch.Shipments", true, true)]
+    public async Task Dto_Action_Checks_The_Subdomain_In_The_Target_Contract_Project(
+        DrnTestContextUnit context, string area, bool foldersLayout, bool offered)
+    {
+        using var workspace = new AdhocWorkspace();
+        var directory = area.Replace('.', '/');
+        var source = Source.Replace("Sample.Domain.QA", "Sample.Domain." + area, StringComparison.Ordinal);
+        var document = Create(workspace, context, source, entityPath: directory + "/User.cs");
+        var contract = document.Project.Solution.Projects.Single(project => project.Name == "Sample.Contract");
+        var solution = contract.WithSubdomainAlias("Dispatch", "Shipments");
+        if (foldersLayout) solution = solution.WithFoldersLayout();
+        workspace.TryApplyChanges(solution).Should().BeTrue();
+        var actions = await Actions(workspace.CurrentSolution.GetDocument(document.Id)!);
+        if (offered) actions.Should().ContainSingle().Which.Title.Should().Contain(directory + "/Users/UserDto.cs");
+        else actions.Should().BeEmpty();
+    }
+
     [Theory, DataInlineUnit]
     public async Task Explicit_Different_Ownership_Should_Not_Be_Replaced_By_Namespace_Inference(DrnTestContextUnit context)
     {

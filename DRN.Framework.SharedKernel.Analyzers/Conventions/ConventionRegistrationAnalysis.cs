@@ -48,14 +48,8 @@ internal static class ConventionRegistrationAnalysis
     private static Dictionary<INamedTypeSymbol, HashSet<INamedTypeSymbol>>? AnalyzeLifetimeAttributes(ConventionFacts facts,
         INamedTypeSymbol[] implementations, ConventionCompositionReader.Composition? composition = null)
     {
+        CheckTransientServices(facts, composition);
         Dictionary<INamedTypeSymbol, HashSet<INamedTypeSymbol>>? failures = null;
-        foreach (var type in facts.Types)
-        {
-            facts.Cancellation.ThrowIfCancellationRequested();
-            if (type.TypeKind == TypeKind.Class && !type.IsAbstract && !facts.Symbols.IsOpen(type, facts.Cancellation) &&
-                facts.Symbols.RequiresTransient(type, facts.Cancellation))
-                CheckTransientService(facts, type, composition);
-        }
         var matched = new List<INamedTypeSymbol>();
         foreach (var implementation in implementations)
         {
@@ -83,6 +77,17 @@ internal static class ConventionRegistrationAnalysis
     }
 
     internal readonly record struct LifetimeAnalysis(AttributeData? Attribute, INamedTypeSymbol? Service, bool Ambiguous);
+
+    private static void CheckTransientServices(ConventionFacts facts, ConventionCompositionReader.Composition? composition)
+    {
+        foreach (var type in facts.Types)
+        {
+            facts.Cancellation.ThrowIfCancellationRequested();
+            if (type.TypeKind == TypeKind.Class && !type.IsAbstract && !facts.Symbols.IsOpen(type, facts.Cancellation) &&
+                facts.Symbols.RequiresTransient(type, facts.Cancellation))
+                CheckTransientService(facts, type, composition);
+        }
+    }
 
     private static void CheckTransientService(ConventionFacts facts, INamedTypeSymbol implementation,
         ConventionCompositionReader.Composition? composition)
@@ -113,7 +118,7 @@ internal static class ConventionRegistrationAnalysis
     private static bool? IsTransient(ConventionFacts facts, AttributeData attribute)
     {
         if (attribute.AttributeConstructor is not { } constructor) return null;
-        var values = ReadInitialConstructorValues(facts, constructor, attribute);
+        Dictionary<IParameterSymbol, object?>? values = null;
         for (var depth = 0; depth < 32; depth++)
         {
             facts.Cancellation.ThrowIfCancellationRequested();
@@ -126,21 +131,26 @@ internal static class ConventionRegistrationAnalysis
                 facts.Symbols.IsKnown(type, facts.Symbols.SingletonWithKeyAttribute, facts.Cancellation) ||
                 facts.Symbols.IsKnown(type, facts.Symbols.HostedServiceAttribute, facts.Cancellation) ||
                 facts.Symbols.IsKnown(type, facts.Symbols.ConfigAttribute, facts.Cancellation)) return false;
+            values ??= ReadInitialConstructorValues(facts, constructor, attribute);
             if (ConventionSymbols.Same(type, facts.Symbols.LifetimeAttribute) ||
                 ConventionSymbols.Same(type, facts.Symbols.GenericLifetimeAttribute) ||
                 ConventionSymbols.Same(type, facts.Symbols.KeyedLifetimeAttribute))
-            {
-                var parameter = constructor.Parameters.FirstOrDefault(p => ConventionSymbols.Same(p.Type, facts.Symbols.ServiceLifetime));
-                var transient = facts.Symbols.ServiceLifetime?.GetMembers("Transient").OfType<IFieldSymbol>().FirstOrDefault();
-                if (parameter is null || transient?.ConstantValue is not { } expected || values.GetValueOrDefault(parameter) is not { } supplied)
-                    return null;
-                return Equals(supplied, expected);
-            }
+                return IsTransientLifetimeArgument(facts, constructor, values);
             if (!TryReadForwardedConstructor(facts, constructor, values, out var next, out var forwarded)) return null;
             constructor = next;
             values = forwarded;
         }
         return null;
+    }
+
+    private static bool? IsTransientLifetimeArgument(ConventionFacts facts, IMethodSymbol constructor,
+        Dictionary<IParameterSymbol, object?> values)
+    {
+        var parameter = constructor.Parameters.FirstOrDefault(p => ConventionSymbols.Same(p.Type, facts.Symbols.ServiceLifetime));
+        var transient = facts.Symbols.ServiceLifetime?.GetMembers("Transient").OfType<IFieldSymbol>().FirstOrDefault();
+        if (parameter is null || transient?.ConstantValue is not { } expected || values.GetValueOrDefault(parameter) is not { } supplied)
+            return null;
+        return Equals(supplied, expected);
     }
 
     internal static LifetimeAnalysis GetLifetime(ConventionFacts facts, INamedTypeSymbol implementation)
@@ -251,23 +261,20 @@ internal static class ConventionRegistrationAnalysis
             return facts.IsLocal(constructor.ContainingType) && TryResolveImplicitBaseConstructor(facts, constructor, out next, forwarded);
         if (constructor.DeclaringSyntaxReferences is not [var reference] ||
             !facts.Compilation.ContainsSyntaxTree(reference.SyntaxTree)) return false;
-        var initializer = GetConstructorInitializer(reference.GetSyntax(facts.Cancellation));
-        if (initializer is null) return TryResolveImplicitBaseConstructor(facts, constructor, out next, forwarded);
+        if (!RoslynSymbolHelpers.TryGetConstructorInitializer(reference.GetSyntax(facts.Cancellation),
+                out var initializer, out _))
+            return TryResolveImplicitBaseConstructor(facts, constructor, out next, forwarded);
         var semantic = facts.SemanticModel(reference.SyntaxTree);
-        if (semantic.GetSymbolInfo(initializer, facts.Cancellation).Symbol is not IMethodSymbol resolved) return false;
-        var arguments = initializer is ConstructorInitializerSyntax ordinary
-            ? ordinary.ArgumentList.Arguments
-            : ((PrimaryConstructorBaseTypeSyntax)initializer).ArgumentList.Arguments;
-        foreach (var argument in arguments)
+        var operation = semantic.GetOperation(initializer, facts.Cancellation);
+        if (operation is IExpressionStatementOperation statement) operation = statement.Operation;
+        if (operation is not IInvocationOperation invocation) return false;
+        foreach (var argument in invocation.Arguments)
         {
             facts.Cancellation.ThrowIfCancellationRequested();
-            if (semantic.GetOperation(argument, facts.Cancellation) is not IArgumentOperation { Parameter: { } parameter } operation)
-                return false;
-            forwarded[parameter] = ResolveForwardedArgumentValue(facts, operation.Value, values);
+            if (argument.Parameter is not { } parameter) return false;
+            forwarded[parameter] = ResolveForwardedArgumentValue(facts, argument.Value, values);
         }
-        foreach (var parameter in resolved.Parameters)
-            if (parameter.HasExplicitDefaultValue) forwarded.TryAdd(parameter, parameter.ExplicitDefaultValue);
-        next = resolved;
+        next = invocation.TargetMethod;
         return true;
     }
 
@@ -288,42 +295,75 @@ internal static class ConventionRegistrationAnalysis
                 next = baseCtor;
                 return true;
             }
-            if (baseCtor.Parameters.All(parameter => parameter.IsOptional && parameter.HasExplicitDefaultValue))
-            {
-                if (candidate is not null) ambiguous = true;
-                candidate = baseCtor;
-            }
+            if (!baseCtor.Parameters.All(parameter => parameter.IsOptional && parameter.HasExplicitDefaultValue)) continue;
+            ambiguous = candidate is not null;
+            candidate = baseCtor;
         }
         if (candidate is null || ambiguous) return false;
-        foreach (var parameter in candidate.Parameters)
-            if (parameter.HasExplicitDefaultValue) forwarded.TryAdd(parameter, parameter.ExplicitDefaultValue);
+        AddConstructorDefaults(candidate, forwarded);
         next = candidate;
         return true;
     }
 
-    private static SyntaxNode? GetConstructorInitializer(SyntaxNode syntax) => syntax switch
+    private static void AddConstructorDefaults(IMethodSymbol constructor, Dictionary<IParameterSymbol, object?> forwarded)
     {
-        ConstructorDeclarationSyntax declaration => declaration.Initializer,
-        TypeDeclarationSyntax type => type.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().FirstOrDefault(),
-        _ => null
-    };
+        foreach (var parameter in constructor.Parameters)
+            if (parameter.HasExplicitDefaultValue) forwarded.TryAdd(parameter, parameter.ExplicitDefaultValue);
+    }
 
     private static object? ResolveForwardedArgumentValue(ConventionFacts facts, IOperation? value,
         Dictionary<IParameterSymbol, object?> values)
     {
+        List<IConversionOperation>? conversions = null;
         while (value is IConversionOperation { OperatorMethod: null } conversion)
         {
             facts.Cancellation.ThrowIfCancellationRequested();
-            if (conversion.ConstantValue.HasValue) return conversion.ConstantValue.Value;
+            if (conversion.ConstantValue.HasValue)
+                return ApplyConversions(conversion.ConstantValue.Value, conversions);
+            (conversions ??= []).Add(conversion);
             value = conversion.Operand;
         }
-        return value switch
+        var resolved = value switch
         {
             ITypeOfOperation { TypeOperand: INamedTypeSymbol service } => service,
             IParameterReferenceOperation forwardedParameter => values.GetValueOrDefault(forwardedParameter.Parameter),
             { ConstantValue.HasValue: true } => value.ConstantValue.Value,
             _ => null
         };
+        return ApplyConversions(resolved, conversions);
+    }
+
+    private static object? ApplyConversions(object? value, List<IConversionOperation>? conversions)
+    {
+        if (value is null || conversions is null) return value;
+        for (var i = conversions.Count - 1; i >= 0; i--)
+        {
+            value = ApplyConversion(value, conversions[i]);
+            if (value is null) return null;
+        }
+        return value;
+    }
+
+    private static object? ApplyConversion(object value, IConversionOperation conversion)
+    {
+        if (conversion.Type is null) return null;
+        if (conversion.Conversion.IsIdentity || conversion.Type.SpecialType == SpecialType.System_Object) return value;
+        var storage = conversion.Type is INamedTypeSymbol { EnumUnderlyingType: { } underlying }
+            ? underlying : conversion.Type;
+        if (storage.SpecialType is SpecialType.System_Single or SpecialType.System_Double)
+            return ConvertFloatingPoint(value, storage.SpecialType);
+        if (!IntegralConstant.Supports(storage)) return conversion.Conversion.IsReference ? value : null;
+        var converted = IntegralConstant.ConvertValue(value, storage.SpecialType, conversion.IsChecked);
+        return storage.SpecialType == SpecialType.System_Int32 && converted is long intValue ? (int)intValue : converted;
+    }
+
+    private static object? ConvertFloatingPoint(object value, SpecialType target)
+    {
+        if (value is char character) value = (ushort)character;
+        if (value is not (sbyte or byte or short or ushort or int or uint or long or ulong or float or double or decimal))
+            return null;
+        if (target == SpecialType.System_Single) return Convert.ToSingle(value);
+        return Convert.ToDouble(value);
     }
 
     internal static void Analyze(ConventionFacts facts)

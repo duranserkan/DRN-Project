@@ -74,7 +74,7 @@ These tiers do not override workflow, command, or VCS gates.
 - Use cyclomatic complexity to identify code worth reviewing. Simplify redundant decisions and separate coherent responsibilities, but do not extract helpers solely to lower a score.
 - Put decisions on the owning model or module. Use properties for cheap state checks and methods for arguments or generated values. Resolve and validate generated content together to avoid duplicate calls.
 - Preserve short-circuiting, null handling, evaluation count, captured state, callback identity, and mutation/disposal order. Move helpers outside closures only when they do not need local state.
-- Check analyzer suggestions against framework contracts and UI semantics. Follow the [diagnostic suppression guidance](../basic-code-review/SKILL.md#diagnostic-suppressions).
+- Fix the underlying finding. Get [explicit approval for exceptions](../../../AGENTS.md#convention-exceptions) before using the [suppression guidance](../basic-code-review/SKILL.md#diagnostic-suppressions).
 
 #### Allocations And Stable Lookups
 

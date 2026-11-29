@@ -409,7 +409,8 @@ public sealed class EntityDtoRefactoringProvider : CodeRefactoringProvider
             !domain.Source.ProjectReferences.Any(reference => reference.ProjectId == target.Id &&
                 (reference.Aliases.IsEmpty || reference.Aliases.Contains("global", StringComparer.Ordinal))) ||
             target.FilePath is null || !TryFullPath(target.FilePath, out var targetProjectPath)) return null;
-        if (await HasRoleOverrides(target, token)) return null;
+        var targetInputs = await ReadInputsWithoutRoleOverrideAsync(target, required: false, token);
+        if (targetInputs is null || UsesSubdomainAlias(targetInputs, targetOwner.Subdomain, token)) return null;
         var targetCompilation = await target.GetCompilationAsync(token);
         if (targetCompilation is null) return null;
         var dto = targetCompilation.GetTypeByMetadataName("DRN.Framework.SharedKernel.Domain.Dto");

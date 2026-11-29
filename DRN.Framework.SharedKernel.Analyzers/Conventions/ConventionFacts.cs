@@ -26,6 +26,7 @@ internal sealed partial class ConventionFacts
     private readonly Dictionary<IAssemblySymbol, ImmutableArray<KeyValuePair<string, string>>> _assemblyMetadata = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<INamedTypeSymbol, bool> _subdomainBoundaries = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<SyntaxTree, (string Directory, string Name)?> _directories = [];
+    private readonly Dictionary<INamespaceSymbol, string> _namespaceNames = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<ISymbol, Location> _locations = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<INamedTypeSymbol, (string Role, string Namespace, string PathPrefix)> _typeRoles = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<IAssemblySymbol, ConventionProject?> _referenceProjects = new(SymbolEqualityComparer.Default);
@@ -73,6 +74,7 @@ internal sealed partial class ConventionFacts
         Diagnostics.AddRange(project.Diagnostics);
         Diagnostics.AddRange(inputs.Diagnostics);
         PrepareInputs();
+        SubdomainAliases = ConventionSubdomainAliasAnalysis.ReadAliases(this);
     }
 
     internal Compilation Compilation { get; }
@@ -84,6 +86,7 @@ internal sealed partial class ConventionFacts
     internal ImmutableArray<INamedTypeSymbol> Types { get; }
     internal List<Diagnostic> Diagnostics { get; } = [];
     internal List<ConventionInput> Records { get; } = [];
+    internal IReadOnlyDictionary<string, string> SubdomainAliases { get; }
     internal Dictionary<INamedTypeSymbol, ConventionPersistenceAnalysis.ContextModel> ContextModels { get; } = new(SymbolEqualityComparer.Default);
     internal Dictionary<IMethodSymbol, bool> DefaultModelScans { get; } = new(SymbolEqualityComparer.Default);
     internal Dictionary<INamedTypeSymbol, ConventionRegistrationAnalysis.LifetimeAnalysis> Lifetimes { get; } = new(SymbolEqualityComparer.Default);
@@ -105,34 +108,26 @@ internal sealed partial class ConventionFacts
 
     internal bool TryGetDomainRelativeDirectory(string directory, out string relativeDirectory)
     {
+        var placement = ResolveDirectoryRole(directory);
+        relativeDirectory = placement.Role == ConventionArchitecture.Domain ? placement.RelativeDirectory : "";
+        return placement.Role == ConventionArchitecture.Domain;
+    }
+
+    internal (string Role, string RelativeDirectory) ResolveDirectoryRole(string directory)
+    {
         foreach (var invalid in _invalidRoles)
         {
             var prefix = ConventionProject.NormalizeSeparators(invalid.Get(ConventionInputSyntax.LogicalPathPrefixField));
             if (prefix.Length > 0 && (directory == prefix || directory.StartsWith(prefix + "/", StringComparison.Ordinal)))
-            {
-                relativeDirectory = "";
-                return false;
-            }
+                return ("", "");
         }
         foreach (var mapping in _roles)
         {
             var prefix = ConventionProject.NormalizeSeparators(mapping.Get(ConventionInputSyntax.LogicalPathPrefixField));
             if (directory != prefix && !directory.StartsWith(prefix + "/", StringComparison.Ordinal)) continue;
-            if (mapping.Identity != ConventionArchitecture.Domain)
-            {
-                relativeDirectory = "";
-                return false;
-            }
-            relativeDirectory = directory.Length == prefix.Length ? "" : directory[(prefix.Length + 1)..];
-            return true;
+            return (mapping.Identity, directory.Length == prefix.Length ? "" : directory[(prefix.Length + 1)..]);
         }
-        if (Project.Role == ConventionArchitecture.Domain)
-        {
-            relativeDirectory = directory;
-            return true;
-        }
-        relativeDirectory = "";
-        return false;
+        return (Project.Role, directory);
     }
 
     internal void ReportIncompleteContract(ISymbol reportingSymbol, ISymbol member, Location location)
@@ -265,15 +260,26 @@ internal sealed partial class ConventionFacts
         _ => null
     };
 
-    internal bool HasInvalidOwner(INamedTypeSymbol type) => _invalidOwners.Contains(type.OriginalDefinition) ||
-        _invalidOwnershipNames.Contains(ConventionSymbols.MetadataName(type)) || HasInvalidContext(type);
+    internal string NamespaceName(INamespaceSymbol ns)
+    {
+        if (_namespaceNames.TryGetValue(ns, out var cached)) return cached;
+        var name = ns.ToDisplayString();
+        _namespaceNames.Add(ns, name);
+        return name;
+    }
 
-    internal bool HasInvalidContext(INamedTypeSymbol type) => _invalidContextNames.Contains(ConventionSymbols.MetadataName(type));
+    internal bool HasInvalidOwner(INamedTypeSymbol type) =>
+        _invalidOwners.Count > 0 && _invalidOwners.Contains(type.OriginalDefinition) ||
+        _invalidOwnershipNames.Count > 0 && _invalidOwnershipNames.Contains(ConventionSymbols.MetadataName(type)) ||
+        HasInvalidContext(type);
 
-    internal bool HasInvalidPath(SyntaxTree tree) => _invalidPaths.Contains(ConventionProject.NormalizeSeparators(tree.FilePath));
+    internal bool HasInvalidContext(INamedTypeSymbol type) =>
+        _invalidContextNames.Count > 0 && _invalidContextNames.Contains(ConventionSymbols.MetadataName(type));
+
+    internal bool HasInvalidPath(SyntaxTree tree) => _invalidPaths.Count > 0 && _invalidPaths.Contains(ConventionProject.NormalizeSeparators(tree.FilePath));
 
     internal ConventionInput? ContextInput(INamedTypeSymbol type) =>
-        _contexts.TryGetValue(ConventionSymbols.MetadataName(type), out var input) ? input : null;
+        _contexts.Count > 0 && _contexts.TryGetValue(ConventionSymbols.MetadataName(type), out var input) ? input : null;
 
     internal bool IsEntity(INamedTypeSymbol type) => Symbols.IsEntity(type, Cancellation) || DeclaredKind(type) == "Entity";
 
@@ -396,15 +402,17 @@ internal sealed partial class ConventionFacts
         var project = IsLocal(type) ? Project : ReferenceProject(type.ContainingAssembly);
         if (project is null || !ConventionProject.IsRole(project.Role) ||
             !ConventionProject.IsNamespace(project.RootNamespace)) return ("", "", "");
-        var ns = type.ContainingNamespace.ToDisplayString();
+        var ns = NamespaceName(type.ContainingNamespace);
         return IsLocal(type) ? ResolveLocalRole(ns, project) : ResolveReferencedRole(type.ContainingAssembly, ns, project);
     }
 
     private (string Role, string Namespace, string PathPrefix) ResolveLocalRole(string ns, ConventionProject project)
     {
-        if (_invalidRoles.Any(item => ConventionProject.IsNamespaceWithin(ns, item.Get(ConventionInputSyntax.NamespacePrefixField))))
+        if (_invalidRoles.Count > 0 && _invalidRoles.Any(item => ConventionProject.IsNamespaceWithin(ns, item.Get(ConventionInputSyntax.NamespacePrefixField))))
             return ("", "", "");
-        var mapping = _roles.FirstOrDefault(item => ConventionProject.IsNamespaceWithin(ns, item.Get(ConventionInputSyntax.NamespacePrefixField)));
+        var mapping = _roles.Count > 0
+            ? _roles.FirstOrDefault(item => ConventionProject.IsNamespaceWithin(ns, item.Get(ConventionInputSyntax.NamespacePrefixField)))
+            : null;
         if (mapping is null) return (project.Role, project.RootNamespace, "");
         return (mapping.Identity, mapping.Get(ConventionInputSyntax.NamespacePrefixField),
             ConventionProject.NormalizeSeparators(mapping.Get(ConventionInputSyntax.LogicalPathPrefixField)));
@@ -441,18 +449,22 @@ internal sealed partial class ConventionFacts
         var project = local ? Project : ReferenceProject(type.ContainingAssembly);
         var role = Role(type);
         var conventional = project is null ? null : InferOwner(type, role.Role, role.Namespace, project);
-        var (declarations, hasDirectAttribute, hasProducerDeclaration) = CollectDeclaredOwners(type, local, ref project, conventional?.Domain ?? "");
+        var (declarations, hasDirectAttribute, hasProducerDeclaration, nameKey) =
+            CollectDeclaredOwners(type, local, ref project, conventional?.Domain ?? "");
 
-        var nameKey = ConventionSymbols.MetadataName(type);
-        ValidateDeclaredOwners(type, nameKey, project, conventional, declarations);
-        if (IsInvalidConsumerRedefinition(type, local, conventional, nameKey, declarations, hasDirectAttribute, hasProducerDeclaration))
-            InvalidOwner(type, nameKey, "a consumer redefinition of referenced ownership", declarations[0].Location);
+        if (declarations is { Count: > 0 })
+        {
+            nameKey ??= ConventionSymbols.MetadataName(type);
+            ValidateDeclaredOwners(type, nameKey, project, conventional, declarations);
+            if (IsInvalidConsumerRedefinition(type, local, conventional, nameKey, declarations, hasDirectAttribute, hasProducerDeclaration))
+                InvalidOwner(type, nameKey, "a consumer redefinition of referenced ownership", declarations[0].Location);
+        }
 
         _ = DeclaredKind(type);
 
-        if (_invalidOwners.Contains(type)) return null;
+        if (_invalidOwners.Count > 0 && _invalidOwners.Contains(type)) return null;
         if (project is null) return null;
-        if (declarations.Count > 0)
+        if (declarations is { Count: > 0 })
         {
             var chosen = declarations[0];
             var hasFolderDomain = project.DomainLayout == ConventionProject.FoldersLayout;
@@ -475,46 +487,55 @@ internal sealed partial class ConventionFacts
         return new(explicitDomain ? declaredDomain : defaultDomain, name, reason, location, consumerOverride, explicitDomain);
     }
 
-    private (List<DeclaredOwnerEntry> Declarations, bool HasDirectAttribute, bool HasProducerDeclaration) CollectDeclaredOwners(
+    private (List<DeclaredOwnerEntry>? Declarations, bool HasDirectAttribute, bool HasProducerDeclaration, string? NameKey) CollectDeclaredOwners(
         INamedTypeSymbol type, bool local, ref ConventionProject? project, string conventionalDomain)
     {
-        var declarations = new List<DeclaredOwnerEntry>();
+        List<DeclaredOwnerEntry>? declarations = null;
         var defaultDomain = project?.DomainLayout == ConventionProject.FoldersLayout ? conventionalDomain : project?.DefaultDomain ?? "";
-        var hasDirectAttribute = CollectAttributeOwners(type, defaultDomain, declarations);
+        var hasDirectAttribute = CollectAttributeOwners(type, defaultDomain, ref declarations);
         var producer = local ? null : ReferenceOwnership(type);
         var hasProducerDeclaration = producer is { Declarations.Count: > 0 };
         if (producer is not null)
         {
             foreach (var declaration in producer.Declarations)
-                declarations.Add(new(declaration.EffectiveDomain, declaration.Subdomain, declaration.Reason,
+                (declarations ??= []).Add(new(declaration.EffectiveDomain, declaration.Subdomain, declaration.Reason,
                     Microsoft.CodeAnalysis.Location.None, ConsumerOverride: false, declaration.ExplicitDomain));
         }
 
-        var nameKey = ConventionSymbols.MetadataName(type);
-        if (_contexts.TryGetValue(nameKey, out var context) && context.Get(ConventionInputSyntax.SubdomainField).Length > 0)
-            declarations.Insert(0, CreateDeclaredOwner(context.Get(ConventionInputSyntax.DomainField), defaultDomain,
-                context.Get(ConventionInputSyntax.SubdomainField), context.Get(ConventionInputSyntax.ReasonField),
-                context.Location, consumerOverride: !local));
-        if (_ownership.TryGetValue(nameKey, out var ownership))
-        {
-            declarations.Insert(0, CreateDeclaredOwner(ownership.Get(ConventionInputSyntax.DomainField), defaultDomain,
-                ownership.Get(ConventionInputSyntax.SubdomainField), ownership.Get(ConventionInputSyntax.ReasonField),
-                ownership.Location, consumerOverride: !local));
-            project ??= Project;
-        }
+        var nameKey = CollectInputDeclaredOwners(type, local, defaultDomain, ref project, ref declarations);
 
         // A consumer may fill a missing external fact, but cannot redefine an established owner.
-        if (_externalOwners.TryGetValue(type, out var external))
+        if (_externalOwners.Count > 0 && _externalOwners.TryGetValue(type, out var external))
         {
-            declarations.Add(CreateDeclaredOwner(Domain(external), defaultDomain, (string)external.ConstructorArguments[1].Value!,
+            (declarations ??= []).Add(CreateDeclaredOwner(Domain(external), defaultDomain, (string)external.ConstructorArguments[1].Value!,
                 Reason(external), AttributeLocation(external, type), consumerOverride: true));
             project ??= Project;
         }
 
-        return (declarations, hasDirectAttribute, hasProducerDeclaration);
+        return (declarations, hasDirectAttribute, hasProducerDeclaration, nameKey);
     }
 
-    private bool CollectAttributeOwners(INamedTypeSymbol type, string defaultDomain, List<DeclaredOwnerEntry> declarations)
+    private string? CollectInputDeclaredOwners(INamedTypeSymbol type, bool local, string defaultDomain,
+        ref ConventionProject? project, ref List<DeclaredOwnerEntry>? declarations)
+    {
+        if (_contexts.Count == 0 && _ownership.Count == 0) return null;
+        var nameKey = ConventionSymbols.MetadataName(type);
+        if (_contexts.Count > 0 && _contexts.TryGetValue(nameKey, out var context) &&
+            context.Get(ConventionInputSyntax.SubdomainField).Length > 0)
+            (declarations ??= []).Insert(0, CreateDeclaredOwner(context.Get(ConventionInputSyntax.DomainField), defaultDomain,
+                context.Get(ConventionInputSyntax.SubdomainField), context.Get(ConventionInputSyntax.ReasonField),
+                context.Location, consumerOverride: !local));
+        if (_ownership.Count > 0 && _ownership.TryGetValue(nameKey, out var ownership))
+        {
+            (declarations ??= []).Insert(0, CreateDeclaredOwner(ownership.Get(ConventionInputSyntax.DomainField), defaultDomain,
+                ownership.Get(ConventionInputSyntax.SubdomainField), ownership.Get(ConventionInputSyntax.ReasonField),
+                ownership.Location, consumerOverride: !local));
+            project ??= Project;
+        }
+        return nameKey;
+    }
+
+    private bool CollectAttributeOwners(INamedTypeSymbol type, string defaultDomain, ref List<DeclaredOwnerEntry>? declarations)
     {
         var hasDirectAttribute = false;
         foreach (var attribute in type.GetAttributes())
@@ -531,7 +552,7 @@ internal sealed partial class ConventionFacts
                 InvalidOwner(type, "type ownership", "not a single subdomain declaration", AttributeLocation(attribute, type));
                 continue;
             }
-            declarations.Add(CreateDeclaredOwner(Domain(attribute), defaultDomain, name, Reason(attribute),
+            (declarations ??= []).Add(CreateDeclaredOwner(Domain(attribute), defaultDomain, name, Reason(attribute),
                 AttributeLocation(attribute, type), consumerOverride: false));
         }
         return hasDirectAttribute;
@@ -607,16 +628,15 @@ internal sealed partial class ConventionFacts
 
     internal static int OwnerSegmentOffset(string role, string[] parts) =>
         parts.Length > 0 &&
-        (role == ConventionArchitecture.Hosted && parts[0] is "Controllers" or "Pages" ||
-         role == ConventionArchitecture.Application && parts[0] == "Services" ||
-         role == ConventionArchitecture.Infra && parts[0] == ConventionNames.Databases)
+        (ConventionArchitecture.SubdomainContainer(role) is { Length: > 0 } container && parts[0] == container ||
+         role == ConventionArchitecture.Hosted && parts[0] == "Pages")
             ? 1
             : 0;
 
     private (string Domain, string Subdomain, bool HasFolderDomain)? InferOwner(
         INamedTypeSymbol type, string role, string rootNamespace, ConventionProject project)
     {
-        var ns = type.ContainingNamespace.ToDisplayString();
+        var ns = NamespaceName(type.ContainingNamespace);
         if (rootNamespace.Length == 0 || !ns.StartsWith(rootNamespace + ".", StringComparison.Ordinal)) return null;
         var parts = ns[(rootNamespace.Length + 1)..].Split('.');
         var index = OwnerSegmentOffset(role, parts);
