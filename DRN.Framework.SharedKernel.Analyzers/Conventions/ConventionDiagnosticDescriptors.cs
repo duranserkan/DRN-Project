@@ -73,7 +73,7 @@ internal static class ConventionDiagnosticDescriptors
         "Domain service '{0}' must implement IDomainService directly or through its service contract.", ArchitectureArea);
 
     internal static readonly DiagnosticDescriptor MissingOwnership = Create("DRNOWNERSHIP001", "Declare business subdomain ownership",
-        "'{0}' needs an unambiguous subdomain; use the conventional namespace or declare its owner.", OwnershipArea);
+        "'{0}' needs an unambiguous subdomain in its namespace and logical folder.", OwnershipArea);
 
     internal static readonly DiagnosticDescriptor CrossSubdomain = Create("DRNOWNERSHIP002", "Justify cross-subdomain entity use",
         "'{0}' in subdomain '{1}' references entity '{2}' from '{3}'. Use the entity's identifier or a contract from '{3}'.", OwnershipArea);

@@ -240,11 +240,11 @@ Implement `DRN.Framework.SharedKernel.Domain.IDomainService` on a concrete Domai
 
 Roslyn category: `DRN.Conventions.Ownership`.
 
-> '{0}' needs an unambiguous subdomain; use the conventional namespace or declare its owner.
+> '{0}' needs an unambiguous subdomain in its namespace and logical folder.
 
 Concrete Domain entities, including authentication users, and relevant bound repositories/application services need ownership. `Shop.Domain.Sales.Order` has Sales ownership. `Shop.Domain.Order` does not. Ordinary unbound helpers are excluded. Application orchestration can remain independent of `ISourceKnownService<T>`.
 
-Use the conventional area or a reasoned exact ownership declaration. Identity is a valid technical owner. Abstract/open intermediates do not require a guessed business owner. External owner facts come from the declaring assembly or a permitted exact missing-fact declaration. Ownership never derives from an entity byte or account ID. Namespace moves need compatibility review.
+Use a subdomain folder and matching namespace in the declaring project. Identity is a valid technical owner. Referenced types use the layout and namespace of their declaring assembly. Review CLR compatibility before moving public types.
 
 ### DRNOWNERSHIP002: Justify cross-subdomain entity use
 
@@ -300,7 +300,7 @@ Roslyn category: `DRN.Conventions.Context`.
 
 Concrete usable Infra contexts need a nonempty stem. Both `DbContext` subclasses and `IDrnContext` implementations are recognized. `SalesContext` and explicitly owned `SalesReadContext` are valid. `Store` and `Context` violate the suffix rule. An unrelated lookalike class is excluded, as are abstract/open intermediates.
 
-Use an exact legacy exception when operational identity prevents renaming. An ownership alias does not waive this name check. No rename fix is provided. Review connection keys, schema and migration identity before changing a persisted context.
+Use an exact legacy exception when operational identity prevents renaming. No rename fix is provided. Review connection keys, schema and migration identity before changing a persisted context.
 
 ### DRNSTRUCTURE003: Declare conventional context destinations
 
@@ -593,7 +593,7 @@ Roslyn category: `DRN.Conventions.Configuration`.
 
 > Convention input '{0}' is {1}. {2}.
 
-For a context/subdomain mismatch, prefer either conventional alignment before an alias: `DataProtection` with `DataProtectionContext`, or `DrnDataProtection` with `DrnDataProtectionContext`, with matching namespace and folder. Use a reasoned mapping only for an intentional exception.
+Align the context name, namespace and folder. For example, use `DataProtectionContext` in `Databases/DataProtection/` or `DrnDataProtectionContext` in `Databases/DrnDataProtection/`.
 
 For a `DrnSubdomainAlias` error, check both identifiers and map each alias directly to its canonical subdomain. See the [alias declaration rules](#drnstructure009-use-the-canonical-subdomain-name).
 

@@ -3,5 +3,22 @@
     <ProjectReference Include="../SourceBridge/SourceBridge.csproj" />
     <Compile Include="../Shared/Program.cs" Link="Program.cs" />
     <Content Include="../Shared/Index.cshtml" Link="Pages/Index.cshtml" />
+    <DrnConventionOwnership Include="Consumer.AppProgram" Kind="Entity" Domain="Shop" Subdomain="Sales" />
+    <DrnConventionContext Include="Consumer.LegacyContext" Domain="Store" Subdomain="Inventory" />
   </ItemGroup>
+  <Target Name="ValidateRetiredConventionFields" AfterTargets="_PrepareDrnConventionInputs">
+    <ItemGroup>
+      <_FixtureOwnership Include="@(_DrnConventionInput)"
+                         Condition="'%(_DrnConventionInput.Identity)' == 'DRN.Conventions.Ownership' and
+                                    '%(_DrnConventionInput._Parameter1)' == 'Consumer.AppProgram' and
+                                    '%(_DrnConventionInput.Domain)' == 'Shop' and '%(_DrnConventionInput.Subdomain)' == 'Sales' and
+                                    '%(_DrnConventionInput.Kind)' == 'Entity'" />
+      <_FixtureContext Include="@(_DrnConventionInput)"
+                       Condition="'%(_DrnConventionInput.Identity)' == 'DRN.Conventions.Context' and
+                                  '%(_DrnConventionInput._Parameter1)' == 'Consumer.LegacyContext' and
+                                  '%(_DrnConventionInput.Domain)' == 'Store' and '%(_DrnConventionInput.Subdomain)' == 'Inventory'" />
+    </ItemGroup>
+    <Error Condition="'@(_FixtureOwnership->Count())' != '1' or '@(_FixtureContext->Count())' != '1'"
+           Text="Retired Domain and Subdomain fields must reach the convention input parser for both project items." />
+  </Target>
 </Project>

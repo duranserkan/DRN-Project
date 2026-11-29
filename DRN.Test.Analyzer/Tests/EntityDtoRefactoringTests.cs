@@ -79,13 +79,13 @@ public sealed class EntityDtoRefactoringTests
     }
 
     [Theory, DataInlineUnit]
-    public async Task Conflicting_Producer_Ownership_Should_Decline_Dto_Projection(DrnTestContextUnit context)
+    public async Task Legacy_Producer_Ownership_Should_Allow_Conventionally_Placed_Dto_Projection(DrnTestContextUnit context)
     {
         using var workspace = new AdhocWorkspace();
         const string metadata = """[assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.User.Subdomain", "Sales")]""";
         var document = Create(workspace, context, metadata + "\n" + Source);
         AssertCompilesBeforeMapper((await document.Project.GetCompilationAsync())!);
-        (await Actions(document)).Should().BeEmpty();
+        (await Actions(document)).Should().ContainSingle();
     }
 
     [Theory, DataInlineUnit]
@@ -478,16 +478,6 @@ public sealed class EntityDtoRefactoringTests
         var actions = await Actions(workspace.CurrentSolution.GetDocument(document.Id)!);
         if (offered) actions.Should().ContainSingle().Which.Title.Should().Contain(directory + "/User/UserDto.cs");
         else actions.Should().BeEmpty();
-    }
-
-    [Theory, DataInlineUnit]
-    public async Task Explicit_Different_Ownership_Should_Not_Be_Replaced_By_Namespace_Inference(DrnTestContextUnit context)
-    {
-        using var workspace = new AdhocWorkspace();
-        var source = Source.Replace("public class User",
-            "[DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain(\"Identity\", Reason = \"Reviewed authentication owner\")]\npublic class User",
-            StringComparison.Ordinal);
-        (await Actions(Create(workspace, context, source))).Should().BeEmpty();
     }
 
     [Theory]
@@ -1107,7 +1097,7 @@ public sealed class EntityDtoRefactoringTests
     }
 
     [Theory]
-    [DataInlineUnit("Sample", true)]
+    [DataInlineUnit("Sample", false)]
     [DataInlineUnit("Other", false)]
     public async Task Ownership_Input_Domain_Should_Be_Validated_Before_Dto_Generation(
         DrnTestContextUnit context, string domain, bool offered)
@@ -1148,33 +1138,6 @@ public sealed class EntityDtoRefactoringTests
             document = workspace.CurrentSolution.GetDocument(document.Id)!;
         }
         AssertCompilesBeforeMapper((await document.Project.GetCompilationAsync())!);
-        (await Actions(document)).Should().BeEmpty();
-    }
-
-    [Theory]
-    [DataInlineUnit("Sample.Contract", true)]
-    [DataInlineUnit("Other.Contract", false)]
-    public async Task Explicit_Domain_Attribute_Should_Enforce_Cross_Layer_Domain_Match(
-        DrnTestContextUnit context, string contractName, bool offered)
-    {
-        using var workspace = new AdhocWorkspace();
-        var source = Source.Replace("public class User",
-            "[DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain(\"QA\", Domain = \"Sample\")]\npublic class User",
-            StringComparison.Ordinal);
-        var document = Create(workspace, context, source, contractName: contractName);
-        var actions = await Actions(document);
-        if (offered) actions.Should().ContainSingle();
-        else actions.Should().BeEmpty();
-    }
-
-    [Theory, DataInlineUnit]
-    public async Task Errored_SourceKnownSubdomain_Domain_Argument_Should_Decline_Dto_Generation(DrnTestContextUnit context)
-    {
-        using var workspace = new AdhocWorkspace();
-        var source = Source.Replace("public class User",
-            "[DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain(\"QA\", Domain = MissingConst)]\npublic class User",
-            StringComparison.Ordinal);
-        var document = Create(workspace, context, source);
         (await Actions(document)).Should().BeEmpty();
     }
 

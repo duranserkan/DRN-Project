@@ -632,15 +632,6 @@ public sealed class ConventionDtoTests
     }
 
     [Fact]
-    public void Invalid_Owner_Should_Report_The_Input_Problem_Alone()
-    {
-        Project("public class UserDto(SourceKnownEntity? e = null) : Dto(e);", """
-            [SourceKnownSubdomain("Other")]
-            public class UserEntity : SourceKnownEntity { public override Dto ToDto() => new(this); }
-            """).Should().ContainSingle().Which.Id.Should().Be("DRNCONVENTIONINPUT001");
-    }
-
-    [Fact]
     public void Public_Dto_Inside_Internal_Type_Should_Not_Satisfy_The_Public_Contract()
     {
         Project("internal class Container { public class UserDto(SourceKnownEntity? e = null) : Dto(e); }", """

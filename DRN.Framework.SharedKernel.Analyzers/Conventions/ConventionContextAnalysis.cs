@@ -35,7 +35,7 @@ internal static class ConventionContextAnalysis
         var input = facts.ContextInput(type);
         if (!facts.HasInvalidContext(type))
         {
-            AnalyzeAlias(facts, type, input, location);
+            AnalyzeAlias(facts, type, location);
             AnalyzeDestinations(facts, type, input, location, artifacts ??= ReadContextArtifacts(facts));
             registeredContexts ??= calls.ReadEfRegistrations();
             AnalyzeConstruction(facts, type, input, registeredContexts.Contains(type), location);
@@ -48,23 +48,14 @@ internal static class ConventionContextAnalysis
         AnalyzeModelOverrides(facts, type);
     }
 
-    private static void AnalyzeAlias(ConventionFacts facts, INamedTypeSymbol type, ConventionInput? input, Location location)
+    private static void AnalyzeAlias(ConventionFacts facts, INamedTypeSymbol type, Location location)
     {
         if (!type.Name.EndsWith(ContextSuffix, StringComparison.Ordinal) || type.Name.Length <= ContextSuffix.Length ||
             facts.Owner(type) is not { } owner || facts.HasInvalidOwner(type) ||
             ConventionNames.IsConventionalContextName(type.Name, owner.Domain, owner.Subdomain, owner.HasFolderDomain)) return;
-        var inputDomain = input?.Get(ConventionInputSyntax.DomainField) ?? "";
-        var mapped = input?.Get(ConventionInputSyntax.SubdomainField) == owner.Subdomain &&
-            (inputDomain.Length == 0 || inputDomain == owner.Domain) &&
-            !string.IsNullOrWhiteSpace(input.Get(ConventionInputSyntax.ReasonField)) ||
-            type.GetAttributes().Any(attribute => ConventionSymbols.Same(attribute.AttributeClass, facts.Symbols.OwnershipAttribute) &&
-                attribute.ConstructorArguments is [{ Value: string name }] && name == owner.Subdomain &&
-                (ConventionFacts.Domain(attribute) is "" || ConventionFacts.Domain(attribute) == owner.Domain) &&
-                !string.IsNullOrWhiteSpace(ConventionFacts.Reason(attribute)));
-        if (!mapped)
-            facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.InvalidInput, location,
-                type.Name + ":" + ConventionInputSyntax.SubdomainField, $"inconsistent with subdomain '{owner.DisplayName}'",
-                $"Use subdomain '{owner.DisplayName}' with context '{owner.Subdomain}{ContextSuffix}', or subdomain '{type.Name[..^7]}' with context '{type.Name}'. Align the namespace and folder. Only for an intentional alias, set Subdomain=\"{owner.Subdomain}\" and Reason on its DrnConventionContext item"));
+        facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.InvalidInput, location,
+            type.Name + ":" + ConventionInputSyntax.SubdomainField, $"inconsistent with subdomain '{owner.DisplayName}'",
+            $"Use subdomain '{owner.DisplayName}' with context '{owner.Subdomain}{ContextSuffix}', or subdomain '{type.Name[..^7]}' with context '{type.Name}'. Align the namespace and folder"));
     }
 
     private static void AnalyzeConstruction(ConventionFacts facts, INamedTypeSymbol type, ConventionInput? input,

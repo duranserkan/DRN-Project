@@ -100,13 +100,17 @@ internal static class CodeFixSymbolFacts
     internal static bool HasLogicalHome(Project project, INamedTypeSymbol type, string directory,
         CompilationUnitSyntax inputs, CancellationToken token)
     {
-        var sourcePaths = new HashSet<string>(StringComparer.FromComparison(ConventionGenerationPreflight.RootComparison));
+        var comparer = StringComparer.FromComparison(ConventionGenerationPreflight.RootComparison);
+        var sourcePaths = new HashSet<string>(comparer);
+        var needsPhysicalHome = new HashSet<string>(comparer);
         foreach (var reference in type.DeclaringSyntaxReferences)
         {
             token.ThrowIfCancellationRequested();
             var document = project.GetDocument(reference.SyntaxTree);
             if (document is null || document.Folders.Count > 0 && string.Join("/", document.Folders) != directory) return false;
-            sourcePaths.Add(reference.SyntaxTree.FilePath.Replace('\\', '/'));
+            var path = reference.SyntaxTree.FilePath.Replace('\\', '/');
+            sourcePaths.Add(path);
+            if (document.Folders.Count == 0) needsPhysicalHome.Add(path);
         }
         foreach (var attribute in inputs.AttributeLists.SelectMany(list => list.Attributes))
         {
@@ -119,8 +123,13 @@ internal static class CodeFixSymbolFacts
             logical = logical.Replace('\\', '/');
             var separator = logical.LastIndexOf('/');
             if (separator < 0 || logical[..separator] != directory) return false;
+            needsPhysicalHome.Remove(sourcePath);
         }
-        return true;
+        if (needsPhysicalHome.Count == 0) return true;
+        if (project.FilePath is null || !CodeFixDestinationGuard.TryFullPath(project.FilePath, out var projectPath)) return false;
+        var root = Path.GetDirectoryName(projectPath)!;
+        return needsPhysicalHome.All(path => Path.IsPathFullyQualified(path) &&
+            Path.GetRelativePath(root, Path.GetDirectoryName(path)!).Replace('\\', '/') == directory);
     }
 
     private static async Task<bool> IsEditablePartAsync(Document document, SyntaxReference reference, bool rejectSpanErrors,
@@ -189,15 +198,25 @@ internal static class CodeFixSymbolFacts
         root.AttributeLists.SelectMany(list => list.Attributes).Any(attribute =>
             ConventionInputSyntax.Kind(attribute) == ConventionInputSyntax.RoleKind);
 
+    internal static string? DeclaredValueTarget(AttributeSyntax attribute, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (ConventionInputSyntax.Kind(attribute) != ConventionInputSyntax.OwnershipKind) return null;
+        var arguments = attribute.ArgumentList!.Arguments;
+        return TryReadSingleOptionalField(arguments, ConventionInputSyntax.KindField, token, out var kind) && kind == "Value"
+            ? ConventionInputSyntax.String(arguments[0].Expression, token)
+            : null;
+    }
+
+    internal static bool IsDeclaredValue(CompilationUnitSyntax inputs, string typeName, CancellationToken token) =>
+        inputs.AttributeLists.SelectMany(list => list.Attributes).Any(attribute => DeclaredValueTarget(attribute, token) == typeName);
+
     internal static bool ValidNamespace(string ns) =>
         !string.IsNullOrEmpty(ns) && ns.Split('.').All(ConventionGenerationPreflight.ValidNamespaceSegment);
-
-    internal const string OwnershipAttributeMetadataName = "DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomainAttribute";
 
     internal sealed record OwnerKey(string Domain, string Subdomain, bool HasFolderDomain, bool HasExplicitDomain, string Module = "")
     {
         internal string NamespacePrefix => ConventionNames.OwnerNamespacePrefix(Domain, Subdomain, HasFolderDomain);
-        internal string? DomainFilter => Domain.Length > 0 ? Domain : null;
 
         internal OwnerKey WithExplicitDomain(bool explicitDomain) =>
             explicitDomain && !HasExplicitDomain ? this with { HasExplicitDomain = true } : this;
@@ -226,44 +245,6 @@ internal static class CodeFixSymbolFacts
         return true;
     }
 
-    internal static bool OwnershipCompatible(CompilationUnitSyntax root, string typeName, string owner, CancellationToken token,
-        out bool hasExplicitDomain, string? domain = null)
-    {
-        hasExplicitDomain = false;
-        foreach (var attribute in root.AttributeLists.SelectMany(list => list.Attributes))
-        {
-            token.ThrowIfCancellationRequested();
-            if (!IsOwnershipAttributeCompatible(attribute, typeName, owner, domain, token, out var explicitDomain))
-                return false;
-            hasExplicitDomain |= explicitDomain;
-        }
-        return true;
-    }
-
-    private static bool IsOwnershipAttributeCompatible(AttributeSyntax attribute, string typeName, string owner,
-        string? domain, CancellationToken token, out bool hasExplicitDomain)
-    {
-        hasExplicitDomain = false;
-        if (ConventionInputSyntax.Kind(attribute) != ConventionInputSyntax.OwnershipKind)
-            return true;
-        if (attribute.ArgumentList is not { Arguments.Count: > 0 } arguments ||
-            arguments.Arguments[0].NameEquals is not null || arguments.Arguments[0].NameColon is not null ||
-            ConventionInputSyntax.String(arguments.Arguments[0].Expression, token) is not { } target)
-            return false;
-        if (target != typeName) return true;
-        if (!TryReadSingleOptionalField(arguments.Arguments, ConventionInputSyntax.SubdomainField, token, out var declaredOwner) ||
-            declaredOwner != owner)
-            return false;
-        if (!TryReadSingleOptionalField(arguments.Arguments, ConventionInputSyntax.DomainField, token, out var declaredDomain))
-            return false;
-        if (declaredDomain.Length > 0)
-        {
-            if (declaredDomain != domain) return false;
-            hasExplicitDomain = true;
-        }
-        return true;
-    }
-
     internal static OwnerKey? ResolveNamespaceOwnerKey(INamedTypeSymbol type, string rootNamespace,
         ConventionGenerationPreflight.ProjectLayout layout)
     {
@@ -271,6 +252,15 @@ internal static class CodeFixSymbolFacts
         var ns = type.ContainingNamespace.ToDisplayString();
         if (!ns.StartsWith(rootNamespace + ".", StringComparison.Ordinal)) return null;
         return ResolveOwnerKey(type, ns[(rootNamespace.Length + 1)..].Split('.'), layout);
+    }
+
+    internal static OwnerKey? ResolveSourceOwner(Project project, INamedTypeSymbol type,
+        ConventionGenerationPreflight.ProjectMetadata projectInfo, CompilationUnitSyntax inputs, CancellationToken token)
+    {
+        var owner = ResolveNamespaceOwnerKey(type, projectInfo.Namespace, projectInfo.Layout);
+        if (owner is null) return null;
+        var directory = type.ContainingNamespace.ToDisplayString()[(projectInfo.Namespace.Length + 1)..].Replace('.', '/');
+        return HasLogicalHome(project, type, directory, inputs, token) ? owner : null;
     }
 
     internal static OwnerKey? ResolveDatabaseOwner(INamedTypeSymbol context, string rootNamespace,
@@ -300,96 +290,4 @@ internal static class CodeFixSymbolFacts
         return new(owner.Domain, owner.Subdomain, owner.HasFolderDomain, layout.HasExplicitDomain, layout.Module);
     }
 
-    internal static bool TryGetOptionalStringArgument(AttributeData attribute, string name, out string? value)
-    {
-        value = null;
-        if (attribute.AttributeConstructor is null) return false;
-        foreach (var argument in attribute.ConstructorArguments)
-            if (argument.Kind == TypedConstantKind.Error) return false;
-        foreach (var pair in attribute.NamedArguments)
-        {
-            if (pair.Value.Kind == TypedConstantKind.Error) return false;
-            if (pair.Key != name) continue;
-            if (pair.Value.IsNull)
-            {
-                value = null;
-                continue;
-            }
-            if (pair.Value.Value is not string text) return false;
-            value = text;
-        }
-        return true;
-    }
-
-    internal static bool HasReason(AttributeData attribute) =>
-        TryGetOptionalStringArgument(attribute, ConventionInputSyntax.ReasonField, out var reason) &&
-        !string.IsNullOrWhiteSpace(reason);
-
-    internal static bool MatchesSubdomainAttribute(AttributeData attribute, OwnerKey owner) =>
-        MatchesSubdomainAttribute(attribute, owner, out _);
-
-    internal static bool MatchesSubdomainAttribute(AttributeData attribute, OwnerKey owner, out bool hasExplicitDomain)
-    {
-        hasExplicitDomain = false;
-        if (!TryGetOptionalStringArgument(attribute, ConventionInputSyntax.DomainField, out var domain)) return false;
-        if (attribute.ConstructorArguments is not [{ Value: string declared }] || declared != owner.Subdomain) return false;
-        if (!string.IsNullOrEmpty(domain))
-        {
-            if (domain != owner.Domain) return false;
-            hasExplicitDomain = true;
-        }
-        return true;
-    }
-
-    internal static bool AttributesPreserveOwner(INamedTypeSymbol type, OwnerKey owner, Compilation compilation, out bool hasExplicitDomain)
-    {
-        hasExplicitDomain = false;
-        var ownership = compilation.GetTypeByMetadataName(OwnershipAttributeMetadataName);
-        foreach (var attribute in type.GetAttributes())
-        {
-            if (!Same(attribute.AttributeClass, ownership)) continue;
-            if (!MatchesSubdomainAttribute(attribute, owner, out var attrExplicitDomain)) return false;
-            hasExplicitDomain |= attrExplicitDomain;
-        }
-        return true;
-    }
-
-    internal static bool ContextOwnerCompatible(SeparatedSyntaxList<AttributeArgumentSyntax> arguments,
-        OwnerKey owner, CancellationToken token, out bool hasDeclaredSubdomain, out bool hasExplicitDomain)
-    {
-        hasDeclaredSubdomain = false;
-        hasExplicitDomain = false;
-        if (!TryReadSingleOptionalField(arguments, ConventionInputSyntax.DomainField, token, out var declaredDomain) ||
-            declaredDomain.Length > 0 && declaredDomain != owner.Domain)
-            return false;
-        if (!TryReadSingleOptionalField(arguments, ConventionInputSyntax.SubdomainField, token, out var declaredSubdomain) ||
-            declaredSubdomain.Length > 0 && declaredSubdomain != owner.Subdomain)
-            return false;
-        if (declaredDomain.Length > 0 && declaredSubdomain.Length == 0) return false;
-        hasDeclaredSubdomain = declaredSubdomain.Length > 0;
-        hasExplicitDomain = declaredDomain.Length > 0;
-        return true;
-    }
-
-    internal static OwnerKey? DeclaredOwner(INamedTypeSymbol type, OwnerKey? conventional, Compilation compilation)
-    {
-        var ownership = compilation.GetTypeByMetadataName(OwnershipAttributeMetadataName);
-        var declarations = type.GetAttributes().Where(attribute => Same(attribute.AttributeClass, ownership)).ToArray();
-        if (declarations.Length == 0) return conventional;
-        if (declarations.Length != 1 ||
-            !TryGetOptionalStringArgument(declarations[0], ConventionInputSyntax.DomainField, out var declaredDomain) ||
-            declarations[0].ConstructorArguments is not [{ Value: string subdomain }] ||
-            !ConventionGenerationPreflight.ValidNamespaceSegment(subdomain))
-            return null;
-        if (!string.IsNullOrEmpty(declaredDomain) && !ConventionGenerationPreflight.ValidNamespaceSegment(declaredDomain))
-            return null;
-        var hasExplicitDomain = !string.IsNullOrEmpty(declaredDomain);
-        var effectiveDomain = hasExplicitDomain ? declaredDomain! : conventional?.Domain ?? "";
-        if (conventional is { HasFolderDomain: true } && !ConventionGenerationPreflight.ValidNamespaceSegment(effectiveDomain))
-            return null;
-        var resolved = new OwnerKey(effectiveDomain, subdomain,
-            conventional?.HasFolderDomain ?? false,
-            (conventional?.HasExplicitDomain ?? false) || hasExplicitDomain, conventional?.Module ?? "");
-        return conventional is not null && resolved.SameOwner(conventional) ? resolved : null;
-    }
 }

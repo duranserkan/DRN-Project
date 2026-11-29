@@ -310,23 +310,6 @@ public sealed class RepositoryMethodServiceRefactoringTests
     }
 
     [Theory]
-    [DataInlineUnit("Sample.Application", true)]
-    [DataInlineUnit("Other.Application", false)]
-    public async Task Explicit_Domain_Attribute_Should_Enforce_Cross_Layer_Domain_Match(string targetName, bool offered)
-    {
-        using var workspace = new AdhocWorkspace();
-        var document = Create(workspace, targetName: targetName);
-        var source = (await document.GetTextAsync()).ToString().Replace(
-            "public interface IOrderRepository",
-            "[DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain(\"QA\", Domain = \"Sample\")]\npublic interface IOrderRepository",
-            StringComparison.Ordinal);
-        workspace.TryApplyChanges(document.WithText(SourceText.From(source)).Project.Solution).Should().BeTrue();
-        var actions = await Actions(workspace.CurrentSolution.GetDocument(document.Id)!);
-        if (offered) actions.Should().ContainSingle();
-        else actions.Should().BeEmpty();
-    }
-
-    [Theory]
     [DataInlineUnit(true, "Sample.Domain", "Billing.Application", "Sample.Domain.Billing.QA.Order", "Billing/QA/Order/IOrderRepository.cs", true, "Billing.Application.Services.QA", "Billing.Application/Services/QA/OrderCountVisibleService.cs")]
     [DataInlineUnit(true, "Sample.Domain", "Sales.Application", "Sample.Domain.Billing.QA.Order", "Billing/QA/Order/IOrderRepository.cs", false, "", "")]
     [DataInlineUnit(false, "Billing.Domain", "Sample.Application", "Billing.Domain.QA.Order", "QA/Order/IOrderRepository.cs", true, "Sample.Application.Services.Billing.QA", "Sample.Application/Services/Billing/QA/OrderCountVisibleService.cs")]
@@ -395,14 +378,14 @@ public sealed class RepositoryMethodServiceRefactoringTests
         """, false)]
     [DataInlineUnit(false, false, "Sample.Domain", "Sample.Application", "Sample.Domain.QA.Order", "QA/Order/IOrderRepository.cs", """
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.Order.OrderEntity.Subdomain", "Billing")]
-        """, false)]
+        """, true)]
     [DataInlineUnit(false, false, "Sample.Domain", "Sample.Application", "Sample.Domain.QA.Order", "QA/Order/IOrderRepository.cs", """
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.Order.IOrderRepository.Subdomain", "Billing")]
-        """, false)]
+        """, true)]
     [DataInlineUnit(false, false, "Sample.Domain", "Other.Application", "Sample.Domain.QA.Order", "QA/Order/IOrderRepository.cs", """
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.Order.OrderEntity.Domain", "Sample")]
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.Order.OrderEntity.Subdomain", "QA")]
-        """, false)]
+        """, true)]
     [DataInlineUnit(true, false, "Sample.Domain", "Billing.Application", "Sample.Domain.Billing.QA.Order", "Billing/QA/Order/IOrderRepository.cs", """
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.Billing.QA.Order.OrderEntity.Domain", "Billing")]
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.Billing.QA.Order.OrderEntity.Subdomain", "QA")]
@@ -420,7 +403,7 @@ public sealed class RepositoryMethodServiceRefactoringTests
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.Billing.QA.Order.OrderEntity.Subdomain", "QA")]
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.Billing.QA.Order.IOrderRepository.Domain", "Sales")]
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.Billing.QA.Order.IOrderRepository.Subdomain", "QA")]
-        """, false)]
+        """, true)]
     [DataInlineUnit(true, false, "Sample.Domain", "Billing.Application", "Sample.Domain.Billing.QA.Order", "Billing/QA/Order/IOrderRepository.cs", """
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.DomainLayout", "Folders")]
         """, true)]

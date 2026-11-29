@@ -132,8 +132,7 @@ public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoring
             {
                 if (attribute.AttributeClass is not { } attributeType) return false;
                 var name = MetadataName(attributeType);
-                if (name is not ("DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomainAttribute" or
-                    "System.Runtime.CompilerServices.NullableAttribute" or "System.Runtime.CompilerServices.NullableContextAttribute"))
+                if (name is not ("System.Runtime.CompilerServices.NullableAttribute" or "System.Runtime.CompilerServices.NullableContextAttribute"))
                     return false;
             }
         }
@@ -159,32 +158,26 @@ public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoring
             !SymbolEqualityComparer.Default.Equals(selected.Entity.ContainingAssembly, source.Assembly) ||
             source.GetTypeByMetadataName("DRN.Framework.SharedKernel.Domain.SourceKnownService`1") is not { } sourceService)
             return null;
-        return ResolveDomainService(domain, domainInfo, selected, domainInputs, source, sourceService, token);
+        return ResolveDomainService(domain, domainInfo, selected, domainInputs, sourceService, token);
     }
 
     private static DomainServicePreflight? ResolveDomainService(Project domain, ConventionGenerationPreflight.ProjectMetadata domainInfo,
-        Selection selected, CompilationUnitSyntax domainInputs, Compilation source, INamedTypeSymbol sourceService, CancellationToken token)
+        Selection selected, CompilationUnitSyntax domainInputs, INamedTypeSymbol sourceService, CancellationToken token)
     {
         var sourceNamespace = selected.Method.ContainingType.ContainingNamespace.ToDisplayString();
         if (!ValidNamespace(sourceNamespace) || !sourceNamespace.StartsWith(domainInfo.Namespace + ".", StringComparison.Ordinal))
             return null;
-        var repoOwner = ResolveNamespaceOwnerKey(selected.Method.ContainingType, domainInfo.Namespace, domainInfo.Layout);
-        var entityOwner = ResolveNamespaceOwnerKey(selected.Entity, domainInfo.Namespace, domainInfo.Layout);
+        var repoOwner = ResolveSourceOwner(domain, selected.Method.ContainingType, domainInfo, domainInputs, token);
+        var entityOwner = ResolveSourceOwner(domain, selected.Entity, domainInfo, domainInputs, token);
         if (repoOwner is null || entityOwner is null || !entityOwner.SameOwner(repoOwner)) return null;
         var entityName = MetadataName(selected.Entity);
         var repositoryName = MetadataName(selected.Method.ContainingType);
         var repoMetadata = ConventionGenerationPreflight.MetadataFromAssembly(selected.Method.ContainingType.ContainingAssembly);
         if (repoMetadata.HasRoleOverrides ||
-            !AttributesPreserveOwner(selected.Method.ContainingType, repoOwner, source, out var repoAttrExplicit) ||
-            !AttributesPreserveOwner(selected.Entity, entityOwner, source, out var entityAttrExplicit) ||
-            !OwnershipCompatible(domainInputs, entityName, repoOwner.Subdomain, token, out var entityInputExplicit, repoOwner.DomainFilter) ||
-            !OwnershipCompatible(domainInputs, repositoryName, repoOwner.Subdomain, token, out var repoInputExplicit, repoOwner.DomainFilter) ||
             !repoMetadata.TryValidateProducerOwnership(entityName, entityOwner, out var entityMetadataExplicit, domainInfo) ||
             !repoMetadata.TryValidateProducerOwnership(repositoryName, repoOwner, out var repoMetadataExplicit, domainInfo))
             return null;
-        var effectiveOwner = repoOwner.WithExplicitDomain(
-            repoAttrExplicit || entityAttrExplicit || entityInputExplicit || repoInputExplicit ||
-            entityMetadataExplicit || repoMetadataExplicit);
+        var effectiveOwner = repoOwner.WithExplicitDomain(entityMetadataExplicit || repoMetadataExplicit);
         var stem = ConventionGenerationPreflight.EntityStem(selected.Entity.Name);
         var operation = selected.Method.Name.EndsWith("Async", StringComparison.Ordinal) ? selected.Method.Name[..^5] : selected.Method.Name;
         var serviceName = stem + operation + "Service";
@@ -203,11 +196,7 @@ public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoring
             application.FilePath is null || !TryFullPath(application.FilePath, out var projectPath)) return null;
         var applicationInputs = await ReadInputsWithoutRoleOverrideAsync(application, required: false, token);
         if (applicationInputs is null) return null;
-        if (!OwnershipCompatible(applicationInputs, domain.EntityName, domain.Owner.Subdomain, token, out var appEntityExplicit, domain.Owner.DomainFilter) ||
-            !OwnershipCompatible(applicationInputs, domain.RepositoryName, domain.Owner.Subdomain, token, out var appRepoExplicit, domain.Owner.DomainFilter))
-            return null;
-        var effectiveOwner = domain.Owner.WithExplicitDomain(appEntityExplicit || appRepoExplicit);
-        if (!applicationInfo.Layout.TryResolveTargetOwner(effectiveOwner, out var targetOwner) ||
+        if (!applicationInfo.Layout.TryResolveTargetOwner(domain.Owner, out var targetOwner) ||
             UsesSubdomainAlias(applicationInputs, targetOwner.Subdomain, token)) return null;
         var area = targetOwner.NamespacePrefix;
         var ns = applicationInfo.Namespace + ".Services." + area;

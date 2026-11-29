@@ -334,9 +334,10 @@ public sealed class EntityConfigurationRefactoringTests
     }
 
     [Theory]
-    [DataInline(true)]
-    [DataInline(false)]
-    public async Task Shared_Discovery_Should_Name_Every_Context_And_Require_Existing_Membership(bool member)
+    [DataInline(true, "QA")]
+    [DataInline(false, "QA")]
+    [DataInline(true, "Inventory")]
+    public async Task Shared_Discovery_Should_Check_Membership_And_Logical_Home_For_Every_Context(bool member, string linkedOwner)
     {
         using var workspace = new AdhocWorkspace();
         var entity = CreateDocuments(workspace);
@@ -348,10 +349,14 @@ public sealed class EntityConfigurationRefactoringTests
                 {{(member ? "public Microsoft.EntityFrameworkCore.DbSet<Sample.Domain.QA.User> Users { get; set; }" : "")}}
             }
             """, filePath: SourcePath("Sample.Infra", "Databases", "QA", "QAReadContext.cs"));
-        workspace.TryApplyChanges(secondContext.Project.Solution).Should().BeTrue();
+        var inputs = secondContext.Project.AddAdditionalDocument("DrnConventionInputs.g.cs", $"""
+            [assembly: DRN.Conventions.Version("1")]
+            [assembly: DRN.Conventions.Path({SourcePathLiteral("Sample.Infra/Databases/QA/QAReadContext.cs")}, LogicalPath = "Databases/{linkedOwner}/QAReadContext.cs")]
+            """);
+        workspace.TryApplyChanges(inputs.Project.Solution).Should().BeTrue();
         var before = workspace.CurrentSolution;
         var actions = await Actions(before.GetDocument(entity.Id)!);
-        if (!member)
+        if (!member || linkedOwner != "QA")
         {
             actions.Should().BeEmpty();
             return;
@@ -584,7 +589,7 @@ public sealed class EntityConfigurationRefactoringTests
         var crossEntity = CreateDocuments(crossOwnerWorkspace);
         var contextDoc = crossEntity.Project.Documents.Single(document => document.Name == "QAContext.cs");
         var crossSource = (await contextDoc.GetTextAsync()).ToString().Replace("namespace Sample.Infra.Databases.QA;",
-            "namespace Sample.Infra.Legacy;\n[DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain(\"QA\", Reason = \"Legacy context namespace\")]",
+            "namespace Sample.Infra.Legacy;",
             StringComparison.Ordinal);
         crossOwnerWorkspace.TryApplyChanges(contextDoc.WithText(SourceText.From(crossSource)).Project.Solution).Should().BeTrue();
         (await Actions(crossOwnerWorkspace.CurrentSolution.GetDocument(crossEntity.Id)!)).Should().BeEmpty();
@@ -611,49 +616,7 @@ public sealed class EntityConfigurationRefactoringTests
     }
 
     [Theory]
-    [DataInlineUnit(false, "Domain = \"Sample\"", true)]
-    [DataInlineUnit(false, "Domain = \"Other\", Reason = \"Other domain\"", false)]
-    [DataInlineUnit(true, "", true)]
-    [DataInlineUnit(true, "Domain = \"Billing\", Reason = \"Other domain\"", false)]
-    public async Task Domain_Subdomain_Attribute_Parity_Should_Support_Project_And_Folders_Layouts(
-        bool foldersLayout, string extraArgs, bool offered)
-    {
-        using var workspace = new AdhocWorkspace();
-        var nsSegment = foldersLayout ? "QA.Common" : "QA";
-        var pathSegment = foldersLayout ? "QA/Common" : "QA";
-        var subdomain = foldersLayout ? "Common" : "QA";
-        var entityAttr = foldersLayout ? "\"Common\"" : "\"QA\", Domain = \"Sample\"";
-        var contextAttr = extraArgs.Length == 0 ? $"\"{subdomain}\"" : $"\"{subdomain}\", {extraArgs}";
-
-        var domain = AddDomainProject(workspace);
-        var entityDoc = domain.AddDocument("User.cs", $$"""
-            namespace Sample.Domain.{{nsSegment}};
-            [DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain({{entityAttr}})]
-            public class User : DRN.Framework.SharedKernel.Domain.SourceKnownEntity { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
-            """, filePath: SourcePath(["Sample.Domain", .. pathSegment.Split('/'), "User.cs"]));
-        workspace.TryApplyChanges(entityDoc.Project.Solution).Should().BeTrue();
-
-        var contextName = foldersLayout ? "CommonContext" : "QAContext";
-        var infra = AddInfraProject(workspace, domainProjectId: domain.Id)
-            .AddDocument(contextName + ".cs", $$"""
-                namespace Sample.Infra.Databases.{{nsSegment}};
-                [DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain({{contextAttr}})]
-                public class {{contextName}} : DRN.Framework.EntityFramework.Context.DrnContext<{{contextName}}>
-                {
-                    public {{contextName}}() : base(null) { }
-                    public Microsoft.EntityFrameworkCore.DbSet<Sample.Domain.{{nsSegment}}.User> Users { get; set; }
-                }
-                """, filePath: SourcePath(["Sample.Infra", "Databases", .. pathSegment.Split('/'), contextName + ".cs"])).Project;
-        var solution = foldersLayout ? infra.Solution.WithFoldersLayout() : infra.Solution;
-        workspace.TryApplyChanges(solution).Should().BeTrue();
-        var current = workspace.CurrentSolution.GetDocument(entityDoc.Id)!;
-        var actions = await Actions(current);
-        if (offered) actions.Should().ContainSingle();
-        else actions.Should().BeEmpty();
-    }
-
-    [Theory]
-    [DataInlineUnit("Domain = \"Sample\", Subdomain = \"QA\"", true)]
+    [DataInlineUnit("Domain = \"Sample\", Subdomain = \"QA\"", false)]
     [DataInlineUnit("Domain = \"Other\", Subdomain = \"QA\", Reason = \"Other domain\"", false)]
     [DataInlineUnit("Domain = \"Sample\"", false)]
     public async Task Context_Input_Domain_Should_Be_Validated_For_Configuration_Offer(string fields, bool offered)
@@ -721,7 +684,7 @@ public sealed class EntityConfigurationRefactoringTests
         """, false)]
     [DataInlineUnit("""
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.User.Subdomain", "Billing")]
-        """, false)]
+        """, true)]
     [DataInlineUnit("""
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.User.Domain", "Sample")]
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.User.Subdomain", "QA")]
@@ -777,14 +740,14 @@ public sealed class EntityConfigurationRefactoringTests
     [DataInlineUnit("Other.Infra", """
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.User.Domain", "Sample")]
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.User.Subdomain", "QA")]
-        """, false)]
+        """, true)]
     [DataInlineUnit("Sample.Infra", """
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.User.Subdomain", "Billing")]
-        """, false)]
+        """, true)]
     [DataInlineUnit("Sample.Infra", """
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.User.Domain", "Other")]
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.User.Subdomain", "QA")]
-        """, false)]
+        """, true)]
     [DataInlineUnit("Sample.Infra", """
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Domain", "Sample")]
         """, true)]
@@ -830,47 +793,9 @@ public sealed class EntityConfigurationRefactoringTests
         else actions.Should().BeEmpty();
     }
 
-    [Theory]
-    [DataInlineUnit("Sample.Infra", true)]
-    [DataInlineUnit("Other.Infra", false)]
-    public async Task Explicit_Domain_Attribute_On_Entity_Should_Enforce_Cross_Layer_Domain_Match(string infraName, bool offered)
-    {
-        using var workspace = new AdhocWorkspace();
-        var domain = AddDomainProject(workspace);
-        var entityDoc = domain.AddDocument("User.cs", """
-            namespace Sample.Domain.QA;
-            [DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain("QA", Domain = "Sample")]
-            public class User : DRN.Framework.SharedKernel.Domain.SourceKnownEntity { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
-            """, filePath: SourcePath("Sample.Domain", "QA", "User.cs"));
-        workspace.TryApplyChanges(entityDoc.Project.Solution).Should().BeTrue();
-
-        var infra = AddInfraProject(workspace, infraName, domain.Id)
-            .AddDocument("QAContext.cs", $$"""
-                namespace {{infraName}}.Databases.QA;
-                public class QAContext : DRN.Framework.EntityFramework.Context.DrnContext<QAContext>
-                {
-                    public QAContext() : base(null) { }
-                    public Microsoft.EntityFrameworkCore.DbSet<Sample.Domain.QA.User> Users { get; set; }
-                }
-                """, filePath: SourcePath(infraName, "Databases", "QA", "QAContext.cs")).Project;
-        workspace.TryApplyChanges(infra.Solution).Should().BeTrue();
-
-        var actions = await Actions(workspace.CurrentSolution.GetDocument(entityDoc.Id)!);
-        if (offered) actions.Should().ContainSingle();
-        else actions.Should().BeEmpty();
-    }
-
     [Fact]
-    public async Task Errored_SourceKnownSubdomain_And_Unowned_Aggregate_Should_Decline_Configuration()
+    public async Task Unowned_Aggregate_Should_Decline_Configuration()
     {
-        using var erroredWorkspace = new AdhocWorkspace();
-        var erroredEntity = CreateDocuments(erroredWorkspace);
-        var erroredSource = EntitySource.Replace("public class User",
-            "[DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain(\"QA\", Domain = MissingConst)]\npublic class User",
-            StringComparison.Ordinal);
-        erroredWorkspace.TryApplyChanges(erroredEntity.WithText(SourceText.From(erroredSource)).Project.Solution).Should().BeTrue();
-        (await Actions(erroredWorkspace.CurrentSolution.GetDocument(erroredEntity.Id)!)).Should().BeEmpty();
-
         using var unownedWorkspace = new AdhocWorkspace();
         var infra = AddInfraProject(unownedWorkspace);
         var entityDoc = infra.AddDocument("OrderEntity.cs", """

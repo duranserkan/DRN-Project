@@ -116,7 +116,7 @@ public sealed class RepositoryPairRefactoringProvider : CodeRefactoringProvider
         if (domainInfo.Role != "Domain" || !domainInfo.Layout.Valid || !ValidNamespace(domainInfo.Namespace) || domain.FilePath is null ||
             !TryFullPath(domain.FilePath, out var domainProjectPath)) return null;
         var domainInputs = await ReadInputsWithoutRoleOverrideAsync(domain, required: false, token);
-        if (domainInputs is null) return null;
+        if (domainInputs is null || IsDeclaredValue(domainInputs, entityName, token)) return null;
         var domainCompilation = await domain.GetCompilationAsync(token);
         if (domainCompilation?.GetTypeByMetadataName(entityName) is not { IsAbstract: false } entity || IsOpen(entity) || !IsPublicType(entity) ||
             !SymbolEqualityComparer.Default.Equals(entity.ContainingAssembly, domainCompilation.Assembly) ||
@@ -131,15 +131,13 @@ public sealed class RepositoryPairRefactoringProvider : CodeRefactoringProvider
         INamedTypeSymbol entity, string entityName, CancellationToken token)
     {
         var domainDocument = await ResolveEditableHomeAsync(domain, entity, rejectSpanErrors: true, token);
-        var conventionalOwner = ResolveNamespaceOwnerKey(entity, home.Info.Namespace, home.Info.Layout);
-        var ownerKey = conventionalOwner is null ? null : DeclaredOwner(entity, conventionalOwner, domainCompilation);
+        var ownerKey = ResolveNamespaceOwnerKey(entity, home.Info.Namespace, home.Info.Layout);
         if (domainDocument?.FilePath is null || !TryFullPath(domainDocument.FilePath, out var domainDocumentPath) ||
-            conventionalOwner is null || ownerKey is null || entity.ContainingNamespace.IsGlobalNamespace ||
-            !ownerKey.SameOwner(conventionalOwner) || UsesSubdomainAlias(domainInputs, ownerKey.Subdomain, token) ||
-            !OwnershipCompatible(domainInputs, entityName, ownerKey.Subdomain, token, out var domainExplicitDomain, ownerKey.DomainFilter)) return null;
+            ownerKey is null || entity.ContainingNamespace.IsGlobalNamespace ||
+            UsesSubdomainAlias(domainInputs, ownerKey.Subdomain, token)) return null;
         var metadata = ConventionGenerationPreflight.MetadataFromAssembly(entity.ContainingAssembly);
         if (!metadata.TryValidateProducerOwnership(entityName, ownerKey, out var producerExplicitDomain, home.Info)) return null;
-        ownerKey = ownerKey.WithExplicitDomain(domainExplicitDomain || producerExplicitDomain);
+        ownerKey = ownerKey.WithExplicitDomain(producerExplicitDomain);
         var domainNamespace = entity.ContainingNamespace.ToDisplayString();
         var domainRoot = Path.GetDirectoryName(home.ProjectPath)!;
         var stem = ConventionGenerationPreflight.EntityStem(entity.Name);
@@ -169,18 +167,13 @@ public sealed class RepositoryPairRefactoringProvider : CodeRefactoringProvider
         if (infraInfo.Role != "Infra" || !infraInfo.Layout.Valid || !ValidNamespace(infraInfo.Namespace) || infra.FilePath is null ||
             !TryFullPath(infra.FilePath, out var infraProjectPath)) return;
         var infraInputs = await ReadInputsWithoutRoleOverrideAsync(infra, required: false, token);
-        if (infraInputs is null) return;
+        if (infraInputs is null || IsDeclaredValue(infraInputs, domainAggregate.EntityName, token)) return;
         var compilation = await infra.GetCompilationAsync(token);
         var importedEntity = compilation?.GetTypeByMetadataName(domainAggregate.EntityName);
         if (compilation is null || importedEntity is null ||
             !importedEntity.ContainingAssembly.Identity.Equals(domainAggregate.Entity.ContainingAssembly.Identity) ||
             !compilation.IsSymbolAccessibleWithin(importedEntity, compilation.Assembly) ||
-            !Inherits(importedEntity, compilation.GetTypeByMetadataName("DRN.Framework.SharedKernel.Domain.AggregateRoot")) ||
-            !OwnershipCompatible(infraInputs, domainAggregate.EntityName, domainAggregate.Owner.Subdomain, token,
-                out var infraEntityExplicitDomain, domainAggregate.Owner.DomainFilter)) return;
-        var effectiveAggregate = infraEntityExplicitDomain
-            ? domainAggregate with { Owner = domainAggregate.Owner.WithExplicitDomain(true) }
-            : domainAggregate;
+            !Inherits(importedEntity, compilation.GetTypeByMetadataName("DRN.Framework.SharedKernel.Domain.AggregateRoot"))) return;
         if (InfraSymbols.TryCreate(compilation) is not { } symbols) return;
         var types = Types(compilation.Assembly.GlobalNamespace, token).ToArray();
         if (types.Any(type => RepositoryFor(type, symbols.ImportedContract, importedEntity))) return;
@@ -189,7 +182,7 @@ public sealed class RepositoryPairRefactoringProvider : CodeRefactoringProvider
                      IsPublicType(type) && type.AllInterfaces.Any(contractType => Same(contractType, symbols.ContextContract))))
         {
             token.ThrowIfCancellationRequested();
-            if (await TryCreateRepositoryCandidateAsync(effectiveAggregate, project, compilation, importedEntity, symbols, context, token) is { } candidate)
+            if (await TryCreateRepositoryCandidateAsync(domainAggregate, project, compilation, importedEntity, symbols, context, token) is { } candidate)
                 result.Add(candidate);
         }
     }
@@ -199,24 +192,16 @@ public sealed class RepositoryPairRefactoringProvider : CodeRefactoringProvider
         Compilation compilation, INamedTypeSymbol importedEntity, InfraSymbols symbols,
         INamedTypeSymbol context, CancellationToken token)
     {
-        var conventionalContextOwner = ResolveDatabaseOwner(context, project.Namespace, project.Layout);
-        var contextOwner = conventionalContextOwner is null ? null : DeclaredOwner(context, conventionalContextOwner, compilation);
+        var contextOwner = ResolveDatabaseOwner(context, project.Namespace, project.Layout);
         if (!DefaultDiscovery(context, compilation, token) || !EntityConfigurationRefactoringProvider.HasMembership(context, importedEntity, compilation) ||
-            conventionalContextOwner is null || contextOwner is null || !contextOwner.SameOwner(conventionalContextOwner) ||
+            contextOwner is null ||
             UsesSubdomainAlias(project.Inputs, contextOwner.Subdomain, token) ||
-            !context.Name.EndsWith("Context", StringComparison.Ordinal) || context.Name.Length <= 7 ||
-            !OwnershipCompatible(project.Inputs, MetadataName(context), contextOwner.Subdomain, token,
-                out var contextOwnershipExplicitDomain, contextOwner.DomainFilter)) return null;
-        var matchesContextName = ConventionNames.IsConventionalContextName(context.Name, contextOwner.Domain,
-            contextOwner.Subdomain, contextOwner.HasFolderDomain);
-        var aliasRequired = !matchesContextName && !ReasonedSymbolOwner(context, contextOwner, compilation);
+            !ConventionNames.IsConventionalContextName(context.Name, contextOwner.Domain, contextOwner.Subdomain, contextOwner.HasFolderDomain)) return null;
         var contextNamespace = context.ContainingNamespace.ToDisplayString();
         var contextDirectory = contextNamespace[(project.Namespace.Length + 1)..].Replace('.', '/');
         var conventionalDestination = contextDirectory + "/" + ConventionNames.Repositories;
-        if (!HasCompatibleRepositoryDestination(project.Inputs, (MetadataName(context), contextOwner, aliasRequired),
-                conventionalDestination, token, out var contextAttributeExplicitDomain)) return null;
-        var effectiveContextOwner = contextOwner.WithExplicitDomain(contextOwnershipExplicitDomain || contextAttributeExplicitDomain);
-        if (!effectiveContextOwner.MatchesAcrossLayers(domainAggregate.Owner)) return null;
+        if (!HasCompatibleRepositoryDestination(project.Inputs, MetadataName(context), conventionalDestination, token) ||
+            !contextOwner.MatchesAcrossLayers(domainAggregate.Owner)) return null;
         var contextDocument = await ResolveEditableHomeAsync(project.Project, context, rejectSpanErrors: true, token);
         if (contextDocument?.FilePath is null || !HasLogicalHome(project.Project, context, contextDirectory, project.Inputs, token)) return null;
         var repositoryNamespace = contextNamespace + "." + ConventionNames.Repositories;
@@ -267,58 +252,35 @@ public sealed class RepositoryPairRefactoringProvider : CodeRefactoringProvider
         }
     }
 
-    private static bool ReasonedSymbolOwner(INamedTypeSymbol type, OwnerKey owner, Compilation compilation)
-    {
-        var ownership = compilation.GetTypeByMetadataName(OwnershipAttributeMetadataName);
-        return type.GetAttributes().Any(attribute => Same(attribute.AttributeClass, ownership) &&
-            MatchesSubdomainAttribute(attribute, owner) && HasReason(attribute));
-    }
-
     private static bool RepositoryFor(INamedTypeSymbol type, INamedTypeSymbol contract, INamedTypeSymbol entity) =>
         type.AllInterfaces.Any(binding => Same(binding, contract) && SymbolEqualityComparer.Default.Equals(binding.TypeArguments[0], entity));
 
-    private static bool HasCompatibleRepositoryDestination(CompilationUnitSyntax root, (string Name, OwnerKey Owner, bool AliasRequired) context,
-        string conventionalDestination, CancellationToken token, out bool hasExplicitDomain)
+    private static bool HasCompatibleRepositoryDestination(CompilationUnitSyntax root, string contextName,
+        string conventionalDestination, CancellationToken token)
     {
-        hasExplicitDomain = false;
-        var declaredContext = false;
         foreach (var list in root.AttributeLists)
         {
             foreach (var attribute in list.Attributes)
             {
                 token.ThrowIfCancellationRequested();
                 if (list.Target?.Identifier.ValueText != "assembly") continue;
-                if (!TryReadContextRepositoryAttribute(attribute, context, conventionalDestination,
-                        ref declaredContext, ref hasExplicitDomain, token))
+                if (!TryReadContextRepositoryAttribute(attribute, contextName, conventionalDestination, token))
                     return false;
             }
         }
-        return !context.AliasRequired || declaredContext;
+        return true;
     }
 
     private static bool TryReadContextRepositoryAttribute(AttributeSyntax attribute,
-        (string Name, OwnerKey Owner, bool AliasRequired) context, string conventionalDestination,
-        ref bool declaredContext, ref bool hasExplicitDomain, CancellationToken token)
+        string contextName, string conventionalDestination, CancellationToken token)
     {
         if (ConventionInputSyntax.Kind(attribute) != ConventionInputSyntax.ContextKind ||
             attribute.ArgumentList is not { Arguments.Count: > 0 } arguments ||
-            ConventionInputSyntax.String(arguments.Arguments[0].Expression, token) != context.Name) return true;
-        declaredContext = true;
+            ConventionInputSyntax.String(arguments.Arguments[0].Expression, token) != contextName) return true;
         if (arguments.Arguments[0].NameEquals is not null || arguments.Arguments[0].NameColon is not null) return false;
-        if (!ValidateContextSubdomainAndAlias(arguments.Arguments, context.Owner, context.AliasRequired, token, out var attrExplicitDomain)) return false;
-        hasExplicitDomain |= attrExplicitDomain;
         return TryReadSingleOptionalField(arguments.Arguments, ConventionInputSyntax.RepositoriesField, token, out var destination) &&
                (destination.Length == 0 || destination.Replace('\\', '/') == conventionalDestination);
     }
-
-    private static bool ValidateContextSubdomainAndAlias(SeparatedSyntaxList<AttributeArgumentSyntax> arguments,
-        OwnerKey owner, bool aliasRequired, CancellationToken token, out bool hasExplicitDomain) =>
-        ContextOwnerCompatible(arguments, owner, token, out var hasDeclaredSubdomain, out hasExplicitDomain) &&
-        (!aliasRequired || hasDeclaredSubdomain && HasSingleNonBlankArgument(arguments, ConventionInputSyntax.ReasonField, token));
-
-    private static bool HasSingleNonBlankArgument(SeparatedSyntaxList<AttributeArgumentSyntax> arguments,
-        string name, CancellationToken token) =>
-        TryReadSingleOptionalField(arguments, name, token, out var value) && !string.IsNullOrWhiteSpace(value);
 
     private sealed record RepositoryCandidate(ProjectId InfraProject, string ContextName, string ContextType, string EntityType,
         string InterfaceName, string ClassName, string DomainNamespace, string InfraNamespace, string DomainPath, string InfraPath,

@@ -45,6 +45,24 @@ public sealed class SourceKnownConventionAnalyzerTests
     }
 
     [Fact]
+    public async Task Unresolved_Application_Interface_Return_Type_Should_Preserve_Independent_Diagnostics()
+    {
+        var library = Compilation("namespace Shared; public class LibraryMarker;").WithAssemblyName("Library");
+        var application = Compilation("""
+            namespace Shared { public class AppMarker; }
+            namespace Sample.Application.Sales
+            {
+                public interface IReader { Shared.Missing Read(); }
+            }
+            """).WithAssemblyName("Sample.Application").AddReferences(library.ToMetadataReference());
+        application.GetDiagnostics().Should().Contain(diagnostic => diagnostic.Id == "CS0234");
+        var diagnostics = await application.WithAnalyzers([new SourceKnownConventionAnalyzer()],
+            AnalyzerTestCompilation.ConventionOptions("Sample.Application")).GetAnalyzerDiagnosticsAsync();
+        diagnostics.Should().NotContain(diagnostic => diagnostic.Id == "AD0001");
+        diagnostics.Should().Contain(diagnostic => diagnostic.Id == "DRNCONVENTIONINPUT001");
+    }
+
+    [Fact]
     public async Task Standard_Diagnostic_Severity_Should_Suppress_Conventions_With_Invalid_Inputs()
     {
         var compilation = Compilation("""
@@ -71,7 +89,7 @@ public sealed class SourceKnownConventionAnalyzerTests
             [assembly: DRN.Conventions.Version("1")]
             [assembly: DRN.Conventions.Reference("Inventory", Stage = "Complete")]
             [assembly: DRN.Conventions.Path("Thing.cs", LogicalPath = "Other/Things/Thing.cs")]
-            [assembly: DRN.Conventions.Ownership("Sample.Domain.QA.Thing", Subdomain = "QA", Kind = "Entity")]
+            [assembly: DRN.Conventions.Ownership("Sample.Domain.QA.Thing", Kind = "Entity")]
             """ + "\n" + ConventionTestDependencies.Serialize(fixture.Records));
         var options = AnalyzerTestCompilation.ConventionOptions("Sample.Domain", files: input);
         var diagnostics = await AnalyzerTestCompilation.Analyze(fixture.Compilation, new SourceKnownConventionAnalyzer(), options);
@@ -126,10 +144,10 @@ public sealed class SourceKnownConventionAnalyzerTests
         var producer = Compilation("""
             [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "Sample.Domain")]
             [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.RootNamespace", "Sample.Domain")]
-            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Legacy.Models.Customer.Subdomain", "QA")]
-            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Legacy.Models.Customer.Kind", "Entity")]
-            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Legacy.Models.Customer.Reason", "Preserve a published model namespace while retaining QA ownership.")]
-            namespace Legacy.Models;
+            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.Customer.Subdomain", "Other")]
+            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.Customer.Kind", "Entity")]
+            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.Customer.Reason", "Preserve a published model namespace while retaining QA ownership.")]
+            namespace Sample.Domain.QA;
             public class Customer : DRN.Framework.SharedKernel.Domain.SourceKnownEntity { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
             """).WithAssemblyName("Published.Domain");
         producer.AssertNoCompilerErrors();
@@ -142,7 +160,7 @@ public sealed class SourceKnownConventionAnalyzerTests
         };
         var consumer = Compilation("""
             namespace Sample.Domain.Billing.Readers;
-            public class Reader { public Legacy.Models.Customer Read() => new(); }
+            public class Reader { public Sample.Domain.QA.Customer Read() => new(); }
             """, "Billing/Readers/Reader.cs").AddReferences(reference);
         consumer.AssertNoCompilerErrors();
         var fixture = ConventionTestDependencies.WithRequiredLayers(consumer, "Domain");
@@ -156,11 +174,11 @@ public sealed class SourceKnownConventionAnalyzerTests
         var diagnostic = diagnostics.Should().ContainSingle().Which;
         diagnostic.Id.Should().Be("DRNOWNERSHIP002");
         diagnostic.Severity.Should().Be(DiagnosticSeverity.Warning);
-        diagnostic.Properties["Entity"].Should().Be("Legacy.Models.Customer");
+        diagnostic.Properties["Entity"].Should().Be("Sample.Domain.QA.Customer");
         diagnostic.Properties["Consumer"].Should().Be("M:Sample.Domain.Billing.Readers.Reader.Read");
-        diagnostic.GetMessage().Should().Be("'Sample.Domain.Billing.Readers.Reader.Read()' in subdomain 'Billing' references entity 'Legacy.Models.Customer' from 'QA'. Use the entity's identifier or a contract from 'QA'.");
+        diagnostic.GetMessage().Should().Be("'Sample.Domain.Billing.Readers.Reader.Read()' in subdomain 'Billing' references entity 'Sample.Domain.QA.Customer' from 'QA'. Use the entity's identifier or a contract from 'QA'.");
         diagnostic.Location.SourceTree.Should().Be(consumer.SyntaxTrees.Single());
-        diagnostic.Location.SourceTree!.GetText().ToString(diagnostic.Location.SourceSpan).Should().Be("Legacy.Models.Customer");
+        diagnostic.Location.SourceTree!.GetText().ToString(diagnostic.Location.SourceSpan).Should().Be("Sample.Domain.QA.Customer");
     }
 
     [Fact]

@@ -153,8 +153,6 @@ public sealed class ConventionInfrastructureRulesTests
                     namespace Sample.Infra.Databases.Other;
                     public class InvalidContextNpgsqlDbContextOptionsAttribute : DRN.Framework.EntityFramework.Attributes.NpgsqlDbContextOptionsAttribute;
                     [InvalidContextNpgsqlDbContextOptions]
-                    [SourceKnownSubdomain("QA")]
-                    [SourceKnownSubdomain("Sales")]
                     public class InvalidContext() : DRN.Framework.EntityFramework.Context.DrnContext<InvalidContext>(null);
                     """, path: "InvalidContext.cs"));
         const string configName = "Sample.Infra.Databases.Other.Configurations.OrderConfig";
@@ -166,6 +164,10 @@ public sealed class ConventionInfrastructureRulesTests
         inputs.Add(PathInput("QAContext.cs", "Databases/QA/QAContext.cs"));
         inputs.Add(PathInput("SalesContext.cs", "Databases/Sales/SalesContext.cs"));
         inputs.Add(PathInput("InvalidContext.cs", "Databases/Other/InvalidContext.cs"));
+        inputs.Add(new ConventionInput("Context", "Sample.Infra.Databases.Other.InvalidContext",
+            ImmutableDictionary<string, string>.Empty.Add("Repositories", "Databases/Other/Repositories"), Location.None));
+        inputs.Add(new ConventionInput("Context", "Sample.Infra.Databases.Other.InvalidContext",
+            ImmutableDictionary<string, string>.Empty.Add("Repositories", "Other/Repositories"), Location.None));
         foreach (var contextName in contexts)
             inputs.Add(new ConventionInput("Configuration", configName,
                 ImmutableDictionary<string, string>.Empty.Add("Context", contextName), Location.None));

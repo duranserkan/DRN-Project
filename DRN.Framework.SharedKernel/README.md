@@ -58,12 +58,12 @@ Hosted requires direct project references to Application and Infra. Infra requir
 | **Root namespace** | The namespace from which placement is measured. For a participating project, `RootNamespace` matches the full project name, including case. The assembly name may differ. | `Sample.Infra` in `Sample.Infra.Databases.QA` |
 | **Project stem** | The segment that supplies the default domain in project layout. Use the module when present, otherwise the final segment of the organization alias. | `Orders` in `DRN.Nexus.Infra.Orders`, or `Nexus` in `DRN.Nexus.Infra` |
 | **Domain** | The top-level business boundary. The `Domain` layer holds its model. Other layers can serve the same boundary. | `Billing` in `Billing.Domain` and `Billing.Infra` |
-| **Subdomain** | A business capability or technical area within a domain. Its name normally comes from the owning namespace and folder. | `QA` in `Sample.Domain.QA.Tag` |
+| **Subdomain** | A business capability or technical area within a domain. Its name comes from the owning namespace and folder. | `QA` in `Sample.Domain.QA.Tag` |
 | **Domain layout** | `Project` (default) takes the domain from the project stem or an explicit `DrnDomain`. `Folders` takes the domain and subdomain from the first two ownership folders. In project layout, an explicit domain must match a named module. | For a Billing domain and Sales subdomain, the owner path is `Sales/` in project layout and `Billing/Sales/` in folder layout. |
 | **Owner / owner path** | The domain and subdomain responsible for a type. In a path such as `Databases/<owner>/`, substitute the subdomain in project layout or `<domain>/<subdomain>` in folder layout. The analyzer also tracks the declaring assembly and named module when comparing owners. | `Databases/QA/` or `Databases/Billing/Sales/` |
 | **Entity stem / role stem** | The type name with its role suffix removed. The entity stem names the entity's group folder inside its subdomain in both Domain and Contract. | `TagEntity` gives `Tag`, `CategoryDto` gives `Category`, and `SalesContext` gives `Sales`. |
 
-In the Sample app, `Sample.Domain/QA/Tag/TagEntity.cs` puts the `Tag` entity stem inside the `QA` subdomain. Its repository lives at `Sample.Infra/Databases/QA/Repositories/TagRepository.cs`. Both paths identify the same owner: domain `Sample`, subdomain `QA`. See [ownership and persistence](CONVENTIONS.md#ownership-and-persistence) for explicit subdomain mappings and cross-project ownership checks.
+In the Sample app, `Sample.Domain/QA/Tag/TagEntity.cs` puts the `Tag` entity stem inside the `QA` subdomain. Its repository lives at `Sample.Infra/Databases/QA/Repositories/TagRepository.cs`. Both paths identify the same owner: domain `Sample`, subdomain `QA`. See [ownership and persistence](CONVENTIONS.md#ownership-and-persistence) for layout rules and cross-project ownership checks.
 
 ## QuickStart: Beginner
 

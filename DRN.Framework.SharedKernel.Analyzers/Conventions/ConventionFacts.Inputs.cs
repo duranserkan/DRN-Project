@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis.CSharp;
-
 namespace DRN.Framework.SharedKernel.Analyzers.Conventions;
 
 internal sealed partial class ConventionFacts
@@ -25,7 +23,6 @@ internal sealed partial class ConventionFacts
         FindRoleOverlaps(ConventionInputSyntax.LogicalPathPrefixField, '/');
         _roles.RemoveAll(role => _invalidRoles.Contains(role));
 
-        PrepareAssemblyOwnershipAttributes();
     }
 
     private void ProcessInputRecord(ConventionInput input,
@@ -91,14 +88,12 @@ internal sealed partial class ConventionFacts
     private void ProcessOwnershipInput(ConventionInput input)
     {
         var type = Compilation.GetTypeByMetadataName(input.Identity);
-        var domain = input.Get(ConventionInputSyntax.DomainField);
         var kind = input.Get(ConventionInputSyntax.KindField);
-        if (type is null || (domain.Length > 0 && !SyntaxFacts.IsValidIdentifier(domain)) ||
-            !SyntaxFacts.IsValidIdentifier(input.Get(ConventionInputSyntax.SubdomainField)) ||
-            kind is not ("" or ConventionInputSyntax.EntityField or "Value") ||
+        if (type is null ||
+            kind is not (ConventionInputSyntax.EntityField or "Value") ||
             kind == "Value" && Symbols.IsPersistenceType(type, Cancellation))
         {
-            InvalidInput(input, "declared with an invalid symbol, subdomain or classification", "exact typed ownership mapping");
+            InvalidInput(input, "declared with an invalid symbol or classification", "exact type and Entity or Value classification");
             _invalidOwnershipNames.Add(input.Identity);
             return;
         }
@@ -114,47 +109,7 @@ internal sealed partial class ConventionFacts
             _invalidContextNames.Add(input.Identity);
             return;
         }
-        var domain = input.Get(ConventionInputSyntax.DomainField);
-        var subdomain = input.Get(ConventionInputSyntax.SubdomainField);
-        if (domain.Length > 0 && subdomain.Length == 0)
-        {
-            InvalidInput(input, "declared with a Domain without a Subdomain", "valid Subdomain alongside Domain");
-            _invalidContextNames.Add(input.Identity);
-            return;
-        }
-        if (domain.Length > 0 && !SyntaxFacts.IsValidIdentifier(domain) ||
-            subdomain.Length > 0 && !SyntaxFacts.IsValidIdentifier(subdomain))
-        {
-            InvalidInput(input, "declared with an invalid Domain or Subdomain", "valid C# identifiers for Domain and Subdomain");
-            _invalidContextNames.Add(input.Identity);
-            return;
-        }
         AddUnique(_contexts, _invalidContextNames, input.Identity, input);
-    }
-
-    private void PrepareAssemblyOwnershipAttributes()
-    {
-        foreach (var attribute in Compilation.Assembly.GetAttributes())
-        {
-            Cancellation.ThrowIfCancellationRequested();
-            if (!ConventionSymbols.Same(attribute.AttributeClass, Symbols.OwnershipAttribute)) continue;
-            if (attribute.AttributeConstructor is null || attribute.ConstructorArguments.Any(argument => argument.Kind == TypedConstantKind.Error)) continue;
-            var location = attribute.ApplicationSyntaxReference?.GetSyntax(Cancellation).GetLocation() ?? Microsoft.CodeAnalysis.Location.None;
-            if (attribute.ConstructorArguments is not [{ Value: INamedTypeSymbol external }, { Value: string owner }] ||
-                IsLocal(external) || !SyntaxFacts.IsValidIdentifier(owner) || string.IsNullOrWhiteSpace(Reason(attribute)) ||
-                Domain(attribute) is { Length: > 0 } externalDomain && !SyntaxFacts.IsValidIdentifier(externalDomain))
-            {
-                Diagnostics.Add(ConventionProject.InputIssue("assembly ownership", "malformed", "reasoned exact external type owner", location));
-                continue;
-            }
-            if (_externalOwners.TryGetValue(external.OriginalDefinition, out var previous) &&
-                (previous.ConstructorArguments[1].Value as string != owner || Domain(previous) != Domain(attribute)))
-            {
-                InvalidOwner(external, ConventionSymbols.MetadataName(external), "contradictory external ownership", location);
-                continue;
-            }
-            _externalOwners[external.OriginalDefinition] = attribute;
-        }
     }
 
     private void FindRoleOverlaps(string field, char separator)
