@@ -207,7 +207,8 @@ public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoring
             !OwnershipCompatible(applicationInputs, domain.RepositoryName, domain.Owner.Subdomain, token, out var appRepoExplicit, domain.Owner.DomainFilter))
             return null;
         var effectiveOwner = domain.Owner.WithExplicitDomain(appEntityExplicit || appRepoExplicit);
-        if (!applicationInfo.Layout.TryResolveTargetOwner(effectiveOwner, out var targetOwner)) return null;
+        if (!applicationInfo.Layout.TryResolveTargetOwner(effectiveOwner, out var targetOwner) ||
+            UsesSubdomainAlias(applicationInputs, targetOwner.Subdomain, token)) return null;
         var area = targetOwner.NamespacePrefix;
         var ns = applicationInfo.Namespace + ".Services." + area;
         if (!ValidNamespace(ns)) return null;

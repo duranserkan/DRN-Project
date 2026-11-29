@@ -12,9 +12,14 @@
     <BaseOutputPath>bin/$(MSBuildProjectName)/</BaseOutputPath>
     <BaseIntermediateOutputPath>obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
     <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
+    <_FixtureSharedKernelSource Condition="'$(MSBuildProjectName)' == 'ExternalSource' or '$(MSBuildProjectName)' == 'Consumer.Hosted.ExternalSource' or '$(MSBuildProjectName)' == 'SourceBridge'">true</_FixtureSharedKernelSource>
+    <_FixtureSharedKernelSource Condition="'$(MSBuildProjectName)' == 'Consumer.Contract' and ('$(DrnContractReference)' == 'DirectSource' or '$(DrnContractReference)' == 'TransitiveSource')">true</_FixtureSharedKernelSource>
   </PropertyGroup>
+  <ItemGroup>
+    <DrnSubdomainAlias Include="Dispatch" Subdomain="Shipments" />
+  </ItemGroup>
   <Import Project="$(DrnSourceRoot)/DRN.Framework.SharedKernel/buildTransitive/DRN.Framework.SharedKernel.props"
-          Condition="('$(MSBuildProjectName)' == 'ExternalSource' or '$(MSBuildProjectName)' == 'Consumer.Hosted.ExternalSource' or '$(MSBuildProjectName)' == 'SourceBridge') and '$(DrnSourceRoot)' != ''" />
+          Condition="'$(_FixtureSharedKernelSource)' == 'true' and '$(DrnSourceRoot)' != ''" />
   <PropertyGroup Condition="$(MSBuildProjectName.StartsWith('Consumer.Hosted.'))">
     <DefineConstants>$(DefineConstants);DRN_FIXTURE_$(MSBuildProjectName.Replace('Consumer.Hosted.', ''))</DefineConstants>
     <DefineConstants Condition="'$(DrnConventionFixtureSuppress)' == 'true'">$(DefineConstants);DRN_CONVENTION_EXCEPTION</DefineConstants>

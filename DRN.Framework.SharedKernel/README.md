@@ -180,6 +180,10 @@ Entity and aggregate base constructors accept an optional internal `long id = 0`
 
 The [diagnostic reference](CONVENTION-DIAGNOSTICS.md) groups all analyzer and generator rules by requirement and lists their severity settings.
 
+Declare legacy subdomain names once with `DrnSubdomainAlias` in shared `Directory.Build.props`. DRNSTRUCTURE009 checks handwritten types in Contract, Domain, Application services, Infra persistence and Hosted controllers. [Alias configuration and severity](CONVENTION-DIAGNOSTICS.md#drnstructure009-use-the-canonical-subdomain-name)
+
+DRNDTO004 places entity-owned requests and responses beside their DTO. Declare `DrnContractMessage` in the Contract project when a message has a different name or is shared across entities. [Message ownership examples](CONVENTION-DIAGNOSTICS.md#entity-dtos-and-public-contracts)
+
 The analyzer and code-fix assemblies target `net10.0` for IDE compiler-host compatibility. Runtime and application projects remain on `net11.0`. Tooling requires a .NET 10 or newer host with compatible Roslyn 5.12 APIs. An IDE worker's runtime is independent of the application's target framework. After rebuilding changed tooling assemblies, reload the solution if the IDE still reports assembly-load failures.
 
 #### Data classification

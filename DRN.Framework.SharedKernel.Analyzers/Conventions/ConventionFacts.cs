@@ -74,6 +74,7 @@ internal sealed partial class ConventionFacts
         Diagnostics.AddRange(project.Diagnostics);
         Diagnostics.AddRange(inputs.Diagnostics);
         PrepareInputs();
+        SubdomainAliases = ConventionSubdomainAliasAnalysis.ReadAliases(this);
     }
 
     internal Compilation Compilation { get; }
@@ -85,6 +86,7 @@ internal sealed partial class ConventionFacts
     internal ImmutableArray<INamedTypeSymbol> Types { get; }
     internal List<Diagnostic> Diagnostics { get; } = [];
     internal List<ConventionInput> Records { get; } = [];
+    internal IReadOnlyDictionary<string, string> SubdomainAliases { get; }
     internal Dictionary<INamedTypeSymbol, ConventionPersistenceAnalysis.ContextModel> ContextModels { get; } = new(SymbolEqualityComparer.Default);
     internal Dictionary<IMethodSymbol, bool> DefaultModelScans { get; } = new(SymbolEqualityComparer.Default);
     internal Dictionary<INamedTypeSymbol, ConventionRegistrationAnalysis.LifetimeAnalysis> Lifetimes { get; } = new(SymbolEqualityComparer.Default);
@@ -106,34 +108,26 @@ internal sealed partial class ConventionFacts
 
     internal bool TryGetDomainRelativeDirectory(string directory, out string relativeDirectory)
     {
+        var placement = ResolveDirectoryRole(directory);
+        relativeDirectory = placement.Role == ConventionArchitecture.Domain ? placement.RelativeDirectory : "";
+        return placement.Role == ConventionArchitecture.Domain;
+    }
+
+    internal (string Role, string RelativeDirectory) ResolveDirectoryRole(string directory)
+    {
         foreach (var invalid in _invalidRoles)
         {
             var prefix = ConventionProject.NormalizeSeparators(invalid.Get(ConventionInputSyntax.LogicalPathPrefixField));
             if (prefix.Length > 0 && (directory == prefix || directory.StartsWith(prefix + "/", StringComparison.Ordinal)))
-            {
-                relativeDirectory = "";
-                return false;
-            }
+                return ("", "");
         }
         foreach (var mapping in _roles)
         {
             var prefix = ConventionProject.NormalizeSeparators(mapping.Get(ConventionInputSyntax.LogicalPathPrefixField));
             if (directory != prefix && !directory.StartsWith(prefix + "/", StringComparison.Ordinal)) continue;
-            if (mapping.Identity != ConventionArchitecture.Domain)
-            {
-                relativeDirectory = "";
-                return false;
-            }
-            relativeDirectory = directory.Length == prefix.Length ? "" : directory[(prefix.Length + 1)..];
-            return true;
+            return (mapping.Identity, directory.Length == prefix.Length ? "" : directory[(prefix.Length + 1)..]);
         }
-        if (Project.Role == ConventionArchitecture.Domain)
-        {
-            relativeDirectory = directory;
-            return true;
-        }
-        relativeDirectory = "";
-        return false;
+        return (Project.Role, directory);
     }
 
     internal void ReportIncompleteContract(ISymbol reportingSymbol, ISymbol member, Location location)
@@ -634,9 +628,8 @@ internal sealed partial class ConventionFacts
 
     internal static int OwnerSegmentOffset(string role, string[] parts) =>
         parts.Length > 0 &&
-        (role == ConventionArchitecture.Hosted && parts[0] is "Controllers" or "Pages" ||
-         role == ConventionArchitecture.Application && parts[0] == "Services" ||
-         role == ConventionArchitecture.Infra && parts[0] == ConventionNames.Databases)
+        (ConventionArchitecture.SubdomainContainer(role) is { Length: > 0 } container && parts[0] == container ||
+         role == ConventionArchitecture.Hosted && parts[0] == "Pages")
             ? 1
             : 0;
 

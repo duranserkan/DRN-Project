@@ -34,6 +34,7 @@ public sealed class SourceKnownConventionAnalyzer : DiagnosticAnalyzer
         var exceptions = new ConventionExceptions(facts);
         ConventionOwnershipAnalysis.Analyze(facts);
         ConventionFolderStructureAnalysis.Analyze(facts);
+        ConventionSubdomainAliasAnalysis.Analyze(facts);
         var registrations = ConventionRegistrationAnalysis.ReadInputs(facts, requireModule: true);
         var calls = new ConventionCallSites(facts, registrations.NeedsComposition);
         ConventionPersistenceAnalysis.AnalyzeWithContexts(facts, calls);

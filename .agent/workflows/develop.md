@@ -90,7 +90,7 @@ Per PBI:
 
 1. Read target code and established patterns.
 2. Implement the smallest complete unit.
-3. Apply Clean Code and repository conventions.
+3. Apply Clean Code and repository conventions. Resolve findings in source. Follow the [exception approval rule](../../AGENTS.md#convention-exceptions) before applying any deviation.
 4. Add/update required tests.
    For new classification rules or rule files, follow the profile's classification maintenance route. Include compiler registration, runtime loading, deployment items, and matching/nonmatching tests when those consumers exist.
 5. Run build/tests only when the Command Execution Authorization Gate permits. Unit precedes integration.

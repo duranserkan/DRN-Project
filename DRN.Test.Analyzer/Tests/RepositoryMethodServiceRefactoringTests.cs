@@ -65,6 +65,20 @@ public sealed class RepositoryMethodServiceRefactoringTests
         (await Actions(workspace.CurrentSolution.GetDocument(repository.Id)!)).Count.Should().Be(offered ? 1 : 0);
     }
 
+    [Theory]
+    [DataInlineUnit("Sample.Application", false)]
+    [DataInlineUnit("Sample.Domain", true)]
+    public async Task Forwarding_Service_Checks_The_Alias_In_The_Project_Receiving_The_Service(string projectName, bool offered)
+    {
+        using var workspace = new AdhocWorkspace();
+        var repository = Create(workspace);
+        var project = workspace.CurrentSolution.Projects.Single(candidate => candidate.Name == projectName);
+        workspace.TryApplyChanges(project.WithSubdomainAlias("QA", "Shipping")).Should().BeTrue();
+        var actions = await Actions(workspace.CurrentSolution.GetDocument(repository.Id)!);
+        if (offered) actions.Should().ContainSingle();
+        else actions.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task Target_Without_Transient_Registration_Support_Should_Not_Offer_A_Service()
     {

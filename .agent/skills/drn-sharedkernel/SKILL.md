@@ -53,6 +53,8 @@ Installed `CONVENTIONS.md` owns roles, dependencies, ownership, domain layouts (
 
 Analyzer and code-fix assemblies target `net10.0` independently of `net11.0` apps. Keep packaged DLL paths aligned with tooling targets. Allocate the next 3-digit ID per prefix, reserve retired IDs, and register IDs in `AnalyzerReleases.Unshipped.md`, contract tests, and `CONVENTION-DIAGNOSTICS.md`.
 
+Declare `DrnSubdomainAlias` in shared build props for consistent subdomain naming across layers (DRNSTRUCTURE009). The installed diagnostic guide owns the mapping syntax and placement rules.
+
 `DRNDEPENDENCYINJECTION003` requires Hosted, Application, Infra, and Utils projects to declare a public top-level nongeneric static `*Module` class with a public static nongeneric `IServiceCollection` method scanning its own assembly via `AddServicesWithAttributes()`. Domain, Contract, SharedKernel, framework, and tests are excluded.
 
 Use [Roslyn performance guidance](../basic-agentic-development/SKILL.md#roslyn-analyzers-and-generators) for compilation-scoped reuse and cancellation checks before cache hits. Share lifetime facts across registration rules. Custom nongeneric attributes prove service binding via source-visible explicit constructor forwarding to `LifetimeAttribute`.

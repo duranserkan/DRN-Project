@@ -90,6 +90,12 @@ internal static class AnalyzerTestCompilation
         return new ConfigOptionsProvider(new ConfigOptions(values));
     }
 
+    internal static Solution WithSubdomainAlias(this Project project, string alias, string canonical) =>
+        project.AddAdditionalDocument("DrnConventionInputs.g.cs", $"""
+            [assembly: DRN.Conventions.Version("1")]
+            [assembly: DRN.Conventions.SubdomainAlias("{alias}", Subdomain = "{canonical}")]
+            """).Project.Solution;
+
     internal static Solution WithFoldersLayout(this Solution solution)
     {
         var layoutConfig = SourceText.From("is_global = true\nbuild_property.DrnDomainLayout = Folders\n");

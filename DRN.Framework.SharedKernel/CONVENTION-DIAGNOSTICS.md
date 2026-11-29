@@ -17,7 +17,7 @@ The rules from Architecture through Convention exceptions default to Warning in 
 | DRNDTO001 | DRN.Conventions.Contract | A concrete, closed Domain `SourceKnownEntity` overrides public parameterless instance `ToDto()` returning its matching public Contract DTO. Return the DTO directly with `new(this)` or the equivalent explicit constructor. |
 | DRNDTO002 | DRN.Conventions.Structure | Place the DTO under the owning `(Domain, Subdomain)` and plural entity folder, for example `QA/Categories/CategoryDto.cs`. DRNSTRUCTURE001 checks the logical path against the namespace. |
 | DRNDTO003 | DRN.Conventions.Contract | Preserve each positive Personal and Sensitive classification on the corresponding DTO or Contract `*Response` property. Checks object initializers, record `with`-expressions, positional/constructor arguments matched to destination properties, nested entity/DTO property chains (such as `entity.Model.StringValue`, `dto.Contact.Email`, and LINQ extension chains such as `entity.Contacts.First().Email`), and projections inside `abstract`, generic, and nested-in-generic types across `Application`, `Contract`, `Domain`, `Hosted`, and `Infra`. Unassigned DTO properties use the same-name entity property when one exists. |
-| DRNDTO004 | DRN.Conventions.Structure | Place a public entity-prefixed `Request` or `Response` beside its DTO in the same namespace and logical compile folder. |
+| DRNDTO004 | DRN.Conventions.Structure | Place an entity-owned `*Request` or `*Response` in its DTO's namespace and logical compile folder. Shared messages may live at subdomain scope. |
 | DRNDTO005 | DRN.Conventions.Contract | Do not return, accept, inherit from, or nest a `Dto` in public Contract messages or controller endpoints. Checks inherited bases (including closed-generic, non-Contract, and referenced bases), implemented generic interfaces, generic containing types, referenced `Application`, `Contract`, `Domain`, `Hosted`, and `Infra` wrappers, write-only public properties, and `[ProducesResponseType]` metadata on untyped `IActionResult`/`ActionResult`/`IResult` actions. Honors `[NonAction]` and `[NonController]`, and excludes `[FromServices]` and `[FromKeyedServices]` parameters. Bounded to static signatures and metadata. See [DRNARCHITECTURE001](#drnarchitecture001-review-incomplete-public-contract-inspection) for the shared traversal limit. |
 | DRNDTO006 | DRN.Conventions.Contract | Use explicit Contract `*Request` and `*Response` types on public endpoints across return types (including standard collection wrappers such as `IAsyncEnumerable<T>` and `ImmutableArray<T>`), `[ProducesResponseType]` metadata, and request parameters (including complex `[FromQuery]` models and inferred JSON bodies on `[ApiController]` actions). Parameters injected with `[FromServices]` or `[FromKeyedServices]` are exempt. On ordinary `ControllerBase` controllers, `Contract`, `Application`, `object`, and `dynamic` payloads require explicit Contract messages while `Hosted`-local operational models (such as `ClientErrorPayload`) remain exempt. Route-only GETs, status-only `StatusCodeResult` subclasses (such as `OkResult` and 204 `NoContentResult`), untyped `IActionResult`/`ActionResult`/`IResult`, allowlisted scalar types, files, `ProblemDetails`, and pagination models are exempt. |
 
@@ -28,7 +28,19 @@ To escalate `DRNDTO001` (or any convention diagnostic) to a build error in proje
 dotnet_diagnostic.DRNDTO001.severity = error
 ```
 
-DRNDTO004 matches the declared type name against public entity DTOs in the same Contract project and subdomain. The longest prefix at a PascalCase word boundary determines the owner. With only `ProductDto`, `ProductBatchRequest` belongs in `Products/`. Adding `ProductBatchDto` makes `ProductBatches/` its destination. `OrderDto` matches `OrderResponse` and leaves `OrderingRequest` unmatched. A request or response can define its own payload.
+DRNDTO004 matches public request and response names against public entity DTOs in the same Contract project, domain and subdomain. Configured subdomain aliases share their canonical root for this lookup. The longest DTO stem at a PascalCase word boundary wins. If there is no leading match, the rule tries the name after `Create`, `Get`, `Update` or `Delete`. For example, `GetProductBatchRequest` belongs beside `ProductBatchDto` when both `ProductDto` and `ProductBatchDto` exist. `OrderingRequest` does not match `OrderDto`. DTOs with the same stem, namespace and logical folder share one destination. A message may stay at subdomain scope when its name has no match or its longest matches have different destinations.
+
+Use `DrnContractMessage` in the defining Contract project to declare the owner by exact CLR metadata name, or mark a message as shared. The explicit declaration takes precedence over the name convention and also supports internal messages. A DTO target must be a local, public, concrete `*Dto` derived from the framework `Dto`. Invalid or contradictory declarations report `DRNCONVENTIONINPUT001`.
+
+```xml
+<ItemGroup>
+  <DrnContractMessage Include="Freight.Contract.Shipping.ReleaseWindowRequest"
+                      Dto="Freight.Contract.Shipping.Parcels.ParcelDto" />
+  <DrnContractMessage Include="Freight.Contract.Shipping.ParcelOverviewResponse" Shared="true" />
+</ItemGroup>
+```
+
+The placement check follows the DTO's actual namespace and logical `Compile` or `Link` folder. A separate file in the same folder is valid. If a handwritten DTO declaration uses a forbidden subdomain alias, move the DTO to the canonical location first. DRNDTO004 resumes checking its inferred and explicitly mapped messages after the move. Update explicit CLR metadata names when moving types between namespaces. DRNDTO002 governs the DTO's own entity folder. DRNSTRUCTURE009 still checks shared messages for a forbidden subdomain alias.
 
 These conventions default to Warning. A projection can expose only the inherited DTO metadata. Domain members can be omitted. A name-rule exemption such as `[Sensitive(false)]` does not preserve a positive classification.
 
@@ -346,6 +358,40 @@ Roslyn category: `DRN.Conventions.Structure`.
 
 Enforces the folders-only Domain grouping, project-root, and subdomain `_Shared` value-object rules in [ownership and persistence](CONVENTIONS.md#ownership-and-persistence). Placement is verified through logical `Compile`/`Link` paths across handwritten files and partial declarations, including split-role projects with a `Domain` `LogicalPathPrefix`. `_Shared` matching is case-insensitive and allows only canonical `_Shared` at the single subdomain level. Generated files are ignored. Intentional exceptions use the type's documentation comment ID, or the file's logical path (`SymbolTarget="<LogicalPath>"`) for zero-type files.
 
+### DRNSTRUCTURE009: Use the canonical subdomain name
+
+Roslyn category: `DRN.Conventions.Structure`.
+
+> Type '{0}' uses a noncanonical subdomain. Its {1}.
+
+Declare each alias in the application's shared `Directory.Build.props`. Use one case-sensitive C# identifier for the alias and one for its canonical subdomain.
+
+```xml
+<ItemGroup>
+  <DrnSubdomainAlias Include="Dispatch" Subdomain="Shipments" />
+</ItemGroup>
+```
+
+Several aliases can point directly to `Shipments`. `DRNCONVENTIONINPUT001` flags invalid identifiers, self-aliases, and any mapping whose target is itself a declared alias, including cycles. IDE generation requires every alias in the supplied inputs to point directly to a canonical subdomain. Repeating an identical mapping is valid. Giving the same alias two different targets reports `DRNCONVENTIONINPUT001` and rejects the entire input file.
+
+Each handwritten declaration using an alias receives a warning at its type name. An unrecognized `DrnDomainLayout` reports `DRNCONVENTIONINPUT001` and defers alias placement checks until the layout is valid. The same mapping applies to these folder and namespace positions in each layer.
+
+| Layer | Subdomain position in project layout | Valid example |
+|---|---|---|
+| Contract | `<subdomain>/` | `Shipments/Shipments/ShipmentDto.cs` |
+| Domain | `<subdomain>/` | `Shipments/Dispatch/DispatchEntity.cs` |
+| Application | `Services/<subdomain>/` | `Services/Shipments/BookingService.cs` |
+| Infra | `Databases/<subdomain>/` | `Databases/Shipments/Repositories/ParcelRepository.cs` |
+| Hosted | `Controllers/<subdomain>/` | `Controllers/Shipments/ParcelController.cs` |
+
+In `Folders` layout, the domain immediately precedes the subdomain. For example, `Services/Freight/Dispatch/` reports the alias and `Services/Dispatch/Shipments/` is valid. Entity folders, type names, URL templates and Razor Pages route folders such as `Pages/Dispatch/` retain their own naming conventions. DRNDTO002 and DRNDTO004 continue to govern DTO and related message placement.
+
+Folder and namespace are checked independently against their role prefixes, including split-role mappings. The folder comes from the logical `Compile` path relative to `MSBuildProjectDirectory`, including any explicit `Link`. A missing logical path still allows a namespace warning. A declaration using an alias in both places gets one warning identifying both.
+
+SharedKernel supplies the analyzer to direct and transitive NuGet consumers through its `buildTransitive` targets. Source consumers use the shared `Directory.Build.targets` import for direct and transitive project references. External source checkouts need that import at their own common build root.
+
+The default severity is Warning. In warnings-as-errors projects, append `DRNSTRUCTURE009` to `WarningsNotAsErrors` during migration, then remove that ID to enforce the rule. Projects with other warning policies can set `dotnet_diagnostic.DRNSTRUCTURE009.severity = error` under `[*.cs]` in their `.editorconfig`.
+
 ## EF Core persistence
 
 ### DRNPERSISTENCE001: Provide supported context construction
@@ -548,6 +594,8 @@ Roslyn category: `DRN.Conventions.Configuration`.
 > Convention input '{0}' is {1}. {2}.
 
 For a context/subdomain mismatch, prefer either conventional alignment before an alias: `DataProtection` with `DataProtectionContext`, or `DrnDataProtection` with `DrnDataProtectionContext`, with matching namespace and folder. Use a reasoned mapping only for an intentional exception.
+
+For a `DrnSubdomainAlias` error, check both identifiers and map each alias directly to its canonical subdomain. See the [alias declaration rules](#drnstructure009-use-the-canonical-subdomain-name).
 
 Use `<organization alias>.<layer>[.<module>]` and set `RootNamespace` to the exact project name. For example, `DRN.Nexus.Infra` and `Acme.Infra.Orders` may coexist. A layer needs a preceding alias and allows one optional module. Multiple recognized layers and mismatched root namespaces are invalid. Projects such as `Acme.Telemetry` have no recognized layer and skip this convention. The analyzer also reports conflicting owners, overlapping role mappings, invalid logical paths and missing reference evidence. See [project identity by convention](CONVENTIONS.md#project-identity-by-convention).
 

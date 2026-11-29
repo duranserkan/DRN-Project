@@ -63,7 +63,7 @@ In Domain, override `SourceKnownEntity.ToDto()` covariantly with `public overrid
 
 ## API Integration
 
-Use explicit Contract `*Request` and `*Response` types on public endpoints instead of returning, accepting, inheriting from, or nesting a `Dto` (DRNDTO005 and DRNDTO006). Route-only GETs need no empty request body, and 204 responses need no response body. Apply `[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]` on strict Request types to reject unexpected caller fields, and use nullable properties where presence must be tracked. Keep entity-prefixed public requests and responses beside the matching DTO (DRNDTO004).
+Use explicit Contract `*Request` and `*Response` types on public endpoints instead of returning, accepting, inheriting from, or nesting a `Dto` (DRNDTO005 and DRNDTO006). Route-only GETs need no empty request body, and 204 responses need no response body. Apply `[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]` on strict Request types to reject unexpected caller fields, and use nullable properties where presence must be tracked. Keep entity-owned messages beside their DTO. Use `DrnContractMessage` for explicit ownership or shared messages (DRNDTO004).
 
 Use paged collection endpoints by default. Accept `PaginationOptions` from the query for flat initial GET (`GET Paginate`) and `PaginationRequest` for query or POST continuation (`GET` root and `POST Paginate`). For an individual item accept a GUID and delegate response mapping through `ISourceKnownService<TEntity, TResponse>` in a service-backed `SourceKnown*Controller`. Map custom pages with `result.ToModel(...)` or `CreateResponsesAsync`. Enumerate the full dataset only when explicitly requested.
 

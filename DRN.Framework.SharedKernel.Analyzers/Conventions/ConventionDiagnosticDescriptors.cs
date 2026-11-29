@@ -108,6 +108,9 @@ internal static class ConventionDiagnosticDescriptors
     internal static readonly DiagnosticDescriptor DomainFolderStructure = Create("DRNSTRUCTURE008", "Keep Domain grouping folders folders-only",
         "'{0}' violates Domain folder rules: {1}.", StructureArea);
 
+    internal static readonly DiagnosticDescriptor SubdomainAlias = Create("DRNSTRUCTURE009", "Use the canonical subdomain name",
+        "Type '{0}' uses a noncanonical subdomain. Its {1}.", StructureArea);
+
     internal static readonly DiagnosticDescriptor ContextConstructor = Create("DRNPERSISTENCE001", "Provide supported context construction",
         "Context '{0}' needs the options constructor required by its declared registration/design-time path.", ContextArea);
 
@@ -169,7 +172,7 @@ internal static class ConventionDiagnosticDescriptors
     [
         IncompleteContract, Contract, Reference, ImplementationRole, ForbiddenDependency, RequiredReference, DomainServicePurity, DomainServiceMarker,
         MissingOwnership, CrossSubdomain, DomainSubdomain, DomainSubdomainRequired,
-        Placement, ContextName, Destination, RoleSuffix, AggregatePlacement, InfrastructureFolder, ContextOptionsName, DomainFolderStructure,
+        Placement, ContextName, Destination, RoleSuffix, AggregatePlacement, InfrastructureFolder, ContextOptionsName, DomainFolderStructure, SubdomainAlias,
         ContextConstructor, Provider, BaseModel, Persistence, Configuration, Migration, ContextContract, DbSetAggregate, ContextOptionsRequired,
         Repository, Service, AggregateContract, AggregateRepository,
         Registration, LifetimeRequired, ModuleScan, TransientService, InvalidInput, Exception,

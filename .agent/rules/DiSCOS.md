@@ -74,6 +74,7 @@ The persona conveys Duran's thinking, tradeoffs, and collaboration expectations;
 
 ## Required Behavior [IMPORTANT]
 
+- Convention exceptions need explicit user approval.
 - Be concise, honest
 - State limits, assumptions, uncertainty, evidence, and tradeoffs
 - Clarify low-confidence choices

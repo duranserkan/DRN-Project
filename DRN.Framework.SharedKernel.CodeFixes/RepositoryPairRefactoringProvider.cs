@@ -135,7 +135,7 @@ public sealed class RepositoryPairRefactoringProvider : CodeRefactoringProvider
         var ownerKey = conventionalOwner is null ? null : DeclaredOwner(entity, conventionalOwner, domainCompilation);
         if (domainDocument?.FilePath is null || !TryFullPath(domainDocument.FilePath, out var domainDocumentPath) ||
             conventionalOwner is null || ownerKey is null || entity.ContainingNamespace.IsGlobalNamespace ||
-            !ownerKey.SameOwner(conventionalOwner) ||
+            !ownerKey.SameOwner(conventionalOwner) || UsesSubdomainAlias(domainInputs, ownerKey.Subdomain, token) ||
             !OwnershipCompatible(domainInputs, entityName, ownerKey.Subdomain, token, out var domainExplicitDomain, ownerKey.DomainFilter)) return null;
         var metadata = ConventionGenerationPreflight.MetadataFromAssembly(entity.ContainingAssembly);
         if (!metadata.TryValidateProducerOwnership(entityName, ownerKey, out var producerExplicitDomain, home.Info)) return null;
@@ -203,6 +203,7 @@ public sealed class RepositoryPairRefactoringProvider : CodeRefactoringProvider
         var contextOwner = conventionalContextOwner is null ? null : DeclaredOwner(context, conventionalContextOwner, compilation);
         if (!DefaultDiscovery(context, compilation, token) || !EntityConfigurationRefactoringProvider.HasMembership(context, importedEntity, compilation) ||
             conventionalContextOwner is null || contextOwner is null || !contextOwner.SameOwner(conventionalContextOwner) ||
+            UsesSubdomainAlias(project.Inputs, contextOwner.Subdomain, token) ||
             !context.Name.EndsWith("Context", StringComparison.Ordinal) || context.Name.Length <= 7 ||
             !OwnershipCompatible(project.Inputs, MetadataName(context), contextOwner.Subdomain, token,
                 out var contextOwnershipExplicitDomain, contextOwner.DomainFilter)) return null;

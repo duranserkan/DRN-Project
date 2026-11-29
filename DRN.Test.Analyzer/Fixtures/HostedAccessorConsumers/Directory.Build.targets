@@ -3,7 +3,7 @@
   <Import Project="$(DrnSourceRoot)/DRN.Framework.Hosting/buildTransitive/DRN.Framework.Hosting.targets"
           Condition="('$(MSBuildProjectName)' == 'ExternalSource' or '$(MSBuildProjectName)' == 'Consumer.Hosted.ExternalSource') and '$(DrnSourceRoot)' != ''" />
   <Import Project="$(DrnSourceRoot)/DRN.Framework.SharedKernel/buildTransitive/DRN.Framework.SharedKernel.targets"
-          Condition="('$(MSBuildProjectName)' == 'ExternalSource' or '$(MSBuildProjectName)' == 'Consumer.Hosted.ExternalSource' or '$(MSBuildProjectName)' == 'SourceBridge') and '$(DrnSourceRoot)' != ''" />
+          Condition="'$(_FixtureSharedKernelSource)' == 'true' and '$(DrnSourceRoot)' != ''" />
   <PropertyGroup Condition="$(MSBuildProjectName.StartsWith('Consumer.Hosted.'))">
     <_FixtureProbeLink>QA/ConventionProbe.cs</_FixtureProbeLink>
     <_FixtureProbeLink Condition="'$(DrnConventionLinkCase)' == 'Traversal'">../QA/ConventionProbe.cs</_FixtureProbeLink>
@@ -27,6 +27,7 @@
     <ItemGroup>
       <_FixturePathProbe Include="@(_DrnConventionInput)" Condition="'%(_DrnConventionInput.Identity)' == 'DRN.Conventions.Path' and '%(_DrnConventionInput.LogicalPath)' == 'PathProbe.cs'" />
       <_FixtureLinkedProbe Include="@(_DrnConventionInput)" Condition="'%(_DrnConventionInput.Identity)' == 'DRN.Conventions.Path' and '%(_DrnConventionInput.LogicalPath)' == '$(_FixtureProbeLink)'" />
+      <_FixtureSubdomainAlias Include="@(_DrnConventionInput)" Condition="'%(_DrnConventionInput.Identity)' == 'DRN.Conventions.SubdomainAlias' and '%(_DrnConventionInput._Parameter1)' == 'Dispatch' and '%(_DrnConventionInput.Subdomain)' == 'Shipments'" />
       <_FixtureGeneratedPath Include="@(_DrnConventionCompile)"
                              Condition="'%(_DrnConventionCompile.Link)' == '' and $([System.String]::Copy('%(_DrnConventionCompile.FullPath)').StartsWith('$(_DrnConventionIntermediateDirectory)', System.StringComparison.$(_DrnConventionPathComparison)))" />
       <_FixtureGeneratedCompile Include="@(Compile)"
@@ -40,6 +41,7 @@
     </ItemGroup>
     <Error Condition="'@(_FixturePathProbe->Count())' != '1'" Text="In-project source must have one normalized project-relative Path record." />
     <Error Condition="'@(_FixtureLinkedProbe->Count())' != '1'" Text="Handwritten linked source must retain its explicit logical path." />
+    <Error Condition="'@(_FixtureSubdomainAlias->Count())' != '1'" Text="Hosted must receive the same Dispatch to Shipments mapping as Contract from the shared build props." />
     <Error Condition="'@(_FixtureGeneratedPath)' != ''" Text="Intermediate generated source must not contribute logical-path records." />
     <Error Condition="'@(_FixtureGeneratedCompile)' == ''" Text="Generated sources must remain in Compile for semantic analysis." />
     <Error Condition="'@(_FixtureMissingCompile)' != ''" Text="Logical-path filtering must not remove any original Compile item." />
@@ -49,9 +51,15 @@
            Text="Resolved reference records must match ReferencePathWithRefAssemblies." />
   </Target>
   <Target Name="ValidateConsumerFixtureInputs" BeforeTargets="CollectPackageReferences;PrepareForBuild">
-    <Error Condition="('$(MSBuildProjectName)' == 'DirectPackage' or '$(MSBuildProjectName)' == 'Consumer.Hosted.DirectPackage' or '$(MSBuildProjectName)' == 'PackageBridge') and '$(DrnHostingPackageVersion)' == ''"
-           Text="Set DrnHostingPackageVersion to the version of the locally produced Hosting package under test." />
-    <Error Condition="('$(MSBuildProjectName)' == 'ExternalSource' or '$(MSBuildProjectName)' == 'Consumer.Hosted.ExternalSource' or '$(MSBuildProjectName)' == 'SourceBridge') and '$(DrnSourceRoot)' == ''"
+    <Error Condition="'$(MSBuildProjectName)' == 'Consumer.Contract' and
+                      '$(DrnContractReference)' != 'DirectPackage' and '$(DrnContractReference)' != 'TransitivePackage' and
+                      '$(DrnContractReference)' != 'DirectSource' and '$(DrnContractReference)' != 'TransitiveSource'"
+           Text="Set DrnContractReference to DirectPackage, TransitivePackage, DirectSource, or TransitiveSource for Consumer.Contract." />
+    <Error Condition="'$(DrnHostingPackageVersion)' == '' and
+                      ('$(MSBuildProjectName)' == 'DirectPackage' or '$(MSBuildProjectName)' == 'Consumer.Hosted.DirectPackage' or '$(MSBuildProjectName)' == 'PackageBridge' or
+                       ('$(MSBuildProjectName)' == 'Consumer.Contract' and ('$(DrnContractReference)' == 'DirectPackage' or '$(DrnContractReference)' == 'TransitivePackage')))"
+           Text="Set DrnHostingPackageVersion to the version of the locally produced DRN packages under test." />
+    <Error Condition="'$(_FixtureSharedKernelSource)' == 'true' and '$(DrnSourceRoot)' == ''"
            Text="Set DrnSourceRoot to the absolute DRN source repository path." />
   </Target>
 </Project>

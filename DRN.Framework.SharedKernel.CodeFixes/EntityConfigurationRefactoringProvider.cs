@@ -176,7 +176,7 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
             context.DeclaringSyntaxReferences.Length == 0) return null;
         var contextNamespace = context.ContainingNamespace.ToDisplayString();
         var contextOwner = ResolveDatabaseOwner(context, home.Namespace, home.Layout);
-        if (!ValidNamespace(contextNamespace) || contextOwner is null ||
+        if (!ValidNamespace(contextNamespace) || contextOwner is null || UsesSubdomainAlias(infraInputs, contextOwner.Subdomain, token) ||
             ResolveCompatibleContextOwner(context, contextOwner, infraInputs, compilation, token) is not { } effectiveContextOwner ||
             !effectiveContextOwner.MatchesAcrossLayers(entityOwner)) return null;
         var stem = ConventionGenerationPreflight.EntityStem(entity.Name);

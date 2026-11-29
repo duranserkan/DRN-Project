@@ -42,6 +42,12 @@ Partial syncs of shared features, UI, rules, or authentication flows are support
 
 Apply TRIZ before tradeoffs. Priority Stack: Security > Correctness > Clarity > Simplicity > Performance.
 
+### Reuse published packages
+
+When a compatible published package supplies the shared behavior, consume its public API through a package reference. Check the version resolved by the target and the API it exposes. Reuse an existing reference where possible. If the target needs a new or updated reference, include the dependency and its lockfile changes in the preview.
+
+Trace callers through the target's normal entry point. Keep only the integration code needed for target-specific behavior, such as a route or configuration. Identify local implementations the package supersedes and review their removal under the existing deletion rules. Record any behavior difference or missing package capability that justifies retaining local code.
+
 ## 4. Approval Subjects
 
 All subjects use UTF-8 with LF endings and a trailing LF.

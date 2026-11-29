@@ -271,6 +271,51 @@ public sealed class ConventionInputTests
     }
 
     [Fact]
+    public void Repeated_Subdomain_Aliases_Are_Idempotent_And_Conflicting_Targets_Reject_The_Fragment()
+    {
+        const string version = """[assembly: DRN.Conventions.Version("1")]""";
+        const string alias = """[assembly: DRN.Conventions.SubdomainAlias("Dispatch", Subdomain = "Shipments")]""";
+        var repeated = Read(version + alias + alias);
+        repeated.Diagnostics.Should().BeEmpty();
+        repeated.Records.Should().ContainSingle(record => record.Kind == "SubdomainAlias");
+
+        var conflict = Read(version + alias + """[assembly: DRN.Conventions.SubdomainAlias("Dispatch", Subdomain = "Orders")]""");
+        conflict.Records.Should().BeEmpty();
+        var diagnostic = conflict.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("DRNCONVENTIONINPUT001");
+        diagnostic.GetMessage().Should().Contain("contradictory");
+    }
+
+    [Fact]
+    public void Equivalent_Shared_Message_Declarations_Preserve_The_Other_Convention_Inputs()
+    {
+        const string records = """
+            [assembly: DRN.Conventions.ContractMessage("Freight.Contract.Shipping.WindowRequest", Shared = "True")]
+            [assembly: DRN.Conventions.Path("Window.cs", LogicalPath = "Shipping/Window.cs")]
+            [assembly: DRN.Conventions.ContractMessage("Freight.Contract.Shipping.WindowRequest", Shared = "true")]
+            """;
+        var inputs = Read("""[assembly: DRN.Conventions.Version("1")]""" + "\n" + records);
+        inputs.Diagnostics.Should().BeEmpty();
+        inputs.Records.Select(input => input.Kind).Should().BeEquivalentTo("Version", "ContractMessage", "Path");
+        inputs.Records.Single(input => input.Kind == "ContractMessage").Get("Shared").Should().Be("true");
+        SupportsGeneration(records).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_Contract_Message_Cannot_Have_Both_Shared_And_Entity_Ownership_Records()
+    {
+        var inputs = Read("""
+            [assembly: DRN.Conventions.Version("1")]
+            [assembly: DRN.Conventions.ContractMessage("Freight.Contract.Shipping.WindowRequest", Shared = "true")]
+            [assembly: DRN.Conventions.ContractMessage("Freight.Contract.Shipping.WindowRequest", Dto = "Freight.Contract.Shipping.Parcels.ParcelDto")]
+            """);
+        inputs.Records.Should().BeEmpty();
+        var diagnostic = inputs.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("DRNCONVENTIONINPUT001");
+        diagnostic.GetMessage().Should().Contain("contradictory");
+    }
+
+    [Fact]
     public void Record_Limit_Should_Count_Identical_Records_Before_Deduplication()
     {
         var source = "[assembly: DRN.Conventions.Version(\"1\")]" + string.Concat(Enumerable.Repeat(
@@ -290,8 +335,34 @@ public sealed class ConventionInputTests
     [DataInline("[assembly: DRN.Conventions.Ownership(\"Sample.User\", Subdomain = \"QA\", Kind = \"Helper\")]", false)]
     [DataInline("[assembly: DRN.Conventions.Registration(\"Sample.Service\", Service = \"\")]", false)]
     [DataInline("[assembly: DRN.Conventions.Configuration(\"Sample.Mapping\", Context = \"\")]", false)]
+    [DataInline("""[assembly: DRN.Conventions.SubdomainAlias("Dispatch", Subdomain = "Shipments")]""", true)]
+    [DataInline("""[assembly: DRN.Conventions.SubdomainAlias("Dispatch")]""", false)]
+    [DataInline("""[assembly: DRN.Conventions.SubdomainAlias("Order.Dispatch", Subdomain = "Shipments")]""", false)]
+    [DataInline("""[assembly: DRN.Conventions.SubdomainAlias("Dispatch", Subdomain = "Order.Shipments")]""", false)]
+    [DataInline("""[assembly: DRN.Conventions.SubdomainAlias("Dispatch", Subdomain = "Dispatch")]""", false)]
+    [DataInline("[assembly: DRN.Conventions.ContractMessage(\"Freight.WindowRequest\", Dto = \"Freight.ParcelDto\")]", true)]
+    [DataInline("[assembly: DRN.Conventions.ContractMessage(\"Freight.WindowResponse\", Shared = \"true\")]", true)]
+    [DataInline("[assembly: DRN.Conventions.ContractMessage(\"Freight.WindowResponse\")]", false)]
+    [DataInline("[assembly: DRN.Conventions.ContractMessage(\"Freight.WindowRequest\", Dto = \"Freight.ParcelDto\", Shared = \"true\")]", false)]
     public void Generation_Should_Reject_Invalid_Structural_Field_Values(string record, bool supported)
         => SupportsGeneration(record).Should().Be(supported);
+
+    [Theory]
+    [DataInline("Shipments", "Orders", false)]
+    [DataInline("Legacy", "Dispatch", false)]
+    [DataInline("Shipments", "Dispatch", false)]
+    [DataInline("Bookings", "Shipments", true)]
+    [DataInline("Dispatch", "Shipments", true)]
+    [DataInline("shipments", "Orders", true)]
+    public void Generation_Requires_Every_Alias_To_Point_Directly_To_A_Canonical_Subdomain(
+        string secondAlias, string secondTarget, bool supported)
+    {
+        var records = $"""
+            [assembly: DRN.Conventions.SubdomainAlias("Dispatch", Subdomain = "Shipments")]
+            [assembly: DRN.Conventions.SubdomainAlias("{secondAlias}", Subdomain = "{secondTarget}")]
+            """;
+        SupportsGeneration(records).Should().Be(supported);
+    }
 
     [Fact]
     public void Exception_Records_Should_Accept_Each_Convention_Prefix_And_Require_Three_Digits()

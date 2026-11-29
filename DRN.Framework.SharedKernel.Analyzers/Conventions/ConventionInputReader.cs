@@ -71,7 +71,7 @@ internal sealed record ConventionInputs(ImmutableArray<ConventionInput> Records,
             return kind == ConventionInputSyntax.ExceptionKind && name == ConventionInputSyntax.SymbolTargetField
                 ? ConventionInputSyntax.TargetField
                 : name;
-        }, argument => ConventionInputSyntax.String(argument.Expression, cancellation)!, StringComparer.Ordinal);
+        }, argument => ConventionInputSyntax.FieldValue(argument, cancellation)!, StringComparer.Ordinal);
         var location = Location.Create(path, attribute.Span, text.Lines.GetLinePositionSpan(attribute.Span));
         key = kind.Length + ":" + kind + identity.Length + ":" + identity + string.Concat(
             fields.OrderBy(field => field.Key, StringComparer.Ordinal)

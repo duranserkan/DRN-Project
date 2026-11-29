@@ -156,6 +156,13 @@ public sealed class ConventionDtoTests
 
     [Theory]
     [DataInline("OrderRequest", "QA.Orders", "QA/Orders", false, false)]
+    [DataInline("CreateOrderRequest", "QA", "QA", false, true)]
+    [DataInline("DeleteOrderRequest", "QA.Orders", "QA/Orders", false, false)]
+    [DataInline("GetOrderHistoryResponse", "QA", "QA", false, true)]
+    [DataInline("UpdateProductBatchRequest", "QA.Products", "QA/Products", true, true)]
+    [DataInline("CreateOrderingRequest", "QA", "QA", false, false)]
+    [DataInline("GetawayOrderResponse", "QA", "QA", false, false)]
+    [DataInline("CreateOrderRequest", "Other", "Other", false, false)]
     [DataInline("OrderResponse", "QA.Orders", "QA/Other", false, true)]
     [DataInline("OrderRequest", "QA", "QA/Orders", false, true)]
     [DataInline("ProductBatchRequest", "QA.Products", "QA/Products", false, false)]

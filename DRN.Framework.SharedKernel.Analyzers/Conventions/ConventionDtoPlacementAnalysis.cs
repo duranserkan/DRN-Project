@@ -7,9 +7,6 @@ internal static class ConventionDtoPlacementAnalysis
     internal const string RequestSuffix = "Request";
     internal const string ResponseSuffix = "Response";
 
-    internal readonly record struct DtoPlacement(string Namespace, string? Directory);
-    internal readonly record struct DtoKey(string Root, string Domain, string Subdomain, bool HasFolderDomain, string Stem);
-
     internal static int MessageStemLength(string name)
     {
         if (name.EndsWith(RequestSuffix, StringComparison.Ordinal)) return name.Length - RequestSuffix.Length;
@@ -18,46 +15,18 @@ internal static class ConventionDtoPlacementAnalysis
     }
 
     internal static void CheckDtoPlacement(
-        ConventionFacts facts, INamedTypeSymbol dto, string root, Dictionary<DtoKey, DtoPlacement?> dtoStems)
+        ConventionFacts facts, INamedTypeSymbol dto, ConventionContractMessages messages)
     {
         var owner = facts.Owner(dto);
-        if (facts.HasInvalidOwner(dto)) return;
         var stem = dto.Name[..^3];
-        var folder = ConventionNames.DtoFolder(stem);
         var location = facts.Location(dto);
-        if (owner is not null && ConventionBoundaryAnalysis.IsPublic(dto) && location.SourceTree is { } tree)
-        {
-            var key = new DtoKey(root, owner.Domain, owner.Subdomain, owner.HasFolderDomain, stem);
-            var directory = facts.HasInvalidPath(tree) ? null : facts.LogicalDirectory(tree)?.Directory;
-            var placement = new DtoPlacement(dto.ContainingNamespace.ToDisplayString(), directory);
-            // A shared stem can identify more than one DTO. Only report a unique destination.
-            if (!dtoStems.TryAdd(key, placement) && dtoStems[key] != placement) dtoStems[key] = null;
-        }
+        if (ConventionBoundaryAnalysis.IsPublic(dto) && location.IsInSource)
+            messages.AddDto(dto, owner, stem);
+        if (facts.HasInvalidOwner(dto)) return;
+        var folder = ConventionNames.DtoFolder(stem);
         // DRNSTRUCTURE001 independently verifies each declaration's logical folder against its namespace.
         if (location != Location.None && !InDtoNamespace(facts, dto, owner, folder))
             ConventionBoundaryAnalysis.Report(facts, ConventionDiagnosticDescriptors.DtoFolder, dto, location, dto.Name, folder);
-    }
-
-    internal static void CheckMessagePlacement(
-        ConventionFacts facts, INamedTypeSymbol message, Dictionary<DtoKey, DtoPlacement?> dtoStems)
-    {
-        facts.Cancellation.ThrowIfCancellationRequested();
-        if (facts.Owner(message) is not { } owner) return;
-        var role = facts.Role(message);
-        var name = message.Name;
-        var stemLength = MessageStemLength(name);
-        for (var end = stemLength; end > 0; end--)
-        {
-            if (end != stemLength && !IsWordBoundary(name, end)) continue;
-            var stem = name[..end];
-            var key = new DtoKey(role.Namespace, owner.Domain, owner.Subdomain, owner.HasFolderDomain, stem);
-            if (!dtoStems.TryGetValue(key, out var placement)) continue;
-            if (placement is { } dto)
-                ConventionOwnershipAnalysis.AnalyzeTypePlacement(facts, message, facts.Location(message),
-                    dto.Namespace, dto.Directory,
-                    ConventionDiagnosticDescriptors.DtoMessagePlacement);
-            return;
-        }
     }
 
     internal static void CheckMapper(
@@ -102,9 +71,6 @@ internal static class ConventionDtoPlacementAnalysis
         }
         return null;
     }
-
-    private static bool IsWordBoundary(string name, int index) => char.IsUpper(name[index]) &&
-        (!char.IsUpper(name[index - 1]) || char.IsLower(name[index + 1]));
 
     private static bool InDtoNamespace(ConventionFacts facts, INamedTypeSymbol dto, ConventionOwner? expectedOwner, string folder)
     {

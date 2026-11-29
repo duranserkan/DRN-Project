@@ -26,6 +26,16 @@ internal static class ConventionArchitecture
 
     internal static bool IsRole(string role) => Rules.ContainsKey(role);
 
+    // An empty container places the subdomain directly below the role root.
+    internal static string? SubdomainContainer(string role) => role switch
+    {
+        Contract or Domain => "",
+        Application => "Services",
+        Infra => ConventionNames.Databases,
+        Hosted => "Controllers",
+        _ => null
+    };
+
     internal static bool Allows(string from, string to) =>
         Rules.TryGetValue(from, out var rule) && rule.AllowedRoles.Contains(to);
 

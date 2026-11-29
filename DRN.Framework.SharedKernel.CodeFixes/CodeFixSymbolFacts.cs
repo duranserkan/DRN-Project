@@ -166,10 +166,16 @@ internal static class CodeFixSymbolFacts
                    method.Parameters[0]);
     }
 
-    internal static async Task<bool> HasRoleOverrides(Project project, CancellationToken token)
+    internal static bool UsesSubdomainAlias(CompilationUnitSyntax root, string subdomain, CancellationToken token)
     {
-        var root = await ConventionGenerationPreflight.ReadInputs(project, required: false, token);
-        return root is null || HasRoleOverride(root);
+        foreach (var attribute in root.AttributeLists.SelectMany(list => list.Attributes))
+        {
+            token.ThrowIfCancellationRequested();
+            if (ConventionInputSyntax.Kind(attribute) == ConventionInputSyntax.SubdomainAliasKind &&
+                ConventionInputSyntax.String(attribute.ArgumentList!.Arguments[0].Expression, token) == subdomain)
+                return true;
+        }
+        return false;
     }
 
     internal static async Task<CompilationUnitSyntax?> ReadInputsWithoutRoleOverrideAsync(Project project, bool required, CancellationToken token)

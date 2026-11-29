@@ -54,6 +54,20 @@
         <LogicalPath Condition="'%(_DrnConventionCompile.Link)' == ''">$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)', '%(_DrnConventionCompile.FullPath)'))</LogicalPath>
         <LogicalPath_TypeName>System.String</LogicalPath_TypeName>
       </_DrnConventionInput>
+      <_DrnConventionInput Include="DRN.Conventions.SubdomainAlias" Condition="'%(DrnSubdomainAlias.Identity)' != ''">
+        <_Parameter1>%(DrnSubdomainAlias.Identity)</_Parameter1>
+        <_Parameter1_TypeName>System.String</_Parameter1_TypeName>
+        <Subdomain>%(DrnSubdomainAlias.Subdomain)</Subdomain>
+        <Subdomain_TypeName>System.String</Subdomain_TypeName>
+      </_DrnConventionInput>
+      <_DrnConventionInput Include="DRN.Conventions.ContractMessage" Condition="'%(DrnContractMessage.Identity)' != ''">
+        <_Parameter1>%(DrnContractMessage.Identity)</_Parameter1>
+        <_Parameter1_TypeName>System.String</_Parameter1_TypeName>
+        <Dto Condition="'%(DrnContractMessage.Dto)' != ''">%(DrnContractMessage.Dto)</Dto>
+        <Dto_TypeName Condition="'%(DrnContractMessage.Dto)' != ''">System.String</Dto_TypeName>
+        <Shared Condition="'%(DrnContractMessage.Shared)' != ''">%(DrnContractMessage.Shared)</Shared>
+        <Shared_TypeName Condition="'%(DrnContractMessage.Shared)' != ''">System.String</Shared_TypeName>
+      </_DrnConventionInput>
       <_DrnConventionInput Include="DRN.Conventions.Role" Condition="'%(DrnConventionRole.Identity)' != ''">
         <_Parameter1>%(DrnConventionRole.Identity)</_Parameter1>
         <_Parameter1_TypeName>System.String</_Parameter1_TypeName>

@@ -35,7 +35,7 @@
 | DRNDTO001 | DRN.Conventions.Contract | Warning | Require entity-owned DTO projection |
 | DRNDTO002 | DRN.Conventions.Structure | Warning | Require DTO subdomain and entity folders |
 | DRNDTO003 | DRN.Conventions.Contract | Warning | Preserve projected property classifications |
-| DRNDTO004 | DRN.Conventions.Structure | Warning | Place entity-prefixed requests and responses beside their DTO |
+| DRNDTO004 | DRN.Conventions.Structure | Warning | Place entity-owned requests and responses beside their DTO |
 | DRNDTO005 | DRN.Conventions.Contract | Warning | Do not expose DTOs through public requests, responses, or controller endpoints |
 | DRNDTO006 | DRN.Conventions.Contract | Warning | Use explicit Contract Request and Response types on public endpoints |
 | DRNENTITY001 | DRN.Domain | Error    | https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/README.md#compile-time-roslyn-analyzers |
@@ -82,3 +82,4 @@
 | DRNSTRUCTURE006 | DRN.Conventions.Structure | Warning | Place database configurations, repository implementations and migrations directly in their role folder below the database owner |
 | DRNSTRUCTURE007 | DRN.Conventions.Context | Warning | Require context-prefixed custom options names ending in Options |
 | DRNSTRUCTURE008 | DRN.Conventions.Structure | Warning | Keep Domain grouping folders folders-only and restrict _Shared to subdomain value objects |
+| DRNSTRUCTURE009 | DRN.Conventions.Structure | Warning | Use the canonical subdomain name |

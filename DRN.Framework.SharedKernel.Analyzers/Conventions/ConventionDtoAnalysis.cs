@@ -5,37 +5,34 @@ internal static class ConventionDtoAnalysis
     internal static void Analyze(ConventionFacts facts)
     {
         var classifications = new Lazy<ClassificationContract?>(() => CreateClassifications(facts.Compilation), isThreadSafe: false);
-        var dtoStems = new Dictionary<ConventionDtoPlacementAnalysis.DtoKey, ConventionDtoPlacementAnalysis.DtoPlacement?>();
-        var messages = new List<INamedTypeSymbol>();
+        var messages = new ConventionContractMessages(facts);
         foreach (var type in facts.Types)
         {
             facts.Cancellation.ThrowIfCancellationRequested();
-            AnalyzeType(facts, type, classifications, dtoStems, messages);
+            AnalyzeType(facts, type, classifications, messages);
         }
-        for (var i = 0; i < messages.Count; i++)
-            ConventionDtoPlacementAnalysis.CheckMessagePlacement(facts, messages[i], dtoStems);
+        messages.CheckPlacements();
     }
 
     private static void AnalyzeType(
         ConventionFacts facts, INamedTypeSymbol type, Lazy<ClassificationContract?> classifications,
-        Dictionary<ConventionDtoPlacementAnalysis.DtoKey, ConventionDtoPlacementAnalysis.DtoPlacement?> dtoStems,
-        List<INamedTypeSymbol> messages)
+        ConventionContractMessages messages)
     {
         var role = facts.Role(type);
         var hasLocation = facts.Location(type) != Location.None;
         if (hasLocation)
             AnalyzeTypeSurface(facts, type, role.Role, classifications, messages);
         if (type.IsAbstract) return;
-        AnalyzeConcreteType(facts, type, role, hasLocation, classifications, dtoStems);
+        AnalyzeConcreteType(facts, type, role, hasLocation, classifications, messages);
     }
 
     private static void AnalyzeTypeSurface(
         ConventionFacts facts, INamedTypeSymbol type, string role,
-        Lazy<ClassificationContract?> classifications, List<INamedTypeSymbol> messages)
+        Lazy<ClassificationContract?> classifications, ConventionContractMessages messages)
     {
         if (role == ConventionArchitecture.Contract && ConventionBoundaryAnalysis.IsPublic(type))
         {
-            if (ConventionDtoPlacementAnalysis.MessageStemLength(type.Name) > 0) messages.Add(type);
+            if (ConventionDtoPlacementAnalysis.MessageStemLength(type.Name) > 0) messages.AddMessage(type);
             ConventionEndpointContractAnalysis.CheckContractDtoExposure(facts, type);
         }
         var exposedController = ConventionBoundaryAnalysis.IsExposedController(facts, type);
@@ -52,7 +49,7 @@ internal static class ConventionDtoAnalysis
     private static void AnalyzeConcreteType(
         ConventionFacts facts, INamedTypeSymbol type, (string Role, string Namespace, string PathPrefix) role,
         bool hasLocation, Lazy<ClassificationContract?> classifications,
-        Dictionary<ConventionDtoPlacementAnalysis.DtoKey, ConventionDtoPlacementAnalysis.DtoPlacement?> dtoStems)
+        ConventionContractMessages messages)
     {
         var isClosedDomainEntity = hasLocation &&
             role.Role == ConventionArchitecture.Domain &&
@@ -66,7 +63,7 @@ internal static class ConventionDtoAnalysis
             type.Name.EndsWith("Dto", StringComparison.Ordinal) &&
             facts.Symbols.IsKnown(type, facts.Symbols.Dto, facts.Cancellation);
         if (isNamedContractDto)
-            ConventionDtoPlacementAnalysis.CheckDtoPlacement(facts, type, role.Namespace, dtoStems);
+            ConventionDtoPlacementAnalysis.CheckDtoPlacement(facts, type, messages);
     }
 
     private static ClassificationContract? CreateClassifications(Compilation compilation)

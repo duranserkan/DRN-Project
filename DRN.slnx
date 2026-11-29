@@ -45,6 +45,7 @@
     <File Path=".dockerignore" />
     <File Path="AGENTS.LessonsLearned.md" />
     <File Path="AGENTS.md" />
+    <File Path="Directory.Build.props" />
     <File Path="Directory.Build.targets" />
     <File Path="global.json" />
     <File Path="NuGet.Config" />
