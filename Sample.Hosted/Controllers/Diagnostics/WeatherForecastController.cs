@@ -2,10 +2,10 @@
 using DRN.Framework.Hosting.Nexus;
 using DRN.Framework.Utils.Models.Sample;
 
-namespace Sample.Hosted.Controllers.Sample;
+namespace Sample.Hosted.Controllers.Diagnostics;
 
 [AllowAnonymous]
-[Route(ControllerRoutes.Sample)]
+[Route(ControllerRoutes.Diagnostics)]
 public class WeatherForecastController(INexusClient nexusClient) : WeatherForecastControllerBase
 {
     [HttpGet("Nexus")]

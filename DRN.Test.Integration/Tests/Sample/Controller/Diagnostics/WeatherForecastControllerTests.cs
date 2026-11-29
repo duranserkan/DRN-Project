@@ -2,7 +2,7 @@ using DRN.Framework.Hosting.Nexus;
 using DRN.Framework.Utils.Models.Sample;
 using DRN.Nexus.Hosted;
 
-namespace DRN.Test.Integration.Tests.Sample.Controller.Sample;
+namespace DRN.Test.Integration.Tests.Sample.Controller.Diagnostics;
 
 public class WeatherForecastControllerTests
 {
@@ -11,14 +11,14 @@ public class WeatherForecastControllerTests
     public async Task WeatherForecastController_Should_Return_Forecasts_And_Map_Upstream_Failures(DrnTestContext context)
     {
         using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
-        var weatherEndpoint = Get.Endpoint.Sample.WeatherForecast.Get.RoutePattern;
+        var weatherEndpoint = Get.Endpoint.Diagnostics.WeatherForecast.Get.RoutePattern;
         var sampleForecasts = await client.GetFromJsonAsync<WeatherForecast[]>(weatherEndpoint);
         var appSettings = context.GetRequiredService<IAppSettings>();
 
         var urlPattern = $"*{appSettings.NexusAppSettings.NexusAddress}/{NexusEndpoints.WeatherForecast}";
         context.FlurlHttpTest.ForCallsTo(urlPattern).RespondWithJson(sampleForecasts);
 
-        var nexusWeatherEndpoint = Get.Endpoint.Sample.WeatherForecast.GetNexusWeatherForecasts.RoutePattern;
+        var nexusWeatherEndpoint = Get.Endpoint.Diagnostics.WeatherForecast.GetNexusWeatherForecasts.RoutePattern;
         var nexusForecasts = await client.GetFromJsonAsync<WeatherForecast[]>(nexusWeatherEndpoint);
         nexusForecasts.Should().BeEquivalentTo(sampleForecasts);
 
@@ -41,12 +41,12 @@ public class WeatherForecastControllerTests
         _ = await context.ApplicationContext.CreateClientAsync<NexusProgram>();
         var sampleClient = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
 
-        var sampleWeatherEndpoint = Get.Endpoint.Sample.WeatherForecast.Get.RoutePattern;
+        var sampleWeatherEndpoint = Get.Endpoint.Diagnostics.WeatherForecast.Get.RoutePattern;
         var sampleForecasts = await sampleClient.GetFromJsonAsync<WeatherForecast[]>(sampleWeatherEndpoint);
         sampleForecasts.Should().NotBeNull();
         sampleForecasts.Length.Should().BePositive();
 
-        var nexusWeatherEndpoint = Get.Endpoint.Sample.WeatherForecast.GetNexusWeatherForecasts.RoutePattern;
+        var nexusWeatherEndpoint = Get.Endpoint.Diagnostics.WeatherForecast.GetNexusWeatherForecasts.RoutePattern;
         var nexusForecasts = await sampleClient.GetFromJsonAsync<WeatherForecast[]>(nexusWeatherEndpoint);
 
         nexusForecasts.Should().NotBeNull();

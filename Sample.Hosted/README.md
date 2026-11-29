@@ -28,6 +28,8 @@ QA aggregates use `Entity` names under `Sample.Domain.QA.<AggregateName>`, with 
 
 Sample's PageFor and EndpointFor declarations are generated automatically from `SampleProgram` under `Sample.Hosted.Helpers`. `Helpers/AccessorDeclarations.cs` contains compatibility overrides only. Controllers reuse the handwritten templates in `Controllers/ControllerRoutes.cs`, including MVC's `[controller]` token. The generator infers legacy route metadata from those declarations. Authored partials retain compatibility page destinations. `Get.Page` and `Get.Endpoint` use the inherited typed singletons. `SampleProgram.ConfigureEndpointCollection` supplies the endpoint singleton for startup binding. Add ordinary local controllers or Razor pages without adding handwritten accessor leaves. Use `Url.Endpoint` to generate request-aware URLs. See [automatic hosted accessors](../DRN.Framework.Hosting/README.md#automatic-hosted-accessors) for exclusions, diagnostics and output ownership.
 
+The Sample host exposes three controllers under `/Api/Diagnostics`. Browser errors are reported to `POST /Api/Diagnostics/ClientError/Report`. Use `GET /Api/Diagnostics/WeatherForecast` for a local smoke check, `GET /Api/Diagnostics/WeatherForecast/Nexus` for a forecast through Nexus, and `GET /Api/Diagnostics/NexusStatus` for upstream status. Typed callers use `Get.Endpoint.Diagnostics.ClientError`, `Get.Endpoint.Diagnostics.WeatherForecast`, and `Get.Endpoint.Diagnostics.NexusStatus`.
+
 Install the [.NET SDK required by the repository](../docs/quick-start.md#prerequisites) and keep Docker running. From the repository root:
 
 ```bash

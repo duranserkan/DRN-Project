@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
-using Sample.Hosted.Controllers.Sample;
+using Sample.Hosted.Controllers.Diagnostics;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.Controllers;
 

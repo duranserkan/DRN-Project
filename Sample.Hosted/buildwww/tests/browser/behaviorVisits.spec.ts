@@ -393,7 +393,7 @@ test('reloading preload preserves app state and services and reports each error 
         window.dispatchEvent(new ErrorEvent('error', { message: 'Preload reload regression' }));
         return endpoints;
     });
-    expect(reports).toEqual(['/Api/Sample/ClientError/Report']);
+    expect(reports).toEqual(['/Api/Diagnostics/ClientError/Report']);
 });
 
 test('a home island can mount on the next poll after React becomes available', async ({ page }) => {

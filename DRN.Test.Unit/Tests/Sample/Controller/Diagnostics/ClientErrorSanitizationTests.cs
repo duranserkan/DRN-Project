@@ -2,10 +2,10 @@ using DRN.Framework.Hosting.Controllers;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Logging.Diagnostics;
 using DRN.Framework.Utils.Scope;
-using Sample.Hosted.Controllers.Sample;
+using Sample.Hosted.Controllers.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 
-namespace DRN.Test.Unit.Tests.Sample.Controller;
+namespace DRN.Test.Unit.Tests.Sample.Controller.Diagnostics;
 
 public class ClientErrorSanitizationTests
 {

@@ -15,7 +15,7 @@ import drnDiagnostics from './drnDiagnostics.ts';
 const MAX_ERRORS_PER_WINDOW = 5;
 const RATE_WINDOW_MS = 60000;
 const DEDUP_WINDOW_MS = 10000;
-const REPORT_ENDPOINT = '~/Api/Sample/ClientError/Report';
+const REPORT_ENDPOINT = '~/Api/Diagnostics/ClientError/Report';
 const DEFAULT_MAX_REPORT_BYTES = 3600;
 
 type Report = ReturnType<typeof buildPayload>;

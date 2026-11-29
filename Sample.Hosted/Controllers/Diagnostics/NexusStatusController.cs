@@ -1,9 +1,9 @@
 using DRN.Framework.Hosting.Nexus;
 
-namespace Sample.Hosted.Controllers.Sample;
+namespace Sample.Hosted.Controllers.Diagnostics;
 
 [ApiController]
-[Route(ControllerRoutes.Sample)]
+[Route(ControllerRoutes.Diagnostics)]
 public class NexusStatusController(INexusClient client) : ControllerBase
 {
     [HttpGet]

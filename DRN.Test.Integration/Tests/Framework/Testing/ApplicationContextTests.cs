@@ -577,7 +577,7 @@ public class ApplicationContextTests
         context.HasOwnedServiceProvider.Should().BeFalse();
 
         var client = webApplication.CreateClient();
-        var endpoint = Get.Endpoint.Sample.WeatherForecast.Get.RoutePattern;
+        var endpoint = Get.Endpoint.Diagnostics.WeatherForecast.Get.RoutePattern;
         var forecasts = await client.GetFromJsonAsync<WeatherForecast[]>(endpoint);
         forecasts.Should().NotBeNull();
 
@@ -617,7 +617,7 @@ public class ApplicationContextTests
         nexusForecasts.Should().NotBeNull();
         nexusForecasts.Length.Should().BePositive();
 
-        var sampleForecasts = await sampleClient.GetFromJsonAsync<WeatherForecast[]>(Get.Endpoint.Sample.WeatherForecast.Get.RoutePattern);
+        var sampleForecasts = await sampleClient.GetFromJsonAsync<WeatherForecast[]>(Get.Endpoint.Diagnostics.WeatherForecast.Get.RoutePattern);
         sampleForecasts.Should().NotBeNull();
         sampleForecasts.Length.Should().BePositive();
     }
@@ -640,7 +640,7 @@ public class ApplicationContextTests
         nexusForecasts.Length.Should().BePositive();
 
         // Call Sample via sample hostname
-        var sampleEndpoint = Get.Endpoint.Sample.WeatherForecast.Get.RoutePattern;
+        var sampleEndpoint = Get.Endpoint.Diagnostics.WeatherForecast.Get.RoutePattern;
         var sampleUri = $"http://sample/{sampleEndpoint?.TrimStart('/')}";
         var sampleForecasts = await client.GetFromJsonAsync<WeatherForecast[]>(sampleUri);
         sampleForecasts.Should().NotBeNull();

@@ -2,7 +2,7 @@ using System.Net.Http.Json;
 using DRN.Framework.Hosting.Controllers;
 using DRN.Test.Integration.Tests.Sample.Controller.Helpers;
 
-namespace DRN.Test.Integration.Tests.Sample.Controller;
+namespace DRN.Test.Integration.Tests.Sample.Controller.Diagnostics;
 
 public class ClientErrorControllerTests
 {
@@ -12,7 +12,7 @@ public class ClientErrorControllerTests
     {
         context.AddToConfiguration("DrnAppFeatures:DrnRateLimit:Disabled", "false");
         using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
-        const string path = "/Api/Sample/ClientError/Report";
+        const string path = "/Api/Diagnostics/ClientError/Report";
         var payload = new ClientErrorPayload { Message = "Browser test error", ClientErrorId = new string('a', 32) };
         using var anonymous = await client.PostAsJsonAsync(path, payload);
         anonymous.StatusCode.Should().Be(HttpStatusCode.Unauthorized);

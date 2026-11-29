@@ -113,7 +113,7 @@ test('action and global errors share safe notification references and suppress d
     assert.equal(report.clientErrorId, entry.clientErrorId);
     assert.equal(report.message, 'Private diagnostic');
     assert.equal(report.source, 'user-action');
-    assert.equal(reports[2]!.url, '/app/Api/Sample/ClientError/Report');
+    assert.equal(reports[2]!.url, '/app/Api/Diagnostics/ClientError/Report');
     assert.equal(entry.message.includes('Private diagnostic'), false);
     assert.ok(entry.clientErrorDetails.includes('Message: Private diagnostic'));
     assert.ok(entry.clientErrorDetails.includes('Stack:'));
