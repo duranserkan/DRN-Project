@@ -25,8 +25,7 @@ public class SampleProgram : DrnProgramBase<SampleProgram>, IDrnProgram
 
     protected override MfaRedirectionConfig ConfigureMFARedirection()
         => new(Get.Page.User.Management.EnableAuthenticator,
-            Get.Page.User.LoginWith2Fa,
-            Get.Page.User.Login,
+            Get.Page.User.LoginWith2Fa, Get.Page.User.Login,
             Get.Page.User.Logout, Get.Page.All);
 
 }
