@@ -2298,6 +2298,87 @@ public sealed class ConventionDtoTests
             .Should().ContainSingle().Which.GetMessage().Should().Contain("Request").And.Contain("LocalDto<string>");
     }
 
+    [Fact]
+    public void Custom_Actions_Should_Not_Silence_Disabled_SourceKnown_Controller_Dto_Arguments()
+    {
+        var contract = EmitProjectReference("Sample.Contract.Orders", "/custom-actions-dto/Sample.Contract.Orders.dll", """
+            namespace Sample.Contract.Orders;
+            public class OrderResponse;
+            """);
+        var hosted = Compilation("""
+            #nullable enable
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using DRN.Framework.Hosting.Controllers;
+            using DRN.Framework.SharedKernel.Domain;
+            using DRN.Framework.SharedKernel.Domain.Pagination;
+            using Microsoft.AspNetCore.Mvc;
+            using Sample.Contract.Orders;
+            namespace Sample.Hosted.Orders;
+            public class OrderEntity : AggregateRoot { public override Dto ToDto() => new(this); }
+            public class LocalDto(SourceKnownEntity? entity = null) : Dto(entity);
+            public abstract class DisabledReads<T>(ISourceKnownService<OrderEntity, T> service)
+                : SourceKnownReadOnlyController<OrderEntity, T>(service) where T : class
+            {
+                [NonAction]
+                public override Task<T> GetAsync(Guid id, CancellationToken cancellationToken = default)
+                    => throw new NotSupportedException();
+                [NonAction]
+                public override Task<T[]> GetManyAsync(Guid[] ids, CancellationToken cancellationToken = default)
+                    => throw new NotSupportedException();
+                [NonAction]
+                public override Task<PaginationResultModel<T>> PaginateAsync(PaginationRequest? request = null, CancellationToken cancellationToken = default)
+                    => throw new NotSupportedException();
+                [NonAction]
+                public override Task<PaginationResultModel<T>> PaginateWithOptionsAsync(PaginationOptions? options = null, CancellationToken cancellationToken = default)
+                    => throw new NotSupportedException();
+                [NonAction]
+                public override Task<PaginationResultModel<T>> PaginateWithBodyAsync(PaginationRequest request, CancellationToken cancellationToken = default)
+                    => throw new NotSupportedException();
+            }
+            public abstract class DisabledReadsWithPreview<T>(ISourceKnownService<OrderEntity, T> service)
+                : DisabledReads<T>(service) where T : class
+            {
+                [HttpGet("preview")]
+                public T Preview() => throw new NotSupportedException();
+            }
+            public class PreviewReadController(ISourceKnownService<OrderEntity, LocalDto> service)
+                : DisabledReads<LocalDto>(service)
+            {
+                [HttpGet("preview")]
+                public LocalDto Preview() => new();
+            }
+            public class InheritedPreviewController(ISourceKnownService<OrderEntity, LocalDto> service)
+                : DisabledReadsWithPreview<LocalDto>(service);
+            public class ImportWriteController(ISourceKnownService<OrderEntity, OrderResponse, LocalDto> service)
+                : SourceKnownController<OrderEntity, OrderResponse, LocalDto>(service)
+            {
+                [HttpPost("import")]
+                public void Import([FromBody] LocalDto item) { }
+                [NonAction]
+                public override Task<ActionResult<OrderResponse>> PostAsync(LocalDto request, CancellationToken cancellationToken = default)
+                    => throw new NotSupportedException();
+            }
+            """).WithAssemblyName("Sample.Hosted").AddReferences(contract, AnalyzerTestCompilation.HostingReference);
+        hosted.AssertNoCompilerErrors();
+        var diagnostics = Analyze(hosted, "Hosted");
+        diagnostics.Where(item => item.Id == "DRNDTO005")
+            .Select(item => item.Properties["Target"])
+            .Should().BeEquivalentTo(
+                "M:Sample.Hosted.Orders.PreviewReadController.Preview",
+                "T:Sample.Hosted.Orders.InheritedPreviewController",
+                "M:Sample.Hosted.Orders.ImportWriteController.Import(Sample.Hosted.Orders.LocalDto)");
+        diagnostics.Where(item => item.Id == "DRNDTO006")
+            .Select(item => (item.Properties["Target"], item.Properties["Entity"]))
+            .Should().BeEquivalentTo(new (string?, string?)[]
+            {
+                ("T:Sample.Hosted.Orders.PreviewReadController", "Sample.Hosted.Orders.LocalDto"),
+                ("T:Sample.Hosted.Orders.InheritedPreviewController", "Sample.Hosted.Orders.LocalDto"),
+                ("T:Sample.Hosted.Orders.ImportWriteController", "Sample.Hosted.Orders.LocalDto")
+            });
+    }
+
     [Theory]
     [DataInlineUnit("LocalModel[]")]
     [DataInlineUnit("System.Collections.Generic.List<LocalModel>")]

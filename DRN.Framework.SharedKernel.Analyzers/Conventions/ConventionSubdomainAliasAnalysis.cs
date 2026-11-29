@@ -45,25 +45,28 @@ internal static class ConventionSubdomainAliasAnalysis
         return false;
     }
 
+    private static readonly Dictionary<string, string> EmptyAliases = new(0, StringComparer.Ordinal);
+
     private static string? DescribeNamespaceAlias(ConventionFacts facts, INamedTypeSymbol type, bool foldersLayout)
     {
         var role = facts.Role(type);
         var prefix = role.Namespace + ".";
         var ns = facts.NamespaceName(type.ContainingNamespace);
         return ns.StartsWith(prefix, StringComparison.Ordinal)
-            ? DescribeAlias(facts.SubdomainAliases, role.Role, ns.AsSpan(prefix.Length), '.', foldersLayout, "namespace") : null;
+            ? DescribeAlias(facts.SubdomainAliasLookup, role.Role, ns.AsSpan(prefix.Length), '.', foldersLayout, "namespace") : null;
     }
 
     private static string? DescribeFolderAlias(ConventionFacts facts, SyntaxTree tree, bool foldersLayout)
     {
         if (facts.HasInvalidPath(tree) || facts.LogicalDirectory(tree) is not { } placement) return null;
         var directory = facts.ResolveDirectoryRole(placement.Directory);
-        return DescribeAlias(facts.SubdomainAliases, directory.Role, directory.RelativeDirectory, '/', foldersLayout, "folder");
+        return DescribeAlias(facts.SubdomainAliasLookup, directory.Role, directory.RelativeDirectory, '/', foldersLayout, "folder");
     }
 
-    internal static IReadOnlyDictionary<string, string> ReadAliases(ConventionFacts facts)
+    internal static Dictionary<string, string> ReadAliases(ConventionFacts facts)
     {
         var mappings = facts.Records.Where(input => input.Kind == ConventionInputSyntax.SubdomainAliasKind).ToArray();
+        if (mappings.Length == 0) return EmptyAliases;
         var aliasNames = mappings.Select(input => input.Identity).ToHashSet(StringComparer.Ordinal);
         var aliases = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var input in mappings)
@@ -76,11 +79,11 @@ internal static class ConventionSubdomainAliasAnalysis
             else
                 aliases[input.Identity] = subdomain;
         }
-        return aliases;
+        return aliases.Count == 0 ? EmptyAliases : aliases;
     }
 
-    private static string? DescribeAlias(IReadOnlyDictionary<string, string> aliases, string role, ReadOnlySpan<char> path,
-        char separator, bool foldersLayout, string origin)
+    private static string? DescribeAlias(Dictionary<string, string>.AlternateLookup<ReadOnlySpan<char>> aliases,
+        string role, ReadOnlySpan<char> path, char separator, bool foldersLayout, string origin)
     {
         var container = ConventionArchitecture.SubdomainContainer(role);
         if (container is null) return null;
@@ -97,7 +100,7 @@ internal static class ConventionSubdomainAliasAnalysis
             path = path[(domainEnd + 1)..];
         }
         var end = path.IndexOf(separator);
-        var root = (end < 0 ? path : path[..end]).ToString();
+        var root = end < 0 ? path : path[..end];
         return aliases.TryGetValue(root, out var canonical) ? $"{origin} '{root}' should be '{canonical}'" : null;
     }
 }

@@ -206,11 +206,11 @@ Roslyn category: `DRN.Conventions.Architecture`.
 
 A Domain class that uses `DbContext` or `ModelBuilder` must remove that persistence dependency. Lightweight EF mapping attributes such as `Owned` remain valid. Repeated uses of the same dependency family appear as evidence on one finding per type. A misplaced DTO can also report DRNARCHITECTURE004. Moving it into Contract resolves placement, while any forbidden persistence dependency still requires a separate fix.
 
-### DRNARCHITECTURE006: Add a required layer reference
+### DRNARCHITECTURE006: Add a required direct reference
 
 Roslyn category: `DRN.Conventions.Architecture`.
 
-> Project '{0}' requires {1}.
+> Project '{0}' requires a direct project reference to its '{1}' layer.
 
 Hosted projects require at least one direct Application and one direct Infra project reference. Infra requires at least one direct Domain project reference. Each Domain project requires a direct `ProjectReference` to at least one recognized Contract project. Additional Contract packages and transitive Contract references are allowed. A Domain project with only those references triggers this diagnostic. These requirements apply even before code uses the dependency. Naming prefixes do not constrain references. Every direct reference must still obey DRNARCHITECTURE003's allowed direction.
 

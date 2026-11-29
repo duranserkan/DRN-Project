@@ -74,7 +74,9 @@ internal sealed partial class ConventionFacts
         Diagnostics.AddRange(project.Diagnostics);
         Diagnostics.AddRange(inputs.Diagnostics);
         PrepareInputs();
-        SubdomainAliases = ConventionSubdomainAliasAnalysis.ReadAliases(this);
+        var aliases = ConventionSubdomainAliasAnalysis.ReadAliases(this);
+        SubdomainAliases = aliases;
+        SubdomainAliasLookup = aliases.GetAlternateLookup<ReadOnlySpan<char>>();
     }
 
     internal Compilation Compilation { get; }
@@ -87,6 +89,7 @@ internal sealed partial class ConventionFacts
     internal List<Diagnostic> Diagnostics { get; } = [];
     internal List<ConventionInput> Records { get; } = [];
     internal IReadOnlyDictionary<string, string> SubdomainAliases { get; }
+    internal Dictionary<string, string>.AlternateLookup<ReadOnlySpan<char>> SubdomainAliasLookup { get; }
     internal Dictionary<INamedTypeSymbol, ConventionPersistenceAnalysis.ContextModel> ContextModels { get; } = new(SymbolEqualityComparer.Default);
     internal Dictionary<IMethodSymbol, bool> DefaultModelScans { get; } = new(SymbolEqualityComparer.Default);
     internal Dictionary<INamedTypeSymbol, ConventionRegistrationAnalysis.LifetimeAnalysis> Lifetimes { get; } = new(SymbolEqualityComparer.Default);

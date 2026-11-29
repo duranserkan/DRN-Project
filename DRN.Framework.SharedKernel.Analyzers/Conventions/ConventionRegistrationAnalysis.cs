@@ -1,3 +1,4 @@
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace DRN.Framework.SharedKernel.Analyzers.Conventions;
@@ -347,14 +348,54 @@ internal static class ConventionRegistrationAnalysis
     private static object? ApplyConversion(object value, IConversionOperation conversion)
     {
         if (conversion.Type is null) return null;
-        if (conversion.Conversion.IsIdentity || conversion.Type.SpecialType == SpecialType.System_Object) return value;
-        var storage = conversion.Type is INamedTypeSymbol { EnumUnderlyingType: { } underlying }
-            ? underlying : conversion.Type;
+        var csharpConversion = conversion.GetConversion();
+        if (csharpConversion.IsIdentity || conversion.Type.SpecialType == SpecialType.System_Object) return value;
+        var targetType = RoslynSymbolHelpers.UnwrapNullable(conversion.Type);
+        var storage = targetType is INamedTypeSymbol { EnumUnderlyingType: { } underlying }
+            ? underlying : targetType;
+        if (csharpConversion.IsUnboxing)
+            return MatchesStorageType(value, storage.SpecialType) ? value : null;
         if (storage.SpecialType is SpecialType.System_Single or SpecialType.System_Double)
             return ConvertFloatingPoint(value, storage.SpecialType);
-        if (!IntegralConstant.Supports(storage)) return conversion.Conversion.IsReference ? value : null;
+        if (!IntegralConstant.Supports(storage)) return csharpConversion.IsReference ? value : null;
         var converted = IntegralConstant.ConvertValue(value, storage.SpecialType, conversion.IsChecked);
-        return storage.SpecialType == SpecialType.System_Int32 && converted is long intValue ? (int)intValue : converted;
+        return BoxIntegralValue(converted, storage.SpecialType);
+    }
+
+    private static bool MatchesStorageType(object value, SpecialType storage) => storage switch
+    {
+        SpecialType.System_Boolean => value is bool,
+        SpecialType.System_Char => value is char,
+        SpecialType.System_SByte => value is sbyte,
+        SpecialType.System_Byte => value is byte,
+        SpecialType.System_Int16 => value is short,
+        SpecialType.System_UInt16 => value is ushort,
+        SpecialType.System_Int32 => value is int,
+        SpecialType.System_UInt32 => value is uint,
+        SpecialType.System_Int64 => value is long,
+        SpecialType.System_UInt64 => value is ulong,
+        SpecialType.System_Single => value is float,
+        SpecialType.System_Double => value is double,
+        SpecialType.System_Decimal => value is decimal,
+        _ => false
+    };
+
+    private static object? BoxIntegralValue(object? converted, SpecialType storage)
+    {
+        if (converted is null) return null;
+        if (storage is SpecialType.System_Byte or SpecialType.System_UInt64) return converted;
+        if (converted is not long value) return null;
+        return storage switch
+        {
+            SpecialType.System_SByte => (sbyte)value,
+            SpecialType.System_Int16 => (short)value,
+            SpecialType.System_UInt16 => (ushort)value,
+            SpecialType.System_Char => (char)value,
+            SpecialType.System_Int32 => (int)value,
+            SpecialType.System_UInt32 => (uint)value,
+            SpecialType.System_Int64 => value,
+            _ => null
+        };
     }
 
     private static object? ConvertFloatingPoint(object value, SpecialType target)

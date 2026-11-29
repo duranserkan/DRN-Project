@@ -87,11 +87,9 @@ internal static class ConventionEndpointContractAnalysis
             if (!ConventionBoundaryAnalysis.TryGetReportingTarget(facts, controller, action, out var reportingSymbol, out var location))
                 continue;
 
-            var reportsOnType = SymbolEqualityComparer.Default.Equals(reportingSymbol, controller);
             var context = new EndpointCheckContext(facts, controller, action, reportingSymbol, location, isSourceKnown);
-            var inheritsStandardAction = isSourceKnown && reportsOnType &&
-                (ConventionSymbols.Same(action.ContainingType, facts.Symbols.SourceKnownReadOnlyController) ||
-                 ConventionSymbols.Same(action.ContainingType, facts.Symbols.SourceKnownCombinedController));
+            var inheritsStandardAction = isSourceKnown &&
+                ConventionBoundaryAnalysis.IsInheritedStandardAction(facts, controller, reportingSymbol, action);
             if (inheritsStandardAction)
             {
                 CheckEndpointExplicitResponse(context, ref reportedFrameworkResponses);
