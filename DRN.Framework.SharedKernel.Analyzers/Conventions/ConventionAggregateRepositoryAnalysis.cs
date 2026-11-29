@@ -213,13 +213,13 @@ internal static class ConventionAggregateRepositoryAnalysis
     private sealed class ConfigurationIndex
     {
         internal List<List<INamedTypeSymbol>> Entities { get; } = [];
-        internal Dictionary<INamespaceSymbol, List<int>> ByNamespace { get; } = new(SymbolEqualityComparer.Default);
+        internal Dictionary<INamespaceSymbol, List<int>> ByNamespace { get; } = [with(SymbolEqualityComparer.Default)];
     }
 
     private sealed class ContractIndex(ConventionFacts facts)
     {
-        private readonly Dictionary<INamedTypeSymbol, List<INamedTypeSymbol>> _contracts = new(SymbolEqualityComparer.Default);
-        private readonly HashSet<IAssemblySymbol> _indexed = new(SymbolEqualityComparer.Default);
+        private readonly Dictionary<INamedTypeSymbol, List<INamedTypeSymbol>> _contracts = [with(SymbolEqualityComparer.Default)];
+        private readonly HashSet<IAssemblySymbol> _indexed = [with(SymbolEqualityComparer.Default)];
 
         internal IReadOnlyList<INamedTypeSymbol> FindContracts(INamedTypeSymbol entity)
         {

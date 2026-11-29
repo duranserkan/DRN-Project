@@ -71,7 +71,7 @@ internal static class ConventionRegistrationAnalysis
                 facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.LifetimeRequired, location,
                     ImmutableDictionary<string, string?>.Empty.Add("Target", implementation.GetDocumentationCommentId()),
                     implementation.Name, matched[0].ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)));
-                (failures ??= new(SymbolEqualityComparer.Default)).Add(implementation, new(matched, SymbolEqualityComparer.Default));
+                (failures ??= [with(SymbolEqualityComparer.Default)]).Add(implementation, new(matched, SymbolEqualityComparer.Default));
             }
         }
         return failures;
@@ -257,7 +257,7 @@ internal static class ConventionRegistrationAnalysis
         out Dictionary<IParameterSymbol, object?> forwarded)
     {
         next = null;
-        forwarded = new(SymbolEqualityComparer.Default);
+        forwarded = [with(SymbolEqualityComparer.Default)];
         if (constructor.IsImplicitlyDeclared)
             return facts.IsLocal(constructor.ContainingType) && TryResolveImplicitBaseConstructor(facts, constructor, out next, forwarded);
         if (constructor.DeclaringSyntaxReferences is not [var reference] ||
@@ -512,12 +512,12 @@ internal static class ConventionRegistrationAnalysis
     private sealed class RegistrationSession(ConventionFacts facts, INamedTypeSymbol[] implementations,
         Dictionary<INamedTypeSymbol, HashSet<INamedTypeSymbol>>? lifetimeFailures, ConventionCompositionReader.Composition evidence)
     {
-        private readonly Dictionary<INamedTypeSymbol, INamedTypeSymbol?> _serviceImplementations = new(SymbolEqualityComparer.Default);
-        private readonly Dictionary<IAssemblySymbol, bool> _unknownModules = new(SymbolEqualityComparer.Default);
+        private readonly Dictionary<INamedTypeSymbol, INamedTypeSymbol?> _serviceImplementations = [with(SymbolEqualityComparer.Default)];
+        private readonly Dictionary<IAssemblySymbol, bool> _unknownModules = [with(SymbolEqualityComparer.Default)];
 
         internal INamedTypeSymbol[] Implementations { get; } = implementations;
         internal ConventionCompositionReader.Composition Evidence { get; } = evidence;
-        internal Dictionary<INamedTypeSymbol, ObservedServices> ObservedByImplementation { get; } = new(SymbolEqualityComparer.Default);
+        internal Dictionary<INamedTypeSymbol, ObservedServices> ObservedByImplementation { get; } = [with(SymbolEqualityComparer.Default)];
         internal HashSet<(string Implementation, string Service, string Key)> Seen { get; } = [];
         internal HashSet<(string Implementation, string Service)> ExplicitPairs { get; } = [];
 
@@ -679,6 +679,6 @@ internal static class ConventionRegistrationAnalysis
     private sealed class ObservedServices
     {
         internal List<(INamedTypeSymbol Service, string Key)> Demands { get; } = [];
-        internal HashSet<INamedTypeSymbol> Services { get; } = new(SymbolEqualityComparer.Default);
+        internal HashSet<INamedTypeSymbol> Services { get; } = [with(SymbolEqualityComparer.Default)];
     }
 }

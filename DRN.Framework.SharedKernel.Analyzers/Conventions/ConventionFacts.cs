@@ -23,37 +23,37 @@ internal sealed partial class ConventionFacts
 {
     private readonly Dictionary<SyntaxTree, SemanticModel> _semanticModels = [];
     private readonly Dictionary<SyntaxTree, bool> _generatedTrees = [];
-    private readonly Dictionary<IAssemblySymbol, ImmutableArray<KeyValuePair<string, string>>> _assemblyMetadata = new(SymbolEqualityComparer.Default);
-    private readonly Dictionary<INamedTypeSymbol, bool> _subdomainBoundaries = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<IAssemblySymbol, ImmutableArray<KeyValuePair<string, string>>> _assemblyMetadata = [with(SymbolEqualityComparer.Default)];
+    private readonly Dictionary<INamedTypeSymbol, bool> _subdomainBoundaries = [with(SymbolEqualityComparer.Default)];
     private readonly Dictionary<SyntaxTree, (string Directory, string Name)?> _directories = [];
-    private readonly Dictionary<INamespaceSymbol, string> _namespaceNames = new(SymbolEqualityComparer.Default);
-    private readonly Dictionary<ISymbol, Location> _locations = new(SymbolEqualityComparer.Default);
-    private readonly Dictionary<INamedTypeSymbol, (string Role, string Namespace, string PathPrefix)> _typeRoles = new(SymbolEqualityComparer.Default);
-    private readonly Dictionary<IAssemblySymbol, ConventionProject?> _referenceProjects = new(SymbolEqualityComparer.Default);
-    private readonly Dictionary<IAssemblySymbol, HashSet<IAssemblySymbol>> _reachableAssemblies = new(SymbolEqualityComparer.Default);
-    private readonly Dictionary<INamedTypeSymbol, ConventionOwner?> _owners = new(SymbolEqualityComparer.Default);
-    private readonly HashSet<INamedTypeSymbol> _invalidOwners = new(SymbolEqualityComparer.Default);
-    private readonly HashSet<INamedTypeSymbol> _reportedInvalidOwners = new(SymbolEqualityComparer.Default);
-    private readonly Dictionary<string, ConventionInput> _ownership = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, ConventionInput> _contexts = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, ConventionInput> _paths = new(StringComparer.Ordinal);
-    private readonly Dictionary<INamedTypeSymbol, AttributeData> _externalOwners = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<INamespaceSymbol, string> _namespaceNames = [with(SymbolEqualityComparer.Default)];
+    private readonly Dictionary<ISymbol, Location> _locations = [with(SymbolEqualityComparer.Default)];
+    private readonly Dictionary<INamedTypeSymbol, (string Role, string Namespace, string PathPrefix)> _typeRoles = [with(SymbolEqualityComparer.Default)];
+    private readonly Dictionary<IAssemblySymbol, ConventionProject?> _referenceProjects = [with(SymbolEqualityComparer.Default)];
+    private readonly Dictionary<IAssemblySymbol, HashSet<IAssemblySymbol>> _reachableAssemblies = [with(SymbolEqualityComparer.Default)];
+    private readonly Dictionary<INamedTypeSymbol, ConventionOwner?> _owners = [with(SymbolEqualityComparer.Default)];
+    private readonly HashSet<INamedTypeSymbol> _invalidOwners = [with(SymbolEqualityComparer.Default)];
+    private readonly HashSet<INamedTypeSymbol> _reportedInvalidOwners = [with(SymbolEqualityComparer.Default)];
+    private readonly Dictionary<string, ConventionInput> _ownership = [with(StringComparer.Ordinal)];
+    private readonly Dictionary<string, ConventionInput> _contexts = [with(StringComparer.Ordinal)];
+    private readonly Dictionary<string, ConventionInput> _paths = [with(StringComparer.Ordinal)];
+    private readonly Dictionary<INamedTypeSymbol, AttributeData> _externalOwners = [with(SymbolEqualityComparer.Default)];
     private readonly List<ConventionInput> _roles = [];
     private readonly HashSet<ConventionInput> _invalidRoles = [];
-    private readonly HashSet<string> _invalidOwnershipNames = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _invalidContextNames = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _invalidPaths = new(StringComparer.Ordinal);
-    private readonly Dictionary<ISymbol, HashSet<ISymbol>> _incompleteContracts = new(SymbolEqualityComparer.Default);
-    private readonly Dictionary<INamedTypeSymbol, ImmutableArray<ISymbol>> _publicContractMembers = new(SymbolEqualityComparer.Default);
-    private readonly Dictionary<INamedTypeSymbol, ImmutableArray<ISymbol>> _publicTransportMembers = new(SymbolEqualityComparer.Default);
-    private readonly Dictionary<INamedTypeSymbol, ImmutableArray<(int StatusCode, ITypeSymbol Type)>> _controllerProducesResponseTypes = new(SymbolEqualityComparer.Default);
-    private readonly Dictionary<IMethodSymbol, ImmutableArray<(int StatusCode, ITypeSymbol? Type)>> _methodProducesResponseTypes = new(SymbolEqualityComparer.Default);
-    private readonly Dictionary<(INamedTypeSymbol Owner, IMethodSymbol Method), ImmutableArray<ITypeSymbol>> _mergedProducesResponseTypes = new(SymbolPairComparer.Instance);
+    private readonly HashSet<string> _invalidOwnershipNames = [with(StringComparer.Ordinal)];
+    private readonly HashSet<string> _invalidContextNames = [with(StringComparer.Ordinal)];
+    private readonly HashSet<string> _invalidPaths = [with(StringComparer.Ordinal)];
+    private readonly Dictionary<ISymbol, HashSet<ISymbol>> _incompleteContracts = [with(SymbolEqualityComparer.Default)];
+    private readonly Dictionary<INamedTypeSymbol, ImmutableArray<ISymbol>> _publicContractMembers = [with(SymbolEqualityComparer.Default)];
+    private readonly Dictionary<INamedTypeSymbol, ImmutableArray<ISymbol>> _publicTransportMembers = [with(SymbolEqualityComparer.Default)];
+    private readonly Dictionary<INamedTypeSymbol, ImmutableArray<(int StatusCode, ITypeSymbol Type)>> _controllerProducesResponseTypes = [with(SymbolEqualityComparer.Default)];
+    private readonly Dictionary<IMethodSymbol, ImmutableArray<(int StatusCode, ITypeSymbol? Type)>> _methodProducesResponseTypes = [with(SymbolEqualityComparer.Default)];
+    private readonly Dictionary<(INamedTypeSymbol Owner, IMethodSymbol Method), ImmutableArray<ITypeSymbol>> _mergedProducesResponseTypes = [with(SymbolPairComparer.Instance)];
     private readonly HashSet<ITypeSymbol>[] _cleanPublicShapeTypes =
     [
-        new(SymbolEqualityComparer.Default),
-        new(SymbolEqualityComparer.Default),
-        new(SymbolEqualityComparer.Default)
+        [with(SymbolEqualityComparer.Default)],
+        [with(SymbolEqualityComparer.Default)],
+        [with(SymbolEqualityComparer.Default)]
     ];
     private bool? _hasGlobalResponseAlias;
     private readonly Dictionary<SyntaxTree, bool> _treeHasResponseAlias = [];
@@ -90,9 +90,9 @@ internal sealed partial class ConventionFacts
     internal List<ConventionInput> Records { get; } = [];
     internal IReadOnlyDictionary<string, string> SubdomainAliases { get; }
     internal Dictionary<string, string>.AlternateLookup<ReadOnlySpan<char>> SubdomainAliasLookup { get; }
-    internal Dictionary<INamedTypeSymbol, ConventionPersistenceAnalysis.ContextModel> ContextModels { get; } = new(SymbolEqualityComparer.Default);
-    internal Dictionary<IMethodSymbol, bool> DefaultModelScans { get; } = new(SymbolEqualityComparer.Default);
-    internal Dictionary<INamedTypeSymbol, ConventionRegistrationAnalysis.LifetimeAnalysis> Lifetimes { get; } = new(SymbolEqualityComparer.Default);
+    internal Dictionary<INamedTypeSymbol, ConventionPersistenceAnalysis.ContextModel> ContextModels { get; } = [with(SymbolEqualityComparer.Default)];
+    internal Dictionary<IMethodSymbol, bool> DefaultModelScans { get; } = [with(SymbolEqualityComparer.Default)];
+    internal Dictionary<INamedTypeSymbol, ConventionRegistrationAnalysis.LifetimeAnalysis> Lifetimes { get; } = [with(SymbolEqualityComparer.Default)];
 
     internal bool IsLocal(INamedTypeSymbol type) => SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, Compilation.Assembly);
 
@@ -137,7 +137,7 @@ internal sealed partial class ConventionFacts
     {
         if (!_incompleteContracts.TryGetValue(reportingSymbol, out var members))
         {
-            members = new(SymbolEqualityComparer.Default);
+            members = [with(SymbolEqualityComparer.Default)];
             _incompleteContracts.Add(reportingSymbol, members);
         }
         if (members.Add(member))
@@ -146,8 +146,8 @@ internal sealed partial class ConventionFacts
     }
 
     internal Stack<ITypeSymbol> PublicShapePending { get; } = [];
-    internal HashSet<ITypeSymbol> PublicShapeVisited { get; } = new(SymbolEqualityComparer.Default);
-    internal Dictionary<INamedTypeSymbol, INamedTypeSymbol> PublicShapeExposures { get; } = new(SymbolEqualityComparer.Default);
+    internal HashSet<ITypeSymbol> PublicShapeVisited { get; } = [with(SymbolEqualityComparer.Default)];
+    internal Dictionary<INamedTypeSymbol, INamedTypeSymbol> PublicShapeExposures { get; } = [with(SymbolEqualityComparer.Default)];
     internal ProjectionFactCache ProjectionFacts => _projectionFacts ??= new(this);
 
     internal HashSet<ITypeSymbol> CleanPublicShapeTypes(PublicShapeRule rule) => _cleanPublicShapeTypes[(int)rule];
@@ -612,7 +612,7 @@ internal sealed partial class ConventionFacts
     private HashSet<IAssemblySymbol> ReachableAssemblies(IAssemblySymbol root)
     {
         if (_reachableAssemblies.TryGetValue(root, out var reachable)) return reachable;
-        reachable = new(SymbolEqualityComparer.Default);
+        reachable = [with(SymbolEqualityComparer.Default)];
         var pending = new Stack<IAssemblySymbol>();
         pending.Push(root);
         while (pending.TryPop(out var assembly))

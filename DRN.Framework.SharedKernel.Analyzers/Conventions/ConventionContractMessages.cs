@@ -8,7 +8,7 @@ internal sealed class ConventionContractMessages(ConventionFacts facts)
     private static readonly string[] Actions = ["Create", "Get", "Update", "Delete"];
     private readonly List<INamedTypeSymbol> _messages = [];
     private readonly Dictionary<DtoKey, Placement?> _byStem = [];
-    private readonly Dictionary<INamedTypeSymbol, Placement?> _byDto = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<INamedTypeSymbol, Placement?> _byDto = [with(SymbolEqualityComparer.Default)];
 
     internal void AddMessage(INamedTypeSymbol message) => _messages.Add(message);
 

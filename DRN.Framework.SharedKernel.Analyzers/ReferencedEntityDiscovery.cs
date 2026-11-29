@@ -51,10 +51,10 @@ internal static class ReferencedEntityDiscovery
     private sealed class ProjectReferences
     {
         // One source assembly identifies each project, including in diamonds. Its symbols may need retargeting for inspection.
-        private readonly Dictionary<IAssemblySymbol, IAssemblySymbol> _sources = new(SymbolEqualityComparer.Default);
-        private readonly Dictionary<IAssemblySymbol, IAssemblySymbol> _retargeted = new(SymbolEqualityComparer.Default);
+        private readonly Dictionary<IAssemblySymbol, IAssemblySymbol> _sources = [with(SymbolEqualityComparer.Default)];
+        private readonly Dictionary<IAssemblySymbol, IAssemblySymbol> _retargeted = [with(SymbolEqualityComparer.Default)];
         private readonly Dictionary<IAssemblySymbol, (Compilation Compilation, INamedTypeSymbol Entity)> _compatibleProducers =
-            new(SymbolEqualityComparer.Default);
+            [with(SymbolEqualityComparer.Default)];
         private readonly HashSet<AssemblyIdentity>? _consumerMetadata;
 
         internal ProjectReferences(Compilation root, INamedTypeSymbol entity, CancellationToken cancellation)

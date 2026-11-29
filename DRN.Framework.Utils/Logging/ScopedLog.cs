@@ -461,7 +461,7 @@ public class ScopedLog : IScopedLog
     {
         lock (_sync)
         {
-            _propertyKeys ??= new();
+            _propertyKeys ??= [];
             var identity = (typeof(TValue), prefix);
             if (!_propertyKeys.TryGetValue(identity, out var keys))
             {
@@ -513,7 +513,7 @@ public class ScopedLog : IScopedLog
         if (key.Length + prefix.Length > Sanitizer.Options.MaxKeyBytes) { _captureLimited = true; return 0; }
         lock (_sync)
         {
-            _counterKeys ??= new();
+            _counterKeys ??= [];
             if (_counterKeys.TryGetValue((prefix, key), out var cached)) return cached.Length == 0 ? 0 : IncreaseLocked(cached, by);
             if (_counterKeys.Count >= Sanitizer.Options.MaxNodes) { _captureLimited = true; return 0; }
         }
@@ -572,7 +572,7 @@ public class ScopedLog : IScopedLog
         (string Counter, string Duration) keys;
         lock (_sync)
         {
-            _durationKeys ??= new();
+            _durationKeys ??= [];
             if (_durationKeys.TryGetValue((prefix, key), out keys)) return IncreaseDurationLocked(keys, by);
             if (_durationKeys.Count >= Sanitizer.Options.MaxNodes) { _captureLimited = true; return TimeSpan.Zero; }
         }
@@ -619,7 +619,7 @@ public class ScopedLog : IScopedLog
         string key;
         lock (_sync)
         {
-            _measurementKeys ??= new();
+            _measurementKeys ??= [];
             var identity = (callerObject.GetType(), caller);
             if (_measurementKeys.TryGetValue(identity, out key!))
                 return Measure(key);

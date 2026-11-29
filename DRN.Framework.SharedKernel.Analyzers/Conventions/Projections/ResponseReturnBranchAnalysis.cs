@@ -102,7 +102,7 @@ internal static class ResponseReturnBranchAnalysis
                 continue;
             if (!equivalentInitializers && ReadsOtherPropertyState(property, type, facts))
                 continue;
-            (common ??= new(SymbolEqualityComparer.Default))[property] = null;
+            (common ??= [with(SymbolEqualityComparer.Default)])[property] = null;
         }
     }
 
@@ -204,9 +204,9 @@ internal static class ResponseReturnBranchAnalysis
             // A custom setter can change a sibling property assigned earlier in the initializer.
             if (!facts.ProjectionFacts.CanGuaranteeDirectSetter(property, type))
                 return false;
-            (written ??= new(SymbolEqualityComparer.Default)).Add(member.Property);
+            (written ??= [with(SymbolEqualityComparer.Default)]).Add(member.Property);
             if ((first || common is not null) && TryMatchCommonConstant(assignment, member.Property, property, type, common, facts, out var value))
-                (matches ??= new(SymbolEqualityComparer.Default))[member.Property] = value;
+                (matches ??= [with(SymbolEqualityComparer.Default)])[member.Property] = value;
             else
                 matches?.Remove(member.Property);
         }

@@ -32,7 +32,7 @@ internal sealed class UninitializedEntityOperationsAnalysis
     private readonly CancellationToken _cancellation;
     private readonly Action<Diagnostic> _reportDiagnostic;
     private readonly OperationsFacts _facts;
-    private readonly Dictionary<ILocalSymbol, FreshEntity?> _locals = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<ILocalSymbol, FreshEntity?> _locals = [with(SymbolEqualityComparer.Default)];
     private readonly List<FreshEntity> _origins = [];
     private FreshEntity? _this;
 
@@ -89,7 +89,7 @@ internal sealed class UninitializedEntityOperationsAnalysis
     private void InitializeConstructorReceiver(IMethodSymbol method)
     {
         if (method.MethodKind == MethodKind.Constructor && IsEntity(method.ContainingType) &&
-            IsConstructorInitializationPassive(method, new HashSet<ISymbol>(SymbolEqualityComparer.Default), out _))
+            IsConstructorInitializationPassive(method, [with(SymbolEqualityComparer.Default)], out _))
             _this = NewOrigin();
     }
 
@@ -241,7 +241,7 @@ internal sealed class UninitializedEntityOperationsAnalysis
         cycleDetected = false;
         if (IsFrameworkConstructor(constructor)) return true;
         if (_facts.PassiveConstructors.TryGetValue(constructor, out var passive)) return passive;
-        visited ??= new(SymbolEqualityComparer.Default);
+        visited ??= [with(SymbolEqualityComparer.Default)];
         if (!visited.Add(constructor.OriginalDefinition))
         {
             cycleDetected = true;

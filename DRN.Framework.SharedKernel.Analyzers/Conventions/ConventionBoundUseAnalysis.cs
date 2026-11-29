@@ -502,13 +502,13 @@ internal static class ConventionBoundUseAnalysis
 
     private sealed class BoundUseTracker
     {
-        internal Dictionary<ISymbol, Dictionary<INamedTypeSymbol, EntityUseLocations>> Uses { get; } = new(SymbolEqualityComparer.Default);
+        internal Dictionary<ISymbol, Dictionary<INamedTypeSymbol, EntityUseLocations>> Uses { get; } = [with(SymbolEqualityComparer.Default)];
         internal Dictionary<INamedTypeSymbol, Location> InputAnchors { get; }
-        internal Dictionary<INamedTypeSymbol, string?> DomainDependencies { get; } = new(SymbolEqualityComparer.Default);
-        internal Dictionary<INamedTypeSymbol, Dictionary<(bool DomainService, string Family), HashSet<Location>>> Forbidden { get; } = new(SymbolEqualityComparer.Default);
-        internal List<ITypeSymbol> Dependencies { get; } = new(2);
+        internal Dictionary<INamedTypeSymbol, string?> DomainDependencies { get; } = [with(SymbolEqualityComparer.Default)];
+        internal Dictionary<INamedTypeSymbol, Dictionary<(bool DomainService, string Family), HashSet<Location>>> Forbidden { get; } = [with(SymbolEqualityComparer.Default)];
+        internal List<ITypeSymbol> Dependencies { get; } = [with(2)];
         internal Stack<ITypeSymbol> PendingDependencies { get; } = new();
-        internal HashSet<ITypeSymbol> VisitedDependencies { get; } = new(SymbolEqualityComparer.Default);
+        internal HashSet<ITypeSymbol> VisitedDependencies { get; } = [with(SymbolEqualityComparer.Default)];
         internal INamedTypeSymbol[] TransportTypes { get; }
         internal INamedTypeSymbol[] IoTypes { get; }
 
@@ -542,7 +542,7 @@ internal static class ConventionBoundUseAnalysis
                 facts.Owner(entity) is null || facts.UsesOwnSubdomain(type, entity)) return;
             if (!Uses.TryGetValue(consumer, out var entities))
             {
-                entities = new(SymbolEqualityComparer.Default);
+                entities = [with(SymbolEqualityComparer.Default)];
                 Uses.Add(consumer, entities);
             }
             if (!entities.TryGetValue(entity, out var locations))
@@ -559,7 +559,7 @@ internal static class ConventionBoundUseAnalysis
         {
             if (!Forbidden.TryGetValue(type, out var families))
             {
-                families = new();
+                families = [];
                 Forbidden.Add(type, families);
             }
             if (!families.TryGetValue(family, out var evidence))

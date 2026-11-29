@@ -14,7 +14,7 @@ internal sealed class SelectorFlowCollector
     private readonly SelectorFlowSession _session;
     private readonly List<RecordedReturn> _returns = [];
     private readonly Dictionary<ILocalReferenceOperation, ImmutableArray<LocalBinding>> _referenceValues = [];
-    private readonly Dictionary<ILocalSymbol, List<LocalBinding>> _captured = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<ILocalSymbol, List<LocalBinding>> _captured = [with(SymbolEqualityComparer.Default)];
     private readonly List<IOperation> _childScratch = [];
     private readonly Stack<IOperation> _sideEffectScratch = [];
 
@@ -105,7 +105,7 @@ internal sealed class SelectorFlowCollector
         Dictionary<ILocalSymbol, List<LocalBinding>> source)
     {
         var grew = false;
-        target ??= new(SymbolEqualityComparer.Default);
+        target ??= [with(SymbolEqualityComparer.Default)];
         foreach (var (local, values) in source)
         {
             if (!target.TryGetValue(local, out var existing))
@@ -185,7 +185,7 @@ internal sealed class SelectorFlowCollector
         foreach (var local in _outerWrites)
         {
             if (state.Env.TryGetValue(local, out var values))
-                SelectorFlowEnvironment.MergeLocalBindings(_outerExitValues ??= new(SymbolEqualityComparer.Default), local, values);
+                SelectorFlowEnvironment.MergeLocalBindings(_outerExitValues ??= [with(SymbolEqualityComparer.Default)], local, values);
         }
     }
 
@@ -201,7 +201,7 @@ internal sealed class SelectorFlowCollector
         }
         else
         {
-            lambdaCaptured = new(_lambdaCaptured.Count);
+            lambdaCaptured = [with(_lambdaCaptured.Count)];
             foreach (var (lambda, map) in _lambdaCaptured)
                 lambdaCaptured[lambda] = SelectorFlowEnvironment.ToImmutableMap(map);
         }
@@ -1209,7 +1209,7 @@ internal sealed class SelectorFlowCollector
         var map = _lambdaCaptured ??= [];
         if (!map.TryGetValue(lambda, out var snapshot))
         {
-            map[lambda] = snapshot = new(SymbolEqualityComparer.Default);
+            map[lambda] = snapshot = [with(SymbolEqualityComparer.Default)];
             SelectorFlowEnvironment.MergeInto(snapshot, state.Env);
             return;
         }
@@ -1280,7 +1280,7 @@ internal sealed class SelectorFlowCollector
                 var binding = bindings[i];
                 var effective = binding.ReplacesMember ? binding with { ReplacesMember = false } : binding;
                 // Record for deferred sibling lambdas without mutating parent state before enumeration.
-                var deferred = _deferredLinqWrites ??= new(SymbolEqualityComparer.Default);
+                var deferred = _deferredLinqWrites ??= [with(SymbolEqualityComparer.Default)];
                 if (!deferred.TryGetValue(local, out var deferredList))
                 {
                     deferredList = [];
@@ -1291,7 +1291,7 @@ internal sealed class SelectorFlowCollector
                     AddLambdaCapture(active, local, effective);
                 if (!_captured.TryGetValue(local, out var capturedList))
                 {
-                    if (!IsSelectorLocal(local)) (_outerWrites ??= new(SymbolEqualityComparer.Default)).Add(local);
+                    if (!IsSelectorLocal(local)) (_outerWrites ??= [with(SymbolEqualityComparer.Default)]).Add(local);
                     capturedList = [];
                     _captured[local] = capturedList;
                 }
@@ -1386,7 +1386,7 @@ internal sealed class SelectorFlowCollector
     {
         if (!_captured.TryGetValue(local, out var capturedList))
         {
-            if (!IsSelectorLocal(local)) (_outerWrites ??= new(SymbolEqualityComparer.Default)).Add(local);
+            if (!IsSelectorLocal(local)) (_outerWrites ??= [with(SymbolEqualityComparer.Default)]).Add(local);
             capturedList = [];
             _captured[local] = capturedList;
         }

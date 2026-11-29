@@ -5,8 +5,8 @@ namespace DRN.Framework.SharedKernel.Analyzers.Conventions;
 internal sealed class ConventionCompositionReader(ConventionFacts facts)
 {
     private readonly Composition _evidence = new();
-    private readonly HashSet<ISymbol> _scanScopes = new(SymbolEqualityComparer.Default);
-    private readonly HashSet<ISymbol> _unknownScopes = new(SymbolEqualityComparer.Default);
+    private readonly HashSet<ISymbol> _scanScopes = [with(SymbolEqualityComparer.Default)];
+    private readonly HashSet<ISymbol> _unknownScopes = [with(SymbolEqualityComparer.Default)];
 
     internal static string KeyIdentity(string key) => "key:" + key;
 
@@ -235,9 +235,9 @@ internal sealed class ConventionCompositionReader(ConventionFacts facts)
     {
         internal bool ModuleScan { get; set; }
         internal List<Diagnostic> InvalidServiceLifetimes { get; } = [];
-        internal HashSet<INamedTypeSymbol> ManualTransient { get; } = new(SymbolEqualityComparer.Default);
-        internal HashSet<IAssemblySymbol> Scanned { get; } = new(SymbolEqualityComparer.Default);
-        private readonly Dictionary<INamedTypeSymbol, ManualBindings> _manual = new(SymbolEqualityComparer.Default);
+        internal HashSet<INamedTypeSymbol> ManualTransient { get; } = [with(SymbolEqualityComparer.Default)];
+        internal HashSet<IAssemblySymbol> Scanned { get; } = [with(SymbolEqualityComparer.Default)];
+        private readonly Dictionary<INamedTypeSymbol, ManualBindings> _manual = [with(SymbolEqualityComparer.Default)];
         internal bool UnknownComposition { get; set; }
 
         internal void AddManual(INamedTypeSymbol service, string key, INamedTypeSymbol implementation)
@@ -249,7 +249,7 @@ internal sealed class ConventionCompositionReader(ConventionFacts facts)
             }
             if (!bindings.ByKey.TryGetValue(key, out var implementations))
             {
-                implementations = new(SymbolEqualityComparer.Default);
+                implementations = [with(SymbolEqualityComparer.Default)];
                 bindings.ByKey.Add(key, implementations);
             }
             implementations.Add(implementation);
@@ -267,8 +267,8 @@ internal sealed class ConventionCompositionReader(ConventionFacts facts)
 
         private sealed class ManualBindings
         {
-            internal Dictionary<string, HashSet<INamedTypeSymbol>> ByKey { get; } = new(StringComparer.Ordinal);
-            internal HashSet<INamedTypeSymbol> All { get; } = new(SymbolEqualityComparer.Default);
+            internal Dictionary<string, HashSet<INamedTypeSymbol>> ByKey { get; } = [with(StringComparer.Ordinal)];
+            internal HashSet<INamedTypeSymbol> All { get; } = [with(SymbolEqualityComparer.Default)];
         }
     }
 }

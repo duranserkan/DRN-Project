@@ -129,7 +129,7 @@ internal static class ConventionInfrastructureAnalysis
         if (owners is null)
         {
             if (string.Equals(firstOwner, prefix, StringComparison.Ordinal)) return false;
-            owners = new(StringComparer.Ordinal) { firstOwner };
+            owners = [with(StringComparer.Ordinal), firstOwner];
         }
         return owners.Add(prefix);
     }

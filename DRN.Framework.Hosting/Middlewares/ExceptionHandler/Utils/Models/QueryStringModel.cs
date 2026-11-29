@@ -19,6 +19,6 @@ public class QueryStringModel
         QueryString = queryString.Value;
     }
 
-    public Dictionary<string, string?[]> Queries { get; init; } = new();
+    public Dictionary<string, string?[]> Queries { get; init; } = [];
     public string? QueryString { get; init; }
 }

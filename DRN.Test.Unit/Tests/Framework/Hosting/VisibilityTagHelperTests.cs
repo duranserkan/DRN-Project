@@ -194,7 +194,7 @@ public class VisibilityTagHelperTests
         var output = CreateOutput();
         var attribute = minimized ? new TagHelperAttribute("authorized-only") : new TagHelperAttribute("authorized-only", "false");
         output.Attributes.Add(attribute);
-        var tagContext = new TagHelperContext(new TagHelperAttributeList { attribute }, new Dictionary<object, object>(), "visibility");
+        var tagContext = new TagHelperContext([attribute], new Dictionary<object, object>(), "visibility");
 
         new AuthorizedOnlyTagHelper().Process(tagContext, output);
 
@@ -214,7 +214,7 @@ public class VisibilityTagHelperTests
         var output = CreateOutput();
         var attribute = minimized ? new TagHelperAttribute("anonymous-only") : new TagHelperAttribute("anonymous-only", "false");
         output.Attributes.Add(attribute);
-        var tagContext = new TagHelperContext(new TagHelperAttributeList { attribute }, new Dictionary<object, object>(), "visibility");
+        var tagContext = new TagHelperContext([attribute], new Dictionary<object, object>(), "visibility");
 
         new AnonymousOnlyTagHelper().Process(tagContext, output);
 
@@ -229,11 +229,11 @@ public class VisibilityTagHelperTests
             ViewContext = new ViewContext { HttpContext = new DefaultHttpContext { User = user } }
         };
 
-    private static TagHelperContext CreateContext() => new(new TagHelperAttributeList(), new Dictionary<object, object>(), "visibility");
+    private static TagHelperContext CreateContext() => new([], new Dictionary<object, object>(), "visibility");
 
     private static TagHelperOutput CreateOutput()
     {
-        var output = new TagHelperOutput("div", new TagHelperAttributeList(),
+        var output = new TagHelperOutput("div", [],
             (_, _) => Task.FromResult<TagHelperContent>(new DefaultTagHelperContent()));
         output.Content.SetContent("Sensitive content");
         return output;

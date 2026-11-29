@@ -11,7 +11,7 @@ internal sealed class ConventionExceptions
     private readonly ConventionFacts _facts;
     private readonly DateOnly _reviewDate;
     private readonly List<(ConventionInput Input, ISymbol? Symbol)> _valid = [];
-    private readonly Dictionary<ISymbol, string?> _fingerprints = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<ISymbol, string?> _fingerprints = [with(SymbolEqualityComparer.Default)];
 
     internal ConventionExceptions(ConventionFacts facts) : this(facts, DateOnly.FromDateTime(DateTime.UtcNow)) { }
 

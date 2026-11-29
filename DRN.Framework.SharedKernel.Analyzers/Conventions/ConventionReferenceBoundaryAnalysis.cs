@@ -105,8 +105,8 @@ internal static class ConventionReferenceBoundaryAnalysis
     private sealed class ReferenceInventory
     {
         internal ConventionInput[] References { get; }
-        private readonly Dictionary<string, int> _projects = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, int> _projectItems = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> _projects = [with(StringComparer.Ordinal)];
+        private readonly Dictionary<string, int> _projectItems = [with(StringComparer.Ordinal)];
         internal HashSet<string> Packages { get; }
         internal Dictionary<string, PortableExecutableReference> Metadata { get; }
         internal string[] Roles { get; }

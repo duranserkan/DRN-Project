@@ -62,7 +62,7 @@ public class ExceptionUtils(
                 .ToDictionary(pair => pair.Key, pair => new Microsoft.Extensions.Primitives.StringValues(pair.Value))),
             path: sanitizer.SanitizeUrl(context.Request.Path.ToString()),
             endpoint: projection.Text(context.GetEndpoint()?.DisplayName),
-            routeValues: new RouteValueDictionary(SafeRoutes(context, sanitizer))
+            routeValues: [with(SafeRoutes(context, sanitizer))]
         ), SerializationContext.ExceptionExtensionData);
 
         return problemDetails;

@@ -37,17 +37,17 @@ public class DrnExceptionModel
     /// Request cookies.
     /// </summary>
     [Sensitive]
-    public Dictionary<string, string?> Cookies { get; init; } = new();
+    public Dictionary<string, string?> Cookies { get; init; } = [];
 
     /// <summary>
     /// Request headers.
     /// </summary>
-    public Dictionary<string, string?[]> Headers { get; init; } = new();
+    public Dictionary<string, string?[]> Headers { get; init; } = [];
 
     /// <summary>
     /// Request route values.
     /// </summary>
-    public Dictionary<string, object?> RouteValues { get; set; } = new();
+    public Dictionary<string, object?> RouteValues { get; set; } = [];
 
     /// <summary>
     /// Request endpoint.

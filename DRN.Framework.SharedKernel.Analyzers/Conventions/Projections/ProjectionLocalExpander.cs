@@ -50,7 +50,7 @@ internal static class ProjectionLocalExpander
         ref HashSet<LocalExpansionKey>? visited,
         Dictionary<SelectorScopeKey, SelectorFlowResult>? selectorScopes)
     {
-        visited ??= new(LocalExpansionKeyComparer.Instance);
+        visited ??= [with(LocalExpansionKeyComparer.Instance)];
         return new(entry, facts, pending, visited, selectorScopes);
     }
 
@@ -285,7 +285,7 @@ internal static class ProjectionLocalExpander
                 reachedLocal = true;
                 break;
             }
-            (steps ??= new(4)).Add(part);
+            (steps ??= [with(4)]).Add(part);
         }
         return steps;
     }

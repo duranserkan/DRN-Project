@@ -40,8 +40,8 @@ internal static class ConservativeFlowCollector
         var writes = new ConservativeWriteCollector(
             body.Syntax.SyntaxTree,
             body.Syntax.Span,
-            new(SymbolEqualityComparer.Default),
-            new(SymbolEqualityComparer.Default));
+            [with(SymbolEqualityComparer.Default)],
+            [with(SymbolEqualityComparer.Default)]);
         var innerRefs = new List<ILocalReferenceOperation>();
         var walk = new Stack<IOperation>();
         walk.Push(body);

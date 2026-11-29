@@ -251,7 +251,7 @@ public class DrnProgramBaseCompositionTests
         var builder = services.AddSecurityHeaderPolicies();
         using var provider = services.BuildServiceProvider();
 
-        program.ConfigureHeaders(new HeaderPolicyCollection(), provider, appSettings);
+        program.ConfigureHeaders([], provider, appSettings);
         program.Calls.Should().Equal("headers", "csp", "csp-base");
 
         program.Calls.Clear();

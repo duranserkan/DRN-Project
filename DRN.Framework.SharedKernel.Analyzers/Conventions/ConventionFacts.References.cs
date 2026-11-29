@@ -4,7 +4,7 @@ namespace DRN.Framework.SharedKernel.Analyzers.Conventions;
 
 internal sealed partial class ConventionFacts
 {
-    private readonly Dictionary<IAssemblySymbol, Dictionary<string, ProducerOwnership>> _referenceOwnership = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<IAssemblySymbol, Dictionary<string, ProducerOwnership>> _referenceOwnership = [with(SymbolEqualityComparer.Default)];
 
     private string DeclaredKind(INamedTypeSymbol type)
     {
@@ -62,7 +62,7 @@ internal sealed partial class ConventionFacts
             }
             if (!records.TryGetValue((kind, name), out var fields))
             {
-                fields = new(StringComparer.Ordinal);
+                fields = [with(StringComparer.Ordinal)];
                 records.Add((kind, name), fields);
             }
             if (fields.TryGetValue(field, out var previous) && previous != value) invalid.Add(name);

@@ -115,13 +115,13 @@ internal static class ConventionEndpointContractAnalysis
         {
             if (reportedDtos?.Contains(named) == true) return;
             if (!IsDtoType(facts, named) && IsContractMessage(facts, named, suffix)) return;
-            (reported ??= new(SymbolEqualityComparer.Default)).Add(named);
+            (reported ??= [with(SymbolEqualityComparer.Default)]).Add(named);
         }
         if (inspectActions)
         {
             var unwrapped = isResponse ? UnwrapResponsePayload(facts, model) : UnwrapRequestPayload(facts, model);
             if (unwrapped is not null)
-                (reported ??= new(SymbolEqualityComparer.Default)).Add(unwrapped);
+                (reported ??= [with(SymbolEqualityComparer.Default)]).Add(unwrapped);
         }
         facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.ExplicitContractMessage,
             facts.Location(controller), ConventionBoundaryAnalysis.Properties(controller, named),
@@ -171,7 +171,7 @@ internal static class ConventionEndpointContractAnalysis
     private static void ReportExplicitMessage(
         EndpointCheckContext context, INamedTypeSymbol payload, string suffix, ref HashSet<INamedTypeSymbol>? reported)
     {
-        reported ??= new(SymbolEqualityComparer.Default);
+        reported ??= [with(SymbolEqualityComparer.Default)];
         if (!reported.Add(payload)) return;
         context.Facts.Diagnostics.Add(Diagnostic.Create(
             ConventionDiagnosticDescriptors.ExplicitContractMessage,

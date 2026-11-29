@@ -75,10 +75,10 @@ internal sealed class TypePropertyNameKeyComparer : IEqualityComparer<TypeProper
 internal sealed class ProjectionFactCache(ConventionFacts facts)
 {
     private readonly Dictionary<PropertyReceiverKey, GetterRead> _getterReads =
-        new(PropertyReceiverKeyComparer.Instance);
-    private readonly Dictionary<IPropertySymbol, bool> _autoSetters = new(SymbolEqualityComparer.Default);
+        [with(PropertyReceiverKeyComparer.Instance)];
+    private readonly Dictionary<IPropertySymbol, bool> _autoSetters = [with(SymbolEqualityComparer.Default)];
     private readonly Dictionary<TypePropertyNameKey, IPropertySymbol?> _destinationProperties =
-        new(TypePropertyNameKeyComparer.Instance);
+        [with(TypePropertyNameKeyComparer.Instance)];
 
     internal GetterRead ResolveGetterRead(IPropertySymbol declared, INamedTypeSymbol? receiver)
     {

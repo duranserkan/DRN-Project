@@ -123,7 +123,7 @@ internal static class ConventionInputSyntax
     {
         kind = Kind(attribute);
         identity = "";
-        fields = new(StringComparer.Ordinal);
+        fields = [with(StringComparer.Ordinal)];
         if (!IsSupportedKind(kind) || attribute.ArgumentList is not { Arguments.Count: > 0 } arguments)
             return false;
         var first = arguments.Arguments[0];
@@ -206,7 +206,7 @@ internal static class ConventionInputSyntax
                 !SupportsAttributeRecord(kind, identity, fields)) return false;
             if (kind == SubdomainAliasKind)
             {
-                aliases ??= new(StringComparer.Ordinal);
+                aliases ??= [with(StringComparer.Ordinal)];
                 aliases[identity] = fields[SubdomainField];
             }
         }

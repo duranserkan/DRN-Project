@@ -12,7 +12,7 @@ public sealed class ScopeProblem
     public string? Title { get; set; }
     public string? Detail { get; set; }
     public string? Instance { get; set; }
-    public Dictionary<string, object?> Extensions { get; } = new();
+    public Dictionary<string, object?> Extensions { get; } = [];
 
     /// <summary>Throws a validation exception without changing public error defaults.</summary>
     [DoesNotReturn]

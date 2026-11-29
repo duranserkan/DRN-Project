@@ -16,9 +16,9 @@ public class DataMemberContextTests
         mock.Max.Should().Be(75);
     }
 
-    public static IEnumerable<object[]> DrnTestContextInlineMemberData => new List<object[]>
-    {
+    public static IEnumerable<object[]> DrnTestContextInlineMemberData => (List<object[]>)
+    [
         new object[] { 11, new ComplexInline(8) },
         new object[] { int.MaxValue, new ComplexInline(-1) }
-    };
+    ];
 }

@@ -60,9 +60,9 @@ internal sealed class ProjectionCheckContext(
     internal ConventionFacts Facts { get; } = facts;
     internal INamedTypeSymbol OwnerType { get; } = ownerType;
     internal ClassificationContract Classifications { get; } = classifications;
-    internal Dictionary<IPropertySymbol, PropertyClassifications> Reported { get; } = new(SymbolEqualityComparer.Default);
+    internal Dictionary<IPropertySymbol, PropertyClassifications> Reported { get; } = [with(SymbolEqualityComparer.Default)];
     internal Stack<OriginEntry> OriginPending { get; } = [];
-    internal HashSet<OriginEntry> OriginVisited { get; } = new(OriginEntryComparer.Instance);
+    internal HashSet<OriginEntry> OriginVisited { get; } = [with(OriginEntryComparer.Instance)];
 }
 
 internal readonly record struct ProjectionNode(
@@ -170,7 +170,7 @@ internal sealed record SelectorScope(
     SelectorScope? Parent)
 {
     internal static readonly Dictionary<ILocalSymbol, ImmutableArray<LocalBinding>> EmptyCaptured =
-        new(SymbolEqualityComparer.Default);
+        [with(SymbolEqualityComparer.Default)];
     internal static readonly Dictionary<IAnonymousFunctionOperation, Dictionary<ILocalSymbol, ImmutableArray<LocalBinding>>> EmptyLambdaCaptures = [];
 
     internal bool TryGetValues(ILocalReferenceOperation reference, out ImmutableArray<LocalBinding> values)

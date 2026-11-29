@@ -45,7 +45,7 @@ public class ApplicationUrlTests
         var view = CreateViewContext("/api");
         var helper = new ApplicationUrlTagHelper(new UrlHelperFactory(), HtmlEncoder.Default) { ViewContext = view };
         var output = CreateOutput(tag, attribute, new HtmlString("~/Api/Sample/Report?x=1&amp;y=2#form"));
-        var context = new TagHelperContext(new TagHelperAttributeList(), new Dictionary<object, object>(), "urls");
+        var context = new TagHelperContext([], new Dictionary<object, object>(), "urls");
 
         helper.Process(context, output);
         helper.Process(context, output);
@@ -67,7 +67,7 @@ public class ApplicationUrlTests
     {
         var helper = new ApplicationUrlTagHelper(new UrlHelperFactory(), HtmlEncoder.Default) { ViewContext = CreateViewContext("/api") };
         var output = CreateOutput("button", "hx-get", url);
-        helper.Process(new TagHelperContext(new TagHelperAttributeList(), new Dictionary<object, object>(), "urls"), output);
+        helper.Process(new TagHelperContext([], new Dictionary<object, object>(), "urls"), output);
         output.Attributes["hx-get"].Value.Should().Be(url);
     }
 

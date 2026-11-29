@@ -144,7 +144,7 @@ public sealed class SourceKnownEntityTypeAnalyzer : DiagnosticAnalyzer
             var contract = (Attribute: (INamedTypeSymbol?)attributeType, Metadata: metadata);
             if (producer is not null)
             {
-                producerContracts ??= new();
+                producerContracts ??= [];
                 if (!producerContracts.TryGetValue(producer, out contract))
                 {
                     contract = (producer.GetTypeByMetadataName(EntityAnalyzerHelper.EntityTypeAttributeMetadataName), new(producer));

@@ -2,11 +2,11 @@ namespace DRN.Framework.SharedKernel.Analyzers.Conventions;
 
 internal sealed class ConventionSymbols(Compilation compilation)
 {
-    private readonly Dictionary<INamedTypeSymbol, Dictionary<INamedTypeSymbol, bool>> _classifications = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<INamedTypeSymbol, Dictionary<INamedTypeSymbol, bool>> _classifications = [with(SymbolEqualityComparer.Default)];
     private readonly AttributeUsageFacts.Cache _attributeUsage = AttributeUsageFacts.Cache.For(compilation);
     private EntityAnalyzerHelper.EntityTypeFacts? _entityTypes;
-    private readonly Dictionary<INamedTypeSymbol, bool> _openTypes = new(SymbolEqualityComparer.Default);
-    private readonly Dictionary<INamedTypeSymbol, Dictionary<INamedTypeSymbol, ImmutableArray<INamedTypeSymbol>>> _bindings = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<INamedTypeSymbol, bool> _openTypes = [with(SymbolEqualityComparer.Default)];
+    private readonly Dictionary<INamedTypeSymbol, Dictionary<INamedTypeSymbol, ImmutableArray<INamedTypeSymbol>>> _bindings = [with(SymbolEqualityComparer.Default)];
     internal INamedTypeSymbol? Entity { get; } = compilation.GetTypeByMetadataName(EntityAnalyzerHelper.SourceKnownEntityMetadataName);
     internal INamedTypeSymbol? Aggregate { get; } = compilation.GetTypeByMetadataName("DRN.Framework.SharedKernel.Domain.AggregateRoot");
     internal INamedTypeSymbol? IdentityUser { get; } = compilation.GetTypeByMetadataName("Microsoft.AspNetCore.Identity.IdentityUser`1");
@@ -151,7 +151,7 @@ internal sealed class ConventionSymbols(Compilation compilation)
         if (target is null) return false;
         if (!_classifications.TryGetValue(target, out var types))
         {
-            types = new(SymbolEqualityComparer.Default);
+            types = [with(SymbolEqualityComparer.Default)];
             _classifications.Add(target, types);
         }
         if (types.TryGetValue(type, out var cached)) return cached;
@@ -221,7 +221,7 @@ internal sealed class ConventionSymbols(Compilation compilation)
         cancellation.ThrowIfCancellationRequested();
         if (types is null)
         {
-            types = new(SymbolEqualityComparer.Default);
+            types = [with(SymbolEqualityComparer.Default)];
             _bindings.Add(target, types);
         }
         types.Add(type, result);

@@ -10,7 +10,7 @@ internal static class EntityAnalyzerHelper
 
     internal sealed class EntityTypeFacts
     {
-        private static readonly ConditionalWeakTable<Compilation, EntityTypeFacts> PerCompilation = new();
+        private static readonly ConditionalWeakTable<Compilation, EntityTypeFacts> PerCompilation = [];
         private readonly INamedTypeSymbol _entity;
         private readonly SymbolFactCache<INamedTypeSymbol, bool> _derivedTypes = new();
         private readonly Func<INamedTypeSymbol, CancellationToken, bool> _calculateInheritance;

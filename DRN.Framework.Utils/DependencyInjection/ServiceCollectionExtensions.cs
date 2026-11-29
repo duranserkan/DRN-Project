@@ -8,7 +8,7 @@ namespace DRN.Framework.Utils.DependencyInjection;
 
 public static class ServiceCollectionExtensions
 {
-    private static readonly ConditionalWeakTable<Assembly, AssemblyScanMetadata> AssemblyScanMetadataCache = new();
+    private static readonly ConditionalWeakTable<Assembly, AssemblyScanMetadata> AssemblyScanMetadataCache = [];
 
     /// <summary>
     /// Scans implementations with LifetimeAttributes in the calling assembly and adds them to the service collection.

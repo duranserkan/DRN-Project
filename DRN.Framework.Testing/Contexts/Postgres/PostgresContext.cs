@@ -17,7 +17,7 @@ public class PostgresContext(DrnTestContext testContext)
 {
     private static readonly SemaphoreSlim ContainerLock = new(1, 1);
     private static readonly SemaphoreSlim MigrationLock = new(1, 1);
-    private static readonly List<Type> MigratedDbContextTypes = new(10);
+    private static readonly List<Type> MigratedDbContextTypes = [with(capacity: 10)];
 
     public DrnTestContext DrnTestContext { get; } = testContext;
     public PostgresContextIsolated Isolated { get; } = new(testContext);

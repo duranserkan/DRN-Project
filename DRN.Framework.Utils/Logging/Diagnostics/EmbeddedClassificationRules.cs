@@ -7,7 +7,7 @@ namespace DRN.Framework.Utils.Logging.Diagnostics;
 
 internal static class EmbeddedClassificationRules
 {
-    private static readonly ConditionalWeakTable<Assembly, Lazy<DiagnosticRedactionRules>> Cache = new();
+    private static readonly ConditionalWeakTable<Assembly, Lazy<DiagnosticRedactionRules>> Cache = [];
 
     internal static DiagnosticRedactionRules Load(string? assemblyName)
     {

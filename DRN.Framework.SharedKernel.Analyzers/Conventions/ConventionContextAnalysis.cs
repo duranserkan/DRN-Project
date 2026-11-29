@@ -228,8 +228,8 @@ internal static class ConventionContextAnalysis
 
     private sealed class ContextArtifacts
     {
-        internal Dictionary<INamedTypeSymbol, List<INamedTypeSymbol>> Repositories { get; } = new(SymbolEqualityComparer.Default);
-        internal Dictionary<INamedTypeSymbol, List<INamedTypeSymbol>> Migrations { get; } = new(SymbolEqualityComparer.Default);
+        internal Dictionary<INamedTypeSymbol, List<INamedTypeSymbol>> Repositories { get; } = [with(SymbolEqualityComparer.Default)];
+        internal Dictionary<INamedTypeSymbol, List<INamedTypeSymbol>> Migrations { get; } = [with(SymbolEqualityComparer.Default)];
     }
 
     private static ContextArtifacts ReadContextArtifacts(ConventionFacts facts)
@@ -326,7 +326,7 @@ internal static class ConventionContextAnalysis
             var model = facts.SemanticModel(reference.SyntaxTree);
             if (model.GetDiagnostics(body.Span, facts.Cancellation).Any(item => item.Severity == DiagnosticSeverity.Error)) continue;
             var missing = MissingBasePath(facts, model, body, method, method.OverriddenMethod!,
-                new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default));
+                [with(SymbolEqualityComparer.Default)]);
             if (missing is true)
                 facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.BaseModel, facts.Location(method), method.Name));
         }

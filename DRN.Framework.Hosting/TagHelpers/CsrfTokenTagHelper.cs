@@ -100,17 +100,17 @@ public class CsrfTokenTagHelper(IHttpContextAccessor httpContextAccessor, IScope
     private Dictionary<string, string> DeserializeExistingHeaders(string existingHeadersJson)
     {
         if (string.IsNullOrEmpty(existingHeadersJson))
-            return new Dictionary<string, string>();
+            return [];
 
         try
         {
-            return existingHeadersJson.Deserialize<Dictionary<string, string>>() ?? new();
+            return existingHeadersJson.Deserialize<Dictionary<string, string>>() ?? [];
         }
         catch (JsonException ex)
         {
             _ = ex;
             scopedLog.AddWarning($"Failed to parse existing hx-headers: {existingHeadersJson}");
-            return new Dictionary<string, string>();
+            return [];
         }
     }
 

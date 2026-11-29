@@ -195,7 +195,7 @@ internal static partial class ConventionPersistenceAnalysis
             if (evidence.Excluded.Contains(entity) || evidence.Ignored.Contains(entity)) continue;
             if (!contextsByEntity.TryGetValue(entity, out var owners))
             {
-                owners = new(SymbolEqualityComparer.Default);
+                owners = [with(SymbolEqualityComparer.Default)];
                 contextsByEntity.Add(entity, owners);
             }
             owners.Add(context);
@@ -310,7 +310,7 @@ internal static partial class ConventionPersistenceAnalysis
             {
                 if (!callers.TryGetValue(method, out var parents))
                 {
-                    parents = new(SymbolEqualityComparer.Default);
+                    parents = [with(SymbolEqualityComparer.Default)];
                     callers.Add(method, parents);
                 }
                 parents.Add(ownerMethod);
@@ -343,12 +343,12 @@ internal static partial class ConventionPersistenceAnalysis
                     !SymbolEqualityComparer.Default.Equals(ConfigurationBinding(facts, owner, current), binding)) continue;
                 if (!result.OwnersByBinding.TryGetValue(binding, out var byConfiguration))
                 {
-                    byConfiguration = new(SymbolEqualityComparer.Default);
+                    byConfiguration = [with(SymbolEqualityComparer.Default)];
                     result.OwnersByBinding.Add(binding, byConfiguration);
                 }
                 if (!byConfiguration.TryGetValue(configuration, out var owners))
                 {
-                    owners = new(SymbolEqualityComparer.Default);
+                    owners = [with(SymbolEqualityComparer.Default)];
                     byConfiguration.Add(configuration, owners);
                 }
                 owners.Add(owner);
@@ -493,6 +493,6 @@ internal static partial class ConventionPersistenceAnalysis
     {
         internal IReadOnlySet<INamedTypeSymbol> RegisteredContexts { get; } = registeredContexts;
         internal Dictionary<INamedTypeSymbol, Dictionary<INamedTypeSymbol, HashSet<INamedTypeSymbol>>> OwnersByBinding { get; } =
-            new(SymbolEqualityComparer.Default);
+            [with(SymbolEqualityComparer.Default)];
     }
 }

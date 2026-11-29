@@ -41,21 +41,21 @@ public class LookupTests(ITestOutputHelper output)
 [SimpleJob(BenchmarkDotNet.Jobs.RuntimeMoniker.Net90)]
 public class LookupBenchmark
 {
-    public Dictionary<string, long> Dictionary1 { get; } = new();
-    public Dictionary<string, long> Dictionary10 { get; set; } = new();
-    public Dictionary<string, long> Dictionary100 { get; set; } = new();
-    public Dictionary<string, long> Dictionary1_000 { get; set; } = new();
-    public Dictionary<string, long> Dictionary10_000 { get; set; } = new();
-    public Dictionary<string, long> Dictionary100_000 { get; set; } = new();
-    public Dictionary<string, long> Dictionary1_000_000 { get; set; } = new();
+    public Dictionary<string, long> Dictionary1 { get; } = [];
+    public Dictionary<string, long> Dictionary10 { get; set; } = [];
+    public Dictionary<string, long> Dictionary100 { get; set; } = [];
+    public Dictionary<string, long> Dictionary1_000 { get; set; } = [];
+    public Dictionary<string, long> Dictionary10_000 { get; set; } = [];
+    public Dictionary<string, long> Dictionary100_000 { get; set; } = [];
+    public Dictionary<string, long> Dictionary1_000_000 { get; set; } = [];
 
-    public HashSet<string> Set1 { get; set; } = new();
-    public HashSet<string> Set10 { get; set; } = new();
-    public HashSet<string> Set100 { get; set; } = new();
-    public HashSet<string> Set1_000 { get; set; } = new();
-    public HashSet<string> Set10_000 { get; set; } = new();
-    public HashSet<string> Set100_000 { get; set; } = new();
-    public HashSet<string> Set1_000_000 { get; set; } = new();
+    public HashSet<string> Set1 { get; set; } = [];
+    public HashSet<string> Set10 { get; set; } = [];
+    public HashSet<string> Set100 { get; set; } = [];
+    public HashSet<string> Set1_000 { get; set; } = [];
+    public HashSet<string> Set10_000 { get; set; } = [];
+    public HashSet<string> Set100_000 { get; set; } = [];
+    public HashSet<string> Set1_000_000 { get; set; } = [];
 
     [GlobalSetup]
     public void Setup()

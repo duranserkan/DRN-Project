@@ -103,7 +103,7 @@ public abstract class SourceKnownEntity(long id = 0) : IHasEntityId, IEquatable<
     public static byte GetAppId<TEntity>(TEntity entity) where TEntity : SourceKnownEntity => GetAppId(entity.GetType());
     public static byte GetAppId(Type entityType) => EntityTypeRegistry.GetEntityTypeId(entityType).AppId;
 
-    private List<IDomainEvent> DomainEvents { get; } = new(2); //todo transactional outbox, pre and post publish events
+    private List<IDomainEvent> DomainEvents { get; } = [with(capacity: 2)]; //todo transactional outbox, pre and post publish events
     public IReadOnlyList<IDomainEvent> GetDomainEvents() => DomainEvents;
 
     /// <summary>

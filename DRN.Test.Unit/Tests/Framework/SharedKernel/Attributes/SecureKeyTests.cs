@@ -25,8 +25,8 @@ public class SecureKeyTests
         result.IsValid.Should().Be(expected);
     }
 
-    public static IEnumerable<object[]> TestCases => new List<object[]>
-    {
+    public static IEnumerable<object[]> TestCases => (List<object[]>)
+    [
         //✅ Valid:
         // Minimal valid key (16 chars) with all required character classes
         new object[] { "Aa1!Aa1!Aa1!Aa1!", true },
@@ -107,7 +107,7 @@ public class SecureKeyTests
         new object[] { "EDCBA54321Aa!Aa!", false },
         // Four identical characters in a row for multiple classes (> MaxRepeatedChars=3)
         new object[] { "AAAABBBB1111!!!!", false }
-    };
+    ];
 
     [Theory]
     [DataInlineUnit(256, true)]

@@ -10,7 +10,7 @@ internal static class SelectorFlowEnvironment
 {
     internal static FlowState CreateInitialState(SelectorScope? parent)
     {
-        var state = new FlowState(new(SymbolEqualityComparer.Default), []);
+        var state = new FlowState([with(SymbolEqualityComparer.Default)], []);
         for (var scope = parent; scope is not null; scope = scope.Parent)
         {
             foreach (var (local, values) in scope.CapturedLocalValues)

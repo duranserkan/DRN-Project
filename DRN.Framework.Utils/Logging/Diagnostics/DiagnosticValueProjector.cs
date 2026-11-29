@@ -44,7 +44,7 @@ internal sealed class DiagnosticValueProjector(DiagnosticSanitizer owner)
     private object ProjectComplexValue(DiagnosticCaptureNode node, object value, int depth, HashSet<object>? ancestors,
         DiagnosticCaptureContext context)
     {
-        ancestors ??= new HashSet<object>(ReferenceEqualityComparer.Instance);
+        ancestors ??= [with(ReferenceEqualityComparer.Instance)];
         if (!ancestors.Add(value)) return "[diagnostic cycle]";
         try
         {

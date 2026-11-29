@@ -8,7 +8,7 @@ namespace DRN.Framework.Utils.Logging.Diagnostics;
 [Config("DiagnosticLogging")]
 public sealed record DiagnosticLogOptions : IValidatableObject
 {
-    private static readonly ConditionalWeakTable<DiagnosticLogOptions, Lazy<bool>> ValidatedRuleSources = new();
+    private static readonly ConditionalWeakTable<DiagnosticLogOptions, Lazy<bool>> ValidatedRuleSources = [];
 
     /// <summary>Optional project rule file. Relative paths resolve from AppContext.BaseDirectory. Loaded once per options instance.</summary>
     public string? RuleFile { get; init; }

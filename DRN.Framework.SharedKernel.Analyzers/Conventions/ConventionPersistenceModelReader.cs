@@ -155,7 +155,7 @@ internal static partial class ConventionPersistenceAnalysis
         {
             if (!result.Applied.TryGetValue(selectedEntity, out var configurations))
             {
-                configurations = new(SymbolEqualityComparer.Default);
+                configurations = [with(SymbolEqualityComparer.Default)];
                 result.Applied.Add(selectedEntity, configurations);
             }
             configurations.Add(configuration);
@@ -243,11 +243,11 @@ internal static partial class ConventionPersistenceAnalysis
 
     internal sealed class ContextModel
     {
-        internal HashSet<INamedTypeSymbol> Included { get; } = new(SymbolEqualityComparer.Default);
-        internal HashSet<INamedTypeSymbol> Candidates { get; } = new(SymbolEqualityComparer.Default);
-        internal HashSet<INamedTypeSymbol> Excluded { get; } = new(SymbolEqualityComparer.Default);
-        internal HashSet<INamedTypeSymbol> Ignored { get; } = new(SymbolEqualityComparer.Default);
-        internal Dictionary<INamedTypeSymbol, HashSet<INamedTypeSymbol>> Applied { get; } = new(SymbolEqualityComparer.Default);
+        internal HashSet<INamedTypeSymbol> Included { get; } = [with(SymbolEqualityComparer.Default)];
+        internal HashSet<INamedTypeSymbol> Candidates { get; } = [with(SymbolEqualityComparer.Default)];
+        internal HashSet<INamedTypeSymbol> Excluded { get; } = [with(SymbolEqualityComparer.Default)];
+        internal HashSet<INamedTypeSymbol> Ignored { get; } = [with(SymbolEqualityComparer.Default)];
+        internal Dictionary<INamedTypeSymbol, HashSet<INamedTypeSymbol>> Applied { get; } = [with(SymbolEqualityComparer.Default)];
         internal bool DefaultScan { get; set; }
     }
 }

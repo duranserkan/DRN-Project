@@ -32,7 +32,7 @@ public sealed class DiagnosticSanitizer : IDiagnosticSanitizer
     private readonly TimeProvider _timeProvider;
     private readonly DiagnosticUrlSanitizer _urls;
     private readonly DiagnosticCaptureReader _reader;
-    private readonly HashSet<string> _status = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _status = [with(StringComparer.Ordinal)];
     private long _inputBytes;
     private int _nodes;
     private int _keySequence;
@@ -87,8 +87,11 @@ public sealed class DiagnosticSanitizer : IDiagnosticSanitizer
     public IReadOnlyDictionary<string, object> GetStatus()
     {
         lock (_gate)
-            return _status.Count == 0 ? new Dictionary<string, object>() :
+        {
+            Dictionary<string, object> status = _status.Count == 0 ? [] :
                 new Dictionary<string, object> { ["DiagnosticCaptureWarnings"] = _status.Order(StringComparer.Ordinal).ToArray() };
+            return status;
+        }
     }
 
     private T Guard<T>(Func<T> action, T fallback) =>

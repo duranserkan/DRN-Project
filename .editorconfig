@@ -9,3 +9,4 @@ trim_trailing_whitespace = true
 [*.cs]
 dotnet_style_namespace_match_folder = true
 dotnet_diagnostic.IDE0130.severity = warning
+dotnet_diagnostic.IDE0028.severity = warning

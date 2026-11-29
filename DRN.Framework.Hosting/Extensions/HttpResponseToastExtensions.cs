@@ -40,12 +40,12 @@ public static class HttpResponseToastExtensions
             }
             catch (JsonException)
             {
-                triggers = new JsonObject();
+                triggers = [];
             }
         }
         else
         {
-            triggers = new JsonObject();
+            triggers = [];
             foreach (var eventName in existingHeader.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
                 triggers[eventName] = new JsonObject();
         }

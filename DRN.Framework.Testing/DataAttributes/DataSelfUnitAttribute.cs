@@ -13,7 +13,7 @@ namespace DRN.Framework.Testing.DataAttributes;
 /// </remarks>
 public abstract class DataSelfUnitAttribute : DataAttribute
 {
-    private readonly List<object[]> _data = new(10);
+    private readonly List<object[]> _data = [with(capacity: 10)];
 
     /// <summary>
     /// Adds a row to the theory.

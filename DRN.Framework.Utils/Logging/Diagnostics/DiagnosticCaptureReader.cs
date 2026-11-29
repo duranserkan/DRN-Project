@@ -96,7 +96,7 @@ internal sealed class DiagnosticCaptureReader(DiagnosticSanitizer owner)
             return _firstSource;
         }
         if (ReferenceEquals(options, _firstSourceOptions)) return _firstSource;
-        _sources ??= new(ReferenceEqualityComparer.Instance);
+        _sources ??= [with(ReferenceEqualityComparer.Instance)];
         if (!_sources.TryGetValue(options, out var source))
         {
             source = owner.CreateWorker(options);

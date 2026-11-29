@@ -163,7 +163,7 @@ public class DrnEndpointSource
     public EndpointDataSource EndpointDataSource { get; set; } = null!;
     public IReadOnlyList<Endpoint> Endpoints { get; } = [];
 
-    public Dictionary<string, RouteEndpoint[]> EndpointMap { get; } = new();
-    public Dictionary<string, ControllerActionDescriptor[]> DescriptorMap { get; } = new();
-    public Dictionary<ControllerActionDescriptor, RouteEndpoint> EndpointDescriptorMap { get; } = new();
+    public Dictionary<string, RouteEndpoint[]> EndpointMap { get; } = [];
+    public Dictionary<string, ControllerActionDescriptor[]> DescriptorMap { get; } = [];
+    public Dictionary<ControllerActionDescriptor, RouteEndpoint> EndpointDescriptorMap { get; } = [];
 }

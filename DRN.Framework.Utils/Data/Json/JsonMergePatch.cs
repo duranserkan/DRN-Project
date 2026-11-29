@@ -27,9 +27,9 @@ public static class JsonMergePatch
         if (patch is not JsonObject patchObject)
             return new MergeResult(patch?.DeepClone(), true);
 
-        var mergedObject = target is JsonObject targetObject
+        JsonObject mergedObject = target is JsonObject targetObject
             ? targetObject.DeepClone().AsObject()
-            : new JsonObject(patchObject.Options);
+            : [with(patchObject.Options)];
 
         ApplyObjectMergePatchInPlaceCore(mergedObject, patchObject);
         return new MergeResult(mergedObject, true);

@@ -148,8 +148,8 @@ public class ViteTagHelperTests
         new UrlResolutionTagHelper(new UrlHelperFactory(), HtmlEncoder.Default) { ViewContext = viewContext }
             .Process(CreateContext(), output);
 
-    private static TagHelperContext CreateContext() => new(new TagHelperAttributeList(), new Dictionary<object, object>(), "vite");
+    private static TagHelperContext CreateContext() => new([], new Dictionary<object, object>(), "vite");
 
-    private static TagHelperOutput CreateOutput(string tagName) => new(tagName, new TagHelperAttributeList(),
+    private static TagHelperOutput CreateOutput(string tagName) => new(tagName, [],
         (_, _) => Task.FromResult<TagHelperContent>(new DefaultTagHelperContent()));
 }

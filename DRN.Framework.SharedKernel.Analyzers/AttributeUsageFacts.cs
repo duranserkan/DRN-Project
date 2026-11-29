@@ -6,7 +6,7 @@ internal readonly record struct AttributeUsageFacts(bool Inherited, bool AllowMu
 {
     internal sealed class Cache
     {
-        private static readonly ConditionalWeakTable<Compilation, Cache> PerCompilation = new();
+        private static readonly ConditionalWeakTable<Compilation, Cache> PerCompilation = [];
         private readonly SymbolFactCache<INamedTypeSymbol, AttributeUsageFacts> _values = new(capacity: 31);
         private readonly Func<INamedTypeSymbol, CancellationToken, AttributeUsageFacts> _read;
 

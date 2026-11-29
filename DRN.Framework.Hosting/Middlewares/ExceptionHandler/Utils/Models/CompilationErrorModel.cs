@@ -17,12 +17,12 @@ public class CompilationErrorModel(DeveloperExceptionPageOptions options)
     /// <summary>
     /// Detailed information about each parse or compilation error.
     /// </summary>
-    public IList<ExceptionDetails> ErrorDetails { get; } = new List<ExceptionDetails>();
+    public IList<ExceptionDetails> ErrorDetails { get; } = [];
 
     /// <summary>
     /// Gets the generated content that produced the corresponding <see cref="ErrorDetails"/>.
     /// </summary>
-    public IList<string?> CompiledContent { get; } = new List<string?>();
+    public IList<string?> CompiledContent { get; } = [];
 
     public string Title { get; set; } = "Error Page";
 }

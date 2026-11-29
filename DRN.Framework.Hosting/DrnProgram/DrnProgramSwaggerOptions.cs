@@ -147,6 +147,6 @@ public class DrnProgramSwaggerOptions
     {
         var url = UriHelper.BuildAbsolute(httpRequest.Scheme, httpRequest.Host, httpRequest.PathBase);
 
-        swaggerDoc.Servers = new List<OpenApiServer> { new() { Url = url } };
+        swaggerDoc.Servers = [new() { Url = url }];
     }
 }

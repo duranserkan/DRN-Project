@@ -17,7 +17,7 @@ internal sealed class SourceKnownEntityUsageAnalysis
     private readonly bool _hasId;
     private readonly bool _hasEntityId;
     private readonly bool _hasEntityIdSource;
-    private readonly HashSet<ISymbol> _metadataMethods = new(SymbolEqualityComparer.Default);
+    private readonly HashSet<ISymbol> _metadataMethods = [with(SymbolEqualityComparer.Default)];
     private readonly SymbolFactCache<INamedTypeSymbol, ImmutableArray<INamedTypeSymbol>> _repositoryBindings = new();
     private readonly Func<INamedTypeSymbol, CancellationToken, ImmutableArray<INamedTypeSymbol>> _findBindings;
 

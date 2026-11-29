@@ -10,9 +10,9 @@ internal sealed class DictionaryCaptureAnalysis(OperationAnalysisContext context
 {
     private const int MaxDictionaryWork = 16384;
     private const int MaxDictionaryDepth = 32;
-    private readonly HashSet<ISymbol> _activeLocals = new(SymbolEqualityComparer.Default);
-    private readonly HashSet<string> _reported = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _classifiedKeys = new(StringComparer.Ordinal);
+    private readonly HashSet<ISymbol> _activeLocals = [with(SymbolEqualityComparer.Default)];
+    private readonly HashSet<string> _reported = [with(StringComparer.Ordinal)];
+    private readonly HashSet<string> _classifiedKeys = [with(StringComparer.Ordinal)];
     private Dictionary<ILocalSymbol, List<IOperation>>? _localWrites;
     // Shared locals need path-sensitive revisits, so bound total work as well as depth.
     private int _remainingWork = MaxDictionaryWork;
@@ -177,7 +177,7 @@ internal sealed class DictionaryCaptureAnalysis(OperationAnalysisContext context
             cancellation.ThrowIfCancellationRequested();
             var root = call.Parent;
             while (root?.Parent != null) root = root.Parent;
-            if (root == null) return new(SymbolEqualityComparer.Default);
+            if (root == null) return [with(SymbolEqualityComparer.Default)];
             var roots = LazyInitializer.EnsureInitialized(ref _roots);
             if (roots.TryGetValue(root, out var writes)) return writes;
 

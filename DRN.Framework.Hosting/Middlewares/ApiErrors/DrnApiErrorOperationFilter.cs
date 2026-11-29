@@ -17,7 +17,7 @@ public sealed class DrnApiErrorOperationFilter : IOperationFilter
             string.Equals(context.ApiDescription.HttpMethod, "HEAD", StringComparison.OrdinalIgnoreCase))
             return;
 
-        operation.Responses ??= new OpenApiResponses();
+        operation.Responses ??= [];
         var defaultType = context.ApiDescription.SupportedResponseTypes.FirstOrDefault(response => response.IsDefaultResponse)?.Type;
         var statuses = DefaultStatuses
             .Concat(context.ApiDescription.SupportedResponseTypes.Select(response => response.StatusCode))

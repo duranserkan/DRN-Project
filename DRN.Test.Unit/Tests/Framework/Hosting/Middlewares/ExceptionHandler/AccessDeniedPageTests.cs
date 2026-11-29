@@ -75,7 +75,7 @@ public class AccessDeniedPageTests
         var stored = new Dictionary<string, object> { [AccessDeniedPageModel.RequestIdTempDataKey] = "denied-reference" };
         provider.LoadTempData(Arg.Any<HttpContext>()).Returns(_ => new Dictionary<string, object>(stored));
         provider.When(value => value.SaveTempData(Arg.Any<HttpContext>(), Arg.Any<IDictionary<string, object>>()))
-            .Do(call => stored = new Dictionary<string, object>(call.Arg<IDictionary<string, object>>()));
+            .Do(call => stored = [with(call.Arg<IDictionary<string, object>>())]);
 
         var first = new DefaultHttpContext { TraceIdentifier = "redirect-reference" };
         var model = new AccessDeniedPageModel

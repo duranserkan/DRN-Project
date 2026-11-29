@@ -22,8 +22,8 @@ internal readonly record struct ImplementationRoleClassification(
 
 internal sealed class EndpointDtoExposures
 {
-    internal HashSet<INamedTypeSymbol> Requests { get; } = new(SymbolEqualityComparer.Default);
-    internal HashSet<INamedTypeSymbol> Responses { get; } = new(SymbolEqualityComparer.Default);
+    internal HashSet<INamedTypeSymbol> Requests { get; } = [with(SymbolEqualityComparer.Default)];
+    internal HashSet<INamedTypeSymbol> Responses { get; } = [with(SymbolEqualityComparer.Default)];
 }
 
 internal static class ConventionBoundaryAnalysis
@@ -192,7 +192,7 @@ internal static class ConventionBoundaryAnalysis
             if (isInheritedMember)
             {
                 var isSelfExposure = ConventionSymbols.Same(definition, type);
-                if (isSelfExposure || !(reportedOnType ??= new(SymbolEqualityComparer.Default)).Add(definition))
+                if (isSelfExposure || !(reportedOnType ??= [with(SymbolEqualityComparer.Default)]).Add(definition))
                     continue;
             }
             AddPublicShapeDiagnostic(facts, policy, reportingSymbol, member, exposed, location);
@@ -244,7 +244,7 @@ internal static class ConventionBoundaryAnalysis
             {
                 // Exclude self only during emission so CollectExposedTypes cannot cache this type as clean.
                 if (ConventionSymbols.Same(definition, type)) continue;
-                (reported ??= new(SymbolEqualityComparer.Default)).Add(definition);
+                (reported ??= [with(SymbolEqualityComparer.Default)]).Add(definition);
                 AddPublicShapeDiagnostic(facts, policy, type, type, exposed, location);
             }
             return reported;

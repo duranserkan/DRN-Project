@@ -23,8 +23,8 @@ internal static class DiagnosticTypeMetadata
         internal Member[] Members => _members.Value;
     }
 
-    private static readonly ConditionalWeakTable<Assembly, FrozenDictionary<Type, Lazy<TypePlan>>> Registered = new();
-    private static readonly ConditionalWeakTable<Type, Lazy<TypePlan>> Runtime = new();
+    private static readonly ConditionalWeakTable<Assembly, FrozenDictionary<Type, Lazy<TypePlan>>> Registered = [];
+    private static readonly ConditionalWeakTable<Type, Lazy<TypePlan>> Runtime = [];
 
     // Reuse DI's existing discovery. Registration never constructs attributes or invokes model getters.
     internal static void Register(Assembly assembly, Type[] types) => Registered.GetValue(assembly, _ =>

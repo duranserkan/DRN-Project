@@ -10,7 +10,7 @@ internal sealed class ModelCaptureAnalysis(OperationAnalysisContext context, Cla
     private const int MaxModelDepth = 16;
     internal const int MaxModelWork = 16384;
     private const string SecondsSuffix = "_Seconds";
-    private readonly HashSet<ITypeSymbol> _ancestors = new(SymbolEqualityComparer.Default);
+    private readonly HashSet<ITypeSymbol> _ancestors = [with(SymbolEqualityComparer.Default)];
     // Shared types must be revisited under different paths, so depth alone cannot bound work.
     private int _remainingWork = MaxModelWork;
     private bool _workLimitReported;
