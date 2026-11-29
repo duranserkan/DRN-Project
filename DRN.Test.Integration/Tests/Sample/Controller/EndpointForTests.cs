@@ -6,8 +6,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.Routing;
-using Sample.Contract.QA.Categories;
-using Sample.Contract.QA.Tags;
+using Sample.Contract.QA.Category;
+using Sample.Contract.QA.Tag;
 using Sample.Hosted.Controllers.QA;
 
 namespace DRN.Test.Integration.Tests.Sample.Controller;

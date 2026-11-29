@@ -1,4 +1,4 @@
-namespace Sample.Contract.QA.Tags;
+namespace Sample.Contract.QA.Tag;
 
 public sealed class TagResponse
 {

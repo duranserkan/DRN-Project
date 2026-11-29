@@ -1,6 +1,6 @@
 using DRN.Framework.SharedKernel.Domain;
 
-namespace Sample.Contract.QA.Questions;
+namespace Sample.Contract.QA.Question;
 
 public class QuestionDto(SourceKnownEntity? entity = null) : Dto(entity)
 {

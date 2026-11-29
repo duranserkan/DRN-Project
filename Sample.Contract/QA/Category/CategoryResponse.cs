@@ -1,4 +1,4 @@
-namespace Sample.Contract.QA.Categories;
+namespace Sample.Contract.QA.Category;
 
 public sealed class CategoryResponse
 {

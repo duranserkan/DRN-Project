@@ -9,7 +9,7 @@ public sealed class ConventionDtoTests
     {
         var contract = Compilation("""
             using DRN.Framework.SharedKernel.Domain;
-            namespace Shared.Contract.QA.Users;
+            namespace Shared.Contract.QA.User;
             public class UserDto(SourceKnownEntity? entity = null) : Dto(entity);
             """).WithAssemblyName("Shared.Contract");
         contract.AssertNoCompilerErrors();
@@ -41,7 +41,7 @@ public sealed class ConventionDtoTests
         var contract = Compilation($$"""
             using DRN.Framework.SharedKernel.Attributes;
             using DRN.Framework.SharedKernel.Domain;
-            namespace Shared.Contract.QA.Users;
+            namespace Shared.Contract.QA.User;
             public class UserDto(SourceKnownEntity? entity = null) : Dto(entity) { {{member}} }
             """).WithAssemblyName("Shared.Contract");
         contract.AssertNoCompilerErrors();
@@ -53,7 +53,7 @@ public sealed class ConventionDtoTests
         var domain = Compilation($$"""
             using DRN.Framework.SharedKernel.Attributes;
             using DRN.Framework.SharedKernel.Domain;
-            using Shared.Contract.QA.Users;
+            using Shared.Contract.QA.User;
             namespace Shop.Domain.QA.User;
             {{baseDeclaration}}
             public class UserEntity : {{baseType}}
@@ -70,9 +70,10 @@ public sealed class ConventionDtoTests
     }
 
     [Theory]
-    [DataInline("QA.Categories", false)]
+    [DataInline("QA.Category", false)]
+    [DataInline("QA.Categories", true)]
     [DataInline("QA", true)]
-    [DataInline("QA.Tags", true)]
+    [DataInline("QA.Tag", true)]
     public void Dto_Namespace_Should_Include_Subdomain_And_Entity_Folder(string area, bool misplaced)
     {
         var contract = Compilation($$"""
@@ -97,7 +98,7 @@ public sealed class ConventionDtoTests
     {
         var domain = Compilation($$"""
             using DRN.Framework.SharedKernel.Domain;
-            using Shared.Contract.QA.Users;
+            using Shared.Contract.QA.User;
             namespace Shop.Domain.QA.User;
             public abstract class UserBase : SourceKnownEntity { public override Dto ToDto() => new(this); }
             public class UserEntity : UserBase { {{method}} }
@@ -131,10 +132,11 @@ public sealed class ConventionDtoTests
     }
 
     [Theory]
-    [DataInline("public", "ProfileDto", "QA.Users", "this")]
+    [DataInline("public", "ProfileDto", "QA.User", "this")]
+    [DataInline("public", "UserDto", "QA.Users", "this")]
     [DataInline("public", "UserDto", "QA.Other", "this")]
-    [DataInline("internal", "UserDto", "QA.Users", "this")]
-    [DataInline("public", "UserDto", "QA.Users", "this, 2")]
+    [DataInline("internal", "UserDto", "QA.User", "this")]
+    [DataInline("public", "UserDto", "QA.User", "this, 2")]
     public void Mapper_Contract_And_Projection_Should_Report_Independently(string access, string dto, string area, string arguments)
     {
         var diagnostics = Project($$"""
@@ -155,32 +157,32 @@ public sealed class ConventionDtoTests
     }
 
     [Theory]
-    [DataInline("OrderRequest", "QA.Orders", "QA/Orders", false, false)]
+    [DataInline("OrderRequest", "QA.Order", "QA/Order", false, false)]
     [DataInline("CreateOrderRequest", "QA", "QA", false, true)]
-    [DataInline("DeleteOrderRequest", "QA.Orders", "QA/Orders", false, false)]
+    [DataInline("DeleteOrderRequest", "QA.Order", "QA/Order", false, false)]
     [DataInline("GetOrderHistoryResponse", "QA", "QA", false, true)]
-    [DataInline("UpdateProductBatchRequest", "QA.Products", "QA/Products", true, true)]
+    [DataInline("UpdateProductBatchRequest", "QA.Product", "QA/Product", true, true)]
     [DataInline("CreateOrderingRequest", "QA", "QA", false, false)]
     [DataInline("GetawayOrderResponse", "QA", "QA", false, false)]
     [DataInline("CreateOrderRequest", "Other", "Other", false, false)]
-    [DataInline("OrderResponse", "QA.Orders", "QA/Other", false, true)]
-    [DataInline("OrderRequest", "QA", "QA/Orders", false, true)]
-    [DataInline("ProductBatchRequest", "QA.Products", "QA/Products", false, false)]
-    [DataInline("ProductBatchResponse", "QA.Products", "QA/Products", true, true)]
-    [DataInline("ProductBatchRequest", "QA.ProductBatches", "QA/ProductBatches", true, false)]
+    [DataInline("OrderResponse", "QA.Order", "QA/Other", false, true)]
+    [DataInline("OrderRequest", "QA", "QA/Order", false, true)]
+    [DataInline("ProductBatchRequest", "QA.Product", "QA/Product", false, false)]
+    [DataInline("ProductBatchResponse", "QA.Product", "QA/Product", true, true)]
+    [DataInline("ProductBatchRequest", "QA.ProductBatch", "QA/ProductBatch", true, false)]
     [DataInline("OrderingRequest", "QA", "QA", false, false)]
     [DataInline("SearchResponse", "QA", "QA", false, false)]
     [DataInline("OrderRequestOptions", "QA", "QA", false, false)]
-    [DataInline("ProductBatchResponse", "Other.Products", "Other/Products", true, false)]
+    [DataInline("ProductBatchResponse", "Other.Product", "Other/Product", true, false)]
     public void Messages_Should_Use_The_Longest_Entity_Prefix_In_Their_Subdomain(
         string name, string area, string directory, bool batchDto, bool misplaced)
     {
         var compilation = Compilation($"namespace Shop.Contract.{area}; public record {name};", "Unrelated.cs").WithAssemblyName("Shop.Contract");
         var paths = new List<ConventionInput> { PathInput("Unrelated.cs", directory + "/Unrelated.cs") };
-        AddDto("QA.Orders", "OrderDto");
-        AddDto("QA.Products", "ProductDto");
-        AddDto("Other.Products", "ProductDto");
-        if (batchDto) AddDto("QA.ProductBatches", "ProductBatchDto");
+        AddDto("QA.Order", "OrderDto");
+        AddDto("QA.Product", "ProductDto");
+        AddDto("Other.Product", "ProductDto");
+        if (batchDto) AddDto("QA.ProductBatch", "ProductBatchDto");
         compilation.AssertNoCompilerErrors();
         var diagnostics = Analyze(compilation, "Contract", [.. paths]);
         if (misplaced) diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNDTO004");
@@ -203,10 +205,10 @@ public sealed class ConventionDtoTests
             public class OrderDto : DRN.Framework.SharedKernel.Domain.Dto;
             public record OrderRequest;
             """, "Dto.cs").WithAssemblyName("Shop.Contract").AddSyntaxTrees(CSharpSyntaxTree.ParseText(
-                "namespace Shop.Contract.QA.Orders; public record OrderResponse;", path: "Response.cs"));
+                "namespace Shop.Contract.QA.Order; public record OrderResponse;", path: "Response.cs"));
         compilation.AssertNoCompilerErrors();
         var diagnostics = Analyze(compilation, "Contract", PathInput("Dto.cs", "QA/Linked/Dto.cs"),
-            PathInput("Response.cs", "QA/Orders/Response.cs"));
+            PathInput("Response.cs", "QA/Order/Response.cs"));
         diagnostics.Select(item => item.Id).Should().BeEquivalentTo("DRNDTO002", "DRNDTO004");
         diagnostics.Single(item => item.Id == "DRNDTO004").GetMessage().Should()
             .Be("Place 'OrderResponse' in 'QA/Linked' with namespace 'Shop.Contract.QA.Legacy' alongside its entity DTO.");
@@ -217,13 +219,13 @@ public sealed class ConventionDtoTests
     {
         var compilation = Compilation("""
             using DRN.Framework.SharedKernel.Domain;
-            namespace Shop.Contract.QA.Orders { public class OrderDto : Dto; public partial class OrderRequest; }
+            namespace Shop.Contract.QA.Order { public class OrderDto : Dto; public partial class OrderRequest; }
             namespace Shop.Contract.QA { internal record OrderResponse; }
             """, "First.cs").WithAssemblyName("Shop.Contract")
-            .AddSyntaxTrees(CSharpSyntaxTree.ParseText("namespace Shop.Contract.QA.Orders; public partial class OrderRequest;",
+            .AddSyntaxTrees(CSharpSyntaxTree.ParseText("namespace Shop.Contract.QA.Order; public partial class OrderRequest;",
                 path: "Linked.cs"));
         compilation.AssertNoCompilerErrors();
-        var diagnostics = Analyze(compilation, "Contract", PathInput("First.cs", "QA/Orders/First.cs"),
+        var diagnostics = Analyze(compilation, "Contract", PathInput("First.cs", "QA/Order/First.cs"),
             PathInput("Linked.cs", "QA/Shared/Linked.cs"));
         diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNDTO004");
     }
@@ -896,7 +898,7 @@ public sealed class ConventionDtoTests
     {
         var contract = Compilation("""
             using DRN.Framework.SharedKernel.Domain;
-            namespace Shared.Contract.QA.Answers
+            namespace Shared.Contract.QA.Answer
             {
                 public class AnswerDto(SourceKnownEntity? entity = null) : Dto(entity)
                 {
@@ -904,7 +906,7 @@ public sealed class ConventionDtoTests
                     public bool IsAccepted { get; init; }
                 }
             }
-            namespace Shared.Contract.QA.Tags
+            namespace Shared.Contract.QA.Tag
             {
                 public class TagValueModel { public string Label { get; set; } = string.Empty; }
                 public class TagDto(SourceKnownEntity? entity = null) : Dto(entity)
@@ -913,7 +915,7 @@ public sealed class ConventionDtoTests
                     public TagValueModel Model { get; init; } = new();
                 }
             }
-            namespace Shared.Contract.QA.Notes
+            namespace Shared.Contract.QA.Note
             {
                 public class NoteDto(SourceKnownEntity? entity = null) : Dto(entity)
                 {
@@ -925,9 +927,9 @@ public sealed class ConventionDtoTests
 
         var domain = Compilation("""
             using DRN.Framework.SharedKernel.Domain;
-            using Shared.Contract.QA.Answers;
-            using Shared.Contract.QA.Tags;
-            using Shared.Contract.QA.Notes;
+            using Shared.Contract.QA.Answer;
+            using Shared.Contract.QA.Tag;
+            using Shared.Contract.QA.Note;
             namespace Shop.Domain.QA.Answer
             {
                 public class AnswerEntity : AggregateRoot
@@ -972,7 +974,7 @@ public sealed class ConventionDtoTests
         var contract = Compilation("""
             using System.Collections.Generic;
             using DRN.Framework.SharedKernel.Domain;
-            namespace Sample.Contract.QA.Orders
+            namespace Sample.Contract.QA.Order
             {
                 public class OrderDto(SourceKnownEntity? entity = null) : Dto(entity);
                 public class InheritedOrderResponse : OrderDto;
@@ -985,8 +987,8 @@ public sealed class ConventionDtoTests
         contract.AssertNoCompilerErrors();
         var contractDiagnostics = Analyze(contract, "Contract");
         contractDiagnostics.Where(d => d.Id == "DRNDTO005").Select(d => d.Properties["Target"]).Should().BeEquivalentTo(
-            "T:Sample.Contract.QA.Orders.InheritedOrderResponse",
-            "P:Sample.Contract.QA.Orders.NestedOrderRequest.Items");
+            "T:Sample.Contract.QA.Order.InheritedOrderResponse",
+            "P:Sample.Contract.QA.Order.NestedOrderRequest.Items");
 
         var hosted = Compilation("""
             #nullable enable
@@ -996,7 +998,7 @@ public sealed class ConventionDtoTests
             using DRN.Framework.SharedKernel.Domain;
             using DRN.Framework.SharedKernel.Domain.Pagination;
             using Microsoft.AspNetCore.Mvc;
-            using Sample.Contract.QA.Orders;
+            using Sample.Contract.QA.Order;
             namespace Sample.Hosted.Controllers.QA;
             public class OrdersController : ControllerBase
             {
@@ -1749,36 +1751,36 @@ public sealed class ConventionDtoTests
     {
         var contract = Compilation("""
             using DRN.Framework.SharedKernel.Domain;
-            namespace Sample.Contract.QA.Common.Orders
+            namespace Sample.Contract.QA.Common.Order
             {
                 public class OrderDto(SourceKnownEntity? entity = null) : Dto(entity);
                 public record OrderResponse;
             }
-            """, "QA/Common/Orders/OrderDto.cs")
+            """, "QA/Common/Order/OrderDto.cs")
             .AddSyntaxTrees(
                 CSharpSyntaxTree.ParseText("""
                     [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "Sample.Contract")]
                     [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.RootNamespace", "Sample.Contract")]
                     [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.DomainLayout", "Folders")]
                     """, path: "AssemblyInfo.g.cs"),
-                CSharpSyntaxTree.ParseText("using DRN.Framework.SharedKernel.Domain; namespace Sample.Contract.QA.Orders; public class MissingSubdomainDto(SourceKnownEntity? entity = null) : Dto(entity);", path: "QA/Orders/MissingSubdomainDto.cs"),
+                CSharpSyntaxTree.ParseText("using DRN.Framework.SharedKernel.Domain; namespace Sample.Contract.QA.Order; public class MissingSubdomainDto(SourceKnownEntity? entity = null) : Dto(entity);", path: "QA/Order/MissingSubdomainDto.cs"),
                 CSharpSyntaxTree.ParseText("namespace Sample.Contract.QA.Common; public record OrderRequest;", path: "QA/Common/OrderRequest.cs"))
             .WithAssemblyName("Sample.Contract");
         contract.AssertNoCompilerErrors();
         var contractDiagnostics = AnalyzeFolders(contract,
-            PathInput("QA/Common/Orders/OrderDto.cs", "QA/Common/Orders/OrderDto.cs"),
-            PathInput("QA/Orders/MissingSubdomainDto.cs", "QA/Orders/MissingSubdomainDto.cs"),
+            PathInput("QA/Common/Order/OrderDto.cs", "QA/Common/Order/OrderDto.cs"),
+            PathInput("QA/Order/MissingSubdomainDto.cs", "QA/Order/MissingSubdomainDto.cs"),
             PathInput("QA/Common/OrderRequest.cs", "QA/Common/OrderRequest.cs"));
         contractDiagnostics.Select(d => (d.Id, d.Properties["Target"])).Should().BeEquivalentTo(new (string, string?)[]
         {
-            ("DRNDTO002", "T:Sample.Contract.QA.Orders.MissingSubdomainDto"),
+            ("DRNDTO002", "T:Sample.Contract.QA.Order.MissingSubdomainDto"),
             ("DRNDTO004", "T:Sample.Contract.QA.Common.OrderRequest")
         });
 
         var contractRef = AnalyzerTestCompilation.EmitReference(contract, "/folders-dto/Sample.Contract.dll", AnalyzerTestCompilation.ReferenceAssemblyOptions);
         var domain = Compilation("""
             using DRN.Framework.SharedKernel.Domain;
-            using Sample.Contract.QA.Common.Orders;
+            using Sample.Contract.QA.Common.Order;
             namespace Sample.Domain.QA.Common.Order
             {
                 public class OrderEntity : AggregateRoot { public override OrderDto ToDto() => new(this); }
@@ -1792,6 +1794,269 @@ public sealed class ConventionDtoTests
         var domainDiagnostics = AnalyzeFolders(domain);
         domainDiagnostics.Where(d => d.Id == "DRNDTO001").Should().ContainSingle()
             .Which.Properties["Target"].Should().Be("T:Sample.Domain.Billing.Common.Order.OrderEntity");
+    }
+
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Entity_Group_Layout_Should_Pass_Sales_Order_Reject_Sales_Orders_And_Resolve_ToDto_And_Messages(bool foldersLayout)
+    {
+        var nsPrefix = foldersLayout ? "Commerce." : "";
+        var pathPrefix = foldersLayout ? "Commerce/" : "";
+        var layout = foldersLayout ? "Folders" : "Project";
+        var contractMetadata = $$"""
+            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "Sample.Contract")]
+            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.RootNamespace", "Sample.Contract")]
+            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.DomainLayout", "{{layout}}")]
+            """;
+
+        var validContract = Compilation($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            namespace Sample.Contract.{{nsPrefix}}Sales.Order
+            {
+                public class OrderDto(SourceKnownEntity? entity = null) : Dto(entity);
+            }
+            """, pathPrefix + "Sales/Order/OrderDto.cs")
+            .AddSyntaxTrees(
+                CSharpSyntaxTree.ParseText(contractMetadata, path: "AssemblyInfo.g.cs"),
+                CSharpSyntaxTree.ParseText($"namespace Sample.Contract.{nsPrefix}Sales.Order; public record CreateOrderRequest;",
+                    path: pathPrefix + "Sales/Order/CreateOrderRequest.cs"),
+                CSharpSyntaxTree.ParseText($"namespace Sample.Contract.{nsPrefix}Sales.Order; public record OrderResponse;",
+                    path: pathPrefix + "Sales/Order/OrderResponse.cs"),
+                CSharpSyntaxTree.ParseText($"namespace Sample.Contract.{nsPrefix}Sales; public record SalesOverviewResponse;",
+                    path: pathPrefix + "Sales/SalesOverviewResponse.cs"))
+            .WithAssemblyName("Sample.Contract");
+        validContract.AssertNoCompilerErrors();
+        (await AnalyzeContractWithAnalyzer(validContract, layout, "",
+            (pathPrefix + "Sales/Order/OrderDto.cs", pathPrefix + "Sales/Order/OrderDto.cs"),
+            (pathPrefix + "Sales/Order/CreateOrderRequest.cs", pathPrefix + "Sales/Order/CreateOrderRequest.cs"),
+            (pathPrefix + "Sales/Order/OrderResponse.cs", pathPrefix + "Sales/Order/OrderResponse.cs"),
+            (pathPrefix + "Sales/SalesOverviewResponse.cs", pathPrefix + "Sales/SalesOverviewResponse.cs"))).Should().BeEmpty();
+
+        var formerPluralContract = Compilation($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            namespace Sample.Contract.{{nsPrefix}}Sales.Orders
+            {
+                public class OrderDto(SourceKnownEntity? entity = null) : Dto(entity);
+            }
+            """, pathPrefix + "Sales/Orders/OrderDto.cs")
+            .AddSyntaxTrees(CSharpSyntaxTree.ParseText(contractMetadata, path: "AssemblyInfo.g.cs"))
+            .WithAssemblyName("Sample.Contract");
+        formerPluralContract.AssertNoCompilerErrors();
+        var pluralDiagnostic = (await AnalyzeContractWithAnalyzer(formerPluralContract, layout, "",
+            (pathPrefix + "Sales/Orders/OrderDto.cs", pathPrefix + "Sales/Orders/OrderDto.cs"))).Should().ContainSingle().Which;
+        pluralDiagnostic.Id.Should().Be("DRNDTO002");
+        pluralDiagnostic.GetMessage().Should().Be("Place 'OrderDto' under its subdomain in the 'Order' folder and matching namespace.");
+
+        var folderMismatchContract = Compilation($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            namespace Sample.Contract.{{nsPrefix}}Sales.Order
+            {
+                public class OrderDto(SourceKnownEntity? entity = null) : Dto(entity);
+            }
+            """, pathPrefix + "Sales/Orders/OrderDto.cs")
+            .AddSyntaxTrees(CSharpSyntaxTree.ParseText(contractMetadata, path: "AssemblyInfo.g.cs"))
+            .WithAssemblyName("Sample.Contract");
+        folderMismatchContract.AssertNoCompilerErrors();
+        var structureDiagnostic = (await AnalyzeContractWithAnalyzer(folderMismatchContract, layout, "",
+            (pathPrefix + "Sales/Orders/OrderDto.cs", pathPrefix + "Sales/Orders/OrderDto.cs"))).Should().ContainSingle().Which;
+        structureDiagnostic.Id.Should().Be("DRNSTRUCTURE001");
+        structureDiagnostic.GetMessage().Should().Contain($"'{pathPrefix}Sales/Order'").And.Contain($"'Sample.Contract.{nsPrefix}Sales.Order'");
+
+        var misplacedMessagesContract = Compilation($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            namespace Sample.Contract.{{nsPrefix}}Sales.Order
+            {
+                public class OrderDto(SourceKnownEntity? entity = null) : Dto(entity);
+            }
+            """, pathPrefix + "Sales/Order/OrderDto.cs")
+            .AddSyntaxTrees(
+                CSharpSyntaxTree.ParseText(contractMetadata, path: "AssemblyInfo.g.cs"),
+                CSharpSyntaxTree.ParseText($"namespace Sample.Contract.{nsPrefix}Sales; public record CreateOrderRequest;",
+                    path: pathPrefix + "Sales/CreateOrderRequest.cs"),
+                CSharpSyntaxTree.ParseText($"namespace Sample.Contract.{nsPrefix}Sales.Orders; public record OrderResponse;",
+                    path: pathPrefix + "Sales/Orders/OrderResponse.cs"))
+            .WithAssemblyName("Sample.Contract");
+        misplacedMessagesContract.AssertNoCompilerErrors();
+        var messageDiagnostics = await AnalyzeContractWithAnalyzer(misplacedMessagesContract, layout, "",
+            (pathPrefix + "Sales/Order/OrderDto.cs", pathPrefix + "Sales/Order/OrderDto.cs"),
+            (pathPrefix + "Sales/CreateOrderRequest.cs", pathPrefix + "Sales/CreateOrderRequest.cs"),
+            (pathPrefix + "Sales/Orders/OrderResponse.cs", pathPrefix + "Sales/Orders/OrderResponse.cs"));
+        messageDiagnostics.Select(d => (d.Id, AnalyzerTestCompilation.LocationText(d))).Should().BeEquivalentTo(new[]
+        {
+            ("DRNDTO004", "CreateOrderRequest"),
+            ("DRNDTO004", "OrderResponse")
+        });
+        messageDiagnostics.Should().OnlyContain(d =>
+            d.GetMessage().Contains($"'{pathPrefix}Sales/Order'", StringComparison.Ordinal) &&
+            d.GetMessage().Contains($"'Sample.Contract.{nsPrefix}Sales.Order'", StringComparison.Ordinal));
+
+        var bothDtosContract = Compilation($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            namespace Sample.Contract.{{nsPrefix}}Sales.Order
+            {
+                public class OrderDto(SourceKnownEntity? entity = null) : Dto(entity);
+            }
+            namespace Sample.Contract.{{nsPrefix}}Sales.Orders
+            {
+                public class OrderDto(SourceKnownEntity? entity = null) : Dto(entity);
+            }
+            """).AddSyntaxTrees(CSharpSyntaxTree.ParseText(contractMetadata, path: "AssemblyInfo.g.cs"))
+            .WithAssemblyName("Sample.Contract");
+        bothDtosContract.AssertNoCompilerErrors();
+        var contractRef = AnalyzerTestCompilation.EmitReference(bothDtosContract, $"/entity-group-{layout}/Sample.Contract.dll",
+            AnalyzerTestCompilation.ReferenceAssemblyOptions);
+
+        var validDomain = Compilation($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            using Sample.Contract.{{nsPrefix}}Sales.Order;
+            namespace Sample.Domain.{{nsPrefix}}Sales.Order
+            {
+                public class OrderEntity : AggregateRoot { public override OrderDto ToDto() => new(this); }
+            }
+            """).WithAssemblyName("Sample.Domain").AddReferences(contractRef);
+        validDomain.AssertNoCompilerErrors();
+        (foldersLayout ? AnalyzeFolders(validDomain) : Analyze(validDomain, "Domain")).Should().BeEmpty();
+
+        var legacyDomain = Compilation($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            using Sample.Contract.{{nsPrefix}}Sales.Orders;
+            namespace Sample.Domain.{{nsPrefix}}Sales.Order
+            {
+                public class OrderEntity : AggregateRoot { public override OrderDto ToDto() => new(this); }
+            }
+            """).WithAssemblyName("Sample.Domain").AddReferences(contractRef);
+        legacyDomain.AssertNoCompilerErrors();
+        (foldersLayout ? AnalyzeFolders(legacyDomain) : Analyze(legacyDomain, "Domain"))
+            .Should().ContainSingle().Which.Id.Should().Be("DRNDTO001");
+    }
+
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Plural_Subdomain_Orders_And_Entity_Group_Order_Should_Be_Checked_Independently(bool foldersLayout)
+    {
+        var nsPrefix = foldersLayout ? "Commerce." : "";
+        var pathPrefix = foldersLayout ? "Commerce/" : "";
+        var layout = foldersLayout ? "Folders" : "Project";
+        const string alias = """[assembly: DRN.Conventions.SubdomainAlias("Order", Subdomain = "Orders")]""";
+        var contractMetadata = $$"""
+            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "Sample.Contract")]
+            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.RootNamespace", "Sample.Contract")]
+            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.DomainLayout", "{{layout}}")]
+            """;
+
+        var validContract = Compilation($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            namespace Sample.Contract.{{nsPrefix}}Orders.Order
+            {
+                public class OrderDto(SourceKnownEntity? entity = null) : Dto(entity);
+            }
+            """, pathPrefix + "Orders/Order/OrderDto.cs")
+            .AddSyntaxTrees(
+                CSharpSyntaxTree.ParseText(contractMetadata, path: "AssemblyInfo.g.cs"),
+                CSharpSyntaxTree.ParseText($"namespace Sample.Contract.{nsPrefix}Orders.Order; public record CreateOrderRequest;",
+                    path: pathPrefix + "Orders/Order/CreateOrderRequest.cs"),
+                CSharpSyntaxTree.ParseText($"namespace Sample.Contract.{nsPrefix}Orders.Order; public record OrderResponse;",
+                    path: pathPrefix + "Orders/Order/OrderResponse.cs"),
+                CSharpSyntaxTree.ParseText($"namespace Sample.Contract.{nsPrefix}Orders; public record OrdersOverviewResponse;",
+                    path: pathPrefix + "Orders/OrdersOverviewResponse.cs"))
+            .WithAssemblyName("Sample.Contract");
+        validContract.AssertNoCompilerErrors();
+        (await AnalyzeContractWithAnalyzer(validContract, layout, alias,
+            (pathPrefix + "Orders/Order/OrderDto.cs", pathPrefix + "Orders/Order/OrderDto.cs"),
+            (pathPrefix + "Orders/Order/CreateOrderRequest.cs", pathPrefix + "Orders/Order/CreateOrderRequest.cs"),
+            (pathPrefix + "Orders/Order/OrderResponse.cs", pathPrefix + "Orders/Order/OrderResponse.cs"),
+            (pathPrefix + "Orders/OrdersOverviewResponse.cs", pathPrefix + "Orders/OrdersOverviewResponse.cs"))).Should().BeEmpty();
+
+        var pluralGroupContract = Compilation($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            namespace Sample.Contract.{{nsPrefix}}Orders.Orders
+            {
+                public class OrderDto(SourceKnownEntity? entity = null) : Dto(entity);
+            }
+            """, pathPrefix + "Orders/Orders/OrderDto.cs")
+            .AddSyntaxTrees(CSharpSyntaxTree.ParseText(contractMetadata, path: "AssemblyInfo.g.cs"))
+            .WithAssemblyName("Sample.Contract");
+        pluralGroupContract.AssertNoCompilerErrors();
+        var groupDiagnostic = (await AnalyzeContractWithAnalyzer(pluralGroupContract, layout, alias,
+            (pathPrefix + "Orders/Orders/OrderDto.cs", pathPrefix + "Orders/Orders/OrderDto.cs"))).Should().ContainSingle().Which;
+        groupDiagnostic.Id.Should().Be("DRNDTO002");
+        groupDiagnostic.GetMessage().Should().Be("Place 'OrderDto' under its subdomain in the 'Order' folder and matching namespace.");
+
+        var aliasedSubdomainContract = Compilation($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            namespace Sample.Contract.{{nsPrefix}}Order.Order
+            {
+                public class OrderDto(SourceKnownEntity? entity = null) : Dto(entity);
+            }
+            """, pathPrefix + "Order/Order/OrderDto.cs")
+            .AddSyntaxTrees(CSharpSyntaxTree.ParseText(contractMetadata, path: "AssemblyInfo.g.cs"))
+            .WithAssemblyName("Sample.Contract");
+        aliasedSubdomainContract.AssertNoCompilerErrors();
+        var aliasDiagnostic = (await AnalyzeContractWithAnalyzer(aliasedSubdomainContract, layout, alias,
+            (pathPrefix + "Order/Order/OrderDto.cs", pathPrefix + "Order/Order/OrderDto.cs"))).Should().ContainSingle().Which;
+        aliasDiagnostic.Id.Should().Be("DRNSTRUCTURE009");
+        aliasDiagnostic.GetMessage().Should().Contain("folder 'Order' should be 'Orders'").And.Contain("namespace 'Order' should be 'Orders'");
+
+        var misplacedRequestContract = Compilation($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            namespace Sample.Contract.{{nsPrefix}}Orders.Order
+            {
+                public class OrderDto(SourceKnownEntity? entity = null) : Dto(entity);
+            }
+            """, pathPrefix + "Orders/Order/OrderDto.cs")
+            .AddSyntaxTrees(
+                CSharpSyntaxTree.ParseText(contractMetadata, path: "AssemblyInfo.g.cs"),
+                CSharpSyntaxTree.ParseText($"namespace Sample.Contract.{nsPrefix}Orders; public record CreateOrderRequest;",
+                    path: pathPrefix + "Orders/CreateOrderRequest.cs"))
+            .WithAssemblyName("Sample.Contract");
+        misplacedRequestContract.AssertNoCompilerErrors();
+        var requestDiagnostic = (await AnalyzeContractWithAnalyzer(misplacedRequestContract, layout, alias,
+            (pathPrefix + "Orders/Order/OrderDto.cs", pathPrefix + "Orders/Order/OrderDto.cs"),
+            (pathPrefix + "Orders/CreateOrderRequest.cs", pathPrefix + "Orders/CreateOrderRequest.cs"))).Should().ContainSingle().Which;
+        requestDiagnostic.Id.Should().Be("DRNDTO004");
+        requestDiagnostic.GetMessage().Should()
+            .Be($"Place 'CreateOrderRequest' in '{pathPrefix}Orders/Order' with namespace 'Sample.Contract.{nsPrefix}Orders.Order' alongside its entity DTO.");
+
+        var bothDtosContract = Compilation($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            namespace Sample.Contract.{{nsPrefix}}Orders.Order
+            {
+                public class OrderDto(SourceKnownEntity? entity = null) : Dto(entity);
+            }
+            namespace Sample.Contract.{{nsPrefix}}Orders.Orders
+            {
+                public class OrderDto(SourceKnownEntity? entity = null) : Dto(entity);
+            }
+            """).AddSyntaxTrees(CSharpSyntaxTree.ParseText(contractMetadata, path: "AssemblyInfo.g.cs"))
+            .WithAssemblyName("Sample.Contract");
+        bothDtosContract.AssertNoCompilerErrors();
+        var contractRef = AnalyzerTestCompilation.EmitReference(bothDtosContract, $"/plural-subdomain-{layout}/Sample.Contract.dll",
+            AnalyzerTestCompilation.ReferenceAssemblyOptions);
+
+        var validDomain = Compilation($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            using Sample.Contract.{{nsPrefix}}Orders.Order;
+            namespace Sample.Domain.{{nsPrefix}}Orders.Order
+            {
+                public class OrderEntity : AggregateRoot { public override OrderDto ToDto() => new(this); }
+            }
+            """).WithAssemblyName("Sample.Domain").AddReferences(contractRef);
+        validDomain.AssertNoCompilerErrors();
+        (foldersLayout ? AnalyzeFolders(validDomain) : Analyze(validDomain, "Domain")).Should().BeEmpty();
+
+        var wrongGroupDomain = Compilation($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            using Sample.Contract.{{nsPrefix}}Orders.Orders;
+            namespace Sample.Domain.{{nsPrefix}}Orders.Order
+            {
+                public class OrderEntity : AggregateRoot { public override OrderDto ToDto() => new(this); }
+            }
+            """).WithAssemblyName("Sample.Domain").AddReferences(contractRef);
+        wrongGroupDomain.AssertNoCompilerErrors();
+        (foldersLayout ? AnalyzeFolders(wrongGroupDomain) : Analyze(wrongGroupDomain, "Domain"))
+            .Should().ContainSingle().Which.Id.Should().Be("DRNDTO001");
     }
 
     [Fact]
@@ -2881,7 +3146,7 @@ public sealed class ConventionDtoTests
         else diagnostics.Should().BeEmpty();
     }
 
-    private static List<Diagnostic> Project(string contractTypes, string domainTypes, string area = "QA.Users")
+    private static List<Diagnostic> Project(string contractTypes, string domainTypes, string area = "QA.User")
     {
         var contract = Compilation($$"""
             using DRN.Framework.SharedKernel.Attributes;
@@ -2900,6 +3165,20 @@ public sealed class ConventionDtoTests
             """).WithAssemblyName("Shop.Domain").AddReferences(contract.ToMetadataReference());
         domain.AssertNoCompilerErrors();
         return Analyze(domain, "Domain");
+    }
+
+    private static Task<ImmutableArray<Diagnostic>> AnalyzeContractWithAnalyzer(CSharpCompilation compilation, string layout,
+        string extraInputs, params (string File, string LogicalPath)[] paths)
+    {
+        var records = paths.Select(path =>
+            $"[assembly: DRN.Conventions.Path({SymbolDisplay.FormatLiteral(path.File, true)}, LogicalPath = {SymbolDisplay.FormatLiteral(path.LogicalPath, true)})]");
+        var file = new AnalyzerTestCompilation.InMemoryAdditionalText(ConventionInputs.FileName, """
+            [assembly: DRN.Conventions.Version("1")]
+            [assembly: DRN.Conventions.Reference("Inventory", Stage = "Complete")]
+            """ + "\n" + extraInputs + "\n" + string.Join("\n", records));
+        var options = new AnalyzerOptions([file],
+            AnalyzerTestCompilation.ConventionOptionsWithProperties("Sample.Contract", ("DrnDomainLayout", layout)));
+        return AnalyzerTestCompilation.Analyze(compilation, new SourceKnownConventionAnalyzer(), options);
     }
 
     internal static PortableExecutableReference EmitProjectReference(string assemblyName, string path, string source,
@@ -2928,7 +3207,7 @@ public sealed class ConventionDtoTests
         return facts.Diagnostics;
     }
 
-    private static List<Diagnostic> AnalyzeFolders(Compilation compilation, params ConventionInput[] inputs)
+    internal static List<Diagnostic> AnalyzeFolders(Compilation compilation, params ConventionInput[] inputs)
     {
         var name = compilation.AssemblyName!;
         var options = AnalyzerTestCompilation.ConventionOptionsWithProperties(name, ("DrnDomainLayout", "Folders"));

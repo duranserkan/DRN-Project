@@ -1,6 +1,6 @@
 using DRN.Framework.SharedKernel.Domain;
 
-namespace Sample.Contract.QA.Tags;
+namespace Sample.Contract.QA.Tag;
 
 public class TagDto(SourceKnownEntity? entity = null) : Dto(entity)
 {

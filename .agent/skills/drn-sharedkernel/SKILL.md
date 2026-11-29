@@ -1,7 +1,7 @@
 ---
 name: drn-sharedkernel
 description: "DRN domain primitives, Source-Known identity and time, repository contracts, pagination, exceptions, and classification analyzers."
-last-updated: 2026-11-28
+last-updated: 2026-11-29
 difficulty: intermediate
 ---
 
@@ -29,7 +29,7 @@ GUID helpers default to `ConfiguredDefault`. Implementations expose an immutable
 
 ## Repository Contract
 
-Place each top-level concrete SourceKnown Domain entity in its stem folder directly below its subdomain. Concrete aggregates use an `Entity` suffix, as in `QA/Order/OrderEntity.cs` and `<DomainRoot>.QA.Order`. Each aggregate needs an `ISourceKnownRepository<TEntity>` interface in the same Domain assembly, namespace and folder (`QA/Order/IOrderRepository.cs`). Compile/Link paths govern folder checks. Repositories end in `Repository`, semantic services in `Service`, and MVC controllers in `Controller` (`DRNSTRUCTURE004`/`005`, `DRNREPOSITORY003`/`004`). Abstract and open generic helpers are excluded. See the installed `CONVENTIONS.md` for scope and exceptions.
+Place each top-level concrete SourceKnown Domain entity in its stem folder directly below its subdomain. Concrete aggregates use an `Entity` suffix, as in `QA/Order/OrderEntity.cs` and `<DomainRoot>.QA.Order`, and Contract DTOs and entity-owned messages share that entity-stem group (`QA/Order/OrderDto.cs` and `<ContractRoot>.QA.Order`). Each aggregate needs an `ISourceKnownRepository<TEntity>` interface in the same Domain assembly, namespace and folder (`QA/Order/IOrderRepository.cs`). Compile/Link paths govern folder checks. Repositories end in `Repository`, semantic services in `Service`, and MVC controllers in `Controller` (`DRNSTRUCTURE004`/`005`, `DRNREPOSITORY003`/`004`). Abstract and open generic helpers are excluded. See the installed `CONVENTIONS.md` for scope and exceptions.
 
 `ISourceKnownService<TEntity>` exposes `ISourceKnownRepository<TEntity> Repository` for `AggregateRoot`. `ISourceKnownService<TEntity, TResponse>` adds `CreateResponseAsync` and `CreateResponsesAsync`, and `ISourceKnownService<TEntity, TResponse, in TCreateRequest>` adds `CreateEntityAsync`. Matching `SourceKnownService` abstract bases implement them from a constructor-supplied repository, enforce input/cancellation/projection invariants on the non-overridable public methods, and delegate to protected `CreateResponseCoreAsync`, virtual sequential `CreateResponsesCoreAsync` (override to batch async enrichment), and `CreateEntityCoreAsync`.
 

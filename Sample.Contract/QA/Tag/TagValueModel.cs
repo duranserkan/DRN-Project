@@ -1,6 +1,6 @@
 using DRN.Framework.SharedKernel.Attributes;
 
-namespace Sample.Contract.QA.Tags;
+namespace Sample.Contract.QA.Tag;
 
 public class TagValueModel
 {

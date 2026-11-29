@@ -1,6 +1,6 @@
 using DRN.Framework.SharedKernel.Domain;
 
-namespace Sample.Contract.QB.QBTests;
+namespace Sample.Contract.QB.QBTest;
 
 public class QBTestDto(SourceKnownEntity? entity = null) : Dto(entity)
 {

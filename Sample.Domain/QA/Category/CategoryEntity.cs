@@ -1,4 +1,4 @@
-using Sample.Contract.QA.Categories;
+using Sample.Contract.QA.Category;
 using Sample.Domain.QA.Question;
 
 namespace Sample.Domain.QA.Category;

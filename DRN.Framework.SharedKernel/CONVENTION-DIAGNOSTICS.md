@@ -14,8 +14,8 @@ The rules from Architecture through Convention exceptions default to Warning in 
 
 | ID | Category | Requirement |
 |---|---|---|
-| DRNDTO001 | DRN.Conventions.Contract | A concrete, closed Domain `SourceKnownEntity` overrides public parameterless instance `ToDto()` returning its matching public Contract DTO. Return the DTO directly with `new(this)` or the equivalent explicit constructor. |
-| DRNDTO002 | DRN.Conventions.Structure | Place the DTO under the owning `(Domain, Subdomain)` and plural entity folder, for example `QA/Categories/CategoryDto.cs`. DRNSTRUCTURE001 checks the logical path against the namespace. |
+| DRNDTO001 | DRN.Conventions.Contract | A concrete, closed Domain `SourceKnownEntity` overrides public parameterless instance `ToDto()` returning its matching public Contract DTO from the owning `(Domain, Subdomain)` and entity-stem group. Return the DTO directly with `new(this)` or the equivalent explicit constructor. |
+| DRNDTO002 | DRN.Conventions.Structure | Place the DTO under the owning `(Domain, Subdomain)` and entity-stem folder, for example `Sales/Order/OrderDto.cs` or `QA/Category/CategoryDto.cs`. DRNSTRUCTURE001 checks the logical path against the namespace. |
 | DRNDTO003 | DRN.Conventions.Contract | Preserve each positive Personal and Sensitive classification on the corresponding DTO or Contract `*Response` property. Checks object initializers, record `with`-expressions, positional/constructor arguments matched to destination properties, nested entity/DTO property chains (such as `entity.Model.StringValue`, `dto.Contact.Email`, and LINQ extension chains such as `entity.Contacts.First().Email`), and projections inside `abstract`, generic, and nested-in-generic types across `Application`, `Contract`, `Domain`, `Hosted`, and `Infra`. Unassigned DTO properties use the same-name entity property when one exists. |
 | DRNDTO004 | DRN.Conventions.Structure | Place an entity-owned `*Request` or `*Response` in its DTO's namespace and logical compile folder. Shared messages may live at subdomain scope. |
 | DRNDTO005 | DRN.Conventions.Contract | Do not return, accept, inherit from, or nest a `Dto` in public Contract messages or controller endpoints. Checks inherited bases (including closed-generic, non-Contract, and referenced bases), implemented generic interfaces, generic containing types, referenced `Application`, `Contract`, `Domain`, `Hosted`, and `Infra` wrappers, write-only public properties, and `[ProducesResponseType]` metadata on untyped `IActionResult`/`ActionResult`/`IResult` actions. Honors `[NonAction]` and `[NonController]`, and excludes `[FromServices]` and `[FromKeyedServices]` parameters. Bounded to static signatures and metadata. See [DRNARCHITECTURE001](#drnarchitecture001-review-incomplete-public-contract-inspection) for the shared traversal limit. |
@@ -35,7 +35,7 @@ Use `DrnContractMessage` in the defining Contract project to declare the owner b
 ```xml
 <ItemGroup>
   <DrnContractMessage Include="Freight.Contract.Shipping.ReleaseWindowRequest"
-                      Dto="Freight.Contract.Shipping.Parcels.ParcelDto" />
+                      Dto="Freight.Contract.Shipping.Parcel.ParcelDto" />
   <DrnContractMessage Include="Freight.Contract.Shipping.ParcelOverviewResponse" Shared="true" />
 </ItemGroup>
 ```
@@ -52,7 +52,7 @@ In `Contacts = new() { new ContactDto { Label = Email } }`, a personal `Email` r
 
 The same rules apply to bracket collection expressions. If a custom `Add` or `Collection<T>.InsertItem` extracts the label and stores it as a scalar, classify the collection property. Visible inputs to a collection constructor or a user-defined conversion, including conversions in `??` and spread expressions, contribute to the classification of the property receiving the result.
 
-DTO folders use a deterministic suffix. A consonant followed by lowercase `y` becomes `ies`. Stems ending in lowercase `s`, `x`, `z`, `ch` or `sh` take `es`. All other stems take `s`, including `Person` → `Persons`. The IDE action requires the result to be a valid namespace segment.
+Contract DTO folders and namespaces use the Domain entity stem directly, without pluralization. For `OrderEntity` (stem `Order`), Domain uses `Sales/Order/OrderEntity.cs` (`<DomainRoot>.Sales.Order`) and Contract uses `Sales/Order/OrderDto.cs` (`<ContractRoot>.Sales.Order`). Former plural entity folders such as `Sales/Orders` fail `DRNDTO002` and `DRNDTO001`. A plural subdomain such as `Orders/Order` remains valid because the subdomain and entity group are checked independently. The IDE action requires the entity stem to be a valid namespace segment. See [aggregate and Contract layout migration](CONVENTIONS.md#aggregate-names-and-repository-pairs) for downstream migration steps.
 
 For DRNDTO003, copy each positive source property annotation to the mapped DTO property, including a nested destination such as `Contact.Email`. An inherited annotation on an override counts. When the concrete receiver is known, annotations on its selected virtual override or interface implementation also count, including through `?.`. A class annotation alone cannot satisfy a source property annotation. When protection comes solely from a source type, an equivalent destination type or property classification preserves it. Classification checks on the initializer remain active whether DRNDTO001 reports a problem or an approved exception covers the DTO's name, namespace, accessibility or constructor arguments.
 
@@ -378,7 +378,7 @@ Each handwritten declaration using an alias receives a warning at its type name.
 
 | Layer | Subdomain position in project layout | Valid example |
 |---|---|---|
-| Contract | `<subdomain>/` | `Shipments/Shipments/ShipmentDto.cs` |
+| Contract | `<subdomain>/` | `Shipments/Shipment/ShipmentDto.cs` |
 | Domain | `<subdomain>/` | `Shipments/Dispatch/DispatchEntity.cs` |
 | Application | `Services/<subdomain>/` | `Services/Shipments/BookingService.cs` |
 | Infra | `Databases/<subdomain>/` | `Databases/Shipments/Repositories/ParcelRepository.cs` |

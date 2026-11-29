@@ -1,7 +1,7 @@
 ---
 name: drn-domain-design
 description: "Model DRN aggregates, repository boundaries, contract DTOs, mapping, and paginated APIs."
-last-updated: 2026-11-28
+last-updated: 2026-11-29
 difficulty: advanced
 ---
 
@@ -49,7 +49,7 @@ Keep Contract projects dependent only on SharedKernel. Put DTOs, value models, e
 
 ## DTO Mapping Rules
 
-Keep internal `Dto` types derived from `Dto` in the owning Contract `(Domain, Subdomain)` plural entity folder, passing the optional entity to populate GUID identity and timestamps. Use `required` init properties for entity-specific data.
+Keep internal `Dto` types derived from `Dto` in the owning Contract `(Domain, Subdomain)` entity-stem folder, passing the optional entity to populate GUID identity and timestamps. Use `required` init properties for entity-specific data.
 
 ```csharp
 // Contract

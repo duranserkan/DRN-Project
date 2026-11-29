@@ -18,7 +18,7 @@ Acceptance requires successful compilation of all three Web consumers and inspec
 
 ## SourceKnown convention distribution
 
-`ContractRoot/Consumer.Contract.csproj` declares a `BookShipmentRequest` under `Dispatch/` and maps it to `ShipmentDto` under `Shipments/Shipments/`. The fixture's shared `Directory.Build.props` declares the subdomain alias. Each named Hosted fixture checks that it receives the same alias exactly once. Each Contract build should report DRNSTRUCTURE009 for the forbidden folder and DRNDTO004 for the explicit DTO destination, both at `BookShipmentRequest`. The fixture inherits warnings-as-errors.
+`ContractRoot/Consumer.Contract.csproj` declares a `BookShipmentRequest` under `Dispatch/` and maps it to `ShipmentDto` under `Shipments/Shipment/`. The fixture's shared `Directory.Build.props` declares the subdomain alias. Each named Hosted fixture checks that it receives the same alias exactly once. Each Contract build should report DRNSTRUCTURE009 for the forbidden folder and DRNDTO004 for the explicit DTO destination, both at `BookShipmentRequest`. The fixture inherits warnings-as-errors.
 
 Set `DrnContractReference` before restoring the Contract fixture. `DirectPackage` and `TransitivePackage` require the coordinated `DrnHostingPackageVersion` under test. `DirectSource` and `TransitiveSource` require `DrnSourceRoot` for the common SharedKernel targets import. An omitted or unrecognized mode reports the four supported values. Restore each reference graph before building it.
 

@@ -1,5 +1,5 @@
 using Sample.Domain.QA.User;
-using Sample.Contract.QA.QuestionComments;
+using Sample.Contract.QA.QuestionComment;
 
 namespace Sample.Domain.QA.QuestionComment;
 

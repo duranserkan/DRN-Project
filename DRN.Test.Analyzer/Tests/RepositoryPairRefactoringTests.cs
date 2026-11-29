@@ -581,7 +581,7 @@ public sealed class RepositoryPairRefactoringTests
         using var workspace = new AdhocWorkspace();
         var contract = ClassificationTestFixture.Compilation("""
             using DRN.Framework.SharedKernel.Domain;
-            namespace Sample.Contract.QA.Orders;
+            namespace Sample.Contract.QA.Order;
             public class OrderDto(SourceKnownEntity? entity = null) : Dto(entity);
             """).WithAssemblyName("Sample.Contract");
         var contractReference = AnalyzerTestCompilation.EmitReference(contract, SourcePath("Sample.Contract/Sample.Contract.dll"), AnalyzerTestCompilation.ReferenceAssemblyOptions);
@@ -590,7 +590,7 @@ public sealed class RepositoryPairRefactoringTests
             namespace Sample.Domain.QA.Order;
             public class OrderEntity : DRN.Framework.SharedKernel.Domain.AggregateRoot
             {
-                public override Sample.Contract.QA.Orders.OrderDto ToDto() => new(this);
+                public override Sample.Contract.QA.Order.OrderDto ToDto() => new(this);
             }
             """, filePath: SourcePath("Sample.Domain/QA/Order/OrderEntity.cs"));
         workspace.TryApplyChanges(entity.Project.Solution).Should().BeTrue();

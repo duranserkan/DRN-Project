@@ -136,18 +136,11 @@ internal static class ConventionNames
         return result;
     }
 
-    internal static string DtoFolder(string stem)
-    {
-        if (stem.Length > 1 && stem.EndsWith('y') && !"aeiouAEIOU".Contains(stem[^2]))
-            return stem[..^1] + "ies";
-        if (stem.EndsWith('s') || stem.EndsWith('x') || stem.EndsWith('z') ||
-            stem.EndsWith("ch", StringComparison.Ordinal) || stem.EndsWith("sh", StringComparison.Ordinal))
-            return stem + "es";
-        return stem + "s";
-    }
-
     internal static string EntityStem(string name) =>
         name.Length > "Entity".Length && name.EndsWith("Entity", StringComparison.Ordinal) ? name[..^"Entity".Length] : name;
+
+    internal static string DtoStem(string name) =>
+        name.Length > "Dto".Length && name.EndsWith("Dto", StringComparison.Ordinal) ? name[..^"Dto".Length] : name;
 
     internal static string MetadataName(INamedTypeSymbol type)
     {

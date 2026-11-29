@@ -34,7 +34,7 @@ public sealed class EntityDtoRefactoringTests
         using var workspace = new AdhocWorkspace();
         var document = Create(workspace, context);
         var action = (await Actions(document)).Should().ContainSingle().Which;
-        action.Title.Should().Contain("Sample.Contract").And.Contain("QA/Users/UserDto.cs").And.Contain("Name required").And.Contain("Count");
+        action.Title.Should().Contain("Sample.Contract").And.Contain("QA/User/UserDto.cs").And.Contain("Name required").And.Contain("Count");
         var changed = await action.GetChangedSolutionAsync();
         var added = changed.GetChanges(workspace.CurrentSolution).GetProjectChanges().SelectMany(change => change.GetAddedDocuments()).ToArray();
         added.Should().ContainSingle();
@@ -46,7 +46,7 @@ public sealed class EntityDtoRefactoringTests
             .And.NotContain("Sample.Domain").And.NotContain("default!");
         var mapper = changed.GetDocument(document.Id)!;
         var mapperText = (await mapper.GetTextAsync()).ToString();
-        mapperText.Should().Contain("public override global::Sample.Contract.QA.Users.UserDto ToDto() => new(this)")
+        mapperText.Should().Contain("public override global::Sample.Contract.QA.User.UserDto ToDto() => new(this)")
             .And.NotContain("IMapsToDto")
             .And.Contain("Name = this.Name").And.Contain("Count = this.Count")
             .And.NotContain("Secret = this.Secret").And.NotContain("Note = this.Note");
@@ -158,7 +158,7 @@ public sealed class EntityDtoRefactoringTests
         var action = (await Actions(document)).Should().ContainSingle().Which;
         var changed = await action.GetChangedSolutionAsync();
         var contract = changed.Projects.Single(project => project.Name == contractName);
-        (await contract.Documents.Single().GetTextAsync()).ToString().Should().Contain("namespace " + contractName + ".QA.Users;");
+        (await contract.Documents.Single().GetTextAsync()).ToString().Should().Contain("namespace " + contractName + ".QA.User;");
         changed.GetChanges(workspace.CurrentSolution).GetProjectChanges().Should()
             .OnlyContain(change => !change.GetAddedProjectReferences().Any());
         (await changed.GetProject(document.Project.Id)!.GetCompilationAsync())!.AssertNoCompilerErrors();
@@ -198,7 +198,7 @@ public sealed class EntityDtoRefactoringTests
         using var workspace = new AdhocWorkspace();
         var document = Create(workspace, context);
         var project = workspace.CurrentSolution.Projects.Single(item => item.Name == projectName);
-        var collision = project.AddDocument(fileName, "// existing content", filePath: Path.Combine(context.GetTempPath(), projectName, "QA", "Users", fileName));
+        var collision = project.AddDocument(fileName, "// existing content", filePath: Path.Combine(context.GetTempPath(), projectName, "QA", "User", fileName));
         workspace.TryApplyChanges(collision.Project.Solution).Should().BeTrue();
         (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!)).Should().BeEmpty();
     }
@@ -284,9 +284,9 @@ public sealed class EntityDtoRefactoringTests
     }
 
     [Theory]
-    [DataInlineUnit("paramEntity")]
-    [DataInlineUnit("iEntity")]
-    [DataInlineUnit("aEntity")]
+    [DataInlineUnit("paramsEntity")]
+    [DataInlineUnit("isEntity")]
+    [DataInlineUnit("asEntity")]
     public async Task Keyword_Folder_Should_Prevent_Invalid_Namespace_Generation(DrnTestContextUnit context, string entityName)
     {
         using var workspace = new AdhocWorkspace();
@@ -389,14 +389,14 @@ public sealed class EntityDtoRefactoringTests
         using var workspace = new AdhocWorkspace();
         var document = Create(workspace, context);
         var contract = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Contract");
-        var collision = contract.AddDocument("Legacy.cs", "namespace Sample.Contract.QA.Users; public class userdto;");
+        var collision = contract.AddDocument("Legacy.cs", "namespace Sample.Contract.QA.User; public class userdto;");
         workspace.TryApplyChanges(collision.Project.Solution).Should().BeTrue();
         (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!)).Should().BeEmpty();
     }
 
     [Theory]
-    [DataInlineUnit("Sample.Contract", "Sample.Contract.QA.Users.UserDto")]
-    [DataInlineUnit("Sample.Contract", "Sample.Contract.QA.Users.userdto")]
+    [DataInlineUnit("Sample.Contract", "Sample.Contract.QA.User.UserDto")]
+    [DataInlineUnit("Sample.Contract", "Sample.Contract.QA.User.userdto")]
     public async Task Dto_Namespace_Collision_Should_Prevent_The_Refactoring(DrnTestContextUnit context, string projectName, string namespaceName)
     {
         using var workspace = new AdhocWorkspace();
@@ -476,7 +476,7 @@ public sealed class EntityDtoRefactoringTests
         if (foldersLayout) solution = solution.WithFoldersLayout();
         workspace.TryApplyChanges(solution).Should().BeTrue();
         var actions = await Actions(workspace.CurrentSolution.GetDocument(document.Id)!);
-        if (offered) actions.Should().ContainSingle().Which.Title.Should().Contain(directory + "/Users/UserDto.cs");
+        if (offered) actions.Should().ContainSingle().Which.Title.Should().Contain(directory + "/User/UserDto.cs");
         else actions.Should().BeEmpty();
     }
 
@@ -556,7 +556,7 @@ public sealed class EntityDtoRefactoringTests
             .Replace("class User :", "class UserEntity :", StringComparison.Ordinal),
             entityPath: "QA/User/UserEntity.cs");
         var action = (await Actions(document)).Should().ContainSingle().Which;
-        action.Title.Should().Contain("QA/Users/UserDto.cs");
+        action.Title.Should().Contain("QA/User/UserDto.cs");
         var changed = await action.GetChangedSolutionAsync();
         var contract = changed.Projects.Single(project => project.Name == "Sample.Contract");
         var domain = changed.Projects.Single(project => project.Name == "Sample.Domain");
@@ -889,7 +889,7 @@ public sealed class EntityDtoRefactoringTests
         using var workspace = new AdhocWorkspace();
         var document = Create(workspace, context);
         var solution = workspace.CurrentSolution;
-        const string collidingDto = "namespace Sample.Contract.QA.Users; public sealed class UserDto;";
+        const string collidingDto = "namespace Sample.Contract.QA.User; public sealed class UserDto;";
         switch (scenario)
         {
             case "external-project":
@@ -901,7 +901,7 @@ public sealed class EntityDtoRefactoringTests
                     .AddMetadataReferences(ClassificationTestFixture.References)
                     .AddDocument("LegacyTypes.cs", scenario == "external-project"
                         ? collidingDto
-                        : "namespace Sample.Contract.QA.Users; internal sealed class UserDto;");
+                        : "namespace Sample.Contract.QA.User; internal sealed class UserDto;");
                 solution = extra.Project.Solution.AddProjectReference(document.Project.Id, new ProjectReference(extra.Project.Id));
                 break;
             case "other-contract":
@@ -959,8 +959,8 @@ public sealed class EntityDtoRefactoringTests
             .AddProjectReference(new ProjectReference(contract.Id))
             .AddDocument("Caller.cs", $$"""
                 using Legacy;
-                using Sample.Contract.QA.Users;
-                namespace Sample.Contract.QA.Users { public class Existing; }
+                using Sample.Contract.QA.User;
+                namespace Sample.Contract.QA.User { public class Existing; }
                 namespace Legacy { public class UserDto; }
                 class Caller { {{(ambiguous ? "UserDto" : "Legacy.UserDto")}} value; }
                 """);
@@ -1050,13 +1050,13 @@ public sealed class EntityDtoRefactoringTests
         workspace.TryApplyChanges(document.Project.Solution.WithFoldersLayout()).Should().BeTrue();
         document = workspace.CurrentSolution.GetDocument(document.Id)!;
         var action = (await Actions(document)).Should().ContainSingle().Which;
-        action.Title.Should().Contain("Sample.Contract").And.Contain("QA/Ecommerce/Orders/OrderDto.cs");
+        action.Title.Should().Contain("Sample.Contract").And.Contain("QA/Ecommerce/Order/OrderDto.cs");
         var changed = await action.GetChangedSolutionAsync();
         var contract = changed.Projects.Single(project => project.Name == "Sample.Contract");
         var dto = contract.Documents.Single(item => item.Name == "OrderDto.cs");
-        (await dto.GetTextAsync()).ToString().Should().Contain("namespace Sample.Contract.QA.Ecommerce.Orders;");
+        (await dto.GetTextAsync()).ToString().Should().Contain("namespace Sample.Contract.QA.Ecommerce.Order;");
         var entityText = (await changed.GetDocument(document.Id)!.GetTextAsync()).ToString();
-        entityText.Should().Contain("public override global::Sample.Contract.QA.Ecommerce.Orders.OrderDto ToDto() => new(this)")
+        entityText.Should().Contain("public override global::Sample.Contract.QA.Ecommerce.Order.OrderDto ToDto() => new(this)")
             .And.NotContain("IMapsToDto");
         (await contract.GetCompilationAsync())!.AssertNoCompilerErrors();
         (await changed.GetProject(document.Project.Id)!.GetCompilationAsync())!.AssertNoCompilerErrors();
@@ -1099,7 +1099,7 @@ public sealed class EntityDtoRefactoringTests
         }
         var changed = await actions.Should().ContainSingle().Which.GetChangedSolutionAsync();
         var updatedText = (await changed.GetDocument(document.Id)!.GetTextAsync()).ToString();
-        updatedText.Should().Contain("public override global::Sample.Contract.QA.Users.UserDto ToDto() => new(this)")
+        updatedText.Should().Contain("public override global::Sample.Contract.QA.User.UserDto ToDto() => new(this)")
             .And.Contain("public partial class User : DRN.Framework.SharedKernel.Domain.SourceKnownEntity")
             .And.NotContain("IMapsToDto");
         foreach (var project in changed.Projects)
@@ -1179,9 +1179,11 @@ public sealed class EntityDtoRefactoringTests
     }
 
     [Theory]
-    [DataInlineUnit(true, "Sample.Domain", "Billing.Contract", "Sample.Domain.Billing.QA.Order", "Billing/QA/Order/OrderEntity.cs", true, "Billing.Contract.QA.Orders", "QA/Orders/OrderDto.cs")]
+    [DataInlineUnit(true, "Sample.Domain", "Billing.Contract", "Sample.Domain.Billing.QA.Order", "Billing/QA/Order/OrderEntity.cs", true, "Billing.Contract.QA.Order", "QA/Order/OrderDto.cs")]
     [DataInlineUnit(true, "Sample.Domain", "Sales.Contract", "Sample.Domain.Billing.QA.Order", "Billing/QA/Order/OrderEntity.cs", false, "", "")]
-    [DataInlineUnit(false, "Billing.Domain", "Sample.Contract", "Billing.Domain.QA.Order", "QA/Order/OrderEntity.cs", true, "Sample.Contract.Billing.QA.Orders", "Billing/QA/Orders/OrderDto.cs")]
+    [DataInlineUnit(false, "Billing.Domain", "Sample.Contract", "Billing.Domain.QA.Order", "QA/Order/OrderEntity.cs", true, "Sample.Contract.Billing.QA.Order", "Billing/QA/Order/OrderDto.cs")]
+    [DataInlineUnit(true, "Sample.Domain", "Billing.Contract", "Sample.Domain.Billing.Orders.Order", "Billing/Orders/Order/OrderEntity.cs", true, "Billing.Contract.Orders.Order", "Orders/Order/OrderDto.cs")]
+    [DataInlineUnit(false, "Billing.Domain", "Sample.Contract", "Billing.Domain.Orders.Order", "Orders/Order/OrderEntity.cs", true, "Sample.Contract.Billing.Orders.Order", "Billing/Orders/Order/OrderDto.cs")]
     public async Task Cross_Layout_Solutions_Should_Emit_Target_Layout_Prefix_And_Reject_Domain_Mismatch(
         DrnTestContextUnit context, bool domainFolders, string domainName, string contractName, string entityNamespace,
         string entityPath, bool offered, string expectedNamespace, string expectedTitlePath)
@@ -1238,6 +1240,60 @@ public sealed class EntityDtoRefactoringTests
         (await dto.GetTextAsync()).ToString().Should().Contain("namespace " + expectedNamespace + ";");
         foreach (var project in changed.Projects)
             (await project.GetCompilationAsync())!.AssertNoCompilerErrors();
+    }
+
+    [Theory]
+    [DataInlineUnit(false, "Orders.Order", "Orders/Order")]
+    [DataInlineUnit(true, "Commerce.Orders.Order", "Commerce/Orders/Order")]
+    public async Task Plural_Subdomain_Entity_Should_Scaffold_Entity_Group_In_Project_And_Folders_Layouts(
+        DrnTestContextUnit context, bool foldersLayout, string area, string path)
+    {
+        using var workspace = new AdhocWorkspace();
+        var source = $$"""
+            #nullable enable
+            namespace Sample.Domain.{{area}};
+            public class OrderEntity : DRN.Framework.SharedKernel.Domain.AggregateRoot
+            {
+                // select-start
+                public string Reference { get; private set; } = "";
+                // select-end
+            }
+            """;
+        var document = Create(workspace, context, source, entityPath: path + "/OrderEntity.cs");
+        if (foldersLayout)
+        {
+            var solution = document.Project.Solution.WithFoldersLayout();
+            var contractProject = solution.Projects.Single(project => project.Name == "Sample.Contract");
+            var metadata = contractProject.AddDocument("AssemblyInfo.g.cs", """
+                [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "Sample.Contract")]
+                [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.RootNamespace", "Sample.Contract")]
+                [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.DomainLayout", "Folders")]
+                """);
+            workspace.TryApplyChanges(metadata.Project.Solution).Should().BeTrue();
+            document = workspace.CurrentSolution.GetDocument(document.Id)!;
+        }
+        var action = (await Actions(document)).Should().ContainSingle().Which;
+        action.Title.Should().Contain("Sample.Contract").And.Contain(path + "/OrderDto.cs");
+        var changed = await action.GetChangedSolutionAsync();
+        var contract = changed.Projects.Single(project => project.Name == "Sample.Contract");
+        var dto = contract.Documents.Single(item => item.Name == "OrderDto.cs");
+        (await dto.GetTextAsync()).ToString().Should().Contain($"namespace Sample.Contract.{area};");
+        (await changed.GetDocument(document.Id)!.GetTextAsync()).ToString()
+            .Should().Contain($"public override global::Sample.Contract.{area}.OrderDto ToDto() => new(this)");
+        var contractCompilation = (await contract.GetCompilationAsync())!;
+        var domainCompilation = (await changed.GetProject(document.Project.Id)!.GetCompilationAsync())!;
+        contractCompilation.AssertNoCompilerErrors();
+        domainCompilation.AssertNoCompilerErrors();
+        if (foldersLayout)
+        {
+            ConventionDtoTests.AnalyzeFolders(contractCompilation).Should().BeEmpty();
+            ConventionDtoTests.AnalyzeFolders(domainCompilation).Should().BeEmpty();
+        }
+        else
+        {
+            ConventionDtoTests.Analyze(contractCompilation, "Contract").Should().BeEmpty();
+            ConventionDtoTests.Analyze(domainCompilation, "Domain").Should().BeEmpty();
+        }
     }
 
     private static Document Create(AdhocWorkspace workspace, DrnTestContextUnit context, string source = Source, bool reference = true,

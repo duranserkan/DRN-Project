@@ -3,8 +3,8 @@ using System.Text.Json.Serialization;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.SharedKernel.Domain;
 using DRN.Framework.SharedKernel.Json;
-using Sample.Contract.QA.Categories;
-using Sample.Contract.QA.Tags;
+using Sample.Contract.QA.Category;
+using Sample.Contract.QA.Tag;
 using Sample.Domain;
 using Sample.Domain.QA.Tag;
 

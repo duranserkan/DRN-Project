@@ -1,4 +1,4 @@
-using Sample.Contract.QA.Tags;
+using Sample.Contract.QA.Tag;
 using Sample.Domain.QA.Question;
 
 namespace Sample.Domain.QA.Tag;

@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Sample.Contract.QA.Tags;
+namespace Sample.Contract.QA.Tag;
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public class TagPostRequest
