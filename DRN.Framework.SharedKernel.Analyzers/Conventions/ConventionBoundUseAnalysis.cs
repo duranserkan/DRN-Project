@@ -449,17 +449,21 @@ internal static class ConventionBoundUseAnalysis
         INamedTypeSymbol dependency, BoundUseTracker tracker)
     {
         if (SymbolEqualityComparer.Default.Equals(service, dependency)) return null;
+        for (var owner = dependency.ContainingType; owner is not null; owner = owner.ContainingType)
+            if (ConventionSymbols.Same(owner, service))
+                return ClassifyDomainServiceDependency(facts, dependency, tracker, checkProjectRole: false);
         if (tracker.DomainDependencies.TryGetValue(dependency, out var result)) return result;
-        result = ClassifyDomainServiceDependency(facts, dependency, tracker);
+        result = ClassifyDomainServiceDependency(facts, dependency, tracker, checkProjectRole: true);
         tracker.DomainDependencies.Add(dependency, result);
         return result;
     }
 
-    private static string? ClassifyDomainServiceDependency(ConventionFacts facts, INamedTypeSymbol dependency, BoundUseTracker tracker)
+    private static string? ClassifyDomainServiceDependency(ConventionFacts facts, INamedTypeSymbol dependency, BoundUseTracker tracker,
+        bool checkProjectRole)
     {
         if (facts.Symbols.IsKnown(dependency, facts.Symbols.RepositoryContract, facts.Cancellation) ||
             facts.IsRepositoryPort(dependency) || dependency.AllInterfaces.Any(facts.IsRepositoryPort)) return "a repository";
-        if (facts.Role(dependency).Role is ConventionArchitecture.Application or ConventionArchitecture.Infra or ConventionArchitecture.Hosted)
+        if (checkProjectRole && facts.Role(dependency).Role is (ConventionArchitecture.Application or ConventionArchitecture.Infra or ConventionArchitecture.Hosted))
             return "application or infrastructure APIs";
         if (facts.Symbols.IsKnown(dependency, facts.Symbols.DbSet, facts.Cancellation)) return "persistence APIs";
         if (tracker.IoTypes.Any(target => facts.Symbols.IsKnown(dependency, target, facts.Cancellation))) return "external I/O";

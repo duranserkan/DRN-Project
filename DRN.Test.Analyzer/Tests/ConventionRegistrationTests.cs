@@ -27,6 +27,7 @@ public sealed class ConventionRegistrationTests
     [DataInlineUnit("[Transient<PricingAdapter>]", true)]
     [DataInlineUnit("[Transient<object>]", true)]
     [DataInlineUnit("[Custom]", false)]
+    [DataInlineUnit("[Converted]", false)]
     [DataInlineUnit("[Defaulted]", true)]
     [DataInlineUnit("[ImplicitDefaulted]", true)]
     [DataInlineUnit("[OmittedBase]", true)]
@@ -48,6 +49,8 @@ public sealed class ConventionRegistrationTests
                 public static implicit operator PricingAdapter(Pricing value) => new();
             }
             public class CustomAttribute() : LifetimeAttribute<IPricing>(ServiceLifetime.Transient);
+            public enum LongLifetime : long { Transient = (long)ServiceLifetime.Transient }
+            public class ConvertedAttribute() : LifetimeAttribute<IPricing>((ServiceLifetime)LongLifetime.Transient);
             public class SelectLifetimeAttribute(ServiceLifetime lifetime = ServiceLifetime.Singleton) : LifetimeAttribute<IPricing>(lifetime);
             public class DefaultedAttribute() : SelectLifetimeAttribute();
             public class ImplicitDefaultedAttribute : SelectLifetimeAttribute;

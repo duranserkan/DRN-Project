@@ -314,6 +314,7 @@ internal static class ConventionRegistrationAnalysis
         while (value is IConversionOperation { OperatorMethod: null } conversion)
         {
             facts.Cancellation.ThrowIfCancellationRequested();
+            if (conversion.ConstantValue.HasValue) return conversion.ConstantValue.Value;
             value = conversion.Operand;
         }
         return value switch

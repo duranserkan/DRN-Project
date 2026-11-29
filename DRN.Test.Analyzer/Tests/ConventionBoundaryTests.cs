@@ -104,23 +104,28 @@ public sealed class ConventionBoundaryTests
     }
 
     [Theory]
-    [DataInline("Normalize(path)", false)]
-    [DataInline("System.IO.File.ReadAllText(path)", true)]
-    public void Misplaced_Domain_Service_Body_Should_Also_Be_Checked_For_Purity(string expression, bool impure)
+    [DataInline("path.Trim()", "")]
+    [DataInline("System.IO.File.ReadAllText(path)", "external I/O")]
+    [DataInline("typeof(ISourceKnownRepository<>).Name", "a repository")]
+    public void Misplaced_Domain_Service_Body_Should_Also_Be_Checked_For_Purity(string expression, string family)
     {
         var facts = Facts($$"""
             using DRN.Framework.SharedKernel.Domain;
+            using DRN.Framework.SharedKernel.Domain.Repository;
             namespace Sample.Hosted;
             public class Pricing : IDomainService
             {
-                private static string Normalize(string path) => path.Trim();
-                public string Read(string path) => {{expression}};
+                private static class Helper
+                {
+                    public static string Normalize(string path) => {{expression}};
+                }
+                public string Read(string path) => Helper.Normalize(path);
             }
             """, "Hosted");
         ConventionBoundaryAnalysis.Analyze(facts);
         facts.Diagnostics.Should().Contain(item => item.Id == "DRNARCHITECTURE004");
         var violations = facts.Diagnostics.Where(item => item.Id == "DRNARCHITECTURE007");
-        if (impure) violations.Should().ContainSingle().Which.GetMessage().Should().Contain("external I/O");
+        if (family.Length > 0) violations.Should().ContainSingle().Which.GetMessage().Should().Contain(family);
         else violations.Should().BeEmpty();
     }
 
