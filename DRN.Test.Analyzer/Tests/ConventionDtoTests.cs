@@ -70,10 +70,10 @@ public sealed class ConventionDtoTests
     }
 
     [Theory]
-    [DataInline("QA.Category", false)]
-    [DataInline("QA.Categories", true)]
-    [DataInline("QA", true)]
-    [DataInline("QA.Tag", true)]
+    [DataInlineUnit("QA.Category", false)]
+    [DataInlineUnit("QA.Categories", true)]
+    [DataInlineUnit("QA", true)]
+    [DataInlineUnit("QA.Tag", true)]
     public void Dto_Namespace_Should_Include_Subdomain_And_Entity_Folder(string area, bool misplaced)
     {
         var contract = Compilation($$"""
@@ -132,11 +132,11 @@ public sealed class ConventionDtoTests
     }
 
     [Theory]
-    [DataInline("public", "ProfileDto", "QA.User", "this")]
-    [DataInline("public", "UserDto", "QA.Users", "this")]
-    [DataInline("public", "UserDto", "QA.Other", "this")]
-    [DataInline("internal", "UserDto", "QA.User", "this")]
-    [DataInline("public", "UserDto", "QA.User", "this, 2")]
+    [DataInlineUnit("public", "ProfileDto", "QA.User", "this")]
+    [DataInlineUnit("public", "UserDto", "QA.Users", "this")]
+    [DataInlineUnit("public", "UserDto", "QA.Other", "this")]
+    [DataInlineUnit("internal", "UserDto", "QA.User", "this")]
+    [DataInlineUnit("public", "UserDto", "QA.User", "this, 2")]
     public void Mapper_Contract_And_Projection_Should_Report_Independently(string access, string dto, string area, string arguments)
     {
         var diagnostics = Project($$"""
@@ -157,23 +157,23 @@ public sealed class ConventionDtoTests
     }
 
     [Theory]
-    [DataInline("OrderRequest", "QA.Order", "QA/Order", false, false)]
-    [DataInline("CreateOrderRequest", "QA", "QA", false, true)]
-    [DataInline("DeleteOrderRequest", "QA.Order", "QA/Order", false, false)]
-    [DataInline("GetOrderHistoryResponse", "QA", "QA", false, true)]
-    [DataInline("UpdateProductBatchRequest", "QA.Product", "QA/Product", true, true)]
-    [DataInline("CreateOrderingRequest", "QA", "QA", false, false)]
-    [DataInline("GetawayOrderResponse", "QA", "QA", false, false)]
-    [DataInline("CreateOrderRequest", "Other", "Other", false, false)]
-    [DataInline("OrderResponse", "QA.Order", "QA/Other", false, true)]
-    [DataInline("OrderRequest", "QA", "QA/Order", false, true)]
-    [DataInline("ProductBatchRequest", "QA.Product", "QA/Product", false, false)]
-    [DataInline("ProductBatchResponse", "QA.Product", "QA/Product", true, true)]
-    [DataInline("ProductBatchRequest", "QA.ProductBatch", "QA/ProductBatch", true, false)]
-    [DataInline("OrderingRequest", "QA", "QA", false, false)]
-    [DataInline("SearchResponse", "QA", "QA", false, false)]
-    [DataInline("OrderRequestOptions", "QA", "QA", false, false)]
-    [DataInline("ProductBatchResponse", "Other.Product", "Other/Product", true, false)]
+    [DataInlineUnit("OrderRequest", "QA.Order", "QA/Order", false, false)]
+    [DataInlineUnit("CreateOrderRequest", "QA", "QA", false, true)]
+    [DataInlineUnit("DeleteOrderRequest", "QA.Order", "QA/Order", false, false)]
+    [DataInlineUnit("GetOrderHistoryResponse", "QA", "QA", false, true)]
+    [DataInlineUnit("UpdateProductBatchRequest", "QA.Product", "QA/Product", true, true)]
+    [DataInlineUnit("CreateOrderingRequest", "QA", "QA", false, false)]
+    [DataInlineUnit("GetawayOrderResponse", "QA", "QA", false, false)]
+    [DataInlineUnit("CreateOrderRequest", "Other", "Other", false, false)]
+    [DataInlineUnit("OrderResponse", "QA.Order", "QA/Other", false, true)]
+    [DataInlineUnit("OrderRequest", "QA", "QA/Order", false, true)]
+    [DataInlineUnit("ProductBatchRequest", "QA.Product", "QA/Product", false, false)]
+    [DataInlineUnit("ProductBatchResponse", "QA.Product", "QA/Product", true, true)]
+    [DataInlineUnit("ProductBatchRequest", "QA.ProductBatch", "QA/ProductBatch", true, false)]
+    [DataInlineUnit("OrderingRequest", "QA", "QA", false, false)]
+    [DataInlineUnit("SearchResponse", "QA", "QA", false, false)]
+    [DataInlineUnit("OrderRequestOptions", "QA", "QA", false, false)]
+    [DataInlineUnit("ProductBatchResponse", "Other.Product", "Other/Product", true, false)]
     public void Messages_Should_Use_The_Longest_Entity_Prefix_In_Their_Subdomain(
         string name, string area, string directory, bool batchDto, bool misplaced)
     {

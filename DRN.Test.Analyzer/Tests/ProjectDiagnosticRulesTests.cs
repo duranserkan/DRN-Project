@@ -1,4 +1,4 @@
-using DRN.Test.Shared;
+using DRN.Test.Unit.Tests.Framework.Utils.Logging.ProjectRules;
 using static DRN.Test.Analyzer.Tests.ClassificationTestFixture;
 
 namespace DRN.Test.Analyzer.Tests;
