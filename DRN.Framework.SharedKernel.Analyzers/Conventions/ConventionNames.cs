@@ -7,6 +7,9 @@ internal static class ConventionNames
 {
     internal const string ProjectLayout = "Project";
     internal const string FoldersLayout = "Folders";
+    internal const string Databases = "Databases";
+    internal const string Configurations = "Configurations";
+    internal const string Repositories = "Repositories";
     internal const string MetadataPrefix = "DRN.Conventions.";
     internal const string ProjectNameMetadataKey = MetadataPrefix + "ProjectName";
     internal const string RootNamespaceMetadataKey = MetadataPrefix + RootNamespaceProperty;
@@ -19,7 +22,17 @@ internal static class ConventionNames
     private const string DomainLayoutProperty = "DrnDomainLayout";
     private const string DomainProperty = "DrnDomain";
 
-    internal readonly record struct OwnerIdentity(string Domain, string Subdomain, bool HasFolderDomain, bool HasExplicitDomain);
+    internal const string ProjectNameFormat = "project name of the form Organization.Layer or Organization.Layer.Module";
+
+    internal readonly record struct ProjectIdentity(string Organization, string Role, string Module, string Problem,
+        bool IsSupportProject = false)
+    {
+        internal bool AppliesApplicationConventions => Role.Length > 0 && !IsSupportProject;
+        internal string DefaultDomain => Module.Length > 0 ? Module : Organization[(Organization.LastIndexOf('.') + 1)..];
+    }
+
+    internal readonly record struct OwnerIdentity(string Domain, string Subdomain, bool HasFolderDomain, bool HasExplicitDomain,
+        string Module);
 
     internal readonly record struct ReferenceAssemblyMetadata(
         string ProjectName,
@@ -40,7 +53,7 @@ internal static class ConventionNames
     internal static string OwnerNamespacePrefix(string domain, string subdomain, bool hasFolderDomain) =>
         hasFolderDomain ? domain + "." + subdomain : subdomain;
 
-    internal static bool IsMissingAggregateSubdomain(string[] parts, int offset, bool isFoldersLayout, string typeName) =>
+    internal static bool IsMissingEntitySubdomain(string[] parts, int offset, bool isFoldersLayout, string typeName) =>
         isFoldersLayout
             ? parts.Length == offset + 2 && parts[offset + 1] == EntityStem(typeName)
             : parts.Length == offset + 1 && parts[offset] == EntityStem(typeName);
@@ -77,6 +90,8 @@ internal static class ConventionNames
         var hasRootNamespace = false;
         var hasDomainLayout = false;
         var hasDomain = false;
+        ReferenceAssemblyMetadata? invalidRoot = null;
+        ReferenceAssemblyMetadata? invalidLayout = null;
         foreach (var (key, value) in metadata)
         {
             var property = key switch
@@ -88,9 +103,6 @@ internal static class ConventionNames
                 _ => null
             };
             if (property is null) continue;
-            if (string.IsNullOrWhiteSpace(value))
-                return new("", "", false, false, false, false, "", "", property, "incomplete", "reference-visible project identity");
-
             var conflict = property switch
             {
                 "MSBuildProjectName" => hasProjectName && projectName != value,
@@ -99,8 +111,16 @@ internal static class ConventionNames
                 DomainProperty => hasDomain && domain != value,
                 _ => false
             };
-            if (conflict)
-                return new("", "", false, false, false, false, "", "", property, "contradictory", "reference-visible ownership fact");
+            if (string.IsNullOrWhiteSpace(value) || conflict)
+            {
+                var error = new ReferenceAssemblyMetadata("", "", false, false, false, false, "", "", property,
+                    conflict ? "contradictory" : "incomplete", conflict ? "reference-visible ownership fact" : "reference-visible project identity");
+                if (property == "MSBuildProjectName") return error;
+                // Support projects participate in naming checks and skip application layout checks.
+                if (property == RootNamespaceProperty) invalidRoot ??= error;
+                else invalidLayout ??= error;
+                continue;
+            }
 
             switch (property)
             {
@@ -123,6 +143,17 @@ internal static class ConventionNames
             }
         }
         if (!hasRootNamespace) rootNamespace = projectName;
+        if (hasProjectName || hasRootNamespace || invalidRoot.HasValue || invalidLayout.HasValue)
+        {
+            var identity = Read(projectName);
+            if (identity.Problem.Length > 0)
+                return new("", "", false, false, false, false, "", "", "MSBuildProjectName", identity.Problem, ProjectNameFormat);
+            if (identity.Role.Length > 0 && invalidRoot.HasValue) return invalidRoot.Value;
+            if (identity.Role.Length > 0 && rootNamespace != projectName)
+                return new("", "", false, false, false, false, "", "", RootNamespaceProperty,
+                    "different from the project name", "root namespace equal to " + projectName);
+            if (identity.AppliesApplicationConventions && invalidLayout.HasValue) return invalidLayout.Value;
+        }
         return new(projectName, rootNamespace, hasProjectName, hasRootNamespace, hasDomainLayout, hasDomain, domainLayout, domain, "", "", "");
     }
 
@@ -159,10 +190,13 @@ internal static class ConventionNames
         string.Equals(leftDomain, rightDomain, StringComparison.Ordinal) &&
         string.Equals(leftSubdomain, rightSubdomain, StringComparison.Ordinal);
 
-    internal static bool MatchesOwnerAcrossLayers(OwnerIdentity left, OwnerIdentity right) =>
-        left.HasFolderDomain || right.HasFolderDomain || left.HasExplicitDomain || right.HasExplicitDomain
+    internal static bool MatchesOwnerAcrossLayers(OwnerIdentity left, OwnerIdentity right)
+    {
+        if (left.Module.Length != 0 && right.Module.Length != 0 && left.Module != right.Module) return false;
+        return left.HasFolderDomain || right.HasFolderDomain || left.HasExplicitDomain || right.HasExplicitDomain
             ? SameOwner(left.Domain, left.Subdomain, right.Domain, right.Subdomain)
             : string.Equals(left.Subdomain, right.Subdomain, StringComparison.Ordinal);
+    }
 
     internal static bool IsConventionalContextName(string contextName, string domain, string subdomain, bool hasFolderDomain)
     {
@@ -176,7 +210,7 @@ internal static class ConventionNames
     }
 
     internal static (string Layout, string Domain, bool ExplicitDomain, string ErrorKey, string ErrorProblem, string ErrorRemedy)
-        ParseDomainLayout(string projectName, string role, string rawLayout, string rawDomain)
+        ParseDomainLayout(ProjectIdentity identity, string rawLayout, string rawDomain)
     {
         var layout = rawLayout.Length == 0 ? ProjectLayout : rawLayout;
         if (layout is not (ProjectLayout or FoldersLayout))
@@ -185,57 +219,49 @@ internal static class ConventionNames
             return rawDomain.Length > 0
                 ? (FoldersLayout, "", false, DomainProperty, "contradictory with Folders layout", "project-level DrnDomain only with Project layout")
                 : (FoldersLayout, "", false, "", "", "");
+        var module = identity.Module;
         if (rawDomain.Length > 0)
+        {
+            if (module.Length > 0 && rawDomain != module)
+                return (ProjectLayout, "", true, DomainProperty, "different from the project module", "domain matching " + module);
             return SyntaxFacts.IsValidIdentifier(rawDomain)
                 ? (ProjectLayout, rawDomain, true, "", "", "")
                 : (ProjectLayout, "", true, DomainProperty, "malformed", "valid identifier for project domain");
-        var inferred = DefaultDomain(projectName);
-        if (inferred.Length > 0 && SyntaxFacts.IsValidIdentifier(inferred))
-            return (ProjectLayout, inferred, false, "", "", "");
-        if (role == "Domain")
-            return (ProjectLayout, "", false, DomainProperty, "missing for ambiguous Domain project name", "DrnDomain or DrnDomainLayout='Folders'");
-        return (ProjectLayout, "", false, "", "", "");
+        }
+        return (ProjectLayout, identity.DefaultDomain, module.Length > 0, "", "", "");
     }
 
-    internal static (string Role, string Problem) Read(string name)
+    internal static ProjectIdentity Read(string name)
     {
         var parts = name.Split('.');
-        if (parts.Any(part => part.ToUpperInvariant() is "FRAMEWORK" or "TEST" or "TESTS" or "TESTING" or
-                "ANALYZER" or "ANALYZERS" or "CODEFIXES" or "GENERATOR" or "GENERATORS")) return ("", "");
         var role = "";
         var position = -1;
         for (var index = 0; index < parts.Length; index++)
         {
             var candidate = RoleToken(parts[index]);
             if (candidate.Length == 0) continue;
-            if (position >= 0) return ("", "ambiguous role tokens");
+            if (position >= 0) return new("", "", "", "ambiguous role tokens");
             position = index;
             role = candidate;
         }
-        return (role, "");
+        if (position < 0) return new("", "", "", "");
+        if (position == 0 || parts.Length - position > 2 || !parts.All(IsProjectSegment))
+            return new("", "", "", "outside the organization, layer and optional module naming convention");
+        var organization = string.Join(".", parts, 0, position);
+        var module = position + 1 == parts.Length ? "" : parts[^1];
+        var support = parts.Any(part => part.ToUpperInvariant() is "FRAMEWORK" or "TEST" or "TESTS" or "TESTING" or
+            "ANALYZER" or "ANALYZERS" or "CODEFIXES" or "GENERATOR" or "GENERATORS");
+        return new(organization, role, module, "", support);
     }
 
-    // Infers the project stem from the dot-delimited token adjacent to the project role token.
-    internal static string DefaultDomain(string name)
-    {
-        var parts = name.Split('.', StringSplitOptions.RemoveEmptyEntries);
-        var roleIndex = -1;
-        for (var index = 0; index < parts.Length; index++)
-        {
-            if (RoleToken(parts[index]).Length == 0) continue;
-            roleIndex = index;
-            break;
-        }
-        if (roleIndex < 0) return "";
-        if (roleIndex > 0) return parts[roleIndex - 1];
-        return roleIndex + 1 < parts.Length ? parts[roleIndex + 1] : "";
-    }
+    private static bool IsProjectSegment(string value) =>
+        SyntaxFacts.IsValidIdentifier(value) && !value.StartsWith('@') && SyntaxFacts.GetKeywordKind(value) == SyntaxKind.None;
 
     private static string RoleToken(string part) => part.ToUpperInvariant() switch
     {
-        "INFRA" or "INFRASTRUCTURE" => "Infra",
-        "HOST" or "HOSTED" or "HOSTING" => "Hosted",
-        "CONTRACT" or "CONTRACTS" => "Contract",
+        "INFRA" => "Infra",
+        "HOSTED" => "Hosted",
+        "CONTRACT" => "Contract",
         "APPLICATION" => "Application",
         "DOMAIN" => "Domain",
         "SHAREDKERNEL" => "SharedKernel",

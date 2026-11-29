@@ -20,6 +20,229 @@ public sealed class ConventionRegistrationTests
     private static readonly string[] MissingLifetimeDiagnostics = ["DRNDEPENDENCYINJECTION002"];
 
     [Theory]
+    [DataInlineUnit("[Transient<IPricing>]", false)]
+    [DataInlineUnit("[TransientWithKey<IPricing>(\"pricing\")]", false)]
+    [DataInlineUnit("[Lifetime<IPricing>(ServiceLifetime.Transient)]", false)]
+    [DataInlineUnit("[Transient<PricingBase>]", false)]
+    [DataInlineUnit("[Transient<PricingAdapter>]", true)]
+    [DataInlineUnit("[Transient<object>]", true)]
+    [DataInlineUnit("[Custom]", false)]
+    [DataInlineUnit("[Converted]", false)]
+    [DataInlineUnit("[Defaulted]", true)]
+    [DataInlineUnit("[ImplicitDefaulted]", true)]
+    [DataInlineUnit("[OmittedBase]", true)]
+    [DataInlineUnit("[ImplicitOverloaded]", true)]
+    [DataInlineUnit("[Scoped<IPricing>]", true)]
+    [DataInlineUnit("[SingletonWithKey<IPricing>(\"pricing\")]", true)]
+    [DataInlineUnit("", true)]
+    public void Domain_Service_Lifetimes_Should_Require_A_Transient_Registration(string attribute, bool invalid)
+    {
+        var facts = Analyze($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            using DRN.Framework.Utils.DependencyInjection.Attributes;
+            using Microsoft.Extensions.DependencyInjection;
+            namespace Sample.Domain.QA;
+            public interface IPricing : IDomainService;
+            public abstract class PricingBase : IPricing;
+            public class PricingAdapter
+            {
+                public static implicit operator PricingAdapter(Pricing value) => new();
+            }
+            public class CustomAttribute() : LifetimeAttribute<IPricing>(ServiceLifetime.Transient);
+            public enum LongLifetime : long { Transient = (long)ServiceLifetime.Transient }
+            public class ConvertedAttribute() : LifetimeAttribute<IPricing>((ServiceLifetime)LongLifetime.Transient);
+            public class SelectLifetimeAttribute(ServiceLifetime lifetime = ServiceLifetime.Singleton) : LifetimeAttribute<IPricing>(lifetime);
+            public class DefaultedAttribute() : SelectLifetimeAttribute();
+            public class ImplicitDefaultedAttribute : SelectLifetimeAttribute;
+            public class OmittedBaseAttribute : SelectLifetimeAttribute
+            {
+                public OmittedBaseAttribute() { }
+            }
+            public class OverloadedAttribute : LifetimeAttribute<IPricing>
+            {
+                public OverloadedAttribute(int number = 0) : base(ServiceLifetime.Transient) { }
+                public OverloadedAttribute(bool enabled = true) : base(ServiceLifetime.Transient) { }
+                public OverloadedAttribute() : base(ServiceLifetime.Scoped) { }
+            }
+            public class ImplicitOverloadedAttribute : OverloadedAttribute;
+            {{attribute}}
+            public class Pricing : PricingBase;
+            """, role: "Domain", includeDemand: false, includeLifetime: true);
+        facts.Diagnostics.Any(item => item.Id == "DRNDEPENDENCYINJECTION004").Should().Be(invalid);
+    }
+
+    [Theory]
+    [DataInlineUnit("", false)]
+    [DataInlineUnit("[Transient<OrdersController>]", false)]
+    [DataInlineUnit("[Scoped<OrdersController>]", true)]
+    public void Hosted_SourceKnown_Controller_Should_Validate_An_Explicit_Lifetime(string attribute, bool invalid)
+    {
+        var facts = Analyze($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            using DRN.Framework.SharedKernel.Domain.Repository;
+            using DRN.Framework.Utils.DependencyInjection.Attributes;
+            namespace Sample.Hosted.Controllers.QA;
+            public class OrderEntity : AggregateRoot { public override Dto ToDto() => new(this); }
+            {{attribute}}
+            public class OrdersController : Microsoft.AspNetCore.Mvc.ControllerBase, ISourceKnownService<OrderEntity>
+            {
+                public ISourceKnownRepository<OrderEntity> Repository => null!;
+            }
+            """, role: "Hosted", includeDemand: false, includeLifetime: true);
+        var violations = facts.Diagnostics.Where(item => item.Id == "DRNDEPENDENCYINJECTION004");
+        if (invalid) violations.Should().ContainSingle().Which.Properties["Target"].Should().Be("T:Sample.Hosted.Controllers.QA.OrdersController");
+        else violations.Should().BeEmpty();
+    }
+
+    [Theory]
+    [DataInlineUnit("", false)]
+    [DataInlineUnit("public static class Composition { public static void Register(Microsoft.Extensions.DependencyInjection.IServiceCollection services) => services.AddScoped<IPricing, Pricing>(); }", true)]
+    public void Domain_Project_Without_Utils_Should_Defer_Attribute_Checks_While_Checking_Manual_Lifetimes(string composition, bool invalid)
+    {
+        var compilation = Compilation($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            using Microsoft.Extensions.DependencyInjection;
+            namespace Sample.Domain.QA;
+            public interface IPricing : IDomainService;
+            public sealed class Pricing : IPricing;
+            {{composition}}
+            """).WithAssemblyName("Sample.Domain");
+        compilation.AssertNoCompilerErrors();
+        var options = AnalyzerTestCompilation.ConventionOptionsProvider("Sample.Domain");
+        var facts = new ConventionFacts(compilation, ConventionProject.Read(compilation, options.GlobalOptions),
+            new([], []), options, CancellationToken.None);
+        ConventionRegistrationAnalysis.AnalyzeAll(facts);
+        facts.Diagnostics.Count(item => item.Id == "DRNDEPENDENCYINJECTION004").Should().Be(invalid ? 1 : 0);
+    }
+
+    [Fact]
+    public void Manual_Lifetime_Violation_Inside_Lambda_Should_Report_Enclosing_Member_Target()
+    {
+        var facts = Analyze("""
+            using System;
+            using DRN.Framework.SharedKernel.Domain;
+            using DRN.Framework.Utils.DependencyInjection.Attributes;
+            using Microsoft.Extensions.DependencyInjection;
+            namespace Sample.Domain.QA;
+            public interface IPricing : IDomainService;
+            [Transient<IPricing>]
+            public sealed class Pricing : IPricing;
+            public static class Composition
+            {
+                public static Action<IServiceCollection> Configure() => services => services.AddScoped<IPricing, Pricing>();
+            }
+            """, includeDemand: false, role: "Domain", includeLifetime: true);
+        facts.Diagnostics.Where(item => item.Id == "DRNDEPENDENCYINJECTION004").Should().ContainSingle()
+            .Which.Properties["Target"].Should().Be("M:Sample.Domain.QA.Composition.Configure");
+    }
+
+    [Theory]
+    [DataInlineUnit("services.AddTransient<ICategoryService, CategoryService>()", false)]
+    [DataInlineUnit("services.AddScoped<ICategoryService, CategoryService>()", true)]
+    [DataInlineUnit("services.AddSingleton<ICategoryService>(_ => null!)", true)]
+    [DataInlineUnit("services.AddKeyedScoped<ICategoryService, CategoryService>(14)", true)]
+    [DataInlineUnit("services.AddScoped(typeof(ICategoryService), typeof(CategoryService))", true)]
+    [DataInlineUnit("Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton<ICategoryService, CategoryService>(services)", true)]
+    public void SourceKnown_Service_Lifetime_Should_Check_Manual_Registrations(string registration, bool invalid)
+    {
+        var facts = Analyze(Prefix + $$"""
+            [Transient<ICategoryService>]
+            public sealed class CategoryService : ICategoryService { public ISourceKnownRepository<Category> Repository => null!; }
+            public static class Registration
+            {
+                public static void Configure(IServiceCollection services) { {{registration}}; }
+            }
+            """, includeDemand: false, includeLifetime: true);
+        facts.Diagnostics.Count(item => item.Id == "DRNDEPENDENCYINJECTION004").Should().Be(invalid ? 1 : 0);
+    }
+
+    [Theory]
+    [DataInlineUnit("AddTransient", false)]
+    [DataInlineUnit("AddScoped", true)]
+    public void Composition_Only_Project_Should_Check_Registrations_Of_Referenced_Service_Contracts(string method, bool invalid)
+    {
+        var facts = Analyze($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            using Microsoft.Extensions.DependencyInjection;
+            namespace Sample.Domain;
+            public static class Composition
+            {
+                public static void Register(IServiceCollection services) =>
+                    services.{{method}}<IDomainService>(_ => throw new System.NotImplementedException());
+            }
+            """, includeDemand: false, role: "Domain", includeLifetime: true);
+        facts.Diagnostics.Count(item => item.Id == "DRNDEPENDENCYINJECTION004").Should().Be(invalid ? 1 : 0);
+    }
+
+    [Fact]
+    public void Singleton_Instance_Should_Be_Checked_When_The_Registered_Interface_Is_Unmarked()
+    {
+        var facts = Analyze("""
+            using DRN.Framework.SharedKernel.Domain;
+            using DRN.Framework.Utils.DependencyInjection.Attributes;
+            using Microsoft.Extensions.DependencyInjection;
+            namespace Sample.Domain;
+            public interface IPriceRule;
+            [Transient<IPriceRule>]
+            public sealed class Pricing : IDomainService, IPriceRule;
+            public static class Composition
+            {
+                public static void Register(IServiceCollection services) => services.AddSingleton<IPriceRule>(new Pricing());
+            }
+            """, includeDemand: false, role: "Domain", includeLifetime: true);
+        facts.Diagnostics.Where(item => item.Id == "DRNDEPENDENCYINJECTION004").Should().ContainSingle()
+            .Which.GetMessage().Should().Contain("'Pricing'");
+    }
+
+    [Fact]
+    public void Domain_Match_Should_Support_Explicit_Transient_Registration()
+    {
+        var facts = Analyze("""
+            using DRN.Framework.SharedKernel.Domain;
+            using Microsoft.Extensions.DependencyInjection;
+            namespace Sample.Domain.QA;
+            public interface IPricing : IDomainService;
+            internal sealed class Pricing : IPricing;
+            public static class Composition
+            {
+                public static void Register(IServiceCollection services) => services.AddTransient<IPricing, Pricing>();
+            }
+            """, includeDemand: false, role: "Domain", includeLifetime: true);
+        facts.Diagnostics.Should().BeEmpty();
+    }
+
+    [Theory]
+    [DataInlineUnit("Opaque", "42", false, false)]
+    [DataInlineUnit("KnownScoped", "42", true, false)]
+    [DataInlineUnit("Opaque", "Toolkit.Infra.Reader.Load()", false, true)]
+    public void External_Registration_Metadata_Should_Be_Distinguished_From_Service_Operations(
+        string attribute, string expression, bool wrongLifetime, bool impure)
+    {
+        var tools = Compilation("""
+            using DRN.Framework.Utils.DependencyInjection.Attributes;
+            using Microsoft.Extensions.DependencyInjection;
+            namespace Toolkit.Infra;
+            public class OpaqueAttribute<T>() : LifetimeAttribute<T>(ServiceLifetime.Transient);
+            public class KnownScopedAttribute<T> : ScopedAttribute<T>;
+            public static class Reader { public static int Load() => 1; }
+            """).WithAssemblyName("Toolkit.Infra").AddReferences(UtilsReference);
+        var facts = Analyze($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            namespace Sample.Domain.QA;
+            public interface IPricing : IDomainService;
+            [Toolkit.Infra.{{attribute}}<IPricing>]
+            public class Pricing : IPricing
+            {
+                public int Calculate() => {{expression}};
+            }
+            """, role: "Domain", includeDemand: false, includeLifetime: true,
+            extraReferences: [AnalyzerTestCompilation.EmitReference(tools)]);
+        ConventionBoundaryAnalysis.Analyze(facts);
+        facts.Diagnostics.Any(item => item.Id == "DRNDEPENDENCYINJECTION004").Should().Be(wrongLifetime);
+        facts.Diagnostics.Any(item => item.Id == "DRNARCHITECTURE007").Should().Be(impure);
+    }
+
+    [Theory]
     [DataInlineUnit("typeof(ProjectModule).Assembly", true)]
     [DataInlineUnit("typeof(IServiceCollection).Assembly", false)]
     public void Reordered_Scan_Arguments_Should_Preserve_Registration_Evidence(string assembly, bool missing)
@@ -1019,6 +1242,8 @@ public sealed class ConventionRegistrationTests
     [Fact]
     public void NonDomain_Framework_Interfaces_Should_Not_Trigger_Paired_Lifetime_Diagnostics()
     {
+        var lookalike = Compilation("namespace External; public interface IHostedService { void Run(); }")
+            .WithAssemblyName("External.Library");
         var diagnostics = Analyze("""
             using DRN.Framework.Utils.DependencyInjection;
             using Microsoft.Extensions.DependencyInjection;
@@ -1031,7 +1256,12 @@ public sealed class ConventionRegistrationTests
             {
                 public int Compare(int x, int y) => x.CompareTo(y);
             }
-            """ + Scan, includeDemand: false, includeLifetime: true).Diagnostics;
+            public sealed class HostedService : External.IHostedService
+            {
+                public void Run() { }
+            }
+            """ + Scan, includeDemand: false, includeLifetime: true,
+            extraReferences: [AnalyzerTestCompilation.EmitReference(lookalike)]).Diagnostics;
         diagnostics.Should().BeEmpty();
     }
 

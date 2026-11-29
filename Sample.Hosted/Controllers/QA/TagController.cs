@@ -1,5 +1,5 @@
 using DRN.Framework.Hosting.Controllers;
-using Sample.Application.Services.QA.Tags;
+using Sample.Application.Services.QA;
 using Sample.Contract.QA.Tags;
 using Sample.Domain.QA.Tag;
 

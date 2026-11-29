@@ -23,10 +23,10 @@
 - **Shared extensions** - Casing and safe path helpers for lower-layer packages
 - **Source Known IDs** - Internal `long` keys and external `Guid` identifiers with type and partition validation
 
-[SourceKnown development conventions](CONVENTIONS.md) (see [terminology](CONVENTIONS.md#terminology)) infer roles from project-name tokens without custom properties or an application-root identity. Rules apply progressively: Hosted requires at least one direct Application and Infra reference, Infra requires Domain with corresponding subdomains, and Domain requires Contract. Shared dependencies and multiple references are valid regardless of naming prefix. SharedKernel is a foundation role. These warnings are separate from existing identity, classification and authorization rules. See the [diagnostic reference](CONVENTION-DIAGNOSTICS.md) for exact messages and standard exception channels, and [editable assistance](SCAFFOLDING.md) for guarded refactorings and review plans. The guides describe supported evidence and static-analysis limits.
-
 ## Table of Contents
 
+- [DDD project layers](#ddd-project-layers)
+  - [Project and ownership terminology](#project-and-ownership-terminology)
 - [QuickStart: Beginner](#quickstart-beginner)
 - [QuickStart: Advanced](#quickstart-advanced)
 - [Domain Primitives](#domain-primitives)
@@ -41,6 +41,29 @@
 - [Related Packages](#related-packages)
 
 ---
+
+## DDD project layers
+
+Name a participating project `<organization alias>.<layer>[.<module>]`. For example, `DRN.Nexus.Domain.Orders` has the organization alias `DRN.Nexus`, the layer `Domain` and the module `Orders`. Projects without a recognized layer skip this naming rule. See [layer responsibilities and naming examples](CONVENTIONS.md#project-identity-by-convention).
+
+Hosted requires direct references to Application and Infra, Infra requires Domain with corresponding subdomains, and Domain requires Contract. Each can reference multiple projects. See the [diagnostic reference](CONVENTION-DIAGNOSTICS.md) and [scaffolding guide](SCAFFOLDING.md).
+
+### Project and ownership terminology
+
+| Term | Meaning | Example |
+|---|---|---|
+| **Organization alias (project alias)** | All project-name segments before the layer. Multiple aliases can coexist in one solution. | `DRN.Nexus` in `DRN.Nexus.Infra` |
+| **Layer (project role)** | The architectural responsibility identified by a project-name segment. The seven layers are `Application`, `Domain`, `Contract`, `Utils`, `Hosted`, `Infra` and `SharedKernel`. | `Infra` implements persistence for domain types. |
+| **Module** | The optional single segment after the layer. It distinguishes projects within the same layer and alias. | `Orders` in `DRN.Nexus.Infra.Orders` |
+| **Root namespace** | The namespace from which placement is measured. For a participating project, `RootNamespace` matches the full project name, including case. The assembly name may differ. | `Sample.Infra` in `Sample.Infra.Databases.QA` |
+| **Project stem** | The segment that supplies the default domain in project layout. Use the module when present, otherwise the final segment of the organization alias. | `Orders` in `DRN.Nexus.Infra.Orders`, or `Nexus` in `DRN.Nexus.Infra` |
+| **Domain** | The top-level business boundary. The `Domain` layer holds its model. Other layers can serve the same boundary. | `Billing` in `Billing.Domain` and `Billing.Infra` |
+| **Subdomain** | A business capability or technical area within a domain. Its name normally comes from the owning namespace and folder. | `QA` in `Sample.Domain.QA.Tag` |
+| **Domain layout** | `Project` (default) takes the domain from the project stem or an explicit `DrnDomain`. `Folders` takes the domain and subdomain from the first two ownership folders. In project layout, an explicit domain must match a named module. | For a Billing domain and Sales subdomain, the owner path is `Sales/` in project layout and `Billing/Sales/` in folder layout. |
+| **Owner / owner path** | The domain and subdomain responsible for a type. In a path such as `Databases/<owner>/`, substitute the subdomain in project layout or `<domain>/<subdomain>` in folder layout. The analyzer also tracks the declaring assembly and named module when comparing owners. | `Databases/QA/` or `Databases/Billing/Sales/` |
+| **Entity stem / role stem** | The type name with its role suffix removed. The entity stem names the entity's folder inside its subdomain. | `TagEntity` gives `Tag`, `CategoryDto` gives `Category`, and `SalesContext` gives `Sales`. |
+
+In the Sample app, `Sample.Domain/QA/Tag/TagEntity.cs` puts the `Tag` entity stem inside the `QA` subdomain. Its repository lives at `Sample.Infra/Databases/QA/Repositories/TagRepository.cs`. Both paths identify the same owner: domain `Sample`, subdomain `QA`. See [ownership and persistence](CONVENTIONS.md#ownership-and-persistence) for explicit subdomain mappings and cross-project ownership checks.
 
 ## QuickStart: Beginner
 
@@ -407,6 +430,8 @@ var plainFromUtility = sourceKnownEntityIdUtils.ToPlain(secureFromUtility);
 ## SourceKnownRepository
 
 `ISourceKnownRepository<TEntity>` defines queries, mutations, identity conversion and pagination for `AggregateRoot` entities. EntityFramework supplies the default implementation. Subclasses own entity updates, additional filters and query includes.
+
+Use `IDomainService` for pure business rules shared by domain objects. Pass the input values or aggregates into the rule. Keep persistence and orchestration in Application services. Register implementations of both `IDomainService` and `ISourceKnownService<TEntity>` as transient.
 
 `ISourceKnownService` contracts in `DRN.Framework.SharedKernel.Domain` provide progressive service abstractions for `AggregateRoot` entities:
 

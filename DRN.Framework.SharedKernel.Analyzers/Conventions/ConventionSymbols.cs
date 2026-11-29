@@ -24,6 +24,14 @@ internal sealed class ConventionSymbols(Compilation compilation)
     internal INamedTypeSymbol? Repository { get; } = compilation.GetTypeByMetadataName("DRN.Framework.EntityFramework.Domain.SourceKnownRepository`2");
     internal INamedTypeSymbol? RepositoryContract { get; } = compilation.GetTypeByMetadataName("DRN.Framework.SharedKernel.Domain.Repository.ISourceKnownRepository`1");
     internal INamedTypeSymbol? ServiceContract { get; } = compilation.GetTypeByMetadataName("DRN.Framework.SharedKernel.Domain.ISourceKnownService`1");
+    internal INamedTypeSymbol? DomainService { get; } = compilation.GetTypeByMetadataName("DRN.Framework.SharedKernel.Domain.IDomainService");
+    internal INamedTypeSymbol? TransientAttribute { get; } = compilation.GetTypeByMetadataName("DRN.Framework.Utils.DependencyInjection.Attributes.TransientAttribute`1");
+    internal INamedTypeSymbol? TransientWithKeyAttribute { get; } = compilation.GetTypeByMetadataName("DRN.Framework.Utils.DependencyInjection.Attributes.TransientWithKeyAttribute`1");
+    internal INamedTypeSymbol? ScopedAttribute { get; } = compilation.GetTypeByMetadataName("DRN.Framework.Utils.DependencyInjection.Attributes.ScopedAttribute`1");
+    internal INamedTypeSymbol? ScopedWithKeyAttribute { get; } = compilation.GetTypeByMetadataName("DRN.Framework.Utils.DependencyInjection.Attributes.ScopedWithKeyAttribute`1");
+    internal INamedTypeSymbol? SingletonAttribute { get; } = compilation.GetTypeByMetadataName("DRN.Framework.Utils.DependencyInjection.Attributes.SingletonAttribute`1");
+    internal INamedTypeSymbol? SingletonWithKeyAttribute { get; } = compilation.GetTypeByMetadataName("DRN.Framework.Utils.DependencyInjection.Attributes.SingletonWithKeyAttribute`1");
+    internal INamedTypeSymbol? ServiceLifetime { get; } = compilation.GetTypeByMetadataName("Microsoft.Extensions.DependencyInjection.ServiceLifetime");
     internal INamedTypeSymbol? Dto { get; } = compilation.GetTypeByMetadataName("DRN.Framework.SharedKernel.Domain.Dto");
     internal INamedTypeSymbol? DomainOnlyAttribute { get; } = compilation.GetTypeByMetadataName("DRN.Framework.SharedKernel.Attributes.DomainOnlyAttribute");
     internal INamedTypeSymbol? AllowZeroAttribute { get; } = compilation.GetTypeByMetadataName("DRN.Framework.SharedKernel.Attributes.AllowZeroAttribute");
@@ -110,6 +118,7 @@ internal sealed class ConventionSymbols(Compilation compilation)
     internal INamedTypeSymbol? DrnEfServiceCollectionExtensions { get; } = compilation.GetTypeByMetadataName("DRN.Framework.EntityFramework.Extensions.ServiceCollectionExtensions");
     internal INamedTypeSymbol? ServiceCollection { get; } = compilation.GetTypeByMetadataName("Microsoft.Extensions.DependencyInjection.IServiceCollection");
     internal INamedTypeSymbol? DiServiceCollectionExtensions { get; } = compilation.GetTypeByMetadataName("Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions");
+    internal INamedTypeSymbol? DiDescriptorExtensions { get; } = compilation.GetTypeByMetadataName("Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions");
     internal INamedTypeSymbol? DrnDiServiceCollectionExtensions { get; } = compilation.GetTypeByMetadataName("DRN.Framework.Utils.DependencyInjection.ServiceCollectionExtensions");
     internal INamedTypeSymbol? FromKeyedServicesAttribute { get; } = compilation.GetTypeByMetadataName("Microsoft.Extensions.DependencyInjection.FromKeyedServicesAttribute");
 
@@ -124,6 +133,9 @@ internal sealed class ConventionSymbols(Compilation compilation)
 
     internal bool IsContext(INamedTypeSymbol type, CancellationToken cancellation) =>
         IsKnown(type, Context, cancellation) || IsKnown(type, DbContext, cancellation);
+
+    internal bool RequiresTransient(INamedTypeSymbol type, CancellationToken cancellation) =>
+        IsKnown(type, DomainService, cancellation) || IsKnown(type, ServiceContract, cancellation);
 
     internal bool IsTransport(INamedTypeSymbol type, CancellationToken cancellation) =>
         IsKnown(type, Controller, cancellation) || IsKnown(type, PageModel, cancellation);

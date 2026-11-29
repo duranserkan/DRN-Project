@@ -127,11 +127,14 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
         if (contextOwners is null) return;
         var evidence = entityEvidence + target.DomainInputs.Evidence + infraInputs.Evidence;
         var types = Types(compilation.Assembly.GlobalNamespace, token).ToArray();
-        var ownerPrefix = infraOwner.NamespacePrefix;
+        var ownerPrefix = infraInfo.Namespace + "." + ConventionNames.Databases + "." + infraOwner.NamespacePrefix;
+        var legacyPrefix = infraInfo.Namespace + "." + infraOwner.NamespacePrefix;
         var contexts = types.Where(type => !type.IsAbstract && !IsOpen(type) &&
             type.AllInterfaces.Any(item => Same(item, contract)) &&
-            (type.ContainingNamespace.ToDisplayString() == infraInfo.Namespace + "." + ownerPrefix ||
-             type.ContainingNamespace.ToDisplayString().StartsWith(infraInfo.Namespace + "." + ownerPrefix + ".", StringComparison.Ordinal))).ToArray();
+            (type.ContainingNamespace.ToDisplayString() == ownerPrefix ||
+             type.ContainingNamespace.ToDisplayString().StartsWith(ownerPrefix + ".", StringComparison.Ordinal) ||
+             type.ContainingNamespace.ToDisplayString() == legacyPrefix ||
+             type.ContainingNamespace.ToDisplayString().StartsWith(legacyPrefix + ".", StringComparison.Ordinal))).ToArray();
         var selections = contexts.Length == 0 ? new INamedTypeSymbol?[] { null } : contexts.Cast<INamedTypeSymbol?>();
         var project = new InfraPlanProject(infra, infraPath, infraInfo.Namespace, infraOwner, compilation, types, infraInputs, contextOwners);
         foreach (var selected in selections)
@@ -167,7 +170,7 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
     {
         if (!infraLayout.IsFoldersLayout) return infraLayout.DefaultDomain;
         return compilation.GetTypeByMetadataName(contextMetadataName) is { } contextType &&
-               ResolveNamespaceOwnerKey(contextType, infraNamespace, infraLayout) is { } inferred
+               ResolveDatabaseOwner(contextType, infraNamespace, infraLayout) is { } inferred
             ? inferred.Domain
             : "";
     }
@@ -198,7 +201,10 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
             (target.DomainInputs.OwnershipTargets.Contains(CodeFixSymbolFacts.MetadataName(selected)) ||
              infra.Inputs.OwnershipTargets.Contains(CodeFixSymbolFacts.MetadataName(selected)))) return null;
         var contextName = selected?.Name ?? infra.Owner.Subdomain + "Context";
-        var contextNamespace = selected?.ContainingNamespace.ToDisplayString() ?? infra.Namespace + "." + infra.Owner.NamespacePrefix;
+        var contextNamespace = selected?.ContainingNamespace.ToDisplayString() ??
+                               infra.Namespace + "." + ConventionNames.Databases + "." + infra.Owner.NamespacePrefix;
+        if (selected is not null && contextNamespace != infra.Namespace + "." + ConventionNames.Databases + "." + infra.Owner.NamespacePrefix)
+            return null;
         var contextSymbol = selected?.ToDisplayString() ?? contextNamespace + "." + contextName;
         if (!IsContextSelectionCompatible(infra, target.Owner, selected, contextNamespace, contextName, token))
             return null;
@@ -229,9 +235,10 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
         string contextSymbol, CancellationToken token)
     {
         var ownerPath = infra.Owner.NamespacePrefix.Replace('.', Path.DirectorySeparatorChar);
-        var contextPath = contextDocument?.FilePath ?? Path.Combine(infra.Directory, ownerPath, contextName + ".cs");
+        var contextPath = contextDocument?.FilePath ?? Path.Combine(infra.Directory, ConventionNames.Databases, ownerPath, contextName + ".cs");
         if (!TryFullPath(contextPath, out contextPath) ||
             !ConventionGenerationPreflight.IsUnderDirectory(contextPath, infra.Directory)) return null;
+        if (Path.GetDirectoryName(contextPath) != Path.Combine(infra.Directory, ConventionNames.Databases, ownerPath)) return null;
         if (selected is null && (infra.Types.Any(type => string.Equals(CodeFixSymbolFacts.MetadataName(type), contextSymbol, StringComparison.OrdinalIgnoreCase)) ||
                 !SafeDocumentDestination(infra.Project, infra.Directory, contextPath, token))) return null;
         return contextPath;
@@ -328,7 +335,8 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
         body.AppendLine("Infra project: " + Escape(infra.ProjectPath) + "\n\nPlan destination: " + Escape(planPath));
         body.AppendLine("Context: " + Escape(context.Symbol) + (context.IsNew ? " (proposed new context, not created)" : " (existing, preserve identity and configuration)"));
         body.AppendLine("Context source destination: " + Escape(context.Path));
-        body.AppendLine("Proposed Repositories destination: " + Escape(destinationPrefix + "Repositories"));
+        body.AppendLine("Proposed repository destination: " + Escape(destinationPrefix + ConventionNames.Repositories));
+        body.AppendLine("Proposed configuration destination: " + Escape(destinationPrefix + ConventionNames.Configurations));
         body.AppendLine("Proposed Migrations destination: " + Escape(destinationPrefix + "Migrations"));
         body.AppendLine("Conventional destinations need no Context item when namespace and logical source homes agree. Declare alternate or ambiguous destinations explicitly, with a Reason for alternatives.");
         body.AppendLine("\n## Existing evidence\n" + evidence);

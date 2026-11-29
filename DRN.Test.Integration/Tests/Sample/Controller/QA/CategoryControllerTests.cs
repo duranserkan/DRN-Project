@@ -9,12 +9,12 @@ using Flurl;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
-using Sample.Application.Services.QA.Categories;
+using Sample.Application.Services.QA;
 using Sample.Contract.QA.Categories;
 using Sample.Domain.QA.Category;
 using Sample.Domain.QA.Tag;
 using Sample.Hosted.Controllers.QA;
-using Sample.Infra.QA;
+using Sample.Infra.Databases.QA;
 using Swashbuckle.AspNetCore.Swagger;
 
 namespace DRN.Test.Integration.Tests.Sample.Controller.QA;

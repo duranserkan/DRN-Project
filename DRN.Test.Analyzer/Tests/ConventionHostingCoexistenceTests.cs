@@ -168,7 +168,7 @@ public sealed class ConventionHostingCoexistenceTests
         public override AnalyzerConfigOptions GlobalOptions { get; } = new AnalyzerTestCompilation.ConfigOptions(new Dictionary<string, string>
         {
             ["build_property.MSBuildProjectName"] = enabled ? "Sample." + role : "Sample.Tests." + role,
-            ["build_property.RootNamespace"] = "Sample.Hosted",
+            ["build_property.RootNamespace"] = enabled ? "Sample." + role : "Sample.Tests." + role,
             ["build_property.UsingMicrosoftNETSdkWeb"] = "true"
         });
         public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => GlobalOptions;

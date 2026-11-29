@@ -21,7 +21,7 @@ The `DRN.Framework.*` projects provide reusable NuGet packages for compatible .N
 
 ### Nexus
 
-The `DRN.Nexus.*` projects are grouped under `/Src/Nexus/`. Nexus is intended to connect services and APIs developed with DRN.Framework through a unified web application, API, and background services.
+The Nexus projects are grouped under `/Src/Nexus/`. Their organization alias is `DRN.Nexus`, as in `DRN.Nexus.Hosted` and `DRN.Nexus.Infra`. Nexus connects services and APIs developed with DRN.Framework through a unified web application, API, and background services.
 
 Planned capabilities include:
 

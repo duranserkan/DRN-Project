@@ -51,6 +51,7 @@ public sealed class ConventionAggregateRulesTests
     [DataInline("Entity", "Order", "QA/Order/Entity.cs", "DRNSTRUCTURE004")]
     [DataInline("OrderEntity", "Orders", "QA/Orders/OrderEntity.cs", "DRNSTRUCTURE005")]
     [DataInline("OrderEntity", "Order", "QA/Orders/OrderEntity.cs", "DRNSTRUCTURE005")]
+    [DataInline("OrderEntity", "Archive.Order", "QA/Archive/Order/OrderEntity.cs", "DRNSTRUCTURE005")]
     public void Aggregate_Name_And_Placement_Should_Match(string name, string area, string path, string? expected)
     {
         var source = $"namespace Sample.Domain.QA.{area}; public class {name} : DRN.Framework.SharedKernel.Domain.AggregateRoot {{ public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }}";
@@ -58,6 +59,52 @@ public sealed class ConventionAggregateRulesTests
         ConventionNamingAnalysis.Analyze(facts);
         if (expected is null) facts.Diagnostics.Should().BeEmpty();
         else facts.Diagnostics.Should().ContainSingle().Which.Id.Should().Be(expected);
+    }
+
+    [Theory]
+    [DataInlineUnit("LineEntity", "Sales.Line", null)]
+    [DataInlineUnit("Line", "Sales.Line", null)]
+    [DataInlineUnit("LineEntity", "Sales.Archive.Line", "DRNSTRUCTURE005")]
+    [DataInlineUnit("LineEntity", "Sales.Lines", "DRNSTRUCTURE005")]
+    [DataInlineUnit("LineEntity", "Line", "DRNOWNERSHIP001")]
+    public void Domain_Child_Entity_Should_Belong_To_An_Owner_And_Exact_Stem(string name, string area, string? expected)
+    {
+        var source = $$"""
+            namespace Sample.Domain.{{area}};
+            public class {{name}} : DRN.Framework.SharedKernel.Domain.SourceKnownEntity
+            {
+                public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this);
+            }
+            """;
+        var path = area.Replace('.', '/') + "/" + name + ".cs";
+        var facts = Facts(Compilation(source, path).WithAssemblyName("Sample.Domain"), "Domain", path);
+        ConventionOwnershipAnalysis.Analyze(facts);
+        ConventionNamingAnalysis.Analyze(facts);
+        if (expected is null) facts.Diagnostics.Should().BeEmpty();
+        else facts.Diagnostics.Should().ContainSingle().Which.Id.Should().Be(expected);
+    }
+
+    [Fact]
+    public void Nested_Domain_Entities_Should_Not_Require_Stem_Folder_Placement()
+    {
+        const string source = """
+            namespace Sample.Domain.Sales.Order;
+            public class OrderEntity : DRN.Framework.SharedKernel.Domain.AggregateRoot
+            {
+                public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this);
+                public class NestedEntity : DRN.Framework.SharedKernel.Domain.AggregateRoot
+                {
+                    public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this);
+                }
+                public class NestedLine : DRN.Framework.SharedKernel.Domain.SourceKnownEntity
+                {
+                    public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this);
+                }
+            }
+            """;
+        var facts = Facts(Compilation(source, "Sales/Order/OrderEntity.cs").WithAssemblyName("Sample.Domain"), "Domain", "Sales/Order/OrderEntity.cs");
+        ConventionNamingAnalysis.Analyze(facts);
+        facts.Diagnostics.Should().BeEmpty();
     }
 
     [Theory]
@@ -96,6 +143,18 @@ public sealed class ConventionAggregateRulesTests
         ConventionAggregateRepositoryAnalysis.Analyze(facts);
         if (declared) facts.Diagnostics.Should().BeEmpty();
         else facts.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNREPOSITORY003");
+    }
+
+    [Theory]
+    [DataInline(false)]
+    [DataInline(true)]
+    public void Missing_Subdomain_Should_Not_Hide_A_Missing_Repository(bool declared)
+    {
+        var source = Domain.Replace("Sample.Domain.QA.Order", "Sample.Domain.Order", StringComparison.Ordinal) +
+                     (declared ? Contract : "");
+        var facts = Facts(Compilation(source).WithAssemblyName("Sample.Domain"), "Domain", "Order/OrderEntity.cs");
+        ConventionAggregateRepositoryAnalysis.Analyze(facts);
+        facts.Diagnostics.Count(item => item.Id == "DRNREPOSITORY003").Should().Be(declared ? 0 : 1);
     }
 
     [Theory]

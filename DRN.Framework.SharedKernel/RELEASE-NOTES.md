@@ -8,6 +8,20 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### Breaking Changes
 
+* Participating project names use `<organization>.<layer>[.<module>]`, with a matching root namespace. Rename `Host` or `Hosting` to `Hosted`, `Contracts` to `Contract`, and `Infrastructure` to `Infra` to keep convention analysis active. Named modules distinguish owners across layers.
+
+* Place Domain entities in their stem folder directly below their owner. Place contexts in `Databases/<owner>/` and keep configurations, repositories and migrations in their respective flat subfolders. SourceKnown application services and controllers may use matching feature subfolders.
+
+* `DRNARCHITECTURE007` and `DRNARCHITECTURE008` check domain service purity and the `IDomainService` marker. `DRNDEPENDENCYINJECTION004` checks transient registration of domain and SourceKnown services.
+
+* SourceKnown application services and pure `IDomainService` implementations require transient registrations.
+
+* Aggregate review plans target contexts directly under `Databases/<owner>/` and list the corresponding repository, configuration and migration directories.
+
+* The repository method refactoring generates a transient forwarding service directly in `Services/<owner>/` and requires transient registration support in the target project.
+
+* DRNDTO006 also checks the concrete HTTP model arguments of SourceKnown controllers when actions are disabled.
+
 *   **Target framework**: Requires .NET 11. Analyzer and code-fix assemblies target .NET 10 for IDE host compatibility and require Roslyn 5.12 APIs.
 *   **Diagnostic IDs**: Replace `DRN0001` through `DRN0014` with `DRNENTITY001` through `DRNENTITY014` (keeping the same numbers) in `.editorconfig`, `NoWarn`, `WarningsAsErrors`, `#pragma warning`, and `SuppressMessage`.
 *   **Entity type declarations**: `DRNENTITY008` now requires a domain attribute with a byte-backed enum parameter instead of direct `[EntityType<TApp>(n)]`, `[TestEntityType(n)]`, or raw-byte wrappers. Assign each enum member its existing byte value, keep the same `TApp` partition to preserve stored IDs, and rebuild referenced domain assemblies that still use byte-based annotations.
@@ -18,6 +32,8 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### New Features
 
+* Infrastructure projects can place persistence types under `Databases/<owner>/`. Convention analysis uses the namespace below `Databases` to identify the owner.
+
 *   **SourceKnown application conventions**: Added project-role dependency, domain/subdomain ownership (`<DrnDomainLayout>`, `<DrnDomain>`, `[SourceKnownSubdomain]`), folder and naming structure, persistence (`IDrnContext`, aggregate `DbSet`s, custom context options), repository, DI module and lifetime binding, DTO and public-contract (`*Request`/`*Response`, nested DTO and persistence graphs, and LINQ projection classification), and enum (`[DomainOnly]`, `[AllowZero]`) diagnostics, plus guarded code fixes, refactorings with producer-metadata validation, and review plans. `DRNDTO003` follows collection writes, loop elements, nested tuple patterns, forwarding getters, and selector branch conditions to the response property they affect. The rule uses the selected getter when the concrete receiver is known, checks captured values and writes at known query enumeration sites, and follows null-conditional query returns. See `CONVENTIONS.md` and `SCAFFOLDING.md`.
 *   **Source-Known services**: Added `ISourceKnownService<TEntity>`, `ISourceKnownService<TEntity, TResponse>`, `ISourceKnownService<TEntity, TResponse, in TCreateRequest>`, and matching `SourceKnownService` abstract bases enforcing argument, cancellation, and projection invariants around protected `CreateResponseCoreAsync`, virtual batched `CreateResponsesCoreAsync`, and `CreateEntityCoreAsync` hooks.
 *   **Source-Known controller authorization**: Added `DRNAUTHORIZATION001`, requiring explicit nonblank named `[Authorize(Policy = "...")]` policies on exposed Source-Known controller actions and rejecting `[AllowAnonymous]`.
@@ -25,6 +41,10 @@ Not every version includes changes, features or bug fixes. This project can incr
 *   **Pagination options**: Added `PaginationOptions` and `PaginationRequest.DefaultWith(options)` for flat first-page query or JSON binding.
 
 ### Bug Fixes
+
+* Repository and configuration refactorings recognize context owners under `Databases`.
+
+* DRNREPOSITORY003 now reports a missing repository interface even when the aggregate's subdomain is unresolved.
 
 *   **Entity diagnostics**: `DRNENTITY009` and `DRNENTITY010` now check converted constants passed through nullable numeric casts. `DRNENTITY013` reports an invalid repository type initializer once. `DRNENTITY006` verifies `IAppId.AppId` getters against published constants when source is available, and `DRNENTITY002` checks collisions across transitive project references while skipping `System.*`, `Microsoft.*`, and external framework dependencies. Incomplete primary-constructor base lists no longer cause analyzer failures on derived entity attributes.
 *   **Packaged analyzer loading**: Duplicate packaged analyzer entries are removed before compilation.

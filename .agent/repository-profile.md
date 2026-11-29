@@ -18,7 +18,7 @@ Flat folders grouped by `DRN.slnx` (roles: `docs/solution-structure.md`, setup/c
 | Area | Paths |
 |---|---|
 | Framework | `DRN.Framework.*` |
-| Nexus | `DRN.Nexus.*`, host `DRN.Nexus.Hosted/` |
+| Nexus | `DRN.Nexus.<Layer>` projects and root namespaces. The host is `DRN.Nexus.Hosted/`. |
 | Reference app | `Sample.*`, host `Sample.Hosted/` |
 | Tests | `DRN.Test.*` |
 | Infrastructure | `Docker/`, `docker-compose.yml`, `docker-compose.dcproj` |
@@ -73,8 +73,8 @@ dotnet run --project DRN.Test.Integration/DRN.Test.Integration.csproj
 ## Conventions
 
 - DI/config: use DRN attributes, not duplicate manual registrations (`overview-drn-framework`, `drn-utils`).
-- Conventions: `DRN.Framework.SharedKernel/CONVENTIONS.md` owns rules and terminology. Declare alternate/ambiguous context destinations. Shared dependencies need no naming root or custom properties.
-- Identity and contracts: require explicit `NexusAppSettings:AppId` and `AppInstanceId` everywhere (`0` is valid). Use Source-Known IDs and entity metadata. Internal Contract DTOs derive from `Dto` in `*.Contract` and map via `SourceKnownEntity.ToDto()`. Public HTTP endpoints use explicit `*Request`/`*Response` contracts exposing `Guid` IDs, never `Dto` or entities (`drn-sharedkernel`, `drn-utils`).
+- `DRN.Framework.SharedKernel/CONVENTIONS.md` owns the DDD layer vocabulary, multipart organization aliases, optional modules and matching root namespaces. Declare alternate or ambiguous context destinations. Shared dependencies may belong to different aliases.
+- Identity and contracts: require explicit `NexusAppSettings:AppId` and `AppInstanceId` everywhere (`0` is valid). Use Source-Known IDs and entity metadata. Internal Contract DTOs derive from `Dto` in Contract projects and map via `SourceKnownEntity.ToDto()`. Public HTTP endpoints use explicit `*Request`/`*Response` contracts exposing `Guid` IDs, never `Dto` or entities (`drn-sharedkernel`, `drn-utils`).
 - IDs: apply `[Sensitive]` or `[Personal]` only when a contract, classification rule, or reviewed use case requires it.
 - Runtime access: prefer `[UnsafeAccessor]` for compile-time accessible types and reflection only for dynamic types.
 - Hosting: `drn-hosting` owns typed roots, `ConfigureEndpointCollection`, automatic Razor detection, static-file headers, and `robots.txt` revalidation.

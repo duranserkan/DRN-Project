@@ -204,6 +204,22 @@ Hosted projects require at least one direct Application and one direct Infra pro
 
 Add the missing `ProjectReference` or correct a misidentified project name. Intentional project exceptions use `SymbolTarget="<AssemblyName>:Application"`, `<AssemblyName>:Infra`, `<AssemblyName>:Domain`, or `<AssemblyName>:Contract`. The analyzer does not create projects or references. Incomplete or invalid reference inventory defers absence claims. This rule is separate from DRNARCHITECTURE003, which rejects forbidden references.
 
+### DRNARCHITECTURE007: Keep domain services pure
+
+Roslyn category: `DRN.Conventions.Architecture`.
+
+> Domain service '{0}' uses {1}. Move the operation to an Application service and pass domain values to the rule.
+
+Keep repositories out of constructors, properties, method parameters and business-rule bodies. Load the inputs in Application and pass entities or value objects to the domain service. Roslyn can identify bound dependencies and known I/O APIs. A design review determines whether the service represents a business concept.
+
+### DRNARCHITECTURE008: Identify concrete domain services
+
+Roslyn category: `DRN.Conventions.Architecture`.
+
+> Domain service '{0}' must implement IDomainService directly or through its service contract.
+
+Implement `DRN.Framework.SharedKernel.Domain.IDomainService` on a concrete Domain service or its business interface.
+
 ## Ownership
 
 ### DRNOWNERSHIP001: Declare business subdomain ownership
@@ -236,7 +252,7 @@ Roslyn category: `DRN.Conventions.Architecture`.
 
 > Infrastructure '{0}' requires populated Domain subdomain '{1}'.
 
-Every Infra project needs at least one populated subdomain namespace across its directly referenced Domain projects. Concrete Infra contexts and repositories must match a directly referenced Domain owner. Matching compares `(Domain, Subdomain)` pairs when either side uses `Folders` layout or an explicit domain declaration, and matches unannotated `Project`-layout owners by subdomain only. A type in `Shop.Domain.Sales` (Project layout) or `Platform.Domain.QA.Common` (Folders layout) establishes its owner in its declaring assembly. Same-named subdomains in different assemblies or different domains remain distinct owners. An empty directory or namespace with no types does not establish a subdomain. The message uses `<any>` when no populated Domain subdomain is available.
+Every Infra project needs at least one populated subdomain namespace across its directly referenced Domain projects. Concrete Infra contexts and repositories must match a directly referenced Domain owner. Matching compares `(Domain, Subdomain)` pairs when either side uses `Folders` layout, a named project module, or an explicit domain declaration, requires matching modules when both projects declare one, and matches unmodular, unannotated `Project`-layout owners by subdomain only. A type in `Shop.Domain.Sales` (Project layout) or `Platform.Domain.QA.Common` (Folders layout) establishes its owner in its declaring assembly. Same-named subdomains in different assemblies or different domains remain distinct owners. An empty directory or namespace with no types does not establish a subdomain. The message uses `<any>` when no populated Domain subdomain is available.
 
 Place real Domain types under the owning subdomain or correct misplaced Infra ownership. Intentional project exceptions use `SymbolTarget="<AssemblyName>:Domain"` (or the reported symbol's documentation comment ID). Do not add placeholder types or empty folders merely to silence the diagnostic. Missing required references are reported first, and incomplete reference evidence does not prove a missing subdomain. No automatic namespace move or project-reference fix is offered.
 
@@ -258,6 +274,8 @@ Roslyn category: `DRN.Conventions.Structure`.
 
 Relevant handwritten declarations should agree with their role, owner and Compile/Link logical home. `Sales/Order.cs` in `Shop.Domain.Sales` is valid. A partial declaration in `Other/Order.More.cs` conflicts and is attached as additional evidence. Unclassified helpers are excluded. Ordinal case matters, while separator styles normalize.
 
+For SourceKnown controllers and application services, check the owner immediately below `Controllers` or `Services`. Further folders are optional and each must match its namespace segment. For example, a QA controller in `Controllers/QA/Moderation/` uses the namespace `Shop.Hosted.Controllers.QA.Moderation`.
+
 Correct the reviewed namespace/path or use an exact justified placement exception. Split-role prefixes and Link paths are supported. Missing logical paths do not become physical-path guesses. No automatic move is offered because persisted context names, shared configuration discovery and routes can be affected.
 
 ### DRNSTRUCTURE002: Context name must have a nonempty Context stem
@@ -276,7 +294,7 @@ Roslyn category: `DRN.Conventions.Structure`.
 
 > Context '{0}' has no valid {1} destination. Set {1}="{2}" on its DrnConventionContext item, or provide a Reason for an alternate destination.
 
-Conventional destinations are inferred without a `DrnConventionContext` entry. For a context in `Sample.Infra.Sales` whose logical source home is `Sales`, the defaults are `Sales/Repositories` and `Sales/Migrations`. All context partials must agree on that home. Existing context-bound repositories and migration/snapshot artifacts must have the corresponding namespace and logical directory. Compile/Link paths and split-role path prefixes are respected. No physical folder or placeholder file is required.
+For a context in `Sample.Infra.Databases.Sales`, the inferred directories are `Databases/Sales/Repositories` and `Databases/Sales/Migrations`. All handwritten context partials must agree on the logical home. The checks use Compile/Link paths and respect split-role path prefixes.
 
 Repository inference applies to contexts exposing aggregate DbSets, including inherited sets. Migration inference applies when associated migration/snapshot artifacts exist. Explicit repository and migration destinations are validated even without artifacts. Empty contexts need no destination metadata.
 
@@ -290,21 +308,23 @@ Roslyn category: `DRN.Conventions.Structure`.
 
 Concrete aggregates end in Entity. Repository contracts and implementations end in Repository. SourceKnown services, entity-bound application services/contracts and eligible attribute-registered application services end in Service. MVC controllers end in Controller. IEntityTypeConfiguration implementations end in Config. The interface prefix I alone is not a name stem. Abstract classes, open generic helpers, Razor PageModels and unrelated lookalikes are excluded. Context names retain DRNSTRUCTURE002.
 
-### DRNSTRUCTURE005: Place aggregates in their named directory and namespace
+### DRNSTRUCTURE005: Place Domain entities directly under their owner
 
 Roslyn category: `DRN.Conventions.Structure`.
 
-> Place aggregate '{0}' in a folder named '{1}' and a namespace ending in '.{1}'.
+> Place entity '{0}' in '{1}' and use the corresponding namespace '{2}'.
 
-OrderEntity belongs in a namespace ending in Order and a logical source directory ending in Order. Use Compile/Link paths, including every handwritten partial declaration. DRNSTRUCTURE001 still checks the full ownership path. Missing logical paths remain DRNCONVENTIONINPUT001 rather than guessed physical placement. Fix an invalid Entity suffix before placement is evaluated. No automatic public-type rename is offered.
+Place each top-level, concrete SourceKnown entity in its stem folder immediately below its owning subdomain. For example, use `QA/Order/OrderEntity.cs` and `<DomainRoot>.QA.Order`. An extra folder such as `QA/Archive/Order/` violates this rule. For child entities without an `Entity` suffix, use the complete type name as the stem. Every handwritten partial declaration uses the same logical directory, including linked files. Missing logical paths produce DRNCONVENTIONINPUT001.
 
-### DRNSTRUCTURE006: Use the dedicated infrastructure folder
+### DRNSTRUCTURE006: Keep database artifacts under their owner
 
 Roslyn category: `DRN.Conventions.Structure`.
 
-> Place '{0}' in a folder named '{1}' and a namespace ending in '.{1}'.
+> Place '{0}' in '{1}' and use the corresponding namespace '{2}'.
 
-Concrete Infra repository implementations belong immediately in Repositories and IEntityTypeConfiguration implementations in Configurations. Their final namespace segment must match. Domain interfaces stay beside aggregates. Migrations and model snapshots associated through DbContextAttribute with DrnContext or DrnContextIdentity descendants belong immediately in Migrations, including generated artifacts. Linked files use logical Compile/Link paths. Missing migration paths report incomplete input rather than guessing physical placement. Generated artifacts use a context or input reporting anchor when available. DRNPERSISTENCE006 still validates context identity and declared destination. Reasoned destination metadata does not waive this independent folder rule.
+Place the context and its custom options directly in `Databases/<owner>/`. Under that owner, use three flat directories. Put each EF configuration in `Configurations/`, each repository implementation in `Repositories/`, and each associated migration, designer and snapshot in `Migrations/`. For example, `Databases/QA/Configurations/OrderConfig.cs` belongs in `Sample.Infra.Databases.QA.Configurations`. An extra `Order/` segment in either the logical path or the namespace violates this rule. Domain repository interfaces live alongside their aggregates. DRNPERSISTENCE006 checks the context and migration destination.
+
+Roslyn identifies configurations by `IEntityTypeConfiguration<T>`. It recognizes repository implementations through `ISourceKnownRepository<T>` or a Domain or SharedKernel interface whose name ends in `Repository`. These checks cover concrete, closed classes and structs.
 
 ### DRNSTRUCTURE007: Name options for their context
 
@@ -388,7 +408,7 @@ Roslyn category: `DRN.Conventions.Migrations`.
 
 > Migration artifact '{0}' identifies context '{1}' inconsistently with declared destination '{2}'.
 
-Known migrations/snapshots must match their declared context, assembly and logical destination. A matching snapshot is valid. A known snapshot under a conflicting destination is invalid. Unrelated classes with migration-like names are excluded. Generated artifacts still supply identity evidence.
+Known migrations and snapshots must match their declared context, assembly, directory and namespace. Each partial, including the generated designer, belongs directly in the declared directory. Unrelated classes with migration-like names are excluded.
 
 Declare an intentional separate migration assembly/output path and review its compatibility. Do not rewrite historical migrations or snapshots to hide discrepancies. Compiler checks do not establish schema equivalence. EF-generated reconciliation and database actions retain separate execution/review gates.
 
@@ -450,7 +470,7 @@ Roslyn category: `DRN.Conventions.Repository`.
 
 > Aggregate '{0}' has no matching repository interface in Domain subdomain '{1}'. Declare or move an interface extending ISourceKnownRepository<{0}> into the same namespace and folder as '{0}'.
 
-Each concrete, closed Domain aggregate needs a dedicated interface derived directly or indirectly from ISourceKnownRepository of that exact aggregate, in its own assembly, namespace and logical folder. An interface for another aggregate, namespace or folder does not satisfy the rule. Every handwritten partial declaration must share the folder. Compile/Link paths determine logical placement. Missing or invalid paths are handled by ownership input diagnostics without guessing physical paths. Referenced assemblies expose namespace identity, so producer folder validation occurs in the Domain compilation. Abstract/open generic aggregates are excluded. Missing or invalid ownership is handled by ownership diagnostics.
+Each concrete, closed Domain aggregate needs a dedicated interface derived directly or indirectly from ISourceKnownRepository of that exact aggregate, in its own assembly, namespace and logical folder. An interface for another aggregate, namespace or folder does not satisfy the rule. Every handwritten partial declaration must share the folder. Compile/Link paths determine logical placement. Missing or invalid paths are handled by ownership input diagnostics without guessing physical paths. Referenced assemblies expose namespace identity, so producer folder validation occurs in the Domain compilation. Abstract/open generic aggregates are excluded. An unresolved owner receives separate placement feedback. It still requires a matching repository contract.
 
 ### DRNREPOSITORY004: Implement the aggregate repository in infrastructure
 
@@ -482,7 +502,7 @@ DRNDEPENDENCYINJECTION002 takes precedence over DRNDEPENDENCYINJECTION001 for th
 
 Concrete, closed Application/Infra service implementations of an exact `I{Name}` interface require one lifetime attribute bound to that exact interface, including its generic arguments. Generic lifetime derivatives establish the binding through their service type argument. Custom nongeneric derivatives also count when source-visible explicit constructor chains forward a statically known type to LifetimeAttribute's serviceType parameter. Supported evidence includes typeof expressions, type-valued attribute arguments, parameter forwarding, named arguments, primary constructors and explicit base/this initializers. Arbitrary expressions and unavailable constructor bodies remain unproven. A nongeneric attribute name alone does not establish a binding. Direct lifetime attributes take precedence over inherited ones, matching runtime scanning. Multiple selected lifetime attributes, self-registration and other interface bindings do not satisfy the rule. Partial declarations are checked once. Choose a lifetime appropriate to the implementation's dependencies. The examples are alternatives, not interchangeable recommendations.
 
-The paired interface must have a recognized Application, Domain, Infra, SharedKernel, Utils, Contract or Hosted role. Unrecognized interfaces such as `System.IDisposable` do not establish pairing. Role recognition does not permit otherwise forbidden project references. An eligible `HostedServiceAttribute` implementation satisfies an `IHostedService` pair through its hosted-service registration. It does not satisfy unrelated interfaces or keyed `IHostedService` demands.
+The paired interface can come from a recognized DDD layer. The analyzer also pairs a class named `HostedService` with `Microsoft.Extensions.Hosting.IHostedService`. Other external interfaces, including `System.IDisposable`, are outside this naming convention. Project-reference rules still apply. `[HostedService]` registers eligible implementations under the unkeyed hosting contract. A keyed consumer requires a matching keyed registration.
 
 This binding rule applies without an observed attribute scan. Manual registrations and unknown custom composition do not waive it. Keyed matching bindings count. DRNDEPENDENCYINJECTION001 independently checks required keys and supported registration paths. DRNDEPENDENCYINJECTION002 does not certify runtime registration or lifetime safety. Abstract/open generic classes, entities, neutral values, DTOs, contexts, EF configurations, bound options and transport types such as Razor page models and controllers are excluded. Use an exact, justified convention exception for intentional departures.
 
@@ -507,6 +527,16 @@ public static class ApplicationModule
 }
 ```
 
+### DRNDEPENDENCYINJECTION004: Register domain and SourceKnown services as transient
+
+Roslyn category: `DRN.Conventions.Registration`.
+
+> Service '{0}' requires a transient registration. Use a matching transient lifetime for this service.
+
+Register each domain service and SourceKnown service as transient. For example, use `[Transient<IOrderService>]` for a repository-backed application service. The repository can stay scoped. Roslyn checks supported keyed and ordinary registrations. Domain projects that do not reference `DRN.Framework.Utils` defer attribute checks to the composition project's registrations. When a compiled custom attribute hides the selected lifetime, DRN validates its value during attribute-based registration. Runtime resolution through a custom DI container needs separate verification.
+
+A controller implementing a SourceKnown service contract can use normal MVC activation. If it has a lifetime attribute, use a transient binding to the controller itself, an implemented interface, or an assignable base class other than `object`. A user-defined conversion cannot supply a DI binding.
+
 ## Convention inputs
 
 ### DRNCONVENTIONINPUT001: Invalid or incomplete convention input
@@ -517,7 +547,7 @@ Roslyn category: `DRN.Conventions.Configuration`.
 
 For a context/subdomain mismatch, prefer either conventional alignment before an alias: `DataProtection` with `DataProtectionContext`, or `DrnDataProtection` with `DrnDataProtectionContext`, with matching namespace and folder. Use a reasoned mapping only for an intentional exception.
 
-The analyzer needs an unambiguous project role and consistent ownership and logical-path evidence. Case-insensitive whole role tokens identify roles. Both `Infra` and `Shop.Infrastructure.Sql` are Infra, while `DomainHelpers` is unrecognized. No application-name prefix is required. A name with multiple role tokens is ambiguous. Conflicting owners, overlapping split roles, invalid paths or missing reference inventory are also invalid.
+Use `<organization alias>.<layer>[.<module>]` and set `RootNamespace` to the exact project name. For example, `DRN.Nexus.Infra` and `Acme.Infra.Orders` may coexist. A layer needs a preceding alias and allows one optional module. Multiple recognized layers and mismatched root namespaces are invalid. Projects such as `Acme.Telemetry` have no recognized layer and skip this convention. The analyzer also reports conflicting owners, overlapping role mappings, invalid logical paths and missing reference evidence. See [project identity by convention](CONVENTIONS.md#project-identity-by-convention).
 
 Use an unambiguous conventional project name or correct the reported compiler input. Custom activation/root/role properties do not establish identity. Unknown dependent facts remain unavailable. Input locations identify the declaration, while messages omit physical source paths. No automatic input fix is offered.
 

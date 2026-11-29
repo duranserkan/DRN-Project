@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
 using Sample.Hosted;
-using Sample.Infra.DrnDataProtection;
+using Sample.Infra.Databases.DrnDataProtection;
 
 namespace DRN.Test.Unit.Tests.Sample;
 

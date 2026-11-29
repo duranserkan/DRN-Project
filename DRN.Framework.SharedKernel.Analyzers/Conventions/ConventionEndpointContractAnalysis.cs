@@ -26,13 +26,21 @@ internal static class ConventionEndpointContractAnalysis
         ConventionBoundaryAnalysis.AnalyzeExposedPublicShape(facts, type, transport: false, DtoExposurePolicy);
     }
 
-    internal static void CheckControllerContracts(ConventionFacts facts, INamedTypeSymbol controller)
+    internal static void CheckControllerContracts(ConventionFacts facts, INamedTypeSymbol controller, bool inspectActions)
     {
+        HashSet<INamedTypeSymbol>? reportedFrameworkResponses = null;
+        HashSet<INamedTypeSymbol>? reportedFrameworkRequests = null;
+        foreach (var binding in facts.Symbols.Bindings(controller, facts.Symbols.SourceKnownCombinedController, facts.Cancellation))
+        {
+            if (binding.TypeArguments is not [_, var response, var request]) continue;
+            CheckGenericModel(facts, controller, response, ConventionDtoPlacementAnalysis.ResponseSuffix, ref reportedFrameworkResponses);
+            CheckGenericModel(facts, controller, request, ConventionDtoPlacementAnalysis.RequestSuffix, ref reportedFrameworkRequests);
+            break;
+        }
+        if (!inspectActions) return;
         var nonAction = facts.Symbols.NonActionAttribute;
         var isSourceKnown = facts.Symbols.IsKnown(controller, facts.Symbols.SourceKnownReadOnlyController, facts.Cancellation);
         ConventionBoundaryAnalysis.AnalyzeExposedPublicShape(facts, controller, transport: true, DtoExposurePolicy);
-        HashSet<INamedTypeSymbol>? reportedFrameworkResponses = null;
-        HashSet<INamedTypeSymbol>? reportedFrameworkRequests = null;
         foreach (var member in ConventionBoundaryAnalysis.PublicMembers(facts, controller, transport: true))
         {
             facts.Cancellation.ThrowIfCancellationRequested();
@@ -64,6 +72,22 @@ internal static class ConventionEndpointContractAnalysis
                 CheckEndpointExplicitRequests(context, ref reportedRequests);
             }
         }
+    }
+
+    private static void CheckGenericModel(ConventionFacts facts, INamedTypeSymbol controller, ITypeSymbol model,
+        string suffix, ref HashSet<INamedTypeSymbol>? reported)
+    {
+        if (model.TypeKind is TypeKind.Error or TypeKind.TypeParameter) return;
+        var named = model as INamedTypeSymbol;
+        if (named is not null)
+        {
+            var project = facts.IsLocal(named) ? facts.Project : facts.ReferenceProject(named.ContainingAssembly);
+            if (project?.Role == ConventionArchitecture.Contract) return;
+            (reported ??= new(SymbolEqualityComparer.Default)).Add(named);
+        }
+        facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.ExplicitContractMessage,
+            facts.Location(controller), ConventionBoundaryAnalysis.Properties(controller, named),
+            controller.ToDisplayString(), suffix, model.ToDisplayString()));
     }
 
     private static void CheckEndpointExplicitResponse(EndpointCheckContext context, ref HashSet<INamedTypeSymbol>? reported)

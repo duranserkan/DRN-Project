@@ -6,6 +6,8 @@ Targets .NET 11 with Microsoft.Extensions and System dependencies upgraded to 11
 
 ### Breaking Changes
 
+* Attribute-based dependency injection requires transient lifetimes for domain services and SourceKnown services. Change scoped or singleton service bindings to the corresponding transient binding.
+
 *   **Target framework**: Requires .NET 11.
 
 ### New Features

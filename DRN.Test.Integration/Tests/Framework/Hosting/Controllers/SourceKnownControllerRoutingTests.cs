@@ -195,7 +195,7 @@ public class SourceKnownControllerRoutingTests
             var repository = Substitute.For<ISourceKnownRepository<SourceKnownRoutingEntity>>();
             configureRepository?.Invoke(repository);
             context.ServiceCollection.AddSingleton(repository);
-            context.ServiceCollection.AddSingleton<ISourceKnownRoutingService>(new SourceKnownRoutingService(repository));
+            context.ServiceCollection.AddTransient<ISourceKnownRoutingService, SourceKnownRoutingService>();
             configureServices?.Invoke(context.ServiceCollection);
             var application = context.ApplicationContext.CreateApplication<ApiErrorTestProgram>();
             var clientOptions = new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions

@@ -42,12 +42,23 @@ internal sealed class ConventionCompositionReader(ConventionFacts facts)
             RecordAttributeScanInvocation(facts, semantic, invocation, original, scope, _evidence, _scanScopes);
             return null;
         }
-        if (!ConventionSymbols.Same(original.ContainingType, facts.Symbols.DiServiceCollectionExtensions) ||
-            method.Name is not ("AddScoped" or "AddTransient" or "AddSingleton" or "AddKeyedScoped" or "AddKeyedTransient" or "AddKeyedSingleton"))
-            return RecordNonManualInvocation(facts, semantic, invocation, method, scope, _evidence, _unknownScopes);
-        RecordManualRegistration(facts, semantic, invocation, method, _evidence);
-        return null;
+        if (IsLifetimeRegistrationName(method.Name))
+        {
+            var add = ConventionSymbols.Same(original.ContainingType, facts.Symbols.DiServiceCollectionExtensions);
+            if (add || ConventionSymbols.Same(original.ContainingType, facts.Symbols.DiDescriptorExtensions))
+                CheckManualServiceLifetime(facts, semantic, invocation, method, scope, _evidence);
+            if (add)
+            {
+                RecordManualRegistration(facts, semantic, invocation, method, _evidence);
+                return null;
+            }
+        }
+        return RecordNonManualInvocation(facts, semantic, invocation, method, scope, _evidence, _unknownScopes);
     }
+
+    internal static bool IsLifetimeRegistrationName(string? name) =>
+        name is "AddScoped" or "AddSingleton" or "AddTransient" or "AddKeyedScoped" or "AddKeyedSingleton" or "AddKeyedTransient" or
+            "TryAddScoped" or "TryAddSingleton" or "TryAddTransient" or "TryAddKeyedScoped" or "TryAddKeyedSingleton" or "TryAddKeyedTransient";
 
     private static void RecordAttributeScanInvocation(ConventionFacts facts, SemanticModel semantic,
         InvocationExpressionSyntax invocation, IMethodSymbol original, ISymbol? scope,
@@ -160,6 +171,46 @@ internal sealed class ConventionCompositionReader(ConventionFacts facts)
         evidence.AddManual(service, key, implementation);
     }
 
+    private static void CheckManualServiceLifetime(ConventionFacts facts, SemanticModel semantic,
+        InvocationExpressionSyntax invocation, IMethodSymbol method, ISymbol? scope, Composition evidence)
+    {
+        var target = method.TypeArguments.OfType<INamedTypeSymbol>()
+            .LastOrDefault(type => facts.Symbols.RequiresTransient(type, facts.Cancellation));
+        if (target is null && invocation.ArgumentList.Arguments.Count > 0)
+            target = RegisteredArgumentType(facts, semantic, invocation);
+        if (target is null) return;
+        if (method.Name.EndsWith("Transient", StringComparison.Ordinal))
+        {
+            if (target.TypeKind == TypeKind.Class && !target.IsAbstract) evidence.ManualTransient.Add(target);
+            return;
+        }
+        if (facts.IsGenerated(invocation.SyntaxTree)) return;
+        var targetSymbol = ConventionBoundUseAnalysis.UnwrapMemberSymbol(scope) ?? target;
+        evidence.InvalidServiceLifetimes.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.TransientService, invocation.GetLocation(),
+            ConventionBoundaryAnalysis.Properties(targetSymbol), target.Name));
+    }
+
+    private static INamedTypeSymbol? RegisteredArgumentType(ConventionFacts facts, SemanticModel semantic, InvocationExpressionSyntax invocation)
+    {
+        if (semantic.GetOperation(invocation, facts.Cancellation) is not IInvocationOperation call) return null;
+        INamedTypeSymbol? service = null;
+        foreach (var argument in call.Arguments)
+        {
+            var parameterName = argument.Parameter?.Name;
+            var value = UnwrapImplicitConversions(facts, argument.Value);
+            var type = parameterName switch
+            {
+                "service" or "serviceType" or "implementationType" or "implementation" when value is ITypeOfOperation typeOf => typeOf.TypeOperand as INamedTypeSymbol,
+                "implementationInstance" or "instance" => value?.Type as INamedTypeSymbol,
+                _ => null
+            };
+            if (type is null || !facts.Symbols.RequiresTransient(type, facts.Cancellation)) continue;
+            if (parameterName is not ("serviceType" or "service")) return type;
+            service = type;
+        }
+        return service;
+    }
+
     private static bool TryGetManualServicePair(IMethodSymbol method,
         [NotNullWhen(true)] out INamedTypeSymbol? service,
         [NotNullWhen(true)] out INamedTypeSymbol? implementation)
@@ -183,6 +234,8 @@ internal sealed class ConventionCompositionReader(ConventionFacts facts)
     internal sealed class Composition
     {
         internal bool ModuleScan { get; set; }
+        internal List<Diagnostic> InvalidServiceLifetimes { get; } = [];
+        internal HashSet<INamedTypeSymbol> ManualTransient { get; } = new(SymbolEqualityComparer.Default);
         internal HashSet<IAssemblySymbol> Scanned { get; } = new(SymbolEqualityComparer.Default);
         private readonly Dictionary<INamedTypeSymbol, ManualBindings> _manual = new(SymbolEqualityComparer.Default);
         internal bool UnknownComposition { get; set; }

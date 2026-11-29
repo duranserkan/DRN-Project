@@ -11,7 +11,7 @@ Use the installed `DRN.Framework.Utils` README and XML documentation for API sig
 
 ## Registration and configuration
 
-Scan the application's service assembly with `services.AddServicesWithAttributes(typeof(OrderService).Assembly)`. Annotate the implementation with `[Scoped<IOrderService>]`. Import `DRN.Framework.Utils.DependencyInjection` for the extension and `DRN.Framework.Utils.DependencyInjection.Attributes` for the attribute.
+Scan the application's service assembly with `services.AddServicesWithAttributes(typeof(OrderService).Assembly)`. Use `[Transient<IOrderService>]` for a SourceKnown application service. Domain services also require a transient lifetime. The repository may use a scoped lifetime. Import `DRN.Framework.Utils.DependencyInjection` for the extension and `DRN.Framework.Utils.DependencyInjection.Attributes` for the attribute.
 
 DRNDEPENDENCYINJECTION001 checks eligible services and repositories on supported attribute-scan paths. Consult SharedKernel's installed `CONVENTIONS.md` for service eligibility, key matching and exceptions. Custom composition still requires runtime verification.
 

@@ -6,8 +6,8 @@ using DRN.Test.Unit.Tests.Framework.SharedKernel.Domain;
 using Microsoft.EntityFrameworkCore;
 using Sample.Domain.QA.Tag;
 using Tag = Sample.Domain.QA.Tag.TagEntity;
-using Sample.Infra.QA;
-using Sample.Infra.QA.Repositories;
+using Sample.Infra.Databases.QA;
+using Sample.Infra.Databases.QA.Repositories;
 
 namespace DRN.Test.Unit.Tests.Framework.EntityFramework;
 

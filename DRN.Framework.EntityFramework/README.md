@@ -286,9 +286,9 @@ When the framework startup validation lifecycle runs, registered contexts are va
 
 ## Context-Specific Migrations
 
-`DrnMigrationsScaffolder` places migrations under the context's namespace relative to its assembly name, followed by `Migrations`. For example, a context in `Sample.Infra.QA` within the `Sample.Infra` assembly uses `QA/Migrations`. Contexts in the same namespace share that default location. An explicit output directory overrides the default location.
+`DrnMigrationsScaffolder` uses the context's namespace relative to the project's declared root namespace. For example, `Sample.Infra.Databases.QA.QAContext` uses `Databases/QA/Migrations`. Assemblies without DRN project metadata use their assembly name as the root. An explicit output directory overrides the default location.
 
-Use the project containing the context as the startup project, and keep the context namespace rooted at its assembly name. From the repository root:
+Use the project containing the context as the startup project and put the context under its root namespace. From the repository root:
 
 ```bash
 dotnet ef migrations add AddUsers --context QAContext --project Sample.Infra --startup-project Sample.Infra
@@ -599,12 +599,21 @@ Configurations are automatically discovered and applied if they:
 - Reside in the same assembly as the context
 - Share the context's namespace (or a sub-namespace)
 
+The application convention places each configuration directly in the context owner's `Configurations/` folder. Repository implementations use the sibling `Repositories/` folder. Migrations, their designers and the model snapshot share `Migrations/`.
+
 ```text
-Sample.Infra/QA/
-├── QAContext.cs                    # Namespace: Sample.Infra.QA
+Sample.Infra/Databases/QA/
+├── QAContext.cs
 ├── Configurations/
-│   ├── UserConfig.cs               # Namespace: Sample.Infra.QA.Configurations ✓
-│   └── QuestionConfig.cs           # Namespace: Sample.Infra.QA.Configurations ✓
+│   ├── QuestionConfig.cs
+│   └── UserConfig.cs
+├── Repositories/
+│   ├── QuestionRepository.cs
+│   └── UserRepository.cs
+└── Migrations/
+    ├── 20251216173905_InitialMigration.cs
+    ├── 20251216173905_InitialMigration.Designer.cs
+    └── QAContextModelSnapshot.cs
 ```
 
 ### JSON Models
@@ -987,7 +996,7 @@ An explicit `ConnectionStrings:{ContextName}` value takes precedence in Developm
 
 For integration tests, `ContainerContext` manages Postgres containers automatically. This method fragment uses the repository's `Sample.Infra` module; add your database assertions after resolving the context:
 
-Use `DRN.Framework.Testing.Contexts`, `DRN.Framework.Testing.DataAttributes`, `Sample.Infra`, `Sample.Infra.QA`, and `Xunit` imports in the test file.
+Use `DRN.Framework.Testing.Contexts`, `DRN.Framework.Testing.DataAttributes`, `Sample.Infra`, `Sample.Infra.Databases.QA`, and `Xunit` imports in the test file.
 
 ```csharp
 [Theory]

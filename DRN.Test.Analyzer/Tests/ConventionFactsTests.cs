@@ -272,6 +272,59 @@ public sealed class ConventionFactsTests
     }
 
     [Theory]
+    [DataInline("Abc.Sales.Domain.Orders.Other", "Abc.Sales.Domain.Orders.Other", "MSBuildProjectName")]
+    [DataInline("Abc.Domain.Sales", "Abc.Domain", "RootNamespace")]
+    [DataInline("Shop.Framework.Domain.X.Y", "Shop.Framework.Domain.X.Y", "MSBuildProjectName")]
+    [DataInline("Sample.Domain.Tests", "Sample.Domain", "RootNamespace")]
+    public void Invalid_Producer_Identity_Should_Name_The_Mismatched_Field(string projectName, string root, string field)
+    {
+        var producer = Compilation($$"""
+            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "{{projectName}}")]
+            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.RootNamespace", "{{root}}")]
+            namespace {{root}}.QA;
+            public class Category;
+            """).WithAssemblyName("Published.Library");
+        var consumer = Compilation("public class Consumer;").AddReferences(Reference(producer, true));
+        var facts = Facts(consumer);
+        facts.Owner(consumer.GetTypeByMetadataName(root + ".QA.Category")!).Should().BeNull();
+        facts.Diagnostics.Should().ContainSingle().Which.GetMessage().Should().Contain("Published.Library:" + field);
+    }
+
+    [Theory]
+    [DataInline("Unrelated.Root")]
+    [DataInline("")]
+    public void Unlayered_Package_Should_Ignore_RootNamespace_Metadata(string root)
+    {
+        var producer = Compilation($$"""
+            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "Company.Infrastructure")]
+            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.RootNamespace", "{{root}}")]
+            namespace External;
+            public class Marker;
+            """).WithAssemblyName("Published.Library");
+        var consumer = Compilation("public class Consumer;").AddReferences(Reference(producer, true));
+        var facts = Facts(consumer);
+        facts.Owner(consumer.GetTypeByMetadataName("External.Marker")!).Should().BeNull();
+        facts.Diagnostics.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Excluded_Producer_With_A_Valid_Name_Should_Skip_Application_Layout_Validation()
+    {
+        var producer = Compilation("""
+            using System.Reflection;
+            [assembly: AssemblyMetadata("DRN.Conventions.ProjectName", "Shop.Framework.Domain")]
+            [assembly: AssemblyMetadata("DRN.Conventions.RootNamespace", "Shop.Framework.Domain")]
+            [assembly: AssemblyMetadata("DRN.Conventions.DomainLayout", "")]
+            namespace Shop.Framework.Domain.QA;
+            public class Marker;
+            """).WithAssemblyName("Published.Library");
+        var consumer = Compilation("public class Consumer;").AddReferences(Reference(producer, true));
+        var facts = Facts(consumer);
+        facts.Owner(consumer.GetTypeByMetadataName("Shop.Framework.Domain.QA.Marker")!).Should().BeNull();
+        facts.Diagnostics.Should().BeEmpty();
+    }
+
+    [Theory]
     [DataInline("")]
     [DataInline("[assembly: System.Reflection.AssemblyMetadata(\"DRN.Conventions.ProjectName\", null)]")]
     public void Missing_Producer_Name_Should_Use_Assembly_Identity_But_Explicit_Null_Should_Be_Rejected(string projectName)

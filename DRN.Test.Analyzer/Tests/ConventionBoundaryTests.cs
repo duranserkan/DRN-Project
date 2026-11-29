@@ -6,6 +6,130 @@ namespace DRN.Test.Analyzer.Tests;
 public sealed class ConventionBoundaryTests
 {
     [Theory]
+    [DataInline("public Pricing(IStore repository) { }", true)]
+    [DataInline("public IStore Store => throw new System.NotSupportedException();", true)]
+    [DataInline("public decimal Calculate(IStore repository) => 0;", true)]
+    [DataInline("public Pricing(IAdapter repository) { }", true)]
+    [DataInline("public bool HasOrders(Microsoft.EntityFrameworkCore.DbSet<Order> orders) => true;", true)]
+    [DataInline("public decimal Calculate(decimal price) => price * 2;", false)]
+    [DataInline("public string Read(string path) => System.IO.File.ReadAllText(path);", true)]
+    public void Domain_Service_Uses_Should_Inspect_The_Bound_Dependency(string member, bool forbidden)
+    {
+        var facts = Facts($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            using DRN.Framework.SharedKernel.Domain.Repository;
+            namespace Sample.Domain.QA;
+            public abstract class Order : AggregateRoot;
+            public interface IStore : ISourceKnownRepository<Order>;
+            public interface IProfileRepository;
+            public interface IAdapter : IProfileRepository;
+            public interface IPricingRule : IDomainService;
+            public class Pricing : IPricingRule { {{member}} }
+            """);
+        ConventionBoundaryAnalysis.Analyze(facts);
+        facts.Diagnostics.Count(item => item.Id == "DRNARCHITECTURE007").Should().Be(forbidden ? 1 : 0);
+    }
+
+    [Fact]
+    public void Domain_Service_Should_Report_An_Inherited_Repository_Property()
+    {
+        var facts = Facts("""
+            using DRN.Framework.SharedKernel.Domain;
+            using DRN.Framework.SharedKernel.Domain.Repository;
+            namespace Sample.Domain.QA;
+            public abstract class Order : AggregateRoot;
+            public abstract class PricingBase { public ISourceKnownRepository<Order> Store => throw new System.NotImplementedException(); }
+            public class Pricing : PricingBase, IDomainService;
+            """);
+        ConventionBoundaryAnalysis.Analyze(facts);
+        facts.Diagnostics.Where(item => item.Id == "DRNARCHITECTURE007").Should().ContainSingle()
+            .Which.Properties["Target"].Should().Be("T:Sample.Domain.QA.Pricing");
+    }
+
+    [Fact]
+    public void Domain_Service_Implementation_Belongs_To_Domain()
+    {
+        var facts = Facts("namespace Sample.Application.QA; public class Pricing : DRN.Framework.SharedKernel.Domain.IDomainService;", "Application");
+        ConventionBoundaryAnalysis.Analyze(facts);
+        facts.Diagnostics.Where(item => item.Id == "DRNARCHITECTURE004").Should().ContainSingle()
+            .Which.GetMessage().Should().Contain("belongs to role 'Domain'");
+    }
+
+    [Fact]
+    public void Unmarked_Domain_Service_With_A_Repository_Should_Report_Both_Corrections()
+    {
+        var facts = Facts("""
+            using DRN.Framework.SharedKernel.Domain;
+            using DRN.Framework.SharedKernel.Domain.Repository;
+            namespace Sample.Domain.QA;
+            public abstract class Order : AggregateRoot;
+            public class PricingService(ISourceKnownRepository<Order> store);
+            """);
+        ConventionBoundaryAnalysis.Analyze(facts);
+        facts.Diagnostics.Select(item => item.Id).Should().Contain("DRNARCHITECTURE007").And.Contain("DRNARCHITECTURE008");
+    }
+
+    [Fact]
+    public void Non_Service_Domain_Types_Named_Service_Should_Not_Trigger_Domain_Service_Rules()
+    {
+        var compilation = Compilation("""
+            using DRN.Framework.SharedKernel.Domain;
+            using DRN.Framework.SharedKernel.Domain.Repository;
+            namespace Sample.Domain.QA;
+            public abstract class Order : AggregateRoot;
+            public class ManagedService : SourceKnownEntity { public override Dto ToDto() => new(this); }
+            public sealed record PostalService(string Code);
+            public class PricingService<T>;
+            public class OrderService(ISourceKnownRepository<Order> repository) : ISourceKnownService<Order>
+            {
+                public ISourceKnownRepository<Order> Repository => repository;
+            }
+            public class DualService(ISourceKnownRepository<Order> repository) : ISourceKnownService<Order>, IDomainService
+            {
+                public ISourceKnownRepository<Order> Repository => repository;
+            }
+            """).WithAssemblyName("Sample.Domain");
+        compilation.AssertNoCompilerErrors();
+        var neutralValue = new ConventionInput("Ownership", "Sample.Domain.QA.PostalService",
+            ImmutableDictionary<string, string>.Empty.Add("Subdomain", "QA").Add("Kind", "Value"), Location.None);
+        var facts = new ConventionFacts(compilation, new(true, "Sample.Domain", "Domain", "Sample.Domain", "Sample.Domain", []),
+            new([neutralValue], []), AnalyzerTestCompilation.EmptyOptionsProvider, CancellationToken.None);
+        ConventionBoundaryAnalysis.Analyze(facts);
+        facts.Diagnostics.Should().NotContain(item => item.Id == "DRNARCHITECTURE008");
+        facts.Diagnostics.Where(item => item.Id == "DRNARCHITECTURE007")
+            .Select(item => item.Properties["Target"]).Distinct().Should().Equal("T:Sample.Domain.QA.DualService");
+        facts.Diagnostics.Where(item => item.Id == "DRNARCHITECTURE004")
+            .Select(item => item.Properties["Target"]).Should().BeEquivalentTo(
+                "T:Sample.Domain.QA.OrderService", "T:Sample.Domain.QA.DualService");
+    }
+
+    [Theory]
+    [DataInline("path.Trim()", "")]
+    [DataInline("System.IO.File.ReadAllText(path)", "external I/O")]
+    [DataInline("typeof(ISourceKnownRepository<>).Name", "a repository")]
+    public void Misplaced_Domain_Service_Body_Should_Also_Be_Checked_For_Purity(string expression, string family)
+    {
+        var facts = Facts($$"""
+            using DRN.Framework.SharedKernel.Domain;
+            using DRN.Framework.SharedKernel.Domain.Repository;
+            namespace Sample.Hosted;
+            public class Pricing : IDomainService
+            {
+                private static class Helper
+                {
+                    public static string Normalize(string path) => {{expression}};
+                }
+                public string Read(string path) => Helper.Normalize(path);
+            }
+            """, "Hosted");
+        ConventionBoundaryAnalysis.Analyze(facts);
+        facts.Diagnostics.Should().Contain(item => item.Id == "DRNARCHITECTURE004");
+        var violations = facts.Diagnostics.Where(item => item.Id == "DRNARCHITECTURE007");
+        if (family.Length > 0) violations.Should().ContainSingle().Which.GetMessage().Should().Contain(family);
+        else violations.Should().BeEmpty();
+    }
+
+    [Theory]
     [DataInline("Hosted", "public class Consumer : Microsoft.AspNetCore.Mvc.RazorPages.PageModel", false)]
     [DataInline("Hosted", "public class Consumer : Microsoft.AspNetCore.Mvc.ControllerBase", false)]
     [DataInline("Hosted", "public class Consumer : Microsoft.AspNetCore.Razor.TagHelpers.TagHelper", false)]

@@ -1,7 +1,7 @@
 ---
 name: drn-domain-design
 description: "Model DRN aggregates, repository boundaries, contract DTOs, mapping, and paginated APIs."
-last-updated: 2026-11-23
+last-updated: 2026-11-28
 difficulty: advanced
 ---
 
@@ -18,6 +18,12 @@ Use `SourceKnownEntity` for an entity and `AggregateRoot` for a repository root.
 Add a `DbSet<T>` and, when needed, an `IEntityTypeConfiguration<T>` in the context's assembly and namespace or a child namespace. Prefer attributes for simple mappings. Define relationships before navigation options such as `AutoInclude()`. Let DrnContext manage internal IDs, external identity, timestamps and lifecycle events. Keep computed external identity properties out of database columns. Follow the [prototype safeguards](../drn-entityframework/SKILL.md#prototype-mode) for ephemeral development databases.
 
 ## Repository Implementation
+
+Place the aggregate and its Domain repository contract together in the entity's stem folder. Use the owning context's flat persistence folders for Infra implementations. [DRN context layout](../drn-entityframework/SKILL.md#drncontext-pattern)
+
+Use transient `IDomainService` implementations for pure rules. Application services load and persist aggregates and may implement transient `ISourceKnownService<TEntity>`.
+
+Generate forwarding services in `Services/<owner>/`. Services and controllers can sit directly under the owner or in a feature subfolder with a matching namespace.
 
 Define `ISourceKnownRepository<TAggregate>` interfaces in Domain. Implement them in Infrastructure with `SourceKnownRepository<TContext, TAggregate>` and scoped DI. Use inherited `IEntityUtils` for identity, pagination, dates, cancellation and logging. Start custom queries from `EntitiesWithAppliedSettings()` to retain caller settings.
 
@@ -39,7 +45,7 @@ Validate external GUIDs against the entity type and application partition at the
 
 ## Contract Layer
 
-Keep `*.Contract` dependent only on SharedKernel. Put DTOs, value models, explicit public `*Request`/`*Response` messages, shared constants, and shared application enums there. Keep entities, repository interfaces, domain services, and `[DomainOnly]` enums in Domain. Resolve the installed `DRN.Framework.SharedKernel` package's `CONVENTIONS.md` through the [version-matched framework reference procedure](../overview-drn-framework/SKILL.md#documentation-and-source-references) for folders-only Domain grouping, subdomain `_Shared` value objects, `[AllowZero]` enum rules, and canonical Domain, Subdomain, project stem, and role stem definitions (**Terminology**).
+Keep Contract projects dependent only on SharedKernel. Put DTOs, value models, explicit public `*Request`/`*Response` messages, shared constants, and shared application enums there. Keep entities, repository interfaces, domain services, and `[DomainOnly]` enums in Domain. Resolve the installed `DRN.Framework.SharedKernel` package's `CONVENTIONS.md` through the [version-matched framework reference procedure](../overview-drn-framework/SKILL.md#documentation-and-source-references) for folders-only Domain grouping, subdomain `_Shared` value objects, `[AllowZero]` enum rules, and canonical Domain, Subdomain, project stem, and role stem definitions (**Terminology**).
 
 ## DTO Mapping Rules
 

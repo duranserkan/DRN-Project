@@ -1,7 +1,7 @@
 using DRN.Framework.EntityFramework.Context;
 using DRN.Framework.SharedKernel.Domain;
 using DRN.Nexus.Domain.NexusIdentity.Users;
-using DRN.Nexus.Infra.NexusIdentity;
+using DRN.Nexus.Infra.Databases.NexusIdentity;
 using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -14,10 +14,10 @@ using ProfilePicture = Sample.Domain.SampleIdentity.ProfilePictures.ProfilePictu
 using Question = Sample.Domain.QA.Question.QuestionEntity;
 using User = Sample.Domain.QA.User.UserEntity;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
-using Sample.Infra.DrnDataProtection;
-using Sample.Infra.SampleIdentity;
-using Sample.Infra.QA;
-using Sample.Infra.QB;
+using Sample.Infra.Databases.DrnDataProtection;
+using Sample.Infra.Databases.SampleIdentity;
+using Sample.Infra.Databases.QA;
+using Sample.Infra.Databases.QB;
 
 namespace DRN.Test.Unit.Tests.Framework.EntityFramework;
 
@@ -53,10 +53,10 @@ public sealed class SourceKnownNormalizationModelTests
     }
 
     [Theory]
-    [DataInlineUnit("QA", "Sample.Infra.QA.QAContext", "Sample.Infra.QA.Migrations.QAContextModelSnapshot", "qa_context", "qa_context_history")]
-    [DataInlineUnit("SampleIdentity", "Sample.Infra.SampleIdentity.SampleIdentityContext", "Sample.Infra.SampleIdentity.Migrations.SampleIdentityContextModelSnapshot", "sample_identity_context", "sample_identity_context_history")]
-    [DataInlineUnit("NexusIdentity", "DRN.Nexus.Infra.NexusIdentity.NexusIdentityContext", "DRN.Nexus.Infra.NexusIdentity.Migrations.NexusIdentityContextModelSnapshot", "nexus_identity_context", "nexus_identity_context_history")]
-    [DataInlineUnit("DataProtection", "Sample.Infra.DrnDataProtection.DrnDataProtectionContext", "Sample.Infra.DrnDataProtection.Migrations.DrnDataProtectionContextModelSnapshot", "__drn_data_protection_context", "drn_data_protection_context_history")]
+    [DataInlineUnit("QA", "Sample.Infra.Databases.QA.QAContext", "Sample.Infra.Databases.QA.Migrations.QAContextModelSnapshot", "qa_context", "qa_context_history")]
+    [DataInlineUnit("SampleIdentity", "Sample.Infra.Databases.SampleIdentity.SampleIdentityContext", "Sample.Infra.Databases.SampleIdentity.Migrations.SampleIdentityContextModelSnapshot", "sample_identity_context", "sample_identity_context_history")]
+    [DataInlineUnit("NexusIdentity", "DRN.Nexus.Infra.Databases.NexusIdentity.NexusIdentityContext", "DRN.Nexus.Infra.Databases.NexusIdentity.Migrations.NexusIdentityContextModelSnapshot", "nexus_identity_context", "nexus_identity_context_history")]
+    [DataInlineUnit("DataProtection", "Sample.Infra.Databases.DrnDataProtection.DrnDataProtectionContext", "Sample.Infra.Databases.DrnDataProtection.Migrations.DrnDataProtectionContextModelSnapshot", "__drn_data_protection_context", "drn_data_protection_context_history")]
     public void Context_Snapshot_Schema_And_History_Identities_Should_Remain_Stable(string selection, string contextName,
         string snapshotName, string schema, string historyTable)
     {
@@ -66,7 +66,10 @@ public sealed class SourceKnownNormalizationModelTests
         assembly.Assembly.Should().BeSameAs(context.GetType().Assembly);
         assembly.Migrations.Should().NotBeEmpty();
         foreach (var migrationType in assembly.Migrations.Values)
+        {
+            migrationType.Namespace.Should().Be(context.GetType().Namespace + ".Migrations");
             assembly.CreateMigration(migrationType, context.Database.ProviderName!).TargetModel.Should().NotBeNull();
+        }
         var snapshot = assembly.ModelSnapshot;
         snapshot.Should().NotBeNull();
         snapshot.GetType().FullName.Should().Be(snapshotName);

@@ -6,6 +6,67 @@ namespace DRN.Test.Analyzer.Tests;
 public sealed class ConventionOwnershipTests
 {
     [Theory]
+    [DataInlineUnit("Application", "QA", "Services.QA", "Services/QA", null)]
+    [DataInlineUnit("Hosted", "QA", "Controllers.QA", "Controllers/QA", null)]
+    [DataInlineUnit("Application", "QA", "Services.QA.Order", "Services/QA/Order", null)]
+    [DataInlineUnit("Hosted", "QA", "Controllers.QA.Order", "Controllers/QA/Order", null)]
+    [DataInlineUnit("Application", "QA", "Services.QA.Moderation.Reviews", "Services/QA/Moderation/Reviews", null)]
+    [DataInlineUnit("Hosted", "QA", "Controllers.QA.Reviews", "Controllers/QA/Reviews", null)]
+    [DataInlineUnit("Application", "Another", "Services.QA.Order", "Services/QA/Order", "DRNSTRUCTURE001")]
+    [DataInlineUnit("Hosted", "QA", "Controllers.QA2", "Controllers/QA2", "DRNSTRUCTURE001")]
+    [DataInlineUnit("Application", "QA", "Services.QA", "Services/QA/Order", "DRNSTRUCTURE001")]
+    [DataInlineUnit("Hosted", "QA", "Controllers.QA.Reviews", "Controllers/QA", "DRNSTRUCTURE001")]
+    [DataInlineUnit("Application", "QA", "QA", "QA", "DRNSTRUCTURE001")]
+    [DataInlineUnit("Hosted", "QA", "QA", "QA", "DRNSTRUCTURE001")]
+    [DataInlineUnit("Application", "QA", "Services", "Services", "DRNOWNERSHIP001")]
+    [DataInlineUnit("Hosted", "QA", "Controllers", "Controllers", "DRNOWNERSHIP001")]
+    public void SourceKnown_Feature_Should_Require_Its_Owner_And_Matching_Logical_Folder(
+        string role, string boundOwner, string area, string directory, string? expectedDiagnostic) =>
+        AssertFeaturePlacement(role, boundOwner, area, directory, ConventionProject.ProjectLayout, expectedDiagnostic);
+
+    [Theory]
+    [DataInline("Hosted", "Controllers.Sample.QA", "Controllers/Sample/QA", null)]
+    [DataInline("Application", "Services.Sample.QA.Reviews", "Services/Sample/QA/Reviews", null)]
+    [DataInline("Hosted", "Controllers.Other.QA", "Controllers/Other/QA", "DRNSTRUCTURE001")]
+    [DataInline("Application", "Services.Sample.Other.Reviews", "Services/Sample/Other/Reviews", "DRNSTRUCTURE001")]
+    [DataInline("Hosted", "Controllers.Sample", "Controllers/Sample", "DRNOWNERSHIP001")]
+    public void Folder_Layout_Should_Keep_Both_Domain_And_Subdomain_Before_Optional_Folders(
+        string role, string area, string directory, string? expectedDiagnostic) =>
+        AssertFeaturePlacement(role, "QA", area, directory, ConventionProject.FoldersLayout, expectedDiagnostic);
+
+    private static void AssertFeaturePlacement(string role, string boundOwner, string area,
+        string directory, string layout, string? expectedDiagnostic)
+    {
+        var root = "Sample." + role;
+        var declaration = role == "Application"
+            ? "public interface IOrderService : DRN.Framework.SharedKernel.Domain.ISourceKnownService<OrderEntity>;"
+            : """
+              public class OrderController(DRN.Framework.SharedKernel.Domain.ISourceKnownService<OrderEntity, Response> service)
+                  : DRN.Framework.Hosting.Controllers.SourceKnownReadOnlyController<OrderEntity, Response>(service);
+              public class Response;
+              """;
+        const string entity = "public class OrderEntity : DRN.Framework.SharedKernel.Domain.AggregateRoot { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }";
+        var domain = Compilation($$"""
+            namespace Sample.Domain.QA.Order { {{entity}} }
+            namespace Sample.Domain.Another.Order { {{entity}} }
+            """).WithAssemblyName("Sample.Domain");
+        domain.AssertNoCompilerErrors();
+        var compilation = Compilation($$"""
+            using Sample.Domain.{{boundOwner}}.Order;
+            namespace {{root}}.{{area}} { {{declaration}} }
+            """, "Types.cs").WithAssemblyName(root).WithReferences(AnalyzerTestCompilation.HostingReferences).AddReferences(domain.ToMetadataReference());
+        compilation.AssertNoCompilerErrors();
+        var path = new ConventionInput("Path", "Types.cs", ImmutableDictionary<string, string>.Empty
+            .Add("LogicalPath", directory + "/Types.cs"), Location.None);
+        var project = new ConventionProject(true, root, role, root, root, []) { DomainLayout = layout };
+        var facts = new ConventionFacts(compilation, project, new([path], []),
+            AnalyzerTestCompilation.EmptyOptionsProvider, CancellationToken.None);
+        ConventionOwnershipAnalysis.Analyze(facts);
+        if (expectedDiagnostic is null) facts.Diagnostics.Should().BeEmpty();
+        else facts.Diagnostics.Should().ContainSingle().Which.Id.Should().Be(expectedDiagnostic);
+    }
+
+    [Theory]
     [DataInline("Sample.Domain.QA", "", false)]
     [DataInline("Sample.Domain", "", true)]
     [DataInline("Sample.Domain", "[DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain(\"QA\", Reason = \"Published aggregate CLR identity is retained.\")]", false)]

@@ -222,16 +222,16 @@ internal static partial class ConventionPersistenceAnalysis
     private static INamedTypeSymbol? FindSingleSubdomainContext(ConventionFacts facts, INamedTypeSymbol configuration,
         Dictionary<INamedTypeSymbol, HashSet<INamedTypeSymbol>> contextsByEntity)
     {
-        // Outside a known scan area, ordinary Configurations placement plus a unique positive membership
-        // supplies intent. Shared entities in multiple areas need an explicit association instead.
-        if (!configuration.ContainingNamespace.ToDisplayString().Split('.').Contains("Configurations", StringComparer.Ordinal))
-            return null;
+        // Recognize configuration folders, including old entity folders being moved into the context's scan.
+        var configurationFolder = configuration.ContainingNamespace.ToDisplayString().Split('.')
+            .Contains(ConventionNames.Configurations, StringComparer.Ordinal);
         var owner = facts.Owner(configuration);
         if (owner is null) return null;
         var candidates = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         foreach (var binding in facts.Symbols.Bindings(configuration, facts.Symbols.Configuration, facts.Cancellation))
         {
             if (binding.TypeArguments is not [INamedTypeSymbol entity] ||
+                !configurationFolder && configuration.ContainingNamespace.Name != ConventionNames.EntityStem(entity.Name) ||
                 !contextsByEntity.TryGetValue(entity, out var contexts)) continue;
             foreach (var context in contexts)
             {
@@ -436,9 +436,8 @@ internal static partial class ConventionPersistenceAnalysis
         if (assembly.Length == 0) assembly = context.ContainingAssembly.Name;
         var namespaceConflict = HasMigrationNamespaceConflict(facts, artifact, path);
         var locations = artifact.Locations.Where(location => location.IsInSource).ToArray();
-        var pathConflict = locations.Any(location => facts.LogicalPath(location.SourceTree!) is { } logical &&
-            !facts.HasInvalidPath(location.SourceTree!) &&
-            !ConventionProject.NormalizeSeparators(logical).StartsWith(path + "/", StringComparison.Ordinal));
+        var pathConflict = locations.Any(location => !facts.HasInvalidPath(location.SourceTree!) &&
+            facts.LogicalDirectory(location.SourceTree!) is { } logical && logical.Directory != path);
         if (assembly == artifact.ContainingAssembly.Name && !namespaceConflict && !pathConflict) return;
         facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.Migration, input.Location,
             additionalLocations: locations, properties: Properties(artifact, context),
@@ -453,7 +452,7 @@ internal static partial class ConventionPersistenceAnalysis
         var namespacePath = ResolveMigrationNamespacePath(path, prefix);
         if (role.Namespace.Length == 0 || namespacePath is null) return false;
         var expectedNamespace = role.Namespace + (namespacePath.Length == 0 ? "" : "." + namespacePath.Replace('/', '.'));
-        return !ConventionProject.IsNamespaceWithin(artifact.ContainingNamespace.ToDisplayString(), expectedNamespace);
+        return artifact.ContainingNamespace.ToDisplayString() != expectedNamespace;
     }
 
     private static string? ResolveMigrationNamespacePath(string path, string prefix)

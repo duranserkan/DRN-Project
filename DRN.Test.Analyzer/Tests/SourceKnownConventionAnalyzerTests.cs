@@ -21,6 +21,20 @@ public sealed class SourceKnownConventionAnalyzerTests
         diagnostics.Should().BeEmpty();
     }
 
+    [Theory]
+    [DataInline("Sample.Domain.Tests", "Sample.Domain.Tests", "")]
+    [DataInline("Sample.Domain.Tests", "Separate.Root", "RootNamespace")]
+    [DataInline("Shop.Framework.Domain.X.Y", "Shop.Framework.Domain.X.Y", "MSBuildProjectName")]
+    [DataInline("Shop.Framework.Tools.X.Y", "Separate.Root", "")]
+    public async Task Support_Projects_Should_Validate_Layered_Names_Without_Application_Analysis(
+        string projectName, string rootNamespace, string expectedField)
+    {
+        var diagnostics = await AnalyzerTestCompilation.Analyze(Compilation("public class Marker;"),
+            new SourceKnownConventionAnalyzer(), AnalyzerTestCompilation.ConventionOptions(projectName, rootNamespace));
+        if (expectedField.Length == 0) diagnostics.Should().BeEmpty();
+        else diagnostics.Should().ContainSingle().Which.GetMessage().Should().Contain(expectedField);
+    }
+
     [Fact]
     public async Task Application_Project_Should_Report_Missing_Compiler_Inputs_Without_Opt_In()
     {

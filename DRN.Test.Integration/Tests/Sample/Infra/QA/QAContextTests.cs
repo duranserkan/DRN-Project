@@ -6,8 +6,8 @@ using Question = Sample.Domain.QA.Question.QuestionEntity;
 using Sample.Domain.QA.User;
 using User = Sample.Domain.QA.User.UserEntity;
 using Sample.Infra;
-using Sample.Infra.QA;
-using Sample.Infra.QB;
+using Sample.Infra.Databases.QA;
+using Sample.Infra.Databases.QB;
 
 namespace DRN.Test.Integration.Tests.Sample.Infra.QA;
 

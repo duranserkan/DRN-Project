@@ -4,7 +4,7 @@ using Sample.Domain.SampleIdentity.Users;
 using Sample.Domain.SampleIdentity.ProfilePictures;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 using Sample.Infra;
-using Sample.Infra.SampleIdentity;
+using Sample.Infra.Databases.SampleIdentity;
 
 namespace DRN.Test.Integration.Tests.Sample.Infra;
 

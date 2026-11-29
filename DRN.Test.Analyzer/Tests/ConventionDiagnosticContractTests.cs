@@ -73,12 +73,12 @@ public sealed class ConventionDiagnosticContractTests
             ["DRNDTO"] = [EntityDto, DtoFolder, DtoClassification, DtoMessagePlacement, DtoExposure, ExplicitContractMessage],
             ["DRNENUM"] = [DomainEnumRequiresMarker, DomainOnlyOutsideDomain, DomainOnlyEnumExposed, EnumZeroRequiresAllowZero, AllowZeroWithoutZeroMember],
             ["DRNHOSTING"] = [accessor, program.Single()],
-            ["DRNARCHITECTURE"] = [IncompleteContract, Contract, Reference, ImplementationRole, ForbiddenDependency, RequiredReference],
+            ["DRNARCHITECTURE"] = [IncompleteContract, Contract, Reference, ImplementationRole, ForbiddenDependency, RequiredReference, DomainServicePurity, DomainServiceMarker],
             ["DRNOWNERSHIP"] = [MissingOwnership, CrossSubdomain, DomainSubdomain, DomainSubdomainRequired],
             ["DRNSTRUCTURE"] = [Placement, ContextName, Destination, RoleSuffix, AggregatePlacement, InfrastructureFolder, ContextOptionsName, DomainFolderStructure],
             ["DRNPERSISTENCE"] = [ContextConstructor, Provider, BaseModel, Persistence, Configuration, Migration, ContextContract, DbSetAggregate, ContextOptionsRequired],
             ["DRNREPOSITORY"] = [Repository, Service, AggregateContract, AggregateRepository],
-            ["DRNDEPENDENCYINJECTION"] = [Registration, LifetimeRequired, ModuleScan],
+            ["DRNDEPENDENCYINJECTION"] = [Registration, LifetimeRequired, ModuleScan, TransientService],
             ["DRNCONVENTIONINPUT"] = [InvalidInput],
             ["DRNCONVENTIONEXCEPTION"] = [ConventionDiagnosticDescriptors.Exception]
         };
@@ -238,6 +238,9 @@ public sealed class ConventionDiagnosticContractTests
         "DRNENUM004",
         "DRNENUM005",
         "DRNARCHITECTURE006",
+        "DRNARCHITECTURE007",
+        "DRNARCHITECTURE008",
+        "DRNDEPENDENCYINJECTION004",
         "DRNOWNERSHIP003",
         "DRNOWNERSHIP004",
         "DRNPERSISTENCE008",
@@ -517,7 +520,7 @@ public sealed class ConventionDiagnosticContractTests
         return id switch
         {
             "DRNCONVENTIONINPUT001" => new("Infra", infra + Context.Replace("BODY", "", StringComparison.Ordinal).Replace("QAContext", "QAReadContext", StringComparison.Ordinal),
-                [Input("Context", "Sample.Infra.QA.QAReadContext", ("Repositories", "QA/Repositories"), ("Migrations", "QA/Migrations"))],
+                [Input("Context", "Sample.Infra.QA.QAReadContext", ("Repositories", "Databases/QA/Repositories"), ("Migrations", "Databases/QA/Migrations"))],
                 "T:Sample.Infra.QA.QAReadContext", "QAReadContext",
                 "Convention input 'QAReadContext:Subdomain' is inconsistent with subdomain 'QA'. Use subdomain 'QA' with context 'QAContext', or subdomain 'QARead' with context 'QAReadContext'. Align the namespace and folder. Only for an intentional alias, set Subdomain=\"QA\" and Reason on its DrnConventionContext item.", ConventionContextAnalysis.Analyze),
             "DRNOWNERSHIP001" => new("Domain", """
@@ -529,16 +532,16 @@ public sealed class ConventionDiagnosticContractTests
                 [Input("Path", "ContractFixture.cs", ("LogicalPath", "Other/Category.cs"))], "T:Sample.Domain.QA.Category", "Category",
                 "'Category' belongs in 'QA' with namespace 'Sample.Domain.QA'; current logical placement conflicts.", ConventionOwnershipAnalysis.Analyze),
             "DRNSTRUCTURE002" => new("Infra", infra + Context.Replace("BODY", "", StringComparison.Ordinal).Replace("QAContext", "Store", StringComparison.Ordinal),
-                [Input("Context", "Sample.Infra.QA.Store", ("Repositories", "QA/Repositories"), ("Migrations", "QA/Migrations"))],
+                [Input("Context", "Sample.Infra.QA.Store", ("Repositories", "Databases/QA/Repositories"), ("Migrations", "Databases/QA/Migrations"))],
                 "T:Sample.Infra.QA.Store", "Store", "Context 'Store' must have a nonempty name ending in 'Context'.", ConventionContextAnalysis.Analyze),
             "DRNPERSISTENCE001" => new("Infra", infra + "public class QAContext() : DRN.Framework.EntityFramework.Context.DrnContext<QAContext>(null);",
-                [Input("Context", "Sample.Infra.QA.QAContext", ("Repositories", "QA/Repositories"), ("Migrations", "QA/Migrations"))],
+                [Input("Context", "Sample.Infra.QA.QAContext", ("Repositories", "Databases/QA/Repositories"), ("Migrations", "Databases/QA/Migrations"))],
                 "T:Sample.Infra.QA.QAContext", "QAContext", "Context 'QAContext' needs the options constructor required by its declared registration/design-time path.", ConventionContextAnalysis.Analyze),
             "DRNPERSISTENCE002" => new("Infra", infra + Context.Replace("BODY", "", StringComparison.Ordinal).Replace(": base(options)", ": base(null)", StringComparison.Ordinal),
-                [Input("Context", "Sample.Infra.QA.QAContext", ("Repositories", "QA/Repositories"), ("Migrations", "QA/Migrations"))],
+                [Input("Context", "Sample.Infra.QA.QAContext", ("Repositories", "Databases/QA/Repositories"), ("Migrations", "Databases/QA/Migrations"))],
                 "T:Sample.Infra.QA.QAContext", "QAContext", "Context 'QAContext' has no established Npgsql setup on its declared DRN configuration path; provide or declare the supported setup.", ConventionContextAnalysis.Analyze),
             "DRNPERSISTENCE003" => new("Infra", infra + Context.Replace("BODY", "protected override void OnModelCreating(Microsoft.EntityFrameworkCore.ModelBuilder model) { }", StringComparison.Ordinal),
-                [Input("Context", "Sample.Infra.QA.QAContext", ("Repositories", "QA/Repositories"), ("Migrations", "QA/Migrations"))],
+                [Input("Context", "Sample.Infra.QA.QAContext", ("Repositories", "Databases/QA/Repositories"), ("Migrations", "Databases/QA/Migrations"))],
                 "M:Sample.Infra.QA.QAContext.OnModelCreating(Microsoft.EntityFrameworkCore.ModelBuilder)", "OnModelCreating",
                 "Override 'OnModelCreating' has a proven path that omits the required base model configuration.", ConventionContextAnalysis.Analyze),
             "DRNPERSISTENCE004" => new("Infra", infra + """
@@ -556,8 +559,8 @@ public sealed class ConventionDiagnosticContractTests
                 "T:Sample.Infra.QA.CategoryConfiguration", "CategoryConfiguration",
                 "Configuration 'CategoryConfiguration' for 'Category' is not discoverable by context 'QAContext'; use its configuration namespace/assembly or an explicit supported application path.", ConventionPersistenceAnalysis.Analyze),
             "DRNSTRUCTURE003" => new("Infra", infra + Context.Replace("BODY", "public Microsoft.EntityFrameworkCore.DbSet<Category> Categories => Set<Category>();", StringComparison.Ordinal),
-                [Input("Context", "Sample.Infra.QA.QAContext", ("Repositories", "Other/Repositories"), ("Migrations", "QA/Migrations"))], "T:Sample.Infra.QA.QAContext", "input",
-                "Context 'QAContext' has no valid Repositories destination. Set Repositories=\"QA/Repositories\" on its DrnConventionContext item, or provide a Reason for an alternate destination.", ConventionContextAnalysis.Analyze),
+                [Input("Context", "Sample.Infra.QA.QAContext", ("Repositories", "Other/Repositories"), ("Migrations", "Databases/QA/Migrations"))], "T:Sample.Infra.QA.QAContext", "input",
+                "Context 'QAContext' has no valid Repositories destination. Set Repositories=\"Databases/QA/Repositories\" on its DrnConventionContext item, or provide a Reason for an alternate destination.", ConventionContextAnalysis.Analyze),
             "DRNREPOSITORY001" => new("Infra", infra + """
                 [DRN.Framework.EntityFramework.Attributes.SourceKnownPersistence(typeof(Category), Inclusion = DRN.Framework.EntityFramework.Attributes.SourceKnownPersistenceInclusion.Exclude)]
                 """ + Context.Replace("BODY", "", StringComparison.Ordinal) + """
@@ -609,6 +612,23 @@ public sealed class ConventionDiagnosticContractTests
                 public class Reader { private Microsoft.EntityFrameworkCore.DbContext context; }
                 """, [], "T:Sample.Domain.QA.Reader", "Reader",
                 "Type 'Reader' in layer 'Domain' uses persistence APIs. Remove this dependency.", ConventionBoundaryAnalysis.Analyze),
+            "DRNARCHITECTURE007" => new("Domain", """
+                namespace Sample.Domain.QA;
+                public class OtherTarget;
+                public class Rule : DRN.Framework.SharedKernel.Domain.IDomainService
+                {
+                    public bool Read(string path) => System.IO.File.Exists(path);
+                }
+                """, [], "T:Sample.Domain.QA.Rule", "Rule",
+                "Domain service 'Rule' uses external I/O. Move the operation to an Application service and pass domain values to the rule.",
+                ConventionBoundaryAnalysis.Analyze),
+            "DRNARCHITECTURE008" => new("Domain", """
+                namespace Sample.Domain.QA;
+                public class OtherTarget;
+                public class PricingService;
+                """, [], "T:Sample.Domain.QA.PricingService", "PricingService",
+                "Domain service 'PricingService' must implement IDomainService directly or through its service contract.",
+                ConventionBoundaryAnalysis.Analyze),
             "DRNPERSISTENCE006" => new("Infra", """
                 namespace Sample.Infra.QA
                 {
@@ -772,7 +792,7 @@ public sealed class ConventionDiagnosticContractTests
                 }
                 """, [Input("Path", "ContractFixture.cs", ("LogicalPath", "QA/Orders/ContractFixture.cs"))],
                 "T:Sample.Domain.QA.Orders.OrderEntity", "OrderEntity",
-                "Place aggregate 'OrderEntity' in a folder named 'Order' and a namespace ending in '.Order'.", ConventionNamingAnalysis.Analyze),
+                "Place entity 'OrderEntity' in 'QA/Order' and use the corresponding namespace 'Sample.Domain.QA.Order'.", ConventionNamingAnalysis.Analyze),
             "DRNREPOSITORY003" => new("Domain", """
                 namespace Sample.Domain.QA { public class OtherTarget; }
                 namespace Sample.Domain.QA.Order
@@ -808,12 +828,12 @@ public sealed class ConventionDiagnosticContractTests
                 }
                 """, [Input("Path", "ContractFixture.cs", ("LogicalPath", "QA/ContractFixture.cs"))],
                 "T:Sample.Infra.QA.CategoryConfig", "CategoryConfig",
-                "Place 'CategoryConfig' in a folder named 'Configurations' and a namespace ending in '.Configurations'.",
+                "Place 'CategoryConfig' in 'Databases/QA/Configurations' and use the corresponding namespace 'Sample.Infra.Databases.QA.Configurations'.",
                 ConventionInfrastructureAnalysis.Analyze),
-            "DRNSTRUCTURE007" => new("Infra", infra + "public sealed class BadOptionsAttribute : DRN.Framework.EntityFramework.Attributes.NpgsqlDbContextOptionsAttribute;\n[BadOptions]\n" + Context.Replace("BODY", "", StringComparison.Ordinal),
-                [], "T:Sample.Infra.QA.QAContext", "BadOptions",
+            "DRNSTRUCTURE007" => new("Infra", "namespace Sample.Infra.Databases.QA; public sealed class BadOptionsAttribute : DRN.Framework.EntityFramework.Attributes.NpgsqlDbContextOptionsAttribute;\n[BadOptions]\n" + Context.Replace("BODY", "", StringComparison.Ordinal),
+                [Input("Path", "ContractFixture.cs", ("LogicalPath", "Databases/QA/QAContext.cs"))], "T:Sample.Infra.Databases.QA.QAContext", "BadOptions",
                 "Rename options 'BadOptionsAttribute' to start with 'QAContext' and end with 'Options'. An 'Attribute' suffix may follow. Recommended name: 'QAContextNpgsqlDbContextOptionsAttribute'.",
-                ConventionInfrastructureAnalysis.Analyze),
+                ConventionInfrastructureAnalysis.Analyze, ExtraTree: CSharpSyntaxTree.ParseText("namespace Sample.Infra.QA; public class OtherTarget;", path: "OtherTarget.cs")),
             "DRNSTRUCTURE008" => new("Domain", "namespace Sample.Domain.QA; public class Helper;",
                 [Input("Path", "ContractFixture.cs", ("LogicalPath", "QA/ContractFixture.cs")),
                     Input("Path", "OtherTarget.cs", ("LogicalPath", "QA/Fixture/OtherTarget.cs"))],
@@ -825,10 +845,14 @@ public sealed class ConventionDiagnosticContractTests
                 [], "T:Sample.Application.QA.Worker", "Worker",
                 "'Worker' must register 'IWorker' through a matching LifetimeAttribute. Choose [Scoped<IWorker>], [Transient<IWorker>], or [Singleton<IWorker>] for its intended lifetime.",
                 ConventionRegistrationAnalysis.AnalyzeLifetimeAttributes),
-            "DRNPERSISTENCE009" => new("Infra", infra + Context.Replace("BODY", "", StringComparison.Ordinal),
-                [], "T:Sample.Infra.QA.QAContext", "QAContext",
+            "DRNPERSISTENCE009" => new("Infra", "namespace Sample.Infra.Databases.QA; " + Context.Replace("BODY", "", StringComparison.Ordinal),
+                [Input("Path", "ContractFixture.cs", ("LogicalPath", "Databases/QA/QAContext.cs"))], "T:Sample.Infra.Databases.QA.QAContext", "QAContext",
                 "Context 'QAContext' must directly declare a custom attribute derived from NpgsqlDbContextOptionsAttribute. Recommended name: 'QAContextNpgsqlDbContextOptionsAttribute'.",
-                ConventionInfrastructureAnalysis.Analyze),
+                ConventionInfrastructureAnalysis.Analyze, ExtraTree: CSharpSyntaxTree.ParseText("namespace Sample.Infra.QA; public class OtherTarget;", path: "OtherTarget.cs")),
+            "DRNDEPENDENCYINJECTION004" => new("Domain", "namespace Sample.Domain.QA; public class OtherTarget; public class Rule : DRN.Framework.SharedKernel.Domain.IDomainService;",
+                [], "T:Sample.Domain.QA.Rule", "Rule",
+                "Service 'Rule' requires a transient registration. Use a matching transient lifetime for this service.",
+                ConventionRegistrationAnalysis.AnalyzeLifetimeAttributes),
             "DRNDEPENDENCYINJECTION003" => new("Application", "namespace Sample.Application.QA; public class OtherTarget;",
                 [], "Sample.Application:Module", "none",
                 "Project 'Sample.Application' needs a public static *Module class with a public static method accepting and returning IServiceCollection. Call services.AddServicesWithAttributes() on that parameter to scan this project's assembly.",

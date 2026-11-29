@@ -1,5 +1,5 @@
 using DRN.Framework.Hosting.Controllers;
-using Sample.Application.Services.QA.Categories;
+using Sample.Application.Services.QA;
 using Sample.Contract.QA.Categories;
 using Sample.Domain.QA.Category;
 

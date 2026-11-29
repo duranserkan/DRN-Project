@@ -11,6 +11,8 @@
 | DRNARCHITECTURE004 | DRN.Conventions.Architecture | Warning | Place semantic implementations in their owning role |
 | DRNARCHITECTURE005 | DRN.Conventions.Architecture | Warning | Remove forbidden implementation dependencies from the consuming layer |
 | DRNARCHITECTURE006 | DRN.Conventions.Architecture | Warning | Require direct application-layer project references |
+| DRNARCHITECTURE007 | DRN.Conventions.Architecture | Warning | Move repository dependencies and infrastructure or application operations out of domain services |
+| DRNARCHITECTURE008 | DRN.Conventions.Architecture | Warning | Identify concrete Domain service classes with IDomainService |
 | DRNAUTHORIZATION001 | DRN.Security | Error | Source-Known controller actions require explicit named policies and cannot permit anonymous access |
 | DRNCLASSIFICATION001 | DRN.Classification | Error | Matching model property requires classification or explicit name exemption |
 | DRNCLASSIFICATION002 | DRN.Classification | Error | Invalid Sensitive(false) target or derived false construction |
@@ -29,6 +31,7 @@
 | DRNDEPENDENCYINJECTION001 | DRN.Conventions.Registration | Warning | Establish effective registration for explicit demands and eligible services on observed attribute-scan paths |
 | DRNDEPENDENCYINJECTION002 | DRN.Conventions.Registration | Warning | Require one lifetime attribute bound to the matching IName interface on concrete Application/Infra implementations |
 | DRNDEPENDENCYINJECTION003 | DRN.Conventions.Registration | Warning | Require Hosted, Application, Infra and Utils project modules to scan their own assembly for attributed services |
+| DRNDEPENDENCYINJECTION004 | DRN.Conventions.Registration | Warning | Require transient registration of domain and SourceKnown services |
 | DRNDTO001 | DRN.Conventions.Contract | Warning | Require entity-owned DTO projection |
 | DRNDTO002 | DRN.Conventions.Structure | Warning | Require DTO subdomain and entity folders |
 | DRNDTO003 | DRN.Conventions.Contract | Warning | Preserve projected property classifications |
@@ -75,7 +78,7 @@
 | DRNSTRUCTURE002 | DRN.Conventions.Context | Warning | Context name requires a nonempty Context stem |
 | DRNSTRUCTURE003 | DRN.Conventions.Structure | Warning | Infer conventional context destinations and require explicit alternate or ambiguous destinations |
 | DRNSTRUCTURE004 | DRN.Conventions.Structure | Warning | Require semantic Entity, Repository, Service, Controller and Config suffixes |
-| DRNSTRUCTURE005 | DRN.Conventions.Structure | Warning | Match aggregate namespace and directory to its name without Entity |
-| DRNSTRUCTURE006 | DRN.Conventions.Structure | Warning | Require dedicated Repositories, Configurations and Migrations folders |
+| DRNSTRUCTURE005 | DRN.Conventions.Structure | Warning | Group Domain SourceKnown entities directly under their owner by entity stem |
+| DRNSTRUCTURE006 | DRN.Conventions.Structure | Warning | Place database configurations, repository implementations and migrations directly in their role folder below the database owner |
 | DRNSTRUCTURE007 | DRN.Conventions.Context | Warning | Require context-prefixed custom options names ending in Options |
 | DRNSTRUCTURE008 | DRN.Conventions.Structure | Warning | Keep Domain grouping folders folders-only and restrict _Shared to subdomain value objects |

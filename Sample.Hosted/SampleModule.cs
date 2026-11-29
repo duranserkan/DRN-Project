@@ -12,7 +12,7 @@ using Sample.Domain.SampleIdentity.Users;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 using Sample.Hosted.Settings;
 using Sample.Infra;
-using Sample.Infra.DrnDataProtection;
+using Sample.Infra.Databases.DrnDataProtection;
 
 namespace Sample.Hosted;
 

@@ -74,6 +74,21 @@ public sealed class ConventionDependencyTests
         facts.UsesOwnSubdomain(consumer, dependency).Should().Be(shared);
     }
 
+    [Fact]
+    public void Module_And_Subdomain_Should_Identify_The_Owner_Among_Sibling_Domain_Projects()
+    {
+        var fixture = Create("Abc.Application.Orders", "namespace Abc.Application.Orders.QA; public class Consumer;",
+            dependencies: [new("Abc.Domain.Orders"), new("Abc.Domain.Campaign")]);
+        var facts = Facts(fixture);
+        var consumer = fixture.Compilation.GetTypeByMetadataName("Abc.Application.Orders.QA.Consumer")!;
+        var orders = fixture.Compilation.GetTypeByMetadataName("Abc.Domain.Orders.QA.DependencyMarker")!;
+        var campaign = fixture.Compilation.GetTypeByMetadataName("Abc.Domain.Campaign.QA.DependencyMarker")!;
+        facts.Owner(orders)!.Domain.Should().Be("Orders");
+        facts.Owner(campaign)!.Domain.Should().Be("Campaign");
+        facts.UsesOwnSubdomain(consumer, orders).Should().BeTrue();
+        facts.UsesOwnSubdomain(consumer, campaign).Should().BeFalse();
+    }
+
     [Theory]
     [DataInline(0, 2)]
     [DataInline(1, 0)]
@@ -83,7 +98,7 @@ public sealed class ConventionDependencyTests
         var dependencies = Enumerable.Range(1, count).SelectMany(index => new[]
         {
             new Dependency("Business.Application.Service" + index),
-            new Dependency("Storage.Infrastructure.Provider" + index)
+            new Dependency("Storage.Databases.Infra.Provider" + index)
         }).ToArray();
         Analyze(Create("Presentation.Hosted", dependencies: dependencies)).Should().HaveCount(expected);
     }
@@ -92,9 +107,9 @@ public sealed class ConventionDependencyTests
     [DataInline("Storage.Infra", "Business.Domain", 0, 1)]
     [DataInline("Storage.Infra", "Business.Domain", 1, 0)]
     [DataInline("Storage.Infra", "Business.Domain", 2, 0)]
-    [DataInline("Business.Domain", "Public.Contracts", 0, 1)]
-    [DataInline("Business.Domain", "Public.Contracts", 1, 0)]
-    [DataInline("Business.Domain", "Public.Contracts", 2, 0)]
+    [DataInline("Business.Domain", "Public.Contract", 0, 1)]
+    [DataInline("Business.Domain", "Public.Contract", 1, 0)]
+    [DataInline("Business.Domain", "Public.Contract", 2, 0)]
     public void Infra_And_Domain_Should_Accept_One_Or_Many_Direct_Layers_Across_Name_Prefixes(
         string project, string dependency, int count, int expected)
     {

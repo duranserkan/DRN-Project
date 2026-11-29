@@ -19,7 +19,12 @@ internal static class ConventionNamingAnalysis
     {
         var aggregate = facts.Symbols.IsKnown(type, facts.Symbols.Aggregate, facts.Cancellation);
         var suffix = RequiredSuffix(facts, type, aggregate);
-        if (suffix is null) return;
+        if (suffix is null)
+        {
+            if (type.ContainingType is null && facts.Symbols.IsKnown(type, facts.Symbols.Entity, facts.Cancellation))
+                CheckEntityPlacement(facts, type, location);
+            return;
+        }
         var name = type.Name;
         var stemLength = name.Length - suffix.Length;
         var prefixLength = type.TypeKind == TypeKind.Interface && name.StartsWith('I') ? 1 : 0;
@@ -29,28 +34,17 @@ internal static class ConventionNamingAnalysis
                 Properties(type), name, suffix));
             return;
         }
-        if (aggregate) CheckAggregatePlacement(facts, type, location, name, stemLength);
+        if (aggregate && type.ContainingType is null) CheckEntityPlacement(facts, type, location);
     }
 
-    private static void CheckAggregatePlacement(ConventionFacts facts, INamedTypeSymbol type, Location location,
-        string name, int stemLength)
+    private static void CheckEntityPlacement(ConventionFacts facts, INamedTypeSymbol type, Location location)
     {
-        var stem = name[..stemLength];
-        var namespaceConflict = type.ContainingNamespace.Name != stem;
-        List<Location>? locations = null;
-        foreach (var reference in type.DeclaringSyntaxReferences)
-        {
-            facts.Cancellation.ThrowIfCancellationRequested();
-            var tree = reference.SyntaxTree;
-            if (facts.IsGenerated(tree) || facts.HasInvalidPath(tree)) continue;
-            var directory = facts.LogicalDirectory(tree);
-            if (directory is null) continue; // Ownership analysis owns missing placement evidence.
-            if (namespaceConflict || directory.Value.Name != stem)
-                (locations ??= []).Add(reference.GetSyntax(facts.Cancellation).GetLocation());
-        }
-        if (namespaceConflict || locations is { Count: > 0 })
-            facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.AggregatePlacement, location,
-                additionalLocations: locations, properties: Properties(type), messageArgs: [name, stem]));
+        var role = facts.Role(type);
+        if (role.Role != ConventionArchitecture.Domain || facts.Owner(type) is not { } owner) return;
+        var area = owner.NamespacePrefix + "." + ConventionNames.EntityStem(type.Name);
+        var directory = (role.PathPrefix.Length == 0 ? "" : role.PathPrefix + "/") + area.Replace('.', '/');
+        ConventionOwnershipAnalysis.AnalyzeTypePlacement(facts, type, location, type.ContainingNamespace.ToDisplayString(),
+            role.Namespace + "." + area, directory, ConventionDiagnosticDescriptors.AggregatePlacement, reportMissingPath: false);
     }
 
     private static string? RequiredSuffix(ConventionFacts facts, INamedTypeSymbol type, bool aggregate)

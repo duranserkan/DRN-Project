@@ -46,9 +46,9 @@ internal static class ConventionAggregateRepositoryAnalysis
             var location = facts.Location(type);
             if (location == Location.None) continue;
             if (facts.Role(type).Role == ConventionArchitecture.Domain && IsAggregate(facts, type) &&
-                facts.Owner(type) is { } owner && contracts.FindContracts(type).Count == 0)
+                contracts.FindContracts(type).Count == 0)
                 facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.AggregateContract, location,
-                    Properties(type, type), type.Name, owner.DisplayName));
+                    Properties(type, type), type.Name, facts.Owner(type)?.DisplayName ?? "(unassigned)"));
         }
     }
 
@@ -271,14 +271,14 @@ internal static class ConventionAggregateRepositoryAnalysis
         private void IndexContractInterface(INamedTypeSymbol contract)
         {
             if (facts.Symbols.IsOpen(contract, facts.Cancellation) ||
-                facts.Role(contract).Role != ConventionArchitecture.Domain ||
-                facts.Owner(contract) is not { } contractOwner) return;
+                facts.Role(contract).Role != ConventionArchitecture.Domain) return;
             foreach (var binding in facts.Symbols.Bindings(contract, facts.Symbols.RepositoryContract, facts.Cancellation))
             {
                 if (binding.TypeArguments is not [INamedTypeSymbol aggregate] ||
                     !SymbolEqualityComparer.Default.Equals(aggregate.ContainingAssembly, contract.ContainingAssembly) ||
-                    facts.Owner(aggregate) is not { } aggregateOwner || !aggregateOwner.SameOwner(contractOwner) ||
                     !SymbolEqualityComparer.Default.Equals(aggregate.ContainingNamespace, contract.ContainingNamespace) ||
+                    facts.Owner(aggregate) is { } aggregateOwner && facts.Owner(contract) is { } contractOwner &&
+                    !aggregateOwner.SameOwner(contractOwner) ||
                     !SharesLogicalDirectory(aggregate, contract)) continue;
                 if (!_contracts.TryGetValue(aggregate, out var list))
                 {

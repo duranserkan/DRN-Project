@@ -21,6 +21,8 @@
 - **Local infrastructure**: `DRN.Framework.Testing` provides opt-in Postgres provisioning.
 - **Frontend**: Razor TagHelpers handle Vite manifests, CSP nonces, and HTMX CSRF headers.
 
+Use the `Hosted` layer for application entry points. The seven DDD project layers are `Application`, `Domain`, `Contract`, `Utils`, `Hosted`, `Infra` and `SharedKernel`. For example, `DRN.Nexus.Hosted.Orders` hosts the Orders module for the `DRN.Nexus` organization alias and uses that exact project name as its root namespace. A host can also omit the module, as in `Sample.Hosted`. Projects without a recognized layer skip this naming rule. See the [project conventions](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/CONVENTIONS.md#project-identity-by-convention).
+
 ## Table of Contents
 
 - [QuickStart: Beginner](#quickstart-beginner)
@@ -753,11 +755,15 @@ protected override void ConfigurePostAuthRateLimiterOptions(
 
 Use `DRN.Framework.Hosting.Controllers` to expose a service-backed `ISourceKnownRepository<TEntity>` through explicit Contract `*Response` types. See [conventions terminology](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/CONVENTIONS.md#terminology) for Domain, Subdomain, project stem, and role stem definitions.
 
+Put a SourceKnown controller directly under its owner, as in `Controllers/QA/TagController.cs`, or use a feature subfolder. Include the full folder path in the namespace.
+
 | Base | Behavior |
 |---|---|
 | `SourceKnownReadOnlyController<TEntity, TResponse>` | Exposes only bounded read actions using `ISourceKnownService<TEntity, TResponse>`. |
 | `SourceKnownController<TEntity, TResponse, TCreateRequest>` | Combines **all read actions** with create/delete actions using `ISourceKnownService<TEntity, TResponse, TCreateRequest>`. |
 | `SourceKnownWriteOnlyController<TEntity, TResponse, TCreateRequest>` | Exposes only create/delete HTTP actions using `ISourceKnownService<TEntity, TResponse, TCreateRequest>`. |
+
+Define the response and create-request types of combined and write-only controllers in Contract projects. This also applies when an intermediate base supplies the type arguments or the concrete controller disables an inherited action.
 
 All three variants expose the backing service and its repository through the protected `Service` and `Repository` properties. Built-in actions call `Service.CreateResponseAsync` and `Service.CreateResponsesAsync` directly. `SourceKnownService<TEntity, TResponse>` validates projection results. Custom implementations must return a non-null response for each entity and preserve input order in batches.
 
@@ -797,7 +803,7 @@ Every exposed action is virtual. Override it with MVC `[NonAction]` to remove it
 using DRN.Framework.Hosting.Controllers;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Sample.Application.Services.QA.Tags;
+using Sample.Application.Services.QA;
 using Sample.Contract.QA.Tags;
 using Sample.Domain.QA.Tag;
 

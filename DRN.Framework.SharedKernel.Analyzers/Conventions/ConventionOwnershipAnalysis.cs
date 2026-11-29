@@ -19,14 +19,15 @@ internal static class ConventionOwnershipAnalysis
         if (facts.Symbols.IsOpen(type, facts.Cancellation) &&
             !(role.Role == ConventionArchitecture.Contract && facts.Symbols.IsKnown(type, facts.Symbols.Dto, facts.Cancellation))) return;
         if (role.Role == ConventionArchitecture.SharedKernel && (type.TypeKind == TypeKind.Interface || type.IsAbstract)) return;
-        if (!TryClassifyOwnedType(facts, type, role.Role, out var entity, out var configuration, out var repository, out var service))
+        if (!TryClassifyOwnedType(facts, type, role.Role, out var entity, out var repository, out var service))
             return;
 
         var owner = facts.Owner(type);
         if (facts.HasInvalidOwner(type)) return;
         if (owner is null)
         {
-            if (entity && !type.IsAbstract && role.Role == ConventionArchitecture.Domain || service || repository)
+            if (entity && !type.IsAbstract && role.Role == ConventionArchitecture.Domain || service || repository ||
+                facts.Symbols.IsKnown(type, facts.Symbols.SourceKnownReadOnlyController, facts.Cancellation))
                 facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.MissingOwnership, location,
                     ImmutableDictionary<string, string?>.Empty.Add(ConventionInputSyntax.TargetField, type.GetDocumentationCommentId()),
                     type.Name));
@@ -34,18 +35,17 @@ internal static class ConventionOwnershipAnalysis
         }
         if (role.Namespace.Length == 0) return;
 
-        var (ns, expectedNamespace, expectedDirectory) = ComputeExpectedPlacement(
-            type, role, owner, ExpectedStructuralFolder(configuration, repository, role.Role));
+        var (ns, expectedNamespace, expectedDirectory) = ComputeExpectedPlacement(facts, type, role, owner);
         AnalyzeTypePlacement(facts, type, location, ns, expectedNamespace, expectedDirectory);
     }
 
     private static bool TryClassifyOwnedType(ConventionFacts facts, INamedTypeSymbol type, string role,
-        out bool entity, out bool configuration, out bool repository, out bool service)
+        out bool entity, out bool repository, out bool service)
     {
         var symbols = facts.Symbols;
         entity = facts.IsEntity(type);
         var context = symbols.IsContext(type, facts.Cancellation);
-        configuration = symbols.IsKnown(type, symbols.Configuration, facts.Cancellation);
+        var configuration = symbols.IsKnown(type, symbols.Configuration, facts.Cancellation);
         repository = symbols.IsKnown(type, symbols.RepositoryContract, facts.Cancellation);
         service = symbols.IsKnown(type, symbols.ServiceContract, facts.Cancellation) ||
                   role == ConventionArchitecture.Application && HasEntityBinding(facts, type);
@@ -54,40 +54,41 @@ internal static class ConventionOwnershipAnalysis
         return entity || context || configuration || repository || service || dto || transport;
     }
 
-    private static string? ExpectedStructuralFolder(bool configuration, bool repository, string role)
-    {
-        if (configuration) return "Configurations";
-        return repository && role == ConventionArchitecture.Infra ? "Repositories" : null;
-    }
-
     private static (string CurrentNamespace, string ExpectedNamespace, string ExpectedDirectory) ComputeExpectedPlacement(
-        INamedTypeSymbol type, (string Role, string Namespace, string PathPrefix) role, ConventionOwner owner, string? structural)
+        ConventionFacts facts, INamedTypeSymbol type, (string Role, string Namespace, string PathPrefix) role, ConventionOwner owner)
     {
         var ns = type.ContainingNamespace.ToDisplayString();
         var suffix = ns.StartsWith(role.Namespace + ".", StringComparison.Ordinal)
             ? ns[(role.Namespace.Length + 1)..] : "";
+        var service = role.Role == ConventionArchitecture.Application;
+        var contract = service ? facts.Symbols.ServiceContract :
+            role.Role == ConventionArchitecture.Hosted ? facts.Symbols.SourceKnownReadOnlyController : null;
+        var bindings = facts.Symbols.Bindings(type, contract, facts.Cancellation);
+        if (bindings is [var binding] && binding.TypeArguments[0] is INamedTypeSymbol { TypeKind: not TypeKind.Error } entity)
+        {
+            var ownerArea = (service ? "Services." : "Controllers.") + facts.FeatureOwnerPrefix(owner, entity);
+            var area = ConventionProject.IsNamespaceWithin(suffix, ownerArea) ? suffix : ownerArea;
+            return (ns, role.Namespace + "." + area, (role.PathPrefix.Length == 0 ? "" : role.PathPrefix + "/") + area.Replace('.', '/'));
+        }
         var parts = suffix.Length == 0 ? [] : suffix.Split('.');
         var index = ConventionFacts.OwnerSegmentOffset(role.Role, parts);
         var expectedParts = parts.ToList();
-        var afterOwner = ApplyOwnerSegments(expectedParts, index, owner);
-        if (structural is not null && !expectedParts.Skip(afterOwner).Contains(structural, StringComparer.Ordinal))
-            expectedParts.Insert(afterOwner, structural);
+        ApplyOwnerSegments(expectedParts, index, owner);
         var expectedSuffix = string.Join(".", expectedParts);
         var expectedNamespace = role.Namespace + "." + expectedSuffix;
         var expectedDirectory = (role.PathPrefix.Length == 0 ? "" : role.PathPrefix + "/") + expectedSuffix.Replace('.', '/');
         return (ns, expectedNamespace, expectedDirectory);
     }
 
-    private static int ApplyOwnerSegments(List<string> expectedParts, int index, ConventionOwner owner)
+    private static void ApplyOwnerSegments(List<string> expectedParts, int index, ConventionOwner owner)
     {
         if (owner.HasFolderDomain)
         {
             SetOrAppendSegment(expectedParts, index, owner.Domain);
             SetOrAppendSegment(expectedParts, index + 1, owner.Subdomain);
-            return index + 2;
+            return;
         }
         SetOrAppendSegment(expectedParts, index, owner.Subdomain);
-        return index + 1;
     }
 
     private static void SetOrAppendSegment(List<string> segments, int index, string value)
@@ -97,11 +98,11 @@ internal static class ConventionOwnershipAnalysis
     }
 
     internal static void AnalyzeTypePlacement(ConventionFacts facts, INamedTypeSymbol type, Location location,
-        string ns, string expectedNamespace, string? expectedDirectory, DiagnosticDescriptor? descriptor = null)
+        string ns, string expectedNamespace, string? expectedDirectory, DiagnosticDescriptor? descriptor = null, bool reportMissingPath = true)
     {
         var namespaceConflict = ns != expectedNamespace;
         var (conflictingParts, missing) = FindConflictingParts(facts, type, namespaceConflict, expectedDirectory);
-        if (missing)
+        if (missing && reportMissingPath)
             facts.Diagnostics.Add(ConventionProject.InputIssue(ConventionSymbols.MetadataName(type),
                 "missing logical source placement", "Compile or Link path", location));
         if (namespaceConflict || conflictingParts.Count != 0)

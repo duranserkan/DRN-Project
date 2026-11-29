@@ -8,6 +8,11 @@ internal static class ConventionBoundUseAnalysis
         "Microsoft.AspNetCore.Mvc.Routing.HttpMethodAttribute", "Microsoft.AspNetCore.Mvc.RouteAttribute",
         "Microsoft.AspNetCore.Mvc.ApiControllerAttribute", "Microsoft.AspNetCore.Mvc.ControllerAttribute"
     ];
+    private static readonly string[] IoMetadataNames =
+    [
+        "System.IO.File", "System.IO.Directory", "System.IO.FileSystemInfo", "System.IO.FileStream",
+        "System.Net.Http.HttpMessageInvoker", "System.Net.Sockets.Socket", "System.Data.Common.DbConnection", "System.Data.Common.DbCommand"
+    ];
 
     internal static void Analyze(ConventionFacts facts)
     {
@@ -67,14 +72,13 @@ internal static class ConventionBoundUseAnalysis
         }
 
         var role = facts.Role(declaredType).Role;
-        if (!IsBoundUseType(facts, declaredType, role))
+        var scope = TypeScope.Create(facts, declaredType, role);
+        if (scope.DomainService is null && !IsBoundUseType(facts, declaredType, role))
         {
             if (typeDeclaration is TypeDeclarationSyntax skippedType)
                 ScanNestedTypes(facts, tracker, tree, ref model, skippedType.Members, generated);
             return;
         }
-
-        var scope = new TypeScope(declaredType, role);
         var typeConsumer = UserConsumer(facts, declaredType, tracker.InputAnchors);
         if (typeConsumer is not null)
             ScanTypeHeader(facts, tracker, model, typeDeclaration, typeConsumer, scope, generated);
@@ -105,7 +109,17 @@ internal static class ConventionBoundUseAnalysis
         }
     }
 
-    private readonly record struct TypeScope(INamedTypeSymbol Type, string Role);
+    private readonly record struct TypeScope(INamedTypeSymbol Type, string Role, INamedTypeSymbol? DomainService)
+    {
+        internal static TypeScope Create(ConventionFacts facts, INamedTypeSymbol type, string role)
+        {
+            for (var current = type; current is not null; current = current.ContainingType)
+                if (facts.Symbols.IsKnown(current, facts.Symbols.DomainService, facts.Cancellation) ||
+                    ConventionBoundaryAnalysis.IsNamedDomainService(facts, current, role))
+                    return new(type, role, current);
+            return new(type, role, null);
+        }
+    }
 
     private static void ScanTypeHeader(ConventionFacts facts, BoundUseTracker tracker, SemanticModel model,
         BaseTypeDeclarationSyntax typeDeclaration, ISymbol consumer, TypeScope scope, bool generated)
@@ -156,7 +170,7 @@ internal static class ConventionBoundUseAnalysis
         if (!IsBoundUseType(facts, declaredType, role)) return;
         var consumer = UserConsumer(facts, declaredType, tracker.InputAnchors);
         if (consumer is null) return;
-        ScanExpressions(facts, tracker, model, delegateDeclaration, consumer, new TypeScope(declaredType, role), generated);
+        ScanExpressions(facts, tracker, model, delegateDeclaration, consumer, TypeScope.Create(facts, declaredType, role), generated);
     }
 
     private static void ScanFieldDeclaration(ConventionFacts facts, BoundUseTracker tracker, SemanticModel model,
@@ -210,7 +224,7 @@ internal static class ConventionBoundUseAnalysis
             if (consumer is null || type is null) continue;
             var role = facts.Role(type).Role;
             if (!IsBoundUseType(facts, type, role)) continue;
-            ScanExpressionNode(facts, tracker, model, node, consumer, new TypeScope(type, role), generated);
+            ScanExpressionNode(facts, tracker, model, node, consumer, TypeScope.Create(facts, type, role), generated);
         }
     }
 
@@ -229,7 +243,9 @@ internal static class ConventionBoundUseAnalysis
     }
 
     private static bool IsBoundUseType(ConventionFacts facts, INamedTypeSymbol type, string role) =>
-        facts.HasSubdomainBoundary(type) || role is (ConventionArchitecture.Domain or
+        facts.HasSubdomainBoundary(type) ||
+        facts.Symbols.IsKnown(type, facts.Symbols.DomainService, facts.Cancellation) ||
+        role is (ConventionArchitecture.Domain or
             ConventionArchitecture.Contract or ConventionArchitecture.SharedKernel or ConventionArchitecture.Utils);
 
     private static bool IsNamespaceName(SyntaxNode node) => node.Parent is BaseNamespaceDeclarationSyntax ns && ns.Name == node;
@@ -239,11 +255,18 @@ internal static class ConventionBoundUseAnalysis
     {
         tracker.Dependencies.Clear();
         CollectNodeDependencies(facts, model, node, tracker.Dependencies);
+        var purityConsumer = !generated && scope.DomainService is not null && node.FirstAncestorOrSelf<AttributeSyntax>() is null
+            ? scope.DomainService : null;
         foreach (var entity in NamedDependencies(tracker.Dependencies, tracker.PendingDependencies,
                      tracker.VisitedDependencies, facts.Cancellation))
         {
-            if (!generated && ForbiddenUse(facts, scope.Role, entity, tracker.TransportTypes) is { } family)
-                tracker.RecordForbidden(scope.Type, family, node.GetLocation());
+            if (!generated)
+            {
+                if (purityConsumer is { } service && DomainServiceDependency(facts, service, entity, tracker) is { } operation)
+                    tracker.RecordForbidden(service, (true, operation), node.GetLocation());
+                if (ForbiddenUse(facts, scope.Role, entity, tracker.TransportTypes) is { } family)
+                    tracker.RecordForbidden(scope.Type, (false, family), node.GetLocation());
+            }
             tracker.RecordUse(facts, consumer, entity, node.GetLocation(), !generated);
         }
     }
@@ -264,14 +287,17 @@ internal static class ConventionBoundUseAnalysis
         {
             facts.Cancellation.ThrowIfCancellationRequested();
             var consumer = UserConsumer(facts, type, tracker.InputAnchors);
-            if (consumer is not null && facts.Owner(type) is not null)
-                ScanTypeInheritedMembers(facts, tracker, type, consumer);
+            if (consumer is null) continue;
+            var scope = TypeScope.Create(facts, type, facts.Role(type).Role);
+            if (scope.DomainService is not null || facts.Owner(type) is not null)
+                ScanTypeInheritedMembers(facts, tracker, scope, consumer);
         }
     }
 
     private static void ScanTypeInheritedMembers(ConventionFacts facts, BoundUseTracker tracker,
-        INamedTypeSymbol type, ISymbol consumer)
+        TypeScope scope, ISymbol consumer)
     {
+        var type = scope.Type;
         foreach (var inherited in ConventionSymbols.Bases(type, facts.Cancellation).Skip(1).Concat(type.AllInterfaces))
         {
             foreach (var member in inherited.GetMembers())
@@ -279,13 +305,13 @@ internal static class ConventionBoundUseAnalysis
                 facts.Cancellation.ThrowIfCancellationRequested();
                 if (member is INamedTypeSymbol or IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor } ||
                     !facts.Compilation.IsSymbolAccessibleWithin(member, type)) continue;
-                RecordInheritedMemberDependencies(facts, tracker, consumer, member);
+                RecordInheritedMemberDependencies(facts, tracker, scope.DomainService, consumer, member);
             }
         }
     }
 
     private static void RecordInheritedMemberDependencies(ConventionFacts facts, BoundUseTracker tracker,
-        ISymbol consumer, ISymbol member)
+        INamedTypeSymbol? service, ISymbol consumer, ISymbol member)
     {
         var memberDependencies = ConventionBoundaryAnalysis.SignatureTypes(member);
         if (member is IMethodSymbol method)
@@ -293,6 +319,8 @@ internal static class ConventionBoundUseAnalysis
         foreach (var entity in NamedDependencies(memberDependencies, tracker.PendingDependencies,
                      tracker.VisitedDependencies, facts.Cancellation))
         {
+            if (service is not null && DomainServiceDependency(facts, service, entity, tracker) is { } operation)
+                tracker.RecordForbidden(service, (true, operation), facts.Location(service));
             tracker.RecordUse(facts, consumer, entity, Location.None, false);
             foreach (var location in member.Locations.Where(location => location.SourceTree is { } source &&
                          facts.Compilation.ContainsSyntaxTree(source)))
@@ -307,9 +335,14 @@ internal static class ConventionBoundUseAnalysis
             facts.Cancellation.ThrowIfCancellationRequested();
             var location = facts.Location(type);
             if (location == Location.None) continue;
-            foreach (var (family, evidence) in families)
-                facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.ForbiddenDependency, location,
-                    OrderLocations(facts, evidence), ConventionBoundaryAnalysis.Properties(type), type.Name, facts.Role(type).Role, family));
+            foreach (var ((pureService, family), evidence) in families)
+            {
+                var additional = OrderLocations(facts, evidence.Where(item => item != Location.None && item != location));
+                var properties = ConventionBoundaryAnalysis.Properties(type);
+                facts.Diagnostics.Add(pureService
+                    ? Diagnostic.Create(ConventionDiagnosticDescriptors.DomainServicePurity, location, additional, properties, type.Name, family)
+                    : Diagnostic.Create(ConventionDiagnosticDescriptors.ForbiddenDependency, location, additional, properties, type.Name, facts.Role(type).Role, family));
+            }
         }
     }
 
@@ -412,6 +445,32 @@ internal static class ConventionBoundUseAnalysis
         symbols.IsKnown(dependency, symbols.Repository, cancellation) ||
         dependency.TypeKind != TypeKind.Interface && symbols.IsKnown(dependency, symbols.RepositoryContract, cancellation);
 
+    private static string? DomainServiceDependency(ConventionFacts facts, INamedTypeSymbol service,
+        INamedTypeSymbol dependency, BoundUseTracker tracker)
+    {
+        if (SymbolEqualityComparer.Default.Equals(service, dependency)) return null;
+        for (var owner = dependency.ContainingType; owner is not null; owner = owner.ContainingType)
+            if (ConventionSymbols.Same(owner, service))
+                return ClassifyDomainServiceDependency(facts, dependency, tracker, checkProjectRole: false);
+        if (tracker.DomainDependencies.TryGetValue(dependency, out var result)) return result;
+        result = ClassifyDomainServiceDependency(facts, dependency, tracker, checkProjectRole: true);
+        tracker.DomainDependencies.Add(dependency, result);
+        return result;
+    }
+
+    private static string? ClassifyDomainServiceDependency(ConventionFacts facts, INamedTypeSymbol dependency, BoundUseTracker tracker,
+        bool checkProjectRole)
+    {
+        if (facts.Symbols.IsKnown(dependency, facts.Symbols.RepositoryContract, facts.Cancellation) ||
+            facts.IsRepositoryPort(dependency) || dependency.AllInterfaces.Any(facts.IsRepositoryPort)) return "a repository";
+        if (checkProjectRole && facts.Role(dependency).Role is (ConventionArchitecture.Application or ConventionArchitecture.Infra or ConventionArchitecture.Hosted))
+            return "application or infrastructure APIs";
+        if (facts.Symbols.IsKnown(dependency, facts.Symbols.DbSet, facts.Cancellation)) return "persistence APIs";
+        if (tracker.IoTypes.Any(target => facts.Symbols.IsKnown(dependency, target, facts.Cancellation))) return "external I/O";
+        var forbidden = ForbiddenUse(facts, ConventionArchitecture.Domain, dependency, tracker.TransportTypes);
+        return forbidden is null ? null : forbidden + " APIs";
+    }
+
     private static ISymbol? ReportingSymbol(ConventionFacts facts, SemanticModel model, SyntaxNode node)
     {
         var declaration = node.AncestorsAndSelf().OfType<MemberDeclarationSyntax>().FirstOrDefault();
@@ -427,7 +486,7 @@ internal static class ConventionBoundUseAnalysis
         return UnwrapMemberSymbol(symbol);
     }
 
-    private static ISymbol? UnwrapMemberSymbol(ISymbol? symbol)
+    internal static ISymbol? UnwrapMemberSymbol(ISymbol? symbol)
     {
         while (symbol is not null)
         {
@@ -444,16 +503,19 @@ internal static class ConventionBoundUseAnalysis
     {
         internal Dictionary<ISymbol, Dictionary<INamedTypeSymbol, EntityUseLocations>> Uses { get; } = new(SymbolEqualityComparer.Default);
         internal Dictionary<INamedTypeSymbol, Location> InputAnchors { get; }
-        internal Dictionary<INamedTypeSymbol, Dictionary<string, HashSet<Location>>> Forbidden { get; } = new(SymbolEqualityComparer.Default);
+        internal Dictionary<INamedTypeSymbol, string?> DomainDependencies { get; } = new(SymbolEqualityComparer.Default);
+        internal Dictionary<INamedTypeSymbol, Dictionary<(bool DomainService, string Family), HashSet<Location>>> Forbidden { get; } = new(SymbolEqualityComparer.Default);
         internal List<ITypeSymbol> Dependencies { get; } = new(2);
         internal Stack<ITypeSymbol> PendingDependencies { get; } = new();
         internal HashSet<ITypeSymbol> VisitedDependencies { get; } = new(SymbolEqualityComparer.Default);
         internal INamedTypeSymbol[] TransportTypes { get; }
+        internal INamedTypeSymbol[] IoTypes { get; }
 
-        private BoundUseTracker(Dictionary<INamedTypeSymbol, Location> inputAnchors, INamedTypeSymbol[] transportTypes)
+        private BoundUseTracker(Dictionary<INamedTypeSymbol, Location> inputAnchors, INamedTypeSymbol[] transportTypes, INamedTypeSymbol[] ioTypes)
         {
             InputAnchors = inputAnchors;
             TransportTypes = transportTypes;
+            IoTypes = ioTypes;
         }
 
         internal static BoundUseTracker Create(ConventionFacts facts)
@@ -468,7 +530,8 @@ internal static class ConventionBoundUseAnalysis
             }
             var transportTypes = TransportMetadataNames.Select(facts.Compilation.GetTypeByMetadataName)
                 .Where(type => type is not null).Cast<INamedTypeSymbol>().ToArray();
-            return new(inputAnchors, transportTypes);
+            var ioTypes = IoMetadataNames.Select(facts.Compilation.GetTypeByMetadataName).OfType<INamedTypeSymbol>().ToArray();
+            return new(inputAnchors, transportTypes, ioTypes);
         }
 
         internal void RecordUse(ConventionFacts facts, ISymbol consumer, INamedTypeSymbol entity, Location evidence, bool userUse)
@@ -491,11 +554,11 @@ internal static class ConventionBoundUseAnalysis
             if (!destination.Contains(evidence)) destination.Add(evidence);
         }
 
-        internal void RecordForbidden(INamedTypeSymbol type, string family, Location location)
+        internal void RecordForbidden(INamedTypeSymbol type, (bool DomainService, string Family) family, Location location)
         {
             if (!Forbidden.TryGetValue(type, out var families))
             {
-                families = new(StringComparer.Ordinal);
+                families = new();
                 Forbidden.Add(type, families);
             }
             if (!families.TryGetValue(family, out var evidence))

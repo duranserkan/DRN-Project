@@ -17,47 +17,38 @@ public sealed class ConventionInputTests
     [DataInline("Sample.Hosted", "Hosted")]
     [DataInline("Sample.Utils", "Utils")]
     [DataInline("Sample.SharedKernel", "SharedKernel")]
-    [DataInline("Company.Shop.Infrastructure.Postgres", "Infra")]
-    [DataInline("Company.Shop.infra.Postgres", "Infra")]
-    [DataInline("Sample.Host.Web", "Hosted")]
-    [DataInline("Sample.Hosting.Worker", "Hosted")]
-    [DataInline("Sample.Contracts.Public", "Contract")]
-    [DataInline("Infra", "Infra")]
-    [DataInline("Hosted", "Hosted")]
-    public void Project_Identity_Should_Preserve_Project_Names_And_Infer_Only_The_Role(string name, string role)
+    [DataInline("Company.Shop.Infra.Postgres", "Infra")]
+    [DataInline("abc.infra.orders", "Infra")]
+    [DataInline("DRN.Nexus.Application.Orders", "Application")]
+    public void Project_Identity_Should_Use_The_Declared_Name_Independent_Of_Assembly_Name(string name, string role)
     {
         var project = ConventionProject.Read(Compilation("public class Marker;").WithAssemblyName("Published.Library"),
             new AnalyzerTestCompilation.ConfigOptions(new Dictionary<string, string>
             {
                 ["build_property.MSBuildProjectName"] = name,
-                ["build_property.RootNamespace"] = "Custom.Logical.Home"
+                ["build_property.RootNamespace"] = name
             }));
 
         project.Enabled.Should().BeTrue();
         project.Name.Should().Be(name);
         project.Role.Should().Be(role);
-        project.RootNamespace.Should().Be("Custom.Logical.Home");
+        project.RootNamespace.Should().Be(name);
         project.AssemblyName.Should().Be("Published.Library");
         project.Diagnostics.Should().BeEmpty();
     }
 
     [Fact]
-    public void Unmapped_Project_Names_Should_Not_Acquire_A_Role_From_Substrings()
+    public void Different_RootNamespace_Should_Report_The_Canonical_Spelling()
     {
         var options = new Dictionary<string, string>
         {
-            ["build_property.MSBuildProjectName"] = "DomainHelpers",
-            ["build_property.RootNamespace"] = "Custom.Logical.Home"
+            ["build_property.MSBuildProjectName"] = "Abc.Application.Orders",
+            ["build_property.RootNamespace"] = "abc.Application.Orders"
         };
-        var unknown = ConventionProject.Read(Compilation("public class Marker;"), new AnalyzerTestCompilation.ConfigOptions(options));
-        unknown.Enabled.Should().BeFalse();
-        unknown.Diagnostics.Should().BeEmpty();
-        options["build_property.MSBuildProjectName"] = "Mapped.App.Infra.Postgres";
-        var mapped = ConventionProject.Read(Compilation("public class Marker;"), new AnalyzerTestCompilation.ConfigOptions(options));
-        mapped.Enabled.Should().BeTrue();
-        mapped.Diagnostics.Should().BeEmpty();
-        mapped.Name.Should().Be("Mapped.App.Infra.Postgres");
-        mapped.Role.Should().Be("Infra");
+        var project = ConventionProject.Read(Compilation("public class Marker;"), new AnalyzerTestCompilation.ConfigOptions(options));
+        project.Enabled.Should().BeTrue();
+        project.Role.Should().Be("Application");
+        project.Diagnostics.Should().ContainSingle().Which.GetMessage().Should().Contain("RootNamespace").And.Contain("Abc.Application.Orders");
     }
 
     [Theory]
@@ -74,18 +65,23 @@ public sealed class ConventionInputTests
     [DataInline("Sample.Hosting.Generators", false, 0)]
     [DataInline("Sample.Hosting.Generator", false, 0)]
     [DataInline("Sample.Domain.Infra", false, 1)]
-    [DataInline("Sample.Infra.Infrastructure", false, 1)]
-    [DataInline("Infra", true, 0)]
+    [DataInline("Sample.Infra.Infrastructure", true, 0)]
+    [DataInline("Infra", false, 1)]
     [DataInline("Sample.DomainHelpers", false, 0)]
     [DataInline("Sample.InfrastructureHelpers", false, 0)]
-    [DataInline("Sample..Domain", true, 0)]
+    [DataInline("Sample..Domain", false, 1)]
+    [DataInline("drn.abc.application", true, 0)]
+    [DataInline("drn.application.orders.campaign", false, 1)]
+    [DataInline("abc.application.", false, 1)]
+    [DataInline("1abc.Application", false, 1)]
+    [DataInline("Abc.Application.order-items", false, 1)]
     public void Activation_Should_Use_Unambiguous_Role_Tokens_And_Exclude_Support_Projects(string name,
         bool expected, int errors)
     {
         var project = ConventionProject.Read(Compilation("public class Marker;"), new AnalyzerTestCompilation.ConfigOptions(new Dictionary<string, string>
         {
             ["build_property.MSBuildProjectName"] = name,
-            ["build_property.RootNamespace"] = "Sample"
+            ["build_property.RootNamespace"] = name
         }));
         project.Enabled.Should().Be(expected);
         project.Diagnostics.Should().HaveCount(errors).And.OnlyContain(diagnostic => diagnostic.Id == "DRNCONVENTIONINPUT001");
@@ -95,10 +91,38 @@ public sealed class ConventionInputTests
     public void Assembly_Name_Should_Supply_Identity_When_The_Standard_Project_Name_Is_Unavailable()
     {
         var project = ConventionProject.Read(Compilation("public class Marker;").WithAssemblyName("Sample.Infra.Postgres"),
-            new AnalyzerTestCompilation.ConfigOptions(new Dictionary<string, string> { ["build_property.RootNamespace"] = "Sample.Infra" }));
+            new AnalyzerTestCompilation.ConfigOptions(new Dictionary<string, string> { ["build_property.RootNamespace"] = "Sample.Infra.Postgres" }));
         project.Enabled.Should().BeTrue();
         project.Name.Should().Be("Sample.Infra.Postgres");
         project.Role.Should().Be("Infra");
+        project.Module.Should().Be("Postgres");
+        project.DefaultDomain.Should().Be("Postgres");
+        project.Diagnostics.Should().BeEmpty();
+    }
+
+    [Theory]
+    [DataInline("DRN.Nexus.Domain", "Nexus", "")]
+    [DataInline("DRN.Nexus.Domain.Orders", "Orders", "Orders")]
+    public void Layer_Should_Delimit_Organization_And_Optional_Module(string name, string domain, string module)
+    {
+        var project = ConventionProject.Read(Compilation("public class Marker;"), AnalyzerTestCompilation.ConventionOptionsProvider(name).GlobalOptions);
+        project.Enabled.Should().BeTrue();
+        project.Diagnostics.Should().BeEmpty();
+        project.DefaultDomain.Should().Be(domain);
+        project.Module.Should().Be(module);
+    }
+
+    [Theory]
+    [DataInline("DRN.Nexus")]
+    [DataInline("Sample.Host.Web")]
+    [DataInline("Sample.Hosting.Worker")]
+    [DataInline("Sample.Contracts.Public")]
+    [DataInline("Company.Shop.Infrastructure.Postgres")]
+    public void Names_Without_A_Canonical_Layer_Should_Allow_Independent_Root_Namespaces(string name)
+    {
+        var options = AnalyzerTestCompilation.ConventionOptionsProvider(name, "Independent.Root");
+        var project = ConventionProject.Read(Compilation("public class Marker;"), options.GlobalOptions);
+        project.Enabled.Should().BeFalse();
         project.Diagnostics.Should().BeEmpty();
     }
 

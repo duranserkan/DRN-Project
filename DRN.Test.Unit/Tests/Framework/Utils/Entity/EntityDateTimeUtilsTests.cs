@@ -3,7 +3,7 @@ using DRN.Framework.SharedKernel.Domain;
 using DRN.Framework.Utils.Entity;
 using DRN.Framework.Utils.Ids;
 using DRN.Framework.Utils.Time;
-using Sample.Infra.QB;
+using Sample.Infra.Databases.QB;
 
 namespace DRN.Test.Unit.Tests.Framework.Utils.Entity;
 

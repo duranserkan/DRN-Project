@@ -1,5 +1,5 @@
 using DRN.Framework.SharedKernel.Domain;
-using Sample.Application.Services.QA.Categories;
+using Sample.Application.Services.QA;
 using Sample.Contract.QA.Categories;
 using Sample.Domain.QA.Category;
 using Category = Sample.Domain.QA.Category.CategoryEntity;
