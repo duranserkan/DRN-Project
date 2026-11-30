@@ -102,6 +102,7 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
             evidence.AppendLine("- Entity source: " + Escape(part.FilePath) + "; SHA-256 " + Fingerprint(await part.GetTextAsync(token)));
         }
         if (!hasHandwrittenPart) return null;
+        evidence.AppendLine("- Entity fingerprints cover handwritten declarations only. Recheck any generated entity members before implementation.");
         var identity = target.DomainCompilation.GetTypeByMetadataName("DRN.Framework.SharedKernel.Domain.EntityTypeAttribute");
         var declarations = target.Entity.GetAttributes().Where(attribute =>
             attribute.AttributeClass is { } attributeType && Bases(attributeType).Any(type => Same(type, identity)));

@@ -312,7 +312,7 @@ For a context in `Sample.Infra.Databases.Sales`, the inferred directories are `D
 
 Repository inference applies to contexts exposing aggregate DbSets, including inherited sets. Migration inference applies when associated migration/snapshot artifacts exist. Explicit repository and migration destinations are validated even without artifacts. A context without an inferred owner may omit these destinations unless it declares a separate migrations assembly. Each explicit destination on such a context needs a valid project-relative path and a `Reason`.
 
-Alternate, conflicting or unavailable logical homes require an explicit destination. Alternate destinations require a `Reason`. A separate migrations assembly requires explicit migration destination metadata. For example, set `Repositories="Databases/Sales/Repositories"` on its `DrnConventionContext` item, or supply a project-relative path and a `Reason` for an alternate or unowned destination. Explicit overrides do not waive folder, ownership or migration-association checks. No analyzer action generates migrations or changes a database.
+Alternate, conflicting or unavailable logical homes require an explicit destination. Alternate destinations require a `Reason`. A separate migrations assembly requires explicit migration destination metadata. For example, set `Migrations="Databases/Sales/Migrations"` on its `DrnConventionContext` item, or supply a project-relative path and a `Reason` for an alternate or unowned destination. Explicit overrides do not waive folder, ownership or migration-association checks. No analyzer action generates migrations or changes a database.
 
 ### DRNSTRUCTURE004: Use the semantic role suffix
 

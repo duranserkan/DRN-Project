@@ -435,6 +435,8 @@ public sealed class AggregateReviewPlanRefactoringTests
         var changed = await actions.Should().ContainSingle().Which.GetChangedSolutionAsync();
         var content = (await changed.Projects.Single(project => project.Name == "Sample.Infra").AdditionalDocuments.Single().GetTextAsync()).ToString();
         content.Should().Contain("Order.cs").And.NotContain(partFile);
+        content.Should().Contain("Entity fingerprints cover handwritten declarations only.")
+            .And.Contain("Recheck any generated entity members before implementation.");
     }
 
     private static Document Create(AdhocWorkspace workspace, string contexts = "", string infraName = "Sample.Infra", bool reference = true)
