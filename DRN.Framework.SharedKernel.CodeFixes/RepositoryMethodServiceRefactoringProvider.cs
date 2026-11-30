@@ -195,7 +195,8 @@ public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoring
             !HasGlobalReference(application, domain.Project.Id) ||
             application.FilePath is null || !TryFullPath(application.FilePath, out var projectPath)) return null;
         var applicationInputs = await ReadInputsWithoutRoleOverrideAsync(application, required: false, token);
-        if (applicationInputs is null) return null;
+        if (applicationInputs is null || IsDeclaredValue(applicationInputs, domain.EntityName, token) ||
+            IsDeclaredValue(applicationInputs, domain.RepositoryName, token)) return null;
         if (!applicationInfo.Layout.TryResolveTargetOwner(domain.Owner, out var targetOwner) ||
             UsesSubdomainAlias(applicationInputs, targetOwner.Subdomain, token)) return null;
         var area = targetOwner.NamespacePrefix;

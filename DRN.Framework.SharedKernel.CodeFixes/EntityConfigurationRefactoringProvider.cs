@@ -107,7 +107,7 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
             project.FilePath is null || !TryFullPath(project.FilePath, out var projectPath)) return result;
         var infraInputs = await ReadInputsWithoutRoleOverrideAsync(project, required: false, token);
         if (infraInputs is null || IsDeclaredValue(infraInputs, entityName, token)) return result;
-        var infra = new InfraProjectContext(project, infraInfo.Namespace, infraInfo.Layout);
+        var infra = new InfraProjectContext(project, infraInfo.Namespace, infraInfo.Layout, infraInputs);
         if (await ResolveAccessibleEntityAsync(infra, entityName, entityAssembly, token)
             is not { } resolved) return result;
         var (compilation, entity, _) = resolved;
@@ -207,6 +207,7 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
         affected.Any(item => SymbolEqualityComparer.Default.Equals(item, context)) &&
         !affected.Any(item => !HasMembership(item, resolved.Entity, resolved.Compilation) ||
             ResolveDatabaseOwner(item, infraNamespace, infraLayout) is not { } itemOwner ||
+            !ConventionNames.IsConventionalContextName(item.Name, itemOwner.Domain, itemOwner.Subdomain, itemOwner.HasFolderDomain) ||
             !itemOwner.MatchesAcrossLayers(resolved.EntityOwner));
 
     private static async Task<bool> HasUnknownDependentDiscovery(Project project, CancellationToken token)
@@ -256,8 +257,7 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
         {
             if (declaringProject?.Id == infra.Project.Id)
             {
-                var localOwner = ResolveNamespaceOwnerKey(entity, infra.Namespace, infra.Layout) ??
-                    EntityDomainOwner(entity, infra.Layout);
+                var localOwner = ResolveInfraSourceOwner(infra, entity, token);
                 return (localOwner, null, null, infra.Layout.Valid);
             }
             var assemblyMetadata = ConventionGenerationPreflight.MetadataFromAssembly(entity.ContainingAssembly);
@@ -279,11 +279,34 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
         if (domainInputs is null) return (null, null, null, false);
         var domainAssemblyMetadata = ConventionGenerationPreflight.MetadataFromAssembly(entity.ContainingAssembly);
         if (domainAssemblyMetadata.HasRoleOverrides) return (null, null, null, false);
-        return (ResolveSourceOwner(declaringProject, entity, declaringInfo, domainInputs, token), domainAssemblyMetadata, declaringInfo, true);
+        var domainCompilation = await declaringProject.GetCompilationAsync(token);
+        var sourceEntity = domainCompilation?.Assembly.GetTypeByMetadataName(MetadataName(entity));
+        var owner = sourceEntity is null ? null : ResolveSourceOwner(declaringProject, sourceEntity, declaringInfo, domainInputs, token);
+        return (owner, domainAssemblyMetadata, declaringInfo, true);
     }
 
     private readonly record struct InfraProjectContext(Project Project, string Namespace,
-        ConventionGenerationPreflight.ProjectLayout Layout);
+        ConventionGenerationPreflight.ProjectLayout Layout, CompilationUnitSyntax Inputs);
+
+    private static OwnerKey? ResolveInfraSourceOwner(InfraProjectContext infra, INamedTypeSymbol entity, CancellationToken token)
+    {
+        var ns = entity.ContainingNamespace.ToDisplayString();
+        var inInfraNamespace = ns.StartsWith(infra.Namespace + ".", StringComparison.Ordinal);
+        var suffix = inInfraNamespace ? ns[(infra.Namespace.Length + 1)..] : DomainNamespaceSuffix(ns);
+        const string databasePrefix = ConventionNames.Databases + ".";
+        if (suffix is null || inInfraNamespace && suffix == ConventionNames.Databases) return null;
+        var directory = suffix.Replace('.', '/');
+        var hasDatabasePrefix = suffix.StartsWith(databasePrefix, StringComparison.Ordinal);
+        var ownerSuffix = inInfraNamespace && hasDatabasePrefix
+            ? suffix[databasePrefix.Length..] : suffix;
+        var owner = ResolveSuffixOwnerKey(entity, ownerSuffix, infra.Layout);
+        if (owner is null) return null;
+        // Infra can compile a Domain-namespaced entity under its Databases container.
+        if (!inInfraNamespace && HasLogicalHome(infra.Project, entity, ConventionNames.Databases + "/" + directory,
+                infra.Inputs, token, handwrittenOnly: true)) return owner;
+        if (!inInfraNamespace && (hasDatabasePrefix || suffix == ConventionNames.Databases)) return null;
+        return HasLogicalHome(infra.Project, entity, directory, infra.Inputs, token, handwrittenOnly: true) ? owner : null;
+    }
 
     private static async Task<Project?> DeclaringProject(Project project, Compilation compilation, INamedTypeSymbol entity, CancellationToken token)
     {
@@ -307,12 +330,15 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
     private static OwnerKey? EntityDomainOwner(INamedTypeSymbol entity, ConventionGenerationPreflight.ProjectLayout layout)
     {
         if (!layout.Valid || entity.ContainingNamespace.IsGlobalNamespace) return null;
-        var ns = entity.ContainingNamespace.ToDisplayString();
-        string? suffix = null;
-        var marker = ns.IndexOf(".Domain.", StringComparison.Ordinal);
-        if (marker >= 0) suffix = ns[(marker + ".Domain.".Length)..];
-        else if (ns.StartsWith("Domain.", StringComparison.Ordinal)) suffix = ns["Domain.".Length..];
+        var suffix = DomainNamespaceSuffix(entity.ContainingNamespace.ToDisplayString());
         return suffix is null ? null : ResolveSuffixOwnerKey(entity, suffix, layout);
+    }
+
+    private static string? DomainNamespaceSuffix(string ns)
+    {
+        var marker = ns.IndexOf(".Domain.", StringComparison.Ordinal);
+        if (marker >= 0) return ns[(marker + ".Domain.".Length)..];
+        return ns.StartsWith("Domain.", StringComparison.Ordinal) ? ns["Domain.".Length..] : null;
     }
 
     internal static bool HasMembership(INamedTypeSymbol context, INamedTypeSymbol entity, Compilation compilation)

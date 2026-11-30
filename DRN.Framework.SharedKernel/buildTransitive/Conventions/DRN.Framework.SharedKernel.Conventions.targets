@@ -202,7 +202,8 @@
         <_Parameter2>%(DrnConventionRole.NamespacePrefix)</_Parameter2>
       </_DrnConventionProject>
       <_DrnConventionProject Include="System.Reflection.AssemblyMetadataAttribute"
-                             Condition="'%(DrnConventionOwnership.Identity)' != ''">
+                             Condition="'%(DrnConventionOwnership.Identity)' != '' and
+                                        '%(DrnConventionOwnership.Domain)' == '' and '%(DrnConventionOwnership.Subdomain)' == ''">
         <_Parameter1>DRN.Conventions.Ownership.%(DrnConventionOwnership.Identity).Kind</_Parameter1>
         <_Parameter2>%(DrnConventionOwnership.Kind)</_Parameter2>
       </_DrnConventionProject>

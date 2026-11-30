@@ -6,11 +6,11 @@ namespace DRN.Framework.SharedKernel.Analyzers.Shared;
 
 internal static class GeneratedSource
 {
-    internal static bool IsGenerated(SyntaxTree tree, Compilation compilation, AnalyzerConfigOptionsProvider options,
+    internal static bool IsGenerated(SyntaxTree tree, CompilationOptions? compilationOptions, AnalyzerConfigOptionsProvider options,
         CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
-        var configured = compilation.Options.SyntaxTreeOptionsProvider?.IsGenerated(tree, cancellation);
+        var configured = compilationOptions?.SyntaxTreeOptionsProvider?.IsGenerated(tree, cancellation);
         if (configured is GeneratedKind.MarkedGenerated or GeneratedKind.NotGenerated)
             return configured == GeneratedKind.MarkedGenerated;
         if (options.GetOptions(tree).TryGetValue("generated_code", out var setting) && bool.TryParse(setting, out var generated))
@@ -35,7 +35,7 @@ internal static class GeneratedSource
     {
         foreach (var location in symbol.Locations)
             if (location.SourceTree is { } tree && (symbol.Locations.Length == 1 ||
-                !IsGenerated(tree, context.Compilation, context.Options.AnalyzerConfigOptionsProvider, context.CancellationToken)))
+                !IsGenerated(tree, context.Compilation.Options, context.Options.AnalyzerConfigOptionsProvider, context.CancellationToken)))
                 return location;
         return null;
     }

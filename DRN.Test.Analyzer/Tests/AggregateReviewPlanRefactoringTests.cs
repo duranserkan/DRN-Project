@@ -56,16 +56,20 @@ public sealed class AggregateReviewPlanRefactoringTests
         using var workspace = new AdhocWorkspace();
         var document = Create(workspace, """
             namespace Sample.Infra.Databases.Sales;
-            public class ReadContext : DRN.Framework.EntityFramework.Context.DrnContext<ReadContext>
-            { public ReadContext() : base(null) { } }
+            public class SalesContext : DRN.Framework.EntityFramework.Context.DrnContext<SalesContext>
+            { public SalesContext() : base(null) { } }
             """);
         var infra = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Infra");
-        var changed = workspace.CurrentSolution.AddAdditionalDocument(DocumentId.CreateNewId(infra.Id), "DrnConventionInputs.g.cs",
-            SourceText.From("""
-                [assembly: DRN.Conventions.Version("1")]
-                [assembly: DRN.Conventions.Context("Sample.Infra.Databases.Sales.ReadContext", Subdomain = "Sales", Reason = "CQRS read context")]
-                [assembly: DRN.Conventions.Context(("Sample.Infra.Databases.Sales." + "ReadContext"), Reason = ("CQRS " + "read context"), Subdomain = "Sales")]
-                """));
+        const string valid = """
+            [assembly: DRN.Conventions.Version("1")]
+            [assembly: DRN.Conventions.Context("Sample.Infra.Databases.Sales.SalesContext", Reason = "Sales persistence")]
+            [assembly: DRN.Conventions.Context(("Sample.Infra.Databases.Sales." + "SalesContext"), Reason = ("Sales " + "persistence"))]
+            """;
+        var inputs = infra.AddAdditionalDocument("DrnConventionInputs.g.cs", valid);
+        workspace.TryApplyChanges(inputs.Project.Solution).Should().BeTrue();
+        (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!)).Should().ContainSingle();
+        var changed = workspace.CurrentSolution.WithAdditionalDocumentText(inputs.Id,
+            SourceText.From(valid.Replace("Reason =", "Subdomain = \"Sales\", Reason =", StringComparison.Ordinal)));
         workspace.TryApplyChanges(changed).Should().BeTrue();
         (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!)).Should().BeEmpty();
     }
@@ -337,27 +341,28 @@ public sealed class AggregateReviewPlanRefactoringTests
     }
 
     [Theory]
-    [DataInlineUnit("Domain = \"Sample\", Subdomain = \"Sales\", Reason = \"CQRS read context\"", false)]
-    [DataInlineUnit("Domain = \"Other\", Subdomain = \"Sales\", Reason = \"Other domain\"", false)]
-    [DataInlineUnit("Domain = \"Sample\", Reason = \"Missing subdomain\"", false)]
-    public async Task Context_Input_Domain_Should_Be_Validated_Before_Offering_Plan(string fields, bool offered)
+    [DataInlineUnit("Domain = \"Sample\", Subdomain = \"Sales\"")]
+    [DataInlineUnit("Domain = \"Other\"")]
+    public async Task Context_Input_Domain_Should_Be_Validated_Before_Offering_Plan(string fields)
     {
         using var workspace = new AdhocWorkspace();
         var document = Create(workspace, """
             namespace Sample.Infra.Databases.Sales;
-            public class ReadContext : DRN.Framework.EntityFramework.Context.DrnContext<ReadContext>
-            { public ReadContext() : base(null) { } }
+            public class SalesContext : DRN.Framework.EntityFramework.Context.DrnContext<SalesContext>
+            { public SalesContext() : base(null) { } }
             """);
         var infra = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Infra");
-        var changed = workspace.CurrentSolution.AddAdditionalDocument(DocumentId.CreateNewId(infra.Id), "DrnConventionInputs.g.cs",
-            SourceText.From($$"""
-                [assembly: DRN.Conventions.Version("1")]
-                [assembly: DRN.Conventions.Context("Sample.Infra.Databases.Sales.ReadContext", {{fields}})]
-                """));
+        const string valid = """
+            [assembly: DRN.Conventions.Version("1")]
+            [assembly: DRN.Conventions.Context("Sample.Infra.Databases.Sales.SalesContext", Reason = "Reviewed context")]
+            """;
+        var inputs = infra.AddAdditionalDocument("DrnConventionInputs.g.cs", valid);
+        workspace.TryApplyChanges(inputs.Project.Solution).Should().BeTrue();
+        (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!)).Should().ContainSingle();
+        var changed = workspace.CurrentSolution.WithAdditionalDocumentText(inputs.Id,
+            SourceText.From(valid.Replace("Reason =", fields + ", Reason =", StringComparison.Ordinal)));
         workspace.TryApplyChanges(changed).Should().BeTrue();
-        var actions = await Actions(workspace.CurrentSolution.GetDocument(document.Id)!);
-        if (offered) actions.Should().ContainSingle().Which.Title.Should().Contain("Sample.Infra.Databases.Sales.ReadContext");
-        else actions.Should().BeEmpty();
+        (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!)).Should().BeEmpty();
     }
 
     [Theory]

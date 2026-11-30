@@ -4,6 +4,9 @@
     <Compile Include="../Shared/Program.cs" Link="Program.cs" />
     <Content Include="../Shared/Index.cshtml" Link="Pages/Index.cshtml" />
     <DrnConventionOwnership Include="Consumer.AppProgram" Kind="Entity" Domain="Shop" Subdomain="Sales" />
+    <DrnConventionOwnership Include="Consumer.ConsumerModule" Kind="Value" Domain="Shop" />
+    <DrnConventionOwnership Include="Consumer.Controllers.ItemsController" Kind="Entity" Subdomain="Sales" />
+    <DrnConventionOwnership Include="Consumer.PathProbe" Kind="Value" />
     <DrnConventionContext Include="Consumer.LegacyContext" Domain="Store" Subdomain="Inventory" />
   </ItemGroup>
   <Target Name="ValidateRetiredConventionFields" AfterTargets="_PrepareDrnConventionInputs">
@@ -17,8 +20,12 @@
                        Condition="'%(_DrnConventionInput.Identity)' == 'DRN.Conventions.Context' and
                                   '%(_DrnConventionInput._Parameter1)' == 'Consumer.LegacyContext' and
                                   '%(_DrnConventionInput.Domain)' == 'Store' and '%(_DrnConventionInput.Subdomain)' == 'Inventory'" />
+      <_FixtureExportedKinds Include="@(_DrnConventionProject)"
+                             Condition="$([System.String]::Copy('%(_DrnConventionProject._Parameter1)').StartsWith('DRN.Conventions.Ownership.'))" />
     </ItemGroup>
     <Error Condition="'@(_FixtureOwnership->Count())' != '1' or '@(_FixtureContext->Count())' != '1'"
            Text="Retired Domain and Subdomain fields must reach the convention input parser for both project items." />
+    <Error Condition="'@(_FixtureExportedKinds->'%(_Parameter1)=%(_Parameter2)')' != 'DRN.Conventions.Ownership.Consumer.PathProbe.Kind=Value'"
+           Text="Only the Kind-only ownership item should reach the producer assembly metadata." />
   </Target>
 </Project>

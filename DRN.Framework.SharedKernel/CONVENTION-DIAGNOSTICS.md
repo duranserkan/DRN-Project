@@ -306,11 +306,11 @@ Use an exact legacy exception when operational identity prevents renaming. No re
 
 Roslyn category: `DRN.Conventions.Structure`.
 
-> Context '{0}' has no valid {1} destination. Set {1}="{2}" on its DrnConventionContext item, or provide a Reason for an alternate destination.
+> Context 'SalesContext' has no valid Repositories destination. Set Repositories="Databases/Sales/Repositories" on its DrnConventionContext item, or provide a Reason for an alternate destination.
 
 For a context in `Sample.Infra.Databases.Sales`, the inferred directories are `Databases/Sales/Repositories` and `Databases/Sales/Migrations`. All handwritten context partials must agree on the logical home. The checks use Compile/Link paths and respect split-role path prefixes.
 
-Repository inference applies to contexts exposing aggregate DbSets, including inherited sets. Migration inference applies when associated migration/snapshot artifacts exist. Explicit repository and migration destinations are validated even without artifacts. Empty contexts need no destination metadata.
+Repository inference applies to contexts exposing aggregate DbSets, including inherited sets. Migration inference applies when associated migration/snapshot artifacts exist. Explicit repository and migration destinations are validated even without artifacts. A context without an inferred owner may omit these destinations. Each explicit destination on such a context needs a valid project-relative path and a `Reason`.
 
 Alternate, conflicting or unavailable logical homes require an explicit destination. Alternate destinations require a `Reason`. A separate migrations assembly requires explicit migration destination metadata. Explicit overrides do not waive folder, ownership or migration-association checks. No analyzer action generates migrations or changes a database.
 

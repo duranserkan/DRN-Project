@@ -115,21 +115,21 @@ internal sealed partial class ConventionFacts
         return placement.Role == ConventionArchitecture.Domain;
     }
 
-    internal (string Role, string RelativeDirectory) ResolveDirectoryRole(string directory)
+    internal (string Role, string RelativeDirectory, string PathPrefix) ResolveDirectoryRole(string directory)
     {
         foreach (var invalid in _invalidRoles)
         {
             var prefix = ConventionProject.NormalizeSeparators(invalid.Get(ConventionInputSyntax.LogicalPathPrefixField));
             if (prefix.Length > 0 && (directory == prefix || directory.StartsWith(prefix + "/", StringComparison.Ordinal)))
-                return ("", "");
+                return ("", "", "");
         }
         foreach (var mapping in _roles)
         {
             var prefix = ConventionProject.NormalizeSeparators(mapping.Get(ConventionInputSyntax.LogicalPathPrefixField));
             if (directory != prefix && !directory.StartsWith(prefix + "/", StringComparison.Ordinal)) continue;
-            return (mapping.Identity, directory.Length == prefix.Length ? "" : directory[(prefix.Length + 1)..]);
+            return (mapping.Identity, directory.Length == prefix.Length ? "" : directory[(prefix.Length + 1)..], prefix);
         }
-        return (Project.Role, directory);
+        return (Project.Role, directory, "");
     }
 
     internal void ReportIncompleteContract(ISymbol reportingSymbol, ISymbol member, Location location)
@@ -349,7 +349,7 @@ internal sealed partial class ConventionFacts
     {
         Cancellation.ThrowIfCancellationRequested();
         if (_generatedTrees.TryGetValue(tree, out var cached)) return cached;
-        var result = GeneratedSource.IsGenerated(tree, Compilation, Options, Cancellation);
+        var result = GeneratedSource.IsGenerated(tree, Compilation.Options, Options, Cancellation);
         Cancellation.ThrowIfCancellationRequested();
         _generatedTrees.Add(tree, result);
         return result;
@@ -448,11 +448,12 @@ internal sealed partial class ConventionFacts
         if (type.TypeKind == TypeKind.Error || type.ContainingAssembly is null) return null;
         _ = DeclaredKind(type);
         if (HasInvalidOwner(type)) return null;
+        if (type.ContainingType is { } containing) return Owner(containing);
         var local = IsLocal(type);
         var project = local ? Project : ReferenceProject(type.ContainingAssembly);
         var role = Role(type);
         if (project is null || role.Role.Length == 0) return null;
-        var placement = local ? InferFolderOwner(type, role.Role, project) : null;
+        var placement = local ? InferFolderOwner(type, role.Role, role.PathPrefix, project) : null;
         placement ??= InferNamespaceOwner(type, role.Role, role.Namespace, project);
         if (placement is not { } inferred) return null;
         return new(type.ContainingAssembly.Name, inferred.Domain, inferred.Subdomain, role.Role, role.Namespace,
@@ -508,14 +509,15 @@ internal sealed partial class ConventionFacts
             : 0;
 
     private (string Domain, string Subdomain, bool HasFolderDomain)? InferFolderOwner(
-        INamedTypeSymbol type, string role, ConventionProject project)
+        INamedTypeSymbol type, string role, string pathPrefix, ConventionProject project)
     {
         (string Domain, string Subdomain, bool HasFolderDomain)? owner = null;
         foreach (var reference in type.DeclaringSyntaxReferences)
         {
-            if (LogicalDirectory(reference.SyntaxTree) is not { } home || IsGenerated(reference.SyntaxTree)) continue;
-            var (folderRole, directory) = ResolveDirectoryRole(home.Directory);
-            if (folderRole != role || directory.Length == 0) return null;
+            if (IsGenerated(reference.SyntaxTree)) continue;
+            if (LogicalDirectory(reference.SyntaxTree) is not { } home) return null;
+            var (folderRole, directory, folderPrefix) = ResolveDirectoryRole(home.Directory);
+            if (folderRole != role || folderPrefix != pathPrefix || directory.Length == 0) return null;
             var placement = InferPlacement(type, role, directory.Split('/'), project);
             // Conflicting partial homes are checked individually against their common namespace.
             if (placement is not { } candidate || !SyntaxFacts.IsValidIdentifier(candidate.Subdomain) ||

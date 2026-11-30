@@ -700,6 +700,26 @@ public sealed class ConventionContextTests
         facts.Diagnostics.Count(item => item.Id == "DRNSTRUCTURE003").Should().Be(invalid ? 1 : 0);
     }
 
+    [Theory]
+    [DataInlineUnit("Repositories", "", "", false)]
+    [DataInlineUnit("Repositories", "Legacy/Repositories", "", true)]
+    [DataInlineUnit("Repositories", "Legacy/Repositories", "Existing repository folder", false)]
+    [DataInlineUnit("Migrations", "Legacy/Migrations", "", true)]
+    [DataInlineUnit("Migrations", "Legacy/Migrations", "Existing migrations", false)]
+    [DataInlineUnit("Migrations", "../Migrations", "Existing migrations", true)]
+    public void Context_Without_An_Owner_Should_Validate_Only_Explicit_Destinations(string kind, string path, string reason, bool invalid)
+    {
+        var input = new ConventionInput("Context", "Sample.Infra.StoreContext",
+            ImmutableDictionary<string, string>.Empty.Add(kind, path).Add("Reason", reason), Location.None);
+        var source = ContextSource("StoreContext").Replace("namespace Sample.Infra.Databases.QA;", "namespace Sample.Infra;", StringComparison.Ordinal);
+        var facts = Facts(Compilation(source, "StoreContext.cs"), input, PathInput("StoreContext.cs", "StoreContext.cs"));
+        facts.Owner(facts.Compilation.GetTypeByMetadataName("Sample.Infra.StoreContext")!).Should().BeNull();
+        ConventionContextAnalysis.Analyze(facts);
+        var diagnostics = facts.Diagnostics.Where(item => item.Id == "DRNSTRUCTURE003");
+        if (invalid) diagnostics.Should().ContainSingle().Which.GetMessage().Should().Contain($"Set {kind} to a project-relative path and provide a Reason");
+        else diagnostics.Should().BeEmpty();
+    }
+
     [Fact]
     public void Split_Role_And_Link_Paths_Should_Supply_Conventional_Destinations()
     {

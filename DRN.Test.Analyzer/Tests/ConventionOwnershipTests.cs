@@ -394,6 +394,39 @@ public sealed class ConventionOwnershipTests
         diagnostic.AdditionalLocations[0].SourceTree!.GetText().ToString(diagnostic.AdditionalLocations[0].SourceSpan).Should().Be("Thing");
     }
 
+    [Theory]
+    [DataInlineUnit("More.cs", null, "Sales")]
+    [DataInlineUnit("More.g.cs", null, "Inventory")]
+    [DataInlineUnit("More.cs", "Inventory/Reader.More.cs", "Inventory")]
+    [DataInlineUnit("More.cs", "Sales/Reader.More.cs", "Sales")]
+    public void Partial_Reader_And_Its_Nested_Helper_Should_Share_The_Resolved_Boundary(
+        string secondFile, string? secondHome, string expectedOwner)
+    {
+        var compilation = Compilation("""
+            namespace Sample.Domain.Sales;
+            public partial class Reader { public class Helper { public Sample.Domain.Inventory.Item Read() => new(); } }
+            """, "Reader.cs").AddSyntaxTrees(
+            CSharpSyntaxTree.ParseText("namespace Sample.Domain.Sales; public partial class Reader;", path: secondFile),
+            CSharpSyntaxTree.ParseText("""
+                namespace Sample.Domain.Inventory;
+                public class Item : DRN.Framework.SharedKernel.Domain.SourceKnownEntity
+                { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
+                """, path: "Item.cs"));
+        compilation.AssertNoCompilerErrors();
+        var paths = new List<ConventionInput> { PathInput("Reader.cs", "Inventory/Reader.cs"), PathInput("Item.cs", "Inventory/Item/Item.cs") };
+        if (secondHome is not null) paths.Add(PathInput(secondFile, secondHome));
+        var facts = new ConventionFacts(compilation, Project(compilation), new([.. paths], []),
+            AnalyzerTestCompilation.EmptyOptionsProvider, CancellationToken.None);
+        var reader = compilation.GetTypeByMetadataName("Sample.Domain.Sales.Reader")!;
+        facts.Owner(reader)!.Subdomain.Should().Be(expectedOwner);
+        facts.Owner(reader.GetTypeMembers("Helper").Single()).Should().Be(facts.Owner(reader));
+        ConventionBoundaryAnalysis.Analyze(facts);
+        facts.Diagnostics.Count(item => item.Id == "DRNOWNERSHIP002").Should().Be(expectedOwner == "Inventory" ? 0 : 1);
+    }
+
+    private static ConventionInput PathInput(string file, string logicalPath) =>
+        new("Path", file, ImmutableDictionary<string, string>.Empty.Add("LogicalPath", logicalPath), Location.None);
+
     private static ConventionFacts Facts(string source, string? logicalPath, params ConventionInput[] extra)
     {
         var compilation = Compilation(source, "/outside/linked.cs");

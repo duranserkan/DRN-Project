@@ -128,7 +128,7 @@ public sealed class SourceKnownEntityTypeAnalyzer : DiagnosticAnalyzer
     private static Location AttributeLocation(SymbolAnalysisContext context, AttributeData attribute, Location fallback)
     {
         if (attribute.ApplicationSyntaxReference is { } reference && (reference.SyntaxTree == fallback.SourceTree ||
-            !GeneratedSource.IsGenerated(reference.SyntaxTree, context.Compilation, context.Options.AnalyzerConfigOptionsProvider, context.CancellationToken)))
+            !GeneratedSource.IsGenerated(reference.SyntaxTree, context.Compilation.Options, context.Options.AnalyzerConfigOptionsProvider, context.CancellationToken)))
             return reference.GetSyntax(context.CancellationToken).GetLocation();
         return fallback;
     }

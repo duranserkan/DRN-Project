@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using DRN.Framework.SharedKernel.Analyzers.Conventions;
+using DRN.Framework.SharedKernel.Analyzers.Shared;
 
 namespace DRN.Framework.SharedKernel.CodeFixes;
 
@@ -98,7 +99,7 @@ internal static class CodeFixSymbolFacts
 
     [SuppressMessage("SonarQube", "S3267", Justification = "Iterating DeclaringSyntaxReferences directly avoids a projection iterator and preserves cancellation before each syntax tree lookup.")]
     internal static bool HasLogicalHome(Project project, INamedTypeSymbol type, string directory,
-        CompilationUnitSyntax inputs, CancellationToken token)
+        CompilationUnitSyntax inputs, CancellationToken token, bool handwrittenOnly = false)
     {
         var comparer = StringComparer.FromComparison(ConventionGenerationPreflight.RootComparison);
         var sourcePaths = new HashSet<string>(comparer);
@@ -106,12 +107,15 @@ internal static class CodeFixSymbolFacts
         foreach (var reference in type.DeclaringSyntaxReferences)
         {
             token.ThrowIfCancellationRequested();
+            if (handwrittenOnly && GeneratedSource.IsGenerated(reference.SyntaxTree, project.CompilationOptions,
+                    project.AnalyzerOptions.AnalyzerConfigOptionsProvider, token)) continue;
             var document = project.GetDocument(reference.SyntaxTree);
             if (document is null || document.Folders.Count > 0 && string.Join("/", document.Folders) != directory) return false;
             var path = reference.SyntaxTree.FilePath.Replace('\\', '/');
             sourcePaths.Add(path);
             if (document.Folders.Count == 0) needsPhysicalHome.Add(path);
         }
+        if (sourcePaths.Count == 0) return false;
         foreach (var attribute in inputs.AttributeLists.SelectMany(list => list.Attributes))
         {
             token.ThrowIfCancellationRequested();
@@ -260,7 +264,7 @@ internal static class CodeFixSymbolFacts
         var owner = ResolveNamespaceOwnerKey(type, projectInfo.Namespace, projectInfo.Layout);
         if (owner is null) return null;
         var directory = type.ContainingNamespace.ToDisplayString()[(projectInfo.Namespace.Length + 1)..].Replace('.', '/');
-        return HasLogicalHome(project, type, directory, inputs, token) ? owner : null;
+        return HasLogicalHome(project, type, directory, inputs, token, handwrittenOnly: true) ? owner : null;
     }
 
     internal static OwnerKey? ResolveDatabaseOwner(INamedTypeSymbol context, string rootNamespace,

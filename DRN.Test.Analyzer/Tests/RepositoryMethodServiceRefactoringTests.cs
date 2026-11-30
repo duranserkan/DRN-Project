@@ -79,6 +79,52 @@ public sealed class RepositoryMethodServiceRefactoringTests
         else actions.Should().BeEmpty();
     }
 
+    [Theory]
+    [DataInlineUnit("Order", "Entity", true)]
+    [DataInlineUnit("Order", "Value", false)]
+    [DataInlineUnit("IOrderRepository", "Entity", true)]
+    [DataInlineUnit("IOrderRepository", "Value", false)]
+    public async Task Forwarding_Service_Should_Respect_Target_Classification(string target, string kind, bool offered)
+    {
+        using var workspace = new AdhocWorkspace();
+        var repository = Create(workspace);
+        (await Actions(repository)).Should().ContainSingle();
+        var application = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Application");
+        var inputs = application.AddAdditionalDocument("DrnConventionInputs.g.cs", $$"""
+            [assembly: DRN.Conventions.Version("1")]
+            [assembly: DRN.Conventions.Ownership("Sample.Domain.QA.Orders.{{target}}", Kind = "{{kind}}")]
+            """);
+        workspace.TryApplyChanges(inputs.Project.Solution).Should().BeTrue();
+        (await Actions(workspace.CurrentSolution.GetDocument(repository.Id)!)).Should().HaveCount(offered ? 1 : 0);
+    }
+
+    [Theory]
+    [DataInlineUnit("Order.cs", "More.g.cs", null, true)]
+    [DataInlineUnit("Order.g.cs", "More.g.cs", null, false)]
+    [DataInlineUnit("Order.cs", "More.cs", "QA/Orders", true)]
+    [DataInlineUnit("Order.cs", "More.cs", "Billing/Orders", false)]
+    public async Task Forwarding_Service_Should_Require_Consistent_Handwritten_Aggregate_Parts(
+        string entityFile, string partFile, string? linkedFolder, bool offered)
+    {
+        using var workspace = new AdhocWorkspace();
+        var repository = Create(workspace);
+        var source = (await repository.GetTextAsync()).ToString().Replace(OrderDeclaration, "", StringComparison.Ordinal);
+        var domain = repository.WithText(SourceText.From(source)).Project;
+        const string ns = "namespace Sample.Domain.QA.Orders; ";
+        domain = domain.AddDocument(entityFile, ns + OrderDeclaration.Replace("public class", "public partial class", StringComparison.Ordinal),
+            filePath: SourcePath("Sample.Domain", "QA", "Orders", entityFile)).Project;
+        var partPath = "Sample.Domain/Generated/" + partFile;
+        domain = domain.AddDocument(partFile, ns + "public partial class Order;", filePath: SourcePath(partPath)).Project;
+        if (linkedFolder is not null)
+            domain = domain.AddAdditionalDocument("DrnConventionInputs.g.cs", $$"""
+                [assembly: DRN.Conventions.Version("1")]
+                [assembly: DRN.Conventions.Path({{SourcePathLiteral(partPath)}}, LogicalPath = "{{linkedFolder}}/{{partFile}}")]
+                """).Project;
+        (await domain.GetCompilationAsync())!.AssertNoCompilerErrors();
+        workspace.TryApplyChanges(domain.Solution).Should().BeTrue();
+        (await Actions(workspace.CurrentSolution.GetDocument(repository.Id)!)).Should().HaveCount(offered ? 1 : 0);
+    }
+
     [Fact]
     public async Task Target_Without_Transient_Registration_Support_Should_Not_Offer_A_Service()
     {

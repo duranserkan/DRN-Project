@@ -91,7 +91,7 @@ internal static class ConventionDiagnosticDescriptors
         "Context '{0}' must have a nonempty name ending in 'Context'.", ContextArea);
 
     internal static readonly DiagnosticDescriptor Destination = Create("DRNSTRUCTURE003", "Declare conventional context destinations",
-        "Context '{0}' has no valid {1} destination. Set {1}=\"{2}\" on its DrnConventionContext item, or provide a Reason for an alternate destination.", StructureArea);
+        "Context '{0}' has no valid {1} destination. {2}", StructureArea);
 
     internal static readonly DiagnosticDescriptor RoleSuffix = Create("DRNSTRUCTURE004", "Use the semantic role suffix",
         "Rename '{0}' to end with '{1}' and include a name before the suffix.", StructureArea);

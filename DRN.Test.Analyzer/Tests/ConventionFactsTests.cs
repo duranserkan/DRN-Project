@@ -80,6 +80,21 @@ public sealed class ConventionFactsTests
         facts.Diagnostics.Should().BeEmpty();
     }
 
+    [Theory]
+    [DataInlineUnit("Sample.Storage.QA", "Primary/Databases/Sales", "Sales")]
+    [DataInlineUnit("Sample.Storage.QA", "Secondary/Databases/Sales", "QA")]
+    [DataInlineUnit("Sample.Storage.QA", "Databases/Sales", "QA")]
+    [DataInlineUnit("Sample.Infra.QA", "Secondary/Databases/Sales", "QA")]
+    public void Folder_Owner_Should_Use_Only_The_Namespace_Selected_Role_Mapping(string ns, string folder, string expected)
+    {
+        var compilation = Compilation($"namespace {ns}; public class Model;", "Model.cs");
+        var path = new ConventionInput("Path", "Model.cs", ImmutableDictionary<string, string>.Empty
+            .Add("LogicalPath", folder + "/Model.cs"), Location.None);
+        var facts = Facts(compilation, Role("Infra", "Sample.Storage", "Primary"), Role("Infra", "Sample.Archive", "Secondary"), path);
+        facts.Owner(compilation.GetTypeByMetadataName(ns + ".Model")!)!.Subdomain.Should().Be(expected);
+        facts.Diagnostics.Should().BeEmpty();
+    }
+
     [Fact]
     public void Cached_Locations_Should_Keep_Logical_Path_Order_And_Observe_Cancellation()
     {
