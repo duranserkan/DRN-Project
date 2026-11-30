@@ -674,17 +674,63 @@ public sealed class RepositoryPairRefactoringTests
     }
 
     [Theory]
-    [DataInlineUnit("Domain = \"Sample\", Subdomain = \"QA\"", false)]
-    [DataInlineUnit("Domain = \"Other\", Subdomain = \"QA\", Reason = \"Other domain\"", false)]
-    [DataInlineUnit("Domain = \"Sample\"", false)]
-    public async Task Context_Input_Domain_Should_Be_Validated_For_Repository_Pair(string extraFields, bool offered)
+    [DataInlineUnit("Domain = \"Sample\", Subdomain = \"QA\"")]
+    [DataInlineUnit("Domain = \"Other\", Subdomain = \"QA\", Reason = \"Other domain\"")]
+    [DataInlineUnit("Domain = \"Sample\"")]
+    public async Task Context_Input_Domain_Should_Be_Validated_For_Repository_Pair(string extraFields)
     {
         using var workspace = new AdhocWorkspace();
         var entity = CreateDocuments(workspace, destination: false);
+        (await Actions(entity)).Should().ContainSingle();
         var infra = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Infra");
         var input = infra.AddAdditionalDocument("DrnConventionInputs.g.cs", $$"""
             [assembly: DRN.Conventions.Version("1")]
             [assembly: DRN.Conventions.Context("Sample.Infra.Databases.QA.QAContext", Repositories = "Databases/QA/Repositories", {{extraFields}})]
+            """, filePath: SourcePath("Sample.Infra/obj/DrnConventionInputs.g.cs"));
+        workspace.TryApplyChanges(input.Project.Solution).Should().BeTrue();
+        (await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!)).Should().BeEmpty();
+    }
+
+    [Theory]
+    [DataInlineUnit("More.g.cs", true)]
+    [DataInlineUnit("More.cs", false)]
+    public async Task Generated_Entity_Partials_Should_Not_Block_Repository_Pair_Or_Bundle(string partFile, bool offered)
+    {
+        using var workspace = new AdhocWorkspace();
+        var entity = CreateDocuments(workspace);
+        var partialSource = EntitySource.Replace("public class OrderEntity", "public partial class OrderEntity", StringComparison.Ordinal);
+        var updated = entity.WithText(SourceText.From(partialSource)).Project
+            .AddDocument(partFile, "namespace Sample.Domain.QA.Order; public partial class OrderEntity;",
+                filePath: SourcePath("Sample.Domain/Generated/" + partFile));
+        workspace.TryApplyChanges(updated.Project.Solution).Should().BeTrue();
+        var current = workspace.CurrentSolution.GetDocument(entity.Id)!;
+        (await current.Project.GetCompilationAsync())!.AssertNoCompilerErrors();
+        var pairActions = await Actions(current);
+        var bundleActions = await Actions(current, bundles: true);
+        if (!offered)
+        {
+            pairActions.Should().BeEmpty();
+            bundleActions.Should().BeEmpty();
+            return;
+        }
+        pairActions.Should().ContainSingle();
+        var changed = await bundleActions.Should().ContainSingle().Which.GetChangedSolutionAsync();
+        foreach (var project in changed.Projects)
+            (await project.GetCompilationAsync())!.AssertNoCompilerErrors();
+    }
+
+    [Theory]
+    [DataInlineUnit("Entity", true)]
+    [DataInlineUnit("Value", false)]
+    public async Task Context_Declared_As_Value_Should_Decline_Repository_Pair(string kind, bool offered)
+    {
+        using var workspace = new AdhocWorkspace();
+        var entity = CreateDocuments(workspace, destination: false);
+        (await Actions(entity)).Should().ContainSingle();
+        var infra = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Infra");
+        var input = infra.AddAdditionalDocument("DrnConventionInputs.g.cs", $$"""
+            [assembly: DRN.Conventions.Version("1")]
+            [assembly: DRN.Conventions.Ownership("Sample.Infra.Databases.QA.QAContext", Kind = "{{kind}}")]
             """, filePath: SourcePath("Sample.Infra/obj/DrnConventionInputs.g.cs"));
         workspace.TryApplyChanges(input.Project.Solution).Should().BeTrue();
         var actions = await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!);

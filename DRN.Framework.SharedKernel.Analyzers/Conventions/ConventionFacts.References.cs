@@ -9,13 +9,10 @@ internal sealed partial class ConventionFacts
         type = type.OriginalDefinition;
         if (type.TypeKind == TypeKind.Error || type.ContainingAssembly is not { } assembly) return "";
         Dictionary<string, string>? kinds = null;
-        if (!IsLocal(type))
+        if (!IsLocal(type) && !_referenceKinds.TryGetValue(assembly, out kinds))
         {
-            if (!_referenceKinds.TryGetValue(assembly, out kinds))
-            {
-                kinds = ReadReferenceKinds(assembly);
-                _referenceKinds.Add(assembly, kinds);
-            }
+            kinds = ReadReferenceKinds(assembly);
+            _referenceKinds.Add(assembly, kinds);
         }
         if (_ownership.Count == 0 && kinds is not { Count: > 0 }) return "";
         if (HasInvalidOwner(type)) return "";

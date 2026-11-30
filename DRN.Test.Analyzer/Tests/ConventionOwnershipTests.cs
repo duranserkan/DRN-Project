@@ -424,6 +424,58 @@ public sealed class ConventionOwnershipTests
         facts.Diagnostics.Count(item => item.Id == "DRNOWNERSHIP002").Should().Be(expectedOwner == "Inventory" ? 0 : 1);
     }
 
+    [Fact]
+    public void Nested_Type_Should_Inherit_Invalid_Owner_Suppression_From_Containing_Type()
+    {
+        var compilation = Compilation("""
+            namespace Sample.Domain.QA;
+            public class Container
+            {
+                public class NestedEntity : DRN.Framework.SharedKernel.Domain.SourceKnownEntity
+                {
+                    public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this);
+                }
+            }
+            """, "QA/Container.cs");
+        compilation.AssertNoCompilerErrors();
+        var invalidOwner = new ConventionInput("Ownership", "Sample.Domain.QA.Container",
+            ImmutableDictionary<string, string>.Empty.Add("Kind", "Invalid"), Location.None);
+        var facts = new ConventionFacts(compilation, Project(compilation),
+            new([invalidOwner, PathInput("QA/Container.cs", "QA/Container.cs")], []),
+            AnalyzerTestCompilation.EmptyOptionsProvider, CancellationToken.None);
+        ConventionOwnershipAnalysis.Analyze(facts);
+        var nested = compilation.GetTypeByMetadataName("Sample.Domain.QA.Container+NestedEntity")!;
+        facts.HasInvalidOwner(nested).Should().BeTrue();
+        facts.Owner(nested).Should().BeNull();
+        facts.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNCONVENTIONINPUT001");
+    }
+
+    [Theory]
+    [DataInlineUnit("Domain", "Sample.Domain", "Sales/Order/OrderEntity.cs",
+        "public class OrderEntity : DRN.Framework.SharedKernel.Domain.AggregateRoot { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }",
+        "Sales/Order", "Sample.Domain.Sales.Order")]
+    [DataInlineUnit("Domain", "Sample.Domain.QA", "Sales/Order/OrderEntity.cs",
+        "public class OrderEntity : DRN.Framework.SharedKernel.Domain.AggregateRoot { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }",
+        "Sales/Order", "Sample.Domain.Sales.Order")]
+    [DataInlineUnit("Infra", "Sample.Infra.Sales", "Databases/Sales/SalesContext.cs",
+        "public class SalesContext() : DRN.Framework.EntityFramework.Context.DrnContext<SalesContext>(null);",
+        "Databases/Sales", "Sample.Infra.Databases.Sales")]
+    public void Folder_Inferred_Placement_Should_Suggest_Agreed_Logical_Directory_And_Namespace(
+        string role, string ns, string logicalPath, string declaration, string expectedDirectory, string expectedNamespace)
+    {
+        var root = "Sample." + role;
+        var compilation = Compilation($"namespace {ns}; {declaration}", logicalPath).WithAssemblyName(root);
+        if (role == "Infra")
+            compilation = compilation.AddReferences(AnalyzerTestCompilation.EntityFrameworkReference, AnalyzerTestCompilation.UtilsReference);
+        compilation.AssertNoCompilerErrors();
+        var project = new ConventionProject(true, root, role, root, compilation.AssemblyName!, []);
+        var facts = new ConventionFacts(compilation, project, new([PathInput(logicalPath, logicalPath)], []),
+            AnalyzerTestCompilation.EmptyOptionsProvider, CancellationToken.None);
+        ConventionOwnershipAnalysis.Analyze(facts);
+        var diagnostic = facts.Diagnostics.Should().ContainSingle(item => item.Id == "DRNSTRUCTURE001").Which;
+        diagnostic.GetMessage().Should().Contain($"'{expectedDirectory}'").And.Contain($"'{expectedNamespace}'");
+    }
+
     private static ConventionInput PathInput(string file, string logicalPath) =>
         new("Path", file, ImmutableDictionary<string, string>.Empty.Add("LogicalPath", logicalPath), Location.None);
 

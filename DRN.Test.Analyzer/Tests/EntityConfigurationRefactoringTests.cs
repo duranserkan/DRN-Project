@@ -623,19 +623,72 @@ public sealed class EntityConfigurationRefactoringTests
     }
 
     [Theory]
-    [DataInlineUnit("Domain = \"Sample\", Subdomain = \"QA\"", false)]
-    [DataInlineUnit("Domain = \"Other\", Subdomain = \"QA\", Reason = \"Other domain\"", false)]
-    [DataInlineUnit("Domain = \"Sample\"", false)]
-    public async Task Context_Input_Domain_Should_Be_Validated_For_Configuration_Offer(string fields, bool offered)
+    [DataInlineUnit("Domain = \"Sample\", Subdomain = \"QA\"")]
+    [DataInlineUnit("Domain = \"Other\", Subdomain = \"QA\", Reason = \"Other domain\"")]
+    [DataInlineUnit("Domain = \"Sample\"")]
+    public async Task Context_Input_Domain_Should_Be_Validated_For_Configuration_Offer(string fields)
     {
         using var workspace = new AdhocWorkspace();
         var entity = CreateDocuments(workspace);
+        (await Actions(entity)).Should().ContainSingle();
         var input = entity.Project.AddAdditionalDocument("DrnConventionInputs.g.cs", $$"""
             [assembly: DRN.Conventions.Version("1")]
             [assembly: DRN.Conventions.Context("Sample.Infra.Databases.QA.QAContext", {{fields}})]
             """);
         workspace.TryApplyChanges(input.Project.Solution).Should().BeTrue();
+        (await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!)).Should().BeEmpty();
+    }
+
+    [Theory]
+    [DataInlineUnit("Entity", true)]
+    [DataInlineUnit("Value", false)]
+    public async Task Context_Declared_As_Value_Should_Decline_Configuration(string kind, bool offered)
+    {
+        using var workspace = new AdhocWorkspace();
+        var entity = CreateDocuments(workspace);
+        (await Actions(entity)).Should().ContainSingle();
+        var input = entity.Project.AddAdditionalDocument("DrnConventionInputs.g.cs", $$"""
+            [assembly: DRN.Conventions.Version("1")]
+            [assembly: DRN.Conventions.Ownership("Sample.Infra.Databases.QA.QAContext", Kind = "{{kind}}")]
+            """);
+        workspace.TryApplyChanges(input.Project.Solution).Should().BeTrue();
         var actions = await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!);
+        if (offered) actions.Should().ContainSingle();
+        else actions.Should().BeEmpty();
+    }
+
+    [Theory]
+    [DataInlineUnit("Entity", true)]
+    [DataInlineUnit("Value", false)]
+    public async Task Non_Domain_Loaded_Project_Value_Classification_Should_Decline_Configuration(
+        string kind, bool offered)
+    {
+        using var workspace = new AdhocWorkspace();
+        var shared = AddDomainProject(workspace, "Sample.SharedKernel");
+        var entityDoc = shared.AddDocument("User.cs", """
+            namespace Sample.Domain.QA;
+            public class User : DRN.Framework.SharedKernel.Domain.SourceKnownEntity { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
+            """, filePath: SourcePath("Sample.SharedKernel", "QA", "User.cs"));
+        var sharedInputs = entityDoc.Project.AddAdditionalDocument("DrnConventionInputs.g.cs", $$"""
+            [assembly: DRN.Conventions.Version("1")]
+            [assembly: DRN.Conventions.Ownership("Sample.Domain.QA.User", Kind = "{{kind}}")]
+            """);
+        workspace.TryApplyChanges(sharedInputs.Project.Solution).Should().BeTrue();
+
+        var infra = AddInfraProject(workspace, domainProjectId: shared.Id)
+            .AddDocument("QAContext.cs", """
+                namespace Sample.Infra.Databases.QA;
+                public class QAContext : DRN.Framework.EntityFramework.Context.DrnContext<QAContext>
+                {
+                    public QAContext() : base(null) { }
+                    public Microsoft.EntityFrameworkCore.DbSet<Sample.Domain.QA.User> Users { get; set; }
+                }
+                """, filePath: SourcePath("Sample.Infra", "Databases", "QA", "QAContext.cs")).Project;
+        workspace.TryApplyChanges(infra.Solution).Should().BeTrue();
+
+        (await workspace.CurrentSolution.GetProject(shared.Id)!.GetCompilationAsync())!.AssertNoCompilerErrors();
+        (await workspace.CurrentSolution.GetProject(infra.Id)!.GetCompilationAsync())!.AssertNoCompilerErrors();
+        var actions = await Actions(workspace.CurrentSolution.GetDocument(entityDoc.Id)!);
         if (offered) actions.Should().ContainSingle();
         else actions.Should().BeEmpty();
     }
@@ -791,6 +844,42 @@ public sealed class EntityConfigurationRefactoringTests
                     public Microsoft.EntityFrameworkCore.DbSet<Sample.Domain.QA.User> Users { get; set; }
                 }
                 """, filePath: SourcePath(infraName, "Databases", "QA", "QAContext.cs")).Project;
+        workspace.TryApplyChanges(infra.Solution).Should().BeTrue();
+
+        (await workspace.CurrentSolution.GetProject(domain.Id)!.GetCompilationAsync())!.AssertNoCompilerErrors();
+        (await workspace.CurrentSolution.GetProject(infra.Id)!.GetCompilationAsync())!.AssertNoCompilerErrors();
+        var actions = await Actions(workspace.CurrentSolution.GetDocument(entityDoc.Id)!);
+        if (offered) actions.Should().ContainSingle();
+        else actions.Should().BeEmpty();
+    }
+
+    [Theory]
+    [DataInlineUnit("Entity", true)]
+    [DataInlineUnit("Value", false)]
+    public async Task Project_Referenced_Domain_Inputs_Should_Permit_Only_An_Entity_For_Configuration(
+        string kind, bool offered)
+    {
+        using var workspace = new AdhocWorkspace();
+        var domain = AddDomainProject(workspace);
+        var entityDoc = domain.AddDocument("User.cs", """
+            namespace Sample.Domain.QA;
+            public class User : DRN.Framework.SharedKernel.Domain.SourceKnownEntity { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
+            """, filePath: SourcePath("Sample.Domain", "QA", "User.cs"));
+        var domainInputs = entityDoc.Project.AddAdditionalDocument("DrnConventionInputs.g.cs", $$"""
+            [assembly: DRN.Conventions.Version("1")]
+            [assembly: DRN.Conventions.Ownership("Sample.Domain.QA.User", Kind = "{{kind}}")]
+            """);
+        workspace.TryApplyChanges(domainInputs.Project.Solution).Should().BeTrue();
+
+        var infra = AddInfraProject(workspace, domainProjectId: domain.Id)
+            .AddDocument("QAContext.cs", """
+                namespace Sample.Infra.Databases.QA;
+                public class QAContext : DRN.Framework.EntityFramework.Context.DrnContext<QAContext>
+                {
+                    public QAContext() : base(null) { }
+                    public Microsoft.EntityFrameworkCore.DbSet<Sample.Domain.QA.User> Users { get; set; }
+                }
+                """, filePath: SourcePath("Sample.Infra", "Databases", "QA", "QAContext.cs")).Project;
         workspace.TryApplyChanges(infra.Solution).Should().BeTrue();
 
         (await workspace.CurrentSolution.GetProject(domain.Id)!.GetCompilationAsync())!.AssertNoCompilerErrors();

@@ -184,6 +184,7 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
             .Select(item => item.Context).ToArray();
         var contextDirectory = contextNamespace[(home.Namespace.Length + 1)..].Replace('.', '/');
         if (!AreAffectedContextsCompatible(affected, context, resolved, home.Namespace, home.Layout) ||
+            affected.Any(item => IsDeclaredValue(infraInputs, CodeFixSymbolFacts.MetadataName(item), token)) ||
             !affected.All(item => HasLogicalHome(project, item, contextDirectory, infraInputs, token)))
             return null;
         var contextDocument = await ResolveEditableHomeAsync(project, context, rejectSpanErrors: false, token);
@@ -238,7 +239,7 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
     private static async Task<OwnerKey?> EntityOwner(InfraProjectContext infra, Compilation compilation,
         INamedTypeSymbol entity, string entityName, CancellationToken token)
     {
-        var (conventional, assemblyMetadata, loadedProject, valid) = await ResolveConventionalOwnerAsync(infra, compilation, entity, token);
+        var (conventional, assemblyMetadata, loadedProject, valid) = await ResolveConventionalOwnerAsync(infra, compilation, entity, entityName, token);
         if (!valid || conventional is null) return null;
         var metadataExplicitDomain = false;
         if (assemblyMetadata is not null &&
@@ -250,16 +251,16 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
     private static async Task<(OwnerKey? Conventional,
         ConventionGenerationPreflight.AssemblyConventionMetadata? AssemblyMetadata,
         ConventionGenerationPreflight.ProjectMetadata? LoadedProject, bool Valid)> ResolveConventionalOwnerAsync(
-        InfraProjectContext infra, Compilation compilation, INamedTypeSymbol entity, CancellationToken token)
+        InfraProjectContext infra, Compilation compilation, INamedTypeSymbol entity, string entityName, CancellationToken token)
     {
         var declaringProject = await DeclaringProject(infra.Project, compilation, entity, token);
-        if (declaringProject is null || declaringProject.Id == infra.Project.Id)
+        if (declaringProject?.Id == infra.Project.Id)
         {
-            if (declaringProject?.Id == infra.Project.Id)
-            {
-                var localOwner = ResolveInfraSourceOwner(infra, entity, token);
-                return (localOwner, null, null, infra.Layout.Valid);
-            }
+            var localOwner = ResolveInfraSourceOwner(infra, entity, token);
+            return (localOwner, null, null, infra.Layout.Valid);
+        }
+        if (declaringProject is null)
+        {
             var assemblyMetadata = ConventionGenerationPreflight.MetadataFromAssembly(entity.ContainingAssembly);
             if (!assemblyMetadata.Layout.Valid || assemblyMetadata.HasRoleOverrides)
                 return (null, null, null, false);
@@ -270,17 +271,22 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
         var declaringInfo = ConventionGenerationPreflight.ReadProject(declaringProject);
         if (declaringInfo.Role != "Domain")
         {
+            if (!declaringInfo.Layout.Valid) return (null, null, null, false);
+            var declaringInputs = await ReadInputsWithoutRoleOverrideAsync(declaringProject, required: false, token);
+            if (declaringInputs is null || IsDeclaredValue(declaringInputs, entityName, token)) return (null, null, null, false);
+            var declaringAssemblyMetadata = ConventionGenerationPreflight.MetadataFromAssembly(entity.ContainingAssembly);
+            if (declaringAssemblyMetadata.HasRoleOverrides) return (null, null, null, false);
             var nonDomainOwner = ResolveNamespaceOwnerKey(entity, declaringInfo.Namespace, declaringInfo.Layout) ??
                 EntityDomainOwner(entity, declaringInfo.Layout);
-            return (nonDomainOwner, null, null, declaringInfo.Layout.Valid);
+            return (nonDomainOwner, declaringAssemblyMetadata, declaringInfo, true);
         }
         if (!declaringInfo.Layout.Valid || !ValidNamespace(declaringInfo.Namespace)) return (null, null, null, false);
         var domainInputs = await ReadInputsWithoutRoleOverrideAsync(declaringProject, required: false, token);
-        if (domainInputs is null) return (null, null, null, false);
+        if (domainInputs is null || IsDeclaredValue(domainInputs, entityName, token)) return (null, null, null, false);
         var domainAssemblyMetadata = ConventionGenerationPreflight.MetadataFromAssembly(entity.ContainingAssembly);
         if (domainAssemblyMetadata.HasRoleOverrides) return (null, null, null, false);
         var domainCompilation = await declaringProject.GetCompilationAsync(token);
-        var sourceEntity = domainCompilation?.Assembly.GetTypeByMetadataName(MetadataName(entity));
+        var sourceEntity = domainCompilation?.Assembly.GetTypeByMetadataName(entityName);
         var owner = sourceEntity is null ? null : ResolveSourceOwner(declaringProject, sourceEntity, declaringInfo, domainInputs, token);
         return (owner, domainAssemblyMetadata, declaringInfo, true);
     }

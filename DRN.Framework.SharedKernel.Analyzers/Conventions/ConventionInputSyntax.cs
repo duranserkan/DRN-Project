@@ -104,7 +104,7 @@ internal static class ConventionInputSyntax
                 problem = "over the record limit";
                 return false;
             }
-            if (!isAssembly || !TryReadAttributeRecord(attribute, token, out var kind, out var identity, out var fields))
+            if (!isAssembly || !TryReadAttributeRecord(attribute, token, out var kind, out var identity, out var fields, ref problem))
                 return false;
             if (!ValidateVersionRecord(kind, identity, fields, ref versions, ref problem))
                 return false;
@@ -118,7 +118,7 @@ internal static class ConventionInputSyntax
     }
 
     private static bool TryReadAttributeRecord(AttributeSyntax attribute, CancellationToken token,
-        out string kind, out string identity, out Dictionary<string, string> fields)
+        out string kind, out string identity, out Dictionary<string, string> fields, ref string problem)
     {
         kind = Kind(attribute);
         identity = "";
@@ -132,22 +132,30 @@ internal static class ConventionInputSyntax
         identity = parsedIdentity;
         for (var index = 1; index < arguments.Arguments.Count; index++)
         {
-            if (!TryAddAttributeField(kind, arguments.Arguments[index], fields, token))
+            if (!TryAddAttributeField(kind, identity, arguments.Arguments[index], fields, token, ref problem))
                 return false;
         }
         return true;
     }
 
-    private static bool TryAddAttributeField(string kind, AttributeArgumentSyntax argument,
-        Dictionary<string, string> fields, CancellationToken token)
+    private static bool TryAddAttributeField(string kind, string identity, AttributeArgumentSyntax argument,
+        Dictionary<string, string> fields, CancellationToken token, ref string problem)
     {
         if (argument.NameEquals is not { } named || argument.NameColon is not null ||
             FieldValue(argument, token) is not { } value)
             return false;
         var field = named.Name.Identifier.ValueText;
         if (kind == ExceptionKind && field == SymbolTargetField) field = TargetField;
+        if (IsRetiredOwnerField(kind, field))
+        {
+            problem = $"using retired '{field}' metadata on {kind}:{identity}";
+            return false;
+        }
         return IsField(kind, field) && fields.TryAdd(field, value);
     }
+
+    internal static bool IsRetiredOwnerField(string kind, string field) =>
+        kind is ContextKind or OwnershipKind && field is "Domain" or SubdomainField;
 
     internal static string? FieldValue(AttributeArgumentSyntax argument, CancellationToken token)
     {
@@ -201,7 +209,8 @@ internal static class ConventionInputSyntax
         foreach (var attribute in root.AttributeLists.SelectMany(list => list.Attributes))
         {
             token.ThrowIfCancellationRequested();
-            if (!TryReadAttributeRecord(attribute, token, out var kind, out var identity, out var fields) ||
+            var ignored = "";
+            if (!TryReadAttributeRecord(attribute, token, out var kind, out var identity, out var fields, ref ignored) ||
                 !SupportsAttributeRecord(kind, identity, fields)) return false;
             if (kind == SubdomainAliasKind)
             {

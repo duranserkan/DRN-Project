@@ -720,6 +720,28 @@ public sealed class ConventionContextTests
         else diagnostics.Should().BeEmpty();
     }
 
+    [Theory]
+    [DataInlineUnit("Sample.Migrations", "", "", true)]
+    [DataInlineUnit("Sample.Infra", "", "", false)]
+    [DataInlineUnit("Sample.Migrations", "Legacy/Migrations", "", true)]
+    [DataInlineUnit("Sample.Migrations", "Legacy/Migrations", "Separate migrations assembly", false)]
+    public void Context_Without_An_Owner_Should_Require_Explicit_Migrations_For_Separate_Migrations_Assembly(
+        string migrationsAssembly, string migrations, string reason, bool invalid)
+    {
+        var fields = ImmutableDictionary<string, string>.Empty
+            .Add("MigrationsAssembly", migrationsAssembly)
+            .Add("Migrations", migrations)
+            .Add("Reason", reason);
+        var input = new ConventionInput("Context", "Sample.Infra.StoreContext", fields, Location.None);
+        var source = ContextSource("StoreContext").Replace("namespace Sample.Infra.Databases.QA;", "namespace Sample.Infra;", StringComparison.Ordinal);
+        var facts = Facts(Compilation(source, "StoreContext.cs").WithAssemblyName("Sample.Infra"), input, PathInput("StoreContext.cs", "StoreContext.cs"));
+        facts.Owner(facts.Compilation.GetTypeByMetadataName("Sample.Infra.StoreContext")!).Should().BeNull();
+        ConventionContextAnalysis.Analyze(facts);
+        var diagnostics = facts.Diagnostics.Where(item => item.Id == "DRNSTRUCTURE003");
+        if (invalid) diagnostics.Should().ContainSingle().Which.GetMessage().Should().Contain("Set Migrations to a project-relative path and provide a Reason");
+        else diagnostics.Should().BeEmpty();
+    }
+
     [Fact]
     public void Split_Role_And_Link_Paths_Should_Supply_Conventional_Destinations()
     {
