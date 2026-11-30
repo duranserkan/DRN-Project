@@ -238,7 +238,10 @@ public sealed class ConventionSubdomainAliasTests
             "namespace Sample.Contract.Shipments; internal record ReleaseWindowRequest;", path: "Request.cs"));
         var diagnostics = await AnalyzeContracts(compilation, mapping, ("Projection.cs", "Legacy/Projection.cs"),
             ("Request.cs", "Shipments/Request.cs"));
-        diagnostics.Select(d => d.Id).Should().BeEquivalentTo("DRNDTO002", "DRNDTO004");
+        diagnostics.Select(d => d.Id).Should().BeEquivalentTo("DRNSTRUCTURE001", "DRNDTO002", "DRNDTO004");
+        var placement = diagnostics.Single(d => d.Id == "DRNSTRUCTURE001");
+        AnalyzerTestCompilation.LocationText(placement).Should().Be("ParcelDto");
+        placement.GetMessage().Should().Contain("'Sample.Contract.Legacy'");
         AnalyzerTestCompilation.LocationText(diagnostics.Single(d => d.Id == "DRNDTO002")).Should().Be("ParcelDto");
         var message = diagnostics.Single(d => d.Id == "DRNDTO004");
         AnalyzerTestCompilation.LocationText(message).Should().Be("ReleaseWindowRequest");

@@ -78,13 +78,14 @@
         <Reason>%(DrnConventionRole.Reason)</Reason>
         <Reason_TypeName>System.String</Reason_TypeName>
       </_DrnConventionInput>
+      <!-- Preserve supplied retired fields in the input fragment so the analyzer and IDE can reject them. -->
       <_DrnConventionInput Include="DRN.Conventions.Context" Condition="'%(DrnConventionContext.Identity)' != ''">
         <_Parameter1>%(DrnConventionContext.Identity)</_Parameter1>
         <_Parameter1_TypeName>System.String</_Parameter1_TypeName>
         <Domain Condition="'%(DrnConventionContext.Domain)' != ''">%(DrnConventionContext.Domain)</Domain>
         <Domain_TypeName Condition="'%(DrnConventionContext.Domain)' != ''">System.String</Domain_TypeName>
-        <Subdomain>%(DrnConventionContext.Subdomain)</Subdomain>
-        <Subdomain_TypeName>System.String</Subdomain_TypeName>
+        <Subdomain Condition="'%(DrnConventionContext.Subdomain)' != ''">%(DrnConventionContext.Subdomain)</Subdomain>
+        <Subdomain_TypeName Condition="'%(DrnConventionContext.Subdomain)' != ''">System.String</Subdomain_TypeName>
         <Repositories>%(DrnConventionContext.Repositories)</Repositories>
         <Repositories_TypeName>System.String</Repositories_TypeName>
         <Migrations>%(DrnConventionContext.Migrations)</Migrations>
@@ -103,8 +104,8 @@
         <_Parameter1_TypeName>System.String</_Parameter1_TypeName>
         <Domain Condition="'%(DrnConventionOwnership.Domain)' != ''">%(DrnConventionOwnership.Domain)</Domain>
         <Domain_TypeName Condition="'%(DrnConventionOwnership.Domain)' != ''">System.String</Domain_TypeName>
-        <Subdomain>%(DrnConventionOwnership.Subdomain)</Subdomain>
-        <Subdomain_TypeName>System.String</Subdomain_TypeName>
+        <Subdomain Condition="'%(DrnConventionOwnership.Subdomain)' != ''">%(DrnConventionOwnership.Subdomain)</Subdomain>
+        <Subdomain_TypeName Condition="'%(DrnConventionOwnership.Subdomain)' != ''">System.String</Subdomain_TypeName>
         <Kind>%(DrnConventionOwnership.Kind)</Kind>
         <Kind_TypeName>System.String</Kind_TypeName>
         <Reason>%(DrnConventionOwnership.Reason)</Reason>
@@ -201,39 +202,10 @@
         <_Parameter2>%(DrnConventionRole.NamespacePrefix)</_Parameter2>
       </_DrnConventionProject>
       <_DrnConventionProject Include="System.Reflection.AssemblyMetadataAttribute"
-                             Condition="'%(DrnConventionOwnership.Identity)' != '' and '%(DrnConventionOwnership.Domain)' != ''">
-        <_Parameter1>DRN.Conventions.Ownership.%(DrnConventionOwnership.Identity).Domain</_Parameter1>
-        <_Parameter2>%(DrnConventionOwnership.Domain)</_Parameter2>
-      </_DrnConventionProject>
-      <_DrnConventionProject Include="System.Reflection.AssemblyMetadataAttribute"
-                             Condition="'%(DrnConventionOwnership.Identity)' != ''">
-        <_Parameter1>DRN.Conventions.Ownership.%(DrnConventionOwnership.Identity).Subdomain</_Parameter1>
-        <_Parameter2>%(DrnConventionOwnership.Subdomain)</_Parameter2>
-      </_DrnConventionProject>
-      <_DrnConventionProject Include="System.Reflection.AssemblyMetadataAttribute"
-                             Condition="'%(DrnConventionOwnership.Identity)' != ''">
-        <_Parameter1>DRN.Conventions.Ownership.%(DrnConventionOwnership.Identity).Reason</_Parameter1>
-        <_Parameter2>%(DrnConventionOwnership.Reason)</_Parameter2>
-      </_DrnConventionProject>
-      <_DrnConventionProject Include="System.Reflection.AssemblyMetadataAttribute"
-                             Condition="'%(DrnConventionOwnership.Identity)' != ''">
+                             Condition="'%(DrnConventionOwnership.Identity)' != '' and
+                                        '%(DrnConventionOwnership.Domain)' == '' and '%(DrnConventionOwnership.Subdomain)' == ''">
         <_Parameter1>DRN.Conventions.Ownership.%(DrnConventionOwnership.Identity).Kind</_Parameter1>
         <_Parameter2>%(DrnConventionOwnership.Kind)</_Parameter2>
-      </_DrnConventionProject>
-      <_DrnConventionProject Include="System.Reflection.AssemblyMetadataAttribute"
-                             Condition="'%(DrnConventionContext.Identity)' != '' and '%(DrnConventionContext.Domain)' != '' and '%(DrnConventionContext.Subdomain)' != ''">
-        <_Parameter1>DRN.Conventions.Context.%(DrnConventionContext.Identity).Domain</_Parameter1>
-        <_Parameter2>%(DrnConventionContext.Domain)</_Parameter2>
-      </_DrnConventionProject>
-      <_DrnConventionProject Include="System.Reflection.AssemblyMetadataAttribute"
-                             Condition="'%(DrnConventionContext.Identity)' != '' and '%(DrnConventionContext.Subdomain)' != ''">
-        <_Parameter1>DRN.Conventions.Context.%(DrnConventionContext.Identity).Subdomain</_Parameter1>
-        <_Parameter2>%(DrnConventionContext.Subdomain)</_Parameter2>
-      </_DrnConventionProject>
-      <_DrnConventionProject Include="System.Reflection.AssemblyMetadataAttribute"
-                             Condition="'%(DrnConventionContext.Identity)' != '' and '%(DrnConventionContext.Subdomain)' != ''">
-        <_Parameter1>DRN.Conventions.Context.%(DrnConventionContext.Identity).Reason</_Parameter1>
-        <_Parameter2>%(DrnConventionContext.Reason)</_Parameter2>
       </_DrnConventionProject>
     </ItemGroup>
 

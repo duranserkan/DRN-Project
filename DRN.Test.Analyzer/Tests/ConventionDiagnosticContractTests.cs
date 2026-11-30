@@ -523,15 +523,15 @@ public sealed class ConventionDiagnosticContractTests
             "DRNCONVENTIONINPUT001" => new("Infra", infra + Context.Replace("BODY", "", StringComparison.Ordinal).Replace("QAContext", "QAReadContext", StringComparison.Ordinal),
                 [Input("Context", "Sample.Infra.QA.QAReadContext", ("Repositories", "Databases/QA/Repositories"), ("Migrations", "Databases/QA/Migrations"))],
                 "T:Sample.Infra.QA.QAReadContext", "QAReadContext",
-                "Convention input 'QAReadContext:Subdomain' is inconsistent with subdomain 'QA'. Use subdomain 'QA' with context 'QAContext', or subdomain 'QARead' with context 'QAReadContext'. Align the namespace and folder. Only for an intentional alias, set Subdomain=\"QA\" and Reason on its DrnConventionContext item.", ConventionContextAnalysis.Analyze),
+                "Convention input 'QAReadContext:Subdomain' is inconsistent with subdomain 'QA'. Use subdomain 'QA' with context 'QAContext', or subdomain 'QARead' with context 'QAReadContext'. Align the namespace and folder.", ConventionContextAnalysis.Analyze),
             "DRNOWNERSHIP001" => new("Domain", """
                 namespace Sample.Domain { public class Category : DRN.Framework.SharedKernel.Domain.AggregateRoot { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); } }
                 namespace Sample.Domain.QA { public class OtherTarget; }
-                """, [], "T:Sample.Domain.Category", "Category",
-                "'Category' needs an unambiguous subdomain; use the conventional namespace or declare its owner.", ConventionOwnershipAnalysis.Analyze),
+                """, [Input("Path", "ContractFixture.cs", ("LogicalPath", "ContractFixture.cs"))], "T:Sample.Domain.Category", "Category",
+                "'Category' needs an unambiguous subdomain in its namespace and logical folder.", ConventionOwnershipAnalysis.Analyze),
             "DRNSTRUCTURE001" => new("Domain", "namespace Sample.Domain.QA; public class OtherTarget; public class Category : DRN.Framework.SharedKernel.Domain.AggregateRoot { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }",
                 [Input("Path", "ContractFixture.cs", ("LogicalPath", "Other/Category.cs"))], "T:Sample.Domain.QA.Category", "Category",
-                "'Category' belongs in 'QA' with namespace 'Sample.Domain.QA'; current logical placement conflicts.", ConventionOwnershipAnalysis.Analyze),
+                "'Category' belongs in 'Other' with namespace 'Sample.Domain.Other'; current logical placement conflicts.", ConventionOwnershipAnalysis.Analyze),
             "DRNSTRUCTURE002" => new("Infra", infra + Context.Replace("BODY", "", StringComparison.Ordinal).Replace("QAContext", "Store", StringComparison.Ordinal),
                 [Input("Context", "Sample.Infra.QA.Store", ("Repositories", "Databases/QA/Repositories"), ("Migrations", "Databases/QA/Migrations"))],
                 "T:Sample.Infra.QA.Store", "Store", "Context 'Store' must have a nonempty name ending in 'Context'.", ConventionContextAnalysis.Analyze),
@@ -650,7 +650,7 @@ public sealed class ConventionDiagnosticContractTests
             "DRNOWNERSHIP002" => new("Domain", """
                 namespace Sample.Domain.QA { public class OtherTarget; public class Category : DRN.Framework.SharedKernel.Domain.AggregateRoot { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); } }
                 namespace Sample.Domain.Billing { public class Reader { public Sample.Domain.QA.Category Entity => null!; } }
-                """, [], "P:Sample.Domain.Billing.Reader.Entity", "Sample.Domain.QA.Category",
+                """, [Input("Path", "ContractFixture.cs", ("LogicalPath", "ContractFixture.cs"))], "P:Sample.Domain.Billing.Reader.Entity", "Sample.Domain.QA.Category",
                 "'Sample.Domain.Billing.Reader.Entity' in subdomain 'Billing' references entity 'Sample.Domain.QA.Category' from 'QA'. Use the entity's identifier or a contract from 'QA'.", ConventionBoundaryAnalysis.Analyze),
             "DRNPERSISTENCE007" => new("Application", """
                 namespace Sample.Application.QA;

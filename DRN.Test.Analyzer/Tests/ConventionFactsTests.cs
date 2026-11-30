@@ -81,34 +81,18 @@ public sealed class ConventionFactsTests
     }
 
     [Theory]
-    [DataInlineUnit(false)]
-    [DataInlineUnit(true)]
-    public void External_Constructed_Ownership_Should_Use_The_Generic_Definition(bool contradictory)
+    [DataInlineUnit("Sample.Storage.QA", "Primary/Databases/Sales", "Sales")]
+    [DataInlineUnit("Sample.Storage.QA", "Secondary/Databases/Sales", "QA")]
+    [DataInlineUnit("Sample.Storage.QA", "Databases/Sales", "QA")]
+    [DataInlineUnit("Sample.Infra.QA", "Secondary/Databases/Sales", "QA")]
+    public void Folder_Owner_Should_Use_Only_The_Namespace_Selected_Role_Mapping(string ns, string folder, string expected)
     {
-        var producer = Compilation("namespace External; public class Row<T>;").WithAssemblyName("External.Library");
-        var secondOwner = contradictory ? "Billing" : "QA";
-        var consumer = Compilation($$"""
-            using DRN.Framework.SharedKernel.Attributes;
-            [assembly: SourceKnownSubdomain(typeof(External.Row<int>), "QA", Reason = "External storage owner")]
-            [assembly: SourceKnownSubdomain(typeof(External.Row<string>), "{{secondOwner}}", Reason = "External storage owner")]
-            public class Consumer;
-            """).AddReferences(Reference(producer, true));
-        consumer.AssertNoCompilerErrors();
-        var facts = Facts(consumer);
-        var definition = consumer.GetTypeByMetadataName("External.Row`1")!;
-        var constructed = definition.Construct(consumer.GetSpecialType(SpecialType.System_Int32));
-        if (contradictory)
-        {
-            facts.Owner(constructed).Should().BeNull();
-            facts.HasInvalidOwner(definition).Should().BeTrue();
-            facts.Diagnostics.Should().ContainSingle().Which.GetMessage().Should().Contain("contradictory external ownership");
-        }
-        else
-        {
-            facts.Owner(constructed)!.Subdomain.Should().Be("QA");
-            facts.Owner(definition)!.Subdomain.Should().Be("QA");
-            facts.Diagnostics.Should().BeEmpty();
-        }
+        var compilation = Compilation($"namespace {ns}; public class Model;", "Model.cs");
+        var path = new ConventionInput("Path", "Model.cs", ImmutableDictionary<string, string>.Empty
+            .Add("LogicalPath", folder + "/Model.cs"), Location.None);
+        var facts = Facts(compilation, Role("Infra", "Sample.Storage", "Primary"), Role("Infra", "Sample.Archive", "Secondary"), path);
+        facts.Owner(compilation.GetTypeByMetadataName(ns + ".Model")!)!.Subdomain.Should().Be(expected);
+        facts.Diagnostics.Should().BeEmpty();
     }
 
     [Fact]
@@ -206,26 +190,6 @@ public sealed class ConventionFactsTests
             symbols.EffectiveAttributes(leaf, target, CancellationToken.None).Should().HaveCount(count);
     }
 
-    [Fact]
-    public void Contradictory_Unreasoned_Ownership_Should_Report_One_Issue_For_The_Target()
-    {
-        var compilation = Compilation("""
-            namespace Sample.Infra.QA;
-            [DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain("Other")]
-            public class Category;
-            """).WithAssemblyName("Sample.Infra");
-        var location = Location.Create("DrnConventionInputs.g.cs", new(0, 1), new(new(0, 0), new(0, 1)));
-        var facts = Facts(compilation, new ConventionInput("Ownership", "Sample.Infra.QA.Category",
-            ImmutableDictionary<string, string>.Empty.Add("Subdomain", "QA").Add("Kind", "Entity"), location));
-        var category = compilation.GetTypeByMetadataName("Sample.Infra.QA.Category")!;
-        facts.Owner(category).Should().BeNull();
-        facts.Owner(category).Should().BeNull();
-        var diagnostic = facts.Diagnostics.Should().ContainSingle().Which;
-        diagnostic.Id.Should().Be("DRNCONVENTIONINPUT001");
-        diagnostic.GetMessage().Should().Contain("contradictory").And.Contain("Sample.Infra.QA.Category");
-        diagnostic.Location.Should().Be(location);
-        diagnostic.AdditionalLocations.Should().ContainSingle().Which.SourceTree.Should().Be(compilation.SyntaxTrees.Single());
-    }
 
     [Theory]
     [DataInline(false)]
@@ -370,7 +334,7 @@ public sealed class ConventionFactsTests
     }
 
     [Fact]
-    public void Repeated_Malformed_Producer_Key_Should_Report_Once_Without_Invalidating_Independent_Ownership()
+    public void Legacy_Producer_Ownership_Keys_Should_Not_Change_Placement()
     {
         var producer = Compilation("""
             using System.Reflection;
@@ -385,45 +349,7 @@ public sealed class ConventionFactsTests
         var facts = Facts(consumer);
         var category = consumer.GetTypeByMetadataName("Sample.Domain.QA.Category")!;
         facts.Owner(category)!.Subdomain.Should().Be("QA");
-        facts.Owner(category)!.Subdomain.Should().Be("QA");
-        var diagnostic = facts.Diagnostics.Should().ContainSingle().Which;
-        diagnostic.Id.Should().Be("DRNCONVENTIONINPUT001");
-        diagnostic.GetMessage().Should().Contain("Ownership.Broken").And.Contain("malformed");
-    }
-
-    [Theory]
-    [DataInline("QA", "", false)]
-    [DataInline("Other", "", true)]
-    [DataInline("Other", "External technical owner is explicitly mapped.", false)]
-    public void Referenced_Ownership_Should_Require_Reason_Only_For_An_Exception(string owner, string reason, bool invalid)
-    {
-        var producer = Compilation($$"""
-            using System.Reflection;
-            using DRN.Framework.SharedKernel.Attributes;
-            [assembly: AssemblyMetadata("DRN.Conventions.ProjectName", "Sample.Domain")]
-            [assembly: AssemblyMetadata("DRN.Conventions.RootNamespace", "Sample.Domain")]
-            namespace Sample.Domain.QA;
-            [SourceKnownSubdomain({{SymbolDisplay.FormatLiteral(owner, true)}}, Reason = {{SymbolDisplay.FormatLiteral(reason, true)}})]
-            public class Category;
-            """).WithAssemblyName("Sample.Domain");
-        producer.AssertNoCompilerErrors();
-        var consumer = Compilation("namespace Sample.Infra.QA; public class Consumer;").WithAssemblyName("Sample.Infra")
-            .AddReferences(AnalyzerTestCompilation.EmitReference(producer, options: AnalyzerTestCompilation.ReferenceAssemblyOptions));
-        var facts = Facts(consumer);
-        var category = consumer.GetTypeByMetadataName("Sample.Domain.QA.Category")!;
-        var result = facts.Owner(category);
-        facts.HasInvalidOwner(category).Should().Be(invalid);
-        if (invalid)
-        {
-            result.Should().BeNull();
-            facts.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNCONVENTIONINPUT001");
-        }
-        else
-        {
-            result!.Subdomain.Should().Be(owner);
-            result.AssemblyName.Should().Be("Sample.Domain");
-            facts.Diagnostics.Should().BeEmpty();
-        }
+        facts.Diagnostics.Should().BeEmpty();
     }
 
     [Fact]
@@ -469,25 +395,6 @@ public sealed class ConventionFactsTests
             "Convention input 'Context:Consumer' is declared with unknown fields. Declare one valid record using documented fields for Context.");
     }
 
-    [Fact]
-    public void Referenced_Source_Attributes_Should_Not_Report_Foreign_Syntax_Locations()
-    {
-        var producer = Compilation("""
-            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "Sample.Domain")]
-            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.RootNamespace", "Sample.Domain")]
-            namespace Sample.Domain.QA;
-            [DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain("Other")]
-            public class Category;
-            """).WithAssemblyName("Sample.Domain");
-        var consumer = Compilation("public class Consumer;").WithAssemblyName("Sample.Infra")
-            .AddReferences(producer.ToMetadataReference());
-        var facts = Facts(consumer);
-        var category = consumer.GetTypeByMetadataName("Sample.Domain.QA.Category")!;
-        facts.Owner(category).Should().BeNull();
-        facts.Location(category).Should().Be(Location.None);
-        facts.Diagnostics.Should().ContainSingle().Which.Location.Should().Be(Location.None);
-    }
-
     [Theory]
     [DataInline(false)]
     [DataInline(true)]
@@ -511,7 +418,7 @@ public sealed class ConventionFactsTests
         var account = consumer.GetTypeByMetadataName("Sample.Domain.Legacy.Account")!;
         var money = consumer.GetTypeByMetadataName("Sample.Domain.Shared.Money")!;
         facts.IsEntity(account).Should().BeTrue();
-        facts.Owner(account)!.Subdomain.Should().Be("Identity");
+        facts.Owner(account)!.Subdomain.Should().Be("Legacy");
         facts.Owner(account)!.AssemblyName.Should().Be("Sample.Domain");
         facts.IsNeutralValue(money).Should().BeTrue();
         facts.IsEntity(money).Should().BeFalse();
@@ -538,7 +445,7 @@ public sealed class ConventionFactsTests
             .AddReferences(framework, utils, Reference(producer, emitted));
         var facts = Facts(consumer);
         var context = consumer.GetTypeByMetadataName("Sample.Infra.Legacy.AccountContext")!;
-        facts.Owner(context)!.Subdomain.Should().Be("Identity");
+        facts.Owner(context)!.Subdomain.Should().Be("Legacy");
         facts.Owner(context)!.Role.Should().Be("Infra");
         facts.Diagnostics.Should().BeEmpty();
     }
@@ -560,12 +467,11 @@ public sealed class ConventionFactsTests
         var input = new ConventionInput("Context", "Sample.Infra.QA.QAContext",
             ImmutableDictionary<string, string>.Empty.Add("Subdomain", "Billing").Add("Reason", "Attempted consumer context alias."), Location.None);
         var facts = Facts(consumer, input);
-        facts.Owner(consumer.GetTypeByMetadataName("Sample.Infra.QA.QAContext")!).Should().BeNull();
+        facts.Owner(consumer.GetTypeByMetadataName("Sample.Infra.QA.QAContext")!)!.Subdomain.Should().Be("QA");
         facts.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNCONVENTIONINPUT001");
     }
 
     [Theory]
-    [DataInline("Subdomain", "Other")]
     [DataInline("Kind", "Value")]
     public void Contradictory_Producer_Metadata_Should_Be_Reported_Once_And_Not_Used(string field, string value)
     {
@@ -590,10 +496,9 @@ public sealed class ConventionFactsTests
     }
 
     [Theory]
-    [DataInline("Identity", "Entity", false)]
-    [DataInline("Billing", "Entity", true)]
-    [DataInline("Identity", "Value", true)]
-    public void Consumer_Inputs_Should_Not_Redefine_The_Producer_Owner_Or_Entity_Kind(string owner, string kind, bool invalid)
+    [DataInline("Entity", false)]
+    [DataInline("Value", true)]
+    public void Consumer_Classification_Should_Respect_The_Producer_Kind(string kind, bool invalid)
     {
         var producer = Compilation("""
             using System.Reflection;
@@ -607,7 +512,7 @@ public sealed class ConventionFactsTests
             """).WithAssemblyName("Sample.Domain");
         var consumer = Compilation("public class Consumer;").WithAssemblyName("Sample.Infra").AddReferences(Reference(producer, true));
         var input = new ConventionInput("Ownership", "Sample.Domain.Legacy.Account",
-            ImmutableDictionary<string, string>.Empty.Add("Subdomain", owner).Add("Kind", kind).Add("Reason", "Explicit local declaration."), Location.None);
+            ImmutableDictionary<string, string>.Empty.Add("Kind", kind).Add("Reason", "Explicit local declaration."), Location.None);
         var facts = Facts(consumer, input);
         var account = consumer.GetTypeByMetadataName("Sample.Domain.Legacy.Account")!;
         var resolved = facts.Owner(account);
@@ -619,7 +524,7 @@ public sealed class ConventionFactsTests
         }
         else
         {
-            resolved!.Subdomain.Should().Be("Identity");
+            resolved!.Subdomain.Should().Be("Legacy");
             facts.IsEntity(account).Should().BeTrue();
             facts.Diagnostics.Should().BeEmpty();
         }
@@ -687,7 +592,7 @@ public sealed class ConventionFactsTests
             ImmutableDictionary<string, string>.Empty.Add("Domain", "Sample"), Location.None);
         var facts = Facts(compilation, input);
         var context = compilation.GetTypeByMetadataName("Sample.Infra.QA.QAContext")!;
-        facts.HasInvalidContext(context).Should().BeTrue();
+        facts.HasInvalidContext(context).Should().BeFalse();
         facts.ContextInput(context).Should().BeNull();
         facts.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNCONVENTIONINPUT001");
     }

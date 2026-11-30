@@ -60,57 +60,9 @@ internal static class ConventionGenerationPreflight
         {
             hasExplicitDomain = false;
             if (!MatchesProducerLayout(owner, loadedProject)) return false;
-            if (!TryReadEntityOwnershipRecord(entityName, out var hasRecord, out var domain, out var subdomain, out var kind))
-                return false;
-            if (!hasRecord)
-            {
-                hasExplicitDomain = Layout.HasExplicitDomain;
-                return true;
-            }
-            if (subdomain is null || subdomain != owner.Subdomain) return false;
-            if (kind is not (null or "" or ConventionInputSyntax.EntityField)) return false;
-            if (string.IsNullOrEmpty(domain))
-            {
-                hasExplicitDomain = Layout.HasExplicitDomain;
-                return true;
-            }
-            if (domain != owner.Domain) return false;
-            hasExplicitDomain = true;
-            return true;
-        }
-
-        private bool TryReadEntityOwnershipRecord(string entityName, out bool hasRecord,
-            out string? domain, out string? subdomain, out string? kind)
-        {
-            var prefix = ConventionNames.OwnershipMetadataPrefix + entityName + ".";
-            domain = null;
-            subdomain = null;
-            string? reason = null;
-            kind = null;
-            hasRecord = false;
-            foreach (var (key, value) in Metadata)
-            {
-                if (!key.StartsWith(prefix, StringComparison.Ordinal)) continue;
-                var field = key[prefix.Length..];
-                hasRecord = true;
-                var valid = field switch
-                {
-                    ConventionInputSyntax.DomainField => TrySetField(ref domain, value),
-                    ConventionInputSyntax.SubdomainField => TrySetField(ref subdomain, value),
-                    ConventionInputSyntax.ReasonField => TrySetField(ref reason, value),
-                    ConventionInputSyntax.KindField => TrySetField(ref kind, value),
-                    _ => false
-                };
-                if (!valid) return false;
-            }
-            return true;
-        }
-
-        private static bool TrySetField(ref string? field, string value)
-        {
-            if (field is not null) return field == value;
-            field = value;
-            return true;
+            hasExplicitDomain = Layout.HasExplicitDomain;
+            var kindKey = ConventionNames.OwnershipMetadataPrefix + entityName + "." + ConventionInputSyntax.KindField;
+            return Metadata.All(entry => entry.Key != kindKey || entry.Value is "" or ConventionInputSyntax.EntityField);
         }
     }
 

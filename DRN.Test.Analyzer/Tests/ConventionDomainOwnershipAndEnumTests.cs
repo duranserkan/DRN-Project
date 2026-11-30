@@ -579,7 +579,7 @@ public sealed class ConventionDomainOwnershipAndEnumTests
         var billingFacts = new ConventionFacts(billingInfra, ConventionProject.Read(billingInfra, billingOptions.GlobalOptions),
             new([.. records], []), billingOptions, CancellationToken.None);
         ConventionDependencyAnalysis.Analyze(billingFacts);
-        billingFacts.Diagnostics.Should().BeEmpty();
+        billingFacts.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNOWNERSHIP003");
 
         var qaInfra = Compilation("""
             namespace QA.Infra.Order { public class OrderContext : Microsoft.EntityFrameworkCore.DbContext; }
@@ -597,7 +597,6 @@ public sealed class ConventionDomainOwnershipAndEnumTests
             [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.RootNamespace", "Broken.Domain")]
             namespace Broken.Domain.Legacy
             {
-                [DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain("Broken")]
                 public class InvalidItem;
             }
             """).WithAssemblyName("Broken.Domain");
@@ -615,7 +614,6 @@ public sealed class ConventionDomainOwnershipAndEnumTests
         var brokenFacts = new ConventionFacts(brokenInfra, ConventionProject.Read(brokenInfra, brokenOptions.GlobalOptions),
             new([.. invalidRecords], []), brokenOptions, CancellationToken.None);
         ConventionDependencyAnalysis.Analyze(brokenFacts);
-        brokenFacts.Diagnostics.Should().Contain(d => d.Id == "DRNCONVENTIONINPUT001");
         brokenFacts.Diagnostics.Should().Contain(d => d.Id == "DRNOWNERSHIP003");
     }
 
@@ -696,7 +694,7 @@ public sealed class ConventionDomainOwnershipAndEnumTests
     }
 
     [Fact]
-    public void Cross_Project_Producer_Ownership_Should_Reconcile_Omitted_And_Explicit_Default_Domain()
+    public void Legacy_Per_Type_Metadata_Should_Not_Make_The_Project_Domain_Explicit()
     {
         var producer = Compilation("""
             [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "Sample.Infra")]
@@ -722,7 +720,7 @@ public sealed class ConventionDomainOwnershipAndEnumTests
         owner.Should().NotBeNull();
         owner!.Domain.Should().Be("Sample");
         owner.Subdomain.Should().Be("QA");
-        owner.HasExplicitDomain.Should().BeTrue();
+        owner.HasExplicitDomain.Should().BeFalse();
         facts.Diagnostics.Should().NotContain(d => d.Id == "DRNCONVENTIONINPUT001");
     }
 

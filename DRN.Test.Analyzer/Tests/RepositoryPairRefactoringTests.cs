@@ -384,17 +384,30 @@ public sealed class RepositoryPairRefactoringTests
     }
 
     [Fact]
-    public async Task Cqrs_Contexts_Should_Be_Explicit_Choices_Within_The_Same_Feature()
+    public async Task Retired_Owner_Fields_Should_Prevent_Repository_Generation()
     {
         using var workspace = new AdhocWorkspace();
         var entity = CreateDocuments(workspace, cqrs: true);
         var actions = await Actions(entity);
-        actions.Should().HaveCount(2);
-        actions.Should().Contain(action => action.Title.Contains("Sample.Infra.Databases.QA.ReadContext", StringComparison.Ordinal));
-        actions.Should().Contain(action => action.Title.Contains("Sample.Infra.Databases.QA.WriteContext", StringComparison.Ordinal));
-        var changed = await actions.Single(action => action.Title.Contains("ReadContext", StringComparison.Ordinal)).GetChangedSolutionAsync();
-        changed.Projects.SelectMany(project => project.Documents).Single(document => document.Name == "OrderRepository.cs")
-            .FilePath.Should().Be(SourcePath("Sample.Infra/Databases/QA/Repositories/OrderRepository.cs"));
+        actions.Should().BeEmpty();
+    }
+
+    [Theory]
+    [DataInlineUnit("Entity", true)]
+    [DataInlineUnit("Value", false)]
+    public async Task Infra_Classification_Should_Permit_Only_An_Entity_For_Repository_Generation(string kind, bool offered)
+    {
+        using var workspace = new AdhocWorkspace();
+        var entity = CreateDocuments(workspace, destination: false);
+        var infra = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Infra");
+        var inputs = infra.AddAdditionalDocument("DrnConventionInputs.g.cs", $$"""
+            [assembly: DRN.Conventions.Version("1")]
+            [assembly: DRN.Conventions.Ownership("Sample.Domain.QA.Order.OrderEntity", Kind = "{{kind}}")]
+            """);
+        workspace.TryApplyChanges(inputs.Project.Solution).Should().BeTrue();
+        var current = workspace.CurrentSolution.GetDocument(entity.Id)!;
+        (await Actions(current)).Should().HaveCount(offered ? 1 : 0);
+        (await Actions(current, bundles: true)).Should().HaveCount(offered ? 1 : 0);
     }
 
     [Fact]
@@ -544,26 +557,23 @@ public sealed class RepositoryPairRefactoringTests
     [Theory]
     [DataInlineUnit(true)]
     [DataInlineUnit(false)]
-    public async Task Reasoned_Owner_Should_Not_Generate_A_Pair_In_A_Different_Namespace_Owner(bool moveEntity)
+    public async Task Namespace_And_Folder_Mismatch_Should_Prevent_Repository_Generation(bool moveEntity)
     {
         using var workspace = new AdhocWorkspace();
         var entity = CreateDocuments(workspace);
         var infra = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Infra");
         var context = infra.Documents.Single(document => document.Name == "QAContext.cs");
         var contextSource = (await context.GetTextAsync()).ToString();
-        var ownership = "[DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain(\"QA\", Reason = \"Reviewed legacy placement\")]\n";
         var solution = workspace.CurrentSolution;
         if (moveEntity)
         {
-            var source = EntitySource.Replace("Sample.Domain.QA.Order", "Sample.Domain.Legacy.Order", StringComparison.Ordinal)
-                .Replace("public class Order", ownership + "public class Order", StringComparison.Ordinal);
+            var source = EntitySource.Replace("Sample.Domain.QA.Order", "Sample.Domain.Legacy.Order", StringComparison.Ordinal);
             solution = solution.WithDocumentText(entity.Id, SourceText.From(source));
             contextSource = contextSource.Replace("Sample.Domain.QA.Order", "Sample.Domain.Legacy.Order", StringComparison.Ordinal);
         }
         else
         {
-            contextSource = contextSource.Replace("namespace Sample.Infra.Databases.QA;", "namespace Sample.Infra.Legacy;", StringComparison.Ordinal)
-                .Replace("public class QAContext", ownership + "public class QAContext", StringComparison.Ordinal);
+            contextSource = contextSource.Replace("namespace Sample.Infra.Databases.QA;", "namespace Sample.Infra.Legacy;", StringComparison.Ordinal);
             var input = infra.AdditionalDocuments.Single();
             var inputSource = (await input.GetTextAsync()).ToString().Replace("Sample.Infra.Databases.QA.QAContext", "Sample.Infra.Legacy.QAContext", StringComparison.Ordinal);
             solution = solution.WithAdditionalDocumentText(input.Id, SourceText.From(inputSource));
@@ -664,48 +674,7 @@ public sealed class RepositoryPairRefactoringTests
     }
 
     [Theory]
-    [DataInlineUnit(false, "Domain = \"Sample\"", true)]
-    [DataInlineUnit(false, "Domain = \"Other\", Reason = \"Other domain\"", false)]
-    [DataInlineUnit(true, "", true)]
-    [DataInlineUnit(true, "Domain = \"Billing\", Reason = \"Other domain\"", false)]
-    public async Task Domain_Subdomain_Attribute_Parity_Should_Support_Project_And_Folders_Layouts(
-        bool foldersLayout, string extraArgs, bool offered)
-    {
-        using var workspace = new AdhocWorkspace();
-        var nsSegment = foldersLayout ? "QA.Common" : "QA";
-        var pathSegment = foldersLayout ? "QA/Common" : "QA";
-        var subdomain = foldersLayout ? "Common" : "QA";
-        var attrArgs = extraArgs.Length == 0 ? $"\"{subdomain}\"" : $"\"{subdomain}\", {extraArgs}";
-
-        var domain = AddDomainProject(workspace);
-        var entityDoc = domain.AddDocument("OrderEntity.cs", $$"""
-            namespace Sample.Domain.{{nsSegment}}.Order;
-            [DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain({{(foldersLayout ? "\"Common\"" : "\"QA\", Domain = \"Sample\"")}})]
-            public class OrderEntity : DRN.Framework.SharedKernel.Domain.AggregateRoot { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
-            """, filePath: SourcePath("Sample.Domain", pathSegment, "Order/OrderEntity.cs"));
-        workspace.TryApplyChanges(entityDoc.Project.Solution).Should().BeTrue();
-
-        var infra = AddInfraProject(workspace, "Sample.Infra", domain.Id);
-        var contextName = foldersLayout ? "CommonContext" : "QAContext";
-        infra = infra.AddDocument(contextName + ".cs", $$"""
-            namespace Sample.Infra.Databases.{{nsSegment}};
-            [DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain({{attrArgs}})]
-            public class {{contextName}} : DRN.Framework.EntityFramework.Context.DrnContext<{{contextName}}>
-            {
-                public {{contextName}}() : base(null) { }
-                public Microsoft.EntityFrameworkCore.DbSet<Sample.Domain.{{nsSegment}}.Order.OrderEntity> Orders { get; set; }
-            }
-            """, filePath: SourcePath("Sample.Infra", "Databases", pathSegment, contextName + ".cs")).Project;
-        var solution = foldersLayout ? infra.Solution.WithFoldersLayout() : infra.Solution;
-        workspace.TryApplyChanges(solution).Should().BeTrue();
-        var currentEntity = workspace.CurrentSolution.GetDocument(entityDoc.Id)!;
-        var actions = await Actions(currentEntity);
-        if (offered) actions.Should().ContainSingle();
-        else actions.Should().BeEmpty();
-    }
-
-    [Theory]
-    [DataInlineUnit("Domain = \"Sample\", Subdomain = \"QA\"", true)]
+    [DataInlineUnit("Domain = \"Sample\", Subdomain = \"QA\"", false)]
     [DataInlineUnit("Domain = \"Other\", Subdomain = \"QA\", Reason = \"Other domain\"", false)]
     [DataInlineUnit("Domain = \"Sample\"", false)]
     public async Task Context_Input_Domain_Should_Be_Validated_For_Repository_Pair(string extraFields, bool offered)
@@ -721,34 +690,6 @@ public sealed class RepositoryPairRefactoringTests
         var actions = await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!);
         if (offered) actions.Should().ContainSingle();
         else actions.Should().BeEmpty();
-    }
-
-    [Theory]
-    [DataInlineUnit("Sample.Infra", true)]
-    [DataInlineUnit("Other.Infra", false)]
-    public async Task Explicit_Domain_Attribute_On_Entity_Should_Enforce_Cross_Layer_Domain_Match(string infraName, bool offered)
-    {
-        using var workspace = new AdhocWorkspace();
-        var entity = CreateDocuments(workspace, infraName: infraName);
-        var source = EntitySource.Replace("public class Order",
-            "[DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain(\"QA\", Domain = \"Sample\")]\npublic class Order",
-            StringComparison.Ordinal);
-        workspace.TryApplyChanges(entity.WithText(SourceText.From(source)).Project.Solution).Should().BeTrue();
-        var actions = await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!);
-        if (offered) actions.Should().ContainSingle();
-        else actions.Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task Errored_SourceKnownSubdomain_Domain_Argument_Should_Decline_Repository_Pair()
-    {
-        using var workspace = new AdhocWorkspace();
-        var entity = CreateDocuments(workspace);
-        var source = EntitySource.Replace("public class Order",
-            "[DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain(\"QA\", Domain = MissingConst)]\npublic class Order",
-            StringComparison.Ordinal);
-        workspace.TryApplyChanges(entity.WithText(SourceText.From(source)).Project.Solution).Should().BeTrue();
-        (await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!)).Should().BeEmpty();
     }
 
     private static Project AddDomainProject(AdhocWorkspace workspace, string name = "Sample.Domain",

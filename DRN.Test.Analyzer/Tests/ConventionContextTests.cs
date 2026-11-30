@@ -86,17 +86,17 @@ public sealed class ConventionContextTests
     }
 
     [Fact]
-    public void Cqrs_Context_Alias_Should_Require_A_Reasoned_Owner_Without_Limiting_Context_Count()
+    public void Context_Owner_Overrides_Cannot_Resolve_A_Naming_Mismatch()
     {
         var source = ContextSource("QAReadContext") + ContextSource("QAWriteContext").Replace("namespace Sample.Infra.Databases.QA;", "");
         var unmapped = Facts(source);
         ConventionContextAnalysis.Analyze(unmapped);
-        unmapped.Diagnostics.Count(item => item.Id == "DRNCONVENTIONINPUT001" && item.GetMessage().Contains("alias")).Should().Be(2);
+        unmapped.Diagnostics.Count(item => item.Id == "DRNCONVENTIONINPUT001" && item.GetMessage().Contains("inconsistent with subdomain")).Should().Be(2);
         var fields = ImmutableDictionary<string, string>.Empty.Add("Subdomain", "QA").Add("Reason", "Separate CQRS context in QA.");
         var mapped = Facts(source, new ConventionInput("Context", "Sample.Infra.Databases.QA.QAReadContext", fields, Location.None),
             new ConventionInput("Context", "Sample.Infra.Databases.QA.QAWriteContext", fields, Location.None));
         ConventionContextAnalysis.Analyze(mapped);
-        mapped.Diagnostics.Should().NotContain(item => item.Id == "DRNCONVENTIONINPUT001");
+        mapped.Diagnostics.Should().Contain(item => item.Id == "DRNCONVENTIONINPUT001");
     }
 
     [Fact]
@@ -503,22 +503,21 @@ public sealed class ConventionContextTests
     [Theory]
     [DataInline(true)]
     [DataInline(false)]
-    public void Identity_Context_Should_Preserve_Base_Model_And_Reasoned_Prefix_Alias(bool forwards)
+    public void Identity_Context_Should_Preserve_Base_Model(bool forwards)
     {
         var facts = Facts($$"""
             namespace Sample.Infra.Identity;
             public class AuthenticationUser : Microsoft.AspNetCore.Identity.IdentityUser;
-            [DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain("Identity", Reason = "Preserve the deployed authentication context identity.")]
-            public class DrnIdentityContext : DRN.Framework.EntityFramework.Context.Identity.DrnContextIdentity<DrnIdentityContext, AuthenticationUser>
+            public class IdentityContext : DRN.Framework.EntityFramework.Context.Identity.DrnContextIdentity<IdentityContext, AuthenticationUser>
             {
-                public DrnIdentityContext() : base(null) { }
-                public DrnIdentityContext(Microsoft.EntityFrameworkCore.DbContextOptions<DrnIdentityContext> options) : base(options) { }
+                public IdentityContext() : base(null) { }
+                public IdentityContext(Microsoft.EntityFrameworkCore.DbContextOptions<IdentityContext> options) : base(options) { }
                 protected override void OnModelCreating(Microsoft.EntityFrameworkCore.ModelBuilder builder)
                 {
                     {{(forwards ? "base.OnModelCreating(builder);" : "")}}
                 }
             }
-            """, new ConventionInput("Context", "Sample.Infra.Identity.DrnIdentityContext", ImmutableDictionary<string, string>.Empty
+            """, new ConventionInput("Context", "Sample.Infra.Identity.IdentityContext", ImmutableDictionary<string, string>.Empty
                 .Add("Repositories", "Databases/Identity/Repositories").Add("Migrations", "Databases/Identity/Migrations"), Location.None));
         ConventionContextAnalysis.Analyze(facts);
         facts.Diagnostics.Should().HaveCount(forwards ? 0 : 1);
@@ -535,18 +534,17 @@ public sealed class ConventionContextTests
     {
         var facts = Facts("""
             namespace Sample.Infra.DataProtection;
-            [DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain("DataProtection", Reason = "Preserve the deployed key storage context identity.")]
-            public class DrnDataProtectionContext : DRN.Framework.EntityFramework.Context.DrnContext<DrnDataProtectionContext>
+            public class DataProtectionContext : DRN.Framework.EntityFramework.Context.DrnContext<DataProtectionContext>
             {
-                public DrnDataProtectionContext() : base(null) { }
-                public DrnDataProtectionContext(Microsoft.EntityFrameworkCore.DbContextOptions<DrnDataProtectionContext> options) : base(options) { }
+                public DataProtectionContext() : base(null) { }
+                public DataProtectionContext(Microsoft.EntityFrameworkCore.DbContextOptions<DataProtectionContext> options) : base(options) { }
                 protected override void OnModelCreating(Microsoft.EntityFrameworkCore.ModelBuilder builder)
                 {
                     base.OnModelCreating(builder);
                     Microsoft.EntityFrameworkCore.RelationalModelBuilderExtensions.HasDefaultSchema(builder, "__drn_data_protection_context");
                 }
             }
-            """, new ConventionInput("Context", "Sample.Infra.DataProtection.DrnDataProtectionContext", ImmutableDictionary<string, string>.Empty
+            """, new ConventionInput("Context", "Sample.Infra.DataProtection.DataProtectionContext", ImmutableDictionary<string, string>.Empty
                 .Add("Repositories", "Databases/DataProtection/Repositories").Add("Migrations", "Databases/DataProtection/Migrations"), Location.None));
         ConventionContextAnalysis.Analyze(facts);
         facts.Diagnostics.Should().BeEmpty();
@@ -700,6 +698,26 @@ public sealed class ConventionContextTests
         var facts = Facts(ContextSource("QAContext"), input, PathInput("Databases/QA/Context.cs", "Databases/QA/Context.cs"));
         ConventionContextAnalysis.Analyze(facts);
         facts.Diagnostics.Count(item => item.Id == "DRNSTRUCTURE003").Should().Be(invalid ? 1 : 0);
+    }
+
+    [Theory]
+    [DataInlineUnit("Repositories", "", "", false)]
+    [DataInlineUnit("Repositories", "Legacy/Repositories", "", true)]
+    [DataInlineUnit("Repositories", "Legacy/Repositories", "Existing repository folder", false)]
+    [DataInlineUnit("Migrations", "Legacy/Migrations", "", true)]
+    [DataInlineUnit("Migrations", "Legacy/Migrations", "Existing migrations", false)]
+    [DataInlineUnit("Migrations", "../Migrations", "Existing migrations", true)]
+    public void Context_Without_An_Owner_Should_Validate_Only_Explicit_Destinations(string kind, string path, string reason, bool invalid)
+    {
+        var input = new ConventionInput("Context", "Sample.Infra.StoreContext",
+            ImmutableDictionary<string, string>.Empty.Add(kind, path).Add("Reason", reason), Location.None);
+        var source = ContextSource("StoreContext").Replace("namespace Sample.Infra.Databases.QA;", "namespace Sample.Infra;", StringComparison.Ordinal);
+        var facts = Facts(Compilation(source, "StoreContext.cs"), input, PathInput("StoreContext.cs", "StoreContext.cs"));
+        facts.Owner(facts.Compilation.GetTypeByMetadataName("Sample.Infra.StoreContext")!).Should().BeNull();
+        ConventionContextAnalysis.Analyze(facts);
+        var diagnostics = facts.Diagnostics.Where(item => item.Id == "DRNSTRUCTURE003");
+        if (invalid) diagnostics.Should().ContainSingle().Which.GetMessage().Should().Contain($"Set {kind} to a project-relative path and provide a Reason");
+        else diagnostics.Should().BeEmpty();
     }
 
     [Fact]

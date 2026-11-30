@@ -26,7 +26,6 @@ internal static class ConventionInputSyntax
     internal const string NamespacePrefixField = "NamespacePrefix";
     internal const string LogicalPathPrefixField = "LogicalPathPrefix";
     internal const string ReasonField = "Reason";
-    internal const string DomainField = "Domain";
     internal const string SubdomainField = "Subdomain";
     internal const string DtoField = "Dto";
     internal const string SharedField = "Shared";
@@ -223,9 +222,7 @@ internal static class ConventionInputSyntax
             SubdomainAliasKind => IsSubdomainAlias(identity, Field(fields, SubdomainField)),
             ContractMessageKind => IsContractMessageMapping(Field(fields, DtoField), Field(fields, SharedField)),
             ReferenceKind => SupportsReferenceRecord(identity, fields),
-            OwnershipKind => (Field(fields, DomainField) is "" || SyntaxFacts.IsValidIdentifier(Field(fields, DomainField))) &&
-                SyntaxFacts.IsValidIdentifier(Field(fields, SubdomainField)) &&
-                Field(fields, KindField) is "" or EntityField or "Value",
+            OwnershipKind => Field(fields, KindField) is EntityField or "Value",
             ContextKind => SupportsContextRecord(fields),
             RoleKind => SupportsRoleRecord(identity, fields),
             RegistrationKind => !string.IsNullOrWhiteSpace(Field(fields, ServiceField)),
@@ -254,10 +251,6 @@ internal static class ConventionInputSyntax
 
     private static bool SupportsContextRecord(Dictionary<string, string> fields)
     {
-        var domain = Field(fields, DomainField);
-        var subdomain = Field(fields, SubdomainField);
-        if (domain.Length != 0 && (subdomain.Length == 0 || !SyntaxFacts.IsValidIdentifier(domain))) return false;
-        if (subdomain.Length != 0 && !SyntaxFacts.IsValidIdentifier(subdomain)) return false;
         if (!OptionalLogicalPath(fields, RepositoriesField) || !OptionalLogicalPath(fields, MigrationsField)) return false;
         return string.IsNullOrWhiteSpace(Field(fields, FactoryField)) &&
                string.IsNullOrWhiteSpace(Field(fields, ProviderField)) ||
@@ -336,8 +329,8 @@ internal static class ConventionInputSyntax
         SubdomainAliasKind => field == SubdomainField,
         ContractMessageKind => field is DtoField or SharedField,
         RoleKind => field is NamespacePrefixField or LogicalPathPrefixField or ReasonField,
-        ContextKind => field is DomainField or SubdomainField or RepositoriesField or MigrationsField or MigrationsAssemblyField or FactoryField or ProviderField or ReasonField,
-        OwnershipKind => field is DomainField or SubdomainField or KindField or ReasonField,
+        ContextKind => field is RepositoriesField or MigrationsField or MigrationsAssemblyField or FactoryField or ProviderField or ReasonField,
+        OwnershipKind => field is KindField or ReasonField,
         ExceptionKind => field is TargetField or EntityField or ContextKind or ReasonField or OwnerField or ReviewField or FingerprintField,
         ReferenceKind => field is StageField or SourceField or ProjectField or OriginalProjectField or PackageField,
         RegistrationKind => field is ServiceField or KeyField or ReasonField,

@@ -67,27 +67,35 @@ public sealed class ConventionOwnershipTests
     }
 
     [Theory]
-    [DataInline("Sample.Domain.QA", "", false)]
-    [DataInline("Sample.Domain", "", true)]
-    [DataInline("Sample.Domain", "[DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain(\"QA\", Reason = \"Published aggregate CLR identity is retained.\")]", false)]
-    public void Aggregate_Ownership_Should_Accept_Conventions_Or_A_Reasoned_Explicit_Alias(string ns, string attribute, bool missing)
+    [DataInline("Sample.Domain.QA", false)]
+    [DataInline("Sample.Domain", true)]
+    public void Aggregate_Ownership_Should_Require_A_Subdomain(string ns, bool missing)
     {
         var compilation = Compilation($$"""
             namespace {{ns}};
-            {{attribute}}
             public class Category : DRN.Framework.SharedKernel.Domain.AggregateRoot { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
             """, "/outside/Category.cs");
         compilation.AssertNoCompilerErrors();
         var input = new ConventionInput("Path", "/outside/Category.cs", ImmutableDictionary<string, string>.Empty
-            .Add("LogicalPath", "QA/Category.cs"), Location.None);
+            .Add("LogicalPath", missing ? "Category.cs" : "QA/Category.cs"), Location.None);
         var facts = new ConventionFacts(compilation, Project(compilation), new([input], []), AnalyzerTestCompilation.EmptyOptionsProvider, CancellationToken.None);
         ConventionOwnershipAnalysis.Analyze(facts);
         var ownership = facts.Diagnostics.Where(item => item.Id == "DRNOWNERSHIP001").ToArray();
         ownership.Should().HaveCount(missing ? 1 : 0);
         if (!missing) return;
         ownership[0].Severity.Should().Be(DiagnosticSeverity.Warning);
-        ownership[0].GetMessage().Should().Be("'Category' needs an unambiguous subdomain; use the conventional namespace or declare its owner.");
+        ownership[0].GetMessage().Should().Be("'Category' needs an unambiguous subdomain in its namespace and logical folder.");
         ownership[0].Location.SourceTree!.GetText().ToString(ownership[0].Location.SourceSpan).Should().Be("Category");
+    }
+
+    [Fact]
+    public void Linked_Entity_Should_Take_Its_Owner_From_Its_Logical_Folder()
+    {
+        var facts = Facts("namespace Sample.Domain.QA; public class Thing;", "Sales/Thing.cs");
+        var type = facts.Compilation.GetTypeByMetadataName("Sample.Domain.QA.Thing")!;
+        facts.Owner(type)!.Subdomain.Should().Be("Sales");
+        ConventionOwnershipAnalysis.Analyze(facts);
+        facts.Diagnostics.Should().ContainSingle().Which.GetMessage().Should().Contain("Sample.Domain.Sales");
     }
 
     [Fact]
@@ -155,7 +163,7 @@ public sealed class ConventionOwnershipTests
         if (violation)
         {
             diagnostics[0].Severity.Should().Be(DiagnosticSeverity.Warning);
-            diagnostics[0].GetMessage().Should().Contain("Sample.Domain.QA");
+            diagnostics[0].GetMessage().Should().Contain("Sample.Domain." + path.Split('/')[0]);
             diagnostics[0].Location.SourceTree!.GetText().ToString(diagnostics[0].Location.SourceSpan).Should().Be("Thing");
         }
     }
@@ -371,7 +379,7 @@ public sealed class ConventionOwnershipTests
         var records = new ConventionInput[]
         {
             new("Ownership", "Sample.Domain.QA.Thing", ImmutableDictionary<string, string>.Empty
-                .Add("Subdomain", "QA").Add("Kind", "Entity"), Location.None),
+                .Add("Kind", "Entity"), Location.None),
             new("Path", "/outside/first.cs", ImmutableDictionary<string, string>.Empty.Add("LogicalPath", "QA/Thing.cs"), Location.None),
             new("Path", "/outside/second.cs", ImmutableDictionary<string, string>.Empty.Add("LogicalPath", "Wrong/Thing.More.cs"), Location.None)
         };
@@ -386,6 +394,39 @@ public sealed class ConventionOwnershipTests
         diagnostic.AdditionalLocations[0].SourceTree!.GetText().ToString(diagnostic.AdditionalLocations[0].SourceSpan).Should().Be("Thing");
     }
 
+    [Theory]
+    [DataInlineUnit("More.cs", null, "Sales")]
+    [DataInlineUnit("More.g.cs", null, "Inventory")]
+    [DataInlineUnit("More.cs", "Inventory/Reader.More.cs", "Inventory")]
+    [DataInlineUnit("More.cs", "Sales/Reader.More.cs", "Sales")]
+    public void Partial_Reader_And_Its_Nested_Helper_Should_Share_The_Resolved_Boundary(
+        string secondFile, string? secondHome, string expectedOwner)
+    {
+        var compilation = Compilation("""
+            namespace Sample.Domain.Sales;
+            public partial class Reader { public class Helper { public Sample.Domain.Inventory.Item Read() => new(); } }
+            """, "Reader.cs").AddSyntaxTrees(
+            CSharpSyntaxTree.ParseText("namespace Sample.Domain.Sales; public partial class Reader;", path: secondFile),
+            CSharpSyntaxTree.ParseText("""
+                namespace Sample.Domain.Inventory;
+                public class Item : DRN.Framework.SharedKernel.Domain.SourceKnownEntity
+                { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
+                """, path: "Item.cs"));
+        compilation.AssertNoCompilerErrors();
+        var paths = new List<ConventionInput> { PathInput("Reader.cs", "Inventory/Reader.cs"), PathInput("Item.cs", "Inventory/Item/Item.cs") };
+        if (secondHome is not null) paths.Add(PathInput(secondFile, secondHome));
+        var facts = new ConventionFacts(compilation, Project(compilation), new([.. paths], []),
+            AnalyzerTestCompilation.EmptyOptionsProvider, CancellationToken.None);
+        var reader = compilation.GetTypeByMetadataName("Sample.Domain.Sales.Reader")!;
+        facts.Owner(reader)!.Subdomain.Should().Be(expectedOwner);
+        facts.Owner(reader.GetTypeMembers("Helper").Single()).Should().Be(facts.Owner(reader));
+        ConventionBoundaryAnalysis.Analyze(facts);
+        facts.Diagnostics.Count(item => item.Id == "DRNOWNERSHIP002").Should().Be(expectedOwner == "Inventory" ? 0 : 1);
+    }
+
+    private static ConventionInput PathInput(string file, string logicalPath) =>
+        new("Path", file, ImmutableDictionary<string, string>.Empty.Add("LogicalPath", logicalPath), Location.None);
+
     private static ConventionFacts Facts(string source, string? logicalPath, params ConventionInput[] extra)
     {
         var compilation = Compilation(source, "/outside/linked.cs");
@@ -393,7 +434,7 @@ public sealed class ConventionOwnershipTests
         var records = new List<ConventionInput>
         {
             new("Ownership", "Sample.Domain.QA.Thing", ImmutableDictionary<string, string>.Empty
-                .Add("Subdomain", "QA").Add("Kind", "Entity"), Location.None)
+                .Add("Kind", "Entity"), Location.None)
         };
         if (logicalPath is not null)
             records.Add(new("Path", "/outside/linked.cs", ImmutableDictionary<string, string>.Empty

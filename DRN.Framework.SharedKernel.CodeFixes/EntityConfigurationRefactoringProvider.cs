@@ -106,7 +106,7 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
         if (infraInfo.Role != "Infra" || !infraInfo.Layout.Valid || !ValidNamespace(infraInfo.Namespace) ||
             project.FilePath is null || !TryFullPath(project.FilePath, out var projectPath)) return result;
         var infraInputs = await ReadInputsWithoutRoleOverrideAsync(project, required: false, token);
-        if (infraInputs is null) return result;
+        if (infraInputs is null || IsDeclaredValue(infraInputs, entityName, token)) return result;
         var infra = new InfraProjectContext(project, infraInfo.Namespace, infraInfo.Layout, infraInputs);
         if (await ResolveAccessibleEntityAsync(infra, entityName, entityAssembly, token)
             is not { } resolved) return result;
@@ -177,17 +177,17 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
         var contextNamespace = context.ContainingNamespace.ToDisplayString();
         var contextOwner = ResolveDatabaseOwner(context, home.Namespace, home.Layout);
         if (!ValidNamespace(contextNamespace) || contextOwner is null || UsesSubdomainAlias(infraInputs, contextOwner.Subdomain, token) ||
-            ResolveCompatibleContextOwner(context, contextOwner, infraInputs, compilation, token) is not { } effectiveContextOwner ||
-            !effectiveContextOwner.MatchesAcrossLayers(entityOwner)) return null;
+            !contextOwner.MatchesAcrossLayers(entityOwner)) return null;
         var stem = ConventionGenerationPreflight.EntityStem(entity.Name);
         var configurationNamespace = contextNamespace + "." + ConventionNames.Configurations;
         var affected = discovery.Where(item => item.Scopes!.Any(scope => scope.Contains(configurationNamespace)))
             .Select(item => item.Context).ToArray();
-        if (!AreAffectedContextsCompatible(affected, context, resolved, home.Namespace, home.Layout, infraInputs, token))
+        var contextDirectory = contextNamespace[(home.Namespace.Length + 1)..].Replace('.', '/');
+        if (!AreAffectedContextsCompatible(affected, context, resolved, home.Namespace, home.Layout) ||
+            !affected.All(item => HasLogicalHome(project, item, contextDirectory, infraInputs, token)))
             return null;
         var contextDocument = await ResolveEditableHomeAsync(project, context, rejectSpanErrors: false, token);
-        var contextDirectory = contextNamespace[(home.Namespace.Length + 1)..].Replace('.', '/');
-        if (contextDocument?.FilePath is null || !HasLogicalHome(project, context, contextDirectory, infraInputs, token)) return null;
+        if (contextDocument?.FilePath is null) return null;
         var className = stem + "Config";
         if (!SyntaxFacts.IsValidIdentifier(className) ||
             ConventionGenerationPreflight.SymbolCollision(compilation, configurationNamespace, className, token)) return null;
@@ -203,12 +203,12 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
 
     private static bool AreAffectedContextsCompatible(INamedTypeSymbol[] affected, INamedTypeSymbol context,
         (Compilation Compilation, INamedTypeSymbol Entity, OwnerKey EntityOwner) resolved, string infraNamespace,
-        ConventionGenerationPreflight.ProjectLayout infraLayout, CompilationUnitSyntax infraInputs, CancellationToken token) =>
+        ConventionGenerationPreflight.ProjectLayout infraLayout) =>
         affected.Any(item => SymbolEqualityComparer.Default.Equals(item, context)) &&
         !affected.Any(item => !HasMembership(item, resolved.Entity, resolved.Compilation) ||
             ResolveDatabaseOwner(item, infraNamespace, infraLayout) is not { } itemOwner ||
-            ResolveCompatibleContextOwner(item, itemOwner, infraInputs, resolved.Compilation, token) is not { } effectiveItemOwner ||
-            !effectiveItemOwner.MatchesAcrossLayers(resolved.EntityOwner));
+            !ConventionNames.IsConventionalContextName(item.Name, itemOwner.Domain, itemOwner.Subdomain, itemOwner.HasFolderDomain) ||
+            !itemOwner.MatchesAcrossLayers(resolved.EntityOwner));
 
     private static async Task<bool> HasUnknownDependentDiscovery(Project project, CancellationToken token)
     {
@@ -238,24 +238,16 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
     private static async Task<OwnerKey?> EntityOwner(InfraProjectContext infra, Compilation compilation,
         INamedTypeSymbol entity, string entityName, CancellationToken token)
     {
-        var (conventional, domainInputs, assemblyMetadata, loadedProject, valid) = await ResolveConventionalOwnerAsync(infra, compilation, entity, token);
+        var (conventional, assemblyMetadata, loadedProject, valid) = await ResolveConventionalOwnerAsync(infra, compilation, entity, token);
         if (!valid || conventional is null) return null;
-        var declared = DeclaredOwner(entity, conventional, compilation);
-        if (declared is null || !declared.SameOwner(conventional)) return null;
-        if (!OwnershipCompatible(infra.Inputs, entityName, declared.Subdomain, token, out var infraExplicitDomain, declared.DomainFilter))
-            return null;
-        var domainExplicitDomain = false;
-        if (domainInputs is not null &&
-            !OwnershipCompatible(domainInputs, entityName, declared.Subdomain, token, out domainExplicitDomain, declared.DomainFilter))
-            return null;
         var metadataExplicitDomain = false;
         if (assemblyMetadata is not null &&
-            !assemblyMetadata.TryValidateProducerOwnership(entityName, declared, out metadataExplicitDomain, loadedProject))
+            !assemblyMetadata.TryValidateProducerOwnership(entityName, conventional, out metadataExplicitDomain, loadedProject))
             return null;
-        return declared.WithExplicitDomain(infraExplicitDomain || domainExplicitDomain || metadataExplicitDomain);
+        return conventional.WithExplicitDomain(metadataExplicitDomain);
     }
 
-    private static async Task<(OwnerKey? Conventional, CompilationUnitSyntax? DomainInputs,
+    private static async Task<(OwnerKey? Conventional,
         ConventionGenerationPreflight.AssemblyConventionMetadata? AssemblyMetadata,
         ConventionGenerationPreflight.ProjectMetadata? LoadedProject, bool Valid)> ResolveConventionalOwnerAsync(
         InfraProjectContext infra, Compilation compilation, INamedTypeSymbol entity, CancellationToken token)
@@ -265,34 +257,56 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
         {
             if (declaringProject?.Id == infra.Project.Id)
             {
-                var localOwner = ResolveNamespaceOwnerKey(entity, infra.Namespace, infra.Layout) ??
-                    EntityDomainOwner(entity, infra.Layout);
-                return (localOwner, null, null, null, infra.Layout.Valid);
+                var localOwner = ResolveInfraSourceOwner(infra, entity, token);
+                return (localOwner, null, null, infra.Layout.Valid);
             }
             var assemblyMetadata = ConventionGenerationPreflight.MetadataFromAssembly(entity.ContainingAssembly);
             if (!assemblyMetadata.Layout.Valid || assemblyMetadata.HasRoleOverrides)
-                return (null, null, null, null, false);
+                return (null, null, null, false);
             var metadataOwner = ResolveNamespaceOwnerKey(entity, assemblyMetadata.RootNamespace, assemblyMetadata.Layout) ??
                 (assemblyMetadata.HasExplicitRootNamespace ? null : EntityDomainOwner(entity, assemblyMetadata.Layout));
-            return (metadataOwner, null, assemblyMetadata, null, true);
+            return (metadataOwner, assemblyMetadata, null, true);
         }
         var declaringInfo = ConventionGenerationPreflight.ReadProject(declaringProject);
         if (declaringInfo.Role != "Domain")
         {
             var nonDomainOwner = ResolveNamespaceOwnerKey(entity, declaringInfo.Namespace, declaringInfo.Layout) ??
                 EntityDomainOwner(entity, declaringInfo.Layout);
-            return (nonDomainOwner, null, null, null, declaringInfo.Layout.Valid);
+            return (nonDomainOwner, null, null, declaringInfo.Layout.Valid);
         }
-        if (!declaringInfo.Layout.Valid || !ValidNamespace(declaringInfo.Namespace)) return (null, null, null, null, false);
+        if (!declaringInfo.Layout.Valid || !ValidNamespace(declaringInfo.Namespace)) return (null, null, null, false);
         var domainInputs = await ReadInputsWithoutRoleOverrideAsync(declaringProject, required: false, token);
-        if (domainInputs is null) return (null, null, null, null, false);
+        if (domainInputs is null) return (null, null, null, false);
         var domainAssemblyMetadata = ConventionGenerationPreflight.MetadataFromAssembly(entity.ContainingAssembly);
-        if (domainAssemblyMetadata.HasRoleOverrides) return (null, null, null, null, false);
-        return (ResolveNamespaceOwnerKey(entity, declaringInfo.Namespace, declaringInfo.Layout), domainInputs, domainAssemblyMetadata, declaringInfo, true);
+        if (domainAssemblyMetadata.HasRoleOverrides) return (null, null, null, false);
+        var domainCompilation = await declaringProject.GetCompilationAsync(token);
+        var sourceEntity = domainCompilation?.Assembly.GetTypeByMetadataName(MetadataName(entity));
+        var owner = sourceEntity is null ? null : ResolveSourceOwner(declaringProject, sourceEntity, declaringInfo, domainInputs, token);
+        return (owner, domainAssemblyMetadata, declaringInfo, true);
     }
 
     private readonly record struct InfraProjectContext(Project Project, string Namespace,
         ConventionGenerationPreflight.ProjectLayout Layout, CompilationUnitSyntax Inputs);
+
+    private static OwnerKey? ResolveInfraSourceOwner(InfraProjectContext infra, INamedTypeSymbol entity, CancellationToken token)
+    {
+        var ns = entity.ContainingNamespace.ToDisplayString();
+        var inInfraNamespace = ns.StartsWith(infra.Namespace + ".", StringComparison.Ordinal);
+        var suffix = inInfraNamespace ? ns[(infra.Namespace.Length + 1)..] : DomainNamespaceSuffix(ns);
+        const string databasePrefix = ConventionNames.Databases + ".";
+        if (suffix is null || inInfraNamespace && suffix == ConventionNames.Databases) return null;
+        var directory = suffix.Replace('.', '/');
+        var hasDatabasePrefix = suffix.StartsWith(databasePrefix, StringComparison.Ordinal);
+        var ownerSuffix = inInfraNamespace && hasDatabasePrefix
+            ? suffix[databasePrefix.Length..] : suffix;
+        var owner = ResolveSuffixOwnerKey(entity, ownerSuffix, infra.Layout);
+        if (owner is null) return null;
+        // Infra can compile a Domain-namespaced entity under its Databases container.
+        if (!inInfraNamespace && HasLogicalHome(infra.Project, entity, ConventionNames.Databases + "/" + directory,
+                infra.Inputs, token, handwrittenOnly: true)) return owner;
+        if (!inInfraNamespace && (hasDatabasePrefix || suffix == ConventionNames.Databases)) return null;
+        return HasLogicalHome(infra.Project, entity, directory, infra.Inputs, token, handwrittenOnly: true) ? owner : null;
+    }
 
     private static async Task<Project?> DeclaringProject(Project project, Compilation compilation, INamedTypeSymbol entity, CancellationToken token)
     {
@@ -316,47 +330,15 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
     private static OwnerKey? EntityDomainOwner(INamedTypeSymbol entity, ConventionGenerationPreflight.ProjectLayout layout)
     {
         if (!layout.Valid || entity.ContainingNamespace.IsGlobalNamespace) return null;
-        var ns = entity.ContainingNamespace.ToDisplayString();
-        string? suffix = null;
-        var marker = ns.IndexOf(".Domain.", StringComparison.Ordinal);
-        if (marker >= 0) suffix = ns[(marker + ".Domain.".Length)..];
-        else if (ns.StartsWith("Domain.", StringComparison.Ordinal)) suffix = ns["Domain.".Length..];
+        var suffix = DomainNamespaceSuffix(entity.ContainingNamespace.ToDisplayString());
         return suffix is null ? null : ResolveSuffixOwnerKey(entity, suffix, layout);
     }
 
-    private static OwnerKey? ResolveCompatibleContextOwner(INamedTypeSymbol context, OwnerKey conventional,
-        CompilationUnitSyntax inputs, Compilation compilation, CancellationToken token)
+    private static string? DomainNamespaceSuffix(string ns)
     {
-        var contextName = CodeFixSymbolFacts.MetadataName(context);
-        var declared = DeclaredOwner(context, conventional, compilation);
-        if (declared is null || !declared.SameOwner(conventional)) return null;
-        if (!OwnershipCompatible(inputs, contextName, declared.Subdomain, token, out var ownershipExplicitDomain, declared.DomainFilter))
-            return null;
-        var contextExplicitDomain = false;
-        foreach (var list in inputs.AttributeLists)
-        {
-            foreach (var attribute in list.Attributes)
-            {
-                token.ThrowIfCancellationRequested();
-                if (!IsCompatibleContextAttribute(list, attribute, contextName, declared, token, out var attrExplicitDomain))
-                    return null;
-                contextExplicitDomain |= attrExplicitDomain;
-            }
-        }
-        return declared.WithExplicitDomain(ownershipExplicitDomain || contextExplicitDomain);
-    }
-
-    private static bool IsCompatibleContextAttribute(AttributeListSyntax list, AttributeSyntax attribute,
-        string contextName, OwnerKey owner, CancellationToken token, out bool hasExplicitDomain)
-    {
-        hasExplicitDomain = false;
-        if (list.Target?.Identifier.ValueText != "assembly" ||
-            ConventionInputSyntax.Kind(attribute) != ConventionInputSyntax.ContextKind ||
-            attribute.ArgumentList is not { Arguments.Count: > 0 } arguments ||
-            ConventionInputSyntax.String(arguments.Arguments[0].Expression, token) != contextName)
-            return true;
-        return arguments.Arguments[0].NameEquals is null && arguments.Arguments[0].NameColon is null &&
-               ContextOwnerCompatible(arguments.Arguments, owner, token, out _, out hasExplicitDomain);
+        var marker = ns.IndexOf(".Domain.", StringComparison.Ordinal);
+        if (marker >= 0) return ns[(marker + ".Domain.".Length)..];
+        return ns.StartsWith("Domain.", StringComparison.Ordinal) ? ns["Domain.".Length..] : null;
     }
 
     internal static bool HasMembership(INamedTypeSymbol context, INamedTypeSymbol entity, Compilation compilation)

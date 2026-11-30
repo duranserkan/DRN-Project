@@ -16,5 +16,6 @@
     <Compile Include="../DRN.Framework.SharedKernel.Analyzers/Conventions/ConventionInputLimits.cs" Link="Conventions/ConventionInputLimits.cs" />
     <Compile Include="../DRN.Framework.SharedKernel.Analyzers/Conventions/ConventionInputSyntax.cs" Link="Conventions/ConventionInputSyntax.cs" />
     <Compile Include="../DRN.Framework.SharedKernel.Analyzers/Conventions/ConventionNames.cs" Link="Conventions/ConventionNames.cs" />
+    <Compile Include="../DRN.Framework.SharedKernel.Analyzers/Shared/GeneratedSource.cs" Link="Shared/GeneratedSource.cs" />
   </ItemGroup>
 </Project>

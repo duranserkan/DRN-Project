@@ -66,25 +66,20 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
             model.GetDiagnostics(declaration.Span, token).Any(item => item.Severity == DiagnosticSeverity.Error)) return null;
         var domainInputs = await ReadProjectInputs(domain, token);
         if (domainInputs is null) return null;
-        return ValidateAggregateOwnership(domain, model.Compilation, domainPath, domainInfo, domainInputs, entity);
+        return ValidateAggregateOwnership(domain, model.Compilation, domainPath, domainInfo, domainInputs, entity, token);
     }
 
     private static AggregateTarget? ValidateAggregateOwnership(Project domain, Compilation compilation, string domainPath,
-        ConventionGenerationPreflight.ProjectMetadata domainInfo, ParsedInputs domainInputs, INamedTypeSymbol entity)
+        ConventionGenerationPreflight.ProjectMetadata domainInfo, ParsedInputs domainInputs, INamedTypeSymbol entity, CancellationToken token)
     {
-        var owner = ResolveNamespaceOwnerKey(entity, domainInfo.Namespace, domainInfo.Layout);
+        var owner = ResolveSourceOwner(domain, entity, domainInfo, domainInputs.Root, token);
         if (owner is null) return null;
-        var ownership = compilation.GetTypeByMetadataName(OwnershipAttributeMetadataName);
-        if (!AttributesPreserveOwner(entity, owner, compilation, out var hasExplicitDomain) ||
-            entity.ContainingAssembly.GetAttributes().Any(attribute => Same(attribute.AttributeClass, ownership) &&
-                attribute.ConstructorArguments.FirstOrDefault().Value is INamedTypeSymbol target &&
-                SymbolEqualityComparer.Default.Equals(target, entity))) return null;
         var entityName = CodeFixSymbolFacts.MetadataName(entity);
         var metadata = ConventionGenerationPreflight.MetadataFromAssembly(entity.ContainingAssembly);
-        if (domainInputs.OwnershipTargets.Contains(entityName) ||
+        if (domainInputs.ValueTargets.Contains(entityName) ||
             !metadata.TryValidateProducerOwnership(entityName, owner, out var producerExplicitDomain, domainInfo)) return null;
         return new(domain, compilation, domainPath, domainInputs, entity, entityName,
-            owner.WithExplicitDomain(hasExplicitDomain || producerExplicitDomain));
+            owner.WithExplicitDomain(producerExplicitDomain));
     }
 
     private static async Task<string?> TryCollectEntityEvidenceAsync(AggregateTarget target, CancellationToken token)
@@ -118,13 +113,16 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
                 (reference.Aliases.IsEmpty || reference.Aliases.Contains("global", StringComparer.Ordinal))) ||
             infra.FilePath is null || !TryFullPath(infra.FilePath, out var infraPath)) return;
         var infraInputs = await ReadProjectInputs(infra, token);
-        if (infraInputs is null || infraInputs.OwnershipTargets.Contains(target.EntityName)) return;
+        if (infraInputs is null || infraInputs.ValueTargets.Contains(target.EntityName)) return;
         var compilation = await infra.GetCompilationAsync(token);
         var contract = compilation?.GetTypeByMetadataName("DRN.Framework.EntityFramework.Context.IDrnContext");
         if (compilation is null || contract is null) return;
-        var contextOwners = TryMergeContextOwners(target.DomainInputs.Contexts, infraInputs.Contexts,
-            compilation, infraInfo.Namespace, infraInfo.Layout);
-        if (contextOwners is null) return;
+        var contextReasons = new Dictionary<string, (string Reason, string Declaration)>(target.DomainInputs.Contexts, StringComparer.Ordinal);
+        foreach (var (name, reason) in infraInputs.Contexts)
+        {
+            if (contextReasons.TryGetValue(name, out var previous) && previous.Reason != reason.Reason) return;
+            contextReasons[name] = reason;
+        }
         var evidence = entityEvidence + target.DomainInputs.Evidence + infraInputs.Evidence;
         var types = Types(compilation.Assembly.GlobalNamespace, token).ToArray();
         var ownerPrefix = infraInfo.Namespace + "." + ConventionNames.Databases + "." + infraOwner.NamespacePrefix;
@@ -136,7 +134,7 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
              type.ContainingNamespace.ToDisplayString() == legacyPrefix ||
              type.ContainingNamespace.ToDisplayString().StartsWith(legacyPrefix + ".", StringComparison.Ordinal))).ToArray();
         var selections = contexts.Length == 0 ? new INamedTypeSymbol?[] { null } : contexts.Cast<INamedTypeSymbol?>();
-        var project = new InfraPlanProject(infra, infraPath, infraInfo.Namespace, infraOwner, compilation, types, infraInputs, contextOwners);
+        var project = new InfraPlanProject(infra, infraPath, infraInfo.Namespace, infraOwner, compilation, types, infraInputs, contextReasons);
         foreach (var selected in selections)
         {
             var plan = await TryCreatePlanForContextAsync(target, project, evidence, selected, token);
@@ -144,62 +142,12 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
         }
     }
 
-    internal static Dictionary<string, (string Domain, string Owner, string Reason, string Declaration)>? TryMergeContextOwners(
-        Dictionary<string, (string Domain, string Owner, string Reason, string Declaration)> domainContexts,
-        Dictionary<string, (string Domain, string Owner, string Reason, string Declaration)> infraContexts,
-        Compilation compilation, string infraNamespace, ConventionGenerationPreflight.ProjectLayout infraLayout)
-    {
-        var merged = new Dictionary<string, (string Domain, string Owner, string Reason, string Declaration)>(domainContexts, StringComparer.Ordinal);
-        foreach (var entry in infraContexts)
-        {
-            if (!merged.TryGetValue(entry.Key, out var previous))
-            {
-                merged[entry.Key] = entry.Value;
-                continue;
-            }
-            var defaultDomain = ResolveContextDefaultDomain(entry.Key, compilation, infraNamespace, infraLayout);
-            if (!TryMergeContextOwnerEntry(previous, entry.Value, defaultDomain, out var combined))
-                return null;
-            merged[entry.Key] = combined;
-        }
-        return merged;
-    }
-
-    private static string ResolveContextDefaultDomain(string contextMetadataName, Compilation compilation,
-        string infraNamespace, ConventionGenerationPreflight.ProjectLayout infraLayout)
-    {
-        if (!infraLayout.IsFoldersLayout) return infraLayout.DefaultDomain;
-        return compilation.GetTypeByMetadataName(contextMetadataName) is { } contextType &&
-               ResolveDatabaseOwner(contextType, infraNamespace, infraLayout) is { } inferred
-            ? inferred.Domain
-            : "";
-    }
-
-    private static bool TryMergeContextOwnerEntry(
-        (string Domain, string Owner, string Reason, string Declaration) previous,
-        (string Domain, string Owner, string Reason, string Declaration) current,
-        string defaultDomain,
-        out (string Domain, string Owner, string Reason, string Declaration) combined)
-    {
-        var previousDomain = previous.Domain.Length > 0 ? previous.Domain : defaultDomain;
-        var currentDomain = current.Domain.Length > 0 ? current.Domain : defaultDomain;
-        if (previousDomain != currentDomain || previous.Owner != current.Owner || previous.Reason != current.Reason)
-        {
-            combined = default;
-            return false;
-        }
-        combined = current.Domain.Length > 0
-            ? current
-            : (previous.Domain, current.Owner, current.Reason, current.Declaration);
-        return true;
-    }
-
     private static async Task<Plan?> TryCreatePlanForContextAsync(AggregateTarget target, InfraPlanProject infra,
         string evidence, INamedTypeSymbol? selected, CancellationToken token)
     {
         if (selected is not null &&
-            (target.DomainInputs.OwnershipTargets.Contains(CodeFixSymbolFacts.MetadataName(selected)) ||
-             infra.Inputs.OwnershipTargets.Contains(CodeFixSymbolFacts.MetadataName(selected)))) return null;
+            (target.DomainInputs.ValueTargets.Contains(CodeFixSymbolFacts.MetadataName(selected)) ||
+             infra.Inputs.ValueTargets.Contains(CodeFixSymbolFacts.MetadataName(selected)))) return null;
         var contextName = selected?.Name ?? infra.Owner.Subdomain + "Context";
         var contextNamespace = selected?.ContainingNamespace.ToDisplayString() ??
                                infra.Namespace + "." + ConventionNames.Databases + "." + infra.Owner.NamespacePrefix;
@@ -210,7 +158,7 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
             return null;
         var contextDocument = await ResolveEditableContextHomeAsync(infra.Project, selected, token);
         if (selected is not null && contextDocument is null) return null;
-        var contextEvidence = await TryCollectContextEvidenceAsync(infra.Project, infra.Directory, infra.ContextOwners, selected, token);
+        var contextEvidence = await TryCollectContextEvidenceAsync(infra.Project, infra.Directory, infra.ContextReasons, selected, token);
         if (contextEvidence is null) return null;
         var contextPath = ResolveContextPlanSourcePath(infra, selected, contextDocument,
             contextName, contextSymbol, token);
@@ -240,6 +188,7 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
             !ConventionGenerationPreflight.IsUnderDirectory(contextPath, infra.Directory)) return null;
         var expectedDirectory = ConventionNames.Databases + "/" + infra.Owner.NamespacePrefix.Replace('.', '/');
         if (Path.GetRelativePath(infra.Directory, Path.GetDirectoryName(contextPath)!).Replace('\\', '/') != expectedDirectory) return null;
+        if (selected is not null && !HasLogicalHome(infra.Project, selected, expectedDirectory, infra.Inputs.Root, token)) return null;
         if (selected is null && (infra.Types.Any(type => string.Equals(CodeFixSymbolFacts.MetadataName(type), contextSymbol, StringComparison.OrdinalIgnoreCase)) ||
                 !SafeDocumentDestination(infra.Project, infra.Directory, contextPath, token))) return null;
         return contextPath;
@@ -247,36 +196,9 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
 
     private static bool IsSelectedContextCompatible(InfraPlanProject infra, OwnerKey targetOwner, INamedTypeSymbol selected)
     {
-        var compilation = infra.Compilation;
-        var infraOwner = infra.Owner;
-        var ownerAttribute = compilation.GetTypeByMetadataName(OwnershipAttributeMetadataName);
-        if (compilation.Assembly.GetAttributes().Any(attribute => Same(attribute.AttributeClass, ownerAttribute) &&
-                attribute.ConstructorArguments.FirstOrDefault().Value is INamedTypeSymbol target &&
-                SymbolEqualityComparer.Default.Equals(target, selected))) return false;
-        var declaredOwners = selected.GetAttributes().Where(attribute => Same(attribute.AttributeClass, ownerAttribute)).ToArray();
-        if (declaredOwners.Length > 1) return false;
-        var hasExplicitDomain = false;
-        var reasonedOwner = false;
-        if (declaredOwners.Length == 1)
-        {
-            if (!MatchesSubdomainAttribute(declaredOwners[0], infraOwner, out hasExplicitDomain)) return false;
-            reasonedOwner = HasReason(declaredOwners[0]);
-        }
-        if (!ApplyDeclaredContextOwner(infra, selected, ref hasExplicitDomain, ref reasonedOwner)) return false;
-        if (!infraOwner.WithExplicitDomain(hasExplicitDomain).MatchesAcrossLayers(targetOwner)) return false;
-        return ConventionNames.IsConventionalContextName(selected.Name, infraOwner.Domain, infraOwner.Subdomain, infraOwner.HasFolderDomain) ||
-            reasonedOwner;
-    }
-
-    private static bool ApplyDeclaredContextOwner(InfraPlanProject infra, INamedTypeSymbol selected,
-        ref bool hasExplicitDomain, ref bool reasonedOwner)
-    {
-        if (!infra.ContextOwners.TryGetValue(CodeFixSymbolFacts.MetadataName(selected), out var declared)) return true;
-        if (declared.Domain.Length > 0 && declared.Domain != infra.Owner.Domain) return false;
-        if (declared.Owner.Length > 0 && declared.Owner != infra.Owner.Subdomain) return false;
-        hasExplicitDomain |= declared.Domain.Length > 0;
-        reasonedOwner |= declared.Owner == infra.Owner.Subdomain && !string.IsNullOrWhiteSpace(declared.Reason);
-        return true;
+        var owner = infra.Owner;
+        return owner.MatchesAcrossLayers(targetOwner) &&
+            ConventionNames.IsConventionalContextName(selected.Name, owner.Domain, owner.Subdomain, owner.HasFolderDomain);
     }
 
     private static async Task<Document?> ResolveEditableContextHomeAsync(Project infra, INamedTypeSymbol? selected,
@@ -291,19 +213,13 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
     }
 
     private static async Task<string?> TryCollectContextEvidenceAsync(Project infra, string infraDirectory,
-        Dictionary<string, (string Domain, string Owner, string Reason, string Declaration)> contextOwners,
+        Dictionary<string, (string Reason, string Declaration)> contextReasons,
         INamedTypeSymbol? selected, CancellationToken token)
     {
         var contextEvidence = new StringBuilder();
         if (selected is null) return contextEvidence.ToString();
-        if (contextOwners.TryGetValue(CodeFixSymbolFacts.MetadataName(selected), out var selectedOwnership))
-        {
-            var ownerLabel = selectedOwnership.Domain.Length > 0
-                ? selectedOwnership.Domain + "/" + selectedOwnership.Owner
-                : selectedOwnership.Owner;
-            contextEvidence.AppendLine("Selected context ownership input: " + EscapeMarkdown(ownerLabel) +
-                "; reason: " + EscapeMarkdown(selectedOwnership.Reason));
-        }
+        if (contextReasons.TryGetValue(CodeFixSymbolFacts.MetadataName(selected), out var entry) && entry.Reason.Length > 0)
+            contextEvidence.AppendLine("Selected context reason: " + EscapeMarkdown(entry.Reason));
         string? contextDirectory = null;
         foreach (var reference in selected.DeclaringSyntaxReferences)
         {
@@ -320,7 +236,7 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
             contextEvidence.AppendLine("Context source SHA-256: " + Fingerprint(await part.GetTextAsync(token)) + "; " + EscapeMarkdown(partPath));
         }
         contextEvidence.AppendLine("Context declared attributes: " + string.Join("; ", selected.GetAttributes().Select(attribute => EscapeMarkdown(attribute.ToString()))));
-        if (contextOwners.TryGetValue(CodeFixSymbolFacts.MetadataName(selected), out var selectedInput))
+        if (contextReasons.TryGetValue(CodeFixSymbolFacts.MetadataName(selected), out var selectedInput))
             contextEvidence.AppendLine("Selected context input: <pre>" + EscapeMarkdown(selectedInput.Declaration) + "</pre>");
         return contextEvidence.ToString();
     }
@@ -346,38 +262,23 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
         return body.Length < 12000 ? new(infra.Project.Id, infra.Project.Name, context.Symbol, Path.GetFileName(planPath), planPath, relativePlanPath, body.ToString()) : null;
     }
 
-    internal static async Task<ParsedInputs?> ReadProjectInputs(Project project, CancellationToken token)
+    private static async Task<ParsedInputs?> ReadProjectInputs(Project project, CancellationToken token)
     {
-        var files = project.AdditionalDocuments.Where(ConventionGenerationPreflight.IsInputsDocument).Take(2).ToArray();
-        if (files.Length > 1) return null;
-        var contexts = new Dictionary<string, (string Domain, string Owner, string Reason, string Declaration)>(StringComparer.Ordinal);
-        var ownershipTargets = new HashSet<string>(StringComparer.Ordinal);
-        var evidence = new StringBuilder();
-        foreach (var input in files)
-        {
-            if (!await TryParseProjectInputFileAsync(project, input, contexts, ownershipTargets, evidence, token))
-                return null;
-        }
-        return new(evidence.ToString(), contexts, ownershipTargets);
-    }
-
-    private static async Task<bool> TryParseProjectInputFileAsync(Project project, TextDocument input,
-        Dictionary<string, (string Domain, string Owner, string Reason, string Declaration)> contexts,
-        HashSet<string> ownershipTargets, StringBuilder evidence, CancellationToken token)
-    {
-        var text = await input.GetTextAsync(token);
-        var inputRoot = ConventionInputSyntax.Parse(text, input.FilePath ?? input.Name, token, out _);
-        if (inputRoot is null || !ConventionInputSyntax.SupportsGeneration(inputRoot, token) || HasRoleOverride(inputRoot)) return false;
-        var attributes = inputRoot.AttributeLists.SelectMany(list => list.Attributes).ToArray();
-        if (!TryCollectProjectInputRecords(attributes, contexts, ownershipTargets, token)) return false;
-        evidence.AppendLine("- Supplied inputs for " + Escape(project.Name) + "; SHA-256 " + Fingerprint(text) +
-            "; records: " + attributes.Length + ". Full inventory retained in DrnConventionInputs.g.cs.");
-        return true;
+        var root = await ReadInputsWithoutRoleOverrideAsync(project, required: false, token);
+        if (root is null) return null;
+        var contexts = new Dictionary<string, (string Reason, string Declaration)>(StringComparer.Ordinal);
+        var valueTargets = new HashSet<string>(StringComparer.Ordinal);
+        var attributes = root.AttributeLists.SelectMany(list => list.Attributes).ToArray();
+        if (!TryCollectProjectInputRecords(attributes, contexts, valueTargets, token)) return null;
+        var evidence = attributes.Length == 0 ? "" : "- Supplied inputs for " + Escape(project.Name) +
+            "; SHA-256 " + Fingerprint(root.SyntaxTree.GetText(token)) + "; records: " + attributes.Length +
+            ". Full inventory retained in DrnConventionInputs.g.cs." + Environment.NewLine;
+        return new(root, evidence, contexts, valueTargets);
     }
 
     private static bool TryCollectProjectInputRecords(AttributeSyntax[] attributes,
-        Dictionary<string, (string Domain, string Owner, string Reason, string Declaration)> contexts,
-        HashSet<string> ownershipTargets, CancellationToken token)
+        Dictionary<string, (string Reason, string Declaration)> contexts,
+        HashSet<string> valueTargets, CancellationToken token)
     {
         foreach (var attribute in attributes)
         {
@@ -385,10 +286,7 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
             switch (ConventionInputSyntax.Kind(attribute))
             {
                 case ConventionInputSyntax.OwnershipKind:
-                    if (attribute.ArgumentList is not { Arguments.Count: > 0 } arguments ||
-                        arguments.Arguments[0].NameEquals is not null || arguments.Arguments[0].NameColon is not null ||
-                        ConventionInputSyntax.String(arguments.Arguments[0].Expression, token) is not { } target) return false;
-                    ownershipTargets.Add(target);
+                    if (DeclaredValueTarget(attribute, token) is { } target) valueTargets.Add(target);
                     break;
                 case ConventionInputSyntax.ContextKind:
                     if (!TryReadContextAttributeInput(attribute, contexts, token)) return false;
@@ -399,27 +297,21 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
     }
 
     private static bool TryReadContextAttributeInput(AttributeSyntax attribute,
-        Dictionary<string, (string Domain, string Owner, string Reason, string Declaration)> contexts, CancellationToken token)
+        Dictionary<string, (string Reason, string Declaration)> contexts, CancellationToken token)
     {
         if (attribute.ArgumentList is not { Arguments.Count: > 0 } argumentList) return false;
         var arguments = argumentList.Arguments;
         if (arguments[0].NameEquals is not null || arguments[0].NameColon is not null ||
             ConventionInputSyntax.String(arguments[0].Expression, token) is not { } name)
             return false;
-        if (!TryReadSingleOptionalField(arguments, ConventionInputSyntax.DomainField, token, out var declaredDomain) ||
-            !TryReadSingleOptionalField(arguments, ConventionInputSyntax.SubdomainField, token, out var declaredOwner) ||
-            !TryReadSingleOptionalField(arguments, ConventionInputSyntax.ReasonField, token, out var reason))
-            return false;
-        if (declaredDomain.Length > 0 && declaredOwner.Length == 0 ||
-            contexts.TryGetValue(name, out var previous) &&
-            (previous.Domain != declaredDomain || previous.Owner != declaredOwner || previous.Reason != reason))
-            return false;
-        contexts[name] = (declaredDomain, declaredOwner, reason, attribute.ToString());
+        if (!TryReadSingleOptionalField(arguments, ConventionInputSyntax.ReasonField, token, out var reason)) return false;
+        if (contexts.TryGetValue(name, out var previous) && previous.Reason != reason) return false;
+        contexts[name] = (reason, attribute.ToString());
         return true;
     }
 
     private sealed record InfraPlanProject(Project Project, string ProjectPath, string Namespace, OwnerKey Owner, Compilation Compilation,
-        INamedTypeSymbol[] Types, ParsedInputs Inputs, Dictionary<string, (string Domain, string Owner, string Reason, string Declaration)> ContextOwners)
+        INamedTypeSymbol[] Types, ParsedInputs Inputs, Dictionary<string, (string Reason, string Declaration)> ContextReasons)
     {
         internal string Directory { get; } = Path.GetDirectoryName(ProjectPath)!;
     }
@@ -427,8 +319,8 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
     private sealed record AggregateTarget(Project Domain, Compilation DomainCompilation, string DomainPath,
         ParsedInputs DomainInputs, INamedTypeSymbol Entity, string EntityName, OwnerKey Owner);
 
-    internal sealed record ParsedInputs(string Evidence, Dictionary<string, (string Domain, string Owner, string Reason, string Declaration)> Contexts,
-        HashSet<string> OwnershipTargets);
+    private sealed record ParsedInputs(CompilationUnitSyntax Root, string Evidence, Dictionary<string, (string Reason, string Declaration)> Contexts,
+        HashSet<string> ValueTargets);
 
     private static string Fingerprint(SourceText text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())));
     private static string Escape(string? value) => EscapeMarkdown(value);

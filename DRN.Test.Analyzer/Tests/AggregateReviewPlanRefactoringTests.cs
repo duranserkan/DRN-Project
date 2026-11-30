@@ -37,30 +37,6 @@ public sealed class AggregateReviewPlanRefactoringTests
         (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!)).Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task Multiple_Existing_Contexts_Should_Offer_Separate_Review_Choices()
-    {
-        using var workspace = new AdhocWorkspace();
-        var document = Create(workspace, """
-            namespace Sample.Infra.Databases.Sales;
-            [DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain("Sales", Reason = "CQRS read context")]
-            public class ReadContext : DRN.Framework.EntityFramework.Context.DrnContext<ReadContext>
-            { public ReadContext() : base(null) { } }
-            [DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain("Sales", Reason = "CQRS write context")]
-            public class WriteContext : DRN.Framework.EntityFramework.Context.DrnContext<WriteContext>
-            { public WriteContext() : base(null) { } }
-            """);
-        var actions = await Actions(document);
-        actions.Should().HaveCount(2);
-        actions.Select(action => action.Title).Should().Contain(title => title.Contains("ReadContext", StringComparison.Ordinal))
-            .And.Contain(title => title.Contains("WriteContext", StringComparison.Ordinal));
-        foreach (var action in actions)
-        {
-            var changed = await action.GetChangedSolutionAsync();
-            var text = (await changed.Projects.Single(project => project.Name == "Sample.Infra").AdditionalDocuments.Single().GetTextAsync()).ToString();
-            text.Should().Contain("existing, preserve identity").And.Contain("Context source SHA-256").And.NotContain("proposed new context");
-        }
-    }
 
     [Fact]
     public async Task Technical_Context_Alias_Without_Reason_Should_Not_Be_Inferred()
@@ -75,24 +51,27 @@ public sealed class AggregateReviewPlanRefactoringTests
     }
 
     [Fact]
-    public async Task Reasoned_Context_Input_Should_Enable_Exact_Alias_Choice()
+    public async Task Reasoned_Context_Input_Should_Reject_Retired_Owner_Fields()
     {
         using var workspace = new AdhocWorkspace();
         var document = Create(workspace, """
             namespace Sample.Infra.Databases.Sales;
-            public class ReadContext : DRN.Framework.EntityFramework.Context.DrnContext<ReadContext>
-            { public ReadContext() : base(null) { } }
+            public class SalesContext : DRN.Framework.EntityFramework.Context.DrnContext<SalesContext>
+            { public SalesContext() : base(null) { } }
             """);
         var infra = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Infra");
-        var changed = workspace.CurrentSolution.AddAdditionalDocument(DocumentId.CreateNewId(infra.Id), "DrnConventionInputs.g.cs",
-            SourceText.From("""
-                [assembly: DRN.Conventions.Version("1")]
-                [assembly: DRN.Conventions.Context("Sample.Infra.Databases.Sales.ReadContext", Subdomain = "Sales", Reason = "CQRS read context")]
-                [assembly: DRN.Conventions.Context(("Sample.Infra.Databases.Sales." + "ReadContext"), Reason = ("CQRS " + "read context"), Subdomain = "Sales")]
-                """));
+        const string valid = """
+            [assembly: DRN.Conventions.Version("1")]
+            [assembly: DRN.Conventions.Context("Sample.Infra.Databases.Sales.SalesContext", Reason = "Sales persistence")]
+            [assembly: DRN.Conventions.Context(("Sample.Infra.Databases.Sales." + "SalesContext"), Reason = ("Sales " + "persistence"))]
+            """;
+        var inputs = infra.AddAdditionalDocument("DrnConventionInputs.g.cs", valid);
+        workspace.TryApplyChanges(inputs.Project.Solution).Should().BeTrue();
+        (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!)).Should().ContainSingle();
+        var changed = workspace.CurrentSolution.WithAdditionalDocumentText(inputs.Id,
+            SourceText.From(valid.Replace("Reason =", "Subdomain = \"Sales\", Reason =", StringComparison.Ordinal)));
         workspace.TryApplyChanges(changed).Should().BeTrue();
-        (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!)).Should().ContainSingle()
-            .Which.Title.Should().Contain("Sample.Infra.Databases.Sales.ReadContext");
+        (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!)).Should().BeEmpty();
     }
 
     [Theory]
@@ -140,19 +119,6 @@ public sealed class AggregateReviewPlanRefactoringTests
     }
 
     [Fact]
-    public async Task Context_Assembly_Ownership_Should_Not_Be_Replaced_By_Namespace_Inference()
-    {
-        using var workspace = new AdhocWorkspace();
-        var document = Create(workspace, """
-            [assembly: DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain(typeof(Sample.Infra.Databases.Sales.SalesContext), "Billing", Reason = "Legacy placement under separate owner.")]
-            namespace Sample.Infra.Databases.Sales;
-            public class SalesContext : DRN.Framework.EntityFramework.Context.DrnContext<SalesContext>
-            { public SalesContext() : base(null) { } }
-            """);
-        (await Actions(document)).Should().BeEmpty();
-    }
-
-    [Fact]
     public async Task Duplicate_Input_Documents_Should_Not_Create_A_Review_Plan_From_Contradictory_Provenance()
     {
         using var workspace = new AdhocWorkspace();
@@ -176,8 +142,31 @@ public sealed class AggregateReviewPlanRefactoringTests
         (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!)).Should().BeEmpty();
     }
 
+    [Theory]
+    [DataInlineUnit("Sales", true)]
+    [DataInlineUnit("Billing", false)]
+    public async Task Existing_Context_Plan_Should_Check_Every_Part_Logical_Home(string linkedOwner, bool offered)
+    {
+        using var workspace = new AdhocWorkspace();
+        var entity = Create(workspace, """
+            namespace Sample.Infra.Databases.Sales;
+            public partial class SalesContext : DRN.Framework.EntityFramework.Context.DrnContext<SalesContext>
+            { public SalesContext() : base(null) { } }
+            """);
+        var infra = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Infra");
+        const string partPath = "Sample.Infra/Databases/Sales/SalesContext.More.cs";
+        var part = infra.AddDocument("SalesContext.More.cs", "namespace Sample.Infra.Databases.Sales; public partial class SalesContext;",
+            filePath: SourcePath(partPath));
+        var inputs = part.Project.AddAdditionalDocument("DrnConventionInputs.g.cs", $"""
+            [assembly: DRN.Conventions.Version("1")]
+            [assembly: DRN.Conventions.Path({SourcePathLiteral(partPath)}, LogicalPath = "Databases/{linkedOwner}/SalesContext.More.cs")]
+            """);
+        workspace.TryApplyChanges(inputs.Project.Solution).Should().BeTrue();
+        (await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!)).Should().HaveCount(offered ? 1 : 0);
+    }
+
     [Fact]
-    public async Task Selected_Ownership_Input_Should_Be_Escaped_In_Review_Plan()
+    public async Task Selected_Context_Input_Should_Be_Escaped_In_Review_Plan()
     {
         using var workspace = new AdhocWorkspace();
         var document = Create(workspace, """
@@ -188,7 +177,7 @@ public sealed class AggregateReviewPlanRefactoringTests
         var changed = document.Project.Solution.AddAdditionalDocument(DocumentId.CreateNewId(document.Project.Id), "DrnConventionInputs.g.cs",
             SourceText.From("""
                 [assembly: DRN.Conventions.Version("1")]
-                [assembly: DRN.Conventions.Context("Sample.Infra.Databases.Sales.SalesContext", Subdomain = "Sales", Reason = "<script>alert(1)</script> [link](https://example.invalid) `code`")]
+                [assembly: DRN.Conventions.Context("Sample.Infra.Databases.Sales.SalesContext", Reason = "<script>alert(1)</script> [link](https://example.invalid) `code`")]
                 """));
         workspace.TryApplyChanges(changed).Should().BeTrue();
         var action = (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!)).Single();
@@ -352,199 +341,28 @@ public sealed class AggregateReviewPlanRefactoringTests
     }
 
     [Theory]
-    [DataInlineUnit("Sample", true)]
-    [DataInlineUnit("Other", false)]
-    public async Task Context_Attribute_Domain_Should_Be_Validated_Before_Offering_Plan(string domain, bool offered)
-    {
-        using var workspace = new AdhocWorkspace();
-        var document = Create(workspace, $$"""
-            namespace Sample.Infra.Databases.Sales;
-            [DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain("Sales", Domain = "{{domain}}", Reason = "CQRS read context")]
-            public class ReadContext : DRN.Framework.EntityFramework.Context.DrnContext<ReadContext>
-            { public ReadContext() : base(null) { } }
-            """);
-        var actions = await Actions(document);
-        if (offered) actions.Should().ContainSingle().Which.Title.Should().Contain("Sample.Infra.Databases.Sales.ReadContext");
-        else actions.Should().BeEmpty();
-    }
-
-    [Theory]
-    [DataInlineUnit("Domain = \"Sample\", Subdomain = \"Sales\", Reason = \"CQRS read context\"", true)]
-    [DataInlineUnit("Domain = \"Other\", Subdomain = \"Sales\", Reason = \"Other domain\"", false)]
-    [DataInlineUnit("Domain = \"Sample\", Reason = \"Missing subdomain\"", false)]
-    public async Task Context_Input_Domain_Should_Be_Validated_Before_Offering_Plan(string fields, bool offered)
+    [DataInlineUnit("Domain = \"Sample\", Subdomain = \"Sales\"")]
+    [DataInlineUnit("Domain = \"Other\"")]
+    public async Task Context_Input_Domain_Should_Be_Validated_Before_Offering_Plan(string fields)
     {
         using var workspace = new AdhocWorkspace();
         var document = Create(workspace, """
             namespace Sample.Infra.Databases.Sales;
-            public class ReadContext : DRN.Framework.EntityFramework.Context.DrnContext<ReadContext>
-            { public ReadContext() : base(null) { } }
+            public class SalesContext : DRN.Framework.EntityFramework.Context.DrnContext<SalesContext>
+            { public SalesContext() : base(null) { } }
             """);
         var infra = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Infra");
-        var changed = workspace.CurrentSolution.AddAdditionalDocument(DocumentId.CreateNewId(infra.Id), "DrnConventionInputs.g.cs",
-            SourceText.From($$"""
-                [assembly: DRN.Conventions.Version("1")]
-                [assembly: DRN.Conventions.Context("Sample.Infra.Databases.Sales.ReadContext", {{fields}})]
-                """));
+        const string valid = """
+            [assembly: DRN.Conventions.Version("1")]
+            [assembly: DRN.Conventions.Context("Sample.Infra.Databases.Sales.SalesContext", Reason = "Reviewed context")]
+            """;
+        var inputs = infra.AddAdditionalDocument("DrnConventionInputs.g.cs", valid);
+        workspace.TryApplyChanges(inputs.Project.Solution).Should().BeTrue();
+        (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!)).Should().ContainSingle();
+        var changed = workspace.CurrentSolution.WithAdditionalDocumentText(inputs.Id,
+            SourceText.From(valid.Replace("Reason =", fields + ", Reason =", StringComparison.Ordinal)));
         workspace.TryApplyChanges(changed).Should().BeTrue();
-        var actions = await Actions(workspace.CurrentSolution.GetDocument(document.Id)!);
-        if (offered) actions.Should().ContainSingle().Which.Title.Should().Contain("Sample.Infra.Databases.Sales.ReadContext");
-        else actions.Should().BeEmpty();
-    }
-
-    [Theory]
-    [DataInlineUnit("", "Domain = \"Sample\", ", true)]
-    [DataInlineUnit("Domain = \"Sample\", ", "", true)]
-    [DataInlineUnit("", "Domain = \"Other\", ", false)]
-    [DataInlineUnit("Domain = \"Other\", ", "", false)]
-    [DataInlineUnit("Domain = \"Sample\", ", "Domain = \"Other\", ", false)]
-    public async Task Context_Input_Merge_Should_Resolve_Omitted_Domain_From_Owner_And_Reject_Mismatches(
-        string domainPrefix, string infraPrefix, bool offered)
-    {
-        using var workspace = new AdhocWorkspace();
-        var document = Create(workspace, """
-            namespace Sample.Infra.Databases.Sales;
-            public class ReadContext : DRN.Framework.EntityFramework.Context.DrnContext<ReadContext>
-            { public ReadContext() : base(null) { } }
-            """);
-        var domain = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Domain");
-        var infra = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Infra");
-        var solution = workspace.CurrentSolution
-            .AddAdditionalDocument(DocumentId.CreateNewId(domain.Id), "DrnConventionInputs.g.cs",
-                SourceText.From($$"""
-                    [assembly: DRN.Conventions.Version("1")]
-                    [assembly: DRN.Conventions.Context("Sample.Infra.Databases.Sales.ReadContext", {{domainPrefix}}Subdomain = "Sales", Reason = "CQRS read context")]
-                    """))
-            .AddAdditionalDocument(DocumentId.CreateNewId(infra.Id), "DrnConventionInputs.g.cs",
-                SourceText.From($$"""
-                    [assembly: DRN.Conventions.Version("1")]
-                    [assembly: DRN.Conventions.Context("Sample.Infra.Databases.Sales.ReadContext", {{infraPrefix}}Subdomain = "Sales", Reason = "CQRS read context")]
-                    """));
-        workspace.TryApplyChanges(solution).Should().BeTrue();
-        var actions = await Actions(workspace.CurrentSolution.GetDocument(document.Id)!);
-        if (offered) actions.Should().ContainSingle().Which.Title.Should().Contain("Sample.Infra.Databases.Sales.ReadContext");
-        else actions.Should().BeEmpty();
-    }
-
-    [Theory]
-    [DataInlineUnit("Sample.Infra", true)]
-    [DataInlineUnit("Other.Infra", false)]
-    public async Task Explicit_Domain_Attribute_On_Entity_Should_Enforce_Cross_Layer_Domain_Match(string infraName, bool offered)
-    {
-        using var workspace = new AdhocWorkspace();
-        var document = Create(workspace, infraName: infraName);
-        var source = Source.Replace("public class Order",
-            "[DRN.Framework.SharedKernel.Attributes.SourceKnownSubdomain(\"Sales\", Domain = \"Sample\")]\npublic class Order",
-            StringComparison.Ordinal);
-        workspace.TryApplyChanges(document.WithText(SourceText.From(source)).Project.Solution).Should().BeTrue();
-        var actions = await Actions(workspace.CurrentSolution.GetDocument(document.Id)!);
-        if (offered) actions.Should().ContainSingle();
-        else actions.Should().BeEmpty();
-    }
-
-    [Theory]
-    [DataInlineUnit("", true)]
-    [DataInlineUnit("Domain = \"Billing\", ", true)]
-    [DataInlineUnit("Domain = \"QA\", ", false)]
-    public async Task Multi_Domain_Folders_Existing_Context_Should_Validate_Infra_Context_Input(
-        string domainPrefix, bool offered)
-    {
-        using var workspace = new AdhocWorkspace();
-        var domain = workspace.AddProject(ProjectInfo.Create(ProjectId.CreateNewId(), VersionStamp.Create(),
-                "Sample.Domain", "Sample.Domain", LanguageNames.CSharp, filePath: SourcePath("Sample.Domain/Sample.Domain.csproj")))
-            .WithCompilationOptions(new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .AddMetadataReferences(ClassificationTestFixture.References);
-        var document = domain.AddDocument("Order.cs", """
-            namespace Sample.Domain.Billing.Sales.Orders;
-            public class Order : DRN.Framework.SharedKernel.Domain.AggregateRoot { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
-            """, filePath: SourcePath("Sample.Domain/Billing/Sales/Orders/Order.cs"));
-        workspace.TryApplyChanges(document.Project.Solution).Should().BeTrue();
-
-        var infra = workspace.AddProject(ProjectInfo.Create(ProjectId.CreateNewId(), VersionStamp.Create(),
-                "Sample.Infra", "Sample.Infra", LanguageNames.CSharp, filePath: SourcePath("Sample.Infra/Sample.Infra.csproj")))
-            .WithCompilationOptions(new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .AddMetadataReferences(ClassificationTestFixture.References)
-            .AddMetadataReference(AnalyzerTestCompilation.EntityFrameworkReference)
-            .AddProjectReference(new ProjectReference(domain.Id))
-            .AddDocument("BillingReadContext.cs", """
-                namespace Sample.Infra.Databases.Billing.Sales;
-                public class BillingReadContext : DRN.Framework.EntityFramework.Context.DrnContext<BillingReadContext>
-                { public BillingReadContext() : base(null) { } }
-                """, filePath: SourcePath("Sample.Infra/Databases/Billing/Sales/BillingReadContext.cs")).Project;
-        var solution = infra.Solution.WithFoldersLayout()
-            .AddAdditionalDocument(DocumentId.CreateNewId(infra.Id), "DrnConventionInputs.g.cs",
-                SourceText.From($$"""
-                    [assembly: DRN.Conventions.Version("1")]
-                    [assembly: DRN.Conventions.Context("Sample.Infra.Databases.Billing.Sales.BillingReadContext", {{domainPrefix}}Subdomain = "Sales", Reason = "Billing read context")]
-                    """));
-        workspace.TryApplyChanges(solution).Should().BeTrue();
-
-        (await workspace.CurrentSolution.GetProject(domain.Id)!.GetCompilationAsync())!.AssertNoCompilerErrors();
-        var infraCompilation = (await workspace.CurrentSolution.GetProject(infra.Id)!.GetCompilationAsync())!;
-        infraCompilation.AssertNoCompilerErrors();
-        infraCompilation.GetTypeByMetadataName("Sample.Infra.Databases.Billing.Sales.BillingReadContext").Should().NotBeNull();
-
-        var actions = await Actions(workspace.CurrentSolution.GetDocument(document.Id)!);
-        if (offered) actions.Should().ContainSingle().Which.Title.Should().Contain("Sample.Infra.Databases.Billing.Sales.BillingReadContext");
-        else actions.Should().BeEmpty();
-    }
-
-    [Theory]
-    [DataInlineUnit("Billing", false, true)]
-    [DataInlineUnit("Billing", true, true)]
-    [DataInlineUnit("QA", false, false)]
-    [DataInlineUnit("QA", true, false)]
-    public async Task Multi_Domain_Folders_Context_Merge_Should_Resolve_Omitted_Domain_From_Context_Infra_Namespace(
-        string declaredDomain, bool explicitFirst, bool shouldMerge)
-    {
-        using var workspace = new AdhocWorkspace();
-        var infra = workspace.AddProject(ProjectInfo.Create(ProjectId.CreateNewId(), VersionStamp.Create(),
-                "Sample.Infra", "Sample.Infra", LanguageNames.CSharp, filePath: SourcePath("Sample.Infra/Sample.Infra.csproj")))
-            .WithCompilationOptions(new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .AddMetadataReferences(ClassificationTestFixture.References)
-            .AddMetadataReference(AnalyzerTestCompilation.EntityFrameworkReference)
-            .AddDocument("BillingReadContext.cs", """
-                namespace Sample.Infra.Databases.Billing.Sales;
-                public class BillingReadContext : DRN.Framework.EntityFramework.Context.DrnContext<BillingReadContext>
-                { public BillingReadContext() : base(null) { } }
-                """, filePath: SourcePath("Sample.Infra/Databases/Billing/Sales/BillingReadContext.cs")).Project;
-        var solution = infra.Solution.WithFoldersLayout();
-        var omittedInput = SourceText.From("""
-            [assembly: DRN.Conventions.Version("1")]
-            [assembly: DRN.Conventions.Context("Sample.Infra.Databases.Billing.Sales.BillingReadContext", Subdomain = "Sales", Reason = "Billing read context")]
-            """);
-        var explicitInput = SourceText.From($$"""
-            [assembly: DRN.Conventions.Version("1")]
-            [assembly: DRN.Conventions.Context("Sample.Infra.Databases.Billing.Sales.BillingReadContext", Domain = "{{declaredDomain}}", Subdomain = "Sales", Reason = "Billing read context")]
-            """);
-        var firstProject = solution.GetProject(infra.Id)!
-            .AddAdditionalDocument("DrnConventionInputs.g.cs", explicitFirst ? explicitInput : omittedInput).Project;
-        var secondProject = solution.GetProject(infra.Id)!
-            .AddAdditionalDocument("DrnConventionInputs.g.cs", explicitFirst ? omittedInput : explicitInput).Project;
-
-        var firstParsed = await AggregateReviewPlanRefactoringProvider.ReadProjectInputs(firstProject, CancellationToken.None);
-        var secondParsed = await AggregateReviewPlanRefactoringProvider.ReadProjectInputs(secondProject, CancellationToken.None);
-        firstParsed.Should().NotBeNull();
-        secondParsed.Should().NotBeNull();
-
-        var infraProject = solution.GetProject(infra.Id)!;
-        var infraCompilation = (await infraProject.GetCompilationAsync())!;
-        infraCompilation.AssertNoCompilerErrors();
-        var infraInfo = ConventionGenerationPreflight.ReadProject(infraProject);
-
-        var merged = AggregateReviewPlanRefactoringProvider.TryMergeContextOwners(
-            firstParsed!.Contexts, secondParsed!.Contexts, infraCompilation, infraInfo.Namespace, infraInfo.Layout);
-        if (!shouldMerge)
-        {
-            merged.Should().BeNull();
-            return;
-        }
-        merged.Should().NotBeNull();
-        merged!.Should().ContainKey("Sample.Infra.Databases.Billing.Sales.BillingReadContext");
-        var entry = merged["Sample.Infra.Databases.Billing.Sales.BillingReadContext"];
-        entry.Domain.Should().Be("Billing");
-        entry.Owner.Should().Be("Sales");
-        entry.Reason.Should().Be("Billing read context");
+        (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!)).Should().BeEmpty();
     }
 
     [Theory]

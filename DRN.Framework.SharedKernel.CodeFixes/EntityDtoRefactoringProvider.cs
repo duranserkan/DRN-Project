@@ -362,8 +362,9 @@ public sealed class EntityDtoRefactoringProvider : CodeRefactoringProvider
         if (sourceEntityBase is null || sourceDto is null) return null;
         var sourceNamespace = selection.Entity.ContainingNamespace.ToDisplayString();
         if (!sourceNamespace.StartsWith(sourceInfo.Namespace + ".", StringComparison.Ordinal)) return null;
-        var owner = ResolveNamespaceOwnerKey(selection.Entity, sourceInfo.Namespace, sourceInfo.Layout);
-        if (owner is null || !PreservesOwnership(selection.Entity, sourceCompilation, sourceInputs, sourceInfo, owner, token, out var explicitDomain))
+        var owner = ResolveSourceOwner(source, selection.Entity, sourceInfo, sourceInputs, token);
+        var metadata = ConventionGenerationPreflight.MetadataFromAssembly(selection.Entity.ContainingAssembly);
+        if (owner is null || !metadata.TryValidateProducerOwnership(MetadataName(selection.Entity), owner, out var explicitDomain, sourceInfo))
             return null;
         owner = owner.WithExplicitDomain(explicitDomain);
         var group = ConventionGenerationPreflight.EntityStem(selection.Entity.Name);
@@ -593,20 +594,6 @@ public sealed class EntityDtoRefactoringProvider : CodeRefactoringProvider
 
     private static bool RequiresInitialization(IPropertySymbol property) =>
         property.IsRequired || property.Type.IsReferenceType && property.NullableAnnotation != NullableAnnotation.Annotated;
-
-    private static bool PreservesOwnership(INamedTypeSymbol entity, Compilation compilation,
-        CompilationUnitSyntax root, ConventionGenerationPreflight.ProjectMetadata sourceInfo,
-        OwnerKey owner, CancellationToken token, out bool hasExplicitDomain)
-    {
-        hasExplicitDomain = false;
-        if (!AttributesPreserveOwner(entity, owner, compilation, out var attrExplicitDomain) ||
-            !OwnershipCompatible(root, MetadataName(entity), owner.Subdomain, token, out var inputExplicitDomain, owner.DomainFilter))
-            return false;
-        var metadata = ConventionGenerationPreflight.MetadataFromAssembly(entity.ContainingAssembly);
-        if (!metadata.TryValidateProducerOwnership(MetadataName(entity), owner, out var producerExplicitDomain, sourceInfo)) return false;
-        hasExplicitDomain = attrExplicitDomain || inputExplicitDomain || producerExplicitDomain;
-        return true;
-    }
 
     private static DtoPlan Render(List<(string Name, string Type, string Attributes, bool Required)> fields,
         string typeAttributes, DtoDestinations destinations)

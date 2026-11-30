@@ -15,16 +15,19 @@ public class SettingsProviderTests
         defaults.NexusAppSettings.AppInstanceId.Should().Be(0);
         defaults.Configuration.GetValue<byte?>("NexusAppSettings:AppInstanceId").Should().Be(0);
 
-        using var settings = SettingsProvider.Development<TestApp>(
-            new { ApplicationName = "First", NexusAppSettings = new { AppInstanceId = 3 } },
-            new { ApplicationName = "Final", NexusAppSettings = new { AppId = TestApp.AppId, AppInstanceId = 7 } });
-        settings.Environment.Should().Be(AppEnvironment.Development);
-        settings.ApplicationName.Should().Be("Final");
-        settings.NexusAppSettings.AppId.Should().Be(TestApp.AppId);
-        settings.Configuration.GetValue<byte>("NexusAppSettings:AppId").Should().Be(TestApp.AppId);
-        settings.NexusAppSettings.AppInstanceId.Should().Be(7);
-        var key = settings.NexusAppSettings.GetDefaultKey();
-        settings.Dispose();
+        NexusKey key;
+        using (var settings = SettingsProvider.Development<TestApp>(
+                   new { ApplicationName = "First", NexusAppSettings = new { AppInstanceId = 3 } },
+                   new { ApplicationName = "Final", NexusAppSettings = new { TestApp.AppId, AppInstanceId = 7 } }))
+        {
+            settings.Environment.Should().Be(AppEnvironment.Development);
+            settings.ApplicationName.Should().Be("Final");
+            settings.NexusAppSettings.AppId.Should().Be(TestApp.AppId);
+            settings.Configuration.GetValue<byte>("NexusAppSettings:AppId").Should().Be(TestApp.AppId);
+            settings.NexusAppSettings.AppInstanceId.Should().Be(7);
+            key = settings.NexusAppSettings.GetDefaultKey();
+        }
+
         var readDisposedKey = () => { _ = key.MacKey.Bytes; };
         readDisposedKey.Should().Throw<ObjectDisposedException>();
     }
@@ -56,17 +59,20 @@ public class SettingsProviderTests
         defaults.Environment.Should().Be(AppEnvironment.Development);
 
         using var typedNexus = new NexusAppSettings { AppId = TestApp.AppId, AppInstanceId = 5 };
-        using var typedSettings = SettingsProvider.DevelopmentWithNexusSettings<TestApp>(
-            typedNexus,
-            new { ApplicationName = "First", NexusAppSettings = new { AppInstanceId = 3 } },
-            new { ApplicationName = "Final", NexusAppSettings = new { AppId = TestApp.AppId, AppInstanceId = 7 } });
-        typedSettings.Environment.Should().Be(AppEnvironment.Development);
-        typedSettings.ApplicationName.Should().Be("Final");
-        typedSettings.NexusAppSettings.AppId.Should().Be(TestApp.AppId);
-        typedSettings.Configuration.GetValue<byte>("NexusAppSettings:AppId").Should().Be(TestApp.AppId);
-        typedSettings.NexusAppSettings.AppInstanceId.Should().Be(7);
-        var key = typedSettings.NexusAppSettings.GetDefaultKey();
-        typedSettings.Dispose();
+        NexusKey key;
+        using (var typedSettings = SettingsProvider.DevelopmentWithNexusSettings<TestApp>(
+                   typedNexus,
+                   new { ApplicationName = "First", NexusAppSettings = new { AppInstanceId = 3 } },
+                   new { ApplicationName = "Final", NexusAppSettings = new { TestApp.AppId, AppInstanceId = 7 } }))
+        {
+            typedSettings.Environment.Should().Be(AppEnvironment.Development);
+            typedSettings.ApplicationName.Should().Be("Final");
+            typedSettings.NexusAppSettings.AppId.Should().Be(TestApp.AppId);
+            typedSettings.Configuration.GetValue<byte>("NexusAppSettings:AppId").Should().Be(TestApp.AppId);
+            typedSettings.NexusAppSettings.AppInstanceId.Should().Be(7);
+            key = typedSettings.NexusAppSettings.GetDefaultKey();
+        }
+
         var readDisposedKey = () => { _ = key.MacKey.Bytes; };
         readDisposedKey.Should().Throw<ObjectDisposedException>();
     }
