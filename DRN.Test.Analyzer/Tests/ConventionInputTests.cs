@@ -236,6 +236,17 @@ public sealed class ConventionInputTests
         input.Records.Should().BeEmpty();
     }
 
+    [Theory]
+    [DataInlineUnit("""[assembly: DRN.Conventions.Version("1")][assembly: DRN.Conventions.Ownership("Sample.User", Subdomain = "QA", Kind = "Entity")]""", "Subdomain", "Ownership:Sample.User")]
+    [DataInlineUnit("""[assembly: DRN.Conventions.Version("1")][assembly: DRN.Conventions.Context("Sample.Context", Domain = "Billing", Subdomain = "QA")]""", "Domain", "Context:Sample.Context")]
+    public void Retired_Owner_Metadata_Should_Fail_Closed_With_Specific_Diagnostic(string source, string field, string target)
+    {
+        var input = Read(source);
+        input.Records.Should().BeEmpty();
+        input.Diagnostics.Should().ContainSingle().Which.GetMessage()
+            .Should().Contain($"using retired '{field}' metadata on {target}");
+    }
+
     [Fact]
     public void Identical_Records_Should_Be_Idempotent_And_Contradictory_Targets_Should_Fail_Closed()
     {

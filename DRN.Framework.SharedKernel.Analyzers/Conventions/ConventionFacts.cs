@@ -270,10 +270,17 @@ internal sealed partial class ConventionFacts
         return name;
     }
 
-    internal bool HasInvalidOwner(INamedTypeSymbol type) =>
-        _invalidOwners.Count > 0 && _invalidOwners.Contains(type.OriginalDefinition) ||
-        _invalidOwnershipNames.Count > 0 && _invalidOwnershipNames.Contains(ConventionSymbols.MetadataName(type)) ||
-        HasInvalidContext(type);
+    internal bool HasInvalidOwner(INamedTypeSymbol type)
+    {
+        for (var current = type; current is not null; current = current.ContainingType)
+        {
+            if (_invalidOwners.Count > 0 && _invalidOwners.Contains(current.OriginalDefinition) ||
+                _invalidOwnershipNames.Count > 0 && _invalidOwnershipNames.Contains(ConventionSymbols.MetadataName(current)) ||
+                HasInvalidContext(current))
+                return true;
+        }
+        return false;
+    }
 
     internal bool HasInvalidContext(INamedTypeSymbol type) =>
         _invalidContextNames.Count > 0 && _invalidContextNames.Contains(ConventionSymbols.MetadataName(type));
@@ -508,14 +515,42 @@ internal sealed partial class ConventionFacts
             ? 1
             : 0;
 
+    internal string? AgreedLogicalDirectory(INamedTypeSymbol type, (string Role, string Namespace, string PathPrefix) role, ConventionOwner owner)
+    {
+        if (!IsLocal(type)) return null;
+        string? agreed = null;
+        foreach (var tree in type.DeclaringSyntaxReferences.Select(reference => reference.SyntaxTree))
+        {
+            Cancellation.ThrowIfCancellationRequested();
+            if (IsGenerated(tree)) continue;
+            if (LogicalDirectory(tree) is not { } home) return null;
+            var (folderRole, directory, folderPrefix) = ResolveDirectoryRole(home.Directory);
+            if (folderRole != role.Role || folderPrefix != role.PathPrefix || directory.Length == 0) return null;
+            if (agreed is not null && agreed != directory) return null;
+            agreed = directory;
+        }
+        if (agreed is null) return null;
+        var parts = agreed.Split('/');
+        if (!parts.All(SyntaxFacts.IsValidIdentifier)) return null;
+        return InferPlacement(type, role.Role, parts, Project) is { } placement &&
+            placement.Domain == owner.Domain && placement.Subdomain == owner.Subdomain &&
+            placement.HasFolderDomain == owner.HasFolderDomain
+            ? agreed : null;
+    }
+
+    internal bool NamespaceMatchesOwner(INamedTypeSymbol type, (string Role, string Namespace, string PathPrefix) role, ConventionOwner owner) =>
+        InferNamespaceOwner(type, role.Role, role.Namespace, Project) is { } placement &&
+        placement.Domain == owner.Domain && placement.Subdomain == owner.Subdomain &&
+        placement.HasFolderDomain == owner.HasFolderDomain;
+
     private (string Domain, string Subdomain, bool HasFolderDomain)? InferFolderOwner(
         INamedTypeSymbol type, string role, string pathPrefix, ConventionProject project)
     {
         (string Domain, string Subdomain, bool HasFolderDomain)? owner = null;
-        foreach (var reference in type.DeclaringSyntaxReferences)
+        foreach (var tree in type.DeclaringSyntaxReferences.Select(reference => reference.SyntaxTree))
         {
-            if (IsGenerated(reference.SyntaxTree)) continue;
-            if (LogicalDirectory(reference.SyntaxTree) is not { } home) return null;
+            if (IsGenerated(tree)) continue;
+            if (LogicalDirectory(tree) is not { } home) return null;
             var (folderRole, directory, folderPrefix) = ResolveDirectoryRole(home.Directory);
             if (folderRole != role || folderPrefix != pathPrefix || directory.Length == 0) return null;
             var placement = InferPlacement(type, role, directory.Split('/'), project);

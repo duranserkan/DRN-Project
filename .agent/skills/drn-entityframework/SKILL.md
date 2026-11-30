@@ -1,7 +1,7 @@
 ---
 name: drn-entityframework
 description: "Configure DRN PostgreSQL contexts, identity tracking, migrations, prototype safety, repositories and cancellation."
-last-updated: 2026-11-28
+last-updated: 2026-11-30
 difficulty: advanced
 ---
 
@@ -11,7 +11,7 @@ Read the installed `DRN.Framework.EntityFramework` package README for connection
 
 ## DrnContext Pattern
 
-DRNSTRUCTURE003 infers conventional repository and migration destinations from the context namespace and logical source home, including Compile/Link and split-role prefixes. Context partials and associated artifacts must agree with that layout. Alternate or ambiguous destinations require explicit metadata, with a Reason for alternatives. Repository inference applies to aggregate DbSets, including inherited sets. Migration inference applies to associated migration/snapshot artifacts. Explicit destinations are validated even without artifacts. Empty contexts need no metadata. Prefer matching context names, subdomain namespaces and folders over alias mappings.
+DRNSTRUCTURE003 infers conventional repository and migration destinations from the context namespace and logical source home, including Compile/Link and split-role prefixes. Context partials and associated artifacts must agree with that layout. Alternate or ambiguous destinations require explicit metadata, with a Reason for alternatives. Repository inference applies to aggregate DbSets, including inherited sets. Migration inference applies to associated migration/snapshot artifacts. Explicit destinations are validated even without artifacts. Empty contexts need no metadata. Match context names to their inferred subdomain namespace and logical folder (or `<Domain><Subdomain>Context` in Folders layout).
 
 Place DRN contexts and options directly in `Databases/<owner>/`. Under that owner, use flat `Configurations/`, `Repositories/` and `Migrations/` directories for EF configurations, repository implementations and migration artifacts respectively. Configuration classes end in `Config`. Domain repository interfaces stay beside their aggregates. DRNSTRUCTURE006 checks the logical directories and namespaces.
 
@@ -87,7 +87,7 @@ Staging can opt into migrations through `AutoMigrateStaging`. Production never a
 
 ## Entity Configuration
 
-`SourceKnownPersistenceAttribute` is descriptive convention evidence only. It does not include or exclude an entity in the EF model. Attribute-only mapping needs no configuration class or suppression. The additive configuration refactoring declines uncertain discovery and collisions. Multiple contexts can share one subdomain. Keep cross-owner suppression separate from membership, and preserve context names and storage identity. Consult SharedKernel's installed convention guide for current tooling limits. Namespace normalization still requires model/snapshot compatibility evidence.
+`SourceKnownPersistenceAttribute` is descriptive convention evidence only. It does not include or exclude an entity in the EF model. Attribute-only mapping needs no configuration class or suppression. The additive configuration refactoring declines uncertain discovery and collisions. Additional contexts in one subdomain use `<Domain><Subdomain>Context` in Folders layout or require an explicit `DRNCONVENTIONINPUT001` exception. Keep cross-owner suppression separate from membership, and preserve context names and storage identity. Consult SharedKernel's installed convention guide for current tooling limits. Namespace normalization still requires model/snapshot compatibility evidence.
 
 Prefer attributes for ordinary mappings. Use Fluent API for complex relationships. Configure the relationship before navigation options such as `AutoInclude()`. [EF Core ordering example](https://github.com/dotnet/efcore/issues/31380)
 

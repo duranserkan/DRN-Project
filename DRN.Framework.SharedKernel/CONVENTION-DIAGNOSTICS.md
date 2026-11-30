@@ -298,7 +298,7 @@ Roslyn category: `DRN.Conventions.Context`.
 
 > Context '{0}' must have a nonempty name ending in 'Context'.
 
-Concrete usable Infra contexts need a nonempty stem. Both `DbContext` subclasses and `IDrnContext` implementations are recognized. `SalesContext` and explicitly owned `SalesReadContext` are valid. `Store` and `Context` violate the suffix rule. An unrelated lookalike class is excluded, as are abstract/open intermediates.
+Concrete usable Infra contexts need a nonempty stem. Both `DbContext` subclasses and `IDrnContext` implementations are recognized. `SalesContext` and `BillingSalesContext` (in Folders layout) are valid. `Store` and `Context` violate the suffix rule. An unrelated lookalike class is excluded, as are abstract/open intermediates.
 
 Use an exact legacy exception when operational identity prevents renaming. No rename fix is provided. Review connection keys, schema and migration identity before changing a persisted context.
 
@@ -306,13 +306,13 @@ Use an exact legacy exception when operational identity prevents renaming. No re
 
 Roslyn category: `DRN.Conventions.Structure`.
 
-> Context 'SalesContext' has no valid Repositories destination. Set Repositories="Databases/Sales/Repositories" on its DrnConventionContext item, or provide a Reason for an alternate destination.
+> Context '{0}' has no valid {1} destination. {2}
 
 For a context in `Sample.Infra.Databases.Sales`, the inferred directories are `Databases/Sales/Repositories` and `Databases/Sales/Migrations`. All handwritten context partials must agree on the logical home. The checks use Compile/Link paths and respect split-role path prefixes.
 
-Repository inference applies to contexts exposing aggregate DbSets, including inherited sets. Migration inference applies when associated migration/snapshot artifacts exist. Explicit repository and migration destinations are validated even without artifacts. A context without an inferred owner may omit these destinations. Each explicit destination on such a context needs a valid project-relative path and a `Reason`.
+Repository inference applies to contexts exposing aggregate DbSets, including inherited sets. Migration inference applies when associated migration/snapshot artifacts exist. Explicit repository and migration destinations are validated even without artifacts. A context without an inferred owner may omit these destinations unless it declares a separate migrations assembly. Each explicit destination on such a context needs a valid project-relative path and a `Reason`.
 
-Alternate, conflicting or unavailable logical homes require an explicit destination. Alternate destinations require a `Reason`. A separate migrations assembly requires explicit migration destination metadata. Explicit overrides do not waive folder, ownership or migration-association checks. No analyzer action generates migrations or changes a database.
+Alternate, conflicting or unavailable logical homes require an explicit destination. Alternate destinations require a `Reason`. A separate migrations assembly requires explicit migration destination metadata. For example, set `Migrations="Databases/Sales/Migrations"` on its `DrnConventionContext` item, or supply a project-relative path and a `Reason` for an alternate or unowned destination. Explicit overrides do not waive folder, ownership or migration-association checks. No analyzer action generates migrations or changes a database.
 
 ### DRNSTRUCTURE004: Use the semantic role suffix
 
@@ -597,7 +597,7 @@ Align the context name, namespace and folder. For example, use `DataProtectionCo
 
 For a `DrnSubdomainAlias` error, check both identifiers and map each alias directly to its canonical subdomain. See the [alias declaration rules](#drnstructure009-use-the-canonical-subdomain-name).
 
-Use `<organization alias>.<layer>[.<module>]` and set `RootNamespace` to the exact project name. For example, `DRN.Nexus.Infra` and `Acme.Infra.Orders` may coexist. A layer needs a preceding alias and allows one optional module. Multiple recognized layers and mismatched root namespaces are invalid. Projects such as `Acme.Telemetry` have no recognized layer and skip this convention. The analyzer also reports conflicting owners, overlapping role mappings, invalid logical paths and missing reference evidence. See [project identity by convention](CONVENTIONS.md#project-identity-by-convention).
+Use `<organization alias>.<layer>[.<module>]` and set `RootNamespace` to the exact project name. For example, `DRN.Nexus.Infra` and `Acme.Infra.Orders` may coexist. A layer needs a preceding alias and allows one optional module. Multiple recognized layers and mismatched root namespaces are invalid. Projects such as `Acme.Telemetry` have no recognized layer and skip this convention. The analyzer also reports conflicting classifications, invalid layout metadata or context names, overlapping role mappings, invalid logical paths and missing reference evidence. See [project identity by convention](CONVENTIONS.md#project-identity-by-convention).
 
 Use an unambiguous conventional project name or correct the reported compiler input. Custom activation/root/role properties do not establish identity. Unknown dependent facts remain unavailable. Input locations identify the declaration, while messages omit physical source paths. No automatic input fix is offered.
 

@@ -80,12 +80,14 @@ internal static class CodeFixSymbolFacts
     }
 
     internal static async Task<Document?> ResolveEditableHomeAsync(Project project, INamedTypeSymbol type,
-        bool rejectSpanErrors, CancellationToken token)
+        bool rejectSpanErrors, CancellationToken token, bool handwrittenOnly = false)
     {
         Document? home = null;
         foreach (var reference in type.DeclaringSyntaxReferences)
         {
             token.ThrowIfCancellationRequested();
+            if (handwrittenOnly && GeneratedSource.IsGenerated(reference.SyntaxTree, project.CompilationOptions,
+                    project.AnalyzerOptions.AnalyzerConfigOptionsProvider, token)) continue;
             var document = project.GetDocument(reference.SyntaxTree);
             if (document?.FilePath is null || !CodeFixDestinationGuard.TryFullPath(document.FilePath, out _) ||
                 !await IsEditablePartAsync(document, reference, rejectSpanErrors, token))
@@ -97,31 +99,37 @@ internal static class CodeFixSymbolFacts
         return home;
     }
 
-    [SuppressMessage("SonarQube", "S3267", Justification = "Iterating DeclaringSyntaxReferences directly avoids a projection iterator and preserves cancellation before each syntax tree lookup.")]
     internal static bool HasLogicalHome(Project project, INamedTypeSymbol type, string directory,
         CompilationUnitSyntax inputs, CancellationToken token, bool handwrittenOnly = false)
     {
         var comparer = StringComparer.FromComparison(ConventionGenerationPreflight.RootComparison);
         var sourcePaths = new HashSet<string>(comparer);
         var needsPhysicalHome = new HashSet<string>(comparer);
-        foreach (var reference in type.DeclaringSyntaxReferences)
+        foreach (var tree in type.DeclaringSyntaxReferences.Select(reference => reference.SyntaxTree))
         {
             token.ThrowIfCancellationRequested();
-            if (handwrittenOnly && GeneratedSource.IsGenerated(reference.SyntaxTree, project.CompilationOptions,
+            if (handwrittenOnly && GeneratedSource.IsGenerated(tree, project.CompilationOptions,
                     project.AnalyzerOptions.AnalyzerConfigOptionsProvider, token)) continue;
-            var document = project.GetDocument(reference.SyntaxTree);
+            var document = project.GetDocument(tree);
             if (document is null || document.Folders.Count > 0 && string.Join("/", document.Folders) != directory) return false;
-            var path = reference.SyntaxTree.FilePath.Replace('\\', '/');
+            var path = NormalizeSourcePath(tree.FilePath);
             sourcePaths.Add(path);
             if (document.Folders.Count == 0) needsPhysicalHome.Add(path);
         }
-        if (sourcePaths.Count == 0) return false;
+        return sourcePaths.Count > 0 &&
+            ApplyLogicalPathInputs(inputs, directory, sourcePaths, needsPhysicalHome, token) &&
+            PhysicalHomesMatch(project, directory, needsPhysicalHome);
+    }
+
+    private static bool ApplyLogicalPathInputs(CompilationUnitSyntax inputs, string directory,
+        HashSet<string> sourcePaths, HashSet<string> needsPhysicalHome, CancellationToken token)
+    {
         foreach (var attribute in inputs.AttributeLists.SelectMany(list => list.Attributes))
         {
             token.ThrowIfCancellationRequested();
             if (ConventionInputSyntax.Kind(attribute) != ConventionInputSyntax.PathKind) continue;
             var arguments = attribute.ArgumentList!.Arguments;
-            var sourcePath = ConventionInputSyntax.String(arguments[0].Expression, token)!.Replace('\\', '/');
+            var sourcePath = NormalizeSourcePath(ConventionInputSyntax.String(arguments[0].Expression, token)!);
             if (!sourcePaths.Contains(sourcePath)) continue;
             if (!TryReadSingleOptionalField(arguments, ConventionInputSyntax.LogicalPathField, token, out var logical)) return false;
             logical = logical.Replace('\\', '/');
@@ -129,12 +137,22 @@ internal static class CodeFixSymbolFacts
             if (separator < 0 || logical[..separator] != directory) return false;
             needsPhysicalHome.Remove(sourcePath);
         }
-        if (needsPhysicalHome.Count == 0) return true;
-        if (project.FilePath is null || !CodeFixDestinationGuard.TryFullPath(project.FilePath, out var projectPath)) return false;
-        var root = Path.GetDirectoryName(projectPath)!;
-        return needsPhysicalHome.All(path => Path.IsPathFullyQualified(path) &&
-            Path.GetRelativePath(root, Path.GetDirectoryName(path)!).Replace('\\', '/') == directory);
+        return true;
     }
+
+    private static bool PhysicalHomesMatch(Project project, string directory, HashSet<string> needsPhysicalHome)
+    {
+        if (needsPhysicalHome.Count == 0) return true;
+        if (project.FilePath is null || !CodeFixDestinationGuard.TryFullPath(project.FilePath, out var projectPath) ||
+            Path.GetDirectoryName(projectPath) is not { } root) return false;
+        return needsPhysicalHome.All(path => Path.IsPathFullyQualified(path) &&
+            Path.GetDirectoryName(path) is { } parent &&
+            Path.GetRelativePath(root, parent).Replace('\\', '/') == directory);
+    }
+
+    private static string NormalizeSourcePath(string path) =>
+        (Path.IsPathFullyQualified(path) && CodeFixDestinationGuard.TryFullPath(path, out var full) ? full : path)
+        .Replace('\\', '/');
 
     private static async Task<bool> IsEditablePartAsync(Document document, SyntaxReference reference, bool rejectSpanErrors,
         CancellationToken token)

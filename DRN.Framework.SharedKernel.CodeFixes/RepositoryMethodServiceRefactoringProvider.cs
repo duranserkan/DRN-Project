@@ -174,6 +174,8 @@ public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoring
         var repositoryName = MetadataName(selected.Method.ContainingType);
         var repoMetadata = ConventionGenerationPreflight.MetadataFromAssembly(selected.Method.ContainingType.ContainingAssembly);
         if (repoMetadata.HasRoleOverrides ||
+            IsDeclaredValue(domainInputs, entityName, token) ||
+            IsDeclaredValue(domainInputs, repositoryName, token) ||
             !repoMetadata.TryValidateProducerOwnership(entityName, entityOwner, out var entityMetadataExplicit, domainInfo) ||
             !repoMetadata.TryValidateProducerOwnership(repositoryName, repoOwner, out var repoMetadataExplicit, domainInfo))
             return null;

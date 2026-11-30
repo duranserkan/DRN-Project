@@ -595,6 +595,7 @@ public sealed class ConventionDomainOwnershipAndEnumTests
         var invalidDomain = Compilation("""
             [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "Broken.Domain")]
             [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.RootNamespace", "Broken.Domain")]
+            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Broken.Domain.Legacy.InvalidItem.Kind", "Unsupported")]
             namespace Broken.Domain.Legacy
             {
                 public class InvalidItem;
@@ -606,7 +607,7 @@ public sealed class ConventionDomainOwnershipAndEnumTests
         var invalidRecords = DomainReferenceRecords("/producer-owners/Broken.Domain.csproj", invalidDomainPath);
 
         var brokenInfra = Compilation("""
-            namespace Broken.Infra.Broken { public class BrokenContext : Microsoft.EntityFrameworkCore.DbContext; }
+            namespace Broken.Infra.Legacy { public class LegacyContext : Microsoft.EntityFrameworkCore.DbContext; }
             """).WithAssemblyName("Broken.Infra")
             .AddReferences(AnalyzerTestCompilation.EntityFrameworkReference, invalidDomainRef);
         brokenInfra.AssertNoCompilerErrors();
@@ -614,7 +615,7 @@ public sealed class ConventionDomainOwnershipAndEnumTests
         var brokenFacts = new ConventionFacts(brokenInfra, ConventionProject.Read(brokenInfra, brokenOptions.GlobalOptions),
             new([.. invalidRecords], []), brokenOptions, CancellationToken.None);
         ConventionDependencyAnalysis.Analyze(brokenFacts);
-        brokenFacts.Diagnostics.Should().Contain(d => d.Id == "DRNOWNERSHIP003");
+        brokenFacts.Diagnostics.Select(d => d.Id).Should().BeEquivalentTo("DRNCONVENTIONINPUT001", "DRNOWNERSHIP003");
     }
 
     [Fact]

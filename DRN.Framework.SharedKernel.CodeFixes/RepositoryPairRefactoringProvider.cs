@@ -130,7 +130,7 @@ public sealed class RepositoryPairRefactoringProvider : CodeRefactoringProvider
         CompilationUnitSyntax domainInputs, Compilation domainCompilation,
         INamedTypeSymbol entity, string entityName, CancellationToken token)
     {
-        var domainDocument = await ResolveEditableHomeAsync(domain, entity, rejectSpanErrors: true, token);
+        var domainDocument = await ResolveEditableHomeAsync(domain, entity, rejectSpanErrors: true, token, handwrittenOnly: true);
         var ownerKey = ResolveNamespaceOwnerKey(entity, home.Info.Namespace, home.Info.Layout);
         if (domainDocument?.FilePath is null || !TryFullPath(domainDocument.FilePath, out var domainDocumentPath) ||
             ownerKey is null || entity.ContainingNamespace.IsGlobalNamespace ||
@@ -145,7 +145,7 @@ public sealed class RepositoryPairRefactoringProvider : CodeRefactoringProvider
         var expectedDirectory = expectedArea.Replace('.', '/');
         if (!ValidNamespace(domainNamespace) || domainNamespace != home.Info.Namespace + "." + expectedArea ||
             Path.GetRelativePath(domainRoot, Path.GetDirectoryName(domainDocumentPath)!).Replace('\\', '/') != expectedDirectory ||
-            !HasLogicalHome(domain, entity, expectedDirectory, domainInputs, token))
+            !HasLogicalHome(domain, entity, expectedDirectory, domainInputs, token, handwrittenOnly: true))
             return null;
         var repositoryContract = domainCompilation.GetTypeByMetadataName("DRN.Framework.SharedKernel.Domain.Repository.ISourceKnownRepository`1");
         if (repositoryContract is null) return null;
@@ -192,15 +192,17 @@ public sealed class RepositoryPairRefactoringProvider : CodeRefactoringProvider
         Compilation compilation, INamedTypeSymbol importedEntity, InfraSymbols symbols,
         INamedTypeSymbol context, CancellationToken token)
     {
+        var contextName = MetadataName(context);
         var contextOwner = ResolveDatabaseOwner(context, project.Namespace, project.Layout);
         if (!DefaultDiscovery(context, compilation, token) || !EntityConfigurationRefactoringProvider.HasMembership(context, importedEntity, compilation) ||
             contextOwner is null ||
+            IsDeclaredValue(project.Inputs, contextName, token) ||
             UsesSubdomainAlias(project.Inputs, contextOwner.Subdomain, token) ||
             !ConventionNames.IsConventionalContextName(context.Name, contextOwner.Domain, contextOwner.Subdomain, contextOwner.HasFolderDomain)) return null;
         var contextNamespace = context.ContainingNamespace.ToDisplayString();
         var contextDirectory = contextNamespace[(project.Namespace.Length + 1)..].Replace('.', '/');
         var conventionalDestination = contextDirectory + "/" + ConventionNames.Repositories;
-        if (!HasCompatibleRepositoryDestination(project.Inputs, MetadataName(context), conventionalDestination, token) ||
+        if (!HasCompatibleRepositoryDestination(project.Inputs, contextName, conventionalDestination, token) ||
             !contextOwner.MatchesAcrossLayers(domainAggregate.Owner)) return null;
         var contextDocument = await ResolveEditableHomeAsync(project.Project, context, rejectSpanErrors: true, token);
         if (contextDocument?.FilePath is null || !HasLogicalHome(project.Project, context, contextDirectory, project.Inputs, token)) return null;
@@ -213,7 +215,7 @@ public sealed class RepositoryPairRefactoringProvider : CodeRefactoringProvider
         var relative = Path.GetRelativePath(project.Directory, destination).Replace('\\', '/');
         if (relative != conventionalDestination + "/" + domainAggregate.ClassName + ".cs" ||
             !SupportsRepositoryConstructor(symbols, context, importedEntity)) return null;
-        return new(project.Project.Id, MetadataName(context), context.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+        return new(project.Project.Id, contextName, context.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             importedEntity.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), domainAggregate.InterfaceName,
             domainAggregate.ClassName, domainAggregate.DomainNamespace, repositoryNamespace,
             Path.GetRelativePath(domainAggregate.DomainRoot, domainAggregate.DomainDestination).Replace('\\', '/'),

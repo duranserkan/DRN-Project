@@ -7,6 +7,7 @@
     <DrnConventionOwnership Include="Consumer.ConsumerModule" Kind="Value" Domain="Shop" />
     <DrnConventionOwnership Include="Consumer.Controllers.ItemsController" Kind="Entity" Subdomain="Sales" />
     <DrnConventionOwnership Include="Consumer.PathProbe" Kind="Value" />
+    <DrnConventionOwnership Include="Consumer.MissingKind" />
     <DrnConventionContext Include="Consumer.LegacyContext" Domain="Store" Subdomain="Inventory" />
   </ItemGroup>
   <Target Name="ValidateRetiredConventionFields" AfterTargets="_PrepareDrnConventionInputs">

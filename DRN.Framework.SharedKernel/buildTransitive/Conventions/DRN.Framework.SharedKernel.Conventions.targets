@@ -203,6 +203,7 @@
       </_DrnConventionProject>
       <_DrnConventionProject Include="System.Reflection.AssemblyMetadataAttribute"
                              Condition="'%(DrnConventionOwnership.Identity)' != '' and
+                                        '%(DrnConventionOwnership.Kind)' != '' and
                                         '%(DrnConventionOwnership.Domain)' == '' and '%(DrnConventionOwnership.Subdomain)' == ''">
         <_Parameter1>DRN.Conventions.Ownership.%(DrnConventionOwnership.Identity).Kind</_Parameter1>
         <_Parameter2>%(DrnConventionOwnership.Kind)</_Parameter2>

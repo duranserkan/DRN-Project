@@ -80,17 +80,21 @@ public sealed class RepositoryMethodServiceRefactoringTests
     }
 
     [Theory]
-    [DataInlineUnit("Order", "Entity", true)]
-    [DataInlineUnit("Order", "Value", false)]
-    [DataInlineUnit("IOrderRepository", "Entity", true)]
-    [DataInlineUnit("IOrderRepository", "Value", false)]
-    public async Task Forwarding_Service_Should_Respect_Target_Classification(string target, string kind, bool offered)
+    [DataInlineUnit("Sample.Application", "Order", "Entity", true)]
+    [DataInlineUnit("Sample.Application", "Order", "Value", false)]
+    [DataInlineUnit("Sample.Application", "IOrderRepository", "Entity", true)]
+    [DataInlineUnit("Sample.Application", "IOrderRepository", "Value", false)]
+    [DataInlineUnit("Sample.Domain", "Order", "Entity", true)]
+    [DataInlineUnit("Sample.Domain", "Order", "Value", false)]
+    [DataInlineUnit("Sample.Domain", "IOrderRepository", "Entity", true)]
+    [DataInlineUnit("Sample.Domain", "IOrderRepository", "Value", false)]
+    public async Task Forwarding_Service_Should_Respect_Target_Classification(string projectName, string target, string kind, bool offered)
     {
         using var workspace = new AdhocWorkspace();
         var repository = Create(workspace);
         (await Actions(repository)).Should().ContainSingle();
-        var application = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Application");
-        var inputs = application.AddAdditionalDocument("DrnConventionInputs.g.cs", $$"""
+        var project = workspace.CurrentSolution.Projects.Single(item => item.Name == projectName);
+        var inputs = project.AddAdditionalDocument("DrnConventionInputs.g.cs", $$"""
             [assembly: DRN.Conventions.Version("1")]
             [assembly: DRN.Conventions.Ownership("Sample.Domain.QA.Orders.{{target}}", Kind = "{{kind}}")]
             """);

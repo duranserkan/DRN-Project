@@ -1097,16 +1097,37 @@ public sealed class EntityDtoRefactoringTests
     }
 
     [Theory]
-    [DataInlineUnit("Sample", false)]
-    [DataInlineUnit("Other", false)]
+    [DataInlineUnit("Sample")]
+    [DataInlineUnit("Other")]
     public async Task Ownership_Input_Domain_Should_Be_Validated_Before_Dto_Generation(
-        DrnTestContextUnit context, string domain, bool offered)
+        DrnTestContextUnit context, string domain)
     {
         using var workspace = new AdhocWorkspace();
         var document = Create(workspace, context);
+        (await Actions(document)).Should().ContainSingle();
         var input = document.Project.AddAdditionalDocument("DrnConventionInputs.g.cs", $$"""
             [assembly: DRN.Conventions.Version("1")]
             [assembly: DRN.Conventions.Ownership("Sample.Domain.QA.User", Domain = "{{domain}}", Subdomain = "QA")]
+            """);
+        workspace.TryApplyChanges(input.Project.Solution).Should().BeTrue();
+        (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!)).Should().BeEmpty();
+    }
+
+    [Theory]
+    [DataInlineUnit("Sample.Domain", "Entity", true)]
+    [DataInlineUnit("Sample.Domain", "Value", false)]
+    [DataInlineUnit("Sample.Contract", "Entity", true)]
+    [DataInlineUnit("Sample.Contract", "Value", false)]
+    public async Task Value_Classification_In_Domain_Or_Contract_Should_Decline_Dto_Generation(
+        DrnTestContextUnit context, string projectName, string kind, bool offered)
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = Create(workspace, context);
+        (await Actions(document)).Should().ContainSingle();
+        var project = workspace.CurrentSolution.Projects.Single(item => item.Name == projectName);
+        var input = project.AddAdditionalDocument("DrnConventionInputs.g.cs", $$"""
+            [assembly: DRN.Conventions.Version("1")]
+            [assembly: DRN.Conventions.Ownership("Sample.Domain.QA.User", Kind = "{{kind}}")]
             """);
         workspace.TryApplyChanges(input.Project.Solution).Should().BeTrue();
         var actions = await Actions(workspace.CurrentSolution.GetDocument(document.Id)!);

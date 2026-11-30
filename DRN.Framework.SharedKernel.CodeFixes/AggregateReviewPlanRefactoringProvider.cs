@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using DRN.Framework.SharedKernel.Analyzers.Conventions;
+using DRN.Framework.SharedKernel.Analyzers.Shared;
 using Microsoft.CodeAnalysis.CodeRefactorings;
 using static DRN.Framework.SharedKernel.CodeFixes.CodeFixDestinationGuard;
 using static DRN.Framework.SharedKernel.CodeFixes.CodeFixSymbolFacts;
@@ -86,15 +87,22 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
     {
         var evidence = new StringBuilder();
         var domainDirectory = Path.GetDirectoryName(target.DomainPath)!;
+        var hasHandwrittenPart = false;
         foreach (var reference in target.Entity.DeclaringSyntaxReferences)
         {
+            token.ThrowIfCancellationRequested();
+            if (GeneratedSource.IsGenerated(reference.SyntaxTree, target.Domain.CompilationOptions,
+                    target.Domain.AnalyzerOptions.AnalyzerConfigOptionsProvider, token)) continue;
             var part = target.Domain.GetDocument(reference.SyntaxTree);
             if (part?.FilePath is null || part.GetLinkedDocumentIds().Length != 0 ||
                 await ClassificationEdit.FindEditableRoot(part, reference.Span.Start, token) is null ||
                 !TryFullPath(part.FilePath, out var partPath) ||
                 !ConventionGenerationPreflight.IsUnderDirectory(partPath, domainDirectory)) return null;
+            hasHandwrittenPart = true;
             evidence.AppendLine("- Entity source: " + Escape(part.FilePath) + "; SHA-256 " + Fingerprint(await part.GetTextAsync(token)));
         }
+        if (!hasHandwrittenPart) return null;
+        evidence.AppendLine("- Entity fingerprints cover handwritten declarations only. Recheck any generated entity members before implementation.");
         var identity = target.DomainCompilation.GetTypeByMetadataName("DRN.Framework.SharedKernel.Domain.EntityTypeAttribute");
         var declarations = target.Entity.GetAttributes().Where(attribute =>
             attribute.AttributeClass is { } attributeType && Bases(attributeType).Any(type => Same(type, identity)));
@@ -129,10 +137,7 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
         var legacyPrefix = infraInfo.Namespace + "." + infraOwner.NamespacePrefix;
         var contexts = types.Where(type => !type.IsAbstract && !IsOpen(type) &&
             type.AllInterfaces.Any(item => Same(item, contract)) &&
-            (type.ContainingNamespace.ToDisplayString() == ownerPrefix ||
-             type.ContainingNamespace.ToDisplayString().StartsWith(ownerPrefix + ".", StringComparison.Ordinal) ||
-             type.ContainingNamespace.ToDisplayString() == legacyPrefix ||
-             type.ContainingNamespace.ToDisplayString().StartsWith(legacyPrefix + ".", StringComparison.Ordinal))).ToArray();
+            IsContextNamespace(type.ContainingNamespace.ToDisplayString(), ownerPrefix, legacyPrefix)).ToArray();
         var selections = contexts.Length == 0 ? new INamedTypeSymbol?[] { null } : contexts.Cast<INamedTypeSymbol?>();
         var project = new InfraPlanProject(infra, infraPath, infraInfo.Namespace, infraOwner, compilation, types, infraInputs, contextReasons);
         foreach (var selected in selections)
@@ -141,6 +146,10 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
             if (plan is not null) plans.Add(plan);
         }
     }
+
+    private static bool IsContextNamespace(string ns, string ownerPrefix, string legacyPrefix) =>
+        ns == ownerPrefix || ns.StartsWith(ownerPrefix + ".", StringComparison.Ordinal) ||
+        ns == legacyPrefix || ns.StartsWith(legacyPrefix + ".", StringComparison.Ordinal);
 
     private static async Task<Plan?> TryCreatePlanForContextAsync(AggregateTarget target, InfraPlanProject infra,
         string evidence, INamedTypeSymbol? selected, CancellationToken token)
@@ -258,7 +267,7 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
         body.AppendLine("Conventional destinations need no Context item when namespace and logical source homes agree. Declare alternate or ambiguous destinations explicitly, with a Reason for alternatives.");
         body.AppendLine("\n## Existing evidence\n" + evidence);
         body.Append(contextEvidence);
-        body.AppendLine("\n## Required review\n\n- Confirm namespace-derived ownership and every supplied input. Multiple contexts are valid. No membership is inferred from selection.\n- Reconcile proposed destinations with existing Context items. Reuse existing metadata; do not duplicate or replace it.\n- Select optional configuration, repository, DTO, service and transport artifacts independently. Attribute-only mapping remains valid.\n- Confirm entity inclusion and all shared configuration discovery paths. Cross-owner use requires a separate narrow reasoned exception.\n- Preserve existing entity ID declarations, context CLR name, connection keys, schema, migrations and runtime safeguards. Missing identity is unresolved, never allocated here.\n- For a new context, review the SCAFFOLDING.md DrnContext template and conventional options/parameterless constructors. No provider settings are inferred.\n- Review exact source and project preimages, path/case/symbol collisions and references before implementation. No required project reference is inferred or added.\n- Project-system atomic application is unsupported by this plan. Keep source and any explicit destination overrides together in a separately reviewed host transaction.\n- EF tooling alone owns generated migrations. No database operation, executable scaffold or empty directory placeholder is produced.\n\nCompilation, model compatibility and host atomic application remain unverified.\n");
+        body.AppendLine("\n## Required review\n\n- Confirm folder and namespace-derived ownership and every supplied input. Each context must follow its owner's naming convention unless exempted. No membership is inferred from selection.\n- Reconcile proposed destinations with existing Context items. Reuse existing metadata; do not duplicate or replace it.\n- Select optional configuration, repository, DTO, service and transport artifacts independently. Attribute-only mapping remains valid.\n- Confirm entity inclusion and all shared configuration discovery paths. Cross-owner use requires a separate narrow reasoned exception.\n- Preserve existing entity ID declarations, context CLR name, connection keys, schema, migrations and runtime safeguards. Missing identity is unresolved, never allocated here.\n- For a new context, review the SCAFFOLDING.md DrnContext template and conventional options/parameterless constructors. No provider settings are inferred.\n- Review exact source and project preimages, path/case/symbol collisions and references before implementation. No required project reference is inferred or added.\n- Project-system atomic application is unsupported by this plan. Keep source and any explicit destination overrides together in a separately reviewed host transaction.\n- EF tooling alone owns generated migrations. No database operation, executable scaffold or empty directory placeholder is produced.\n\nCompilation, model compatibility and host atomic application remain unverified.\n");
         return body.Length < 12000 ? new(infra.Project.Id, infra.Project.Name, context.Symbol, Path.GetFileName(planPath), planPath, relativePlanPath, body.ToString()) : null;
     }
 
@@ -271,7 +280,7 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
         var attributes = root.AttributeLists.SelectMany(list => list.Attributes).ToArray();
         if (!TryCollectProjectInputRecords(attributes, contexts, valueTargets, token)) return null;
         var evidence = attributes.Length == 0 ? "" : "- Supplied inputs for " + Escape(project.Name) +
-            "; SHA-256 " + Fingerprint(root.SyntaxTree.GetText(token)) + "; records: " + attributes.Length +
+            "; SHA-256 " + Fingerprint(await root.SyntaxTree.GetTextAsync(token)) + "; records: " + attributes.Length +
             ". Full inventory retained in DrnConventionInputs.g.cs." + Environment.NewLine;
         return new(root, evidence, contexts, valueTargets);
     }

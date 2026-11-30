@@ -353,7 +353,8 @@ public sealed class EntityDtoRefactoringProvider : CodeRefactoringProvider
     {
         if (!ValidNamespace(sourceInfo.Namespace)) return null;
         var sourceInputs = await ReadInputsWithoutRoleOverrideAsync(source, required: false, token);
-        if (sourceInputs is null) return null;
+        var entityName = MetadataName(selection.Entity);
+        if (sourceInputs is null || IsDeclaredValue(sourceInputs, entityName, token)) return null;
         var sourceCompilation = await source.GetCompilationAsync(token);
         if (sourceCompilation is null ||
             !selection.Entity.ContainingAssembly.Identity.Equals(sourceCompilation.Assembly.Identity)) return null;
@@ -364,7 +365,7 @@ public sealed class EntityDtoRefactoringProvider : CodeRefactoringProvider
         if (!sourceNamespace.StartsWith(sourceInfo.Namespace + ".", StringComparison.Ordinal)) return null;
         var owner = ResolveSourceOwner(source, selection.Entity, sourceInfo, sourceInputs, token);
         var metadata = ConventionGenerationPreflight.MetadataFromAssembly(selection.Entity.ContainingAssembly);
-        if (owner is null || !metadata.TryValidateProducerOwnership(MetadataName(selection.Entity), owner, out var explicitDomain, sourceInfo))
+        if (owner is null || !metadata.TryValidateProducerOwnership(entityName, owner, out var explicitDomain, sourceInfo))
             return null;
         owner = owner.WithExplicitDomain(explicitDomain);
         var group = ConventionGenerationPreflight.EntityStem(selection.Entity.Name);
@@ -373,7 +374,7 @@ public sealed class EntityDtoRefactoringProvider : CodeRefactoringProvider
             Bases(selection.Entity).Any(type => type.GetMembers("ToDto").Any(member =>
                 ConflictsWithMapper(member, sourceEntityBase, sourceCompilation, selection.Entity))))
             return null;
-        return new(source, sourceCompilation, sourceDto, owner, group, dtoName);
+        return new(source, sourceCompilation, sourceDto, owner, entityName, group, dtoName);
     }
 
     private static bool ConflictsWithMapper(ISymbol member, INamedTypeSymbol sourceEntityBase,
@@ -410,7 +411,8 @@ public sealed class EntityDtoRefactoringProvider : CodeRefactoringProvider
                 (reference.Aliases.IsEmpty || reference.Aliases.Contains("global", StringComparer.Ordinal))) ||
             target.FilePath is null || !TryFullPath(target.FilePath, out var targetProjectPath)) return null;
         var targetInputs = await ReadInputsWithoutRoleOverrideAsync(target, required: false, token);
-        if (targetInputs is null || UsesSubdomainAlias(targetInputs, targetOwner.Subdomain, token)) return null;
+        if (targetInputs is null || IsDeclaredValue(targetInputs, domain.EntityName, token) ||
+            UsesSubdomainAlias(targetInputs, targetOwner.Subdomain, token)) return null;
         var targetCompilation = await target.GetCompilationAsync(token);
         if (targetCompilation is null) return null;
         var dto = targetCompilation.GetTypeByMetadataName("DRN.Framework.SharedKernel.Domain.Dto");
@@ -627,7 +629,7 @@ public sealed class EntityDtoRefactoringProvider : CodeRefactoringProvider
     }
 
     private sealed record DomainDtoPreflight(Project Source, Compilation SourceCompilation, INamedTypeSymbol SourceDto,
-        OwnerKey Owner, string Folder, string DtoName);
+        OwnerKey Owner, string EntityName, string Folder, string DtoName);
     private sealed record DtoCompilations(Compilation TargetCompilation, INamedTypeSymbol Dto,
         string TargetRoot, string DtoNamespace, string Area);
     private sealed record DtoDestinations(string DtoNamespace, string DtoName, string DtoPath, string RelativeDtoPath);

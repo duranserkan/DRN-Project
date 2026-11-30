@@ -413,6 +413,32 @@ public sealed class AggregateReviewPlanRefactoringTests
         content.Should().Contain("Context: " + expectedContext).And.Contain("Proposed repository destination: " + expectedRepositories);
     }
 
+    [Theory]
+    [DataInlineUnit("More.g.cs", true)]
+    [DataInlineUnit("More.cs", false)]
+    public async Task Generated_Entity_Partials_Should_Not_Block_Aggregate_Review_Plan(string partFile, bool offered)
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = Create(workspace);
+        var partialSource = Source.Replace("public class Order", "public partial class Order", StringComparison.Ordinal);
+        var updated = document.WithText(SourceText.From(partialSource)).Project
+            .AddDocument(partFile, "namespace Sample.Domain.Sales; public partial class Order;",
+                filePath: SourcePath("Sample.Domain/Generated/" + partFile));
+        workspace.TryApplyChanges(updated.Project.Solution).Should().BeTrue();
+        var current = workspace.CurrentSolution.GetDocument(document.Id)!;
+        var actions = await Actions(current, expectAction: offered);
+        if (!offered)
+        {
+            actions.Should().BeEmpty();
+            return;
+        }
+        var changed = await actions.Should().ContainSingle().Which.GetChangedSolutionAsync();
+        var content = (await changed.Projects.Single(project => project.Name == "Sample.Infra").AdditionalDocuments.Single().GetTextAsync()).ToString();
+        content.Should().Contain("Order.cs").And.NotContain(partFile);
+        content.Should().Contain("Entity fingerprints cover handwritten declarations only.")
+            .And.Contain("Recheck any generated entity members before implementation.");
+    }
+
     private static Document Create(AdhocWorkspace workspace, string contexts = "", string infraName = "Sample.Infra", bool reference = true)
     {
         var domain = workspace.AddProject(ProjectInfo.Create(ProjectId.CreateNewId(), VersionStamp.Create(),

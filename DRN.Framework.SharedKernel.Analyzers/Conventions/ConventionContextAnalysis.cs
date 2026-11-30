@@ -156,9 +156,11 @@ internal static class ConventionContextAnalysis
         if (input?.Get(ConventionInputSyntax.RepositoriesField) is { Length: > 0 } ||
             home.HasValue && (HasAggregateDbSet(facts, type) || artifacts.Repositories.ContainsKey(type)))
             CheckDestination(facts, type, input, location, artifacts, home, ConventionInputSyntax.RepositoriesField);
+        var migrationsAssembly = input?.Get(ConventionInputSyntax.MigrationsAssemblyField);
         if (input?.Get(ConventionInputSyntax.MigrationsField) is { Length: > 0 } ||
-            home.HasValue && (artifacts.Migrations.ContainsKey(type) ||
-                !string.IsNullOrWhiteSpace(input?.Get(ConventionInputSyntax.MigrationsAssemblyField))))
+            !string.IsNullOrWhiteSpace(migrationsAssembly) &&
+            (home.HasValue || migrationsAssembly != type.ContainingAssembly.Name) ||
+            home.HasValue && artifacts.Migrations.ContainsKey(type))
             CheckDestination(facts, type, input, location, artifacts, home, ConventionInputSyntax.MigrationsField);
     }
 
