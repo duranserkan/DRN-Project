@@ -57,10 +57,18 @@ internal static class ConventionOwnershipAnalysis
     private static (string ExpectedNamespace, string ExpectedDirectory) ComputeExpectedPlacement(
         ConventionFacts facts, INamedTypeSymbol type, (string Role, string Namespace, string PathPrefix) role, ConventionOwner owner)
     {
+        var suffix = ComputeExpectedSuffix(facts, type, role, owner);
+        var directory = suffix.Replace('.', '/');
+        if (role.PathPrefix.Length > 0) directory = role.PathPrefix + "/" + directory;
+        return (role.Namespace + "." + suffix, directory);
+    }
+
+    private static string ComputeExpectedSuffix(
+        ConventionFacts facts, INamedTypeSymbol type, (string Role, string Namespace, string PathPrefix) role, ConventionOwner owner)
+    {
         var ns = facts.NamespaceName(type.ContainingNamespace);
         var suffix = ns.StartsWith(role.Namespace + ".", StringComparison.Ordinal)
             ? ns[(role.Namespace.Length + 1)..] : "";
-        var service = role.Role == ConventionArchitecture.Application;
         var contract = role.Role switch
         {
             ConventionArchitecture.Application => facts.Symbols.ServiceContract,
@@ -71,12 +79,8 @@ internal static class ConventionOwnershipAnalysis
         var agreedDirectory = facts.AgreedLogicalDirectory(type, role, owner);
         if (bindings is [var binding] && binding.TypeArguments[0] is INamedTypeSymbol { TypeKind: not TypeKind.Error } entity)
         {
-            var ownerArea = (service ? "Services." : "Controllers.") + facts.FeatureOwnerPrefix(owner, entity);
-            var agreedSuffix = agreedDirectory?.Replace('/', '.');
-            var area = ConventionProject.IsNamespaceWithin(suffix, ownerArea) ? suffix
-                : agreedSuffix is not null && ConventionProject.IsNamespaceWithin(agreedSuffix, ownerArea) ? agreedSuffix
-                : ownerArea;
-            return (role.Namespace + "." + area, (role.PathPrefix.Length == 0 ? "" : role.PathPrefix + "/") + area.Replace('.', '/'));
+            var container = role.Role == ConventionArchitecture.Application ? "Services." : "Controllers.";
+            return BoundOwnerSuffix(suffix, agreedDirectory, container + facts.FeatureOwnerPrefix(owner, entity));
         }
         var parts = suffix.Length == 0 ? [] : suffix.Split('.');
         var index = ConventionFacts.OwnerSegmentOffset(role.Role, parts);
@@ -85,17 +89,20 @@ internal static class ConventionOwnershipAnalysis
             var folderHasContainer = ConventionFacts.OwnerSegmentOffset(role.Role, agreedDirectory.Split('/')) == 1;
             if (!facts.NamespaceMatchesOwner(type, role, owner) || index == 0 && folderHasContainer)
             {
-                var agreedNamespace = role.Namespace + "." + agreedDirectory.Replace('/', '.');
-                var agreedFullDirectory = (role.PathPrefix.Length == 0 ? "" : role.PathPrefix + "/") + agreedDirectory;
-                return (agreedNamespace, agreedFullDirectory);
+                return agreedDirectory.Replace('/', '.');
             }
         }
         var expectedParts = parts.ToList();
         ApplyOwnerSegments(expectedParts, index, owner);
-        var expectedSuffix = string.Join(".", expectedParts);
-        var expectedNamespace = role.Namespace + "." + expectedSuffix;
-        var expectedDirectory = (role.PathPrefix.Length == 0 ? "" : role.PathPrefix + "/") + expectedSuffix.Replace('.', '/');
-        return (expectedNamespace, expectedDirectory);
+        return string.Join(".", expectedParts);
+    }
+
+    private static string BoundOwnerSuffix(string suffix, string? agreedDirectory, string ownerArea)
+    {
+        if (ConventionProject.IsNamespaceWithin(suffix, ownerArea)) return suffix;
+        var agreedSuffix = agreedDirectory?.Replace('/', '.');
+        return agreedSuffix is not null && ConventionProject.IsNamespaceWithin(agreedSuffix, ownerArea)
+            ? agreedSuffix : ownerArea;
     }
 
     private static void ApplyOwnerSegments(List<string> expectedParts, int index, ConventionOwner owner)

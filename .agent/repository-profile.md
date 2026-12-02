@@ -87,13 +87,14 @@ dotnet run --project DRN.Test.Integration/DRN.Test.Integration.csproj
 - API errors: Sample/Nexus configure `/Api` for unmatched API routes. Sample enables `DrnApiErrorOptions.HandleHtmxRequests`. Preserve browser account isolation and separate `requestId`/`clientErrorId`.
 - Git: GitFlow (`develop` integration, `master` release). Squash merge to `develop`, merge commit to `master`. Tags: `release/v*.*.*` or `release/v*.*.*-previewNNN`.
 - Security: require CSP nonces, CSRF, input validation, SHA-pinned third-party Actions (with version comments and tag alignment), and digest-pinned container bases. Align SDK/runtime distros and `DOTNET_RUNTIME_VERSION` with `RuntimeFrameworkVersion`.
-- PR/Release CI (`overview-github-actions`): PR workflows run trusted code from `github.event.pull_request.base.sha` at root with PR source under `src`, stay secretless with timeouts, and join the gatekeeper. `.github/CODEOWNERS` owns itself, workflows, and composite actions. Release CI derives one version from the tag, verifies commit == protected branch HEAD, keeps pre-publish NuGet packages for provenance/SBOM checks, verifies NuGet.org signatures before copying without `.signature.p7s` for GitHub attestation, scans staged Docker digests with a digest-pinned scanner, attests multi-platform provenance and SPDX 2.3 SBOMs, promotes scanned digests, and cleans `staged-*` tags.
+- PR/Release CI (`overview-github-actions`): PR workflows run trusted code from `github.event.pull_request.base.sha` at root with PR source under `src`, stay secretless with timeouts, and join the gatekeeper. Require the GitHub Actions check `pr-gatekeeper` and CodeQL results in branch rules for `develop` and `master`. `.github/CODEOWNERS` owns itself, workflows, and composite actions.
+  Stable and preview releases share validation. Each publishing workflow retains its signing identity and consumes the CodeQL build's NuGet packages by artifact ID. Release CI derives one version from the tag, verifies commit == protected branch HEAD, keeps pre-publish NuGet packages for provenance/SBOM checks, verifies NuGet.org signatures before copying without `.signature.p7s` for GitHub attestation, scans staged Docker digests with a digest-pinned scanner, attests multi-platform provenance and SPDX 2.3 SBOMs, promotes scanned digests, and cleans `staged-*` tags.
 - CodeRabbit loads `AGENTS.md` and DiSCOS via `knowledge_base.code_guidelines.filePatterns`.
 - Workflow artifacts: `/clarify` -> `CLARIFY-*`, `/answer` -> reviewed CLARIFY or approved `clarified` solely to create collision-safe `DEVELOP-*`, `/develop` -> `WALKTHROUGH-*` in `.agent/temp/`, linked from system plans.
 
 ## Frontend Test Scope
 
-`Sample.Hosted/README.md` (Frontend tests) owns CI gates, coverage, and commands. Master and verified release tags supply LCOV and built assets for combined Sonar analysis, Playwright, and hosted integration tests.
+`Sample.Hosted/README.md` (Frontend tests) owns frontend CI gates, the pinned Microsoft Playwright image, coverage, and commands. Master and verified release tags supply LCOV and built assets for combined Sonar analysis, Playwright, and hosted integration tests.
 
 ## DRN Framework Source Overlay
 

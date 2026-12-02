@@ -1,4 +1,3 @@
-# this pipeline developed with the help of https://github.com/acraven/blog-nuget-workflow-github-actions/
 name: release
 
 on:
@@ -10,91 +9,21 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
-env:
-  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
-  TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
-
 jobs:
-  verify-release-tag:
+  validate:
     if: ${{ !github.event.deleted }}
     permissions:
+      actions: read
       contents: read
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/verify-release-tag-head
-        with:
-          source-branch: master
-
-  frontend-assets:
-    needs: verify-release-tag
-    permissions:
-      contents: read
-    uses: ./.github/workflows/frontend-browser-bundle.yml
+      security-events: write
+    uses: ./.github/workflows/release-validation.yml
     with:
-      collect-coverage: true
-
-  playwright:
-    needs: [verify-release-tag, frontend-assets]
-    permissions:
-      contents: read
-    uses: ./.github/workflows/frontend-browser-tests.yml
-    with:
-      artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
-
-  sonar:
-    needs: [verify-release-tag, frontend-assets]
-    permissions:
-      contents: read
-    runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Set version from tag
-        id: version
-        uses: $/.github/actions/release-version-from-tag
-
-      - name: Set aside checked-in assets
-        run: mv Sample.Hosted/wwwroot "$RUNNER_TEMP/checkout-wwwroot"
-      - name: Download built frontend assets
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.frontend-assets.outputs.artifact-id }}
-          merge-multiple: true
-          path: Sample.Hosted/wwwroot
-
-      - name: Download frontend unit coverage
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: sample-frontend-coverage
-          path: Sample.Hosted
-      - name: Install frontend types for Sonar analysis
-        uses: $/.github/actions/frontend-validation
-        with:
-          working-directory: Sample.Hosted
-          build-assets: "false"
-
-      - name: Run Sonar release gate
-        uses: $/.github/actions/dotnet-sonar-scan
-        with:
-          solution-file: DRN.slnx
-          version: ${{ steps.version.outputs.version }}
-          sonar-token: ${{ secrets.SONAR_TOKEN }}
-          frontend-lcov: Sample.Hosted/coverage-frontend.info
-          sonar-typescript-tsconfig-paths: Sample.Hosted/tsconfig.json
-          sonar-branch-name: master
+      source-branch: master
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
   publish:
-    needs: [verify-release-tag, frontend-assets, sonar, playwright]
+    needs: validate
     environment: production
     permissions:
       actions: read
@@ -106,140 +35,21 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     env:
-      # Docker image validation intentionally accepts lowercase registry hosts and namespace paths only.
-      DOCKER_REGISTRY: docker.io
-      DOCKER_IMAGE_REPOSITORY_PREFIX: ${{ secrets.DOCKER_USERNAME }}
-      SOLUTION_FILE: DRN.slnx
-      # NuGet source validation intentionally requires the canonical lowercase https:// scheme.
-      NUGET_PACKAGE_SOURCE_URL: https://api.nuget.org/v3/index.json
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-
-      - name: Verify tag commit is origin/master HEAD
-        uses: $/.github/actions/verify-release-tag-head
+      - uses: $/.github/actions/publish-release
         with:
           source-branch: master
-
-      - name: Set version from tag
-        id: version
-        uses: $/.github/actions/release-version-from-tag
-
-      - name: Set aside checked-in assets
-        run: mv Sample.Hosted/wwwroot "$RUNNER_TEMP/checkout-wwwroot"
-      - name: Download built frontend assets
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.frontend-assets.outputs.artifact-id }}
-          merge-multiple: true
-          path: Sample.Hosted/wwwroot
-
-      - name: Run CodeQL scan
-        uses: $/.github/actions/codeql-scan
-        with:
-          solution-file: ${{ env.SOLUTION_FILE }}
-          source-root: .
-          checkout-path: ${{ github.workspace }}
-          version: ${{ steps.version.outputs.version }}
-
-      # GitHub code scanning merge protection replaces the custom SARIF verifier.
-      # Usage: protect the source branch in Settings -> Rules -> Rulesets,
-      # enable "Require code scanning results", add CodeQL, then choose thresholds.
-      # https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/manage-your-configuration/set-merge-protection
-
-      # Personal Docker Hub publishing uses separate least-privilege PATs because trusted OIDC publishing
-      # is unavailable for personal namespaces. DOCKER_PUBLISH_TOKEN requires Read/Write permissions.
-      # Builds the multi-platform index with OCI SLSA provenance and per-platform SPDX SBOM attestations.
-      - name: Stage and scan Docker images
-        id: docker-images
-        uses: $/.github/actions/docker-stage-scan-all
-        with:
-          registry: ${{ env.DOCKER_REGISTRY }}
-          username: ${{ env.DOCKER_IMAGE_REPOSITORY_PREFIX }}
-          password: ${{ secrets.DOCKER_PUBLISH_TOKEN }}
-          image-repository-prefix: ${{ env.DOCKER_IMAGE_REPOSITORY_PREFIX }}
-          version: ${{ steps.version.outputs.version }}
-
-      - name: Pack Packages
-        uses: $/.github/actions/nuget-pack-all
-        with:
-          version: ${{ steps.version.outputs.version }}
-
-      - name: Generate NuGet packages SBOM
-        id: nuget-sbom
-        uses: $/.github/actions/nuget-sbom
-        with:
-          version: ${{ steps.version.outputs.version }}
-
-      # Attestations record SLSA provenance for the pre-push build artifacts.
-      # Note: NuGet.org injects a repository signature (.signature.p7s) on ingestion, which alters the package SHA.
-      # First verify the NuGet.org repository signature (dotnet nuget verify --all <pkg>.nupkg). Then strip
-      # .signature.p7s from a copy for attestation verification, or verify the unmodified build package
-      # preserved in the 'packages' artifact below.
-      # https://andrewlock.net/creating-provenance-attestations-for-nuget-packages-in-github-actions/
-      # https://github.com/NuGet/NuGetGallery/issues/10026
-      - name: Generate artifact attestation (NuGet Provenance)
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: |
-            artifacts/packages/*.nupkg
-            artifacts/packages/*.snupkg
-
-      - name: Generate artifact attestation (NuGet SBOM)
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: |
-            artifacts/packages/*.nupkg
-            artifacts/packages/*.snupkg
-          sbom-path: ${{ steps.nuget-sbom.outputs.sbom-path }}
-
-      - name: Attest Docker images
-        uses: $/.github/actions/docker-attest-all
-        with:
-          registry: ${{ env.DOCKER_REGISTRY }}
-          image-repository-prefix: ${{ env.DOCKER_IMAGE_REPOSITORY_PREFIX }}
-          sample-image-digest: ${{ steps.docker-images.outputs.sample-image-digest }}
-          sample-linux-amd64-image-digest: ${{ steps.docker-images.outputs.sample-linux-amd64-image-digest }}
-          sample-linux-amd64-sbom-path: ${{ steps.docker-images.outputs.sample-linux-amd64-sbom-path }}
-          sample-linux-arm64-image-digest: ${{ steps.docker-images.outputs.sample-linux-arm64-image-digest }}
-          sample-linux-arm64-sbom-path: ${{ steps.docker-images.outputs.sample-linux-arm64-sbom-path }}
-          nexus-image-digest: ${{ steps.docker-images.outputs.nexus-image-digest }}
-          nexus-linux-amd64-image-digest: ${{ steps.docker-images.outputs.nexus-linux-amd64-image-digest }}
-          nexus-linux-amd64-sbom-path: ${{ steps.docker-images.outputs.nexus-linux-amd64-sbom-path }}
-          nexus-linux-arm64-image-digest: ${{ steps.docker-images.outputs.nexus-linux-arm64-image-digest }}
-          nexus-linux-arm64-sbom-path: ${{ steps.docker-images.outputs.nexus-linux-arm64-sbom-path }}
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: packages
-          path: artifacts/packages
-
-      - name: Push Packages
-        uses: $/.github/actions/nuget-push-all
-        with:
-          version: ${{ steps.version.outputs.version }}
-          package-source-url: ${{ env.NUGET_PACKAGE_SOURCE_URL }}
+          version: ${{ needs.validate.outputs.version }}
+          assets-id: ${{ needs.validate.outputs.assets-id }}
+          packages-id: ${{ needs.validate.outputs.packages-id }}
+          sbom-path: ${{ needs.validate.outputs.sbom-path }}
+          docker-username: ${{ secrets.DOCKER_USERNAME }}
+          docker-publish-token: ${{ secrets.DOCKER_PUBLISH_TOKEN }}
+          docker-cleanup-token: ${{ secrets.DOCKER_CLEANUP_TOKEN }}
           nuget-user: ${{ secrets.NUGET_USER }}
-
-      - name: Promote Docker image tags
-        uses: $/.github/actions/docker-promote-all
-        with:
-          registry: ${{ env.DOCKER_REGISTRY }}
-          username: ${{ env.DOCKER_IMAGE_REPOSITORY_PREFIX }}
-          password: ${{ secrets.DOCKER_PUBLISH_TOKEN }}
-          image-repository-prefix: ${{ env.DOCKER_IMAGE_REPOSITORY_PREFIX }}
-          version: ${{ steps.version.outputs.version }}
-          sample-image-digest: ${{ steps.docker-images.outputs.sample-image-digest }}
-          nexus-image-digest: ${{ steps.docker-images.outputs.nexus-image-digest }}
-
-      - name: Clean up staged Docker image tags
-        if: ${{ always() && steps.version.outcome == 'success' && steps.docker-images.outcome != 'skipped' && env.DOCKER_REGISTRY == 'docker.io' }}
-        uses: $/.github/actions/docker-cleanup-staged-all
-        with:
-          username: ${{ env.DOCKER_IMAGE_REPOSITORY_PREFIX }}
-          password: ${{ secrets.DOCKER_CLEANUP_TOKEN }}
-          image-repository-prefix: ${{ env.DOCKER_IMAGE_REPOSITORY_PREFIX }}
-          version: ${{ steps.version.outputs.version }}

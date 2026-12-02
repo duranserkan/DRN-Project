@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using DRN.Framework.SharedKernel.Domain.Repository;
 
 namespace DRN.Framework.SharedKernel.Domain;
@@ -91,6 +92,7 @@ public abstract class SourceKnownService<TEntity, TResponse>(ISourceKnownReposit
 /// Provides a base repository-backed service for entities of type <typeparamref name="TEntity"/>
 /// with response projection to <typeparamref name="TResponse"/> and entity creation from <typeparamref name="TCreateRequest"/>.
 /// </summary>
+[SuppressMessage("SonarQube", "S2436", Justification = "The repository entity, projected response and creation input are independent types in the service contract.")]
 public abstract class SourceKnownService<TEntity, TResponse, TCreateRequest>(ISourceKnownRepository<TEntity> repository)
     : SourceKnownService<TEntity, TResponse>(repository), ISourceKnownService<TEntity, TResponse, TCreateRequest>
     where TEntity : AggregateRoot

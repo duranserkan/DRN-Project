@@ -7,6 +7,7 @@ namespace DRN.Framework.Hosting.Controllers;
 /// Combines all read actions with opt-in create and delete actions backed by an application service.
 /// Applications supply explicit response projection, named authorization policies and resource-specific checks.
 /// </summary>
+[SuppressMessage("SonarQube", "S2436", Justification = "The entity type selects the repository, the response type defines action results, and the create request type defines the POST body.")]
 public abstract class SourceKnownController<TEntity, TResponse, TCreateRequest>
     : SourceKnownReadOnlyController<TEntity, TResponse>
     where TEntity : AggregateRoot

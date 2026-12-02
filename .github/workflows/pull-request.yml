@@ -6,6 +6,7 @@
 # Token-bearing Sonar analysis runs on protected branch push workflows instead.
 
 name: pull-request
+cache-mode: read
 
 on:
   pull_request:
@@ -161,12 +162,13 @@ jobs:
           head-ref: ${{ github.event.pull_request.head.sha }}
 
   gatekeeper:
+    name: pr-gatekeeper
     permissions: {}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     if: ${{ always() }}
     # Repository rulesets/branch protection must require this aggregate status
-    # check for PRs targeting develop and master: pull-request / gatekeeper.
+    # check for PRs targeting develop and master: pr-gatekeeper (GitHub Actions).
     # Keep this aggregate gate in sync with every required validation job.
     # Add new jobs to both `needs` and the result check below.
     needs:

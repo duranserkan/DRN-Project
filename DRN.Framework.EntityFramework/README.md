@@ -16,7 +16,7 @@
 
 SharedKernel classification analyzers apply transitively to public readable model properties. Classify application model properties with the SharedKernel diagnostic attributes where required.
 
-[SourceKnown conventions](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/CONVENTIONS.md) require concrete application-owned EF contexts to implement `IDrnContext`, directly or through inheritance. See [DRNPERSISTENCE007](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/CONVENTION-DIAGNOSTICS.md#drnpersistence007-implement-the-application-persistence-context-contract) for specialized-context exceptions and validation limits. `SourceKnownPersistenceAttribute` describes context membership for analysis without changing the EF model. Attribute-only mapping and multiple contexts per entity remain supported. See [editable assistance](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/SCAFFOLDING.md) for optional scaffolding.
+[SourceKnown conventions](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/CONVENTIONS.md) require concrete application-owned EF contexts to implement `IDrnContext`, directly or through inheritance. See [DRNPERSISTENCE007](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/CONVENTION-DIAGNOSTICS.md#drnpersistence007-implement-the-application-persistence-context-contract) for specialized-context exceptions and validation limits. [SourceKnownPersistenceAttribute](#sourceknownpersistenceattribute) describes context membership for analysis without changing the EF model. Attribute-only mapping and multiple contexts per entity remain supported. See [editable assistance](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/SCAFFOLDING.md) for optional scaffolding.
 
 ## Features
 
@@ -763,6 +763,56 @@ public class MyDbContextHighThroughputOptions : NpgsqlPerformanceSettingsAttribu
     }
 }
 ```
+
+### SourceKnownPersistenceAttribute
+
+`SourceKnownPersistenceAttribute` (`DRN.Framework.EntityFramework.Attributes`) is a compile-time, analysis-only attribute applied to a `DbContext` or `IDrnContext` class. It records explicit entity membership evidence for convention analyzers and IDE refactorings. It is never read at runtime and does not add, map, or ignore entities in EF Core's model. The attribute allows multiple declarations (`AllowMultiple = true`) and is not inherited by derived contexts (`Inherited = false`).
+
+| Member | Type / Default | Purpose |
+|---|---|---|
+| `Entity` | `Type` (constructor) | Concrete, closed entity type whose membership is declared. |
+| `Inclusion` | `SourceKnownPersistenceInclusion` (`Include` default) | `Include` declares membership evidence. `Exclude` declares intentional exclusion from the context. |
+| `Reason` | `string?` (`null`) | Optional note documenting why the entity is included or excluded. |
+
+Use the attribute when an analyzer or IDE refactoring needs additional evidence of the configured EF model.
+
+- **Include** a same-subdomain child entity mapped through its aggregate, or an entity whose fluent mapping the tooling cannot infer. This records membership while keeping child entities behind their aggregate as required by `DRNPERSISTENCE008`.
+- **Custom sets.** `DRNPERSISTENCE005` and `DRNREPOSITORY004` already recognize a property whose type derives from `DbSet<T>`. If that property is the only membership evidence, add `Include` when using the optional entity configuration or repository pair refactoring. Both look for an exact `DbSet<T>` property or explicit inclusion.
+- **Exclude** an entity that a helper removes from the model when a shared configuration scan would otherwise imply membership. This lets `DRNREPOSITORY001` flag an incompatible repository binding and prevents configuration and repository obligations for that entity in this context.
+
+An ordinary `DbSet<T>` property for an aggregate already establishes membership. Cross-subdomain entity references still require a separate, narrowly justified `DRNOWNERSHIP002` exception.
+
+```csharp
+using DRN.Framework.EntityFramework.Attributes;
+using DRN.Framework.EntityFramework.Context;
+using Microsoft.EntityFrameworkCore;
+
+[SalesContextNpgsqlDbContextOptions]
+[SourceKnownPersistence(typeof(OrderLineEntity))]
+[SourceKnownPersistence(typeof(DraftOrderEntity), Inclusion = SourceKnownPersistenceInclusion.Exclude,
+    Reason = "Draft orders belong to a separate context.")]
+public class SalesContext : DrnContext<SalesContext>
+{
+    public SalesContext(DbContextOptions<SalesContext> options) : base(options) { }
+    public SalesContext() : base(null) { }
+
+    public DbSet<OrderEntity> Orders { get; set; }
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        base.OnModelCreating(modelBuilder);
+        ConfigureOrders(modelBuilder);
+    }
+
+    private static void ConfigureOrders(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<OrderLineEntity>();
+        modelBuilder.Ignore<DraftOrderEntity>();
+    }
+}
+```
+
+Declaring both `Include` and `Exclude` for the same entity on one concrete, closed Infra context reports `DRNPERSISTENCE004`. Undefined enum values report `DRNCONVENTIONINPUT001`.
 
 ## Prototype Mode
 

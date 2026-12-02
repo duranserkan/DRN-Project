@@ -1,7 +1,7 @@
 ---
 name: drn-entityframework
 description: "Configure DRN PostgreSQL contexts, identity tracking, migrations, prototype safety, repositories and cancellation."
-last-updated: 2026-11-30
+last-updated: 2026-12-02
 difficulty: advanced
 ---
 
@@ -87,7 +87,9 @@ Staging can opt into migrations through `AutoMigrateStaging`. Production never a
 
 ## Entity Configuration
 
-`SourceKnownPersistenceAttribute` is descriptive convention evidence only. It does not include or exclude an entity in the EF model. Attribute-only mapping needs no configuration class or suppression. The additive configuration refactoring declines uncertain discovery and collisions. Additional contexts in one subdomain use `<Domain><Subdomain>Context` in Folders layout or require an explicit `DRNCONVENTIONINPUT001` exception. Keep cross-owner suppression separate from membership, and preserve context names and storage identity. Consult SharedKernel's installed convention guide for current tooling limits. Namespace normalization still requires model/snapshot compatibility evidence.
+`SourceKnownPersistenceAttribute` records membership for convention analysis. Each context declares its own entries and can repeat the attribute. Configure the EF model separately. Use `Include` (default) for same-subdomain child entities under `DRNPERSISTENCE008` or fluent mappings whose membership the tooling cannot infer. Use `Exclude` for entities a helper ignores, including contexts that share a configuration scan. Analyzers recognize derived `DbSet<T>` properties. The optional configuration and repository pair refactorings require an exact set property or explicit inclusion. The installed EntityFramework README shows both declarations.
+
+Attribute-only mapping needs no configuration class or suppression. The additive configuration refactoring declines uncertain discovery and collisions. Additional contexts in one subdomain use `<Domain><Subdomain>Context` in Folders layout or require an explicit `DRNCONVENTIONINPUT001` exception. Keep `DRNOWNERSHIP002` exceptions separate from membership, and preserve context names and storage identity. Consult SharedKernel's installed convention guide for current tooling limits. Namespace normalization still requires model/snapshot compatibility evidence.
 
 Prefer attributes for ordinary mappings. Use Fluent API for complex relationships. Configure the relationship before navigation options such as `AutoInclude()`. [EF Core ordering example](https://github.com/dotnet/efcore/issues/31380)
 
