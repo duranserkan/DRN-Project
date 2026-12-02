@@ -157,7 +157,7 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
         if (selected is not null &&
             (target.DomainInputs.ValueTargets.Contains(CodeFixSymbolFacts.MetadataName(selected)) ||
              infra.Inputs.ValueTargets.Contains(CodeFixSymbolFacts.MetadataName(selected)))) return null;
-        var contextName = selected?.Name ?? infra.Owner.Subdomain + "Context";
+        var contextName = selected?.Name ?? infra.Owner.Subdomain + ConventionNames.ContextSuffix;
         var contextNamespace = selected?.ContainingNamespace.ToDisplayString() ??
                                infra.Namespace + "." + ConventionNames.Databases + "." + infra.Owner.NamespacePrefix;
         if (selected is not null && contextNamespace != infra.Namespace + "." + ConventionNames.Databases + "." + infra.Owner.NamespacePrefix)

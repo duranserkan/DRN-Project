@@ -298,7 +298,7 @@ Roslyn category: `DRN.Conventions.Context`.
 
 > Context '{0}' must have a nonempty name ending in 'Context'.
 
-Concrete usable Infra contexts need a nonempty stem. Both `DbContext` subclasses and `IDrnContext` implementations are recognized. `SalesContext` and `BillingSalesContext` (in Folders layout) are valid. `Store` and `Context` violate the suffix rule. An unrelated lookalike class is excluded, as are abstract/open intermediates.
+Concrete usable Infra contexts need a nonempty stem. Both `DbContext` subclasses and `IDrnContext` implementations are recognized. `SalesContext`, `SalesDbContext`, `BillingSalesContext` and `BillingSalesDbContext` (the domain-prefixed forms in Folders layout) are valid. `Store` and `Context` violate the suffix rule. An unrelated lookalike class is excluded, as are abstract/open intermediates.
 
 Use an exact legacy exception when operational identity prevents renaming. No rename fix is provided. Review connection keys, schema and migration identity before changing a persisted context.
 
@@ -593,7 +593,7 @@ Roslyn category: `DRN.Conventions.Configuration`.
 
 > Convention input '{0}' is {1}. {2}.
 
-Align the context name, namespace and folder. For example, use `DataProtectionContext` in `Databases/DataProtection/` or `DrnDataProtectionContext` in `Databases/DrnDataProtection/`.
+Align the context name, namespace and folder using a `Context` or `DbContext` suffix. For example, use `DataProtectionContext` or `DataProtectionDbContext` in `Databases/DataProtection/`, or `BillingSalesContext` or `BillingSalesDbContext` in `Databases/Billing/Sales/` under Folders layout.
 
 For a `DrnSubdomainAlias` error, check both identifiers and map each alias directly to its canonical subdomain. See the [alias declaration rules](#drnstructure009-use-the-canonical-subdomain-name).
 
