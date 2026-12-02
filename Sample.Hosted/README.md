@@ -346,7 +346,9 @@ Vitest and Playwright print one terminal line with the suite, number passed out 
 
 Both `--report` and `PLAYWRIGHT_LCOV_REPORT` accept an `.info` or `.lcov` file inside the package working directory. Use a regular file with an existing parent directory. To include an existing report in a Playwright summary, set `PLAYWRIGHT_LCOV_REPORT` to its path. A missing or empty report fails the run. To exercise both reporter adapters locally, run `node buildwww/tests/run-tests.ts buildwww/tests/coverageSummary.test.ts buildwww/tests/reporters/summary.test.ts` from `Sample.Hosted`.
 
-The browser checks cover notification and form-error behavior without a running .NET app or database. `npm run test:browser` installs Playwright’s matching Chromium headless shell if needed. To install the shell ahead of time, run `npm run test:browser:install`. On Linux, run `npm exec --no --ignore-scripts -- playwright install-deps chromium` if system libraries are missing. CI installs those libraries before calling `test:browser`.
+The browser checks cover notification and form-error behavior without a running .NET app or database. Locally, `npm run test:browser` installs Playwright’s matching Chromium headless shell if needed. To install the shell ahead of time, run `npm run test:browser:install`. On Linux, run `npm exec --no --ignore-scripts -- playwright install-deps chromium` if system libraries are missing.
+
+CI runs the fixtures with the preinstalled Chromium in [Microsoft's Playwright image](https://playwright.dev/docs/docker). When upgrading Playwright, update the npm package and lockfile together with the matching image tag and digest in the [browser workflow](../.github/workflows/frontend-browser-tests.yml). Failed fixture runs upload any recorded traces for seven days. Frontend jobs reuse npm downloads keyed by the tested lockfile and run signature verification and the vulnerability audit on every install.
 
 The fixture suite scans the expanded notification dialog and the profile form after a validation error with axe. It also checks keyboard navigation and focus.
 

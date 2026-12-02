@@ -15,6 +15,7 @@ jobs:
     timeout-minutes: 15
     env:
       SOURCE: ${{ github.event_name == 'pull_request' && 'src' || '.' }}
+      PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.65.2-resolute@sha256:c424a656aef80684464f8cf7d7b44317454ebe9899aeb231fc887767fcb28fab
     steps:
       - name: Checkout CI code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,9 +43,47 @@ jobs:
           artifact-ids: ${{ inputs.artifact-id }}
           merge-multiple: true
           path: ${{ env.SOURCE }}/Sample.Hosted/wwwroot
-      - name: Install Chromium system dependencies
-        working-directory: ${{ env.SOURCE }}/Sample.Hosted
-        run: npm exec --no --ignore-scripts -- playwright install-deps chromium
+      - name: Pull pinned Playwright image from Microsoft
+        run: docker pull "$PLAYWRIGHT_IMAGE"
+      - name: Prepare fixture output
+        run: mkdir -- "$RUNNER_TEMP/playwright-output"
       - name: Run Playwright fixture tests
-        working-directory: ${{ env.SOURCE }}/Sample.Hosted
-        run: npm run test:browser
+        id: fixtures
+        working-directory: ${{ env.SOURCE }}
+        run: |
+          if [[ -L "$GITHUB_STEP_SUMMARY" || ( -e "$GITHUB_STEP_SUMMARY" && ! -f "$GITHUB_STEP_SUMMARY" ) ]]; then
+            echo "::error::Expected a regular GitHub step summary file"
+            exit 1
+          fi
+          : >> "$GITHUB_STEP_SUMMARY"
+          # The fixture server and audited packages use the same Node version as the host install.
+          node_root="$(dirname "$(dirname "$(command -v node)")")"
+          docker run --rm --pull=never --init --shm-size=1g \
+            --user "$(id -u):$(id -g)" \
+            --cap-drop=ALL --security-opt=no-new-privileges \
+            --env HOME --tmpfs "$HOME:uid=$(id -u),gid=$(id -g),mode=0700" \
+            --volume "$PWD:/repo" --workdir /repo/Sample.Hosted \
+            --volume "$RUNNER_TEMP/playwright-output:/fixture-output" \
+            --volume "$node_root:/opt/ci-node:ro" \
+            --mount "type=bind,src=$GITHUB_STEP_SUMMARY,dst=/tmp/fixture-summary" \
+            --env PATH=/opt/ci-node/bin:/usr/local/bin:/usr/bin:/bin \
+            --env CI=true --env GITHUB_STEP_SUMMARY=/tmp/fixture-summary \
+            --env NPM_CONFIG_IGNORE_SCRIPTS \
+            "$PLAYWRIGHT_IMAGE" ./node_modules/.bin/playwright test --output /fixture-output/results
+      - name: Collect regular fixture traces
+        id: collect-traces
+        if: failure() && steps.fixtures.outcome == 'failure'
+        working-directory: ${{ runner.temp }}/playwright-output
+        run: |
+          mkdir -- "$RUNNER_TEMP/playwright-traces"
+          # The uploader follows symlinks. Copy only regular files from the stopped container's output.
+          find -P . -path './results/*' -type f -name trace.zip \
+            -exec cp --parents --target-directory="$RUNNER_TEMP/playwright-traces" -- {} +
+      - name: Upload failed fixture traces
+        if: failure() && steps.collect-traces.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-traces-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/playwright-traces
+          if-no-files-found: ignore
+          retention-days: 7

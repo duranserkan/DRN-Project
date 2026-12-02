@@ -52,7 +52,7 @@ Domain grouping folders (`<Subdomain>/` in Project layout or `<Domain>/` and `<D
 
 Ownership retains the declaring assembly, domain, subdomain and named module. Infra, Application and Hosted projects can use Domain entities across organization aliases. Orders and Campaign modules keep distinct owners even when both contain a Sales subdomain. Cross-layout ownership checks compare the resolved domain and subdomain. Two unmodular Project-layout projects without explicit domains can share a subdomain across aliases.
 
-`SourceKnownPersistence(typeof(OrderEntity))` declares context membership evidence. `Inclusion = SourceKnownPersistenceInclusion.Exclude` declares exclusion. Neither changes EF's model or suppresses DRNOWNERSHIP002. Missing DbSets do not prove exclusion. Attribute-only mappings need no configuration class or suppression.
+`[SourceKnownPersistence(typeof(OrderEntity))]` declares context membership evidence without adding a `DbSet<T>` (for example, child entities under DRNPERSISTENCE008 or fluent-only mappings). `Inclusion = SourceKnownPersistenceInclusion.Exclude` declares exclusion (for example, entities ignored inside helper methods). Neither changes EF's model, inherits to derived contexts, or suppresses DRNOWNERSHIP002. Missing DbSets do not prove exclusion. Attribute-only mappings need no configuration class or suppression. See [SourceKnownPersistenceAttribute](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.EntityFramework/README.md#sourceknownpersistenceattribute).
 
 Name each context for its inferred subdomain, such as `SalesContext` in `Databases/Sales/`. In Folders layout, the context name may also include the domain prefix.
 

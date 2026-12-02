@@ -1,0 +1,142 @@
+name: Publish validated release
+description: Recheck the tag, scan staged images, attest the build, publish packages and promote scanned digests.
+inputs:
+  source-branch:
+    description: Protected branch whose HEAD must still match the tag.
+    required: true
+  version:
+    description: Validated release tag version.
+    required: true
+  assets-id:
+    description: Built Sample web root artifact ID.
+    required: true
+  packages-id:
+    description: Artifact ID containing the original packages and their SBOM.
+    required: true
+  sbom-path:
+    description: Workspace-relative SBOM path returned by package validation.
+    required: true
+  docker-username:
+    description: Docker Hub publishing namespace.
+    required: true
+  docker-publish-token:
+    description: Docker Hub staging and promotion token.
+    required: true
+  docker-cleanup-token:
+    description: Docker Hub staged-tag cleanup token.
+    required: true
+  nuget-user:
+    description: NuGet trusted publishing account.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Verify tag still points at protected branch HEAD
+      uses: $/.github/actions/verify-release-tag-head
+      with:
+        source-branch: ${{ inputs.source-branch }}
+    - uses: $/.github/actions/restore-frontend-assets
+      with:
+        artifact-id: ${{ inputs.assets-id }}
+    - name: Require the package artifact ID and expected SBOM path
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        PACKAGES_ID: ${{ inputs.packages-id }}
+        SBOM_PATH: ${{ inputs.sbom-path }}
+      run: |
+        set -euo pipefail
+        [[ "$PACKAGES_ID" =~ ^[0-9]+$ ]] || { echo "::error::Missing package artifact ID"; exit 1; }
+        if [[ "$SBOM_PATH" != "artifacts/packages/_manifest/spdx_2.2/manifest.spdx.json" ]]; then
+          echo "::error::Expected the SPDX 2.2 manifest path from the NuGet package build"
+          exit 1
+        fi
+    - name: Download pre-publish packages and SBOM
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        artifact-ids: ${{ inputs.packages-id }}
+        merge-multiple: true
+        path: artifacts/packages
+    - name: Verify the downloaded SBOM and record its package artifact
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        PACKAGES_ID: ${{ inputs.packages-id }}
+        SBOM_PATH: ${{ inputs.sbom-path }}
+      run: |
+        set -euo pipefail
+        if [[ ! -f "$SBOM_PATH" || ! -s "$SBOM_PATH" || "$(realpath -e -- "$SBOM_PATH")" != "$(pwd -P)/$SBOM_PATH" ]]; then
+          echo "::error::Expected a nonempty regular NuGet SBOM at the package artifact path, with no symlinks"
+          exit 1
+        fi
+        jq -se 'length == 1 and .[0].spdxVersion == "SPDX-2.2"' "$SBOM_PATH" > /dev/null || {
+          echo "::error::Expected one SPDX 2.2 JSON document in the package artifact"
+          exit 1
+        }
+        printf '[NuGet packages and SBOM (artifact %s)](%s/%s/actions/runs/%s/artifacts/%s)\n' \
+          "$PACKAGES_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$PACKAGES_ID" >> "$GITHUB_STEP_SUMMARY"
+    - name: Set up .NET for NuGet publishing
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      with:
+        global-json-file: global.json
+    - name: Stage and scan Docker images
+      id: docker-images
+      uses: $/.github/actions/docker-stage-scan-all
+      with:
+        registry: docker.io
+        username: ${{ inputs.docker-username }}
+        image-repository-prefix: ${{ inputs.docker-username }}
+        password: ${{ inputs.docker-publish-token }}
+        version: ${{ inputs.version }}
+    - name: Attest NuGet package provenance
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      with:
+        subject-path: |
+          artifacts/packages/*.nupkg
+          artifacts/packages/*.snupkg
+    - name: Attest NuGet package SBOM
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      with:
+        subject-path: |
+          artifacts/packages/*.nupkg
+          artifacts/packages/*.snupkg
+        sbom-path: ${{ inputs.sbom-path }}
+    - name: Attest Docker images
+      uses: $/.github/actions/docker-attest-all
+      with:
+        registry: docker.io
+        image-repository-prefix: ${{ inputs.docker-username }}
+        sample-image-digest: ${{ steps.docker-images.outputs.sample-image-digest }}
+        sample-linux-amd64-image-digest: ${{ steps.docker-images.outputs.sample-linux-amd64-image-digest }}
+        sample-linux-amd64-sbom-path: ${{ steps.docker-images.outputs.sample-linux-amd64-sbom-path }}
+        sample-linux-arm64-image-digest: ${{ steps.docker-images.outputs.sample-linux-arm64-image-digest }}
+        sample-linux-arm64-sbom-path: ${{ steps.docker-images.outputs.sample-linux-arm64-sbom-path }}
+        nexus-image-digest: ${{ steps.docker-images.outputs.nexus-image-digest }}
+        nexus-linux-amd64-image-digest: ${{ steps.docker-images.outputs.nexus-linux-amd64-image-digest }}
+        nexus-linux-amd64-sbom-path: ${{ steps.docker-images.outputs.nexus-linux-amd64-sbom-path }}
+        nexus-linux-arm64-image-digest: ${{ steps.docker-images.outputs.nexus-linux-arm64-image-digest }}
+        nexus-linux-arm64-sbom-path: ${{ steps.docker-images.outputs.nexus-linux-arm64-sbom-path }}
+    - name: Push packages
+      uses: $/.github/actions/nuget-push-all
+      with:
+        version: ${{ inputs.version }}
+        package-source-url: https://api.nuget.org/v3/index.json
+        nuget-user: ${{ inputs.nuget-user }}
+    - name: Promote Docker image tags
+      uses: $/.github/actions/docker-promote-all
+      with:
+        registry: docker.io
+        username: ${{ inputs.docker-username }}
+        image-repository-prefix: ${{ inputs.docker-username }}
+        password: ${{ inputs.docker-publish-token }}
+        version: ${{ inputs.version }}
+        sample-image-digest: ${{ steps.docker-images.outputs.sample-image-digest }}
+        nexus-image-digest: ${{ steps.docker-images.outputs.nexus-image-digest }}
+    - name: Clean up staged Docker image tags
+      if: always() && steps.docker-images.outcome && steps.docker-images.outcome != 'skipped'
+      uses: $/.github/actions/docker-cleanup-staged-all
+      with:
+        username: ${{ inputs.docker-username }}
+        image-repository-prefix: ${{ inputs.docker-username }}
+        password: ${{ inputs.docker-cleanup-token }}
+        version: ${{ inputs.version }}

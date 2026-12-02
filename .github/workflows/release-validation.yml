@@ -1,0 +1,155 @@
+name: Release validation
+cache-mode: read
+
+on:
+  workflow_call:
+    inputs:
+      source-branch:
+        type: string
+        required: true
+      sonar-branch-target:
+        type: string
+        default: ''
+    secrets:
+      SONAR_TOKEN:
+        required: true
+    outputs:
+      version:
+        value: ${{ jobs.verify-release-tag.outputs.version }}
+      assets-id:
+        value: ${{ jobs.frontend-assets.outputs.artifact-id }}
+      packages-id:
+        value: ${{ jobs.codeql-pack.outputs.packages-id }}
+      sbom-path:
+        value: ${{ jobs.codeql-pack.outputs.sbom-path }}
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  verify-release-tag:
+    permissions:
+      contents: read
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: $/.github/actions/verify-release-tag-head
+        with:
+          source-branch: ${{ inputs.source-branch }}
+      - id: version
+        uses: $/.github/actions/release-version-from-tag
+
+  frontend-assets:
+    needs: verify-release-tag
+    permissions:
+      contents: read
+    uses: ./.github/workflows/frontend-browser-bundle.yml
+    with:
+      collect-coverage: true
+
+  playwright:
+    needs: frontend-assets
+    permissions:
+      contents: read
+    uses: ./.github/workflows/frontend-browser-tests.yml
+    with:
+      artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
+
+  sonar:
+    needs: [verify-release-tag, frontend-assets]
+    permissions:
+      contents: read
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: $/.github/actions/restore-frontend-assets
+        with:
+          artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
+      - name: Download frontend unit coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sample-frontend-coverage
+          path: Sample.Hosted
+      - name: Install frontend types for Sonar analysis
+        uses: $/.github/actions/frontend-validation
+        with:
+          working-directory: Sample.Hosted
+          build-assets: "false"
+      - name: Run combined Sonar quality gate
+        uses: $/.github/actions/dotnet-sonar-scan
+        with:
+          solution-file: DRN.slnx
+          version: ${{ needs.verify-release-tag.outputs.version }}
+          sonar-token: ${{ secrets.SONAR_TOKEN }}
+          frontend-lcov: Sample.Hosted/coverage-frontend.info
+          sonar-typescript-tsconfig-paths: Sample.Hosted/tsconfig.json
+          sonar-branch-name: ${{ inputs.source-branch }}
+          sonar-branch-target: ${{ inputs.sonar-branch-target }}
+
+  codeql-pack:
+    needs: [verify-release-tag, frontend-assets]
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    outputs:
+      packages-id: ${{ steps.packages.outputs.artifact-id }}
+      sbom-path: ${{ steps.sbom.outputs.sbom-path }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: $/.github/actions/restore-frontend-assets
+        with:
+          artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
+      - name: Run CodeQL scan
+        uses: $/.github/actions/codeql-scan
+        with:
+          solution-file: DRN.slnx
+          source-root: .
+          checkout-path: ${{ github.workspace }}
+          version: ${{ needs.verify-release-tag.outputs.version }}
+      - name: Pack the CodeQL build
+        uses: $/.github/actions/nuget-pack-all
+        with:
+          version: ${{ needs.verify-release-tag.outputs.version }}
+      - name: Generate NuGet packages SBOM
+        id: sbom
+        uses: $/.github/actions/nuget-sbom
+        with:
+          version: ${{ needs.verify-release-tag.outputs.version }}
+      - name: Preserve pre-publish NuGet packages and SBOM
+        id: packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-attempt-${{ github.run_attempt }}
+          path: artifacts/packages
+          if-no-files-found: error
+
+  release-gate:
+    needs: [verify-release-tag, frontend-assets, playwright, sonar, codeql-pack]
+    if: always()
+    permissions: {}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every release validation to succeed
+        env:
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS" > /dev/null

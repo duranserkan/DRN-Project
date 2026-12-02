@@ -34,6 +34,7 @@ runs:
     # This nested action resolves from the trusted composite-action checkout in
     # split-checkout PR workflows while inspecting the PR-controlled repository.
     - name: Enforce npm dependency policy
+      id: policy
       uses: ./.github/actions/npm-dependency-policy
       with:
         working-directory: ${{ inputs.repository-directory }}
@@ -50,26 +51,44 @@ runs:
         } >> "$GITHUB_ENV"
 
     - name: Setup Node
+      id: node
       uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         # Read the trusted checkout's pin in split-checkout PR jobs.
         node-version-file: .node-version
-        package-manager-cache: false
+        cache: npm
+        cache-dependency-path: ${{ inputs.working-directory }}/package-lock.json
     - name: Install npm dependencies
+      id: install
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       # Keep dependency restore deterministic and prevent dependency lifecycle
       # hooks from executing in CI. The explicit build step below runs the
       # project-owned scripts after audit.
-      run: npm ci --no-audit --ignore-scripts --engine-strict --registry=https://registry.npmjs.org/
+      run: npm ci --prefer-offline --no-audit --ignore-scripts --engine-strict --registry=https://registry.npmjs.org/
     - name: Verify npm registry signatures and available provenance
+      id: signatures
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       run: npm audit signatures --registry=https://registry.npmjs.org/
     - name: Audit npm dependencies
+      id: audit
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       run: npm audit --audit-level=high --registry=https://registry.npmjs.org/
+    - name: Summarize dependency setup failure
+      if: failure()
+      shell: bash
+      run: |
+        cat >> "$GITHUB_STEP_SUMMARY" <<'SUMMARY'
+        | Frontend dependency setup | Result |
+        |---|---|
+        | Repository policy | ${{ steps.policy.outcome }} |
+        | Node and npm cache | ${{ steps.node.outcome }} |
+        | Locked install | ${{ steps.install.outcome }} |
+        | Signatures and provenance | ${{ steps.signatures.outcome }} |
+        | Vulnerability audit | ${{ steps.audit.outcome }} |
+        SUMMARY
     - name: Build Vite assets
       if: ${{ inputs.build-assets != 'false' && inputs.unit-tests-only != 'true' }}
       shell: bash

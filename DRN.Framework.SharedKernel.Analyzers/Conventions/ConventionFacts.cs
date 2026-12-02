@@ -532,14 +532,14 @@ internal sealed partial class ConventionFacts
         if (agreed is null) return null;
         var parts = agreed.Split('/');
         if (!parts.All(SyntaxFacts.IsValidIdentifier)) return null;
-        return InferPlacement(type, role.Role, parts, Project) is { } placement &&
-            placement.Domain == owner.Domain && placement.Subdomain == owner.Subdomain &&
-            placement.HasFolderDomain == owner.HasFolderDomain
-            ? agreed : null;
+        return MatchesOwner(InferPlacement(type, role.Role, parts, Project), owner) ? agreed : null;
     }
 
     internal bool NamespaceMatchesOwner(INamedTypeSymbol type, (string Role, string Namespace, string PathPrefix) role, ConventionOwner owner) =>
-        InferNamespaceOwner(type, role.Role, role.Namespace, Project) is { } placement &&
+        MatchesOwner(InferNamespaceOwner(type, role.Role, role.Namespace, Project), owner);
+
+    private static bool MatchesOwner((string Domain, string Subdomain, bool HasFolderDomain)? inferred, ConventionOwner owner) =>
+        inferred is { } placement &&
         placement.Domain == owner.Domain && placement.Subdomain == owner.Subdomain &&
         placement.HasFolderDomain == owner.HasFolderDomain;
 

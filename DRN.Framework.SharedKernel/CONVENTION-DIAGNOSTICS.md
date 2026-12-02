@@ -430,9 +430,9 @@ Roslyn category: `DRN.Conventions.Persistence`.
 
 > Assignment of '{0}' to context '{1}' conflicts with '{2}'; resolve or declare the intended relationship.
 
-Explicit inclusion and exclusion of the same entity/context pair conflict. One inclusion is valid, and the same owner can include an entity in multiple read/write contexts. Missing DbSets, navigation-only entities and unrelated aggregates do not establish exclusion. A same-named nonentity is not assigned automatically.
+Explicit `[SourceKnownPersistence(typeof(T))]` inclusion and `Inclusion = SourceKnownPersistenceInclusion.Exclude` declarations for the same entity/context pair conflict. One inclusion is valid, and the same owner can include an entity in multiple read/write contexts. Missing DbSets, navigation-only entities and unrelated aggregates do not establish exclusion. A same-named nonentity is not assigned automatically.
 
-Resolve contradictory evidence or document the exact intended relationship. Membership metadata describes convention evidence and does not modify EF. Cross-owner use still needs its separate DRNOWNERSHIP002 exception. No fix selects membership or storage topology.
+Resolve contradictory `[SourceKnownPersistence]` declarations or document the exact intended relationship. Membership metadata describes convention evidence and does not modify EF. Cross-owner use still needs its separate DRNOWNERSHIP002 exception. No fix selects membership or storage topology.
 
 ### DRNPERSISTENCE005: Make declared configuration discoverable
 
@@ -442,7 +442,7 @@ Roslyn category: `DRN.Conventions.Persistence`.
 
 Present/intended `IEntityTypeConfiguration<T>` mappings must be discoverable through supported evidence. The normal DRN scan includes exact/child context namespaces in its assembly. A sibling configuration associated with that context is invalid under a proven default scan. Explicit application and composed mappings can be valid. Unrelated Configure-named classes are excluded.
 
-For a class implementing multiple `IEntityTypeConfiguration<T>` bindings, `ApplyConfiguration<TEntity>` applies only the selected entity's mapping. Other bindings still require supported discovery or application unless their entities are explicitly excluded or ignored.
+For a class implementing multiple `IEntityTypeConfiguration<T>` bindings, `ApplyConfiguration<TEntity>` applies only the selected entity's mapping. Other bindings still require supported discovery or application unless their entities are ignored or excluded with `[SourceKnownPersistence(typeof(TEntity), Inclusion = SourceKnownPersistenceInclusion.Exclude)]`.
 
 An override that forwards the unchanged model builder to the framework base retains that default scan evidence, including an expression-bodied override. A straight-line override can begin with that single base call and then call `ApplyConfiguration<TEntity>(configuration)`, `Ignore<TEntity>()` or `Entity<TEntity>()` directly on the same builder. Unknown helper calls, callbacks and conditional setup do not establish the default scan.
 
@@ -476,7 +476,7 @@ Roslyn category: `DRN.Conventions.Persistence`.
 
 > DbSet property '{0}' on context '{1}' exposes '{2}', which must derive from AggregateRoot.
 
-Instance `DbSet<TEntity>` properties on `DrnContext<TContext>` descendants must expose framework `AggregateRoot` descendants. This includes inherited properties and closed generic substitutions. Child entities, ordinary classes and keyless rows do not qualify merely because EF can map them. Keep child entities behind their aggregate instead of exposing a context set, or document a narrow intentional exception.
+Instance `DbSet<TEntity>` properties on `DrnContext<TContext>` descendants must expose framework `AggregateRoot` descendants. This includes inherited properties and closed generic substitutions. Child entities, ordinary classes and keyless rows do not qualify merely because EF can map them. Keep child entities behind their aggregate instead of exposing a context set, or document a narrow intentional exception. To declare convention-analysis and scaffolding membership for a same-subdomain child entity without adding a `DbSet<T>`, apply `[SourceKnownPersistence(typeof(ChildEntity))]` on the context.
 
 The rule checks resolved framework symbols, including derived DbSet types. Static properties, unrelated lookalikes, plain DbContext and DrnContextIdentity are excluded. Open or erroneous entity types are deferred until resolved. Navigation-only entities and calls to Set/GetEntities are not DbSet property declarations. The rule changes neither EF mapping nor runtime generic constraints.
 
@@ -498,7 +498,7 @@ Roslyn category: `DRN.Conventions.Repository`.
 
 > Repository '{0}' binds aggregate '{1}' inconsistently with contract or context '{2}'.
 
-Closed semantic repository bindings must agree with established persistence evidence. A repository for included Order is valid. Binding Order to a context that explicitly excludes or provably ignores it is invalid. A class named OrderRepository without the contract is excluded. Missing DbSets alone do not prove incompatibility.
+Closed semantic repository bindings must agree with established persistence evidence. A repository for included Order is valid. Binding Order to a context that provably ignores it or excludes it with `[SourceKnownPersistence(typeof(Order), Inclusion = SourceKnownPersistenceInclusion.Exclude)]` is invalid. A class named OrderRepository without the contract is excluded. Missing DbSets alone do not prove incompatibility.
 
 Correct the actual binding or use an exact justified adapter/storage exception. Multiple aggregate interfaces are allowed when their bindings are valid. Unknown custom adapters are not assigned a guessed context. C# constraint and concrete-entity validity remain independent. No automatic aggregate/context substitution is offered.
 
@@ -526,7 +526,7 @@ Roslyn category: `DRN.Conventions.Repository`.
 
 > Aggregate '{0}' has no matching repository in Infra subdomain '{1}'. Add a concrete SourceKnownRepository implementation of its Domain repository interface.
 
-Checks only aggregates assigned to this Infra project's concrete contexts through DbSets, explicit inclusion or supported configuration evidence. Requires a concrete, closed SourceKnownRepository descendant implementing the exact Domain interface in the aggregate's subdomain. An unrelated same-named class, an abstract repository, or an implementation of only the framework interface is insufficient. One implementation can satisfy multiple contexts in that Infra. Explicitly excluded/ignored entities and unassigned Domain aggregates do not create an obligation. Reports at a context with the exact Entity property (and optional `Context` qualifier) for narrow exceptions. This is bounded source evidence, not execution of arbitrary model-building code.
+Checks only aggregates assigned to this Infra project's concrete contexts through DbSets, `[SourceKnownPersistence(typeof(T))]` inclusion, or supported configuration evidence. Requires a concrete, closed SourceKnownRepository descendant implementing the exact Domain interface in the aggregate's subdomain. An unrelated same-named class, an abstract repository, or an implementation of only the framework interface is insufficient. One implementation can satisfy multiple contexts in that Infra. Entities excluded with `[SourceKnownPersistence(..., Inclusion = SourceKnownPersistenceInclusion.Exclude)]`, ignored in `OnModelCreating`, or unassigned do not create an obligation. Reports at a context with the exact Entity property (and optional `Context` qualifier) for narrow exceptions. This is bounded source evidence, not execution of arbitrary model-building code.
 
 ## Dependency injection
 

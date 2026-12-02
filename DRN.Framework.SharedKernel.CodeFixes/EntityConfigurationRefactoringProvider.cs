@@ -269,26 +269,23 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
             return (metadataOwner, assemblyMetadata, null, true);
         }
         var declaringInfo = ConventionGenerationPreflight.ReadProject(declaringProject);
-        if (declaringInfo.Role != "Domain")
+        var isDomain = declaringInfo.Role == "Domain";
+        if (!declaringInfo.Layout.Valid || isDomain && !ValidNamespace(declaringInfo.Namespace))
+            return (null, null, null, false);
+        var declaringInputs = await ReadInputsWithoutRoleOverrideAsync(declaringProject, required: false, token);
+        if (declaringInputs is null || IsDeclaredValue(declaringInputs, entityName, token)) return (null, null, null, false);
+        var declaringAssemblyMetadata = ConventionGenerationPreflight.MetadataFromAssembly(entity.ContainingAssembly);
+        if (declaringAssemblyMetadata.HasRoleOverrides) return (null, null, null, false);
+        if (!isDomain)
         {
-            if (!declaringInfo.Layout.Valid) return (null, null, null, false);
-            var declaringInputs = await ReadInputsWithoutRoleOverrideAsync(declaringProject, required: false, token);
-            if (declaringInputs is null || IsDeclaredValue(declaringInputs, entityName, token)) return (null, null, null, false);
-            var declaringAssemblyMetadata = ConventionGenerationPreflight.MetadataFromAssembly(entity.ContainingAssembly);
-            if (declaringAssemblyMetadata.HasRoleOverrides) return (null, null, null, false);
             var nonDomainOwner = ResolveNamespaceOwnerKey(entity, declaringInfo.Namespace, declaringInfo.Layout) ??
                 EntityDomainOwner(entity, declaringInfo.Layout);
             return (nonDomainOwner, declaringAssemblyMetadata, declaringInfo, true);
         }
-        if (!declaringInfo.Layout.Valid || !ValidNamespace(declaringInfo.Namespace)) return (null, null, null, false);
-        var domainInputs = await ReadInputsWithoutRoleOverrideAsync(declaringProject, required: false, token);
-        if (domainInputs is null || IsDeclaredValue(domainInputs, entityName, token)) return (null, null, null, false);
-        var domainAssemblyMetadata = ConventionGenerationPreflight.MetadataFromAssembly(entity.ContainingAssembly);
-        if (domainAssemblyMetadata.HasRoleOverrides) return (null, null, null, false);
         var domainCompilation = await declaringProject.GetCompilationAsync(token);
         var sourceEntity = domainCompilation?.Assembly.GetTypeByMetadataName(entityName);
-        var owner = sourceEntity is null ? null : ResolveSourceOwner(declaringProject, sourceEntity, declaringInfo, domainInputs, token);
-        return (owner, domainAssemblyMetadata, declaringInfo, true);
+        var owner = sourceEntity is null ? null : ResolveSourceOwner(declaringProject, sourceEntity, declaringInfo, declaringInputs, token);
+        return (owner, declaringAssemblyMetadata, declaringInfo, true);
     }
 
     private readonly record struct InfraProjectContext(Project Project, string Namespace,
