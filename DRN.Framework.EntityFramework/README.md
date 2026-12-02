@@ -812,7 +812,7 @@ public class SalesContext : DrnContext<SalesContext>
 }
 ```
 
-Declaring both `Include` and `Exclude` for the same entity on one context reports `DRNPERSISTENCE004`. Undefined enum values report `DRNCONVENTIONINPUT001`.
+Declaring both `Include` and `Exclude` for the same entity on one concrete, closed Infra context reports `DRNPERSISTENCE004`. Undefined enum values report `DRNCONVENTIONINPUT001`.
 
 ## Prototype Mode
 
