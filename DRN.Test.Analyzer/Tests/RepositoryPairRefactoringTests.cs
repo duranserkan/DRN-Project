@@ -738,6 +738,32 @@ public sealed class RepositoryPairRefactoringTests
         else actions.Should().BeEmpty();
     }
 
+    [Theory]
+    [DataInlineUnit("QADbContext", true)]
+    [DataInlineUnit("QAReadDbContext", false)]
+    public async Task Conventional_DbContext_Should_Be_Eligible_For_Repository_Pair_And_Bundle(string contextName, bool offered)
+    {
+        using var workspace = new AdhocWorkspace();
+        var entity = CreateDocuments(workspace, contextName: contextName);
+        var pairActions = await Actions(entity);
+        var bundleActions = await Actions(entity, bundles: true);
+        if (!offered)
+        {
+            pairActions.Should().BeEmpty();
+            bundleActions.Should().BeEmpty();
+            return;
+        }
+        pairActions.Should().ContainSingle().Which.Title.Should().Contain("Sample.Infra.Databases.QA." + contextName);
+        var bundleAction = bundleActions.Should().ContainSingle().Which;
+        bundleAction.Title.Should().Contain("Sample.Infra.Databases.QA." + contextName);
+        var changed = await bundleAction.GetChangedSolutionAsync();
+        var infra = changed.Projects.Single(project => project.Name == "Sample.Infra");
+        var repository = infra.Documents.Single(document => document.Name == "OrderRepository.cs");
+        (await repository.GetTextAsync()).ToString().Should()
+            .Contain($"SourceKnownRepository<global::Sample.Infra.Databases.QA.{contextName}, global::Sample.Domain.QA.Order.OrderEntity>");
+        (await infra.GetCompilationAsync())!.AssertNoCompilerErrors();
+    }
+
     private static Project AddDomainProject(AdhocWorkspace workspace, string name = "Sample.Domain",
         params MetadataReference[] extraReferences)
     {
@@ -758,14 +784,14 @@ public sealed class RepositoryPairRefactoringTests
             .AddMetadataReference(UtilsReference);
 
     private static Document CreateDocuments(AdhocWorkspace workspace, bool membership = true, bool destination = true, bool cqrs = false,
-        string contextMembers = "", string infraName = "Sample.Infra")
+        string contextMembers = "", string infraName = "Sample.Infra", string contextName = "QAContext")
     {
         var domain = AddDomainProject(workspace);
         var entity = domain.AddDocument("OrderEntity.cs", EntitySource, filePath: SourcePath("Sample.Domain/QA/Order/OrderEntity.cs"));
         workspace.TryApplyChanges(entity.Project.Solution).Should().BeTrue();
         var infra = AddInfraProject(workspace, infraName, domain.Id);
         var contexts = cqrs ? new[] { ("ReadContext", "Databases.QA", "Databases/QA"), ("WriteContext", "Databases.QA", "Databases/QA") }
-            : new[] { ("QAContext", "Databases.QA", "Databases/QA") };
+            : new[] { (contextName, "Databases.QA", "Databases/QA") };
         var records = new List<string> { "[assembly: DRN.Conventions.Version(\"1\")]" };
         foreach (var (name, ns, path) in contexts)
         {

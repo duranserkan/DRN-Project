@@ -298,18 +298,21 @@ public sealed class ConventionInfrastructureRulesTests
     }
 
     [Theory]
-    [DataInlineUnit("QAContextOptions", false)]
-    [DataInlineUnit("QAContextNpgsqlDbContextOptionsAttribute", false)]
-    [DataInlineUnit("QAContextNpgsqlDbContextOptions", false)]
-    [DataInlineUnit("OtherContextOptionsAttribute", true)]
-    [DataInlineUnit("QAContextSettingsAttribute", true)]
-    public void Custom_Options_Should_Start_With_Context_And_End_With_Options(string name, bool invalid)
+    [DataInlineUnit("QAContext", "QAContextOptions", false)]
+    [DataInlineUnit("QAContext", "QAContextNpgsqlDbContextOptionsAttribute", false)]
+    [DataInlineUnit("QAContext", "QAContextNpgsqlDbContextOptions", false)]
+    [DataInlineUnit("QAContext", "OtherContextOptionsAttribute", true)]
+    [DataInlineUnit("QAContext", "QAContextSettingsAttribute", true)]
+    [DataInlineUnit("QADbContext", "QADbContextOptions", false)]
+    [DataInlineUnit("QADbContext", "QADbContextNpgsqlDbContextOptionsAttribute", false)]
+    [DataInlineUnit("QADbContext", "QAContextOptionsAttribute", true)]
+    public void Custom_Options_Should_Start_With_Context_And_End_With_Options(string contextName, string name, bool invalid)
     {
         var facts = Facts($$"""
             namespace Sample.Infra.Databases.QA;
             public class {{name}} : DRN.Framework.EntityFramework.Attributes.NpgsqlDbContextOptionsAttribute;
             [{{name}}]
-            public class QAContext() : DRN.Framework.EntityFramework.Context.DrnContext<QAContext>(null);
+            public class {{contextName}}() : DRN.Framework.EntityFramework.Context.DrnContext<{{contextName}}>(null);
             """, "Databases/QA/Types.cs");
         ConventionInfrastructureAnalysis.Analyze(facts);
         if (!invalid) facts.Diagnostics.Should().BeEmpty();

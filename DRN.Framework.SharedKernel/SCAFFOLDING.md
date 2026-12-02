@@ -13,7 +13,7 @@ Before producing files, record these explicit selections:
 | Application | Application root, loaded projects, project roles and namespace roots. |
 | Ownership | Subdomain and optional feature. Use the project layout and matching namespace. |
 | Aggregate | Existing exact type, or user-supplied identity allocation plus business constructor/invariants for a new type. Never choose the next local EntityType byte. |
-| Persistence | Exact target context and established inclusion. Additional same-subdomain contexts use `<Domain><Subdomain>Context` in Folders layout or require an explicit `DRNCONVENTIONINPUT001` exception. Cross-owner reuse needs a separate narrow DRNOWNERSHIP002 exception. |
+| Persistence | Exact target context and established inclusion. Conventional names use `<Subdomain>Context` or `<Subdomain>DbContext`. Folders layout also accepts `<Domain><Subdomain>Context` or `<Domain><Subdomain>DbContext`. Other additional same-subdomain context names require an explicit `DRNCONVENTIONINPUT001` exception. Cross-owner reuse needs a separate narrow DRNOWNERSHIP002 exception. |
 | Artifacts | Select context, configuration, repository contract/implementation, actual use-case service, DTO/request, controller and destination metadata individually. |
 | Service | Requested use case, repository binding, service contract, lifetime and implemented business operation. No empty service solely to connect layers. |
 | Transport | Exact routes, operations, request/response fields, mapping, creation/deletion behavior, named policies, authentication transport and resource-authorization rules. |

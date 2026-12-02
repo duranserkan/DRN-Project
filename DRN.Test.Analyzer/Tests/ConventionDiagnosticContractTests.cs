@@ -523,7 +523,7 @@ public sealed class ConventionDiagnosticContractTests
             "DRNCONVENTIONINPUT001" => new("Infra", infra + Context.Replace("BODY", "", StringComparison.Ordinal).Replace("QAContext", "QAReadContext", StringComparison.Ordinal),
                 [Input("Context", "Sample.Infra.QA.QAReadContext", ("Repositories", "Databases/QA/Repositories"), ("Migrations", "Databases/QA/Migrations"))],
                 "T:Sample.Infra.QA.QAReadContext", "QAReadContext",
-                "Convention input 'QAReadContext:Subdomain' is inconsistent with subdomain 'QA'. Use subdomain 'QA' with context 'QAContext', or subdomain 'QARead' with context 'QAReadContext'. Align the namespace and folder.", ConventionContextAnalysis.Analyze),
+                "Convention input 'QAReadContext:Subdomain' is inconsistent with subdomain 'QA'. Use subdomain 'QA' with context 'QAContext' or 'QADbContext', or subdomain 'QARead' with context 'QAReadContext'. Align the namespace and folder.", ConventionContextAnalysis.Analyze),
             "DRNOWNERSHIP001" => new("Domain", """
                 namespace Sample.Domain { public class Category : DRN.Framework.SharedKernel.Domain.AggregateRoot { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); } }
                 namespace Sample.Domain.QA { public class OtherTarget; }

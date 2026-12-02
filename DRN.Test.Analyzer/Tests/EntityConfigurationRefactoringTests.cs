@@ -334,10 +334,13 @@ public sealed class EntityConfigurationRefactoringTests
     }
 
     [Theory]
+    [DataInlineUnit(true, "QA", "QADbContext", true)]
     [DataInlineUnit(true, "QA", "ShopQAContext", true)]
+    [DataInlineUnit(true, "QA", "ShopQADbContext", true)]
     [DataInlineUnit(false, "QA", "ShopQAContext", false)]
     [DataInlineUnit(true, "Inventory", "ShopQAContext", false)]
     [DataInlineUnit(true, "QA", "QAReadContext", false)]
+    [DataInlineUnit(true, "QA", "QAReadDbContext", false)]
     public async Task Shared_Discovery_Should_Check_Membership_Name_And_Logical_Home_For_Every_Context(
         bool member, string linkedOwner, string name, bool offered)
     {
@@ -365,7 +368,9 @@ public sealed class EntityConfigurationRefactoringTests
             return;
         }
         var action = actions.Should().ContainSingle().Which;
-        action.Title.Should().Be("Add entity configuration: Sample.Infra.Databases.Shop.QA.QAContext, Sample.Infra.Databases.Shop.QA.ShopQAContext / Databases/Shop/QA/Configurations/UserConfig.cs");
+        string[] expectedNames = ["Sample.Infra.Databases.Shop.QA.QAContext", "Sample.Infra.Databases.Shop.QA." + name];
+        var expectedContexts = string.Join(", ", expectedNames.OrderBy(item => item, StringComparer.Ordinal));
+        action.Title.Should().Be($"Add entity configuration: {expectedContexts} / Databases/Shop/QA/Configurations/UserConfig.cs");
         var changed = await action.GetChangedSolutionAsync();
         var added = changed.GetChanges(before).GetProjectChanges().Single().GetAddedDocuments().Single();
         changed.GetDocument(added)!.FilePath.Should().Be(SourcePath("Sample.Infra/Databases/Shop/QA/Configurations/UserConfig.cs"));

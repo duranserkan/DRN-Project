@@ -10,6 +10,8 @@ internal static class ConventionNames
     internal const string Databases = "Databases";
     internal const string Configurations = "Configurations";
     internal const string Repositories = "Repositories";
+    internal const string ContextSuffix = "Context";
+    internal const string DbContextSuffix = "DbContext";
     internal const string MetadataPrefix = "DRN.Conventions.";
     internal const string ProjectNameMetadataKey = MetadataPrefix + "ProjectName";
     internal const string RootNamespaceMetadataKey = MetadataPrefix + RootNamespaceProperty;
@@ -192,16 +194,32 @@ internal static class ConventionNames
             : string.Equals(left.Subdomain, right.Subdomain, StringComparison.Ordinal);
     }
 
+    internal static bool HasContextSuffix(string contextName) =>
+        contextName.Length > ContextSuffix.Length && contextName.EndsWith(ContextSuffix, StringComparison.Ordinal);
+
     internal static bool IsConventionalContextName(string contextName, string domain, string subdomain, bool hasFolderDomain)
     {
-        const string suffix = "Context";
-        if (!contextName.EndsWith(suffix, StringComparison.Ordinal) || contextName.Length <= suffix.Length) return false;
-        var stem = contextName.AsSpan(0, contextName.Length - suffix.Length);
-        if (stem.Equals(subdomain.AsSpan(), StringComparison.Ordinal)) return true;
-        return hasFolderDomain && stem.Length == domain.Length + subdomain.Length &&
-               stem.StartsWith(domain.AsSpan(), StringComparison.Ordinal) &&
-               stem.EndsWith(subdomain.AsSpan(), StringComparison.Ordinal);
+        if (!HasContextSuffix(contextName)) return false;
+        var stem = contextName.AsSpan(0, contextName.Length - ContextSuffix.Length);
+        if (MatchesContextOwnerStem(stem, domain, subdomain, hasFolderDomain)) return true;
+        return contextName.Length > DbContextSuffix.Length && contextName.EndsWith(DbContextSuffix, StringComparison.Ordinal) &&
+               MatchesContextOwnerStem(contextName.AsSpan(0, contextName.Length - DbContextSuffix.Length), domain, subdomain, hasFolderDomain);
     }
+
+    internal static string ContextStem(string contextName)
+    {
+        if (contextName.Length > DbContextSuffix.Length && contextName.EndsWith(DbContextSuffix, StringComparison.Ordinal))
+            return contextName[..^DbContextSuffix.Length];
+        if (contextName.Length > ContextSuffix.Length && contextName.EndsWith(ContextSuffix, StringComparison.Ordinal))
+            return contextName[..^ContextSuffix.Length];
+        return contextName;
+    }
+
+    private static bool MatchesContextOwnerStem(ReadOnlySpan<char> stem, string domain, string subdomain, bool hasFolderDomain) =>
+        stem.Equals(subdomain.AsSpan(), StringComparison.Ordinal) ||
+        hasFolderDomain && stem.Length == domain.Length + subdomain.Length &&
+        stem.StartsWith(domain.AsSpan(), StringComparison.Ordinal) &&
+        stem.EndsWith(subdomain.AsSpan(), StringComparison.Ordinal);
 
     internal static (string Layout, string Domain, bool ExplicitDomain, string ErrorKey, string ErrorProblem, string ErrorRemedy)
         ParseDomainLayout(ProjectIdentity identity, string rawLayout, string rawDomain)

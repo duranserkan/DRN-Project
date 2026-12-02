@@ -2,8 +2,6 @@ namespace DRN.Framework.SharedKernel.Analyzers.Conventions;
 
 internal static class ConventionContextAnalysis
 {
-    private const string ContextSuffix = "Context";
-
     internal static void Analyze(ConventionFacts facts) => Analyze(facts, new ConventionCallSites(facts), null);
 
     internal static void Analyze(ConventionFacts facts, ConventionCallSites calls, IReadOnlySet<INamedTypeSymbol>? registeredContexts)
@@ -29,7 +27,7 @@ internal static class ConventionContextAnalysis
                 ImmutableDictionary<string, string?>.Empty.Add(ConventionInputSyntax.TargetField, type.GetDocumentationCommentId()),
                 type.Name));
         if (facts.Symbols.IsOpen(type, facts.Cancellation) || facts.Role(type).Role != ConventionArchitecture.Infra) return;
-        if (!type.Name.EndsWith(ContextSuffix, StringComparison.Ordinal) || type.Name.Length <= ContextSuffix.Length)
+        if (!ConventionNames.HasContextSuffix(type.Name))
             facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.ContextName, location, type.Name));
 
         var input = facts.ContextInput(type);
@@ -50,12 +48,15 @@ internal static class ConventionContextAnalysis
 
     private static void AnalyzeAlias(ConventionFacts facts, INamedTypeSymbol type, Location location)
     {
-        if (!type.Name.EndsWith(ContextSuffix, StringComparison.Ordinal) || type.Name.Length <= ContextSuffix.Length ||
+        if (!ConventionNames.HasContextSuffix(type.Name) ||
             facts.Owner(type) is not { } owner || facts.HasInvalidOwner(type) ||
             ConventionNames.IsConventionalContextName(type.Name, owner.Domain, owner.Subdomain, owner.HasFolderDomain)) return;
+        var expected = owner.HasFolderDomain
+            ? $"'{owner.Subdomain}{ConventionNames.ContextSuffix}', '{owner.Subdomain}{ConventionNames.DbContextSuffix}', '{owner.Domain}{owner.Subdomain}{ConventionNames.ContextSuffix}', or '{owner.Domain}{owner.Subdomain}{ConventionNames.DbContextSuffix}'"
+            : $"'{owner.Subdomain}{ConventionNames.ContextSuffix}' or '{owner.Subdomain}{ConventionNames.DbContextSuffix}'";
         facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.InvalidInput, location,
             type.Name + ":" + ConventionInputSyntax.SubdomainField, $"inconsistent with subdomain '{owner.DisplayName}'",
-            $"Use subdomain '{owner.DisplayName}' with context '{owner.Subdomain}{ContextSuffix}', or subdomain '{type.Name[..^7]}' with context '{type.Name}'. Align the namespace and folder"));
+            $"Use subdomain '{owner.DisplayName}' with context {expected}, or subdomain '{ConventionNames.ContextStem(type.Name)}' with context '{type.Name}'. Align the namespace and folder"));
     }
 
     private static void AnalyzeConstruction(ConventionFacts facts, INamedTypeSymbol type, ConventionInput? input,

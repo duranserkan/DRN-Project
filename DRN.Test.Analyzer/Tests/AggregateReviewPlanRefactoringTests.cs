@@ -50,6 +50,31 @@ public sealed class AggregateReviewPlanRefactoringTests
         (await Actions(document)).Should().BeEmpty();
     }
 
+    [Theory]
+    [DataInlineUnit("SalesDbContext", true)]
+    [DataInlineUnit("SalesReadDbContext", false)]
+    public async Task Conventional_DbContext_Should_Offer_Aggregate_Review_Plan(string contextName, bool offered)
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = Create(workspace, $$"""
+            namespace Sample.Infra.Databases.Sales;
+            public class {{contextName}} : DRN.Framework.EntityFramework.Context.DrnContext<{{contextName}}>
+            { public {{contextName}}() : base(null) { } }
+            """);
+        var actions = await Actions(document, expectAction: offered);
+        if (!offered)
+        {
+            actions.Should().BeEmpty();
+            return;
+        }
+        var action = actions.Should().ContainSingle().Which;
+        action.Title.Should().Contain("Sample.Infra.Databases.Sales." + contextName);
+        var changed = await action.GetChangedSolutionAsync();
+        var plan = changed.Projects.Single(project => project.Name == "Sample.Infra").AdditionalDocuments.Single();
+        (await plan.GetTextAsync()).ToString().Should()
+            .Contain($"Context: Sample.Infra.Databases.Sales.{contextName} (existing, preserve identity and configuration)");
+    }
+
     [Fact]
     public async Task Reasoned_Context_Input_Should_Reject_Retired_Owner_Fields()
     {

@@ -54,7 +54,9 @@ public sealed class ConventionContextTests
 
     [Theory]
     [DataInline("QAContext", false)]
+    [DataInline("QADbContext", false)]
     [DataInline("QAReadContext", false)]
+    [DataInline("QAReadDbContext", false)]
     [DataInline("QAWriteContext", false)]
     [DataInline("Context", true)]
     [DataInline("QAStore", true)]
@@ -97,6 +99,60 @@ public sealed class ConventionContextTests
             new ConventionInput("Context", "Sample.Infra.Databases.QA.QAWriteContext", fields, Location.None));
         ConventionContextAnalysis.Analyze(mapped);
         mapped.Diagnostics.Should().Contain(item => item.Id == "DRNCONVENTIONINPUT001");
+    }
+
+    [Theory]
+    [DataInlineUnit(false, "Test", "TestContext", "")]
+    [DataInlineUnit(false, "Test", "TestDbContext", "")]
+    [DataInlineUnit(false, "Test", "SampleTestContext",
+        "Convention input 'SampleTestContext:Subdomain' is inconsistent with subdomain 'Test'. Use subdomain 'Test' with context 'TestContext' or 'TestDbContext', or subdomain 'SampleTest' with context 'SampleTestContext'. Align the namespace and folder.")]
+    [DataInlineUnit(false, "Test", "SampleTestDbContext",
+        "Convention input 'SampleTestDbContext:Subdomain' is inconsistent with subdomain 'Test'. Use subdomain 'Test' with context 'TestContext' or 'TestDbContext', or subdomain 'SampleTest' with context 'SampleTestDbContext'. Align the namespace and folder.")]
+    [DataInlineUnit(false, "Test", "TestDbDbContext",
+        "Convention input 'TestDbDbContext:Subdomain' is inconsistent with subdomain 'Test'. Use subdomain 'Test' with context 'TestContext' or 'TestDbContext', or subdomain 'TestDb' with context 'TestDbDbContext'. Align the namespace and folder.")]
+    [DataInlineUnit(false, "Test", "TestDBContext",
+        "Convention input 'TestDBContext:Subdomain' is inconsistent with subdomain 'Test'. Use subdomain 'Test' with context 'TestContext' or 'TestDbContext', or subdomain 'TestDB' with context 'TestDBContext'. Align the namespace and folder.")]
+    [DataInlineUnit(false, "Test", "DbContext",
+        "Convention input 'DbContext:Subdomain' is inconsistent with subdomain 'Test'. Use subdomain 'Test' with context 'TestContext' or 'TestDbContext', or subdomain 'Db' with context 'DbContext'. Align the namespace and folder.")]
+    [DataInlineUnit(false, "TestDb", "TestDbContext", "")]
+    [DataInlineUnit(false, "TestDb", "TestDbDbContext", "")]
+    [DataInlineUnit(false, "TestDb", "TestContext",
+        "Convention input 'TestContext:Subdomain' is inconsistent with subdomain 'TestDb'. Use subdomain 'TestDb' with context 'TestDbContext' or 'TestDbDbContext', or subdomain 'Test' with context 'TestContext'. Align the namespace and folder.")]
+    [DataInlineUnit(true, "Billing.Sales", "SalesContext", "")]
+    [DataInlineUnit(true, "Billing.Sales", "SalesDbContext", "")]
+    [DataInlineUnit(true, "Billing.Sales", "BillingSalesContext", "")]
+    [DataInlineUnit(true, "Billing.Sales", "BillingSalesDbContext", "")]
+    [DataInlineUnit(true, "Billing.Db", "BillingDbContext", "")]
+    [DataInlineUnit(true, "Billing.Db", "BillingDbDbContext", "")]
+    [DataInlineUnit(true, "Billing.Sales", "BillingContext",
+        "Convention input 'BillingContext:Subdomain' is inconsistent with subdomain 'Billing/Sales'. Use subdomain 'Billing/Sales' with context 'SalesContext', 'SalesDbContext', 'BillingSalesContext', or 'BillingSalesDbContext', or subdomain 'Billing' with context 'BillingContext'. Align the namespace and folder.")]
+    [DataInlineUnit(true, "Billing.Sales", "BillingDbContext",
+        "Convention input 'BillingDbContext:Subdomain' is inconsistent with subdomain 'Billing/Sales'. Use subdomain 'Billing/Sales' with context 'SalesContext', 'SalesDbContext', 'BillingSalesContext', or 'BillingSalesDbContext', or subdomain 'Billing' with context 'BillingDbContext'. Align the namespace and folder.")]
+    [DataInlineUnit(true, "Billing.Sales", "SalesReadDbContext",
+        "Convention input 'SalesReadDbContext:Subdomain' is inconsistent with subdomain 'Billing/Sales'. Use subdomain 'Billing/Sales' with context 'SalesContext', 'SalesDbContext', 'BillingSalesContext', or 'BillingSalesDbContext', or subdomain 'SalesRead' with context 'SalesReadDbContext'. Align the namespace and folder.")]
+    public void Conventional_Context_Names_Should_Support_Context_And_DbContext_In_Project_And_Folders_Layouts(
+        bool foldersLayout, string area, string contextName, string expectedMessage)
+    {
+        var logicalPath = $"Databases/{area.Replace('.', '/')}/{contextName}.cs";
+        var source = ContextSource(contextName).Replace("namespace Sample.Infra.Databases.QA;", $"namespace Sample.Infra.Databases.{area};", StringComparison.Ordinal);
+        var compilation = Compilation(source, logicalPath).AddReferences(FrameworkReference, UtilsReference);
+        compilation.AssertNoCompilerErrors();
+        var project = new ConventionProject(true, "Sample.Infra", "Infra", "Sample.Infra", compilation.AssemblyName!, [])
+        {
+            DomainLayout = foldersLayout ? ConventionProject.FoldersLayout : ConventionProject.ProjectLayout
+        };
+        var facts = new ConventionFacts(compilation, project, new([PathInput(logicalPath, logicalPath)], []),
+            AnalyzerTestCompilation.EmptyOptionsProvider, CancellationToken.None);
+        ConventionContextAnalysis.Analyze(facts);
+        if (expectedMessage.Length == 0)
+        {
+            facts.Diagnostics.Should().BeEmpty();
+            return;
+        }
+        var diagnostic = facts.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("DRNCONVENTIONINPUT001");
+        diagnostic.GetMessage().Should().Be(expectedMessage);
+        diagnostic.Location.SourceTree!.GetText().ToString(diagnostic.Location.SourceSpan).Should().Be(contextName);
     }
 
     [Fact]

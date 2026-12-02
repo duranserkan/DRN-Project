@@ -54,7 +54,7 @@ Ownership retains the declaring assembly, domain, subdomain and named module. In
 
 `[SourceKnownPersistence(typeof(OrderEntity))]` declares context membership evidence without adding a `DbSet<T>` (for example, child entities under DRNPERSISTENCE008 or fluent-only mappings). `Inclusion = SourceKnownPersistenceInclusion.Exclude` declares exclusion (for example, entities ignored inside helper methods). Neither changes EF's model, inherits to derived contexts, or suppresses DRNOWNERSHIP002. Missing DbSets do not prove exclusion. Attribute-only mappings need no configuration class or suppression. See [SourceKnownPersistenceAttribute](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.EntityFramework/README.md#sourceknownpersistenceattribute).
 
-Name each context for its inferred subdomain, such as `SalesContext` in `Databases/Sales/`. In Folders layout, the context name may also include the domain prefix.
+Name each context for its inferred subdomain using a `Context` or `DbContext` suffix, such as `SalesContext` or `SalesDbContext` in `Databases/Sales/`. In Folders layout, the context name may also include the domain prefix, such as `BillingSalesContext` or `BillingSalesDbContext`.
 
 ## Enums and strict public contracts
 
@@ -174,7 +174,7 @@ Convention rules default to Warning in enabled application projects, affecting w
 | DRNREPOSITORY001 | Keep repository binding compatible with persistence. | Repository uses included OrderEntity / repository targets explicitly excluded OrderEntity. | Exact intentional exception with model evidence. Current reporting focuses on explicit exclusion and supported Ignore evidence. |
 | DRNREPOSITORY002 | Keep service and repository aggregate bindings consistent. | OrderService returns OrderRepository / resolved incompatible repository expression. | Exact reviewed adaptation. Current proof is bounded to supported repository expressions. |
 | DRNSTRUCTURE001 | Align namespace and logical source home. | `Sales/Order/OrderEntity.cs` under `Domain.Sales.Order` / divergent partial home. | Exact placement exception or split-role mapping. No automatic move. |
-| DRNSTRUCTURE002 | Make context names recognizable without changing ownership. | `SalesContext` / `Store` or `Context`. | Narrow legacy operational exception. Plain DbContext subclasses count; unrelated name lookalikes do not. |
+| DRNSTRUCTURE002 | Make context names recognizable without changing ownership. | `SalesContext` or `SalesDbContext` / `Store` or `Context`. | Narrow legacy operational exception. Plain DbContext subclasses count; unrelated name lookalikes do not. |
 | DRNSTRUCTURE003 | Infer conventional repository and migration destinations. Require explicit destinations for alternate or ambiguous layouts. Validate explicit destinations even without artifacts. | `Databases/Sales/Repositories`, `Databases/Sales/Migrations` without metadata / conflicting logical homes without a declaration. | Reasoned alternate output. No directory scanning or fake initial migration. |
 
 ## Aggregate names and repository pairs
