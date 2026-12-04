@@ -1,15 +1,35 @@
 ---
 name: drn-testing
-description: "Choose DRN unit and integration data attributes, test contexts, fixtures, and MTP entry points."
-last-updated: 2026-11-15
+description: "Choose DRN test types under Duran's Testing Technique (DTT), data attributes, contexts, fixtures, and MTP entry points."
+last-updated: 2026-12-04
 difficulty: intermediate
 ---
 
 # DRN.Framework.Testing
 
-Use the installed `DRN.Framework.Testing` package README for provider APIs and project setup. [Locate the package](../overview-drn-framework/SKILL.md#documentation-and-source-references)
+Duran's Testing Technique (DTT) favors honest feedback with the least necessary test machinery. Use the installed `DRN.Framework.Testing` package README for provider APIs and project setup. [Locate the package](../overview-drn-framework/SKILL.md#documentation-and-source-references)
 
-## DTT Attribute/Context Matrix
+## DTT Principles And Test Selection
+
+| Principle | Practice |
+|---|---|
+| Security first | Never leak secrets in fixtures, logs, snapshots, or generated data |
+| Correctness over speed | Prefer real dependencies when mocks would hide behavior |
+| Clarity over cleverness | One readable flow beats many tiny duplicate tests |
+| Simplicity | Use `[Fact]` when no data, generation, or context is needed |
+| Performance with proof | Benchmark only when a performance question is explicit |
+
+| Change | Default test type | Why |
+|---|---|---|
+| Pure utility, domain invariant, deterministic logic | Unit | Use `[DataInlineUnit]` when data or generation helps |
+| Attribute DI registration or isolated service wiring | Unit | `DrnTestContextUnit` validates wiring without Docker |
+| Roslyn analyzer or generator rule | Analyzer (when present) | Dedicated compiler regression tests |
+| Repository, EF mapping, query, transaction, concurrency | Integration DB | Real PostgreSQL is the useful signal |
+| Controller, endpoint, auth, middleware, serialization | API integration | Full request pipeline via `ApplicationContext` |
+| External HTTP client behavior | Integration/API | Use `FlurlHttpTest` against outbound URL patterns |
+| Throughput, allocation, latency, load | Performance | BenchmarkDotNet or K6 only with explicit request |
+
+## DTT Attribute And Context Matrix
 
 | Data source | Unit | Integration |
 |---|---|---|
@@ -17,20 +37,30 @@ Use the installed `DRN.Framework.Testing` package README for provider APIs and p
 | Static member | `[DataMemberUnit]` | `[DataMember]` |
 | Custom attribute class | `DataSelfUnitAttribute` | `DataSelfAttribute` |
 
-Use `[Theory]` with these attributes. Use `[Fact]` when no data, generation or context is needed.
-
-- Request a context only for services, settings, files, service validation, containers or app startup.
+- Use `[Theory]` with these attributes, and `[Fact]` when no data, generation, or context is needed.
+- Request a context only for services, settings, files, service validation, containers, or app startup. Put the optional context first, followed by attribute data. AutoFixture and NSubstitute fill missing parameters.
 - Unit projects use `DrnTestContextUnit`. Full `DrnTestContext` belongs in integration projects and adds real dependencies and application hosting.
-- Put the optional context first, followed by attribute data. AutoFixture/NSubstitute fill missing parameters.
-- For one null inline value, use an explicit scalar cast such as `[DataInlineUnit((string?)null)]`. Bare `null` or `null!` can bind to the entire params array instead of a single data element.
-- Interface/abstract parameters auto-mocked by NSubstitute can replace matching `ServiceCollection` registrations. Use those substitutes for dependencies, not for concrete convenience methods whose implementation is the behavior under test.
+- For one null inline value, use an explicit cast such as `[DataInlineUnit((string?)null)]`. Bare `null` can bind to the entire `params` array.
+- Auto-mocked interface or abstract parameters can replace matching `ServiceCollection` registrations. Use substitutes for dependencies, never for concrete methods under test.
 - Assertions use `AwesomeAssertions`.
-- For temporal ID filters, cover inclusive/exclusive edges, equal and distinct endpoints, reversed ranges and ordering transitions. Keep deterministic comparisons in unit tests. Use database integration for provider translation or query behavior.
-- Never bypass runtime invariants with environment branches for tests. Use explicit `TemporaryApplication`, `SkipValidation` or dedicated contexts.
+- **Diagnostic classification (v0.11.0)**: `TestUserCredentials`, `PostgresContainerSettings`, `RabbitMQContainerSettings`, and `ExternalDependencyLaunchResult` carry explicit `[Personal]` and `[Sensitive]` classifications. Test models with catalog-matching property names require the same SharedKernel annotations as production models. [DRN Roslyn](../drn-roslyn/SKILL.md)
+- Never bypass runtime invariants with environment branches for tests. Use explicit `TemporaryApplication`, `SkipValidation`, or dedicated contexts.
 
-## Regression fixtures
+## Context Capabilities
 
-For an HTTP integration test, substitute the application's own host entry point and route:
+Use `SettingsProvider.Development()` for AppId 0 or `Development<TApp>()` for a declared partition. Both default `AppInstanceId` to 0, reject conflicting AppIds, and return disposable `AppSettings`.
+
+| Context | Use for | Notable members |
+|---|---|---|
+| `DrnTestContextUnit` | Unit tests without containers or host startup | `ServiceCollection`, `GetRequiredService<T>()`, `BuildConfigurationRoot()`, `GetData()`, `MethodContext.GetTempPath()`, `GetTempPath()`, `ValidateServicesAsync()` |
+| `DrnTestContext` | Integration tests | All unit capabilities plus `ContainerContext`, `ApplicationContext`, `FlurlHttpTest` |
+| `ContainerContext` | Real dependencies | `Postgres.ApplyMigrationsAsync()`, `Postgres.Isolated`, `RabbitMq`, `BindExternalDependenciesAsync()` |
+| `ApplicationContext` | API and E2E tests | `CreateClientAsync<T>()`, `CreateClientForServiceAsync<T>()`, `CreateApplicationAndBindDependenciesAsync<T>()`, `MapAddress<T>()`, `ApplicationContextRouterHandler`, debugger-gated `Xunit.TestContext.Current.TestOutputHelper` logging |
+| `FlurlHttpTest` | Outbound HTTP mocks | `ForCallsTo(...).RespondWithJson(...)`, `ShouldHaveCalled(...)` |
+
+- `DrnTestContext` owns its providers. `ApplicationContext` hosts one active factory per application type and routes service calls in memory. Re-creating a type replaces only its instance and routes using current configuration. Failed factory shutdown retries during disposal.
+- `ApplicationContext.CreateClientAsync<TProgram>` takes `bool https = false` first (`true` defaults to `https://localhost`, `false` to HTTP). Explicit `clientOptions` take precedence without mutation. Pass `outputHelper`, `clientOptions`, and `additionalAddresses` by name when omitting `https`.
+- PostgreSQL binding does not start RabbitMQ. Start RabbitMQ explicitly when needed.
 
 ```csharp
 [Theory]
@@ -43,58 +73,26 @@ public async Task Health_endpoint_succeeds(DrnTestContext context, string route)
 }
 ```
 
-- Isolate process-wide ID startup and first-use checks in fresh support processes. Preserve production statics and the machine clock.
-- Analyzer fixtures need real logging and EF references. Pair permitted schema, constant-key and substitute-verification cases with unsafe writes and lookalike APIs. Cover exact comment names, statement boundaries, and valid, malformed and unused acknowledgements. Keep suppressions narrow and explained.
-- Share analyzer/browser catalog fixtures. Cover inherited and malformed catalogs, compilation isolation, deployment and code fixes. Verify runtime rejection of an invalid replacement catalog. Backend fixtures must classify dynamic values explicitly. Annotate fixtures and use named models for matching anonymous properties. See [classification rules](../drn-sharedkernel/SKILL.md#attributes).
-- For diagnostic capture, cover native and extension dictionary APIs, dynamic keys, protected descendants, detached copies and inherited/interface classifications. Unrelated same-named members must not inherit classification. Verify getter behavior, ignored members, serialization failure recovery and credential suppression. Keep implementation-specific cases with their source tests.
-
-## Compiler Test Performance
-
-Cache materialized immutable metadata references for fixed assembly inputs. Lazily emit invariant dependency fixtures once with thread-safe initialization. Preserve reference paths, assembly identity and provenance records. Keep consumer compilations, analyzer state and generator drivers isolated where a test requires a fresh run. Do not reuse a fixture whose source or options vary, or replace emitted references in tests covering metadata behavior. Preserve coverage while removing repeated setup. For compiler cache and incremental-output rules, see [Roslyn guidance](../basic-agentic-development/SKILL.md#roslyn-analyzers-and-generators).
-
-## Context Capabilities
-
-Use `SettingsProvider.Development()` for AppId 0 or `Development<TApp>()` for the declared AppId. Both default AppInstanceId to 0 and return disposable settings. Optional objects override defaults. AppId must match the selected partition.
-
-| Context | Use for | Notable members |
-|---|---|---|
-| `DrnTestContextUnit` | unit tests without containers or full app startup | `ServiceCollection`, `GetRequiredService<T>()`, `BuildConfigurationRoot()`, `GetData()`, `MethodContext.GetTempPath()`, `GetTempPath()`, `ValidateServicesAsync()` |
-| `DrnTestContext` | integration tests | all unit capabilities plus `ContainerContext`, `ApplicationContext`, `FlurlHttpTest` |
-| `ContainerContext` | real dependencies | `Postgres.ApplyMigrationsAsync()`, `Postgres.Isolated`, `RabbitMq`, `BindExternalDependenciesAsync()` |
-| `ApplicationContext` | API/E2E tests | `CreateClientAsync<T>()`, `CreateClientForServiceAsync<T>()`, `CreateApplicationAndBindDependenciesAsync<T>()`, `MapAddress<T>()`, in-memory routing via `ApplicationContextRouterHandler`, automatic debugger-gated logging through `Xunit.TestContext.Current.TestOutputHelper` |
-| `FlurlHttpTest` | outbound HTTP mocks | `ForCallsTo(...).RespondWithJson(...)`, `ShouldHaveCalled(...)` |
-
-`DrnTestContext` owns its providers. `ApplicationContext` owns one active factory per application type and routes service calls in memory. Re-creating a type replaces only its instance and routes, using current configuration. Failed factory shutdown can be retried during disposal.
-
-`ApplicationContext.CreateClientAsync<TProgram>` has one signature with the optional first parameter `bool https = false`. `https: true` defaults to `https://localhost`. Omitted or false defaults to HTTP. Explicit `clientOptions` take precedence over the flag and remain unchanged. Supply `outputHelper`, `clientOptions`, and `additionalAddresses` by name when omitting the flag.
-
-## Consolidation Rule
-
-Prefer one readable test that exercises a coherent flow over many duplicate tests with the same setup. Parameterize identical bodies with multiple data rows. In integration tests, continue the same flow when assertions share container setup, migrations, or service registration. Do not combine structurally different behaviors only to reduce count.
-
-## Composed Decision Coverage
-
-Use [Modified Condition/Decision Coverage (MC/DC)](../test-unit/SKILL.md#composed-decisions) for authorization, tenant isolation, soft-delete, repository filters, validation chains and feature gates. Assert exact result membership. Add interaction cases only when independent pairs cannot cover the behavior.
-
 ## WebApplicationFactory Entry Points
 
-`WebApplicationFactory<TProgram>` should point at a real hosted program type from the application or a non-test support assembly. Keep reusable disposable integration-test host programs in an SDK Web support project with `IsTestProject=false`. Discover its path from the repository profile or project references, and keep the integration-test project focused on assertions. Do not define custom hosted `Program` entry points inside the MTP test executable. `DrnWebApplicationFactory<TProgram>` automatically resolves and binds secondary `IDrnProgram` entry points in multi-program support assemblies, allowing any program in the assembly to be hosted in-memory via `ApplicationContext.CreateClientAsync<TProgram>()`.
+- Point `WebApplicationFactory<TProgram>` at a real hosted program type from the application or a non-test SDK Web support project (`IsTestProject=false`). Keep the integration-test project focused on assertions, and do not define custom hosted `Program` entry points inside an MTP test executable.
+- `DrnWebApplicationFactory<TProgram>` automatically resolves and binds secondary `IDrnProgram` entry points in multi-program support assemblies.
 
-## Razor Rendering
+## Consolidation, Coverage, And Edge Cases
 
-For Razor rendering helpers, cover `_ViewStart`, layouts and standalone pages. Verify scope disposal on successful and failing renders.
+- Prefer one readable test exercising a coherent flow over duplicate tests with identical setup. Parameterize identical bodies with multiple data rows, and keep structurally distinct behaviors separate.
+- Apply [Modified Condition/Decision Coverage (MC/DC)](../test-unit/SKILL.md#composed-decisions) for authorization, tenant isolation, soft-delete, repository filters, validation chains, and feature gates.
+- For temporal ID filters, cover inclusive/exclusive edges, equal/distinct endpoints, reversed ranges, and ordering transitions in unit tests, and verify provider translation in DB integration tests.
+- For Razor rendering helpers, cover `_ViewStart`, layouts, standalone pages, and scope disposal on success and failure.
 
-## MTP commands and setup
+## MTP Commands And Setup
 
-Find the test project and target framework in the application's project files, profile or CI. Follow its command approval rules. Run MTP projects individually. Unit tests precede integration tests, which need explicit permission. Benchmarks and load tests need an explicit request.
-
-Use an executable non-packable test project with `IsTestProject` and `UseMicrosoftTestingPlatformRunner` enabled. Copy fixture Settings and Data to the output when used. The Testing README owns the sample project and imports.
+- Resolve test projects and target frameworks from the profile, project files, or CI, and follow the command approval gate. Run MTP projects individually. Run unit and analyzer tests before integration tests (which require explicit permission). Benchmarks and load tests require an explicit request.
+- Test projects are executable, non-packable, and enable `IsTestProject` and `UseMicrosoftTestingPlatformRunner`. Copy fixture `Settings` and `Data` folders to output when used.
 
 ## Related Skills
 
-- [overview-drn-testing](../overview-drn-testing/SKILL.md) - DTT philosophy and test-type choice
-- [test-unit](../test-unit/SKILL.md) - unit-specific patterns
-- [test-integration](../test-integration/SKILL.md) - integration routing
-- [test-integration-api](../test-integration-api/SKILL.md) - API/E2E patterns
-- [test-integration-db](../test-integration-db/SKILL.md) - database component patterns
-- [test-performance](../test-performance/SKILL.md) - benchmark/load-test guidance
+- [test-unit](../test-unit/SKILL.md)
+- [test-integration](../test-integration/SKILL.md)
+- [test-performance](../test-performance/SKILL.md)
+- [DRN Roslyn](../drn-roslyn/SKILL.md)

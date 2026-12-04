@@ -10,7 +10,7 @@ Read the selected skills in this order:
 
 For DRN buildwww:
 
-For changes to frontend code, tests, fixtures, or tooling configuration, apply the [source language policy](../skills/drn-buildwww-vite/references/type-ownership.md#source-language) and verify the justification for any JavaScript exception.
+For changes to frontend code, tests, fixtures, or tooling configuration, apply the [source language policy](../skills/drn-buildwww-vite/SKILL.md#source-language) and verify the justification for any JavaScript exception.
 
 For stylesheet changes, follow the [stylesheet conventions](../skills/drn-buildwww-vite/SKILL.md#stylesheet-conventions) for the affected bundle.
 
@@ -22,6 +22,4 @@ For stylesheet changes, follow the [stylesheet conventions](../skills/drn-buildw
 
 For Razor:
 
-1. Read file: `.agent/skills/frontend-razor-pages-shared/SKILL.md`
-2. Read file: `.agent/skills/frontend-razor-pages-navigation/SKILL.md`
-3. Read file: `.agent/skills/frontend-razor-accessors/SKILL.md`
+1. Read file: `.agent/skills/frontend-razor/SKILL.md`

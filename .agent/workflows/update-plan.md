@@ -44,7 +44,7 @@ Rules:
 - Classify every task workflow as portable, meta/sub-workflow, or repository-specific custom route.
 - Record `Custom Workflows: <route> -> <workflow>` in the plan header as Stage 3's `Skill Discovery And Custom Routes` execution contract.
 - Preserve prefix-mismatched inclusions. Report new ones for confirmation.
-- Keep `drn-testing` in group `drn` and `overview-drn-testing` in group `overview`.
+- Keep `drn-testing` in group `drn`.
 
 ---
 

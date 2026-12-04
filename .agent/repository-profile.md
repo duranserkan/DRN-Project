@@ -29,17 +29,17 @@ Tooling targets `net10.0` (`Hosting.Generators`, `SharedKernel.Analyzers/CodeFix
 
 ## Skill Routing
 
-- Framework: `overview-drn-framework`, then relevant `drn-*`.
-- Testing: `drn-testing` and `overview-drn-testing` before generic `test-*`.
-- Frontend: relevant `drn-buildwww-*`. Razor: `frontend-razor-pages-shared` -> `frontend-razor-pages-navigation` -> `frontend-razor-accessors`. DRN accessors: `drn-hosting`.
+- Framework: `overview-drn-framework`, `drn-roslyn` (for warnings, errors, `.editorconfig`, and conventions), then relevant `drn-*`.
+- Testing: `drn-testing` before generic `test-*`.
+- Frontend: relevant `drn-buildwww-*` and `frontend-razor`. DRN hosted accessors: `drn-hosting`.
 - Package docs: `.agent/workflows/documentation.md`.
-- Classification: `.agent/workflows/data-classification.md` with `drn-utils`, `drn-sharedkernel`, `drn-testing`.
+- Classification: `.agent/workflows/data-classification.md` with `drn-roslyn`, `drn-utils`, `drn-sharedkernel`, `drn-testing`.
 
 ### Framework Skills
 
-- Full DRN load set: `overview-drn-framework`, `overview-drn-testing`, `drn-sharedkernel`, `drn-entityframework`, `drn-domain-design`, `drn-utils`, `drn-hosting`, `drn-testing`, `drn-buildwww-libraries`, `drn-buildwww-packages`, `drn-buildwww-vite`, `drn-buildwww-react`.
-- Overview set: `overview-drn-framework`, `overview-drn-testing`.
-- Testing set: `drn-testing`, `overview-drn-testing`.
+- Full DRN load set: `overview-drn-framework`, `drn-roslyn`, `drn-sharedkernel`, `drn-entityframework`, `drn-domain-design`, `drn-utils`, `drn-hosting`, `drn-testing`, `drn-buildwww-libraries`, `drn-buildwww-packages`, `drn-buildwww-vite`, `drn-buildwww-react`.
+- Overview set: `overview-drn-framework`.
+- Testing set: `drn-testing`.
 
 ### Missing Profile Extensions
 
@@ -72,7 +72,7 @@ dotnet run --project DRN.Test.Integration/DRN.Test.Integration.csproj
 
 ## Conventions
 
-- C# namespaces follow the project root namespace and folder path. The root `.editorconfig` sets IDE0130 to warning, and code style checks run during the build.
+- Respect root `.editorconfig` (`charset = utf-8`, `end_of_line = lf`, `insert_final_newline = true`, `trim_trailing_whitespace = true`, `dotnet_style_namespace_match_folder = true`, and warning severities for `IDE0130`, `IDE0028`, `IDE0037`) alongside `Directory.Build.props` (`TreatWarningsAsErrors=true`, `EnforceCodeStyleInBuild=true`).
 - Downgrades, weaker enforcement and convention exceptions require [explicit user approval](../AGENTS.md#convention-exceptions).
 - DI/config: use DRN attributes, not duplicate manual registrations (`overview-drn-framework`, `drn-utils`).
 - `DRN.Framework.SharedKernel/CONVENTIONS.md` owns the DDD layer vocabulary, multipart organization aliases, optional modules and matching root namespaces. Declare alternate or ambiguous context destinations. Shared dependencies may belong to different aliases.
@@ -102,12 +102,12 @@ dotnet run --project DRN.Test.Integration/DRN.Test.Integration.csproj
 
 | Contract | Owner | Agent guidance |
 |---|---|---|
-| Identity, aggregates, repositories, conventions, diagnostics | `DRN.Framework.SharedKernel/README.md`, `DRN.Framework.SharedKernel/CONVENTIONS.md`, `DRN.Framework.SharedKernel/CONVENTION-DIAGNOSTICS.md`, `DRN.Framework.SharedKernel/SCAFFOLDING.md`, `DRN.Framework.EntityFramework/README.md` | `drn-sharedkernel`, `drn-domain-design`, `drn-entityframework` |
+| Identity, aggregates, repositories, conventions, diagnostics | `DRN.Framework.SharedKernel/README.md`, `DRN.Framework.SharedKernel/CONVENTIONS.md`, `DRN.Framework.SharedKernel/CONVENTION-DIAGNOSTICS.md`, `DRN.Framework.SharedKernel/SCAFFOLDING.md`, `DRN.Framework.EntityFramework/README.md` | `drn-roslyn`, `drn-sharedkernel`, `drn-domain-design`, `drn-entityframework` |
 | Configuration, data paths, cancellation, ID/time utilities, events | `DRN.Framework.Utils/README.md` | `drn-utils`, `overview-drn-framework` |
-| Classification, capture limits, exemptions | `DRN.Framework.Utils/Logging/Diagnostics/README.md`, `DRN.Framework.Utils/Logging/Diagnostics/data-classification-rules.json` | `drn-utils`, `drn-sharedkernel`, `drn-testing` |
-| Hosting, SourceKnown policy enforcement, MFA, Razor and assets | `DRN.Framework.Hosting/README.md` | `drn-hosting`, relevant frontend skills |
+| Classification, capture limits, exemptions | `DRN.Framework.Utils/Logging/Diagnostics/README.md`, `DRN.Framework.Utils/Logging/Diagnostics/data-classification-rules.json` | `drn-roslyn`, `drn-utils`, `drn-sharedkernel`, `drn-testing` |
+| Hosting, SourceKnown policy enforcement, MFA, Razor and assets | `DRN.Framework.Hosting/README.md` | `drn-hosting`, `drn-roslyn`, `frontend-razor`, relevant `drn-buildwww-*` |
 | Server capture of browser error reports | `DRN.Framework.Hosting/README.md` (Browser Error Reports) | `drn-hosting` |
-| Test contexts, application factories, ownership | `DRN.Framework.Testing/README.md` | `drn-testing`, `overview-drn-testing` |
+| Test contexts, application factories, ownership | `DRN.Framework.Testing/README.md` | `drn-testing` |
 | Browser errors, notifications, developer access | `Sample.Hosted/README.md`, `Sample.Hosted/buildwww/types/drnProblem.types.ts`, `drnNotifications.types.ts` | `drn-buildwww-libraries` |
 
 ### Documentation Sync

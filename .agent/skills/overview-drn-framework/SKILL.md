@@ -1,7 +1,7 @@
 ---
 name: overview-drn-framework
 description: "Route DRN work to version-matched package guidance, configuration and environment safeguards."
-last-updated: 2026-11-28
+last-updated: 2026-12-04
 difficulty: basic
 ---
 
@@ -15,7 +15,7 @@ For a NuGet consumer, start in the application project:
 2. In the assets file, combine a `packageFolders` root with the matching `libraries` entry's `path`. Open the package README named in the `.nuspec`, the release notes if present, and the XML documentation beside the target assembly when available. This works with custom NuGet cache locations and transitive dependencies.
 3. Check the installed signatures and the application's own registration, settings and call sites before applying examples. These skills describe the framework under development. Older packages can differ in overloads, defaults and analyzer IDs. If local evidence is insufficient, use documentation for that exact version or the repository commit recorded in its package metadata. State which behavior remains unverified.
 
-In a framework source checkout, use the repository profile or discover the owning projects locally. In a consuming application, its own project files and CI define commands and conventions. Example entity, context and program names stand for application-owned types.
+In a framework source checkout, use the repository profile or discover the owning projects locally. In a consuming application, its own project files, `.editorconfig`, and CI define commands and conventions. DRN v0.11.0 runtime packages target `net11.0`, while packaged Roslyn analyzers, code fixes, and generators target `net10.0` (Roslyn 5.12 APIs) for IDE host compatibility. Example entity, context, and program names stand for application-owned types.
 
 ## Framework Stack
 
@@ -23,7 +23,8 @@ Identify a project's DDD layer from a whole name segment matching `Application`,
 
 | When working on | Start with |
 |---|---|
-| Contracts, IDs, entities, exceptions, analyzers | [SharedKernel](../drn-sharedkernel/SKILL.md). Contract projects can depend on this package alone. |
+| Contracts, IDs, entities, exceptions, attributes | [SharedKernel](../drn-sharedkernel/SKILL.md). Contract projects can depend on this package alone. |
+| Roslyn warnings, errors, `.editorconfig`, code fixes | [Roslyn](../drn-roslyn/SKILL.md) |
 | Aggregates, DTO mapping, repository boundaries | [Domain design](../drn-domain-design/SKILL.md) |
 | DI, settings, diagnostics, HTTP, cancellation, ID utilities | [Utils](../drn-utils/SKILL.md) |
 | Persistence, migrations, repositories, PostgreSQL | [EntityFramework](../drn-entityframework/SKILL.md) |
