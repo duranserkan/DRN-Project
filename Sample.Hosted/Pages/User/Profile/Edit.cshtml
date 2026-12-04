@@ -13,10 +13,10 @@
 
 <form method="post" class="d-flex flex-column flex-grow-1" >
     <div class="card-body">
-        <div asp-validation-summary="All" class="text-danger"></div>
+        <div asp-validation-summary="All" class="text-danger" role="alert"></div>
 
         <div class="row mb-3">
-            <div class="col-3">
+            <div class="col-12 col-md-6 col-lg-4">
                 <div class="form-floating col-auto">
                     <input asp-for="Input.PhoneNumber" class="form-control" type="tel" placeholder="05556667788"/>
                     <label asp-for="Input.PhoneNumber"></label>
@@ -26,7 +26,7 @@
         </div>
 
         <div class="row mb-0">
-            <div class="col-3">
+            <div class="col-12 col-md-6 col-lg-4">
                 <div class="form-group form-check">
                     <input asp-for="Input.SlimUI" class="form-check-input"/>
                     <label asp-for="Input.SlimUI" class="form-check-label"></label>

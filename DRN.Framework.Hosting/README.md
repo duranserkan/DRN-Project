@@ -396,7 +396,7 @@ Use `[AllowAnonymous]` for public endpoints such as login. Authenticated endpoin
 
 For restricted enrollment or challenge access, use the Identity policies below. They add scheme and credential-state checks.
 
-Sample and Nexus register `Identity.BearerAndApplication` as their default through `AddIdentityApiEndpoints`. It tries bearer authentication first, then application cookies when no bearer token is present. An invalid bearer token does not fall back to cookies. See the [ASP.NET Core implementation](https://github.com/dotnet/aspnetcore/blob/v10.0.11/src/Identity/Core/src/IdentityServiceCollectionExtensions.cs#L176-L190).
+Sample and Nexus register `Identity.BearerAndApplication` as their default through `AddIdentityApiEndpoints`. It tries bearer authentication first, then application cookies when no bearer token is present. An invalid bearer token does not fall back to cookies. See the [ASP.NET Core implementation](https://github.com/dotnet/aspnetcore/blob/v11.0.0/src/Identity/Core/src/IdentityServiceCollectionExtensions.cs).
 
 #### Configuration
 
@@ -432,7 +432,7 @@ Shared MFA authorization does not require ASP.NET Core Identity or its database.
 
 Register an effective authentication, challenge, and forbid scheme through `AddAuthentication` or endpoint policies. With multiple schemes, select them explicitly. A missing challenge/forbid scheme causes a server configuration error (HTTP 500), not an authentication response. An app can start and serve `[AllowAnonymous]` endpoints without schemes.
 
-References: [MVC registration](https://github.com/dotnet/aspnetcore/blob/v10.0.11/src/Mvc/Mvc.Core/src/DependencyInjection/MvcCoreMvcCoreBuilderExtensions.cs), [scheme selection](https://github.com/dotnet/aspnetcore/blob/v10.0.11/src/Http/Authentication.Core/src/AuthenticationSchemeProvider.cs), [authentication errors](https://github.com/dotnet/aspnetcore/blob/v10.0.11/src/Http/Authentication.Core/src/AuthenticationService.cs).
+References: [MVC registration](https://github.com/dotnet/aspnetcore/blob/v11.0.0/src/Mvc/Mvc.Core/src/DependencyInjection/MvcCoreMvcCoreBuilderExtensions.cs), [scheme selection](https://github.com/dotnet/aspnetcore/blob/v11.0.0/src/Http/Authentication.Core/src/AuthenticationSchemeProvider.cs), [authentication errors](https://github.com/dotnet/aspnetcore/blob/v11.0.0/src/Http/Authentication.Core/src/AuthenticationService.cs).
 
 #### Renewal and assurance
 
@@ -446,7 +446,11 @@ services.AddDrnIdentityMfaPolicies();
 
 `AddDrnIdentityMfaPolicies` is in `DRN.Framework.Hosting.Identity`. `IdentityMfaPolicy.Enrollment` uses the Identity cookie/bearer composite. `BrowserEnrollment` and `Challenge` use application cookies only. Pass `identityApiScheme` to select an equivalent application-owned composite.
 
-`IdentityManagementControllerBase` uses API controller behavior: authentication failures return 401 or 403, and invalid request models return validation Problem Details before the action runs. Derived controllers must use attribute routes.
+`IdentityManagementControllerBase` and `IdentityPasswordControllerBase` use API controller behavior: invalid request models return validation Problem Details before the action runs, and derived controllers must use attribute routes. `IdentityManagementControllerBase` returns 401 or 403 on cookie authentication failures instead of redirecting.
+
+`IdentityPasswordControllerBase` applies `[AllowAnonymous]` to every action on derived controllers. Move actions that require authorization to a separate protected controller before upgrading. Adding `[Authorize]` to the derived class or action leaves it anonymously accessible.
+
+`IdentityPasswordControllerBase.Forgot` and `IdentityRegisterControllerBase.ResendConfirmationEmail` send emails only to the user's stored email from `GetEmailAsync(user)` and return HTTP 400 `ValidationProblemDetails` (`MissingEmail`) when no stored email exists. Under global MFA, `DrnSignInManager` ignores remembered-client cookies, including cookies issued before an upgrade. The login API also disables `rememberClient` when completing MFA.
 
 Derive custom sign-in managers from `DrnSignInManager<TUser>` to retain DRN's renewal behavior. When customizing `ConfigureSecurityStampValidatorOptions`, set callbacks before calling base. Omit `ConfigureIdentityRenewal` wiring only when Identity cookie renewal is unused.
 
@@ -499,9 +503,9 @@ Under the default Identity handlers, credential revocation depends on the creden
 | Application cookie | Rejected on the next request eligible for stamp validation: elapsed time since ticket issuance must be **greater than** `SecurityStampValidatorOptions.ValidationInterval`. This is request-driven, not a background deadline. |
 | Opaque bearer access token | Remains usable until its own expiration, unless the application adds rejection checks. Stamp rotation alone does not invalidate it. |
 
-Cookie timing follows [SecurityStampValidator](https://github.com/dotnet/aspnetcore/blob/v10.0.11/src/Identity/Core/src/SecurityStampValidator.cs); access-token timing follows [BearerTokenHandler](https://github.com/dotnet/aspnetcore/blob/v10.0.11/src/Security/Authentication/BearerToken/src/BearerTokenHandler.cs). Configured handlers, stores, validation intervals and token lifetimes can change these bounds.
+Cookie timing follows [SecurityStampValidator](https://github.com/dotnet/aspnetcore/blob/v11.0.0/src/Identity/Core/src/SecurityStampValidator.cs); access-token timing follows [BearerTokenHandler](https://github.com/dotnet/aspnetcore/blob/v11.0.0/src/Security/Authentication/BearerToken/src/BearerTokenHandler.cs). Configured handlers, stores, validation intervals and token lifetimes can change these bounds.
 
-`UpdateSecurityStampAsync`, factor enable/disable, authenticator-key reset, and password reset rotate the stamp. Recovery-code generation and redemption do **not**. To revoke sessions after recovery, rotate the stamp and account for outstanding access-token lifetime. See [UserManager](https://github.com/dotnet/aspnetcore/blob/v10.0.11/src/Identity/Extensions.Core/src/UserManager.cs).
+`UpdateSecurityStampAsync`, factor enable/disable, authenticator-key reset, and password reset rotate the stamp. Recovery-code generation and redemption do **not**. To revoke sessions after recovery, rotate the stamp and account for outstanding access-token lifetime. See [UserManager](https://github.com/dotnet/aspnetcore/blob/v11.0.0/src/Identity/Extensions.Core/src/UserManager.cs).
 
 #### Identity API MFA Setup Flow
 

@@ -1,70 +1,81 @@
 ---
 name: drn-domain-design
 description: "Model DRN aggregates, repository boundaries, contract DTOs, mapping, and paginated APIs."
-last-updated: 2026-11-29
+last-updated: 2026-12-04
 difficulty: advanced
 ---
 
 # Domain Design Patterns
 
-## Entity Design
+Model DRN applications across `Domain`, `Contract`, `Application`, `Infra`, and `Hosted` using installed package APIs. [Resolve the package version](../overview-drn-framework/SKILL.md#documentation-and-source-references)
 
-Use application-owned types and installed SharedKernel/EntityFramework APIs. [Resolve the package version](../overview-drn-framework/SKILL.md#documentation-and-source-references)
+For compiler enforcement, diagnostic IDs, and IDE refactorings covering these rules, see [DRN Roslyn](../drn-roslyn/SKILL.md).
 
-Use `SourceKnownEntity` for an entity and `AggregateRoot` for a repository root. Select the domain's existing `IAppId` and a unique entity byte for that partition. Annotate the concrete entity with the application-derived attribute and a member of its byte-backed enum. Keep an EF materialization constructor and enforce invariants in the domain constructor and mutation methods. Restrict setters. Use `AggregateRoot<TModel>` for a document model whose `Model` property maps to PostgreSQL `jsonb`. [SharedKernel identity](../drn-sharedkernel/SKILL.md#entity-base-class)
+## Entity And Aggregate Design
+
+- Derive entities from `SourceKnownEntity`, repository roots from `AggregateRoot`, and JSON document aggregates from `AggregateRoot<TModel>`.
+- Annotate each concrete entity with the domain's derived enum-backed entity attribute (`EntityTypeAttribute<TApp>`). Keep an EF materialization constructor, restrict setters, and enforce invariants in constructors and domain methods. [SharedKernel entity contract](../drn-sharedkernel/SKILL.md#entity-base-class)
+- Place each concrete entity and its Domain repository interface together in the singular entity-stem folder below its subdomain (for example `Sales/Order/OrderEntity.cs` and `Sales/Order/IOrderRepository.cs`).
+- Keep Domain grouping folders (`<Subdomain>/` or `<Domain>/<Subdomain>/`) folders-only. Use `<owner>/_Shared/` strictly for shared value objects.
+- Declare at least one direct `ProjectReference` from each Domain project to a recognized Contract project.
 
 ## EF Core Configuration
 
-Add a `DbSet<T>` and, when needed, an `IEntityTypeConfiguration<T>` in the context's assembly and namespace or a child namespace. Prefer attributes for simple mappings. Define relationships before navigation options such as `AutoInclude()`. Let DrnContext manage internal IDs, external identity, timestamps and lifecycle events. Keep computed external identity properties out of database columns. Follow the [prototype safeguards](../drn-entityframework/SKILL.md#prototype-mode) for ephemeral development databases.
+- Expose only `AggregateRoot` descendants through instance `DbSet<T>` properties on `DrnContext<TContext>`. Keep child entities behind aggregate boundaries and use `[SourceKnownPersistence(typeof(ChildEntity))]` when convention analysis needs membership without a `DbSet<T>`.
+- Prefer attributes for ordinary mappings. Place optional `IEntityTypeConfiguration<T>` (`*Config`) classes in `Databases/<owner>/Configurations/`.
+- Define relationships before navigation options such as `AutoInclude()`. Let `DrnContext` manage internal IDs, external identity, timestamps, and lifecycle events. Keep computed external identity properties unmapped. [DRN context layout](../drn-entityframework/SKILL.md#drncontext-pattern)
 
-## Repository Implementation
+## Services And Repositories
 
-Place the aggregate and its Domain repository contract together in the entity's stem folder. Use the owning context's flat persistence folders for Infra implementations. [DRN context layout](../drn-entityframework/SKILL.md#drncontext-pattern)
-
-Use transient `IDomainService` implementations for pure rules. Application services load and persist aggregates and may implement transient `ISourceKnownService<TEntity>`.
-
-Generate forwarding services in `Services/<owner>/`. Services and controllers can sit directly under the owner or in a feature subfolder with a matching namespace.
-
-Define `ISourceKnownRepository<TAggregate>` interfaces in Domain. Implement them in Infrastructure with `SourceKnownRepository<TContext, TAggregate>` and scoped DI. Use inherited `IEntityUtils` for identity, pagination, dates, cancellation and logging. Start custom queries from `EntitiesWithAppliedSettings()` to retain caller settings.
+- Mark pure, transient domain services with `IDomainService`. Keep repositories and I/O out of domain services. Load inputs in Application and pass domain values inward.
+- Register `IDomainService` and `ISourceKnownService<TEntity>` implementations as `Transient` (enforced by compiler and runtime). Repositories stay `Scoped`.
+- Place forwarding or use-case application services under `Services/<owner>/` (or a feature subfolder with matching namespace).
+- Implement Domain `ISourceKnownRepository<TAggregate>` contracts in `Infra/Databases/<owner>/Repositories/` using `SourceKnownRepository<TContext, TAggregate>`. Start custom queries from `EntitiesWithAppliedSettings()` to preserve filters, tracking, and includes.
 
 ```csharp
-public interface IUserRepository : ISourceKnownRepository<UserEntity> { }
+public interface IOrderRepository : ISourceKnownRepository<OrderEntity> { }
 
-[Scoped<IUserRepository>]
-public class UserRepository(ExampleDbContext context, IEntityUtils utils)
-    : SourceKnownRepository<ExampleDbContext, UserEntity>(context, utils), IUserRepository
+[Scoped<IOrderRepository>]
+public class OrderRepository(OrdersContext context, IEntityUtils utils)
+    : SourceKnownRepository<OrdersContext, OrderEntity>(context, utils), IOrderRepository
 {
-    protected override IQueryable<UserEntity> EntitiesWithAppliedSettings([CallerMemberName] string? caller = null) =>
+    protected override IQueryable<OrderEntity> EntitiesWithAppliedSettings([CallerMemberName] string? caller = null) =>
         base.EntitiesWithAppliedSettings(caller)
-            .Include(u => u.Profile)
-            .ThenInclude(p => p.Address);
+            .Include(o => o.Lines);
 }
 ```
 
-Validate external GUIDs against the entity type and application partition at the repository boundary. Let the parser enforce the selected format. [Repository contracts](../drn-sharedkernel/SKILL.md#repository-contract)
+- Validate external GUIDs against the entity type and application partition at the repository boundary. [Validation approaches](../drn-sharedkernel/SKILL.md#validation-approaches)
 
-## Contract Layer
+## Contract Layer And DTO Mapping
 
-Keep Contract projects dependent only on SharedKernel. Put DTOs, value models, explicit public `*Request`/`*Response` messages, shared constants, and shared application enums there. Keep entities, repository interfaces, domain services, and `[DomainOnly]` enums in Domain. Resolve the installed `DRN.Framework.SharedKernel` package's `CONVENTIONS.md` through the [version-matched framework reference procedure](../overview-drn-framework/SKILL.md#documentation-and-source-references) for folders-only Domain grouping, subdomain `_Shared` value objects, `[AllowZero]` enum rules, and canonical Domain, Subdomain, project stem, and role stem definitions (**Terminology**).
-
-## DTO Mapping Rules
-
-Keep internal `Dto` types derived from `Dto` in the owning Contract `(Domain, Subdomain)` entity-stem folder, passing the optional entity to populate GUID identity and timestamps. Use `required` init properties for entity-specific data.
+- Keep Contract projects dependent only on `DRN.Framework.SharedKernel`. Put internal `Dto` classes, value models, explicit public `*Request`/`*Response` contracts, shared constants, and shared enums in Contract. Keep `[DomainOnly]` enums in Domain.
+- Place each `Dto` and its entity-owned `*Request`/`*Response` messages in the owning singular entity-stem folder (`Sales/Order/OrderDto.cs`). Put cross-entity messages at subdomain scope and declare overrides or shared messages with `DrnContractMessage`.
+- Pass the optional entity to the `Dto` base constructor for GUID identity and timestamps, and use `required` init properties for entity-specific data:
 
 ```csharp
 // Contract
-public class CategoryDto(SourceKnownEntity? entity = null) : Dto(entity)
+public sealed class OrderDto(SourceKnownEntity? entity = null) : Dto(entity)
 {
-    public required string Name { get; init; }
+    public required string Number { get; init; }
 }
 ```
 
-In Domain, override `SourceKnownEntity.ToDto()` covariantly with `public override CategoryDto ToDto() => new(this) { Name = Name };`. Application services deriving from `SourceKnownService<TEntity, TResponse>` or `SourceKnownService<TEntity, TResponse, TCreateRequest>` implement `CreateResponseCoreAsync` (and may override `CreateResponsesCoreAsync` to batch async enrichment), and write-capable services also implement `CreateEntityCoreAsync`. Select only fields needed by consumers. Preserve each mapped property's Personal and Sensitive classifications on both DTOs and Contract `*Response` projections, including when renaming fields. A metadata-only mapper can return `new(this)`. Map writable request fields through domain constructors or operations so invariants run on every path.
+- In Domain, covariantly override `SourceKnownEntity.ToDto()` (`public override OrderDto ToDto() => new(this) { Number = Number };`). Metadata-only mappers may return `new(this)`.
+- Derive read services from `SourceKnownService<TEntity, TResponse>` and implement `CreateResponseCoreAsync`. Override `CreateResponsesCoreAsync` to batch enrichment. The write-capable `SourceKnownService<TEntity, TResponse, TCreateRequest>` also requires `CreateEntityCoreAsync`.
+- Preserve every positive `[Personal]` and `[Sensitive]` classification on projected `Dto` and Contract `*Response` properties, including renamed fields and nested/LINQ projections. Review indirect local/helper mappings manually because static tracking is bounded.
+- Map writable request fields through domain constructors or operations so invariants execute on every path.
 
 ## API Integration
 
-Use explicit Contract `*Request` and `*Response` types on public endpoints instead of returning, accepting, inheriting from, or nesting a `Dto` (DRNDTO005 and DRNDTO006). Route-only GETs need no empty request body, and 204 responses need no response body. Apply `[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]` on strict Request types to reject unexpected caller fields, and use nullable properties where presence must be tracked. Keep entity-owned messages beside their DTO. Use `DrnContractMessage` for explicit ownership or shared messages (DRNDTO004).
+- Use explicit Contract `*Request` and `*Response` types on public endpoints. Never return, accept, inherit from, or nest a `Dto` or persistence type. Route-only GETs and 204 responses need no empty wrappers.
+- Apply `[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]` on strict Request types to reject unexpected caller fields. Explicitly validate enum inputs (for example via allowlist or `Enum.IsDefined`) because JSON and model binding still accept undefined integers.
+- Use paged collection endpoints by default: accept `PaginationOptions` for flat initial GET (`GET Paginate`) and `PaginationRequest` for query or POST continuation. Delegate item projection through `ISourceKnownService<TEntity, TResponse>` in a `SourceKnown*Controller` and map custom pages with `result.ToModel(...)` or `CreateResponsesAsync`.
+- Use `EntityCreatedFilter.After`, `Before`, `Between`, or `Outside` for creation-date filtering (inclusive by default) to preserve 250 ms ID tick precision.
 
-Use paged collection endpoints by default. Accept `PaginationOptions` from the query for flat initial GET (`GET Paginate`) and `PaginationRequest` for query or POST continuation (`GET` root and `POST Paginate`). For an individual item accept a GUID and delegate response mapping through `ISourceKnownService<TEntity, TResponse>` in a service-backed `SourceKnown*Controller`. Map custom pages with `result.ToModel(...)` or `CreateResponsesAsync`. Enumerate the full dataset only when explicitly requested.
+## Related Skills
 
-Use `EntityCreatedFilter.After`, `Before`, `Between` or `Outside` for creation dates. Boundaries default to inclusive. Keep date logic in the shared filter to preserve ID tick precision. Once mapping and registration are in place, follow the repository's migration and execution gates.
+- [SharedKernel](../drn-sharedkernel/SKILL.md)
+- [EntityFramework](../drn-entityframework/SKILL.md)
+- [Hosting](../drn-hosting/SKILL.md)
+- [DRN Roslyn](../drn-roslyn/SKILL.md)

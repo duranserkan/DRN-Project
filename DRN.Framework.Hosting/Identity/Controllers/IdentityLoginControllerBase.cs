@@ -68,7 +68,7 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
         if (result.RequiresTwoFactor)
         {
             if (!string.IsNullOrEmpty(login.TwoFactorCode))
-                result = await _signInManager.TwoFactorAuthenticatorSignInAsync(login.TwoFactorCode, isPersistent, rememberClient: isPersistent);
+                result = await _signInManager.TwoFactorAuthenticatorSignInAsync(login.TwoFactorCode, isPersistent, rememberClient: !isMfaEnforced && isPersistent);
             else if (!string.IsNullOrEmpty(login.TwoFactorRecoveryCode))
                 result = await _signInManager.TwoFactorRecoveryCodeSignInAsync(login.TwoFactorRecoveryCode);
         }

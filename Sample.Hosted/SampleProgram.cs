@@ -3,6 +3,9 @@ using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.Utils.Logging;
 using DRN.Framework.Utils.Settings;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Options;
+using Sample.Domain.SampleIdentity.Users;
 
 namespace Sample.Hosted;
 
@@ -15,6 +18,15 @@ public class SampleProgram : DrnProgramBase<SampleProgram>, IDrnProgram
 
     protected override Task AddServicesAsync(WebApplicationBuilder builder, IAppSettings appSettings, IScopedLog scopedLog)
         => Task.FromResult(builder.Services.AddSampleHostedServices(appSettings));
+
+    protected override async Task ValidateServicesAsync(WebApplication application, IScopedLog scopeLog)
+    {
+        await base.ValidateServicesAsync(application, scopeLog);
+        await using var scope = application.Services.CreateAsyncScope();
+        var signIn = scope.ServiceProvider.GetRequiredService<IOptions<IdentityOptions>>().Value.SignIn;
+        if (signIn.RequireConfirmedAccount || signIn.RequireConfirmedEmail)
+            scope.ServiceProvider.GetRequiredService<IEmailSender<SampleUser>>();
+    }
 
     protected override void ConfigureSwaggerOptions(DrnProgramSwaggerOptions options, IAppSettings appSettings)
     {

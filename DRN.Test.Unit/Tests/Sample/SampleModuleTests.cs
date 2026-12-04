@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
+using Sample.Domain.SampleIdentity.Users;
 using Sample.Hosted;
 using Sample.Infra.Databases.DrnDataProtection;
 
@@ -14,6 +15,31 @@ namespace DRN.Test.Unit.Tests.Sample;
 
 public class SampleModuleTests
 {
+    [Theory]
+    [DataInlineUnit(false, false, false)]
+    [DataInlineUnit(true, false, false)]
+    [DataInlineUnit(false, true, false)]
+    [DataInlineUnit(true, true, true)]
+    public void Required_Email_Confirmation_Should_Resolve_Only_A_Configured_Sender(
+        DrnTestContextUnit context, bool requireAccount, bool requireEmail, bool hasTransport, IAppSettings settings)
+    {
+        settings.Features.Returns(new DrnAppFeatures());
+        context.ServiceCollection.AddSampleHostedServices(settings);
+        context.ServiceCollection.PostConfigure<IdentityOptions>(options =>
+        {
+            options.SignIn.RequireConfirmedAccount = requireAccount;
+            options.SignIn.RequireConfirmedEmail = requireEmail;
+        });
+        if (hasTransport)
+            context.ServiceCollection.AddSingleton(Substitute.For<Microsoft.AspNetCore.Identity.UI.Services.IEmailSender>());
+
+        Action resolve = () => context.GetRequiredService<IEmailSender<SampleUser>>();
+        if ((requireAccount || requireEmail) && !hasTransport)
+            resolve.Should().Throw<ConfigurationException>().WithMessage("*email sender*");
+        else
+            resolve.Should().NotThrow();
+    }
+
     [Theory]
     [DataInlineUnit]
     public void AddSampleHostedServices_Should_Expose_Cookie_ClaimsIssuer_Through_ScopedUser_And_ScopeContext(

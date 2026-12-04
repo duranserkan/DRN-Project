@@ -1,4 +1,5 @@
 using DRN.Framework.Utils.Auth.MFA;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
@@ -6,9 +7,22 @@ namespace Sample.Hosted.Extensions;
 
 public static class PageModelExtensions
 {
-    public static async Task<IActionResult> RedirectToEnableAuthenticator(this PageModel pageModel, SignInManager<SampleUser> signInManager, SampleUser user)
+    public static readonly TimeSpan PartialMfaCookieLifetime = TimeSpan.FromMinutes(5);
+
+    public static AuthenticationProperties CreatePartialMfaCookieProperties(TimeProvider timeProvider) => new()
     {
-        await signInManager.SignInAsync(user, false, authenticationMethod: MfaClaimValues.MfaSetupRequired);
+        AllowRefresh = false,
+        ExpiresUtc = timeProvider.GetUtcNow().Add(PartialMfaCookieLifetime),
+        IsPersistent = false
+    };
+
+    public static async Task<IActionResult> RedirectToEnableAuthenticator(
+        this PageModel pageModel,
+        SignInManager<SampleUser> signInManager,
+        SampleUser user,
+        TimeProvider timeProvider)
+    {
+        await signInManager.SignInAsync(user, CreatePartialMfaCookieProperties(timeProvider), MfaClaimValues.MfaSetupRequired);
 
         return pageModel.RedirectToPage(Get.Page.User.Management.EnableAuthenticator);
     }

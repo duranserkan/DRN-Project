@@ -2,20 +2,23 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ## Version 0.11.0
 
-Targets .NET 11.
-
 ### Breaking Changes
 
 *   **Target framework**: Requires .NET 11.
-*   **Unique context options**: `NpgsqlDbContextOptionsAttribute`, `NpgsqlPerformanceSettingsAttribute`, `DrnContextDefaultsAttribute`, and `DrnContextPerformanceDefaultsAttribute` now use `AllowMultiple = false`. Derived-context declarations replace inherited ones of the same type, and multiple instances of the same options attribute type throw `ConfigurationException`.
-*   **Sealed defaults attributes**: `DrnContextDefaultsAttribute` and `DrnContextPerformanceDefaultsAttribute` are now sealed. Derive custom attributes from `NpgsqlDbContextOptionsAttribute` or `NpgsqlPerformanceSettingsAttribute` instead.
-*   **Transitive analyzers** apply SharedKernel classification errors (`DRNCLASSIFICATION*`) and application convention warnings (`DRNPERSISTENCE007`/`008`/`009`, `DRNSTRUCTURE006`/`007`, `DRNREPOSITORY004`, `DRNOWNERSHIP003`). Put contexts and their options directly in `Databases/<owner>/`. Keep EF configurations in `Configurations/`, repository implementations in `Repositories/`, and migrations, designers and snapshots in `Migrations/`. Each directory is flat. Concrete application contexts implement `IDrnContext`. Concrete `DrnContext` classes directly declare a custom `NpgsqlDbContextOptionsAttribute` descendant (`<ContextName>*Options[Attribute]`) and expose aggregate roots through their `DbSet` properties. Assigned aggregates require a concrete `SourceKnownRepository` implementation.
+*   **Context options attributes**: `DrnContextDefaultsAttribute` and `DrnContextPerformanceDefaultsAttribute` are now sealed (derive custom attributes from `NpgsqlDbContextOptionsAttribute` or `NpgsqlPerformanceSettingsAttribute`). All four options attributes use `AllowMultiple = false`, so derived declarations replace inherited ones of the same type and duplicate instances throw `ConfigurationException`.
+*   **Transitive analyzers**: SharedKernel classification errors (`DRNCLASSIFICATION*`) and persistence convention warnings (`DRNPERSISTENCE*`, `DRNREPOSITORY*`, `DRNSTRUCTURE*`, `DRNOWNERSHIP*`) apply transitively to EF projects. See SharedKernel `CONVENTIONS.md` and `CONVENTION-DIAGNOSTICS.md`.
 
 ### New Features
 
-* Migration scaffolding uses the declared project root namespace to locate the context when the assembly has a different name.
+*   **Convention persistence metadata**: Added `SourceKnownPersistenceAttribute` to declare context entity inclusion or exclusion for convention analysis without changing the EF model.
 
-*   **Convention persistence metadata**: Added `SourceKnownPersistenceAttribute` to record context and entity inclusion or exclusion for convention analysis without changing the EF model.
+### Changed
+
+*   **PostgreSQL defaults**: Updated Npgsql context defaults to PostgreSQL 19.0. Override `SetPostgresVersion` in a custom `NpgsqlDbContextOptionsAttribute` when targeting older PostgreSQL servers.
+
+### Bug Fixes
+
+*   **Migration scaffolding**: Uses the project's `RootNamespace` to resolve migration namespaces when it differs from the assembly name.
 
 ## Version 0.10.0
 

@@ -1,7 +1,7 @@
 ---
 name: basic-code-review
 description: Use when reviewing code changes, pull requests, staged diffs, or self-reviewing work for security, correctness, clarity, simplicity, performance, breaking changes, and missing verification.
-last-updated: 2026-11-14
+last-updated: 2026-12-04
 difficulty: intermediate
 ---
 
@@ -49,7 +49,7 @@ Resolve contradictions with TRIZ first. Then evaluate every change in order:
 
 ## Diagnostic Suppressions
 
-Check [explicit user approval](../../../AGENTS.md#convention-exceptions) for any proposed downgrade, weaker enforcement, or convention deviation. Report a missing or out-of-scope approval as a blocking finding. Check build settings, severity overrides, exclusions and source suppressions as well as the code.
+Check that changes respect the repository's `.editorconfig` and compiler/style enforcement settings (`TreatWarningsAsErrors`, `EnforceCodeStyleInBuild`, `IDE*`/`CA*`, and linter rules). Check [explicit user approval](../../../AGENTS.md#convention-exceptions) for any proposed downgrade, weaker enforcement, or convention deviation. Report a missing or out-of-scope approval as a blocking finding. Check `.editorconfig`, build settings, severity overrides, exclusions and source suppressions as well as the code.
 
 For an approved suppression, prefer an attribute on the narrowest applicable member. In C#, use `[SuppressMessage]` with the exact rule ID and a concrete `Justification`. Use the containing method for local-variable diagnostics. Use `#pragma warning disable` only when attributes cannot suppress the diagnostic at the required location. Explain why and restore it immediately afterward. Preserve instance getters used by reflection and interface dispatch coverage.
 

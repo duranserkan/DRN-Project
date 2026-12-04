@@ -9,7 +9,5 @@ Read the profile-declared framework testing set first, in its declared order. Ap
 
 *Read portable testing skills:*
    - Read file: `.agent/skills/test-integration/SKILL.md`
-   - Read file: `.agent/skills/test-integration-api/SKILL.md`
-   - Read file: `.agent/skills/test-integration-db/SKILL.md`
    - Read file: `.agent/skills/test-performance/SKILL.md`
    - Read file: `.agent/skills/test-unit/SKILL.md`

@@ -14,37 +14,20 @@ public static class IdentitySettings
     public const string AllowedUserNameCharacters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._@+";
     public const int MinPasswordLength = 8;
 
-
-    public static readonly UserOptions UserOptions = new()
+    public static void ApplyDefaults(IdentityOptions options)
     {
-        RequireUniqueEmail = true,
-        AllowedUserNameCharacters = AllowedUserNameCharacters
-    };
+        options.User.RequireUniqueEmail = true;
+        options.User.AllowedUserNameCharacters = AllowedUserNameCharacters;
 
-    public static readonly PasswordOptions PasswordOptions = new()
-    {
-        RequireDigit = true,
-        RequireUppercase = true,
-        RequireLowercase = true,
-        RequiredLength = MinPasswordLength,
-        RequiredUniqueChars = 1,
-        RequireNonAlphanumeric = true
-    };
+        options.Password.RequireDigit = true;
+        options.Password.RequireUppercase = true;
+        options.Password.RequireLowercase = true;
+        options.Password.RequiredLength = MinPasswordLength;
+        options.Password.RequiredUniqueChars = 1;
+        options.Password.RequireNonAlphanumeric = true;
 
-    public static readonly LockoutOptions LockoutOptions = new()
-    {
-        MaxFailedAccessAttempts = 3,
-        AllowedForNewUsers = true,
-        DefaultLockoutTimeSpan = TimeSpan.FromMinutes(1)
-    };
-
-    public static readonly SignInOptions SignInOptions = new()
-    {
-        RequireConfirmedAccount = true,
-        RequireConfirmedEmail = true,
-        RequireConfirmedPhoneNumber = true
-    };
-
-    public static readonly StoreOptions StoreOptions = new();
-    public static readonly TokenOptions TokenOptions = new();
+        options.Lockout.MaxFailedAccessAttempts = 3;
+        options.Lockout.AllowedForNewUsers = true;
+        options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(1);
+    }
 }

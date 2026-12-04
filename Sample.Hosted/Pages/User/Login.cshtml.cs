@@ -1,22 +1,28 @@
 using System.ComponentModel.DataAnnotations;
 using DRN.Framework.SharedKernel.Attributes;
+using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Options;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 using Sample.Hosted.Extensions;
-using Sample.Hosted.Settings;
 
 namespace Sample.Hosted.Pages.User;
 
 [AllowAnonymous]
-public class LoginModel(SignInManager<SampleUser> signInManager, UserManager<SampleUser> userManager, IdentityConfig identityConfig) : PageModel
+public class LoginModel(
+    SignInManager<SampleUser> signInManager,
+    UserManager<SampleUser> userManager,
+    IOptions<AuthorizationOptions> authorizationOptions,
+    TimeProvider timeProvider,
+    AuthenticationClaimConfig claimConfig) : PageModel
 {
     [BindProperty]
     public LoginInput Input { get; set; } = new();
 
     public IActionResult OnGet(string? returnUrl = null)
     {
-        if (ScopeContext.Authenticated)
+        if (HasSatisfiedLoginPolicy())
             return RedirectToPage(Get.Page.Root.Home);
 
         Input = new LoginInput
@@ -28,78 +34,91 @@ public class LoginModel(SignInManager<SampleUser> signInManager, UserManager<Sam
 
     public async Task<IActionResult> OnPostAsync()
     {
-        if (!ModelState.IsValid) return Page();
+        if (!ModelState.IsValid)
+            return Page();
 
         var user = await userManager.FindByEmailAsync(Input.Email);
         if (user == null)
             return ReturnInvalidAttempt();
 
-        var userLoginValidation = await ValidateUserLoginAsync(user);
-        if (userLoginValidation.LockedOut)
-            return RedirectToPage(Get.Page.User.Lockout);
-        if (!userLoginValidation.PasswordValid)
-            return ReturnInvalidAttempt();
+        if (!await signInManager.CanSignInAsync(user))
+            return await HandleDisallowedSignInAsync(user);
 
-        var missingConfirmations = new List<string>();
-
-        // DefaultUserConfirmation only checks email for RequireConfirmedAccount
-        var isEmailConfirmationRequired = identityConfig.RequireConfirmedAccount || identityConfig.RequireConfirmedEmail;
-        var isEmailUnconfirmed = !await userManager.IsEmailConfirmedAsync(user);
-        if (isEmailConfirmationRequired && isEmailUnconfirmed)
-            missingConfirmations.Add("email");
-
-        var isPhoneConfirmationRequired = identityConfig.RequireConfirmedPhoneNumber;
-        var isPhoneUnconfirmed = !await userManager.IsPhoneNumberConfirmedAsync(user);
-        if (isPhoneConfirmationRequired && isPhoneUnconfirmed)
-            missingConfirmations.Add("phone number");
-
-        if (missingConfirmations.Count > 0)
+        var twoFactorEnabled = await userManager.GetTwoFactorEnabledAsync(user);
+        if (!twoFactorEnabled) // enforce MFA
         {
-            var missingText = string.Join(" and ", missingConfirmations);
-            ModelState.AddModelError(string.Empty, $"Confirmation is required to log in. Please confirm your {missingText}.");
-            return Page();
+            var passwordCheck = await signInManager.CheckPasswordSignInAsync(user, Input.Password, lockoutOnFailure: true);
+            if (passwordCheck.IsLockedOut)
+                return RedirectToPage(Get.Page.User.Lockout);
+            if (!passwordCheck.Succeeded)
+                return ReturnInvalidAttempt();
+
+            return await this.RedirectToEnableAuthenticator(signInManager, user, timeProvider);
         }
 
-        if (!userLoginValidation.TwoFactorEnabled) //enforce Mfa
-            return await this.RedirectToEnableAuthenticator(signInManager, user);
-
-        var result = await signInManager.PasswordSignInAsync(Input.Email, Input.Password, Input.RememberMe, lockoutOnFailure: true);
+        var result = await signInManager.PasswordSignInAsync(user, Input.Password, Input.RememberMe, lockoutOnFailure: true);
+        if (result.IsLockedOut)
+            return RedirectToPage(Get.Page.User.Lockout);
         if (!result.RequiresTwoFactor)
             return ReturnInvalidAttempt();
 
-        await signInManager.SignInAsync(user, false, authenticationMethod: MfaClaimValues.MfaInProgress);
+        await signInManager.SignInAsync(user, PageModelExtensions.CreatePartialMfaCookieProperties(timeProvider), MfaClaimValues.MfaInProgress);
 
         Input.ReturnUrl = Url.IsLocalUrl(Input.ReturnUrl) ? Input.ReturnUrl : string.Empty;
         return RedirectToPage(Get.Page.User.LoginWith2Fa, new { Input.ReturnUrl, Input.RememberMe });
     }
 
-    public record UserLoginValidation(bool LockedOut,
-        [property: Sensitive(false, Justification = "Password verification outcome, not the password.")] bool PasswordValid,
-        bool TwoFactorEnabled);
+    private bool HasSatisfiedLoginPolicy()
+    {
+        if (User?.Identity?.IsAuthenticated != true)
+            return false;
 
-    private async Task<UserLoginValidation> ValidateUserLoginAsync(SampleUser user)
+        var isMfaEnforced = MfaAuthorization.IsMfaEnforced(authorizationOptions.Value);
+        return isMfaEnforced
+            ? MfaPrincipal.IsCompleted(User, claimConfig)
+            : !MfaPrincipal.IsRestricted(User);
+    }
+
+    private async Task<IActionResult> HandleDisallowedSignInAsync(SampleUser user)
     {
         if (await userManager.IsLockedOutAsync(user))
-            return new UserLoginValidation(true, false, false);
+            return RedirectToPage(Get.Page.User.Lockout);
 
         var passwordValid = await userManager.CheckPasswordAsync(user, Input.Password);
         if (!passwordValid)
         {
-            if (userManager.SupportsUserLockout)
+            if (userManager.SupportsUserLockout && await userManager.GetLockoutEnabledAsync(user))
             {
                 var accessFailedResult = await userManager.AccessFailedAsync(user);
-                if (!accessFailedResult.Succeeded)
-                    return new UserLoginValidation(false, false, false);
-
-                if (await userManager.IsLockedOutAsync(user))
-                    return new UserLoginValidation(true, false, false);
+                if (accessFailedResult.Succeeded && await userManager.IsLockedOutAsync(user))
+                    return RedirectToPage(Get.Page.User.Lockout);
             }
 
-            return new UserLoginValidation(false, false, false);
+            return ReturnInvalidAttempt();
         }
 
-        var twoFactorEnabled = await userManager.GetTwoFactorEnabledAsync(user);
-        return new UserLoginValidation(false, true, twoFactorEnabled);
+        var missingConfirmations = await GetMissingConfirmationsAsync(user);
+        var errorMessage = missingConfirmations.Count > 0
+            ? $"Confirmation is required to log in. Please confirm your {string.Join(" and ", missingConfirmations)}."
+            : "Sign-in is not allowed for this account.";
+        ModelState.AddModelError(string.Empty, errorMessage);
+        return Page();
+    }
+
+    private async Task<List<string>> GetMissingConfirmationsAsync(SampleUser user)
+    {
+        List<string> missingConfirmations = [];
+
+        // DefaultUserConfirmation only checks email for RequireConfirmedAccount
+        var signIn = signInManager.Options.SignIn;
+        var isEmailConfirmationRequired = signIn.RequireConfirmedAccount || signIn.RequireConfirmedEmail;
+        if (isEmailConfirmationRequired && !await userManager.IsEmailConfirmedAsync(user))
+            missingConfirmations.Add("email");
+
+        if (signIn.RequireConfirmedPhoneNumber && !await userManager.IsPhoneNumberConfirmedAsync(user))
+            missingConfirmations.Add("phone number");
+
+        return missingConfirmations;
     }
 
     private PageResult ReturnInvalidAttempt()

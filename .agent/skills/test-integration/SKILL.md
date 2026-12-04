@@ -1,38 +1,65 @@
 ---
 name: test-integration
-description: Use when choosing or reviewing integration tests for API pipelines, database behavior, external dependencies, containers, serialization, middleware, or end-to-end component boundaries.
-last-updated: 2026-11-13
-difficulty: basic
+description: Use when writing or reviewing integration tests for API pipelines, endpoints, auth, outbound HTTP, databases, repositories, migrations, or concurrency.
+last-updated: 2026-12-04
+difficulty: intermediate
 ---
 
 # Integration Testing
 
-> Portable integration-test router. Load repository-profile testing rules and scoped framework testing skills first when present.
+> Portable integration-testing guidance for API pipelines and database components. Load repository-profile and framework testing skills first when present.
 
-## Choose the Narrowest Honest Integration
+## Choose The Narrowest Honest Integration
 
-| Need | Use | Skill |
-|---|---|---|
-| Controllers, endpoints, auth, middleware, serialization, route bindings | API or web-application factory test | [test-integration-api](../test-integration-api/SKILL.md) |
-| Repositories, ORM mapping, SQL, interceptors, transactions, concurrency | Database-backed component test | [test-integration-db](../test-integration-db/SKILL.md) |
-| Outbound HTTP behavior | HTTP client test double at transport boundary | [test-integration-api](../test-integration-api/SKILL.md) |
-| Message bus, queue, cache, object storage | Real container or approved local emulator | Repository-specific skill |
+| Need | Integration boundary |
+|---|---|
+| Controllers, endpoints, auth, middleware, serialization, route bindings | API test via the repository's web test host |
+| Repositories, ORM mapping, SQL, interceptors, transactions, concurrency | Database-backed component test without full web stack |
+| Outbound HTTP behavior | Transport-boundary HTTP test double with real app pipeline |
+| Message bus, queue, cache, object storage | Real container or approved local emulator |
 
-Use parameterized tests when the setup and assertions are genuinely the same across rows. Request heavyweight fixtures or containers only when the test needs them.
+- Use parameterized tests when setup and assertions match across rows. Do not merge structurally different behaviors solely to reduce test count.
+- Request containers or full hosts only when needed.
+- Run integration tests only after unit tests pass and with explicit execution permission.
 
-## Setup Rules
+## API Integration Testing
 
-- API/E2E: start the application through the repository's approved test host and bind external dependencies through test configuration.
-- DB/component: register only the services under test and apply migrations/schema setup explicitly.
-- Run integration tests only after unit tests pass and the user explicitly permits integration execution.
-- Do not merge structurally different behaviors merely to reduce test count.
+### Test Client And Pipeline
+
+- Exercise the real request pipeline through the local test-host abstraction (such as `WebApplicationFactory<TProgram>` in ASP.NET Core).
+- Assert exact status codes, response shapes, and relevant headers. A 2xx status alone does not prove the contract.
+- Prefer the repository's authenticated-client helper over hand-crafting cookies, claims, or tokens in each test.
+
+### Outbound HTTP Dependencies
+
+- Mock downstream services at the transport boundary while keeping the application pipeline real.
+- Assert the application's documented failure response rather than assuming every downstream error maps to HTTP 502.
+
+### Route Validation
+
+- Validate route metadata without a full host only when metadata itself is under test. Otherwise send real requests so middleware, filters, serialization, and auth run.
+- API discovery can mix controller and minimal endpoints. Type-check action descriptors before reading controller-specific metadata.
+
+### Isolation
+
+- Use test-specific configuration for connection strings, secrets, external URLs, and feature flags.
+- Prevent tests from launching local development dependencies that collide with test containers.
+- Reset database, queue, cache, or filesystem state deterministically, and wait on observable conditions rather than fixed sleeps.
+
+## Database Component Testing
+
+- Start or bind the database through the repository's approved test fixture and apply migrations or schema setup explicitly when the full host is not used.
+- Register only the infrastructure and application services required by the component under test.
+- Create an entity through its public contract, persist it, and read it back through a separate context or scope. Reading the same tracked instance does not prove persistence.
+- Test optimistic concurrency using separate scopes, contexts, sessions, or connections. Assert the exact conflict contract exposed by the repository, not merely an ORM exception type unless that exception is the public contract.
+- Clean data deterministically between tests.
 
 ## Composed Decisions
 
-Apply [MC/DC fixture rules](../test-unit/SKILL.md#composed-decisions) to composed authorization, tenant isolation, soft-delete, filtering, validation, and feature-gate decisions. Validate fixture truth tables before invoking the boundary. Assert the exact result and cover distinct integration interactions.
+Apply [MC/DC fixture rules](../test-unit/SKILL.md#composed-decisions) to composed authorization, tenant isolation, soft-delete, query-predicate, validation, middleware, and feature-gate decisions. Validate fixture truth tables before invoking the boundary, assert exact status or result membership, and add interaction cases only when independent condition pairs cannot cover distinct pipeline or SQL-translation behavior.
 
-## Related
+## Related Skills
 
-- [test-integration-api](../test-integration-api/SKILL.md)
-- [test-integration-db](../test-integration-db/SKILL.md)
 - [test-unit](../test-unit/SKILL.md)
+- [test-performance](../test-performance/SKILL.md)
+- [basic-code-review](../basic-code-review/SKILL.md)

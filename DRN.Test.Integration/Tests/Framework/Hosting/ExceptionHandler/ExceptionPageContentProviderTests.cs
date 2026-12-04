@@ -34,12 +34,18 @@ public class ExceptionPageContentProviderTests
             .And.Contain($"src=\"{pathBase}/_content/DRN.Framework.Hosting/js/error-page.js\"")
             .And.Contain("Nonce=\"error-page-test-nonce\"")
             .And.NotContain("~/_content/");
-        if (!compilation)
+        if (compilation)
+            result.Content.Should().Contain("id=\"frame1\"").And.Contain("data-frameId=\"frame1\"")
+                .And.Contain("id=\"frame2\"").And.Contain("data-frameId=\"frame2\"")
+                .And.Contain("<ol start=\"4\" class=\"collapsible\">");
+        else
             result.Content.Should().Contain($"src=\"{pathBase}/_content/DRN.Framework.Hosting/jsoneditor/json-editor.js\"");
     }
 
     private sealed class TestCompilationException : Exception, ICompilationException
     {
-        public IEnumerable<CompilationFailure> CompilationFailures => [];
+        public IEnumerable<CompilationFailure> CompilationFailures => new[] { "first.cshtml", "second.cshtml" }
+            .Select(file => new CompilationFailure(file, string.Join(Environment.NewLine, "before", "line 2", "line 3", "after"),
+                "generated source", [new DiagnosticMessage("error", "error", file, 2, 0, 3, 1)]));
     }
 }

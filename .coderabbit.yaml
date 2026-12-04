@@ -276,7 +276,6 @@ knowledge_base:
       - ".agent/skills/basic-git-conventions/SKILL.md"
       - ".agent/skills/overview-github-actions/SKILL.md"
       - ".agent/skills/overview-drn-framework/SKILL.md"
-      - ".agent/skills/overview-drn-testing/SKILL.md"
       - ".agent/skills/drn-*/SKILL.md"
       - ".agent/skills/test-*/SKILL.md"
       - ".agent/skills/frontend-*/SKILL.md"

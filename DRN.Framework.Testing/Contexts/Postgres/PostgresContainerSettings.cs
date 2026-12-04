@@ -6,8 +6,8 @@ namespace DRN.Framework.Testing.Contexts.Postgres;
 public class PostgresContainerSettings
 {
     private const string InitialDefaultImage = "postgres";
-    private const string InitialDefaultVersion = "18.7-alpine3.24";
-    private const string InitialDefaultDigest = "sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015";
+    private const string InitialDefaultVersion = "19.0-alpine3.24";
+    private const string InitialDefaultDigest = "sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f";
 
     public static string DefaultImage { get; set; } = InitialDefaultImage;
     public static string DefaultVersion { get; set; } = InitialDefaultVersion;

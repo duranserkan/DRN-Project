@@ -33,11 +33,7 @@ public static class NexusModule
 
     private static Action<IdentityOptions> ConfigureIdentity(IAppSettings settings) => options =>
     {
-        options.User = IdentitySettings.UserOptions;
-        options.Password = IdentitySettings.PasswordOptions;
-        options.Lockout = IdentitySettings.LockoutOptions;
-        options.Tokens = IdentitySettings.TokenOptions;
-        options.Stores = IdentitySettings.StoreOptions;
+        IdentitySettings.ApplyDefaults(options);
 
         var config = settings.Get<NexusIdentityConfig>("Identity") ?? new NexusIdentityConfig();
         options.SignIn.RequireConfirmedAccount = config.RequireConfirmedAccount;

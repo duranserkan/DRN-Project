@@ -24,14 +24,15 @@
 else
 {
     <p>Scan the QR code with your authenticator app:</p>
-    <img src="data:image/png;base64,@Html.Raw(Model.GenerateQrCodeImageAsBase64())" style="max-width: 200px; max-height: 200px;" alt="QR Code"/>
+    <img src="data:image/png;base64,@Model.GenerateQrCodeImageAsBase64()" style="max-width: 200px; max-height: 200px;" alt="QR Code"/>
 
     <p>Or enter this code manually:</p>
     <code>@Model.SharedKey</code>
 
     <form method="post" asp-page-handler="Verify">
+        <div asp-validation-summary="ModelOnly" class="text-danger" role="alert"></div>
         <div class="form-floating mb-3">
-            <input asp-for="QrCodeVerify.Code" class="form-control"/>
+            <input asp-for="QrCodeVerify.Code" class="form-control" placeholder="Verification Code" autocomplete="one-time-code"/>
             <label asp-for="QrCodeVerify.Code"></label>
             <span asp-validation-for="QrCodeVerify.Code" class="text-danger"></span>
         </div>

@@ -76,6 +76,8 @@ The root stack serves Sample over HTTP at http://localhost:5998. It does not pub
 
 ## Existing data and migration
 
+Fresh PostgreSQL stacks use `postgres:19.0-alpine3.24` (`sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f`, verified against [Docker Hub tag metadata](https://hub.docker.com/v2/repositories/library/postgres/tags/19.0-alpine3.24) on 2026-12-04, including Linux AMD64 and ARM64 entries). PostgreSQL 19 cannot read data directories initialized by PostgreSQL 18. Before starting an updated stack with an existing PostgreSQL 18 volume, back up the cluster with `pg_dumpall` while PostgreSQL 18 is running, then restore into a fresh PostgreSQL 19 volume or migrate with `pg_upgrade`. For disposable local data, remove the old volume before starting the updated stack. For local Testcontainers development with `Reuse = true` on port 6432 or 7432, remove any existing PostgreSQL 18 development container before launching PostgreSQL 19. See the [PostgreSQL 19 upgrade guide](https://www.postgresql.org/docs/19/upgrading.html).
+
 Fresh Graylog stacks use Graylog and Data Node 7.2.2 with MongoDB 8.2.12. Before starting the updated stack with a MongoDB 7.0 volume, back up the deployment. Update both Graylog image overrides in the existing `.env` from the matching sample and upgrade Graylog and Data Node while MongoDB is still on 7.0. Graylog 7.2 supports both database versions. See the [Graylog compatibility matrix](https://go2docs.graylog.org/current/downloading_and_installing_graylog/compatibility_matrix.htm).
 
 Use an intermediate MongoDB 8.0 image for the existing volume. Follow the [standalone upgrade from 7.0 to 8.0](https://www.mongodb.com/docs/manual/release-notes/8.0-upgrade-standalone/), confirm feature compatibility version 8.0, then apply the stack's 8.2.12 pin using the [8.0 to 8.2 upgrade procedure](https://www.mongodb.com/docs/manual/release-notes/8.2-upgrade-from-8.0/).
@@ -88,7 +90,7 @@ For existing databases, edit the existing `.env` rather than replacing it with t
 - **RabbitMQ:** Preserve the broker's original hostname and follow the [RabbitMQ setup and migration instructions](Rabbitmq/README.md) before reusing an existing volume.
 - **Graylog:** Change the root password through `GRAYLOG_ROOT_PASSWORD_SHA2`, but preserve the existing `GRAYLOG_PASSWORD_SECRET`. Changing that secret can invalidate sessions and encrypted data.
 
-The root, Infra, and standalone PostgreSQL stacks fix `PGDATA` to `/data/postgres`, matching their `drn-postgres-data` volume mount. A `PGDATA` value in `.env` no longer overrides this path. Existing databases using the default path need no migration. If you previously used another path, back up that database and migrate it to the named volume before recreating the container. Changing the configuration does not move existing data.
+The root, Infra, and standalone PostgreSQL stacks fix `PGDATA` to `/data/postgres`, matching their `drn-postgres-data` volume mount. A `PGDATA` value in `.env` no longer overrides this path. Existing databases already on the same major version and using the default path need no path migration. If you previously used another path, back up that database and migrate it to the named volume before recreating the container. Changing the configuration does not move existing data.
 
 ## Verify Published Container Images
 

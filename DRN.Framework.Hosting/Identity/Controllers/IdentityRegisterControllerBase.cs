@@ -99,13 +99,18 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
 
     [HttpPost(nameof(ResendConfirmationEmail))]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     public virtual async Task<IResult> ResendConfirmationEmail([FromBody] ResendConfirmationEmailRequest resendRequest)
     {
         var userManager = _signInManager.UserManager;
-        if (await _signInManager.UserManager.FindByEmailAsync(resendRequest.Email) is not { } user)
+        if (await userManager.FindByEmailAsync(resendRequest.Email) is not { } user)
             return TypedResults.Ok();
 
-        await _confirmationService.SendConfirmationEmailAsync(user, userManager, HttpContext, EmailEndpoint, resendRequest.Email);
+        var storedEmail = await userManager.GetEmailAsync(user);
+        if (string.IsNullOrEmpty(storedEmail))
+            return IdentityApiHelper.CreateValidationProblem("MissingEmail", "Users must have an email.");
+
+        await _confirmationService.SendConfirmationEmailAsync(user, userManager, HttpContext, EmailEndpoint, storedEmail);
 
         return TypedResults.Ok();
     }

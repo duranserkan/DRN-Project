@@ -1,130 +1,64 @@
 ---
 name: drn-buildwww-vite
-description: "DRN Vite runtime and domain builds. Keywords: drn, buildwww, vite, typescript, bundles, manifest, cache"
-last-updated: 2026-11-13
+description: "DRN Vite runtime and domain builds, TypeScript config, type ownership, and frontend tests."
+last-updated: 2026-12-04
 difficulty: intermediate
 ---
 
-# DRN buildwww & Vite
+# DRN buildwww And Vite
 
-> Frontend build system using Vite and TypeScript for repositories that declare the DRN `buildwww` convention.
-
-## When to Apply
-- Configuring frontend build
-- Adding new JavaScript/TypeScript files
-- Modifying Vite build configuration
-- Working with path aliases
-- Understanding build output structure
+Frontend build system using Vite and TypeScript for repositories declaring the DRN `buildwww` convention. Resolve the frontend package root through the repository profile. Source lives under `buildwww/` and served output under `wwwroot/`.
 
 ## Directory Structure
 
-Resolve the frontend package root through the profile. Source lives under `buildwww/` and served output under `wwwroot/`.
-
-| Source | Purpose |
+| Path | Purpose |
 |---|---|
 | `buildwww/app/ts/`, `buildwww/app/css/` | Application modules and styles |
 | `buildwww/lib/` | htmx, Bootstrap, and React adapters |
 | `buildwww/types/` | Shared contracts and ambient declarations |
-| `vite.config.ts`, `vite.config.plugin.ts` | Targets and plugins |
-| `tsconfig.json` | TypeScript scope and aliases |
-| `package.json`, `package-lock.json` | Commands and dependencies |
-
----
+| `vite.config.ts`, `vite.config.plugin.ts` | Build targets and asset plugins |
+| `tsconfig.json`, `tsconfig.tests.json` | TypeScript scope, aliases, and test compiler config |
+| `package.json`, `package-lock.json` | Commands and pinned dependencies |
 
 ## Vite Configuration
 
-Follow [Package Imports](../drn-buildwww-packages/SKILL.md#package-imports) when choosing dependency paths. Verify stylesheet resolution before migrating existing Sass imports.
+Follow [package imports](../drn-buildwww-packages/SKILL.md#package-imports) when choosing dependency paths. Verify stylesheet resolution before migrating existing Sass imports.
 
-### Stylesheet conventions
+### Stylesheet Conventions
 
-- Use plain CSS for site styles, including overrides that target rendered Bootstrap components.
-- Use CSS for Tailwind styles in React islands. Keep `@reference` and `@apply` in the [React CSS pipeline](../drn-buildwww-react/SKILL.md#css-strategy).
-- Use SCSS to [customize the Bootstrap build](../drn-buildwww-libraries/SKILL.md#bootstrap-customization), such as setting Sass variables or selecting component imports.
+- Use plain CSS for site styles, including overrides targeting rendered Bootstrap components.
+- Use CSS for Tailwind styles in React islands (`@reference` and `@apply` belong in the [React CSS pipeline](../drn-buildwww-react/SKILL.md#css-strategy)).
+- Use SCSS to [customize the Bootstrap build](../drn-buildwww-libraries/SKILL.md#bootstrap-customization) (Sass variables and component imports).
 
-### Multi-Build Setup
+### Multi-Build Setup And Precompression
 
-The frontend root's `vite.config.ts` defines each target's entry points, plugins, and output directory. Targeted npm scripts set `BUILD_TYPE`. The default target is `app`.
-
-For classic-script builds with mixed or multiple entries, use `iifeWrap()` to isolate each JavaScript chunk and prevent name collisions between bundles. A single named JavaScript entry such as React can use native IIFE output. Keep `stripHtmxEval()` on the HTMX target to remove its direct `eval` call from the shipped bundle.
-
-See [React integration](../drn-buildwww-react/SKILL.md) for Shadow DOM, Tailwind, and island usage.
+- `vite.config.ts` defines each target's entry points, plugins, and output directory, selected via `BUILD_TYPE` in npm scripts (default target: `app`).
+- Wrap multi-entry classic-script JavaScript chunks in an IIFE to prevent global name collisions between bundles. Single named entries such as React may emit native IIFE output. Strip HTMX's direct `eval` call from the shipped HTMX bundle for strict CSP compatibility.
+- Full and targeted builds record a 44-character Base64 SHA-256 `hash` of uncompressed bytes in `.vite/manifest.json` and emit a Brotli quality-11 `.br` sidecar when smaller. Remove uncompressed originals (`brotliOnly: true`) only for verified Razor-managed entries that are not referenced by emitted bundles. Deploy all emitted assets with their `.vite/manifest.json` files (no symlinks below web root).
+- Define application path aliases in `tsconfig.json` (`compilerOptions.paths`, such as `@ts/*` and `@/*`) and enable `resolve.tsconfigPaths` in Vite so every target resolves the same mappings.
 
 ### Build Commands
 
-Builds require explicit permission. Apply the AGENTS.md npm command gate to linting, formatting, type checking, and builds invoked through npm.
-
-The full build runs `check` for formatting, script and stylesheet linting, type checking, and the advisory Knip report. Targeted builds skip this gate. The package manifest owns commands and lint scope.
-
-Select the full or targeted `build:*` script from `package.json`. The profile-declared application guide owns exact commands and setup requirements.
-
-### Shared Configuration
-
-Full and targeted builds record a Base64 SHA-256 hash of decoded bytes for each manifest entry. They emit a Brotli quality 11 variant when smaller. List only verified Razor-managed entries for original removal. Bundled references retain the original. Deploy all emitted assets with the hidden manifests. A `brotliOnly` entry requires its `.br` file.
-
-Define application aliases in `tsconfig.json` under `compilerOptions.paths`. Enable `resolve.tsconfigPaths` in the shared Vite configuration so every application bundle uses those mappings.
-
----
-
-## TypeScript Configuration
-
-`tsconfig.json` owns compiler options, source scope, declarations, and aliases. Include the root Vite config and plugin TypeScript files. Align resolution and aliases with Vite. Do not duplicate compiler configuration. Type checking, like builds, requires execution authorization.
-
-Follow [imports and types](references/type-ownership.md) and [test conventions](references/frontend-tests.md).
-
----
-
-## Package Configuration
- 
-Package guidance:
-- [drn-buildwww-packages.md](../drn-buildwww-packages/SKILL.md)
-
----
+Builds, formatting, linting, and type checking invoked through `npm` require explicit execution permission under `AGENTS.md`. The full `build` script runs `check` (formatting, type-aware JS/TS linting, stylesheet linting, type checking, and advisory unused-export reporting) before emitting runtime and behavior bundles. Targeted `build:*` scripts skip `check`. The package manifest owns exact script names.
 
 ## Entry Points
 
-Current builds are `app`, `appPostload`, `htmx`, `bootstrap`, `react`, `layoutBehaviors`, `homeBehaviors`, and `testBehaviors`.
+Runtime targets emit hashed assets and `.vite/manifest.json` under `wwwroot/` (`app/`, `appPostload/`, `lib/{htmx,bootstrap,react}/`). Domain behavior targets emit under `wwwroot/behaviors/<domain>/`.
 
-### Domain Behavior Entries
+- Keep domain behavior modules grouped under `buildwww/app/ts/behaviors/<domain>/` (for example `layout`, `home`, or feature areas). Each entry imports only its domain modules and calls existing `window.DRN` and Bootstrap APIs rather than bundling runtime implementations.
+- `appPreload.ts` loads early before page content (theme setup, cookie checks, early `DRN.App` and `DRN.React` stub).
+- `appPostload.ts` loads in the global shell `<head>`, installing application-wide event listeners and deferring DOM-dependent work.
+- Global layout behaviors load in the shared shell after runtime bundles. Page- or area-specific behavior bundles load only from the owning page's Razor `@section Scripts`.
+- Each behavior entry polls on initial load using a fresh callback so listener deduplication cannot reuse an earlier poll from postload:
 
-Keep modules under `buildwww/app/ts/behaviors/{layout,home,test}/`. Each entry imports only its domain modules and calls existing `window.DRN`/Bootstrap APIs rather than importing runtime implementations. Read configuration from encoded element data and keep mount state/cleanup local.
-
-| Entry | Output directory | Loading |
-|---|---|---|
-| `layoutBehaviors.ts` | `wwwroot/behaviors/layout` | Global shell after runtime bundles |
-| `homeBehaviors.ts` | `wwwroot/behaviors/home` | HomeAnonymous page `Scripts` |
-| `testBehaviors.ts` | `wwwroot/behaviors/test` | HTMX test page `Scripts` |
-
-`build:behaviors` runs `build:behaviors:layout`, `build:behaviors:home`, and `build:behaviors:test` sequentially. Each script explicitly sets `BUILD_TYPE` to select its Vite target, writes a hashed entry and `.vite/manifest.json`, and cleans its own directory. The full build calls this aggregate. Unchanged inputs/tooling preserve unrelated bundle cache identities. Keep separate chunks and output roots.
-
-Each entry polls after its imports' deferred registrations on initial load:
-
-```javascript
+```typescript
 if (document.readyState === 'loading')
-    document.addEventListener('DOMContentLoaded', () => window.onmount(), {once: true});
+    document.addEventListener('DOMContentLoaded', () => window.onmount(), { once: true });
 ```
 
-Use a fresh callback so listener deduplication cannot reuse an earlier poll from postload. Late script execution registers/polls through `DRN.Onmount`. Existing htmx polling handles swaps. Registration must tolerate repeated script execution. Runtime bundles, including React, stay global.
+- Registration must tolerate repeated execution and late completion after HTMX swap events. Deploy changed assets and hidden `.vite/manifest.json` files together, restart the host to refresh manifest/SRI caches, and retain prior hashed assets for in-flight pages.
 
-Deploy changed assets and hidden manifests together. Restart the app to refresh manifest/SRI caches. Fully reload existing pages for changed registrations. Retain old hashed assets for in-flight pages. The application guide owns migration and deployment details. Intentional inline nonce test fixtures remain in Razor.
-
-### appPreload.ts
-Loaded early, before page content:
-- Critical initializations
-- Theme setup
-- Cookie consent checks
-
-### appPostload.ts
-Loaded in the global shell's head. Installs application-wide event handlers and defers DOM-dependent work. Component registrations belong to their behavior domains.
-
----
-
-## Output Structure
-
-Each target emits hashed assets and `.vite/manifest.json` in its output root. Under `wwwroot/`, runtime roots are `app/`, `appPostload/`, and `lib/{htmx,bootstrap,react}/`. Behavior roots are listed under [Entry Points](#entry-points). Resolve filenames from manifests rather than copying hashes.
-
----
-
-## Using Built Assets in Razor
+### Using Built Assets In Razor
 
 ```razor
 <script src="buildwww/app/ts/appPreload.ts"></script>
@@ -137,22 +71,39 @@ Each target emits hashed assets and `.vite/manifest.json` in its output root. Un
 <script src="buildwww/app/ts/layoutBehaviors.ts"></script>
 ```
 
-TagHelpers resolve these source paths through the per-output `.vite/manifest.json` files and emit content-hashed `wwwroot` paths with SRI where applicable.
+DRN Hosting TagHelpers resolve source paths through `.vite/manifest.json`, emitting content-hashed `wwwroot` paths with SRI and `Request.PathBase`. Use `base: './'` in Vite so generated CSS and asset references resolve relative to their output directory under any proxy prefix. Keep manually authored static assets application-relative with `@Url.Content("~/...")`. Both full and HTMX Razor layouts must render `@section Scripts`.
 
-Home/test entries belong in their owning page's `Scripts` section, not the global shell. Both full and htmx layout paths must render the section. Preserve normal script tag helper processing, response nonces, SRI, and dependency order. External scripts can finish after htmx's load event, so mount registration must also work when the page is already interactive.
+## Type Ownership
 
-The emitted script and link URLs include `Request.PathBase`, including manifest-backed preload links. Use a shared relative `base: './'` so generated CSS asset references and Vite-managed imports/preloads resolve relative to their output files under any proxy prefix. Keep manually authored application assets application-relative with `@Url.Content("~/images/favicon.ico")`. Non-Vite URLs pass through the Vite helpers unchanged.
+### Source Language
 
-DRN Hosting discovers `.vite/manifest.json` below the active web root, or `ContentRootPath/wwwroot` when the web root is empty. Preserve manifest visibility when changing environment defaults or publishing. Server startup alone does not prove that rendered pages can load CSS and JavaScript.
+- Use TypeScript (`ES2025`, `exactOptionalPropertyTypes: true` in v0.11.0 `tsconfig.json`) for new project-owned frontend source, tests, fixtures, and executable tooling config. Use `.tsx` for JSX. Include root TS configs in `tsconfig.json`.
+- Use JavaScript only when a tool or runtime requires it, or when a fixture specifically tests JavaScript behavior. Record the concrete reason in the change description. Generated bundles and vendored files are excluded.
 
----
+### Local Import Paths And Contracts
+
+| Reference | Convention | Example |
+|---|---|---|
+| Type from sibling module | Extensionless relative path | `import type { DrnNotification } from './drnNotifications.types'` |
+| Type from another directory under `buildwww/app/ts/` | Extensionless `@ts/` alias | `typeof import('@ts/drn/drnCookieManager')` |
+| Shared contract in `buildwww/types/` from outside | Extensionless `@/types/` alias | `import type { IDrnDiagnostics } from '@/types/drnDiagnostics.types'` |
+| Local runtime dependency | Relative path with file extension (Vite + Node compatible) | `import drnUtils from './drnUtils.ts'` |
+
+- Prefer `buildwww/types/*.types.ts` for shared browser contracts and `import type` for type-only consumers.
+- Prefix service and browser API contracts with `I` (`IDrnProblem`, `IDrnReact`). Use plain names for data shapes and options (`DrnProblem`, `ReactMountOptions`).
+- Reserve `.d.ts` for ambient declarations (`global.d.ts` owning `window.DRN`) and untyped JS modules.
+
+## Frontend Test Organization
+
+- Place unit tests in `buildwww/tests/unit/<module>/*.test.ts`. Exercise new production `.tsx` modules in Vitest so source lines appear in LCOV coverage.
+- Place isolated Vite browser fixture specs in `buildwww/tests/browser/*.spec.ts` and hosted app E2E specs in `buildwww/tests/hosted/*.spec.ts`, using TypeScript for fixtures.
+- Include test files and Vitest/Playwright configs in `tsconfig.tests.json` (with Node types) so `type-check` checks tests as well. Document intentional invalid inputs with scoped `@ts-expect-error` comments.
+- Running tests or type checks requires explicit execution permission under `AGENTS.md`.
 
 ## Related Skills
 
-- [overview-ddd-architecture.md](../overview-ddd-architecture/SKILL.md) - Architecture guidance
-- [drn-buildwww-libraries.md](../drn-buildwww-libraries/SKILL.md) - Library usage
-- [drn-buildwww-react.md](../drn-buildwww-react/SKILL.md) - React build architecture
-- [drn-buildwww-packages.md](../drn-buildwww-packages/SKILL.md) - Package dependencies
-- [frontend-razor-pages-shared.md](../frontend-razor-pages-shared/SKILL.md) - Layout integration
-
----
+- [buildwww packages](../drn-buildwww-packages/SKILL.md)
+- [buildwww libraries](../drn-buildwww-libraries/SKILL.md)
+- [buildwww React islands](../drn-buildwww-react/SKILL.md)
+- [Razor frontend](../frontend-razor/SKILL.md)
+- [DDD architecture](../overview-ddd-architecture/SKILL.md)

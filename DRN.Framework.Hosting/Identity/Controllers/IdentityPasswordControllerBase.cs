@@ -11,6 +11,9 @@ using Microsoft.AspNetCore.WebUtilities;
 
 namespace DRN.Framework.Hosting.Identity.Controllers;
 
+/// <summary>Anonymous password recovery endpoints. Place actions that require authorization on a separate controller.</summary>
+[ApiController]
+[AllowAnonymous]
 public abstract class IdentityPasswordControllerBase<TUser> : ControllerBase
     where TUser : IdentityUser, new()
 {
@@ -26,12 +29,9 @@ public abstract class IdentityPasswordControllerBase<TUser> : ControllerBase
 
     [HttpPost(nameof(Reset))]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     public virtual async Task<IResult> Reset([FromBody] ResetPasswordRequest resetRequest)
     {
-        if (!ModelState.IsValid)
-            return TypedResults.BadRequest();
-        
         var user = await _userManager.FindByEmailAsync(resetRequest.Email);
 
         if (user is null || !(await _userManager.IsEmailConfirmedAsync(user)))
@@ -60,23 +60,24 @@ public abstract class IdentityPasswordControllerBase<TUser> : ControllerBase
 
     [HttpPost(nameof(Forgot))]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     public virtual async Task<IResult> Forgot([FromBody] ForgotPasswordRequest resetRequest)
     {
-        if (!ModelState.IsValid)
-            return TypedResults.BadRequest();
-        
         var user = await _userManager.FindByEmailAsync(resetRequest.Email);
 
         if (user is not null && await _userManager.IsEmailConfirmedAsync(user))
         {
+            var storedEmail = await _userManager.GetEmailAsync(user);
+            if (string.IsNullOrEmpty(storedEmail))
+                return IdentityApiHelper.CreateValidationProblem("MissingEmail", "Users must have an email.");
+
             var code = await _userManager.GeneratePasswordResetTokenAsync(user);
             code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(code));
 
-            await _emailSender.SendPasswordResetCodeAsync(user, resetRequest.Email, HtmlEncoder.Default.Encode(code));
+            await _emailSender.SendPasswordResetCodeAsync(user, storedEmail, HtmlEncoder.Default.Encode(code));
         }
 
-        // Don't reveal that the user does not exist or is not confirmed, so don't return a 200
+        // Don't reveal that the user does not exist or is not confirmed.
         return TypedResults.Ok();
     }
 }

@@ -1,117 +1,88 @@
 ---
 name: drn-buildwww-libraries
-description: "DRN browser behaviors. Keywords: drn, buildwww, rsjs, onmount, htmx, csp"
-last-updated: 2026-11-13
+description: "DRN browser behaviors, DrnOnmount, Problem Details consumer, diagnostics privacy, notifications, htmx, and Bootstrap."
+last-updated: 2026-12-04
 difficulty: intermediate
 ---
 
 # DRN buildwww Libraries
 
-Keep AGENTS.md, DiSCOS, and the profile active. The application guide and browser contracts own public APIs and limits. Follow [type ownership](../drn-buildwww-vite/references/type-ownership.md) and [test conventions](../drn-buildwww-vite/references/frontend-tests.md).
+Public browser API guidance for repositories using the DRN `buildwww` convention. The application's frontend guide and `buildwww/types/*.types.ts` contracts own exact limits and options. Follow [type ownership](../drn-buildwww-vite/SKILL.md#type-ownership) and [frontend tests](../drn-buildwww-vite/SKILL.md#frontend-test-organization).
 
-## Contents
+## RSJS Architecture And DrnOnmount
 
-- [RSJS Architecture & DrnOnmount](#rsjs-architecture--drnonmount)
-- [Usage Patterns](#usage-patterns)
-- [Application JavaScript Utilities](#application-javascript-utilities)
-- [Script Loading Order](#script-loading-order)
-- [htmx Integration](#htmx-integration)
-- [Bootstrap Customization](#bootstrap-customization)
-
-## RSJS Architecture & DrnOnmount
-
-Use the [RSJS](https://github.com/rstacruz/rsjs) pattern: declarative HTML hooks and separately bundled behaviors. Prefer `data-js-*` selectors and queries scoped to the mounted element. Keep one behavior per module. The shared API is `window.DRN`. Preserve the real `DRN`, `Drn*`, and `DRN.Framework.*` names.
+Use the [RSJS](https://github.com/rstacruz/rsjs) pattern: declarative HTML hooks (`data-js-*`) and separately bundled behaviors scoped to the mounted element. Keep one behavior per module. The shared browser API is `window.DRN` (preserve real `DRN`, `Drn*`, and `DRN.Framework.*` names).
 
 ### Onmount Wrapper
 
-`DRN.Onmount.register(selector, callback, idempotencyKey)` uses default cleanup. `registerFull(selector, callback, unregisterCallback, idempotencyKey)` accepts custom cleanup. Both deduplicate by selector and optional key. Inspect a snapshot with `DRN.Onmount.listRegistrationKeys()`.
+- `DRN.Onmount.register(selector, callback, idempotencyKey)` uses default cleanup. `registerFull(selector, callback, unregisterCallback, idempotencyKey)` uses custom cleanup. Both deduplicate by selector and optional key. Inspect registrations via `DRN.Onmount.listRegistrationKeys()`.
+- Mount callbacks receive `options` with `this` bound to the matched DOM element. Return `false` to retry on a later poll when a dependency (such as React) is not ready yet.
+- Store owned resources on `options.disposable` (or a composite disposable). Default unregister calls `dispose()` and `destroy()` when present. Custom unregister must clear timers and listeners before calling `DRN.Onmount.unregister.call(this, options)`.
+- Keep mutable state per mounted element. Preserve the body-swap guard so callbacks never create portals while HTMX removes old body children.
+- Idempotency prevents duplicate registration, not script downloads. Existing registrations persist until a full page reload.
 
-- Mount callbacks receive `options`. `this` is the matching DOM element. Return `false` to retry on a later poll when a dependency is not ready.
-- Set `options.disposable` to the owned resource. Default unregister calls its `dispose()` and `destroy()` methods when present.
-- For custom unregister, clear timers/listeners first, then call `DRN.Onmount.unregister.call(this, options)`.
-- Keep mutable state per mounted element. Use a composite disposable when a behavior owns several resources.
-- Initial loading must poll after deferred registrations. Existing htmx polling activates new elements and cleans removed ones. Preserve the body-swap guard so callbacks do not create portals while old body children are being removed.
-- Idempotency prevents duplicate registration, not downloads or execution. A previously loaded behavior remains registered until full reload. Changed code needs a full reload to replace it.
+### Behavior Modules
 
-## Usage Patterns
+Group modules under `buildwww/app/ts/behaviors/<domain>/` and pass server data through encoded Razor `data-*` attributes (never raw HTML). Keep inline scripts strictly to explicit nonce-test fixtures or early bootstrap configuration. See [entry points](../drn-buildwww-vite/SKILL.md#entry-points) and [React Razor integration](../drn-buildwww-react/SKILL.md#razor-page-integration).
 
-### Global and Page-Specific Components
-
-Group modules under `buildwww/app/ts/behaviors/{layout,home,test}/`. Entries import their modules without runtime implementations. The [Vite skill](../drn-buildwww-vite/SKILL.md#entry-points) owns entry names, loading, and outputs.
-
-Put component logic in modules and encoded data in Razor. Keep inline nonce-test fixtures as explicit test exceptions and early configuration before its consumers.
-
-```javascript
+```typescript
 // behaviors/layout/tooltip.ts
 DRN.Onmount.register('[data-bs-toggle="tooltip"]', function (options) {
-    options.disposable = new bootstrap.Tooltip(this, {animation: false});
+    options.disposable = new bootstrap.Tooltip(this, { animation: false });
 });
 ```
 
-See [React integration](../drn-buildwww-react/SKILL.md#razor-page-integration) for encoded JSON attributes. Read the mounted element's dataset. Never bypass encoding with raw HTML. Layouts forward/render `Scripts` for full and htmx responses, preserving nonce, SRI, and PathBase.
-
 ## Application JavaScript Utilities
 
-Use `DRN.App.url(applicationRoute)` for requests. Only `~/` receives the deployment prefix. External, fragment, relative, and resolved URLs stay unchanged. Render `<meta name="drn-app-base" content="@Url.Content("~/")"/>` before preload and preserve controller segments. Rebuild affected bundles only with execution permission.
+Use `DRN.App.url(applicationRoute)` for application requests. Only `~/` receives the deployment prefix from `<meta name="drn-app-base" content="@Url.Content("~/")"/>`. External, fragment, relative, and resolved URLs stay unchanged.
 
 ### Problem Details Consumer
 
-Use `DRN.Problem.fromResponse(response)` and `DRN.Problem.show(problem, context)` for Fetch failures. Context accepts `element`, `target`, `operation`, `persist`, and `focus`. Match validation keys to full posted names, including case, prefixes, and collection indexes. Empty keys are form-level. Preserve input and clear only matching operation errors.
-
-- Parse only `application/problem+json`. HTTP status takes precedence. Render public text safely with generic fallback. Never retry mutations automatically or swap JSON as HTML.
+- Use `DRN.Problem.fromResponse(response)` (or `fromXhr`) and `DRN.Problem.show(problem, context)` (`element`, `target`, `operation`, `persist`, `focus`) for failed requests.
+- Parse only `application/problem+json`. HTTP status takes precedence. Render public text safely with generic fallback. Never auto-retry mutations or swap JSON as HTML. Preserve the caller's original response body by reading a bounded clone.
+- Match validation keys to full posted field names (including case, prefixes, and collection indexes). Empty keys represent form-level errors. Preserve user input and clear only matching operation errors.
 - HTML validation swaps require status 422, `text/html`, and `X-DRN-Validation: true`. Hosting's `HandleHtmxRequests` controls formatting, not authentication.
-- Preserve the caller's response body. Oversized, malformed, or non-problem responses use generic text. Reading a bounded clone must not wait for the caller to consume the original.
-- HTMX validation appears in the originating form, a `data-problem-region`, or summary, with one history entry and toast fallback only when no inline region exists. Other failures use one brief toast and history entry, without a banner.
-- Require a trusted triggering event or `data-notification-user-action="true"` for HTMX failure feedback. `false` suppresses it. HTTP errors/server toast headers do not generate client-error reports. Transport failures remain client errors.
+- HTMX validation renders in the originating form, a `data-problem-region`, or summary, with one history entry and toast fallback only when no inline region exists. Other failures emit one brief toast and history entry.
+- Require a trusted triggering event or `data-notification-user-action="true"` for HTMX failure feedback (`false` suppresses it). HTTP error responses and server toast headers do not generate client-error reports. Transport failures remain client errors.
+- Call `DRN.ErrorHandler.reportActionError(error, { operation, message, persist })` only for caught user-action failures. Its `clientErrorId` correlates notification and backend report, separate from backend Problem Details `requestId`. Never reinterpret either as a trace ID. [Hosting error responses](../drn-hosting/SKILL.md#error-responses)
 
-Use `DRN.ErrorHandler.reportActionError(error, {operation, message, persist})` only for caught failures affecting user actions. Its `clientErrorId` is shared by notification/backend report. Backend Problem Details use `requestId`. Preserve copy/search support and never reinterpret either as a trace ID. See [hosting errors](../drn-hosting/SKILL.md#error-responses).
+### Diagnostics And Privacy
 
-### Diagnostics and Privacy
+- Global failures produce one generic history entry and a toast with `record: false`, preserving rate limits and deduplication.
+- Send bounded browser diagnostics only for a rendered authenticated owner with an active store, respecting the server-rendered body-size limit (`DrnAppFeatures:ClientErrorMaxRequestBodyBytes`) on the serialized UTF-8 payload. Skip transport if the minimum payload cannot fit. Reporting failure must never replace the original error or suppress local feedback.
+- Browser rules load from the shared classification catalog at build time or via `DRN.Diagnostics.configure(...)` (server `DiagnosticLogging:RuleFile` does not configure browser rules). Apply name and URL redaction before clipping.
+- Protected browser URL values use `redacted` (bare fragments do not set the flag). Arrays keep at most 256 positions plus a truncation marker, converting sparse holes to `null`, without invoking getters or inspecting inherited properties.
+- Keep backend diagnostics out of browser notifications. Redact page URLs before display or storage, show `clientErrorDetails` on demand as text, and preserve the original error stack.
 
-The profile-declared browser guide owns capture limits, display formatting, and saved-detail compatibility. Check it when changing diagnostics.
+### Notification History And Actionbar
 
-- Global failures produce one generic history entry and a toast with `record: false`. Preserve shared rate limits and deduplication.
-- Send bounded diagnostics only for a rendered authenticated owner with an active store. Preserve independent endpoint authentication and per-user quotas. Reporting failure must not replace the original error or suppress local feedback.
-- Render the server's browser error body limit in notification context. Apply it to the serialized UTF-8 payload for both reporting transports. Skip transport if the minimum payload cannot fit.
-- Browser rules come from the shared catalog at build time or `DRN.Diagnostics.configure`. Server `DiagnosticLogging:RuleFile` does not configure them. Apply browser name/URL redaction before clipping. Backend capture uses explicit classifications. Free text is bounded without content scanning.
-- Protected browser URL values use `redacted`. Bare fragments do not set the flag. Arrays retain at most 256 positions plus a truncation marker. Sparse holes become null. Do not invoke getters or inspect inherited properties.
-- Keep backend diagnostics out of notifications. Associate bounded `clientErrorDetails` with `clientErrorId`. Redact page URLs and URL-valued sources before display/storage. Show details as text on demand. Preserve the original stack without synthesizing a handler stack.
-
-### Notification History
-
-Use `DRN.Toast.show` for toast/history, `record: false` for routine acknowledgments, `DRN.Notifications.publish` for history alone, and `persist: false` for page-local history. Server feedback uses `SendToast`. Forms may set `data-notification-operation` and `data-notification-persist`. Avoid duplicate inline/toast feedback and routine validation history. The application guide owns limits, panel behavior, and formatting.
-
-- Bound and isolate history by application/account. Require stable authenticated account IDs, never trace IDs or anonymous substitutes. Empty authenticated owners clear history and suspend notifications/HTMX until fresh context. Preserve anonymous history for unauthenticated users.
-- Account changes clear history, contextual errors, prior-account DOM, and Undo. Stale pages pause until reload. Keep startup feedback only through the first valid configuration, retaining timestamps/references. Discard it on an invalid owner or prior suspension. Never carry it across accounts.
-- Show the bell only after MFA. Its unseen count hides at zero. Opening marks existing entries seen, while later arrivals remain unseen. Preserve seen state through Undo and deduplication. Update badges immediately and keep filters accessible.
-- Public APIs update feedback synchronously. Persistence is asynchronous and preserves concurrent publications, seen changes, dismissals, and Undo across tabs. Dismissal covers duplicate source references. Without Web Locks, use tab-local session storage. Storage/lock failure keeps feedback in memory. Storage refresh never replays toasts.
-- Actionbar attendance persists independently per application, account, and panel. Preserve existing attendance and memory fallback on failure. Set `data-actionbar-attention-version` when capped or unchanged counts must signal new activity.
-- Toasts stay opaque, bounded to `data-toast-host` or the viewport fallback, and below modal/offcanvas backdrops. Excess presentation never queues or deletes history. Duration, closing, eviction, and HTMX cleanup do not dismiss history. Preserve the guide's retention limits, colors, and support-reference explanations.
+- Use `DRN.Toast.show` for toast plus history (`record: false` for routine acknowledgments), `DRN.Notifications.publish` for history alone, and `persist: false` for page-local history. Server feedback uses `HttpResponse.SendToast`. Forms may set `data-notification-operation` and `data-notification-persist`.
+- Bound and isolate history by application and stable authenticated account ID (never trace IDs or anonymous substitutes). Empty authenticated owners clear history and suspend notifications/HTMX until fresh context. Account switches clear prior-account history, contextual errors, DOM, and Undo. Never carry startup feedback across accounts.
+- Show the notification bell only after MFA, hiding the unseen badge at zero. Opening marks existing entries seen while newer arrivals stay unseen. Preserve seen state across Undo and deduplication.
+- Public APIs update synchronously while cross-tab persistence runs asynchronously (falling back to tab-local session storage without Web Locks, or memory on storage failure). Storage refreshes never replay toasts.
+- Actionbar attendance persists per application, account, and panel. Use `data-actionbar-attention-version` when capped or unchanged counts must signal new activity.
+- Toasts render opaque inside `data-toast-host` (or viewport fallback) below modal/offcanvas backdrops. Toast closing, eviction, or HTMX cleanup never dismisses notification history.
 
 ### Cookie Manager
 
-The footer uses `DRN.Cookie.get`/`set` with base64 encoding and its element's server-provided cookie name. Keep configuration local. Resolve the API from `buildwww/types/drnCookieManager.types.ts`.
+Footer consent controls use `DRN.Cookie.get` and `DRN.Cookie.set` with Base64 encoding and the server-rendered cookie name (see `buildwww/types/drnCookieManager.types.ts`).
 
 ## Script Loading Order
 
-The full shell loads preload, early `DRN.App` configuration, htmx, Bootstrap, postload, React, then layout behaviors. Preload provides `DRN.React.mount`, which returns `null` until React loads. Postload installs application-wide listeners and deferred DOM work. Page `Scripts` sections load home/test behaviors after content. React stays global across pages.
+The full shell loads `appPreload`, early `DRN.App` config, htmx, Bootstrap, `appPostload`, React, then global layout behaviors. Preload installs a `DRN.React.mount` stub returning `null` until React loads. Page `@section Scripts` loads page-specific behavior bundles after content.
 
 ## htmx Integration
 
-### Security with CSP Nonces
-
-Preserve `htmx-config` nonces, Vite asset references, and CSRF tokens. The profile’s Sample guide owns the HTMX navigation rules.
-
-### Client Validation
-
-The htmx bundle installs `DRN.Validation` (`ValidationService` from `aspnet-client-validation`). Register providers after installation and before bootstrap. Use `watch: true` for swapped `data-val-*` content and release detached input/form indexes during cleanup.
+- **CSP and security**: Preserve `htmx-config` nonces, same-origin safe-nonce checks, Vite asset references, and CSRF tokens. Check the application's frontend guide for HTMX navigation rules.
+- **Client validation**: The htmx bundle installs `DRN.Validation` (`ValidationService` from `aspnet-client-validation`). Register custom providers after installation and before bootstrap. Use `watch: true` for swapped `data-val-*` content and release detached element indexes on cleanup.
 
 ## Bootstrap Customization
 
-`buildwww/lib/bootstrap/bootstrap.scss` owns variable overrides, imports, and Bootstrap Icons. `bootstrapBundle.ts` exposes selected plugins under `window.bootstrap`. Follow [package imports](../drn-buildwww-packages/SKILL.md#package-imports) for new imports. Do not migrate relative Sass imports without verifying resolution and an authorized build.
+`buildwww/lib/bootstrap/bootstrap.scss` owns variable overrides, component imports, and Bootstrap Icons. `bootstrapBundle.ts` exposes selected plugins under `window.bootstrap`. Follow [package imports](../drn-buildwww-packages/SKILL.md#package-imports) for new imports.
 
 ## Related Skills
 
 - [Vite builds](../drn-buildwww-vite/SKILL.md)
 - [React islands](../drn-buildwww-react/SKILL.md)
-- [Razor layouts](../frontend-razor-pages-shared/SKILL.md)
+- [Razor frontend](../frontend-razor/SKILL.md)
+- [DRN Hosting](../drn-hosting/SKILL.md)

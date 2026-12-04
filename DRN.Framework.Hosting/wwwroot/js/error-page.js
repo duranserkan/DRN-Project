@@ -1,189 +1,83 @@
-/* 
+/*
 This file is licensed to you under the MIT license.
-Source codes under this file is derived from https: //github.com/dotnet/aspnetcore/blob/v9.0.0/src/Middleware/Diagnostics/src/DeveloperExceptionPage/
+Source code in this file is derived from https://github.com/dotnet/aspnetcore/blob/v11.0.0/src/Middleware/Diagnostics/src/DeveloperExceptionPage/
 
-http://localhost:5998/_content/DRN.Framework.Hosting/js/error-page.js 
+http://localhost:5998/_content/DRN.Framework.Hosting/js/error-page.js
 */
 
-(function (window, undefined) {
+(function (document) {
     "use strict";
 
-    function ns(selector, element) {
-        return new NodeCollection(selector, element);
-    }
-
-    function NodeCollection(selector, element) {
-        this.items = [];
-        element = element || window.document;
-
-        var nodeList;
-
-        if (typeof (selector) === "string") {
-            nodeList = element.querySelectorAll(selector);
-            for (var i = 0, l = nodeList.length; i < l; i++) {
-                this.items.push(nodeList.item(i));
-            }
+    function setHidden(elements, hidden) {
+        for (const el of elements) {
+            el.hidden = hidden;
         }
     }
 
-    NodeCollection.prototype = {
-        each: function (callback) {
-            for (var i = 0, l = this.items.length; i < l; i++) {
-                callback(this.items[i], i);
-            }
-            return this;
-        },
-
-        children: function (selector) {
-            var children = [];
-
-            this.each(function (el) {
-                children = children.concat(ns(selector, el).items);
-            });
-
-            return ns(children);
-        },
-
-        hide: function () {
-            this.each(function (el) {
-                el.style.display = "none";
-            });
-
-            return this;
-        },
-
-        toggle: function () {
-            this.each(function (el) {
-                el.style.display = el.style.display === "none" ? "" : "none";
-            });
-
-            return this;
-        },
-
-        show: function () {
-            this.each(function (el) {
-                el.style.display = "";
-            });
-
-            return this;
-        },
-
-        addClass: function (className) {
-            this.each(function (el) {
-                var existingClassName = el.className,
-                    classNames;
-                if (!existingClassName) {
-                    el.className = className;
-                } else {
-                    classNames = existingClassName.split(" ");
-                    if (classNames.indexOf(className) < 0) {
-                        el.className = existingClassName + " " + className;
-                    }
-                }
-            });
-
-            return this;
-        },
-
-        removeClass: function (className) {
-            this.each(function (el) {
-                var existingClassName = el.className,
-                    classNames, index;
-                if (existingClassName === className) {
-                    el.className = "";
-                } else if (existingClassName) {
-                    classNames = existingClassName.split(" ");
-                    index = classNames.indexOf(className);
-                    if (index > 0) {
-                        classNames.splice(index, 1);
-                        el.className = classNames.join(" ");
-                    }
-                }
-            });
-
-            return this;
-        },
-
-        attr: function (name) {
-            if (this.items.length === 0) {
-                return null;
-            }
-
-            return this.items[0].getAttribute(name);
-        },
-
-        on: function (eventName, handler) {
-            this.each(function (el, idx) {
-                var callback = function (e) {
-                    e = e || window.event;
-                    if (!e.which && e.keyCode) {
-                        e.which = e.keyCode; // Normalize IE8 key events
-                    }
-                    handler.apply(el, [e]);
-                };
-
-                if (el.addEventListener) { // DOM Events
-                    el.addEventListener(eventName, callback, false);
-                } else if (el.attachEvent) { // IE8 events
-                    el.attachEvent("on" + eventName, callback);
-                } else {
-                    el["on" + type] = callback;
-                }
-            });
-
-            return this;
-        },
-
-        click: function (handler) {
-            return this.on("click", handler);
-        },
-
-        keypress: function (handler) {
-            return this.on("keypress", handler);
+    function toggleHidden(elements) {
+        let visible = false;
+        for (const el of elements) {
+            el.hidden = !el.hidden;
+            visible = visible || !el.hidden;
         }
-    };
-
-    function frame(el) {
-        ns(".source .collapsible", el).toggle();
+        return visible;
     }
 
-    function expandCollapseButton(el) {
-        var frameId = el.getAttribute("data-frameId");
-        frame(document.getElementById(frameId));
-        if (el.innerText === "+") {
-            el.innerText = "-";
+    function toggleFrame(button) {
+        const frameId = button.getAttribute("data-frameId");
+        const frameEl = frameId ? document.getElementById(frameId) : null;
+        if (!frameEl) {
+            return;
         }
-        else {
-            el.innerText = "+";
-        }
+
+        const expanded = toggleHidden(frameEl.querySelectorAll(".source .collapsible"));
+        button.textContent = expanded ? "-" : "+";
+        button.setAttribute("aria-expanded", String(expanded));
     }
 
-    ns(".rawExceptionDetails").hide();
-    ns(".collapsible").hide();
-    ns(".page").hide();
-    ns("#stackpage").show();
+    setHidden(document.querySelectorAll(".rawExceptionDetails"), true);
+    setHidden(document.querySelectorAll(".collapsible"), true);
+    setHidden(document.querySelectorAll(".page"), true);
+    setHidden(document.querySelectorAll("#stackpage"), false);
 
-    ns(".expandCollapseButton")
-        .click(function () {
-            expandCollapseButton(this);
-        })
-        .keypress(function (e) {
-            if (e.which === 13) {
-                expandCollapseButton(this);
-            }
+    for (const button of document.querySelectorAll(".expandCollapseButton")) {
+        button.addEventListener("click", function () {
+            toggleFrame(this);
         });
+    }
 
-    ns("#header button").click(function () {
-        var previous = document.querySelector('#header button[aria-pressed="true"]');
-        ns("#" + previous.getAttribute("aria-controls")).hide();
-        previous.setAttribute("aria-pressed", "false");
-        ns("#" + this.getAttribute("aria-controls")).show();
-        this.setAttribute("aria-pressed", "true");
-    });
+    for (const button of document.querySelectorAll("#header button")) {
+        button.addEventListener("click", function () {
+            const previous = document.querySelector('#header button[aria-pressed="true"]');
+            if (previous === this) {
+                return;
+            }
+            if (previous) {
+                const previousPage = document.getElementById(previous.getAttribute("aria-controls") || "");
+                if (previousPage) {
+                    previousPage.hidden = true;
+                }
+                previous.setAttribute("aria-pressed", "false");
+            }
 
-    ns(".showRawException")
-        .click(function () {
-            var exceptionDetailId = this.getAttribute("data-exceptionDetailId");
-            ns("#" + exceptionDetailId).toggle();
+            const nextPage = document.getElementById(this.getAttribute("aria-controls") || "");
+            if (nextPage) {
+                nextPage.hidden = false;
+            }
+            this.setAttribute("aria-pressed", "true");
         });
-})(window);
+    }
+
+    for (const button of document.querySelectorAll(".showRawException")) {
+        button.addEventListener("click", function () {
+            const detailId = this.getAttribute("data-exceptionDetailId");
+            const detailEl = detailId ? document.getElementById(detailId) : null;
+            if (!detailEl) {
+                return;
+            }
+
+            const expanded = toggleHidden([detailEl]);
+            this.setAttribute("aria-expanded", String(expanded));
+        });
+    }
+})(window.document);

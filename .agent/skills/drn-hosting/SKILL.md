@@ -1,94 +1,75 @@
 ---
 name: drn-hosting
-description: "Configure DRN hosts, MFA, API errors, rate limits, Razor endpoints, CSP and TagHelpers."
-last-updated: 2026-11-23
+description: "Configure DRN hosts, MFA, API errors, rate limits, Razor endpoints, CSP, static assets, and TagHelpers."
+last-updated: 2026-12-04
 difficulty: advanced
 ---
 
 # DRN.Framework.Hosting
 
-Use [version-matched references](../overview-drn-framework/SKILL.md#documentation-and-source-references). The [Hosting README][hosting] owns full signatures, examples, and defaults. `Example*` names are placeholders.
+Use the installed `DRN.Framework.Hosting` package README and XML documentation for full signatures, examples, and defaults. [Locate the package](../overview-drn-framework/SKILL.md#documentation-and-source-references)
+
+For `DRNHOSTING001`/`002`, `DRNAUTHORIZATION001`, and contract diagnostics, see [DRN Roslyn](../drn-roslyn/SKILL.md).
 
 ## DrnProgramBase Pattern
 
-Derive from `DrnProgramBase<TProgram>` implementing `IDrnProgram` and `AddServicesAsync`. Use public/protected hooks, not internal configurators. `DrnProgramActions` exposes `ApplicationBuilderCreatedAsync` and `ApplicationValidatedAsync`.
-
-Configure Source-Known epoch/minimum before startup or first ID/epoch use. Temporary hosts and `SkipValidation` never bypass time validation. Temporary apps skip endpoint validation/accessor population, run service validation and `ApplicationValidatedAsync`, and return without starting. Use explicit `DrnDevelopmentSettings` test flags and never weaken runtime checks with environment branches ([testing](../drn-testing/SKILL.md)).
-
-Razor uses IDE/`dotnet watch` Hot Reload, not runtime compilation. Execution requires authorization. Framework overview and Utils own config, DI, app data, environment rules, and `[HostedService]`.
+- Derive from `DrnProgramBase<TProgram>` implementing `IDrnProgram` and `AddServicesAsync`. Every derived program class must end with the case-sensitive suffix `Program` (`DRNHOSTING002`).
+- Use public and protected override hooks only. `DrnProgramActions` exposes `ApplicationBuilderCreatedAsync` and `ApplicationValidatedAsync`.
+- Configure Source-Known epoch and minimum UTC before startup or first ID/epoch use. Temporary hosts and `SkipValidation` never bypass time validation. Temporary apps skip endpoint validation and accessor population, run service validation and `ApplicationValidatedAsync`, and return without starting.
+- Use explicit `DrnDevelopmentSettings` flags for tests. Never weaken runtime checks with environment branches. [DRN testing](../drn-testing/SKILL.md)
+- Runtime response compression and startup static-asset pre-warming are removed in v0.11.0 (removed `ConfigureResponseCompressionOptions`, `ConfigureCompressionProviders`, `ConfigureBrotliCompressionLevel`, `ConfigureGzipCompressionLevel`, `StaticAssetWarmService`, and `IViteManifest.WarmReport`). Precompress static assets during the frontend build.
+- Razor relies on IDE or `dotnet watch` Hot Reload rather than runtime compilation.
 
 ## Security Features
 
-### MFA by Default
+### MFA By Default
 
-MFA applies by default (including role and named-policy endpoints). `[AllowAnonymous]` allows public access. `AuthPolicy.MfaExempt` allows authenticated access without MFA.
+MFA is enforced globally (including role and named-policy endpoints). Use `[AllowAnonymous]` for public routes and `AuthPolicy.MfaExempt` for authenticated access without MFA.
 
 - Register an effective default or policy-selected auth scheme (exemption allowlists do not select schemes).
 - Identity apps register `AddSignInManager<DrnSignInManager<TUser>>()` and `AddDrnIdentityMfaPolicies()`. Override `ConfigureAuthenticationClaims()` only for custom providers.
-- `ConfigureMFARedirection()` sets local setup/challenge pages (`null` disables redirection).
-- Keep base Identity renewal callbacks (refresh is not fresh MFA). External providers need validated handlers. Shared MFA does not require Identity.
-- README **MFA** owns assurance, renewal, revocation, audits, and custom policy overrides.
+- `IdentityManagementControllerBase<TUser>` and `IdentityPasswordControllerBase<TUser>` use `[ApiController]` (v0.11.0): add attribute routes on derived controllers. Invalid models return validation Problem Details before the action runs. Management cookie auth failures return 401 or 403 instead of redirects, while `IdentityPasswordControllerBase<TUser>` adds `[AllowAnonymous]`. `Forgot` and `ResendConfirmationEmail` send only to `GetEmailAsync(user)` and return 400 `MissingEmail` when empty. Move protected actions to a separate controller before upgrading. Under global MFA the DRN sign-in manager ignores remembered clients and the login API disables `rememberClient`.
+- `ConfigureMFARedirection()` configures local setup and challenge pages (`null` disables redirection). Preserve base Identity renewal callbacks (refresh is not fresh MFA).
+- Follow the [return URL checks](../basic-security-checklist/SKILL.md#redirect-destinations). External MFA claims must come from a validating authentication handler. The Hosting README's MFA section owns the mapping requirements.
 
-### GDPR & Consent
+### GDPR And Consent
 
-`DrnDefaults` withholds non-essential cookies until consent. Apps own script activation, category preferences, and `IsEssential` (README **Cookies and consent**).
+`DrnDefaults` withholds non-essential cookies until consent. Apps own script activation, category preferences, and `IsEssential` flags.
 
 ### Swagger And Developer Tool Authorization
 
-Swagger defaults to Development only. Elsewhere, call base in `ConfigureSwaggerOptions`, set `AddSwagger = true`, and assign a named `AuthorizationPolicy` protecting UI, assets, and OpenAPI docs (including custom routes). MFA still applies. Null uses fallback authorization. Blank policy names are invalid.
+- Swagger defaults to Development only and serves **OpenAPI 3.2** by default (set `OpenApiVersion = OpenApiSpecVersion.OpenApi3_1` in `ConfigureSwaggerEndpointOptionsAction` if tooling requires 3.1). Set `AddSwaggerUI = false` to serve OpenAPI documents without UI.
+- Outside Development, call base in `ConfigureSwaggerOptions` and set `AddSwagger = true`. A nonblank `AuthorizationPolicy` protects the UI, assets, and OpenAPI documents, including custom document routes. Documents retain that protection with the UI disabled. A null policy selects the application's fallback policy. MFA still applies.
+- Swagger UI `RoutePrefix` accepts nonempty ASCII letter, digit, hyphen, or underscore segments and rejects root mounts. Reserve its subtree for Swagger CSP and retain base behavior in `ConfigureSecurityHeaderPolicyBuilder`. Browser-tab titles default to API name and version.
 
-Swagger UI prefixes require nonempty ASCII letter, digit, hyphen, or underscore segments and reject root mounts. Reserve the UI subtree for Swagger CSP. Disabled UI keeps app policies. Retain base behavior in `ConfigureSecurityHeaderPolicyBuilder`. README owns `AddSwaggerUI`, metadata, doc URLs, title defaults, caching, and `DrnPageOptions.FaviconUrl`.
+## Page And Endpoint Management
 
-## Page & Endpoint Management
-
-README **Source-Known Controllers** owns service-backed `SourceKnown*Controller` (`protected` `Service`/`Repository`, `ISourceKnownService<TEntity, TResponse>`, virtual `CreateEntityAsync`). Use installed `DRN.Framework.SharedKernel` `CONVENTIONS.md` (**Terminology**) via [version-matched lookup](../overview-drn-framework/SKILL.md#documentation-and-source-references) for canonical Domain, Subdomain, project stem, and role stem terms. `DRNAUTHORIZATION001` requires named policies. SPA APIs use bearer-only schemes and cookie APIs need antiforgery. Keep resource checks in app code. Disable actions with `[NonAction]` and omit their accessors (`IgnoreApi` only hides docs). MVC still discovers eligible public methods on derived controllers.
-
-Return typed `EndpointCollection` singletons (including generated roots) from `ConfigureEndpointCollection` and pair with typed `PageCollection` singletons. Never cache request URLs or auth results statically. `EndpointName` is a label, not a registered name. Use `Path(...)` for templates and `Url.Endpoint` for routing, constraints, encoding, and prefixes.
-
-Hosting ships `net10.0` generation via buildTransitive targets (README **Automatic hosted accessors** owns eligibility, `DRNHOSTING002`, and Razor rules). Reuse typed singletons and keep `Get` and route constants handwritten. Controller accessors require `ControllerBase`. Discovery skips others and explicit mappings report `DRNHOSTING001`.
-
-Prefer MVC routing or `Url.Endpoint(endpoint, values)` for APIs. Use `~/` for HTML/HTMX URLs, `Url.Content` in C#, and `Request.ApplicationUrl` for configured destinations (such as MFA pages). Preserve validated return URLs. Use `ForPage` for page identities and `ForUrl` for URLs ([Razor accessors](../frontend-razor-accessors/SKILL.md)).
-
-`IPageUtils.RenderPageAsync` supports `_ViewStart`, layouts, and links for unmatched requests, disposing its DI scope asynchronously on success or failure. `parentContext` preserves `PathBase` and nonce without transferring scope ownership.
+- **Source-Known controllers**: Use `SourceKnownReadOnlyController<TEntity, TResponse>`, `SourceKnownController<TEntity, TResponse, TCreateRequest>`, or `SourceKnownWriteOnlyController<TEntity, TResponse, TCreateRequest>`. Controllers expose protected `Service` and `Repository`, delegate projection to `Service`, and expose virtual `CreateEntityAsync`.
+- `DRNAUTHORIZATION001` requires explicit nonblank named policies on exposed Source-Known controller actions. Keep resource checks in app code. Disable inherited actions with `[NonAction]` (`IgnoreApi` only hides OpenAPI docs). SPA APIs use bearer-only schemes, and cookie APIs require antiforgery.
+- **Automatic hosted accessors (v0.11.0)**: SDK Web hosts generate `<ProgramStem>EndpointFor` and `<ProgramStem>PageFor` roots under `<ProgramNamespace>.Helpers` (`App*` for `Program`), replacing assembly-scanned `EndpointCollectionBase<TProgram>`.
+  - Return the generated `EndpointCollection<TProgram>` singleton from `ConfigureEndpointCollection()` and pair it with the generated `PageCollection` singleton. Use `IEndpointAccessor` instead of removed static catalog properties.
+  - Customize generated groups/controllers/members via partial classes and `[AccessorGroup]`, `[AccessorController]`, `[AccessorMember]`, and `[EndpointAction]` attributes. Keep `Get` facades and route constants handwritten. Controller accessors require `ControllerBase` (`DRNHOSTING001`).
+- Use MVC routing or `Url.Endpoint(endpoint, values)` for paths and `LinkGenerator.GetUriByEndpoint` for absolute links. Use `~/` in HTML/HTMX (`ApplicationUrlTagHelper`), `Url.Content` in C#, and `Request.ApplicationUrl` for configured destinations to preserve `PathBase`. Never cache request URLs or auth results statically. [Razor conventions](../frontend-razor/SKILL.md)
+- `IPageUtils.RenderPageAsync` supports `_ViewStart`, layouts, and links for unmatched requests, disposing its DI scope asynchronously on success or failure. `parentContext` preserves `PathBase` and nonce without transferring scope ownership.
 
 ## Error Responses
 
-DRN exceptions retain status (default 500). Flurl keeps 400-499/503/504 and maps other failures to 502. `BadHttpRequestException` keeps `StatusCode` (default 400). Other exceptions return 500. Names and inner exceptions never choose status. Preserve cancellation/abort behavior and never replace a started response.
+Map status from the caught exception. Its name, inner exception, and Problem Details `Type` do not set status. `SanitizeText` bounds free text. Review its contents before capture using the [diagnostic guidance](../drn-utils/SKILL.md#scoped-logging-and-classification).
 
-Problem `Type` precedence: response, scope, status default, `about:blank` (never changes status). Leave `Type` unset for routine failures. Explicit types name stable public conditions, never CLR names, routes, or request data.
+- **Status mapping**: `DrnException` subclasses keep their status (default 500). Flurl keeps 400 to 499, 503, and 504 and maps other failures to 502. `BadHttpRequestException` keeps `StatusCode` (default 400). Other exceptions return 500. Preserve cancellation/aborts and never replace a started response.
+- **API Problem Details**: API 400 to 599 responses emit `application/problem+json` in every environment with `JsonConventions.DefaultOptions` (ignoring MVC/HTTP JSON overrides). Unmatched API routes and 405s use `DrnApiErrorOptions.PathPrefixes` (default empty). `requestId` is `HttpContext.TraceIdentifier`, and `instance` defaults to `PathBase + Path` without query. Leave `Type` unset for routine failures and never expose CLR names, routes, or request data.
+- `ScopeContext.Problem` supplies missing public fields without overriding standard fields or validation errors. Apply `[DisableDrnProblemDetails]` to opt out of DRN formatting and Swagger error metadata while keeping native auth and responses.
+- **HTMX requests**: `DrnApiErrorOptions.HandleHtmxRequests` defaults to `false`. Enable it for HTMX Problem Details (including Razor handlers) while preserving redirects, auth, opt-outs, and custom bodies. Razor `Page()` returns HTML, while `ObjectResult` with `ValidationProblemDetails(ModelState)` returns JSON at 400/422. [Browser Problem Details](../drn-buildwww-libraries/SKILL.md#problem-details-consumer)
+- **Custom error pages**: Configure anonymous, non-cacheable 400/404/5xx Razor pages via `DrnPageOptions` (`BadRequestPageModel`, `NotFoundPageModel`, `ServerErrorPageModel`, plus `FaviconUrl`). Supported API exceptions bypass `WriteProductionErrorResponseAsync` unless opted out. For 403 references, use `AccessDeniedPageModel` and `CookieAuthenticationEvents.PreserveAccessDeniedRequestId()`.
+- **Development diagnostics (v0.11.0)**: Detailed exception pages and diagnostic JSON fallback require completed MFA plus `SystemAdmin` or `TestPagesAccess=true`, honor `DeveloperExceptionAccess.Policy`, and emit `Cache-Control: no-store`. Protect preview routes with `[DeveloperExceptionPreview]` and gate UI links with `DeveloperExceptionAccess.AllowsAsync`. `DeveloperView` no longer triggers diagnostics before auth, and `ExceptionPageAccessor.IsExceptionPage(path)` takes one parameter.
 
-API 400-599 responses emit Problem Details in every environment with `JsonConventions.DefaultOptions` (not MVC/HTTP JSON overrides). Matched endpoints use API metadata. Unmatched routes/405s use `DrnApiErrorOptions.PathPrefixes` (default empty). Preserve auth decisions, headers, cookies, validation, and extensions. `requestId` is `HttpContext.TraceIdentifier`. Default `instance` is `PathBase + Path` without query. Keep exceptions and fallbacks private/redacted.
+## Rate Limiting, Toasts, And Browser Error Reports
 
-`ScopeContext.Problem` fills missing fields/keys without overriding standard fields or validation. `[DisableDrnProblemDetails]` opts out of formatting and Swagger error metadata while keeping native responses and auth (README **API Failure Responses**).
+- **Rate limiting**: Derive from `SingletonRateLimitRule` or `ScopedRateLimitRule`. Return `null` when inapplicable, or a `RateLimitRuleResult` quota, custom partition, allow, or deny result. Lower `Order` runs first and quotas compose. `ShortCircuitOnMatch` runs first at the same order and stops later rules on match. `[DisableRateLimiting]` bypasses pre-auth quota (`[EnableRateLimiting]` does not). `PolicyName` targets matching policies (`null` global, blank invalid). Defaults: post-auth 250/min, pre-auth IP 2,500/min (`DrnAppFeatures:DrnRateLimit`). Use stable user IDs plus scheme (never display names), immutable partition inputs (never captured `HttpContext`), and keyed-hash rejection logs (`PlainText` only for controlled dev/audit sinks). State is process-local. Enforce cross-replica quotas at the edge or with a distributed limiter.
+- **HTMX toasts**: Call `HttpResponse.SendToast` (or severity helpers from `DRN.Framework.Hosting.Extensions`) before the response starts to emit `showToast` while preserving other `HX-Trigger` events.
+- **Browser error reports**: Derive from `ClientErrorControllerBase` and declare the app route prefix. Base supplies `[Authorize]`, `[ApiController]` validation, and virtual `POST Report` (default body cap `DrnAppFeatures:ClientErrorMaxRequestBodyBytes = 3600`, shared per-user sliding window `ClientErrorPermitLimit = 5` per `ClientErrorWindowSeconds = 60`). Override `CapturePolicy` for review metadata.
 
-`HandleHtmxRequests` defaults false. Opt in for HTMX Problem Details (including Razor handlers) while preserving redirects, auth, opt-outs, and custom non-problem bodies. Razor `Page()` selects HTML. `ObjectResult` with `ValidationProblemDetails(ModelState)` selects JSON at 400/422. Use safe messages, exact posted field names, and an empty key for form-level errors without overwriting API keys (README **HTMX Partial Requests**, [browser handling](../drn-buildwww-libraries/SKILL.md#problem-details-consumer)).
-
-`DrnPageOptions` configures anonymous, non-cacheable 400/404/5xx browser pages independent of app data while preserving status, request reference, prefixes, redaction, existing bodies, Development diagnostics, and unmatched-route fallback auth. Supported API exceptions bypass `WriteProductionErrorResponseAsync` unless opted out. For access-denied references, use `AccessDeniedPageModel` and `PreserveAccessDeniedRequestId()` (README **Custom Error Pages** owns cookie-event ordering, TempData, and `EventsType`).
-
-Follow [Utils](../drn-utils/SKILL.md) and the profile diagnostic guide. Apps own dynamic classification. `SanitizeText` does not certify content and runtime names do not redact. Keep private diagnostics out of public errors. Use `[DeveloperExceptionPreview]` on preview endpoints and `DeveloperExceptionAccess.AllowsAsync` for links (README **Developer Diagnostics** and **Startup Exception Reports**).
-
-## Rate Limiting Rules
-
-README **Rate Limiting** and **Telemetry** own settings, examples, metrics, and log fields.
-
-- Derive from `SingletonRateLimitRule`/`ScopedRateLimitRule` for DI. Return null when inapplicable, or a `RateLimitRuleResult` quota, custom partition, allow, or deny result.
-- Lower `Order` runs first and quotas compose. `Action` and `StopRemainingRules` are distinct. `ShortCircuitOnMatch` runs first at the same order and stops later rules on match. Put bypass rules before quotas. Earlier quotas and native policies still apply.
-- `[DisableRateLimiting]` bypasses pre-auth quota (`[EnableRateLimiting]` does not). `PolicyName` targets matching policies (null global, blank invalid). Post-auth keeps DI-configured policies and rejection callbacks.
-- Defaults: post-auth 250/min, pre-auth IP 2,500/min (`DrnAppFeatures:DrnRateLimit` startup snapshot, zero inherits shared settings). App rules own tenant/account/endpoint quotas.
-- Use stable user IDs plus scheme, not display names. Scoped rules use `IScopedUser`/`RateLimitFor`. Preload policy data for sync evaluation. Pass immutable values to partition factories, never captured `HttpContext` or scoped services.
-- Rejected IP/partition fields log keyed hashes (`PlainText` only for controlled dev/encrypted audit sinks). State is process-local. Hard multi-replica quotas require edge or custom distributed enforcement, not `HybridCache` alone.
-
-## HTMX Toast Notifications
-
-Use `SendToast` from `DRN.Framework.Hosting.Extensions` before the response starts. Apps supply the `showToast` browser listener. See README **HTMX Toast Notifications** for header behavior.
-
-## Browser Error Reports
-
-Derive from `ClientErrorControllerBase` and define the app route prefix. The base supplies `[Authorize]`, `[ApiController]` validation, and virtual `POST Report`. Set `DrnAppFeatures:ClientErrorMaxRequestBodyBytes` to change the 3,600-byte default. Derived controllers share a per-user sliding window when DRN rate limiting is enabled. Configure `ClientErrorPermitLimit` and `ClientErrorWindowSeconds` in `DrnAppFeatures:DrnRateLimit`. README **Browser Error Reports** owns the contract.
-
-Override `CapturePolicy` for code-defined review metadata. Explicit classifications control runtime redaction.
-
-## TagHelpers
+## TagHelpers And Static Assets
 
 Activate in `_ViewImports.cshtml`:
 
@@ -97,21 +78,13 @@ Activate in `_ViewImports.cshtml`:
 @addTagHelper *, DRN.Framework.Hosting
 ```
 
-README **Razor TagHelpers** owns Vite/SRI, CSP nonces, HTMX CSRF, active links, opt-outs, and script defaults. Buildwww skills own asset layout.
-
-`authorized-only`/`anonymous-only` are presence-only markers checking `ScopeContext.Authenticated` (even `"false"` enables filtering, omit or use Razor conditions to disable, does not check MFA). `policy-only="PolicyName"` checks the user with optional `policy-resource` and fails on invalid policy names. Visibility never inspects linked endpoints or replaces endpoint authorization.
-
-```razor
-<a asp-page="/User/Login" anonymous-only>Sign In</a>
-<button type="button" policy-only="EditDocument" policy-resource="@Model.Document">Edit</button>
-```
-
-Publish Vite manifests with assets. Use `DrnStaticFileHeaderOptions` for startup header rules (`Set`, `Remove`, `Override`, `IfMissing`). `robots.txt` revalidation is enabled by default. README **Static Asset Compression** owns integrity hashes, Brotli-only entries, and path matching.
+- `authorized-only` and `anonymous-only` are presence-only markers checking `ScopeContext.Authenticated` (even `"false"` enables filtering, and they do not check MFA). `policy-only="PolicyName"` checks authorization with optional `policy-resource` and fails on invalid policy names. Visibility never replaces endpoint authorization.
+- **Vite manifests and headers**: Publish `.vite/manifest.json` with assets (auto-included by `DrnHostingViteManifestPublishItemsEnabled`, default `true`). Every manifest entry must provide a 44-char Base64 SHA-256 `hash` of uncompressed bytes. `brotliOnly` entries require only `.br`, others require the original file. Symlinks below web root are rejected. Use `DrnStaticFileHeaderOptions` (`Set`, `Remove`, `Override`, `IfMissing`) for startup exact-path headers. `/robots.txt` sets `Cache-Control: no-cache` by default.
 
 ## Related Skills
 
-- [Framework overview](../overview-drn-framework/SKILL.md): shared conventions.
-- [EntityFramework](../drn-entityframework/SKILL.md): dependency launch.
-- [Razor layout](../frontend-razor-pages-shared/SKILL.md): UI lifecycle.
-
-[hosting]: https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Hosting/README.md
+- [DRN framework overview](../overview-drn-framework/SKILL.md)
+- [DRN Roslyn](../drn-roslyn/SKILL.md)
+- [EntityFramework](../drn-entityframework/SKILL.md)
+- [Razor frontend](../frontend-razor/SKILL.md)
+- [buildwww libraries](../drn-buildwww-libraries/SKILL.md)

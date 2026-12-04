@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using DRN.Framework.Hosting.Auth;
+using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
@@ -17,6 +18,14 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
     where TUser : class
 {
     private ClaimsPrincipal? _refreshPrincipal;
+
+    public override Task<bool> IsTwoFactorClientRememberedAsync(TUser user)
+    {
+        var authorization = Context.RequestServices.GetRequiredService<IOptions<AuthorizationOptions>>();
+        return MfaAuthorization.IsMfaEnforced(authorization.Value)
+            ? Task.FromResult(false)
+            : base.IsTwoFactorClientRememberedAsync(user);
+    }
 
     public override async Task<ClaimsPrincipal> CreateUserPrincipalAsync(TUser user)
     {

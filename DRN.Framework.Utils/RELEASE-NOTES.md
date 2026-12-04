@@ -2,33 +2,27 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ## Version 0.11.0
 
-Targets .NET 11 with Microsoft.Extensions and System dependencies upgraded to 11.0.0.
-
 ### Breaking Changes
 
-* Attribute-based dependency injection requires transient lifetimes for domain services and SourceKnown services. Change scoped or singleton service bindings to the corresponding transient binding.
-
 *   **Target framework**: Requires .NET 11.
+*   **Transient service enforcement**: Scoped or singleton registration attributes on `IDomainService` or `ISourceKnownService<TEntity>` implementations now throw `ConfigurationException` during registration. If you used these attributes in an earlier preview, change them to transient before upgrading.
 
 ### New Features
 
-*   **Diagnostic classification and redaction**: Scoped logs redact explicitly classified `[Sensitive]`, `[Personal]`, derived, interface-inherited, and dictionary values within capture limits without runtime name inference. Added `AddDictionary`, `SanitizeDictionary`, `DiagnosticCapturePolicy`, optional `DiagnosticLogging:RuleFile` and `RuleAssemblyName` catalog validation, and the shared compiler/browser classification catalog. See the [diagnostic guide](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md).
-*   **Grouped diagnostic overflow**: `LogScoped` keeps fitting diagnostics in one record and splits larger sanitized diagnostics into correlated parent/child `json-text` records with an expected-record manifest. `ToString()` returns one snapshot with sanitized diagnostics and retained events.
+*   **Diagnostic classification and redaction**: Scoped logs redact explicitly classified `[Sensitive]`, `[Personal]`, derived, interface-inherited, and dictionary values within capture limits without runtime name inference. Added `AddDictionary`, `SanitizeDictionary`, `DiagnosticCapturePolicy`, optional `DiagnosticLogging:RuleFile` and `RuleAssemblyName` catalog validation, and the shared classification catalog. Large diagnostics split across correlated log records while `ScopedLog.ToString()` returns one sanitized snapshot. See the [diagnostic guide](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md).
 *   **Scoped public errors**: Added `ScopeContext.Problem` for public Problem Details defaults and `ExceptionFor`-matching throwing helpers.
-*   **HTTP diagnostics**: Flurl exception logs sanitize URLs, proxy headers, and bounded error-body capture. Added `AddLinkerdProxyDiagnostics` for explicitly handled responses.
+*   **HTTP diagnostics**: Flurl exception logs sanitize URLs and proxy headers. Error body capture has a byte limit and does not redact values by field name. Consumers must explicitly classify sensitive payloads or omit them from logs. Added `AddLinkerdProxyDiagnostics` for handled responses.
+*   **Browser error report settings**: Added `DrnAppFeatures.ClientErrorMaxRequestBodyBytes` (default 3,600 bytes) and `DrnRateLimitOptions` `ClientErrorPermitLimit` / `ClientErrorWindowSeconds` (default 5 requests per 60 seconds).
 *   **Property discovery**: Added `GetPropertiesOfType<T>` to find properties with an exact declared type.
-*   **Client error rate limiting**: Added `DrnRateLimit.ClientErrorPermitLimit` and `ClientErrorWindowSeconds` for Hosting's per-user browser error quota. Defaults are five requests per 60 seconds.
-*   **Client error request size**: Added `DrnAppFeatures.ClientErrorMaxRequestBodyBytes` for Hosting's browser error report action. Defaults to 3,600 bytes.
 
 ### Changed
 
-*   **Rate limit defaults**: Increased post-auth defaults from 100 to 250 tokens and pre-auth defaults from 1,000 to 2,500 tokens per 60-second period.
-*   **Scope event retention**: Scoped logs retain one primary and eight additional events, counting omitted events in `OmittedEventCount`. Event contents bypass sanitization and diagnostic byte limits.
+*   **Rate limit defaults**: Increased defaults from 100 to 250 tokens post-auth and from 1,000 to 2,500 tokens pre-auth per 60-second period.
+*   **Scope event retention**: Scoped logs retain one primary and up to eight additional events, reporting omitted counts in `OmittedEventCount`. Retained event contents bypass sanitization and diagnostic byte limits.
 
 ### Bug Fixes
 
-*   **Pagination diagnostics**: Invalid first-cursor errors report the supplied first ID instead of the last ID.
-*   **AES concurrency**: Concurrent portable encryption and decryption on one `Aes256` instance no longer fail with a cryptographic concurrency exception on .NET 11.
+*   **Pagination diagnostics**: Invalid first-cursor errors report the supplied `FirstId` instead of `LastId`.
 
 ## Version 0.10.0
 
