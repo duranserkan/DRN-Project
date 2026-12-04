@@ -2,16 +2,15 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ## Version 0.11.0
 
-Targets .NET 11.
-
 ### Breaking Changes
 
 *   **Target framework**: Requires .NET 11.
-*   **Diagnostic classification**: Test credentials and container connection strings carry explicit classifications, including `[Personal]` for usernames. Matching test-model properties require the same SharedKernel classification annotations as production models.
+*   **Diagnostic classification**: Transitive SharedKernel classification analyzers apply to test models, requiring annotations on matching properties. Test credentials and container connection strings now carry explicit classifications (including `[Personal]` for usernames) and are redacted in logs.
 
 ### Changed
 
-*   **Container defaults**: Updated digest-pinned default images to PostgreSQL `18.7-alpine3.24` and RabbitMQ `4.4.1-management-alpine`.
+*   **Container defaults**: Updated digest-pinned default images to PostgreSQL `19.0-alpine3.24` and RabbitMQ `4.4.1-management-alpine`.
+    Recreate disposable PostgreSQL 18 development containers when using `Reuse = true`. To keep data, migrate the PostgreSQL 18 cluster before attaching storage to PostgreSQL 19. See the [container upgrade instructions](https://github.com/duranserkan/DRN-Project/blob/master/Docker/README.md#existing-data-and-migration).
 
 ## Version 0.10.0
 
