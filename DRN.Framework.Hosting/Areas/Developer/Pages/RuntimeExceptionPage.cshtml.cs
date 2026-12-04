@@ -10,8 +10,8 @@ public class RuntimeExceptionPage : PageModel
     {
         
     }
-    public static readonly string HtmlLineBreak = "</br>"+ Environment.NewLine;
-    public const string LineBreak = @"\r\n";
+    public static readonly string HtmlLineBreak = "<br />" + Environment.NewLine;
+    public const string LineBreak = "\r\n";
     public const char LineBreak2 = '\r';
     public const char LineBreak3 = '\n';
     public static readonly char[] LineBreaks = [LineBreak2, LineBreak3];

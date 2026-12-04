@@ -1,4 +1,5 @@
 using DRN.Framework.Hosting.Auth;
+using DRN.Framework.Hosting.Areas.Developer.Pages;
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Endpoints;
 using Microsoft.AspNetCore.Authorization;
@@ -10,6 +11,16 @@ namespace DRN.Test.Unit.Tests.Sample;
 
 public class DeveloperToolsTests
 {
+    [Theory]
+    [DataInlineUnit("\r\n")]
+    [DataInlineUnit("\n")]
+    [DataInlineUnit("\r")]
+    public void Exception_Message_Should_Encode_Text_And_Render_One_Break_Per_Line(string newline)
+    {
+        var html = new RuntimeExceptionPage().HtmlEncodeAndReplaceLineBreaks($"<first>{newline}&last");
+        html.Should().Be($"&lt;first&gt;{RuntimeExceptionPage.HtmlLineBreak}&amp;last");
+    }
+
     [Theory]
     [DataInlineUnit(true, false, true, null, "true", false, false)]
     [DataInlineUnit(true, true, false, null, "true", false, false)]

@@ -1,17 +1,15 @@
 @*
 This file is licensed to you under the MIT license.
-Source codes under this file is derived from https://github.com/dotnet/aspnetcore/blob/v9.0.0/src/Middleware/Diagnostics/src/DeveloperExceptionPage/
+Source code in this file is derived from https://github.com/dotnet/aspnetcore/blob/v11.0.0/src/Middleware/Diagnostics/src/DeveloperExceptionPage/
 *@
 
 @page
-@using DRN.Framework.Hosting.TagHelpers
 
 @addTagHelper *, DRN.Framework.Hosting
 @model DRN.Framework.Hosting.Areas.Developer.Pages.RuntimeExceptionPage
 
 @{
     var errorModel = Model.ErrorModel;
-    var location = string.Empty;
 }
 
 <!DOCTYPE html>
@@ -23,7 +21,7 @@ Source codes under this file is derived from https://github.com/dotnet/aspnetcor
     <link rel="icon" type="image/svg+xml" href="~/_content/DRN.Framework.Hosting/error-page-icon.svg"/>
     <link rel="stylesheet" href="~/_content/DRN.Framework.Hosting/css/error-page.css"/>
     <link rel="stylesheet" href="~/_content/DRN.Framework.Hosting/jsoneditor/json-editor.css"/>
-    <link rel="stylesheet" href="~/_content/DRN.Framework.Hosting/jsoneditor/json-editor-darktheme.css"/>
+    <link rel="stylesheet" href="~/_content/DRN.Framework.Hosting/jsoneditor/json-editor-darktheme.css" media="(prefers-color-scheme: dark)"/>
     <script src="~/_content/DRN.Framework.Hosting/jsoneditor/json-editor.js"></script>
 
     <style>
@@ -48,10 +46,7 @@ Source codes under this file is derived from https://github.com/dotnet/aspnetcor
     </div>
 
     var firstFrame = errorDetail.StackFrames.FirstOrDefault();
-    if (firstFrame != null)
-    {
-        location = firstFrame.Function;
-    }
+    var location = firstFrame?.Function;
 
     if (!string.IsNullOrEmpty(location) && firstFrame != null && !string.IsNullOrEmpty(firstFrame.File))
     {
@@ -106,6 +101,8 @@ Source codes under this file is derived from https://github.com/dotnet/aspnetcor
                     {
                         stackFrameCount++;
                         var frameId = "frame" + stackFrameCount;
+                        var contextCode = frame.ContextCode as IReadOnlyCollection<string> ?? frame.ContextCode.ToArray();
+                        var hasCollapsibleContext = frame.PreContextCode.Any() || frame.PostContextCode.Any();
 
                         <li class="frame" id="@frameId">
                             @if (string.IsNullOrEmpty(frame.File))
@@ -117,9 +114,12 @@ Source codes under this file is derived from https://github.com/dotnet/aspnetcor
                                 <h3>@frame.Function in <code title="@frame.File">@System.IO.Path.GetFileName(frame.File)</code></h3>
                             }
 
-                            @if (frame.Line != 0 && frame.ContextCode.Any())
+                            @if (frame.Line != 0 && contextCode.Count > 0)
                             {
-                                <button class="expandCollapseButton" data-frameId="@frameId">+</button>
+                                if (hasCollapsibleContext)
+                                {
+                                    <button type="button" class="expandCollapseButton" data-frameId="@frameId" aria-expanded="false" aria-label="Toggle source code context">+</button>
+                                }
                                 <div class="source">
                                     @if (frame.PreContextCode.Any())
                                     {
@@ -132,7 +132,7 @@ Source codes under this file is derived from https://github.com/dotnet/aspnetcor
                                     }
 
                                     <ol start="@frame.Line" class="highlight">
-                                        @foreach (var line in frame.ContextCode)
+                                        @foreach (var line in contextCode)
                                         {
                                             <li><span>@line</span></li>
                                         }
@@ -140,7 +140,7 @@ Source codes under this file is derived from https://github.com/dotnet/aspnetcor
 
                                     @if (frame.PostContextCode.Any())
                                     {
-                                        <ol start='@(frame.Line + 1)' class="collapsible">
+                                        <ol start="@(frame.Line + contextCode.Count)" class="collapsible">
                                             @foreach (var line in frame.PostContextCode)
                                             {
                                                 <li><span>@line</span></li>
@@ -156,7 +156,7 @@ Source codes under this file is derived from https://github.com/dotnet/aspnetcor
             <li>
                 <br/>
                 <div class="rawExceptionBlock">
-                    <button class="showRawException" data-exceptionDetailId="@exceptionDetailId">Show exception details</button>
+                    <button type="button" class="showRawException" data-exceptionDetailId="@exceptionDetailId" aria-expanded="false" aria-controls="@exceptionDetailId">Show exception details</button>
                     <div id="@exceptionDetailId" class="rawExceptionDetails">
                         <pre class="rawExceptionStackTrace">@errorDetail.FormattedException</pre>
                     </div>
@@ -173,33 +173,33 @@ Source codes under this file is derived from https://github.com/dotnet/aspnetcor
         <table>
             <thead>
             <tr>
-                <th>Name Column</th>
-                <th>Value Column</th>
+                <th>Name</th>
+                <th>Value</th>
             </tr>
             </thead>
             <tbody>
             <tr>
-                <td>Endpoint Display Name</td>
+                <td>Display Name</td>
                 <td>@errorModel.Endpoint.DisplayName</td>
             </tr>
             @if (!string.IsNullOrEmpty(errorModel.Endpoint.RoutePattern))
             {
                 <tr>
-                    <td>Endpoint Route Pattern</td>
+                    <td>Route Pattern</td>
                     <td>@errorModel.Endpoint.RoutePattern</td>
                 </tr>
             }
             @if (errorModel.Endpoint.Order != null)
             {
                 <tr>
-                    <td>Endpoint Route Order</td>
+                    <td>Route Order</td>
                     <td>@errorModel.Endpoint.Order</td>
                 </tr>
             }
             @if (!string.IsNullOrEmpty(errorModel.Endpoint.HttpMethods))
             {
                 <tr>
-                    <td>Endpoint Route Http Method</td>
+                    <td>Route HTTP Method</td>
                     <td>@errorModel.Endpoint.HttpMethods</td>
                 </tr>
             }
@@ -208,16 +208,16 @@ Source codes under this file is derived from https://github.com/dotnet/aspnetcor
     }
     else
     {
-        <p>No End point</p>
+        <p>No endpoint.</p>
     }
-    <h2>Metadata</h2>
+    <h2>Endpoint Metadata</h2>
     @if (errorModel.Endpoint?.MetadataCollection is { } collection && (collection.Values.Length > 0 || collection.HasOmittedEntries))
     {
         <table>
             <thead>
             <tr>
-                <th>Metadata Type Column</th>
-                <th>Metadata Detail</th>
+                <th>Type</th>
+                <th>Detail</th>
             </tr>
             </thead>
             <tbody>
@@ -239,14 +239,18 @@ Source codes under this file is derived from https://github.com/dotnet/aspnetcor
             </tbody>
         </table>
     }
+    else
+    {
+        <p>No endpoint metadata.</p>
+    }
     <h2>Route Values</h2>
     @if (errorModel.RouteValues.Any())
     {
         <table>
             <thead>
             <tr>
-                <th>Variable Column</th>
-                <th>Value Column</th>
+                <th>Variable</th>
+                <th>Value</th>
             </tr>
             </thead>
             <tbody>
@@ -272,8 +276,8 @@ Source codes under this file is derived from https://github.com/dotnet/aspnetcor
         <table>
             <thead>
             <tr>
-                <th>Variable Column</th>
-                <th>Value Column</th>
+                <th>Variable</th>
+                <th>Value</th>
             </tr>
             </thead>
             <tbody>
@@ -299,8 +303,8 @@ Source codes under this file is derived from https://github.com/dotnet/aspnetcor
         <table>
             <thead>
             <tr>
-                <th>Variable Column</th>
-                <th>Value Column</th>
+                <th>Variable</th>
+                <th>Value</th>
             </tr>
             </thead>
             <tbody>
@@ -329,8 +333,8 @@ Source codes under this file is derived from https://github.com/dotnet/aspnetcor
         <table>
             <thead>
             <tr>
-                <th>Variable Column</th>
-                <th>Value Column</th>
+                <th>Variable</th>
+                <th>Value</th>
             </tr>
             </thead>
             <tbody>
@@ -354,14 +358,13 @@ Source codes under this file is derived from https://github.com/dotnet/aspnetcor
 </div>
 
 <div id="requestbodypage" class="page">
-
     @if (string.IsNullOrEmpty(errorModel.RequestBody))
     {
         <p>No Request Body</p>
     }
     else
     {
-        <p>@errorModel.RequestBody</p>
+        <pre class="requestBody">@errorModel.RequestBody</pre>
     }
 </div>
 
@@ -369,72 +372,79 @@ Source codes under this file is derived from https://github.com/dotnet/aspnetcor
     var configurationDebugView = Model.ErrorModel.ConfigurationDebugViewSummary;
 }
 <div id="configurationpage" class="page">
-    <table>
-        <thead>
-        <tr>
-            <th>Application Name</th>
-            <th>App Environment</th>
-            <th>Config Mounted Directory</th>
-        </tr>
-        </thead>
-        <tbody>
-        <tr>
-            <td>@configurationDebugView.ApplicationName</td>
-            <td>@configurationDebugView.AppEnvironment.ToString()</td>
-            <td>@(configurationDebugView.ConfigMountedDirectory ?? string.Empty)</td>
-        </tr>
-        </tbody>
-    </table>
-    <h2>Config Mounted Directory Json Files</h2>
-    <table>
-        <thead>
-        <tr>
-            <th>File Path</th>
-        </tr>
-        </thead>
-        <tbody>
-        @foreach (var configPath in configurationDebugView.ConfigMountedDirectoryJsonFiles)
-        {
-            <tr>
-                <td>@configPath</td>
-            </tr>
-        }
-        </tbody>
-    </table>
-    <h2>Config Mounted Directory Key Per Files</h2>
-    <table>
-        <thead>
-        <tr>
-            <th>File Path</th>
-        </tr>
-        </thead>
-        <tbody>
-        @foreach (var configPath in configurationDebugView.ConfigMountedDirectoryKeyPerFiles)
-        {
-            <tr>
-                <td>@configPath</td>
-            </tr>
-        }
-        </tbody>
-    </table>
-    <h2>Provider Settings</h2>
-    @foreach (var providerSettings in configurationDebugView.SettingsByProvider)
+    @if (configurationDebugView == null)
+    {
+        <p>No Configuration Data</p>
+    }
+    else
     {
         <table>
             <thead>
             <tr>
-                <th>Provider: @providerSettings.Key</th>
+                <th>Application Name</th>
+                <th>App Environment</th>
+                <th>Config Mounted Directory</th>
             </tr>
             </thead>
             <tbody>
-            @foreach (var setting in providerSettings.Value)
+            <tr>
+                <td>@configurationDebugView.ApplicationName</td>
+                <td>@configurationDebugView.AppEnvironment.ToString()</td>
+                <td>@(configurationDebugView.ConfigMountedDirectory ?? string.Empty)</td>
+            </tr>
+            </tbody>
+        </table>
+        <h2>Config Mounted Directory Json Files</h2>
+        <table>
+            <thead>
+            <tr>
+                <th>File Path</th>
+            </tr>
+            </thead>
+            <tbody>
+            @foreach (var configPath in configurationDebugView.ConfigMountedDirectoryJsonFiles)
             {
                 <tr>
-                    <td>@setting</td>
+                    <td>@configPath</td>
                 </tr>
             }
             </tbody>
         </table>
+        <h2>Config Mounted Directory Key Per Files</h2>
+        <table>
+            <thead>
+            <tr>
+                <th>File Path</th>
+            </tr>
+            </thead>
+            <tbody>
+            @foreach (var configPath in configurationDebugView.ConfigMountedDirectoryKeyPerFiles)
+            {
+                <tr>
+                    <td>@configPath</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+        <h2>Provider Settings</h2>
+        @foreach (var providerSettings in configurationDebugView.SettingsByProvider)
+        {
+            <table>
+                <thead>
+                <tr>
+                    <th>Provider: @providerSettings.Key</th>
+                </tr>
+                </thead>
+                <tbody>
+                @foreach (var setting in providerSettings.Value)
+                {
+                    <tr>
+                        <td>@setting</td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        }
     }
 </div>
 

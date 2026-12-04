@@ -1,8 +1,6 @@
-/* 
+/*
 This file is licensed to you under the MIT license.
-Source codes under this file is derived from https: //github.com/dotnet/aspnetcore/blob/v9.0.0/src/Middleware/Diagnostics/src/DeveloperExceptionPage/
-
-http://localhost:5998/_content/DRN.Framework.Hosting/css/error-page.css
+Source code in this file is derived from https://github.com/dotnet/aspnetcore/blob/v11.0.0/src/Middleware/Diagnostics/src/DeveloperExceptionPage/
 */
 :root {
     --color-text: #222;
@@ -26,7 +24,6 @@ http://localhost:5998/_content/DRN.Framework.Hosting/css/error-page.css
     --color-code-context-button-background: #ddd;
 }
 
-/* Intentional double at-signs here to escape properly when included in cshtml */
 @media (prefers-color-scheme: dark) {
     :root {
         --color-text: #dcdcdc;
@@ -236,6 +233,20 @@ body .location {
     padding: 10px 0;
     cursor: pointer;
 }
+#header button:focus-visible,
+.expandCollapseButton:focus-visible,
+.showRawException:focus-visible {
+    outline: 2px solid var(--color-link);
+    outline-offset: 2px;
+}
+
+.requestBody {
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-family: Consolas, "Courier New", courier, monospace;
+    font-size: 1.1em;
+}
+
 .showRawException:hover {
     color: var(--color-link-hover);
     text-decoration: underline;

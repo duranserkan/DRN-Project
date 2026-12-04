@@ -1,6 +1,6 @@
 @*
 This file is licensed to you under the MIT license.
-Source codes under this file is derived from https://github.com/dotnet/aspnetcore/blob/v9.0.0/src/Middleware/Diagnostics/src/DeveloperExceptionPage/
+Source code in this file is derived from https://github.com/dotnet/aspnetcore/blob/v11.0.0/src/Middleware/Diagnostics/src/DeveloperExceptionPage/
 *@
 
 @page
@@ -23,22 +23,21 @@ Source codes under this file is derived from https://github.com/dotnet/aspnetcor
 </head>
 <body>
 <h1>Compilation Exception</h1>
-@for (var i = 0; i < errorModel.ErrorDetails.Count; i++)
-{
-    var errorDetail = errorModel.ErrorDetails[i];
-    var exceptionDetailId = "exceptionDetail" + i;
+<div id="stackpage" class="page">
+    @{
+        var stackFrameCount = 0;
+    }
+    @for (var i = 0; i < errorModel.ErrorDetails.Count; i++)
+    {
+        var errorDetail = errorModel.ErrorDetails[i];
+        var exceptionDetailId = "exceptionDetail" + i;
+        var fileName = errorDetail.StackFrames.FirstOrDefault()?.File;
 
-    <div id="stackpage" class="page">
-        @{
-            var stackFrameCount = 0;
-            var frameId = "";
-            var fileName = errorDetail.StackFrames.FirstOrDefault()?.File;
-            if (!string.IsNullOrEmpty(fileName))
-            {
-                <div class="titleerror">@fileName</div>
-            }
+        if (!string.IsNullOrEmpty(fileName))
+        {
+            <div class="titleerror">@fileName</div>
         }
-        @if (!string.IsNullOrEmpty(errorDetail.ExceptionMessage))
+        if (!string.IsNullOrEmpty(errorDetail.ExceptionMessage))
         {
             <div class="details">@errorDetail.ExceptionMessage</div>
         }
@@ -47,7 +46,9 @@ Source codes under this file is derived from https://github.com/dotnet/aspnetcor
             @foreach (var frame in errorDetail.StackFrames)
             {
                 stackFrameCount++;
-                frameId = "frame" + stackFrameCount;
+                var frameId = "frame" + stackFrameCount;
+                var contextCode = frame.ContextCode as IReadOnlyCollection<string> ?? frame.ContextCode.ToArray();
+                var hasCollapsibleContext = frame.PreContextCode.Any() || frame.PostContextCode.Any();
 
                 <li class="frame" id="@frameId">
                     @if (!string.IsNullOrEmpty(frame.ErrorDetails))
@@ -55,9 +56,12 @@ Source codes under this file is derived from https://github.com/dotnet/aspnetcor
                         <h3>@frame.ErrorDetails</h3>
                     }
 
-                    @if (frame.Line != 0 && frame.ContextCode.Any())
+                    @if (frame.Line != 0 && contextCode.Count > 0)
                     {
-                        <button class="expandCollapseButton" data-frameId="@frameId">+</button>
+                        if (hasCollapsibleContext)
+                        {
+                            <button type="button" class="expandCollapseButton" data-frameId="@frameId" aria-expanded="false" aria-label="Toggle source code context">+</button>
+                        }
                         <div class="source">
                             @if (frame.PreContextCode.Any())
                             {
@@ -69,14 +73,14 @@ Source codes under this file is derived from https://github.com/dotnet/aspnetcor
                                 </ol>
                             }
                             <ol start="@frame.Line" class="highlight">
-                                @foreach (var line in frame.ContextCode)
+                                @foreach (var line in contextCode)
                                 {
                                     <li><span>@line</span></li>
                                 }
                             </ol>
                             @if (frame.PostContextCode.Any())
                             {
-                                <ol start='@(frame.Line + 1)' class="collapsible">
+                                <ol start="@(frame.Line + contextCode.Count)" class="collapsible">
                                     @foreach (var line in frame.PostContextCode)
                                     {
                                         <li><span>@line</span></li>
@@ -89,17 +93,17 @@ Source codes under this file is derived from https://github.com/dotnet/aspnetcor
             }
         </ul>
         <br/>
-    </div>
-    @if (!string.IsNullOrEmpty(errorModel.CompiledContent[i]))
-    {
-        <div class="rawExceptionBlock">
-            <button class="showRawException" data-exceptionDetailId="@exceptionDetailId">Show compilation source</button>
-            <div id="@exceptionDetailId" class="rawExceptionDetails">
-                <pre class="rawExceptionStackTrace">@errorModel.CompiledContent[i]</pre>
+        if (i < errorModel.CompiledContent.Count && !string.IsNullOrEmpty(errorModel.CompiledContent[i]))
+        {
+            <div class="rawExceptionBlock">
+                <button type="button" class="showRawException" data-exceptionDetailId="@exceptionDetailId" aria-expanded="false" aria-controls="@exceptionDetailId">Show compilation source</button>
+                <div id="@exceptionDetailId" class="rawExceptionDetails">
+                    <pre class="rawExceptionStackTrace">@errorModel.CompiledContent[i]</pre>
+                </div>
             </div>
-        </div>
+        }
     }
-}
+</div>
 
 <script src="~/_content/DRN.Framework.Hosting/js/error-page.js"></script>
 </body>
