@@ -5,14 +5,14 @@ Not every version includes changes, features or bug fixes. This project can incr
 ### Breaking Changes
 
 *   **Target framework**: Requires .NET 11.
+*   **Transient service enforcement**: Scoped or singleton registration attributes on `IDomainService` or `ISourceKnownService<TEntity>` implementations now throw `ConfigurationException` during registration. If you used these attributes in an earlier preview, change them to transient before upgrading.
 
 ### New Features
 
 *   **Diagnostic classification and redaction**: Scoped logs redact explicitly classified `[Sensitive]`, `[Personal]`, derived, interface-inherited, and dictionary values within capture limits without runtime name inference. Added `AddDictionary`, `SanitizeDictionary`, `DiagnosticCapturePolicy`, optional `DiagnosticLogging:RuleFile` and `RuleAssemblyName` catalog validation, and the shared classification catalog. Large diagnostics split across correlated log records while `ScopedLog.ToString()` returns one sanitized snapshot. See the [diagnostic guide](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md).
 *   **Scoped public errors**: Added `ScopeContext.Problem` for public Problem Details defaults and `ExceptionFor`-matching throwing helpers.
-*   **HTTP diagnostics**: Flurl exception logs sanitize URLs, proxy headers, and bounded error bodies. Added `AddLinkerdProxyDiagnostics` for handled responses.
+*   **HTTP diagnostics**: Flurl exception logs sanitize URLs and proxy headers. Error body capture has a byte limit and does not redact values by field name. Consumers must explicitly classify sensitive payloads or omit them from logs. Added `AddLinkerdProxyDiagnostics` for handled responses.
 *   **Browser error report settings**: Added `DrnAppFeatures.ClientErrorMaxRequestBodyBytes` (default 3,600 bytes) and `DrnRateLimitOptions` `ClientErrorPermitLimit` / `ClientErrorWindowSeconds` (default 5 requests per 60 seconds).
-*   **Transient service enforcement**: Attribute-based DI requires transient lifetimes for `IDomainService` and `ISourceKnownService<TEntity>` implementations.
 *   **Property discovery**: Added `GetPropertiesOfType<T>` to find properties with an exact declared type.
 
 ### Changed

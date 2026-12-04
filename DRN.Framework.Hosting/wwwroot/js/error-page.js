@@ -1,6 +1,8 @@
 /*
 This file is licensed to you under the MIT license.
 Source code in this file is derived from https://github.com/dotnet/aspnetcore/blob/v11.0.0/src/Middleware/Diagnostics/src/DeveloperExceptionPage/
+
+http://localhost:5998/_content/DRN.Framework.Hosting/js/error-page.js
 */
 
 (function (document) {
