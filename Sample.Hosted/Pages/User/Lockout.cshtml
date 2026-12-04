@@ -4,15 +4,13 @@
     Layout = "_ErrorLayout";
     ViewData[Get.ViewDataKeys.Title] = "Account temporarily locked";
     ViewData[Get.ViewDataKeys.ErrorStatus] = "Account locked";
-
-    var lockOutMinutes = Math.Ceiling(IdentitySettings.LockoutOptions.DefaultLockoutTimeSpan.TotalMinutes);
 }
 
 <h1 id="error-title" class="h2 mb-0">Let’s give your account a moment.</h1>
 <p class="my-4 text-body-secondary">Your account has been temporarily locked after multiple unsuccessful sign-in attempts.</p>
 <div class="p-3 border-start border-3 border-primary rounded-end bg-body-tertiary">
     <h2 class="h6 mb-2">Try signing in again shortly.</h2>
-    <p class="mb-0 text-body-secondary">The lockout period is @lockOutMinutes minutes. Wait for it to end before trying again.</p>
+    <p class="mb-0 text-body-secondary">The lockout period is @Model.LockoutDurationText. Wait for it to end before trying again.</p>
     <p class="mt-2 mb-0 text-body-secondary">If you need help accessing your account, contact support.</p>
 </div>
 <nav class="mt-4 d-grid d-sm-flex gap-2" aria-label="Recovery actions">

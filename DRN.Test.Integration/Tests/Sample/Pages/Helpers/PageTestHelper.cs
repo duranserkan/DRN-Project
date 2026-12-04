@@ -1,5 +1,7 @@
 using DRN.Framework.Testing.Providers;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Net.Http.Headers;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace DRN.Test.Integration.Tests.Sample.Pages.Helpers;
@@ -22,6 +24,16 @@ internal static class PageTestHelper
         key.Should().NotBeNullOrWhiteSpace();
 
         return (user, credentials, key!);
+    }
+
+    public static async Task AddRememberedClientCookieAsync(HttpClient client, IServiceProvider services, SampleUser user)
+    {
+        var signIn = services.GetRequiredService<SignInManager<SampleUser>>();
+        var http = new DefaultHttpContext { RequestServices = services };
+        signIn.Context = http;
+        await signIn.RememberTwoFactorClientAsync(user);
+        var cookie = SetCookieHeaderValue.Parse(http.Response.Headers.SetCookie.Single()!);
+        client.DefaultRequestHeaders.Add(HeaderNames.Cookie, $"{cookie.Name}={cookie.Value}");
     }
 
     public static async Task<string> GetAntiforgeryTokenAsync(HttpClient client, string pagePath)

@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Sample.Domain.SampleIdentity.Users;
 
 namespace DRN.Test.Integration.Tests.Sample.Pages;
 
@@ -30,7 +31,10 @@ public class ErrorPageTests
         context.AddToConfiguration("AllowedHosts", "localhost");
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services =>
-                services.Configure<MvcOptions>(options => options.Filters.Add(new ErrorProbeFilter()))));
+            {
+                services.AddSingleton(Substitute.For<IEmailSender<SampleUser>>());
+                services.Configure<MvcOptions>(options => options.Filters.Add(new ErrorProbeFilter()));
+            }));
         await context.ContainerContext.BindExternalDependenciesAsync();
         using var client = application.CreateClient(new()
         {
@@ -76,6 +80,7 @@ public class ErrorPageTests
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services =>
             {
+                services.AddSingleton(Substitute.For<IEmailSender<SampleUser>>());
                 services.AddSingleton<IStartupFilter>(new PathBaseStartupFilter(pathBase));
                 services.Configure<MvcOptions>(options => options.Filters.Add(new ErrorProbeFilter()));
             }));
@@ -265,6 +270,7 @@ public class ErrorPageTests
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services =>
             {
+                services.AddSingleton(Substitute.For<IEmailSender<SampleUser>>());
                 services.Configure<MvcOptions>(options => options.Filters.Add(new ErrorProbeFilter()));
                 if (missingPage)
                     services.PostConfigure<DrnPageOptions>(options =>

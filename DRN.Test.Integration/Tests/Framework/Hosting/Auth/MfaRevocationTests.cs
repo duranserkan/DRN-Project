@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using DRN.Test.Integration.Helpers;
+using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.BearerToken;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -15,6 +16,49 @@ namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 
 public class MfaRevocationTests
 {
+    [Theory]
+    [DataInline(false)]
+    [DataInline(true)]
+    public async Task Partial_Mfa_Login_Should_Expire_After_Five_Minutes_Despite_Activity(
+        DrnTestContext context, bool enrolled)
+    {
+        var issuedAt = DateTimeOffset.UtcNow;
+        var clock = new ControlledTimeProvider(issuedAt);
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
+            builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<TimeProvider>(clock);
+                services.PostConfigure<CookieAuthenticationOptions>(IdentityConstants.ApplicationScheme, options => options.TimeProvider = clock);
+            }));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
+        using var scope = application.Services.CreateScope();
+        var manager = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var (user, credentials, _) = await PageTestHelper.CreateMfaUserAsync(manager);
+        if (!enrolled)
+            (await manager.SetTwoFactorEnabledAsync(user, false)).Succeeded.Should().BeTrue();
+
+        var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Login);
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Input.Email"] = credentials.EmailAddress,
+            ["Input.Password"] = credentials.Password,
+            ["__RequestVerificationToken"] = token
+        });
+        using var login = await client.PostAsync(Get.Page.User.Login, form);
+        var partialPage = enrolled ? Get.Page.User.LoginWith2Fa : Get.Page.User.Management.EnableAuthenticator;
+        login.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        login.Headers.Location!.OriginalString.Should().StartWith(partialPage);
+
+        clock.UtcNow = issuedAt.AddMinutes(4);
+        using var active = await client.GetAsync(partialPage);
+        active.StatusCode.Should().Be(HttpStatusCode.OK);
+        clock.UtcNow = issuedAt.AddMinutes(5).AddSeconds(1);
+        using var expired = await client.GetAsync(partialPage);
+        expired.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        expired.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Login);
+    }
+
     [Theory]
     [DataInline("administrative", true)]
     [DataInline("enable-factor", true)]

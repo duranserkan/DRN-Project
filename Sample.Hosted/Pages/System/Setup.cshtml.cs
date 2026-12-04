@@ -9,7 +9,8 @@ namespace Sample.Hosted.Pages.System;
 [AllowAnonymous]
 public class SetupModel(
     SignInManager<SampleUser> signInManager,
-    IUserAdminRepository userAdminRepository) : PageModel
+    IUserAdminRepository userAdminRepository,
+    TimeProvider timeProvider) : PageModel
 {
     [BindProperty] public RegisterInput Input { get; set; } = new();
 
@@ -33,7 +34,7 @@ public class SetupModel(
         var user = new SampleUser { UserName = Input.Email, Email = Input.Email };
         var result = await userAdminRepository.CreateSystemAdminForInitialSetup(user, Input.Password);
         if (result.Succeeded)
-            return await this.RedirectToEnableAuthenticator(signInManager, user);
+            return await this.RedirectToEnableAuthenticator(signInManager, user, timeProvider);
 
         return this.ReturnPageWithUserRegisterErrors(result);
     }

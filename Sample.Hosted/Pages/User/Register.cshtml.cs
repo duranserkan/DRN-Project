@@ -1,52 +1,67 @@
-using System.Diagnostics.CodeAnalysis;
 using System.ComponentModel.DataAnnotations;
+using System.Diagnostics.CodeAnalysis;
+using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.SharedKernel.Attributes;
 using Microsoft.AspNetCore.Identity;
-using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 using Sample.Hosted.Extensions;
 using Sample.Hosted.Settings;
+using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace Sample.Hosted.Pages.User;
 
 [AllowAnonymous]
-public class RegisterModel(UserManager<SampleUser> userManager, SignInManager<SampleUser> signInManager, IdentityConfig identityConfig)
+public class RegisterModel(
+    UserManager<SampleUser> userManager,
+    SignInManager<SampleUser> signInManager,
+    IIdentityConfirmationService confirmationService,
+    TimeProvider timeProvider)
     : PageModel
 {
-    [BindProperty] public RegisterInput Input { get; set; } = null!;
+    [BindProperty] public RegisterInput Input { get; set; } = new();
 
-    public string? ReturnUrl { get; set; }
-
-    public void OnGet(string? returnUrl = null) => ReturnUrl = returnUrl;
-
-    public async Task<IActionResult> OnPostAsync(string? returnUrl = null)
+    public void OnGet()
     {
-        if (!ModelState.IsValid) return Page();
+        // Intentionally empty: GET request renders registration form.
+    }
+
+    public async Task<IActionResult> OnPostAsync()
+    {
+        if (!ModelState.IsValid)
+            return Page();
 
         var user = new SampleUser { UserName = Input.Email, Email = Input.Email };
         var result = await userManager.CreateAsync(user, Input.Password);
 
-        if (result.Succeeded)
+        if (!result.Succeeded)
+            return this.ReturnPageWithUserRegisterErrors(result);
+
+        if (!await signInManager.CanSignInAsync(user))
         {
-            var requiredConfirmations = new List<string>();
+            List<string> requiredConfirmations = [];
 
-            var isEmailConfirmationRequired = identityConfig.RequireConfirmedAccount || identityConfig.RequireConfirmedEmail; // DefaultUserConfirmation only checks email for RequireConfirmedAccount
+            // DefaultUserConfirmation only checks email for RequireConfirmedAccount
+            var signIn = signInManager.Options.SignIn;
+            var isEmailConfirmationRequired = signIn.RequireConfirmedAccount || signIn.RequireConfirmedEmail;
             if (isEmailConfirmationRequired)
+            {
+                var storedEmail = await userManager.GetEmailAsync(user);
+                if (string.IsNullOrEmpty(storedEmail))
+                    throw new InvalidOperationException("Email confirmation requires a stored email address.");
+                await confirmationService.SendConfirmationEmailAsync(
+                    user, userManager, HttpContext, Get.Endpoint.User.Identity.RegisterController.ConfirmEmail, storedEmail);
                 requiredConfirmations.Add("email");
+            }
 
-            var isPhoneConfirmationRequired = identityConfig.RequireConfirmedPhoneNumber;
-            if (isPhoneConfirmationRequired)
+            if (signIn.RequireConfirmedPhoneNumber)
                 requiredConfirmations.Add("phone number");
 
-            if (requiredConfirmations.Count > 0)
-            {
-                var requiredText = string.Join(" and ", requiredConfirmations);
-                TempData[Get.TempDataKeys.StatusMessage] = $"Registration successful. Account confirmation is required. Please check your {requiredText} to confirm your account.";
-                return RedirectToPage(Get.Page.User.Login);
-            }
-            return await this.RedirectToEnableAuthenticator(signInManager, user);
+            TempData[Get.TempDataKeys.StatusMessage] = requiredConfirmations.Count > 0
+                ? $"Registration successful. Account confirmation is required. Please check your {string.Join(" and ", requiredConfirmations)} to confirm your account."
+                : "Registration successful. Account confirmation is required before signing in.";
+            return RedirectToPage(Get.Page.User.Login);
         }
 
-        return this.ReturnPageWithUserRegisterErrors(result);
+        return await this.RedirectToEnableAuthenticator(signInManager, user, timeProvider);
     }
 }
 

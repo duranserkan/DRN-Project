@@ -5,6 +5,7 @@ using DRN.Framework.Utils.Scope;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -142,6 +143,94 @@ public class RazorValidationTests
             .Which.ErrorMessage.Should().Be("Verification code is invalid.");
         await users.Received(1).VerifyTwoFactorTokenAsync(user, users.Options.Tokens.AuthenticatorTokenProvider, "123456");
         await users.DidNotReceive().SetTwoFactorEnabledAsync(Arg.Any<SampleUser>(), Arg.Any<bool>());
+        await users.DidNotReceive().GenerateNewTwoFactorRecoveryCodesAsync(Arg.Any<SampleUser>(), Arg.Any<int>());
+        await signIn.DidNotReceive().SignOutAsync();
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task EnableAuthenticator_OnGet_Should_Expose_A_Provisioning_Key_Only_After_Reset_Succeeds(
+        DrnTestContextUnit services, bool persisted)
+    {
+        var claims = AuthenticationClaimConfig.Default;
+        services.ServiceCollection.AddSingleton(claims);
+        services.ServiceCollection.AddSingleton(Options.Create(new AuthorizationOptions
+        {
+            DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
+        }));
+        ScopeContext.InitializeForTest(services);
+        using var users = CreateUserManager();
+        var signIn = CreateSignInManager(users);
+        var user = new SampleUser { Id = "user", Email = "user@example.test" };
+        users.GetUserAsync(Arg.Any<ClaimsPrincipal>()).Returns(user);
+        users.GetTwoFactorEnabledAsync(user).Returns(false);
+        users.GetAuthenticatorKeyAsync(user).Returns((string?)null, "abcdefghijklmnop");
+        users.ResetAuthenticatorKeyAsync(user).Returns(persisted ? IdentityResult.Success : IdentityResult.Failed());
+        var http = new DefaultHttpContext
+        {
+            RequestServices = services,
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+            [
+                new Claim(claims.Subject.Type, user.Id),
+                new Claim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaSetupRequired)
+            ], IdentityConstants.ApplicationScheme))
+        };
+        var page = new EnableAuthenticator(signIn, users) { PageContext = new PageContext { HttpContext = http } };
+
+        var result = await page.OnGetAsync();
+        if (!persisted)
+        {
+            result.Should().BeOfType<StatusCodeResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+            page.AuthenticatorUri.Should().BeEmpty();
+            page.SharedKey.Should().BeEmpty();
+            await users.Received(1).GetAuthenticatorKeyAsync(user);
+            return;
+        }
+
+        result.Should().BeOfType<PageResult>();
+        page.SharedKey.Should().Be("abcd efgh ijkl mnop");
+        page.AuthenticatorUri.Should().Contain("secret=ABCDEFGHIJKLMNOP");
+    }
+
+    [Theory]
+    [DataInlineUnit]
+    public async Task EnableAuthenticator_Should_Not_Generate_Recovery_Codes_Or_SignOut_When_Enable_Fails(DrnTestContextUnit services)
+    {
+        var claims = AuthenticationClaimConfig.Default;
+        services.ServiceCollection.AddSingleton(claims);
+        services.ServiceCollection.AddSingleton(Options.Create(new AuthorizationOptions
+        {
+            DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
+        }));
+        ScopeContext.InitializeForTest(services);
+        using var users = CreateUserManager();
+        var signIn = CreateSignInManager(users);
+        var user = new SampleUser { Id = "user", Email = "user@example.test" };
+        users.GetUserAsync(Arg.Any<ClaimsPrincipal>()).Returns(user);
+        users.GetTwoFactorEnabledAsync(user).Returns(false);
+        users.GetAuthenticatorKeyAsync(user).Returns("abcdefghijklmnop");
+        users.VerifyTwoFactorTokenAsync(user, users.Options.Tokens.AuthenticatorTokenProvider, "123456").Returns(true);
+        users.SetTwoFactorEnabledAsync(user, true).Returns(IdentityResult.Failed(new IdentityError { Description = "Store update failed." }));
+        var http = new DefaultHttpContext
+        {
+            RequestServices = services,
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+            [
+                new Claim(claims.Subject.Type, user.Id),
+                new Claim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaSetupRequired)
+            ], IdentityConstants.ApplicationScheme))
+        };
+        var page = new EnableAuthenticator(signIn, users)
+        {
+            QrCodeVerify = new QrCodeVerifyModel { Code = "123 456" },
+            PageContext = new PageContext { HttpContext = http }
+        };
+
+        (await page.OnPostVerifyAsync()).Should().BeOfType<PageResult>();
+
+        page.ModelState[string.Empty]!.Errors.Should().ContainSingle().Which.ErrorMessage.Should().Be("Store update failed.");
+        page.HasRecoveryCodes.Should().BeFalse();
         await users.DidNotReceive().GenerateNewTwoFactorRecoveryCodesAsync(Arg.Any<SampleUser>(), Arg.Any<int>());
         await signIn.DidNotReceive().SignOutAsync();
     }

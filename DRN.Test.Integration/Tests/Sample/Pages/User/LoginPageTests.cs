@@ -11,6 +11,49 @@ public class LoginPageTests
 {
     [Theory]
     [DataInline]
+    public async Task Email_Confirmation_Enabled_By_PostConfigure_Should_Send_Mail_And_Explain_Blocked_Login(DrnTestContext context)
+    {
+        context.AddToConfiguration("Identity:RequireConfirmedAccount", "false");
+        context.AddToConfiguration("Identity:RequireConfirmedEmail", "false");
+        context.AddToConfiguration("Identity:RequireConfirmedPhoneNumber", "false");
+        var sender = Substitute.For<IEmailSender<SampleUser>>();
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
+            builder.ConfigureServices(services =>
+            {
+                services.AddSingleton(sender);
+                services.PostConfigure<IdentityOptions>(options => options.SignIn.RequireConfirmedEmail = true);
+            }));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        application.Server.PreserveExecutionContext = true;
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
+        var credentials = CredentialsProvider.GenerateCredentials();
+        var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Register);
+        using var registration = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Input.Email"] = credentials.EmailAddress,
+            ["Input.Password"] = credentials.Password,
+            ["Input.ConfirmPassword"] = credentials.Password,
+            ["__RequestVerificationToken"] = token
+        });
+        using var registered = await client.PostAsync(Get.Page.User.Register, registration);
+        registered.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        registered.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Login);
+        await sender.Received(1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
+
+        token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Login);
+        using var login = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Input.Email"] = credentials.EmailAddress,
+            ["Input.Password"] = credentials.Password,
+            ["__RequestVerificationToken"] = token
+        });
+        using var blocked = await client.PostAsync(Get.Page.User.Login, login);
+        blocked.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await blocked.Content.ReadAsStringAsync()).Should().Contain("Confirmation is required to log in. Please confirm your email.");
+    }
+
+    [Theory]
+    [DataInline]
     public async Task Login_Page_Should_Record_Failed_Password_Attempts_For_Lockout(DrnTestContext context)
     {
         var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
@@ -95,7 +138,7 @@ public class LoginPageTests
             else
             {
                 challengeResponse.StatusCode.Should().Be(HttpStatusCode.SeeOther);
-                challengeResponse.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Logout);
+                challengeResponse.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Lockout);
             }
         }
 
@@ -113,7 +156,13 @@ public class LoginPageTests
             return;
         }
 
-        // Keep the pending principal and antiforgery token paired by not following Logout.
+        using var lockoutPage = await client.GetAsync(Get.Page.User.Lockout);
+        lockoutPage.StatusCode.Should().Be(HttpStatusCode.OK);
+        var lockoutHtml = await lockoutPage.Content.ReadAsStringAsync();
+        lockoutHtml.Should().Contain("1 minute").And.NotContain("1 minutes");
+
+        // Lockout signed out the partial MFA principal, so acquire a fresh anonymous antiforgery token.
+        token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Login);
         using var lockedOutForm = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["Input.Email"] = email,
@@ -123,6 +172,54 @@ public class LoginPageTests
         using var lockedOutResponse = await client.PostAsync(Get.Page.User.Login, lockedOutForm);
         lockedOutResponse.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         lockedOutResponse.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Lockout);
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task Login_Page_Should_Support_Renamed_UserName_Avoid_Incomplete_Mfa_Loop_And_Accept_Formatted_2Fa_Code(
+        DrnTestContext context)
+    {
+        using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>(
+            clientOptions: new() { AllowAutoRedirect = false });
+        using var scope = context.CreateScope();
+        var manager = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var (user, credentials, authenticatorKey) = await PageTestHelper.CreateMfaUserAsync(manager);
+        (await manager.SetUserNameAsync(user, $"renamed-{Guid.NewGuid():N}")).Succeeded.Should().BeTrue();
+        await PageTestHelper.AddRememberedClientCookieAsync(client, scope.ServiceProvider, user);
+
+        var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Login);
+        using var loginForm = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Input.Email"] = credentials.EmailAddress,
+            ["Input.Password"] = credentials.Password,
+            ["Input.ReturnUrl"] = Get.Page.User.Profile.Details,
+            ["__RequestVerificationToken"] = token
+        });
+        using var loginResponse = await client.PostAsync(Get.Page.User.Login, loginForm);
+        loginResponse.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        var challengePath = loginResponse.Headers.Location!.OriginalString;
+        challengePath.Should().StartWith(Get.Page.User.LoginWith2Fa + "?");
+
+        // Incomplete MFA principal must render Login without bouncing to Home in a redirect loop.
+        using var loginDuringMfa = await client.GetAsync(Get.Page.User.Login);
+        loginDuringMfa.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        token = await PageTestHelper.GetAntiforgeryTokenAsync(client, challengePath);
+        var totp = TotpUtils.GenerateTotpCode(authenticatorKey);
+        var spacedTotp = $"{totp[..3]} {totp[3..]}";
+        using var challengeForm = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Login2FaModel.TwoFactorCode"] = spacedTotp,
+            ["Login2FaModel.ReturnUrl"] = Get.Page.User.Profile.Details,
+            ["__RequestVerificationToken"] = token
+        });
+        using var challengeResponse = await client.PostAsync(Get.Page.User.LoginWith2Fa, challengeForm);
+        challengeResponse.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        challengeResponse.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Profile.Details);
+
+        using var loginAfterMfa = await client.GetAsync(Get.Page.User.Login);
+        loginAfterMfa.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        loginAfterMfa.Headers.Location!.OriginalString.Should().Be(Get.Page.Root.Home);
     }
 
     private static async Task<int> ReadFailureCountAsync(IServiceProvider services, string email)

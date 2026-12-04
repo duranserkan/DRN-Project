@@ -1,21 +1,21 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text;
-using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Hosting.Identity;
+using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth;
 using Flurl;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
 using QRCoder;
-using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 using Sample.Hosted.Extensions;
+using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace Sample.Hosted.Pages.User.Management;
 
 [Authorize(IdentityMfaPolicy.BrowserEnrollment)]
 public class EnableAuthenticator(SignInManager<SampleUser> signInManager, UserManager<SampleUser> userManager) : PageModel
 {
-    [Sensitive, BindProperty] public QrCodeVerifyModel QrCodeVerify { get; set; } = null!;
+    [Sensitive, BindProperty] public QrCodeVerifyModel QrCodeVerify { get; set; } = new();
 
     [Sensitive] public string SharedKey { get; set; } = string.Empty;
     [Sensitive] public string AuthenticatorUri { get; set; } = string.Empty;
@@ -56,7 +56,21 @@ public class EnableAuthenticator(SignInManager<SampleUser> signInManager, UserMa
             return await LoadSharedKeyAndQrCodeUriAsync(user);
         }
 
-        await userManager.SetTwoFactorEnabledAsync(user, true);
+        var enableResult = await userManager.SetTwoFactorEnabledAsync(user, true);
+        if (!enableResult.Succeeded)
+        {
+            var hasError = false;
+            foreach (var error in enableResult.Errors)
+            {
+                ModelState.AddModelError(string.Empty, error.Description);
+                hasError = true;
+            }
+
+            if (!hasError)
+                ModelState.AddModelError(string.Empty, "Unable to enable two-factor authentication. Please try again.");
+
+            return await LoadSharedKeyAndQrCodeUriAsync(user);
+        }
 
         var recoveryCodes = await userManager.GenerateNewTwoFactorRecoveryCodesAsync(user, 10);
         RecoveryCodes = recoveryCodes?.ToArray() ?? [];
@@ -89,13 +103,22 @@ public class EnableAuthenticator(SignInManager<SampleUser> signInManager, UserMa
         var unformattedKey = await userManager.GetAuthenticatorKeyAsync(user);
         if (string.IsNullOrEmpty(unformattedKey))
         {
-            await userManager.ResetAuthenticatorKeyAsync(user);
+            var reset = await userManager.ResetAuthenticatorKeyAsync(user);
+            if (!reset.Succeeded)
+                return StatusCode(StatusCodes.Status503ServiceUnavailable);
+
             unformattedKey = await userManager.GetAuthenticatorKeyAsync(user);
+
+            if (string.IsNullOrEmpty(unformattedKey))
+                throw new NotSupportedException("The user manager must produce an authenticator key after reset.");
         }
 
-        var secret = unformattedKey!.ToLowerInvariant();
-        SharedKey = FormatKey(secret);
-        AuthenticatorUri = GenerateQrCodeUri(user.Email!, secret);
+        var accountLabel = await userManager.GetEmailAsync(user);
+        if (string.IsNullOrEmpty(accountLabel))
+            accountLabel = !string.IsNullOrEmpty(user.Email) ? user.Email : user.UserName ?? user.Id;
+
+        SharedKey = FormatKey(unformattedKey.ToLowerInvariant());
+        AuthenticatorUri = GenerateQrCodeUri(accountLabel, unformattedKey.ToUpperInvariant());
 
         return Page();
     }
@@ -103,7 +126,7 @@ public class EnableAuthenticator(SignInManager<SampleUser> signInManager, UserMa
     private static string GenerateQrCodeUri(string email, string secret)
     {
         var issuer = ScopeContext.Settings.ApplicationName;
-        var otpAuthUri = $"otpauth://totp"
+        var otpAuthUri = "otpauth://totp"
             .AppendPathSegment($"{issuer}:{email}")
             .SetQueryParam("secret", secret)
             .SetQueryParam("issuer", issuer)
@@ -132,7 +155,7 @@ public class EnableAuthenticator(SignInManager<SampleUser> signInManager, UserMa
 public class QrCodeVerifyModel
 {
     [Required]
-    [StringLength(7, ErrorMessage = "The {0} must be at least {2} and at max {1} characters long.", MinimumLength = 6)]
+    [StringLength(7, ErrorMessage = "The {0} must be at least {2} and at most {1} characters long.", MinimumLength = 6)]
     [DataType(DataType.Text)]
     [Display(Name = "Verification Code")]
     [Sensitive]

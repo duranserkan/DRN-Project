@@ -8,7 +8,7 @@ namespace Sample.Hosted.Pages.User.Profile;
 public class ProfileEditModel(IUserProfileService service, SignInManager<SampleUser> signInManager)
     : PageModel
 {
-    [BindProperty] public UserProfileEditModel Input { get; set; } = null!;
+    [BindProperty] public UserProfileEditModel Input { get; set; } = new();
 
     public async Task<IActionResult> OnGetAsync()
     {

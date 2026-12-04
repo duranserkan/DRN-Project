@@ -15,6 +15,7 @@ public class LogoutModel(SignInManager<SampleUser> signInManager) : PageModel
 
     public async Task<IActionResult> OnPostAsync()
     {
+        LoginWith2Fa.ResetInvalidCodeAttempts(HttpContext);
         if (User.Identity?.IsAuthenticated ?? false)
             await signInManager.SignOutAsync();
         return RedirectToPage(Get.Page.Root.HomeAnonymous);

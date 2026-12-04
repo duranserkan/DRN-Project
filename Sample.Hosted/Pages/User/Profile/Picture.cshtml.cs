@@ -16,7 +16,7 @@ public class ProfilePictureModel(
     private const long MaxFileSize = 100 * 1024; // 100KB size limit
     private const long RequestSizeLimit = MaxFileSize + 10 * 1024;
 
-    [BindProperty] public ProfilePictureInput Input { get; set; } = null!;
+    [BindProperty] public ProfilePictureInput Input { get; set; } = new();
 
     public void OnGet()
     {
