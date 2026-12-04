@@ -17,7 +17,7 @@ public sealed class DrnContextDefaultsAttribute : NpgsqlDbContextOptionsAttribut
         .UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery)
         .MigrationsAssembly(typeof(TContext).Assembly.FullName)
         .MigrationsHistoryTable($"{typeof(TContext).Name.ToSnakeCase()}_history", "__entity_migrations")
-        .SetPostgresVersion(18,6);
+        .SetPostgresVersion(19, 0);
 
     public override void ConfigureNpgsqlDataSource<TContext>(NpgsqlDataSourceBuilder builder, IServiceProvider? serviceProvider)
     {

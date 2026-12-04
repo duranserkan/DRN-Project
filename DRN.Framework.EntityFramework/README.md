@@ -657,7 +657,7 @@ Registers discovered contexts when their assembly is scanned and participates in
 | Query splitting | `SplitQuery` |
 | Migrations assembly | Context's assembly |
 | Migration history | `__entity_migrations.{context_name}_history`, with the context name in `snake_case` |
-| PostgreSQL compatibility version | 18.6 |
+| PostgreSQL compatibility version | 19.0 |
 | Parameter logging | Disabled |
 | JSON options | `JsonConventions.DefaultOptions` |
 | Application name | Preserves an existing value; otherwise `{ApplicationName}_{ContextName}` with DI or `{ContextName}` without it |
@@ -996,7 +996,7 @@ services:
         condition: service_healthy
       
   postgres:
-    image: postgres:18.7-alpine3.24@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015
+    image: postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
     environment:
       POSTGRES_USER: drn
       POSTGRES_PASSWORD: dev-password
@@ -1098,8 +1098,8 @@ When using `LaunchExternalDependencies` or `ContainerContext`, these PostgreSQL 
 |----------|---------|-------|
 | `DefaultPassword` | `"drn"` | Container password |
 | `DefaultImage` | `"postgres"` | Docker image |
-| `DefaultVersion` | `"18.7-alpine3.24"` | Image tag |
-| `DefaultDigest` | `"sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015"` | Immutable image index digest |
+| `DefaultVersion` | `"19.0-alpine3.24"` | Image tag |
+| `DefaultDigest` | `"sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f"` | Immutable image index digest |
 | `Database` | `"drn"` | Container database |
 | `Username` | `"drn"` | Container user |
 
