@@ -15,7 +15,7 @@ Inspect run status and active-subscope marker:
 | Current State | Action / Route |
 |---|---|
 | Active `planned` | Return to `/sync` planning, review, and preview. |
-| Active `ready-to-apply` | Return to `/sync` and remain blocked pending explicit Apply approval. |
+| Active `ready-to-apply` | Return to `/sync` for mode-bound Apply approval. |
 | Active `applying`, no `apply-progress` record | Continue to [Revalidate Approval](#2-revalidate-approval). |
 | Active `applying`, `apply-progress` exists | Treat the write set as indeterminate. Proceed to [Failure And Rollback](#4-failure-and-rollback). |
 | Active `rolling-back` | Resume rollback proof in [Failure And Rollback](#4-failure-and-rollback). |
@@ -23,9 +23,9 @@ Inspect run status and active-subscope marker:
 | Active `recovering` | Resume the approved plan in [Explicit Recovery](#5-explicit-recovery). |
 | Active `applied` | Continue to [Verify Postimage](#6-verify-postimage). |
 | Active `awaiting-user-approval` | Resume pending acceptance in [Post-Change Acceptance](#7-post-change-acceptance). |
-| Active `awaiting-user-commit` | Continue to [Verify User Commit](#8-verify-user-commit). |
-| Active `partially-committed` | Continue to [Verify User Commit](#8-verify-user-commit) for pending roots. |
-| All units `committed` / `no-change`, run `syncing` | Proceed to full-scope verification in [Advance And Verify Run](#9-advance-and-verify-run). |
+| Active `awaiting-user-commit` | Manual verifies the user's commit. Automatic modes resume [Automatic Disposition](#automatic-disposition). |
+| Active `partially-committed` | Revalidate completed roots. Resume automatic disposition or manual commit verification for pending roots. |
+| Run `syncing`, active unit `committed`, `staged`, `unstaged` or `no-change`, or all units successfully terminal | Resume [Advance And Verify Run](#9-advance-and-verify-run) from the checkpoint. |
 | Run `verified` / `failed` | Revalidate/report terminal state. |
 
 Invalid state combinations fail closed.
@@ -95,7 +95,17 @@ Actual outputs MUST match approved postimage manifests exactly. Any unauthorized
 
 Persist postimage evidence and diff (`applied -> awaiting-user-approval`).
 
-Bind Acceptance Subject per [Sync Shared Approval Subjects](./_shared/sync-shared.md#4-approval-subjects). Request explicit user acceptance. Valid acceptance transitions unit to `awaiting-user-commit` (`blocked_on_user: true`).
+Bind the [Acceptance Subject](./_shared/sync-shared.md#4-approval-subjects). In automatic modes, recheck the Priority Stack against the verified postimage and review. An unresolved security issue blocks acceptance and Git disposition. Otherwise record covered acceptance immediately and continue to disposition with `blocked_on_user: false`. Manual requests acceptance and waits for the user's commit. Both routes use `awaiting-user-commit` as the disposition checkpoint.
+
+### Automatic Disposition
+
+For `auto stage` and `auto`, check all affected roots before the first Git write. Require an empty `git ls-files --unmerged` on the real index and absent `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `REBASE_HEAD`, `rebase-apply`, `rebase-merge`, `sequencer` and `BISECT_START` via `git rev-parse --git-path`. Stop on active or unknown state. Recheck on resume and before each index or ref write, including in commit-polish.
+
+For each modified Git root, persist the accepted base, exact paths and expected index/worktree delta before acting. Recheck these and unrelated staged and unstaged work before and after each action. On resume recognize an exact completed stage or commit, continue from a proven intermediate stage, and stop on unexplained state. Never repeat a verified root.
+
+- `auto unstage`: Verify the original index and HEAD and each accepted worktree postimage, including additions and deletions. Mark the unit `unstaged` after every root passes.
+- `auto stage`: Stage only accepted additions, edits and deletions using literal Git-root-relative paths. Verify exact index entries against accepted bytes and modes, unchanged HEAD and disjoint state. Mark the unit `staged` after every root passes.
+- `auto`: Stage as above. Use [commit-polish Section 2](./commit-polish.md#2-commit-staged-changes) for one new commit per changed root and coherent unit. If unrelated work is staged, use a temporary index based on the accepted HEAD (empty for an unborn branch) containing only verified output entries. Bind the exact staged diff, message and plan to the invocation. Use commit-polish's transaction checks on the selected index and revalidate the real index. Stop if isolation cannot be proven. Verify each result under Section 8. On partial completion record successful roots and resume only pending roots here. Never enter history polishing.
 
 ## 8. Verify User Commit
 
@@ -115,14 +125,14 @@ Outcomes:
 
 ## 9. Advance And Verify Run
 
-After `committed` or `no-change`, revalidate cumulative checkpoint. If units remain, activate next `planned` unit.
+After `committed`, `staged`, `unstaged` or `no-change`, revalidate the cumulative checkpoint. Carry each accepted worktree/index delta forward as expected state. If units remain, activate the next `planned` unit.
 
 When all units are terminal:
 1. Verify full scope, checkpoints, commit digests, and residual drift.
 2. Persist `final-verification` evidence.
-3. Promote baseline via [Baseline Store](./sync-evidence.md#4-reusable-baseline-store).
+3. For `auto stage` and `auto unstage`, recheck the cumulative disposition in every root and retain the existing baseline. For other modes promote the verified [baseline](./sync-evidence.md#4-reusable-baseline-store).
 4. Atomically set run status to `verified`, clear the `active_subscope` marker, and set `blocked_on_user: false`.
 
 ## 10. Executive Report
 
-Lead with status (`awaiting commit`, `partially committed`, `verified`, `failed`). Report pair, topology, scope, Run ID, commits, actual vs approved diffs, baseline state, risk decision, build/test status (`not run per repo rule`), zero VCS mutations, and next action.
+Report status, mode, pair, topology, scope, Run ID, actual vs approved diffs, per-root disposition and local commit SHAs, baseline state, risk decision, build/test status and next action. Confirm nothing was pushed.

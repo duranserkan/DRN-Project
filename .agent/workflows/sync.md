@@ -4,7 +4,7 @@ description: Reconcile scoped drift between exactly two sibling repositories or 
 
 # Sync
 
-> **Trigger**: `/sync [pair: <left> & <right>] [direction: both | <left> -> <right> | <right> -> <left>] [only: <selectors>] [map: <path pairs>]`
+> **Trigger**: `/sync [auto | auto stage | auto unstage] [pair: <left> & <right>] [direction: <direction>] [only: <selectors>] [map: <path pairs>]`
 > See [Operating Model](./_shared/workflow-operating-model.md), [Lifecycle](./_shared/status-lifecycle.md), [Shared Rules](./_shared/sync-shared.md), [`/sync-execute`](./sync-execute.md), [Evidence Protocol](./sync-evidence.md), and [`/review`](./review.md).
 > **Outcome**: Verified parity for common/shared parts across targets while strictly preserving target domain invariants, domain-specific features, and intentional differences. Target endpoints are NOT merged to become identical.
 > **Route**: `/sync` reconciles two sibling roots. `/update` derives local agent configuration from one repository.
@@ -24,7 +24,7 @@ description: Reconcile scoped drift between exactly two sibling repositories or 
 
 Run Startup and Repository Extension gates. Load `basic-agentic-development`, `basic-code-review`, `basic-security-checklist`, and profile skills.
 
-`/sync` owns pair validation, drift decisions, target mutation, rollback, acceptance, and SYNC lifecycle transitions. It composes read-only `/review`. It never delegates mutation or lifecycle ownership.
+`/sync` owns pair validation, drift decisions, target edits, rollback, acceptance and lifecycle transitions. It composes read-only `/review`. Only `auto` hands local commit creation to commit-polish.
 
 Reconcile shared architecture, security controls, conventions, infrastructure, and agent tooling. Partial adaptations of shared features, rules, UI, or authentication flows are supported under the [shared decision rules](./_shared/sync-shared.md#3-decision-model). Preserve intentional target variants, domain identities, and invariants. Never force endpoints to become identical.
 
@@ -33,7 +33,7 @@ Enforce [Sync Shared Safety Invariants](./_shared/sync-shared.md#1-safety-invari
 ## 2. Invocation
 
 ```text
-/sync
+/sync [auto | auto stage | auto unstage]
   [pair: <left> & <right>]
   [direction: both | <left> -> <right> | <right> -> <left>]
   [only: root-wide | frontend | backend | settings | agent | <relative-path-or-glob> [& ...]]
@@ -41,6 +41,15 @@ Enforce [Sync Shared Safety Invariants](./_shared/sync-shared.md#1-safety-invari
 ```
 
 Normalize natural language only when unambiguous. Otherwise stop.
+
+| Mode | Verified result for each changed Git root |
+|---|---|
+| Omitted (manual) | Request Apply and Acceptance approvals, then verify the user's commit. |
+| `auto` | Apply reviewed items and create local commits through [commit-polish](./commit-polish.md). Never push. |
+| `auto stage` | Apply reviewed items and stage their exact outputs. Leave HEAD in place. |
+| `auto unstage` | Apply reviewed items in the worktree only. Leave the index and HEAD in place. |
+
+Select one mode for the entire run. Reject conflicting options before mutation. Record the user's invocation, mode and resolved scope in the Run artifact. An existing run without a mode is manual. Resume only the recorded mode. See [automatic authorization](./_shared/sync-shared.md#automatic-authorization).
 
 | Input | Default / Behavior |
 |---|---|
@@ -78,7 +87,7 @@ Apply the [Sync Shared Decision Rules](./_shared/sync-shared.md#3-decision-model
 | Verdict | Condition | Gate |
 |---|---|---|
 | `blocked` | Unresolved risk, secret/unsafe path, invalid boundary, conflict marker output, or domain entity homogenization. Conflict markers and homogenization remain prohibited regardless of authorization. | Stop run. |
-| `resolution-required` | Divergent edit, unproven ownership, ambiguous relation, or target-only deletion. | Require user resolution and authorization. |
+| `resolution-required` | Divergent edit, unproven ownership, ambiguous relation, or target-only deletion. | Manual requests user resolution. Automatic modes follow the shared decision and authorization rules. |
 | `proceed` | Single non-blocking rule applies, ownership/direction proven, evidence current. | Permit review (does not authorize apply). |
 
 Subscope verdict precedence: `blocked > resolution-required > proceed`. Persist in `preapply-review`.
@@ -90,7 +99,7 @@ Retain root-specific names, namespaces, ports, URLs, environment variables, exte
 1. **Parent & Control Plane**: Verify physical current directory as common parent. Hash non-linked controlling files into `control` evidence.
 2. **Topology**: Resolve endpoints into `repository` mode or `project` mode per [Topology Definitions](./_shared/sync-shared.md#2-topology-definitions). Reject mixed topology or mount crossings.
 3. **VCS Evidence**: Capture top-level, HEAD/ref, index hash, and staged/unstaged/untracked state using read-only Git commands. Invoke fixed built-ins with explicit Git/work-tree paths. Disable optional locks, external diff/text conversion, hooks, filters, aliases, pagers, prompts, credentials, replacement objects, lazy fetch, maintenance, fsmonitor, and network.
-4. **Live-Work Safeguards**: Stop if staged change intersects an output or target has unexplained dirt/mode changes. Source-only dirty paths require explicit adoption.
+4. **Live-Work Safeguards**: Stop if staged change intersects an output or target has unexplained dirt/mode changes. Record source-only dirty path adoption under the selected mode.
 5. **Baselines**: Load the baseline matching topology, direction, scope, and variance ledger via [Baseline Store](./sync-evidence.md#4-reusable-baseline-store). An absent baseline key directory defaults to first comparison. Malformed state fails closed.
 
 Persist records via [Evidence Protocol](./sync-evidence.md). Unexplained state changes fail the run.
@@ -98,6 +107,8 @@ Persist records via [Evidence Protocol](./sync-evidence.md). Unexplained state c
 ## 6. Plan Active Subscope
 
 Divide multi-area scopes or diffs >500 lines into dependency-ordered subscopes (`SS-NNN`). Each subscope owns exact paths, drift decisions, risk, rollback, and acceptance criteria.
+
+For `auto`, plan each unit as one coherent commit per modified Git root.
 
 Check [published package reuse](./_shared/sync-shared.md#reuse-published-packages) before proposing source copies. Include the selected package version and affected callers in the preview.
 
@@ -117,11 +128,11 @@ Run read-only `/review` (`needs_review: true`). Critical or Major findings block
 ## 7. Preview And Approval
 
 Upon completing active subscope planning, preview, preimages, rollback plan, and passing `/review`:
-1. Transition active subscope status from `planned` to `ready-to-apply` (`blocked_on_user: true`).
+1. Transition the active subscope from `planned` to `ready-to-apply`. Set `blocked_on_user` only when user input is required.
 2. Bind the Apply Subject per [Sync Shared Approval Subjects](./_shared/sync-shared.md#4-approval-subjects).
-3. Request explicit user approval of subject, preview, scope, verdict, and residual risk.
+3. Obtain explicit approval of subject, preview, scope, verdict, and residual risk. In automatic modes use the recorded invocation only within the shared automatic authorization rules.
 
-Approval requires `decision-verdict=proceed` and zero Critical/Major findings. Upon explicit user approval:
+Approval requires `decision-verdict=proceed` and zero Critical/Major findings. Once approved under the selected mode:
 - Record the Apply Approval Envelope.
 - Transition active subscope status from `ready-to-apply` to `applying`.
 - Clear `needs_review`, set `blocked_on_user: false`.
@@ -129,6 +140,6 @@ Approval requires `decision-verdict=proceed` and zero Critical/Major findings. U
 
 ## 8. Executive Handoff
 
-Lead with status and next gate. Report pair, topology, direction, scope, Run ID, active/completed units, drift summary, approval state, residual risk, build/test execution status (`not run per repo rule`), and zero VCS mutations.
+Lead with status and next gate. Report mode, pair, topology, direction, scope, Run ID, active/completed units, drift summary, approval state, any completed-unit local dispositions or commit SHAs, residual risk, build/test execution status (`not run per repo rule`), and zero unauthorized VCS mutations. Confirm nothing was pushed.
 
 Route approved mutating units to [`/sync-execute`](./sync-execute.md).

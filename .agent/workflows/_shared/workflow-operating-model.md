@@ -60,7 +60,7 @@ Compose workflows by ownership, not copied rules.
 |---|---|---|
 | `/goal` | Route choice, iteration, completion audit | Delegate route details and report proof. |
 | `/clarify` -> `/answer` -> `/develop` | CAD requirements, approval, handoff, implementation status | Reference `/review` or `/optimize` without inlining their rules. |
-| `/sync` | Sibling-root scope, drift, run/subscope state, approved target edits, postimage acceptance, and user-commit verification | Compose `/review`. Never delegate target or VCS mutation. Remain distinct from `/update`. |
+| `/sync` | Sibling-root scope, approved edits, acceptance and mode-specific verification | Compose `/review`. Only explicit `auto` delegates local commit creation to `/commit-polish`. |
 | `/review` | Read-only findings, verdicts, transition recommendations | Caller owns mutation, status, and apply steps. |
 | `/optimize` | Preview, apply approval, content optimization, metrics | Use `/review` before/after moderate or significant workflow/skill edits. |
 | Profile/custom | Repository routing, domain gates, local overlays | Compose when profile, skill index, task, route, or convention selects them. |

@@ -17,6 +17,7 @@ SYNC RUN: discovering -> planned -> syncing -> verified | failed
 SYNC SS : planned -> no-change
           planned -> ready-to-apply -> applying -> applied -> awaiting-user-approval
           -> awaiting-user-commit -> committed
+          awaiting-user-commit -> staged | unstaged
           ready-to-apply -> planned
           applied | awaiting-user-approval | awaiting-user-commit -> planned
           applying -> rolling-back -> failed-rolled-back | failed-partial
@@ -49,11 +50,11 @@ SYNC SS : planned -> no-change
 | `applied` -> `awaiting-user-approval` | `/sync` subscope | Verification and postimage evidence pass `/review`. |
 | `awaiting-user-approval` -> `awaiting-user-commit` | `/sync` subscope | Postimage acceptance record current. |
 | `applied`/`awaiting-*` -> `planned` | `/sync` subscope | Pre-commit change invalidates approval before commit. |
-| `awaiting-user-commit` -> `committed` | `/sync` subscope | Single non-merge user commit matches accepted tree delta. |
+| `awaiting-user-commit` -> `committed`/`staged`/`unstaged` | `/sync` subscope | Verify the selected disposition in every root. |
 | `awaiting-user-commit` -> `partially-committed` | `/sync` subscope | Independent Git roots verified. Passed roots immutable. |
 | any mutating state -> `failed` | `/sync` subscope | Irrecoverable security/boundary failure stops unit. |
 | `discovering`/`planned`/`syncing` -> `failed` | `/sync` run | Topology mismatch, unit failure, or corrupt baseline stops run. |
-| `syncing` -> `verified` | `/sync` run | All units terminal (`committed`/`no-change`). Baseline promoted. |
+| `syncing` -> `verified` | `/sync` run | All units meet the mode-specific final checks in sync-execute. |
 
 `verified` is terminal only while its complete verification binding remains current.
 
@@ -74,13 +75,13 @@ Use lowercase YAML fields. Never replace `status`.
 
 Default `needs_review: true`. Clear only after `/review` passes.
 
-For SYNC, set `blocked_on_user: true` while apply approval, acceptance, commit, or recovery is pending.
+For SYNC, set `blocked_on_user: true` when a decision or commit requires user input.
 
 ## Approval Record
 
 Use explicit approval by default. `ApprovalRecord=workflow-tolerated` requires this contract and both producer and consumer to opt in for the exact bounded scope. It never satisfies security-sensitive, destructive, VCS, failed/unclear, unresolved-input, unverified-assumption, temp-artifact lifecycle-risk, or final user-approval gates, including `implemented` and final plan/output completion.
 
-`/sync` rejects tolerated approval. Apply, Acceptance, and Recovery require separate explicit user records. Rejected/non-explicit records remain `blocked_on_user: true` and cannot enter `applying`, `awaiting-user-commit`, or `recovering`.
+`/sync` rejects tolerated approval. Apply and Acceptance require separate explicit records per [automatic authorization](./sync-shared.md#automatic-authorization) or manual approval. Recovery always requires a separate user decision.
 
 Required fields:
 - `approval_record`: `explicit approval recorded` or `ApprovalRecord=workflow-tolerated`

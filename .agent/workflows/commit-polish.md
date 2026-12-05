@@ -23,6 +23,8 @@ On any compare-and-swap (CAS) rollback failure, stop without further mutation. N
 
 Check staged work:
 
+For [sync auto](./sync-execute.md#automatic-disposition), bind its explicit authority to the staged diff and plan. Run only this section. For an unborn branch create a root commit and require an absent ref at CAS. Return after verification or an empty delta.
+
 ```bash
 git diff --cached --stat
 ```

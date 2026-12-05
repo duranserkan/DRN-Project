@@ -44,6 +44,8 @@ For Git operations and accepted/actual commit comparisons, prepend `endpoint-top
 
 Field order is normative.
 
+For uncommitted checkpoints use `origin=staged` or `unstaged` for accepted outputs and `N/A` for absent commit evidence. Verify disposition against the accepted paths, index and postimages. These checkpoints stay run-local.
+
 | Kind | Sort Key | Ordered Fields |
 |---|---|---|
 | `control` | `physical-path` | `physical-path`, `device-id`, `mount-id`, `inode`, `file-type`, `mode`, `size`, `sha256` |
