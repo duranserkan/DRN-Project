@@ -24,6 +24,8 @@ For `DRNHOSTING001`/`002`, `DRNAUTHORIZATION001`, and contract diagnostics, see 
 
 ### MFA By Default
 
+SMTP or required Identity confirmation needs `Smtp:FromAddress=noreply@<domain>` everywhere. Only Development Mailpit and explicit test inboxes supply `noreply@localhost`. See the Hosting README.
+
 MFA is enforced globally (including role and named-policy endpoints). Use `[AllowAnonymous]` for public routes and `AuthPolicy.MfaExempt` for authenticated access without MFA.
 
 - Register an effective default or policy-selected auth scheme (exemption allowlists do not select schemes).

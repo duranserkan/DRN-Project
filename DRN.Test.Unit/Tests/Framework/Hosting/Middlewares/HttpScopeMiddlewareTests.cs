@@ -19,7 +19,7 @@ public class HttpScopeMiddlewareTests
         DrnTestContextUnit services, string? ipAddress, bool redactIp)
     {
         var context = new DefaultHttpContext();
-        context.Request.Path = "/User/ConfirmEmail";
+        context.Request.Path = "/reports";
         context.Request.QueryString = new QueryString("?code=query-probe&id=42");
         context.Request.Headers["l5d-client-id"] = "client-identity-probe";
         context.Connection.RemoteIpAddress = ipAddress == null ? null : System.Net.IPAddress.Parse(ipAddress);
@@ -40,6 +40,25 @@ public class HttpScopeMiddlewareTests
         log.GetLogs()["Request_l5d-client-id"].Should().Be("client-identity-probe");
         context.Request.Headers["l5d-client-id"].ToString().Should().Be("client-identity-probe");
         context.Request.QueryString.Value.Should().Contain("query-probe");
+    }
+
+    [Theory]
+    [DataInlineUnit("/Api/User/SampleIdentityRegister/ConfirmEmail")]
+    [DataInlineUnit("/Api/User/NexusIdentityRegister/confirmemail/")]
+    public async Task Confirmation_Query_Should_Stay_Out_Of_Scoped_Diagnostics(DrnTestContextUnit services, string path)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.PathBase = "/gateway";
+        context.Request.Path = path;
+        context.Request.QueryString = new QueryString("?userId=test&code=synthetic-proof&changedEmail=fixture%40example.org");
+        var settings = services.GetRequiredService<IAppSettings>();
+        var log = new ScopedLog(settings, DiagnosticTestSupport.Sanitizer());
+        await new HttpScopeMiddleware(_ => Task.CompletedTask).InvokeAsync(context, log, Substitute.For<IScopedUser>(),
+            services, Substitute.For<ILogger<HttpScopeMiddleware>>(), settings, Substitute.For<IDrnExceptionHandler>());
+
+        log.GetLogs().Should().NotContainKey("Request_QueryString");
+        log.GetLogs()["Request_Path"].Should().Be("/gateway" + path);
+        context.Request.Query["code"].ToString().Should().Be("synthetic-proof");
     }
 
     [Theory]

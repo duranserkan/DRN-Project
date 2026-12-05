@@ -1,3 +1,5 @@
+using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Testing.Contexts.Mailpit;
 using DRN.Framework.Testing.Contexts.Postgres;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Logging;
@@ -23,6 +25,19 @@ public static class WebApplicationBuilderExtensions
         var postgresCollection = await PostgresContext.LaunchPostgresAsync(builder, appSettings, options);
         result.PostgresCollection = postgresCollection;
 
+        if (options.MailpitContainerSettings is { } settings)
+        {
+            var container = MailpitContext.BuildContainer(settings, reuse: true);
+            await container.StartAsync();
+            var inbox = new MailpitInbox(container);
+            var sender = builder.Configuration[$"{SmtpEmailSettings.Section}:FromAddress"];
+            builder.Configuration.AddInMemoryCollection(inbox.SmtpConfiguration(sender));
+            result.MailpitSmtpHost = inbox.SmtpHost;
+            result.MailpitSmtpPort = inbox.SmtpPort;
+            result.MailpitWebAddress = inbox.WebAddress;
+            scopedLog?.AddToActions($"Mailpit inbox: {inbox.WebAddress}");
+        }
+
         scopedLog?.AddToActions("External dependencies launched");
         scopedLog?.AddProperties("Dependencies", result);
 
@@ -32,6 +47,8 @@ public static class WebApplicationBuilderExtensions
 
 public class ExternalDependencyLaunchOptions
 {
+    public MailpitContainerSettings? MailpitContainerSettings { get; init; }
+
     public PostgresContainerSettings PostgresContainerSettings { get; init; } = new()
     {
         Reuse = true,
@@ -41,6 +58,12 @@ public class ExternalDependencyLaunchOptions
 
 public class ExternalDependencyLaunchResult(IAppSettings appSettings)
 {
+    [Sensitive]
+    public string? MailpitSmtpHost { get; internal set; }
+    public int? MailpitSmtpPort { get; internal set; }
+    [Sensitive(false, Justification = "Local Mailpit UI root without credentials or message data.")]
+    public Uri? MailpitWebAddress { get; internal set; }
+
     [IgnoreLog]
     [Sensitive]
     public PostgresCollection? PostgresCollection { get; internal set; }

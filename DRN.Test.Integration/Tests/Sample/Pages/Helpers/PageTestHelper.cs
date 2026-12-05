@@ -1,3 +1,4 @@
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Testing.Providers;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -8,6 +9,15 @@ namespace DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 
 internal static class PageTestHelper
 {
+    public static void AddStubEmailSender(IServiceCollection services, IEmailSender<SampleUser>? sender = null)
+    {
+        services.AddSingleton(new SmtpEmailSettings
+        {
+            FromAddress = "noreply@example.test", Host = "smtp.example.test", Port = 587
+        });
+        services.AddSingleton(sender ?? Substitute.For<IEmailSender<SampleUser>>());
+    }
+
     public static async Task<(SampleUser User, TestUserCredentials Credentials, string AuthenticatorKey)> CreateMfaUserAsync(
         UserManager<SampleUser> manager)
     {

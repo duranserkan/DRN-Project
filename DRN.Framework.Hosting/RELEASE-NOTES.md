@@ -14,6 +14,8 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### New Features
 
+*   **SMTP Identity delivery** uses MailKit for confirmation and password recovery. Startup requires `Smtp:FromAddress` in the form `noreply@<domain>` whenever SMTP is enabled or Identity requires email or account confirmation, including with a custom sender. Staging and Production also require a non-local sender domain and an encrypted relay.
+
 *   **Hosted accessor generation**: SDK Web hosts generate `<ProgramStem>PageFor` and `<ProgramStem>EndpointFor` roots (`DRNHOSTING001`, `DRNHOSTING002`) from local controllers and Razor `@page` files with route-template inference, `AccessorGroup`/`AccessorController`/`AccessorMember` customization, partial extensions, and `[NonAction]` exclusions.
 *   **Source-Known controllers**: Added `SourceKnownReadOnlyController<TEntity, TResponse>`, `SourceKnownController<TEntity, TResponse, TCreateRequest>`, and `SourceKnownWriteOnlyController<TEntity, TResponse, TCreateRequest>`, exposing protected `Service` and `Repository` properties and virtual `CreateEntityAsync`.
 *   **Static-file headers**: Added `DrnStaticFileHeaderOptions` for startup exact-path response header rules (`Set`, `Remove`, `Override`, `IfMissing`).

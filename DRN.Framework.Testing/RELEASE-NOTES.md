@@ -7,6 +7,10 @@ Not every version includes changes, features or bug fixes. This project can incr
 *   **Target framework**: Requires .NET 11.
 *   **Diagnostic classification**: Transitive SharedKernel classification analyzers apply to test models, requiring annotations on matching properties. Test credentials and container connection strings now carry explicit classifications (including `[Personal]` for usernames) and are redacted in logs.
 
+### New Features
+
+*   **Mailpit** provides an opt-in isolated SMTP inbox with typed sender and recipient addresses, message bodies and deletion. Development hosts can launch a reusable loopback inbox. The Development launcher defaults a blank sender to `noreply@localhost`, and explicit test inboxes supply the same address.
+
 ### Changed
 
 *   **Container defaults**: Updated digest-pinned default images to PostgreSQL `19.0-alpine3.24` and RabbitMQ `4.4.1-management-alpine`.

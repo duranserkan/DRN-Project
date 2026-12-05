@@ -1,4 +1,5 @@
 using DRN.Framework.Hosting.Endpoints;
+using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
 using DRN.Framework.SharedKernel;
 using DRN.Framework.Utils.Extensions;
@@ -6,6 +7,7 @@ using DRN.Framework.Utils.Logging;
 using DRN.Framework.Utils.Logging.Diagnostics;
 using DRN.Framework.Utils.Scope;
 using Flurl.Http;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
 
 namespace DRN.Framework.Hosting.Middlewares;
@@ -120,10 +122,20 @@ public class HttpScopeMiddleware(RequestDelegate next)
         };
     }
 
+    internal static string GetDiagnosticUrl(HttpRequest request, IDiagnosticSanitizer sanitizer)
+    {
+        var path = request.PathBase.Add(request.Path).Value;
+        // Scope capture runs before routing. Identity's ConfirmEmail action receives its proof in the query.
+        const string confirmationPath = "/" + nameof(IdentityRegisterControllerBase<IdentityUser>.ConfirmEmail);
+        if (request.Path.Value.AsSpan().TrimEnd('/').EndsWith(confirmationPath, StringComparison.OrdinalIgnoreCase))
+            return sanitizer.SanitizeUrl(path ?? "");
+        return sanitizer.SanitizeUrl(path + request.QueryString.Value);
+    }
+
     private static void PrepareScopeLog(HttpContext httpContext, IScopedLog scopedLog, IDiagnosticSanitizer sanitizer)
     {
         var request = httpContext.Request;
-        var safeUrl = sanitizer.SanitizeUrl(request.PathBase.Add(request.Path).Value + request.QueryString.Value);
+        var safeUrl = GetDiagnosticUrl(request, sanitizer);
         var queryStart = safeUrl.IndexOf('?');
         // DiagnosticNameExemption: Request_IpAddress | Retain the request peer address in private operational diagnostics.
         scopedLog

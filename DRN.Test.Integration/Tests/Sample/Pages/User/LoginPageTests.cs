@@ -24,7 +24,7 @@ public class LoginPageTests
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services =>
             {
-                services.AddSingleton(sender);
+                PageTestHelper.AddStubEmailSender(services, sender);
                 services.PostConfigure<IdentityOptions>(options => options.SignIn.RequireConfirmedEmail = true);
             }));
         await context.ContainerContext.BindExternalDependenciesAsync();

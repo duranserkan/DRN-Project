@@ -175,6 +175,14 @@
         "resolved": "3.0.10",
         "contentHash": "yZIhtw8sYuvsONzQbZxWpR60tMWYHXoo0DL6nyOqSFiU5POjBTSEyWFpTQtJEZuy+oqiYTXKXY/Mjx7KnqIQFw=="
       },
+      "MailKit": {
+        "type": "Transitive",
+        "resolved": "5.0.0",
+        "contentHash": "PG6hnsklTzd/iK9A6j03OxDOas9mh8zOBkbPzcsLmFOODE8Hw3HTy7HAKiJvVHXNpKc3/KMVG/4QvOAKCBbGhA==",
+        "dependencies": {
+          "MimeKit.Core": "5.0.0"
+        }
+      },
       "Microsoft.ApplicationInsights": {
         "type": "Transitive",
         "resolved": "2.23.0",
@@ -612,6 +620,11 @@
         "resolved": "5.0.0",
         "contentHash": "dDoKi0PnDz31yAyETfRntsLArTlVAVzUzCIvvEDsDsucrl33Dl8pIJG06ePTJTI3tGpeyHS9Cq7Foc/s4EeKcg=="
       },
+      "MimeKit.Core": {
+        "type": "Transitive",
+        "resolved": "5.0.0",
+        "contentHash": "0RLaVyex/BjUGqiw9xtGwzyCMaBcsu33Rth61bDCeVeQaaQK7tjcy4TA+nHKTqwUdp4OGd+gnhuq2fuR+c20qA=="
+      },
       "Mono.TextTemplating": {
         "type": "Transitive",
         "resolved": "3.0.0",
@@ -812,6 +825,14 @@
           "SharpZipLib": "1.4.2"
         }
       },
+      "Testcontainers.Mailpit": {
+        "type": "Transitive",
+        "resolved": "4.17.0",
+        "contentHash": "1JvdYiB5S825p9XNksxm58nhIeQeuhooxaoZgBZ2kQa3fF3zFCrRNWrwkSh6wjCzpRFUQ2Qg/7EFlBDyiG2IHQ==",
+        "dependencies": {
+          "Testcontainers": "4.17.0"
+        }
+      },
       "Testcontainers.PostgreSql": {
         "type": "Transitive",
         "resolved": "4.17.0",
@@ -901,6 +922,7 @@
         "type": "Project",
         "dependencies": {
           "DRN.Framework.Utils": "[1.0.0, )",
+          "MailKit": "[5.0.0, )",
           "NLog.Targets.Network": "[6.2.2, )",
           "NLog.Web.AspNetCore": "[6.3.0, )",
           "NetEscapades.AspNetCore.SecurityHeaders": "[1.3.1, )",
@@ -933,6 +955,7 @@
           "Microsoft.AspNetCore.Mvc.Testing": "[11.0.0, )",
           "Microsoft.Testing.Extensions.GitHubActionsReport": "[2.5.3, )",
           "NSubstitute.Analyzers.CSharp": "[1.0.17, )",
+          "Testcontainers.Mailpit": "[4.17.0, )",
           "Testcontainers.PostgreSql": "[4.17.0, )",
           "Testcontainers.RabbitMq": "[4.17.0, )",
           "xunit.v3.extensibility.core": "[4.0.3, )"

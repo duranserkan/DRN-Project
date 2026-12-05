@@ -22,11 +22,17 @@ public class NexusModuleTests
             options.SignIn.RequireConfirmedEmail = requireEmail;
         });
         if (customSender)
+        {
+            context.ServiceCollection.AddSingleton(new SmtpEmailSettings
+            {
+                FromAddress = "noreply@example.test", Host = "smtp.example.test", Port = 587
+            });
             context.ServiceCollection.AddSingleton(Substitute.For<IEmailSender<NexusUser>>());
+        }
 
         Func<Task> validate = () => IdentityEmailDelivery.ValidateAsync<NexusUser>(context);
         if (requireEmail && !customSender)
-            await validate.Should().ThrowAsync<ConfigurationException>().WithMessage("*email sender*");
+            await validate.Should().ThrowAsync<ConfigurationException>().WithMessage("*Smtp:FromAddress*");
         else
             await validate.Should().NotThrowAsync();
     }

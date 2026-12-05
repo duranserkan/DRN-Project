@@ -135,7 +135,7 @@ public class ExceptionUtils(
         var protocol = projection.Text(request.Protocol);
         var scheme = projection.Text(request.Scheme);
         var method = projection.Text(request.Method);
-        var safeUrl = sanitizer.SanitizeUrl(request.PathBase.Add(request.Path).Value + request.QueryString.Value);
+        var safeUrl = HttpScopeMiddleware.GetDiagnosticUrl(request, sanitizer);
         var queryStart = safeUrl.IndexOf('?');
         var safeQuery = queryStart < 0 ? string.Empty : safeUrl[queryStart..];
 

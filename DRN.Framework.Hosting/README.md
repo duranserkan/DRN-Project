@@ -452,7 +452,17 @@ services.AddDrnIdentityMfaPolicies();
 
 Registration, confirmation resends, and password recovery send to the stored address returned by `GetEmailAsync(user)`. For a valid request with an unknown account or missing stored address, `Forgot` and `ResendConfirmationEmail` return the same empty HTTP 200 response. Registration reports `MissingEmail` if the store creates a user without an address.
 
-Sample and Nexus require an Identity email sender at startup when account or email confirmation is required. To use the same check, call `IdentityEmailDelivery.RegisterFallback(services)` before `AddIdentityApiEndpoints` and await `IdentityEmailDelivery.ValidateAsync<TUser>(application.Services)` during startup validation. Register a delivery implementation of `IEmailSender<TUser>` or `Microsoft.AspNetCore.Identity.UI.Services.IEmailSender`.
+Sample and Nexus call `IdentityEmailDelivery.RegisterFallback(services)` before `AddIdentityApiEndpoints` and await `IdentityEmailDelivery.ValidateAsync<TUser>(application.Services)` at startup. The built-in SMTP transport delivers confirmation links and password recovery messages through ASP.NET Core Identity's email adapter. Explicit sender registrations retain precedence.
+
+| SMTP setting | Configuration |
+|---|---|
+| `Smtp:Enabled` | Set to `true` to deliver mail even when sign-in permits unconfirmed accounts. A configured SMTP host also activates the fallback when confirmation is required. |
+| `Smtp:Host`, `Smtp:Port` | Supply the server name and port explicitly. Valid ports are 1 through 65535. |
+| `Smtp:FromAddress` | Use exactly `noreply` as the lowercase local part, for example `noreply@example.org`. Every environment requires this setting when SMTP is enabled or Identity requires a confirmed email or account. Custom transports must use the configured sender too. |
+| `Smtp:Security` | Defaults to `StartTls`, which requires a successful upgrade. Use `SslOnConnect` for implicit TLS. `None` is accepted only for unauthenticated loopback SMTP in Development. |
+| `Smtp:Username`, `Smtp:Password` | Supply both through secret configuration when the relay requires authentication. |
+
+Staging and Production require a non-local sender domain and an encrypted relay. In Development, the Mailpit launcher supplies `noreply@localhost` when the configured sender is blank. Explicitly starting a test inbox also supplies that address. All other hosts requiring delivery must configure the sender. The SMTP sender reports delivery failures without including the server reply or message data. DRN request diagnostics omit the query string on `ConfirmEmail` routes.
 
 Under global MFA, `DrnSignInManager` ignores existing remembered-client cookies and skips issuing new ones. Password sign-in for an enrolled account requires a usable second-factor provider before Identity can start a challenge. With `AddDrnIdentityMfaPolicies`, a non-refreshable setup or challenge cookie keeps its original expiry through security-stamp checks.
 

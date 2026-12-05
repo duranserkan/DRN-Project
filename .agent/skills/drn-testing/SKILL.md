@@ -60,7 +60,7 @@ Use `SettingsProvider.Development()` for AppId 0 or `Development<TApp>()` for a 
 
 - `DrnTestContext` owns its providers. `ApplicationContext` hosts one active factory per application type and routes service calls in memory. Re-creating a type replaces only its instance and routes using current configuration. Failed factory shutdown retries during disposal.
 - `ApplicationContext.CreateClientAsync<TProgram>` takes `bool https = false` first (`true` defaults to `https://localhost`, `false` to HTTP). Explicit `clientOptions` take precedence without mutation. Pass `outputHelper`, `clientOptions`, and `additionalAddresses` by name when omitting `https`.
-- PostgreSQL binding does not start RabbitMQ. Start RabbitMQ explicitly when needed.
+- Start RabbitMQ and Mailpit explicitly. Call `ContainerContext.Mailpit.StartAsync()` before creating the host for an isolated, loopback SMTP inbox. Use `GetMessagesAsync`, `GetMessageAsync` and `ClearAsync` on the returned inbox. The Testing README owns port and image configuration.
 
 ```csharp
 [Theory]

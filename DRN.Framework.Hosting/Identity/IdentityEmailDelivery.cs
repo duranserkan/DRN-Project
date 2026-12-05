@@ -12,16 +12,35 @@ public static class IdentityEmailDelivery
     public static void RegisterFallback(IServiceCollection services) =>
         services.TryAddTransient<IEmailSender>(provider =>
         {
-            if (RequiresDelivery(provider))
-                throw ExceptionFor.Configuration("Register an Identity email sender before requiring email confirmation.");
+            var smtp = provider.GetService<SmtpEmailSettings>();
+            var required = RequiresDelivery(provider);
+            if (smtp != null && (smtp.Enabled || (required && !string.IsNullOrWhiteSpace(smtp.Host))))
+            {
+                smtp.Validate(provider.GetRequiredService<IAppSettings>().IsDevelopmentEnvironment);
+                return new SmtpEmailSender(smtp);
+            }
+            if (required)
+                throw ExceptionFor.Configuration("Configure SMTP or register an Identity email sender before requiring email confirmation.");
             return new NoOpEmailSender();
         });
 
     public static async Task ValidateAsync<TUser>(IServiceProvider services) where TUser : class
     {
         await using var scope = services.CreateAsyncScope();
-        if (RequiresDelivery(scope.ServiceProvider))
-            scope.ServiceProvider.GetRequiredService<IEmailSender<TUser>>();
+        var provider = scope.ServiceProvider;
+        var required = RequiresDelivery(provider);
+        var smtp = provider.GetService<SmtpEmailSettings>();
+        if (!required && smtp?.Enabled != true)
+            return;
+        if (smtp == null)
+            throw ExceptionFor.Configuration("Configure Smtp:FromAddress as noreply@<domain> before requiring Identity email delivery.");
+
+        var development = provider.GetRequiredService<IAppSettings>().IsDevelopmentEnvironment;
+        if (smtp.Enabled || !development)
+            smtp.Validate(development);
+        else
+            smtp.ValidateFromAddress(development);
+        provider.GetRequiredService<IEmailSender<TUser>>();
     }
 
     private static bool RequiresDelivery(IServiceProvider provider)
