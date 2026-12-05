@@ -12,9 +12,7 @@ namespace Sample.Hosted.Pages.User;
 [AllowAnonymous]
 public class RegisterModel(
     UserManager<SampleUser> userManager,
-    SignInManager<SampleUser> signInManager,
-    IIdentityConfirmationService confirmationService,
-    TimeProvider timeProvider)
+    IIdentityConfirmationService confirmationService)
     : PageModel
 {
     [BindProperty] public RegisterInput Input { get; set; } = new();
@@ -35,33 +33,7 @@ public class RegisterModel(
         if (!result.Succeeded)
             return this.ReturnPageWithUserRegisterErrors(result);
 
-        if (!await signInManager.CanSignInAsync(user))
-        {
-            List<string> requiredConfirmations = [];
-
-            // DefaultUserConfirmation only checks email for RequireConfirmedAccount
-            var signIn = signInManager.Options.SignIn;
-            var isEmailConfirmationRequired = signIn.RequireConfirmedAccount || signIn.RequireConfirmedEmail;
-            if (isEmailConfirmationRequired)
-            {
-                if (!await this.TrySendConfirmationEmailAsync(user, userManager, confirmationService))
-                {
-                    TempData[Get.TempDataKeys.StatusMessage] = "Your account was created. Sign in to retry the confirmation email.";
-                    return RedirectToPage(Get.Page.User.Login);
-                }
-                requiredConfirmations.Add("email");
-            }
-
-            if (signIn.RequireConfirmedPhoneNumber)
-                requiredConfirmations.Add("phone number");
-
-            TempData[Get.TempDataKeys.StatusMessage] = requiredConfirmations.Count > 0
-                ? $"Registration successful. Account confirmation is required. Please check your {string.Join(" and ", requiredConfirmations)} to confirm your account."
-                : "Registration successful. Account confirmation is required before signing in.";
-            return RedirectToPage(Get.Page.User.Login);
-        }
-
-        return await this.RedirectToEnableAuthenticator(signInManager, user, timeProvider);
+        return await this.RedirectToLoginAfterConfirmationEmailAsync(user, userManager, confirmationService);
     }
 }
 

@@ -24,12 +24,10 @@ services:
       Environment: ${Environment:-Staging}
       # Staging and production reject wildcard AllowedHosts; keep this explicit for host-filtering safety.
       AllowedHosts: "${AllowedHosts:-localhost;127.0.0.1;[::1];sample;drn-sample}"
-      Identity__RequireConfirmedAccount: ${Identity__RequireConfirmedAccount:-false}
-      Identity__RequireConfirmedEmail: ${Identity__RequireConfirmedEmail:-false}
       Identity__RequireConfirmedPhoneNumber: ${Identity__RequireConfirmedPhoneNumber:-false}
       Smtp__Enabled: ${Smtp__Enabled:-false}
       Smtp__Host: ${Smtp__Host:-}
-      Smtp__Port: ${Smtp__Port:-0}
+      Smtp__Port: ${Smtp__Port:-587}
       Smtp__FromAddress: ${Smtp__FromAddress:-}
       Smtp__Security: ${Smtp__Security:-StartTls}
       Smtp__Username: ${Smtp__Username:-}

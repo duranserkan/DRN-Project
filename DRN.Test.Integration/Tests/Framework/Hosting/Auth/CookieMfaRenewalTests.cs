@@ -37,7 +37,7 @@ public class CookieMfaRenewalTests
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
         var signInManager = scope.ServiceProvider.GetRequiredService<SignInManager<SampleUser>>();
         var email = $"cookie-mfa-{Guid.NewGuid():N}@example.com";
-        var user = new SampleUser { UserName = email, Email = email };
+        var user = new SampleUser { UserName = email, Email = email, EmailConfirmed = true };
         (await userManager.CreateAsync(user)).Succeeded.Should().BeTrue();
 
         var principal = await signInManager.CreateUserPrincipalAsync(user);

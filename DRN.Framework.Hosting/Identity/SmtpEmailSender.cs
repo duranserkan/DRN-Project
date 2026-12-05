@@ -4,7 +4,7 @@ using MimeKit;
 
 namespace DRN.Framework.Hosting.Identity;
 
-internal enum SmtpDeliveryStage { Compose, Connect, Authenticate, Send, Disconnect }
+internal enum SmtpDeliveryStage { Compose, Connect, Authenticate, Send }
 
 internal sealed class SmtpDeliveryException(SmtpDeliveryStage stage) : InvalidOperationException("Identity email delivery failed.")
 {
@@ -18,7 +18,7 @@ internal sealed class SmtpEmailSender(SmtpEmailSettings settings, IHttpContextAc
 
     public async Task SendEmailAsync(string email, string subject, string htmlMessage)
     {
-        var stage = SmtpDeliveryStage.Compose;
+        var accepted = false;
         var requestAborted = httpContext?.HttpContext?.RequestAborted ?? default;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(requestAborted, applicationStopping);
         deadline.CancelAfter(DeliveryTimeoutMilliseconds);
@@ -27,9 +27,9 @@ internal sealed class SmtpEmailSender(SmtpEmailSettings settings, IHttpContextAc
         {
             token.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(email) || email.Any(char.IsControl) ||
-                !MailboxAddress.TryParse(email, out var recipient) || recipient is null ||
+                !MailboxAddress.TryParse(email, out var recipient) ||
                 !string.IsNullOrEmpty(recipient.Name) || recipient.Route.Count != 0 || recipient.Address != email)
-                throw new SmtpDeliveryException(stage);
+                throw new SmtpDeliveryException(SmtpDeliveryStage.Compose);
 
             using var message = new MimeMessage();
             message.From.Add(MailboxAddress.Parse(settings.FromAddress));
@@ -37,20 +37,15 @@ internal sealed class SmtpEmailSender(SmtpEmailSettings settings, IHttpContextAc
             message.Subject = subject;
             message.Body = new TextPart("html") { Text = htmlMessage };
 
-            stage = SmtpDeliveryStage.Connect;
             using var smtp = new SmtpClient { Timeout = DeliveryTimeoutMilliseconds };
-            await smtp.ConnectAsync(settings.Host, settings.Port, settings.Security, token);
+            await DeliverAsync(SmtpDeliveryStage.Connect, () => smtp.ConnectAsync(settings.Host, settings.Port, settings.Security, token), requestAborted);
             if (!string.IsNullOrWhiteSpace(settings.Username))
-            {
-                stage = SmtpDeliveryStage.Authenticate;
-                await smtp.AuthenticateAsync(settings.Username, settings.Password!, token);
-            }
-            stage = SmtpDeliveryStage.Send;
-            await smtp.SendAsync(new SmtpSendRequest(message), token);
-            stage = SmtpDeliveryStage.Disconnect;
+                await DeliverAsync(SmtpDeliveryStage.Authenticate, () => smtp.AuthenticateAsync(settings.Username, settings.Password!, token), requestAborted);
+            await DeliverAsync(SmtpDeliveryStage.Send, () => smtp.SendAsync(new SmtpSendRequest(message), token), requestAborted);
+            accepted = true;
             await smtp.DisconnectAsync(true, token);
         }
-        catch (Exception) when (stage == SmtpDeliveryStage.Disconnect)
+        catch (Exception) when (accepted)
         {
             // The relay accepted the message before QUIT. Reporting failure can trigger duplicate mail.
         }
@@ -58,9 +53,25 @@ internal sealed class SmtpEmailSender(SmtpEmailSettings settings, IHttpContextAc
         {
             throw;
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is not SmtpDeliveryException)
         {
             // Transport and MIME errors can include recipients or server-echoed message content.
+            throw new SmtpDeliveryException(SmtpDeliveryStage.Compose);
+        }
+    }
+
+    private async Task DeliverAsync(SmtpDeliveryStage stage, Func<Task> operation, CancellationToken requestAborted)
+    {
+        try
+        {
+            await operation();
+        }
+        catch (OperationCanceledException) when (requestAborted.IsCancellationRequested || applicationStopping.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
             throw new SmtpDeliveryException(stage);
         }
     }

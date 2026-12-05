@@ -1,7 +1,7 @@
 ---
 name: drn-hosting
 description: "Configure DRN hosts, MFA, API errors, rate limits, Razor endpoints, CSP, static assets, and TagHelpers."
-last-updated: 2026-12-04
+last-updated: 2026-12-05
 difficulty: advanced
 ---
 
@@ -24,13 +24,13 @@ For `DRNHOSTING001`/`002`, `DRNAUTHORIZATION001`, and contract diagnostics, see 
 
 ### MFA By Default
 
-SMTP or required Identity confirmation needs `Smtp:FromAddress=noreply@<domain>` everywhere. Only Development Mailpit and explicit test inboxes supply `noreply@localhost`. See the Hosting README.
+SMTP or required confirmation needs `Smtp:FromAddress=noreply@<domain>`. Only Development Mailpit and explicit test inboxes supply `noreply@localhost`. For confirmed email on sign-in and existing sessions, register `AddConfirmedEmailAuthentication<TUser>()` after Identity.
 
 MFA is enforced globally (including role and named-policy endpoints). Use `[AllowAnonymous]` for public routes and `AuthPolicy.MfaExempt` for authenticated access without MFA.
 
 - Register an effective default or policy-selected auth scheme (exemption allowlists do not select schemes).
 - Identity apps register `AddSignInManager<DrnSignInManager<TUser>>()` and `AddDrnIdentityMfaPolicies()`. Override `ConfigureAuthenticationClaims()` only for custom providers.
-- Add attribute routes to derived management and password API controllers. Password recovery grants anonymous access to `Forgot` and `Reset`. Recovery and confirmation resends use the stored address and return the same HTTP 200 for missing accounts and addresses. Under global MFA the DRN sign-in manager ignores existing remembered clients and skips issuing new remembered-client cookies. The Hosting README owns email delivery and partial MFA expiry contracts.
+- Add attribute routes to derived management and password controllers. Allow anonymous `Forgot` and `Reset`. Recovery and confirmation resends use the stored address and return HTTP 200 for missing accounts or addresses. Global MFA ignores existing remembered-client cookies and skips issuing new ones. See the Hosting README for delivery and partial MFA expiry.
 - `ConfigureMFARedirection()` configures local setup and challenge pages (`null` disables redirection). Preserve base Identity renewal callbacks (refresh is not fresh MFA).
 - Follow the [return URL checks](../basic-security-checklist/SKILL.md#redirect-destinations). External MFA claims must come from a validating authentication handler. The Hosting README's MFA section owns the mapping requirements.
 

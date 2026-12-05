@@ -1,6 +1,11 @@
 {
   "Environment": "development",
   "AllowedHosts": "*",
+  "Smtp": {
+    "Host": "smtp.invalid",
+    "Port": 587,
+    "FromAddress": "noreply@example.test"
+  },
   "Bar": "*",
   "DuckTest": "If it looks like a duck, swims like a duck, and quacks like a duck, then it probably is a duck",
   "PhilosophicalRazor": "Never attribute to malice that which can be adequately explained by incompetence or stupidity",

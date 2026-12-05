@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
@@ -66,6 +67,7 @@ public class MfaRevocationTests
 
     [Theory]
     [DataInline("administrative", true)]
+    [DataInline("unconfirm-email", false)]
     [DataInline("enable-factor", true)]
     [DataInline("disable-factor", true)]
     [DataInline("reset-key", true)]
@@ -88,9 +90,10 @@ public class MfaRevocationTests
                     options.ValidationInterval = interval;
                 });
                 services.PostConfigure<BearerTokenOptions>(IdentityConstants.BearerScheme, options => options.TimeProvider = clock);
+                services.PostConfigure<CookieAuthenticationOptions>(IdentityConstants.ApplicationScheme, options => options.TimeProvider = clock);
             }));
         await context.ContainerContext.BindExternalDependenciesAsync();
-        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false, HandleCookies = false });
         using (var unauthenticated = await client.GetAsync(Get.Endpoint.User.Identity.ManagementController.GetInfo.RoutePattern!))
         {
             using var problem = await ProblemDetailsAssertions.ReadProblemAsync(unauthenticated, 401);
@@ -99,7 +102,7 @@ public class MfaRevocationTests
         var manager = accountScope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
         var signIn = accountScope.ServiceProvider.GetRequiredService<SignInManager<SampleUser>>();
         var email = $"revocation-{Guid.NewGuid():N}@example.com";
-        var user = new SampleUser { UserName = email, Email = email };
+        var user = new SampleUser { UserName = email, Email = email, EmailConfirmed = true };
         (await manager.CreateAsync(user)).Succeeded.Should().BeTrue();
         (await manager.ResetAuthenticatorKeyAsync(user)).Succeeded.Should().BeTrue();
         (await manager.SetTwoFactorEnabledAsync(user, operation != "enable-factor")).Succeeded.Should().BeTrue();
@@ -117,9 +120,26 @@ public class MfaRevocationTests
 
         (await AccessStatusAsync(client, access)).Should().Be(HttpStatusCode.OK);
         (await RefreshStatusAsync(client, refresh)).Should().Be(HttpStatusCode.OK);
+        (await CookieAcceptedAsync(application.Services, principal, issuedAt)).Should().BeTrue();
 
         switch (operation)
         {
+            case "unconfirm-email":
+                var cookie = application.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>()
+                    .Get(IdentityConstants.ApplicationScheme);
+                var slidingTicket = new AuthenticationTicket(principal, new AuthenticationProperties
+                {
+                    IssuedUtc = issuedAt.AddMinutes(-31), ExpiresUtc = issuedAt.AddMinutes(29)
+                }, IdentityConstants.ApplicationScheme);
+                var cookieHeader = $"{cookie.Cookie.Name}={cookie.TicketDataFormat.Protect(slidingTicket)}";
+                await AssertSlidingCookieResponseAsync(client, cookieHeader, cookie.Cookie.Name!, confirmed: true);
+                user.EmailConfirmed = false;
+                (await manager.UpdateAsync(user)).Succeeded.Should().BeTrue();
+                (await manager.GetSecurityStampAsync(user)).Should().Be(originalStamp);
+                (await RefreshStatusAsync(client, refresh)).Should().Be(HttpStatusCode.Unauthorized);
+                (await AccessStatusAsync(client, access)).Should().Be(HttpStatusCode.Unauthorized);
+                await AssertSlidingCookieResponseAsync(client, cookieHeader, cookie.Cookie.Name!, confirmed: false);
+                return;
             case "administrative":
                 (await manager.UpdateSecurityStampAsync(user)).Succeeded.Should().BeTrue();
                 break;
@@ -166,6 +186,18 @@ public class MfaRevocationTests
         (await RefreshStatusAsync(client, refresh)).Should().Be(HttpStatusCode.Unauthorized);
     }
 
+    private static async Task AssertSlidingCookieResponseAsync(HttpClient client, string cookieHeader, string cookieName, bool confirmed)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, Get.Endpoint.User.Identity.ManagementController.GetInfo.RoutePattern!);
+        request.Headers.Add(HeaderNames.Cookie, cookieHeader);
+        using var response = await client.SendAsync(request);
+        response.StatusCode.Should().Be(confirmed ? HttpStatusCode.OK : HttpStatusCode.Unauthorized);
+        var cookies = SetCookieHeaderValue.ParseList(response.Headers.GetValues(HeaderNames.SetCookie).ToArray());
+        var applicationCookieHasValue = cookies.Where(cookie => cookie.Name.Value == cookieName)
+            .Select(cookie => !string.IsNullOrEmpty(cookie.Value.Value));
+        applicationCookieHasValue.Should().Equal(confirmed);
+    }
+
     private static async Task<HttpStatusCode> AccessStatusAsync(HttpClient client, string token)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, Get.Endpoint.User.Identity.ManagementController.GetInfo.RoutePattern!);
@@ -205,10 +237,9 @@ public class MfaRevocationTests
             {
                 IssuedUtc = issuedAt, ExpiresUtc = issuedAt.AddHours(1)
             }, IdentityConstants.ApplicationScheme);
-            var validation = new CookieValidatePrincipalContext(http,
-                new AuthenticationScheme(IdentityConstants.ApplicationScheme, null, typeof(CookieAuthenticationHandler)), options, ticket);
-            await options.Events.ValidatePrincipal(validation);
-            return validation.Principal != null;
+            http.Request.Headers.Cookie = $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}";
+            var result = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
+            return result.Succeeded;
         }
         finally
         {

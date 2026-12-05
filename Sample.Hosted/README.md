@@ -24,7 +24,9 @@ The QA database context lives in `Sample.Infra/Databases/QA/`. Its flat `Configu
 
 Razor page folders represent navigation. Identity views and their page models remain together under `Pages/User` and `Pages/System` and may use identity domain entities. Business-subdomain ownership is enforced for SourceKnown controllers and application/domain/persistence roles, not arbitrary presentation namespaces. Controller accessor declarations preserve existing public endpoint groups.
 
-Production uses the Sample's confirmation-required defaults. Configure `Smtp:Host`, `Smtp:Port` and a sender such as `Smtp:FromAddress=noreply@example.org`, including when using a custom sender. The Development Mailpit launcher supplies `noreply@localhost` if the sender is blank. SMTP defaults to mandatory STARTTLS. Set `Smtp:Enabled=true` to deliver mail when confirmation is optional. The checked-in Sample Development and Staging configurations make confirmation optional. Startup, registration and login use the effective `IdentityOptions.SignIn`, including `PostConfigure` overrides. See the [Hosting email settings](../DRN.Framework.Hosting/README.md).
+Every account needs a confirmed email to sign in, including in Development. After registering locally, open the [Sample Mailpit inbox](http://127.0.0.1:6825), follow the confirmation link, and return to the login page. Initial setup sends the first administrator a confirmation link the same way. Existing users with an unconfirmed email must confirm before using a previous session or starting MFA setup.
+
+In Staging and Production, configure `Smtp:Host`, `Smtp:Port` and a sender such as `Smtp:FromAddress=noreply@example.org`. SMTP defaults to mandatory STARTTLS. The Debug/Development launcher configures Mailpit and supplies `noreply@localhost` when the sender is blank. See the [Hosting email settings](../DRN.Framework.Hosting/README.md).
 
 If registration succeeds and confirmation email delivery fails, sign in with the new account to retry delivery. The login page sends a fresh link to the stored email address after verifying the password for an account awaiting email confirmation.
 

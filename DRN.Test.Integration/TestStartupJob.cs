@@ -23,31 +23,31 @@ public class TestStartupJob : ITestStartupJob
     {
         var methodInfo = typeof(TestStartupJob).GetMethod(nameof(SetSampleTestUser), BindingFlag.InstanceNonPublic)!;
         using var testContext = context.CreateNewContext(methodInfo);
+        var inbox = await testContext.ContainerContext.Mailpit.StartAsync();
         var sampleClient = await testContext.ApplicationContext.CreateClientAsync<SampleProgram>();
 
         var identity = Sample.Hosted.Helpers.Get.Endpoint.User.Identity;
-        var endpoints = new AuthenticationEndpoints(
+        var endpoints = new AuthenticationEndpoints(inbox,
             identity.LoginController.Login.RoutePattern!,
             identity.RegisterController.Register.RoutePattern!,
             identity.ManagementController.TwoFactorAuth.RoutePattern!);
-        AuthenticationHelper<SampleProgram>.AuthEndpoints = endpoints;
 
-        await AuthenticationHelper<SampleProgram>.AuthenticateClientAsync(sampleClient);
+        await AuthenticationHelper<SampleProgram>.AuthenticateClientAsync(sampleClient, endpoints);
     }
 
     private async Task SetNexusTestUser(StartupContext context)
     {
         var methodInfo = typeof(TestStartupJob).GetMethod(nameof(SetNexusTestUser), BindingFlag.InstanceNonPublic)!;
         using var testContext = context.CreateNewContext(methodInfo);
+        var inbox = await testContext.ContainerContext.Mailpit.StartAsync();
         var nexusClient = await testContext.ApplicationContext.CreateClientAsync<NexusProgram>();
 
         var identity = Nexus.Hosted.Helpers.Get.Endpoint.User.Identity;
-        var endpoints = new AuthenticationEndpoints(
+        var endpoints = new AuthenticationEndpoints(inbox,
             identity.LoginController.Login.RoutePattern!,
             identity.RegisterController.Register.RoutePattern!,
             identity.ManagementController.TwoFactorAuth.RoutePattern!);
-        AuthenticationHelper<NexusProgram>.AuthEndpoints = endpoints;
 
-        await AuthenticationHelper<NexusProgram>.AuthenticateClientAsync(nexusClient);
+        await AuthenticationHelper<NexusProgram>.AuthenticateClientAsync(nexusClient, endpoints);
     }
 }

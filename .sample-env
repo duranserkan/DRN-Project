@@ -8,9 +8,13 @@ Environment=Staging
 AllowedHosts=localhost;127.0.0.1;[::1];sample;drn-sample
 DrnDevelopmentSettings__AutoMigrateStaging=true
 
-Identity__RequireConfirmedAccount=false
-Identity__RequireConfirmedEmail=false
 Identity__RequireConfirmedPhoneNumber=false
+
+# Required Staging relay. Enter the host and sender for your deployment.
+Smtp__Host=
+Smtp__Port=587
+Smtp__FromAddress=
+Smtp__Security=StartTls
 
 # Optional Docker registry prefix (e.g. registry.hub.docker.com/ or local registry)
 DOCKER_REGISTRY=

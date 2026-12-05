@@ -144,6 +144,10 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
             await _signInManager.ValidateSecurityStampAsync(refreshTicket.Principal) is not { } user)
             return TypedResults.Challenge();
 
+        // Apply the same email, phone and account confirmation rules as sign-in.
+        if (!await _signInManager.CanSignInAsync(user))
+            return TypedResults.Challenge();
+
         var newPrincipal = await _signInManager.CreateUserPrincipalAsync(user);
         // Existing auth_time is preserved without renewal-time promotion. Verified MFA time/assurance
         // checks are opt-in through MfaPrincipal; provider evidence issuance remains MFA-07.

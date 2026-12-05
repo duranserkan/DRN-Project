@@ -15,12 +15,7 @@ public class MailpitIdentityDeliveryTests
     {
         context.AddToConfiguration("AllowedHosts", "identity.example");
         var inbox = await context.ContainerContext.Mailpit.StartAsync();
-        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
-            builder.ConfigureServices(services => services.PostConfigure<IdentityOptions>(options =>
-            {
-                options.SignIn.RequireConfirmedEmail = true;
-                options.SignIn.RequireConfirmedPhoneNumber = false;
-            })));
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>();
         await context.ContainerContext.BindExternalDependenciesAsync();
         application.Server.PreserveExecutionContext = true;
         using var client = application.CreateClient(new() { BaseAddress = new Uri("https://identity.example:8443"), AllowAutoRedirect = false });

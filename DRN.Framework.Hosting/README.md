@@ -454,6 +454,8 @@ Registration, confirmation resends, and password recovery send to the stored add
 
 Sample and Nexus call `IdentityEmailDelivery.RegisterFallback(services)` before `AddIdentityApiEndpoints` and await `IdentityEmailDelivery.ValidateAsync<TUser>(application.Services)` at startup. The built-in SMTP transport delivers confirmation links and password recovery messages through ASP.NET Core Identity's email adapter. Explicit sender registrations retain precedence.
 
+Sample and Nexus also register `AddConfirmedEmailAuthentication<TUser>()` after Identity in every environment. This requires confirmed email for sign-in and checks the current account when authenticating an Identity cookie or bearer access token. Startup fails if later configuration disables `RequireConfirmedEmail`. When the host rejects an application cookie for a missing account or unconfirmed email, it clears that cookie. The DRN refresh endpoint applies the same email, phone number and account confirmation rules as sign-in before issuing fresh tokens. Existing unconfirmed accounts can obtain a confirmation link through the resend endpoint or by signing in on the Sample login page.
+
 | SMTP setting | Configuration |
 |---|---|
 | `Smtp:Enabled` | Set to `true` to deliver mail even when sign-in permits unconfirmed accounts. A configured SMTP host also activates the fallback when confirmation is required. |

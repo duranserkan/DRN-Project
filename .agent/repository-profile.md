@@ -72,7 +72,7 @@ dotnet run --project DRN.Test.Integration/DRN.Test.Integration.csproj
 
 ## Conventions
 
-Sample and Nexus Debug/Development launchers opt in to Mailpit. Sample uses SMTP/UI ports 6025/6825 and Nexus uses 7025/7825. The Hosting and Testing READMEs own SMTP policy and inbox usage.
+Sample and Nexus require confirmed email in every environment. Their Debug/Development launchers use Mailpit. Sample uses SMTP/UI ports 6025/6825 and Nexus uses 7025/7825. The Hosting and Testing READMEs own SMTP policy and inbox usage.
 
 - Respect root `.editorconfig` (`charset = utf-8`, `end_of_line = lf`, `insert_final_newline = true`, `trim_trailing_whitespace = true`, `dotnet_style_namespace_match_folder = true`, and warning severities for `IDE0130`, `IDE0028`, `IDE0037`) alongside `Directory.Build.props` (`TreatWarningsAsErrors=true`, `EnforceCodeStyleInBuild=true`).
 - Downgrades, weaker enforcement and convention exceptions require [explicit user approval](../AGENTS.md#convention-exceptions).

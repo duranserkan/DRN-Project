@@ -57,9 +57,9 @@ public sealed class MailpitInbox
         response.EnsureSuccessStatusCode();
     }
 
-    private sealed class MessagePage
+    private sealed class MessagePage(List<MailpitMessageSummary> messages)
     {
-        public required List<MailpitMessageSummary> Messages { get; init; }
+        public List<MailpitMessageSummary> Messages { get; } = messages;
     }
 }
 

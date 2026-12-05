@@ -38,6 +38,17 @@ public static class PageModelExtensions
 
     public static IActionResult ReturnLogoutPage(this PageModel pageModel) => pageModel.RedirectToPage(Get.Page.User.Logout);
 
+    /// <summary>Sends a confirmation link to a newly created account and returns to the login page.</summary>
+    internal static async Task<IActionResult> RedirectToLoginAfterConfirmationEmailAsync(this PageModel page, SampleUser user,
+        UserManager<SampleUser> users, IIdentityConfirmationService confirmation)
+    {
+        var sent = await page.TrySendConfirmationEmailAsync(user, users, confirmation);
+        page.TempData[Get.TempDataKeys.StatusMessage] = sent
+            ? "Check your inbox and follow the confirmation link, then sign in."
+            : "Your account was created. Sign in to retry the confirmation email.";
+        return page.RedirectToPage(Get.Page.User.Login);
+    }
+
     internal static async Task<bool> TrySendConfirmationEmailAsync(this PageModel page, SampleUser user,
         UserManager<SampleUser> users, IIdentityConfirmationService confirmation)
     {

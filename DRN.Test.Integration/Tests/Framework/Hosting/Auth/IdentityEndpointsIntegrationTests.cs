@@ -142,13 +142,14 @@ public class IdentityEndpointsIntegrationTests
     [DataInline]
     public async Task Enrolled_Account_Without_A_Usable_Factor_Should_Not_Receive_A_Password_Only_Session(DrnTestContext context)
     {
-        var application = context.ApplicationContext.CreateApplication<SampleProgram>();
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
+            services.PostConfigure<IdentityOptions>(options => options.Tokens.ProviderMap.Remove(TokenOptions.DefaultEmailProvider))));
         await context.ContainerContext.BindExternalDependenciesAsync();
         using var client = application.CreateClient(new() { AllowAutoRedirect = false });
         using var scope = application.Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
         var credentials = CredentialsProvider.GenerateCredentials();
-        var user = new SampleUser { UserName = credentials.EmailAddress, Email = credentials.EmailAddress };
+        var user = new SampleUser { UserName = credentials.EmailAddress, Email = credentials.EmailAddress, EmailConfirmed = true };
         (await users.CreateAsync(user, credentials.Password)).Succeeded.Should().BeTrue();
         (await users.SetTwoFactorEnabledAsync(user, true)).Succeeded.Should().BeTrue();
         (await users.GetValidTwoFactorProvidersAsync(user)).Should().BeEmpty();

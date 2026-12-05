@@ -68,23 +68,7 @@ public class HttpScopeMiddleware(RequestDelegate next)
                 scopedLog.Add("Response_Started", true);
                 throw;
             }
-            context.Response.StatusCode = GetHttpStatusCode(e);
-            if (e is FlurlHttpException f)
-                await f.PrepareScopeLogForFlurlExceptionAsync(scopedLog, appSettings.Features, sanitizer, context.RequestAborted);
-
-            scopedLog.AddException(e);
-
-            if (context.Response.StatusCode is < 100 or > 599) //MaliciousRequestException
-            {
-                context.Abort();
-                return;
-            }
-
-            if (context.Response.HasStarted)
-                scopedLog.Add("Response_Started", true);
-
-            await exceptionHandler.HandleExceptionAsync(context, e);
-            responseHandled = true;
+            responseHandled = await HandleRequestExceptionAsync(context, e, scopedLog, appSettings, sanitizer, exceptionHandler);
         }
         finally
         {
@@ -92,6 +76,27 @@ public class HttpScopeMiddleware(RequestDelegate next)
             if (!responseHandled || context.RequestAborted.IsCancellationRequested)
                 LogResponse();
         }
+    }
+
+    private static async Task<bool> HandleRequestExceptionAsync(HttpContext context, Exception exception, IScopedLog scopedLog,
+        IAppSettings appSettings, IDiagnosticSanitizer sanitizer, IDrnExceptionHandler exceptionHandler)
+    {
+        context.Response.StatusCode = GetHttpStatusCode(exception);
+        if (exception is FlurlHttpException flurlException)
+            await flurlException.PrepareScopeLogForFlurlExceptionAsync(scopedLog, appSettings.Features, sanitizer, context.RequestAborted);
+
+        scopedLog.AddException(exception);
+        if (context.Response.StatusCode is < 100 or > 599)
+        {
+            context.Abort();
+            return false;
+        }
+
+        if (context.Response.HasStarted)
+            scopedLog.Add("Response_Started", true);
+
+        await exceptionHandler.HandleExceptionAsync(context, exception);
+        return true;
     }
 
     private static void ResponseControls(HttpContext context)
@@ -130,10 +135,11 @@ public class HttpScopeMiddleware(RequestDelegate next)
     {
         var path = request.PathBase.Add(request.Path).Value;
         var endpoint = request.HttpContext.GetEndpoint();
-        const string confirmationPath = "/" + nameof(IdentityRegisterControllerBase<IdentityUser>.ConfirmEmail);
+        var requestPath = request.Path.Value.AsSpan().TrimEnd('/');
+        var lastSegment = requestPath[(requestPath.LastIndexOf('/') + 1)..];
         // Routing can select a synthetic rejection endpoint without the action's metadata.
         if (endpoint is not RouteEndpoint || endpoint.Metadata.GetMetadata<ConfirmationEmailQueryAttribute>() != null ||
-            request.Path.Value.AsSpan().TrimEnd('/').EndsWith(confirmationPath, StringComparison.OrdinalIgnoreCase))
+            lastSegment.Equals(nameof(IdentityRegisterControllerBase<IdentityUser>.ConfirmEmail), StringComparison.OrdinalIgnoreCase))
             return sanitizer.SanitizeUrl(path ?? "");
         return sanitizer.SanitizeUrl(path + request.QueryString.Value);
     }

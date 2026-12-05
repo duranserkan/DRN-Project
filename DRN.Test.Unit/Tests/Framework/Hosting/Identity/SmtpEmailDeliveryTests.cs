@@ -148,7 +148,7 @@ public class SmtpEmailDeliveryTests
     [DataInlineUnit("recipient@example.org\t")]
     public async Task Invalid_Recipients_Should_Fail_Before_Connect_With_Sanitized_Diagnostics(string recipient)
     {
-        IEmailSender sender = new SmtpEmailSender(new SmtpEmailSettings { FromAddress = "noreply@localhost" });
+        var sender = new SmtpEmailSender(new SmtpEmailSettings { FromAddress = "noreply@localhost" });
         Func<Task> send = () => sender.SendEmailAsync(recipient, "Confirmation", "private link");
         var error = await send.Should().ThrowAsync<SmtpDeliveryException>().WithMessage("Identity email delivery failed.");
         error.Which.Stage.Should().Be(SmtpDeliveryStage.Compose);
