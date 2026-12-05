@@ -37,10 +37,9 @@ public class LoginWith2FaTests
     [DataInlineUnit("2147483647", 1)]
     public void TrackInvalidCodeAttempt_Should_Write_Incremented_Or_Reset_Attempt_Cookie(string? cookieValue, int expectedAttempts)
     {
-        var model = new LoginWith2Fa(null!);
         var context = CreateContext(cookieValue);
 
-        var attempts = model.TrackInvalidCodeAttempt(context);
+        var attempts = LoginWith2Fa.TrackInvalidCodeAttempt(context);
 
         attempts.Should().Be(expectedAttempts);
         var setCookie = context.Response.Headers.SetCookie.ToString();
@@ -67,8 +66,7 @@ public class LoginWith2FaTests
         feature.Cookies.Returns(cookies);
         context.Features.Set(feature);
 
-        var model = new LoginWith2Fa(null!);
-        model.TrackInvalidCodeAttempt(context).Should().Be(1);
+        LoginWith2Fa.TrackInvalidCodeAttempt(context).Should().Be(1);
         LoginWith2Fa.ResetInvalidCodeAttempts(context);
 
         appendedOptions.Should().NotBeNull();

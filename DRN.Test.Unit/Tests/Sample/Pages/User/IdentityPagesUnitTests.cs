@@ -35,7 +35,7 @@ public class IdentityPagesUnitTests
     {
         using var userManager = CreateUserManager();
         var signInManager = CreateSignInManager(userManager);
-        var model = new LoginModel(signInManager, userManager, CreateAuthorizationOptions(mfaEnforced), TimeProvider.System, AuthenticationClaimConfig.Default)
+        var model = new LoginModel(signInManager, userManager, CreateAuthorizationOptions(mfaEnforced), TimeProvider.System, AuthenticationClaimConfig.Default, Substitute.For<IIdentityConfirmationService>())
         {
             PageContext = new PageContext { HttpContext = new DefaultHttpContext { User = CreatePrincipal(authenticated, mfaCompleted, mfaState) } },
             Url = CreateUrlHelper()
@@ -69,7 +69,7 @@ public class IdentityPagesUnitTests
         signInManager.SignInAsync(user, Arg.Do<AuthenticationProperties>(props => issuedProperties = props), MfaClaimValues.MfaInProgress)
             .Returns(Task.CompletedTask);
 
-        var model = new LoginModel(signInManager, userManager, CreateAuthorizationOptions(true), clock, AuthenticationClaimConfig.Default)
+        var model = new LoginModel(signInManager, userManager, CreateAuthorizationOptions(true), clock, AuthenticationClaimConfig.Default, Substitute.For<IIdentityConfirmationService>())
         {
             Input = new LoginInput { Email = "user@example.com", Password = "Password!1", RememberMe = true, ReturnUrl = "/User/Profile/Details" },
             PageContext = new PageContext { HttpContext = new DefaultHttpContext() },
@@ -109,7 +109,9 @@ public class IdentityPagesUnitTests
         userManager.IsPhoneNumberConfirmedAsync(user).Returns(true);
 
         signInManager.Options.SignIn.RequireConfirmedEmail = true;
-        var model = new LoginModel(signInManager, userManager, CreateAuthorizationOptions(true), TimeProvider.System, AuthenticationClaimConfig.Default)
+        userManager.GetEmailAsync(user).Returns(user.Email);
+        var confirmation = Substitute.For<IIdentityConfirmationService>();
+        var model = new LoginModel(signInManager, userManager, CreateAuthorizationOptions(true), TimeProvider.System, AuthenticationClaimConfig.Default, confirmation)
         {
             Input = new LoginInput { Email = "user@example.com", Password = "Password!1" },
             PageContext = new PageContext { HttpContext = new DefaultHttpContext() }
@@ -121,6 +123,8 @@ public class IdentityPagesUnitTests
         model.ModelState[string.Empty]!.Errors.Should().ContainSingle().Which.ErrorMessage.Should().Be(expectedMessage);
         await userManager.Received(1).CheckPasswordAsync(user, "Password!1");
         await signInManager.DidNotReceive().PasswordSignInAsync(Arg.Any<SampleUser>(), Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<bool>());
+        await confirmation.Received(passwordValid ? 1 : 0).SendConfirmationEmailAsync(user, userManager, model.HttpContext,
+            Get.Endpoint.User.Identity.RegisterController.ConfirmEmail, user.Email!);
         if (passwordValid)
             await userManager.DidNotReceive().AccessFailedAsync(user);
         else
@@ -144,7 +148,7 @@ public class IdentityPagesUnitTests
         signInManager.SignInAsync(user, Arg.Do<AuthenticationProperties>(props => issuedProperties = props), MfaClaimValues.MfaSetupRequired)
             .Returns(Task.CompletedTask);
 
-        var model = new LoginModel(signInManager, userManager, CreateAuthorizationOptions(true), clock, AuthenticationClaimConfig.Default)
+        var model = new LoginModel(signInManager, userManager, CreateAuthorizationOptions(true), clock, AuthenticationClaimConfig.Default, Substitute.For<IIdentityConfirmationService>())
         {
             Input = new LoginInput { Email = "user@example.com", Password = "Password!1" },
             PageContext = new PageContext { HttpContext = new DefaultHttpContext() }
@@ -159,6 +163,46 @@ public class IdentityPagesUnitTests
         issuedProperties!.AllowRefresh.Should().BeFalse();
         issuedProperties.IsPersistent.Should().BeFalse();
         issuedProperties.ExpiresUtc.Should().Be(now.AddMinutes(5));
+    }
+
+    [Theory]
+    [DataInlineUnit(true, "/User/Profile/Details")]
+    [DataInlineUnit(false, "/User/Profile/Details")]
+    [DataInlineUnit(false, "https://example.org/")]
+    public async Task Password_Only_Success_Should_Respect_The_Global_Policy(bool enforceMfa, string returnUrl)
+    {
+        using var users = CreateUserManager();
+        var signIn = CreateSignInManager(users);
+        const string email = "user@example.com";
+        var user = new SampleUser { Email = email };
+        users.FindByEmailAsync(email).Returns(user);
+        signIn.CanSignInAsync(user).Returns(true);
+        users.GetTwoFactorEnabledAsync(user).Returns(true);
+        signIn.PasswordSignInAsync(user, "Password!1", false, true).Returns(IdentitySignInResult.Success);
+        var page = new LoginModel(signIn, users, CreateAuthorizationOptions(enforceMfa), TimeProvider.System,
+            AuthenticationClaimConfig.Default, Substitute.For<IIdentityConfirmationService>())
+        {
+            Input = new LoginInput { Email = email, Password = "Password!1", ReturnUrl = returnUrl },
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext() },
+            Url = CreateUrlHelper()
+        };
+
+        var result = await page.OnPostAsync();
+
+        if (enforceMfa)
+        {
+            result.Should().BeOfType<PageResult>();
+            page.ModelState.IsValid.Should().BeFalse();
+            await signIn.Received(1).SignOutAsync();
+        }
+        else
+        {
+            await signIn.DidNotReceive().SignOutAsync();
+            if (page.Url.IsLocalUrl(returnUrl))
+                result.Should().BeOfType<LocalRedirectResult>().Which.Url.Should().Be(returnUrl);
+            else
+                result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.Root.Home);
+        }
     }
 
     [Theory]

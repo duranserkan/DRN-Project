@@ -29,6 +29,11 @@ public class MfaRevocationTests
             {
                 services.AddSingleton<TimeProvider>(clock);
                 services.PostConfigure<CookieAuthenticationOptions>(IdentityConstants.ApplicationScheme, options => options.TimeProvider = clock);
+                services.PostConfigure<SecurityStampValidatorOptions>(options =>
+                {
+                    options.TimeProvider = clock;
+                    options.ValidationInterval = TimeSpan.FromMinutes(1);
+                });
             }));
         await context.ContainerContext.BindExternalDependenciesAsync();
         using var client = application.CreateClient(new() { AllowAutoRedirect = false });

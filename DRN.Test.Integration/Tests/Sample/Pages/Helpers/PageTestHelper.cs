@@ -28,7 +28,8 @@ internal static class PageTestHelper
 
     public static async Task AddRememberedClientCookieAsync(HttpClient client, IServiceProvider services, SampleUser user)
     {
-        var signIn = services.GetRequiredService<SignInManager<SampleUser>>();
+        // Stock Identity creates the same ticket a browser could hold before DRN enforced this policy.
+        var signIn = ActivatorUtilities.CreateInstance<SignInManager<SampleUser>>(services);
         var http = new DefaultHttpContext { RequestServices = services };
         signIn.Context = http;
         await signIn.RememberTwoFactorClientAsync(user);

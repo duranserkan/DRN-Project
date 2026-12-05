@@ -10,13 +10,17 @@ namespace DRN.Test.Integration.Tests.Sample.Pages.User;
 public class LoginPageTests
 {
     [Theory]
-    [DataInline]
-    public async Task Email_Confirmation_Enabled_By_PostConfigure_Should_Send_Mail_And_Explain_Blocked_Login(DrnTestContext context)
+    [DataInline(false)]
+    [DataInline(true)]
+    public async Task Email_Confirmation_Should_Allow_Delivery_Retry_After_Registration(DrnTestContext context, bool failFirstDelivery)
     {
         context.AddToConfiguration("Identity:RequireConfirmedAccount", "false");
         context.AddToConfiguration("Identity:RequireConfirmedEmail", "false");
         context.AddToConfiguration("Identity:RequireConfirmedPhoneNumber", "false");
         var sender = Substitute.For<IEmailSender<SampleUser>>();
+        if (failFirstDelivery)
+            sender.SendConfirmationLinkAsync(Arg.Any<SampleUser>(), Arg.Any<string>(), Arg.Any<string>())
+                .Returns(Task.FromException(new IOException("Delivery unavailable")), Task.CompletedTask);
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services =>
             {
@@ -40,6 +44,11 @@ public class LoginPageTests
         registered.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Login);
         await sender.Received(1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
 
+        if (failFirstDelivery)
+        {
+            using var retryPage = await client.GetAsync(Get.Page.User.Login);
+            (await retryPage.Content.ReadAsStringAsync()).Should().Contain("Sign in to retry the confirmation email.");
+        }
         token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Login);
         using var login = new FormUrlEncodedContent(new Dictionary<string, string>
         {
@@ -50,6 +59,7 @@ public class LoginPageTests
         using var blocked = await client.PostAsync(Get.Page.User.Login, login);
         blocked.StatusCode.Should().Be(HttpStatusCode.OK);
         (await blocked.Content.ReadAsStringAsync()).Should().Contain("Confirmation is required to log in. Please confirm your email.");
+        await sender.Received(2).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
     }
 
     [Theory]

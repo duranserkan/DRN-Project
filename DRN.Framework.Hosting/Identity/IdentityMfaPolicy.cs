@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Utils.Auth.MFA;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -21,6 +22,18 @@ public static class IdentityMfaPolicy
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(identityApiScheme);
         services.TryAddSingleton(AuthenticationClaimConfig.Default);
+        services.PostConfigure<CookieAuthenticationOptions>(IdentityConstants.ApplicationScheme, options =>
+        {
+            var validatePrincipal = options.Events.OnValidatePrincipal;
+            options.Events.OnValidatePrincipal = async context =>
+            {
+                var fixedMfaDeadline = context.Properties.AllowRefresh == false && MfaPrincipal.IsRestricted(context.Principal);
+                await validatePrincipal(context);
+                // Security-stamp validation can request renewal independently of sliding expiration.
+                if (fixedMfaDeadline)
+                    context.ShouldRenew = false;
+            };
+        });
         services.AddAuthorization();
         services.AddOptions<AuthorizationOptions>().Configure<AuthenticationClaimConfig>((options, claims) =>
         {

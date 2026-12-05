@@ -446,11 +446,15 @@ services.AddDrnIdentityMfaPolicies();
 
 `AddDrnIdentityMfaPolicies` is in `DRN.Framework.Hosting.Identity`. `IdentityMfaPolicy.Enrollment` uses the Identity cookie/bearer composite. `BrowserEnrollment` and `Challenge` use application cookies only. Pass `identityApiScheme` to select an equivalent application-owned composite.
 
-`IdentityManagementControllerBase` and `IdentityPasswordControllerBase` use API controller behavior: invalid request models return validation Problem Details before the action runs, and derived controllers must use attribute routes. `IdentityManagementControllerBase` returns 401 or 403 on cookie authentication failures instead of redirecting.
+`IdentityManagementControllerBase` and `IdentityPasswordControllerBase` use API controller behavior and require attribute routes on derived controllers. Invalid password recovery requests return HTTP 400 validation Problem Details even when the host suppresses MVC's automatic model validation filter. Management endpoints return 401 or 403 on cookie authentication failures.
 
-`IdentityPasswordControllerBase` applies `[AllowAnonymous]` to every action on derived controllers. Move actions that require authorization to a separate protected controller before upgrading. Adding `[Authorize]` to the derived class or action leaves it anonymously accessible.
+`IdentityPasswordControllerBase.Forgot` and `Reset` allow anonymous requests. Additional actions on derived controllers follow their own authorization policies.
 
-`IdentityPasswordControllerBase.Forgot` and `IdentityRegisterControllerBase.ResendConfirmationEmail` send emails only to the user's stored email from `GetEmailAsync(user)` and return HTTP 400 `ValidationProblemDetails` (`MissingEmail`) when no stored email exists. Under global MFA, `DrnSignInManager` ignores remembered-client cookies, including cookies issued before an upgrade. The login API also disables `rememberClient` when completing MFA.
+Registration, confirmation resends, and password recovery send to the stored address returned by `GetEmailAsync(user)`. For a valid request with an unknown account or missing stored address, `Forgot` and `ResendConfirmationEmail` return the same empty HTTP 200 response. Registration reports `MissingEmail` if the store creates a user without an address.
+
+Sample and Nexus require an Identity email sender at startup when account or email confirmation is required. To use the same check, call `IdentityEmailDelivery.RegisterFallback(services)` before `AddIdentityApiEndpoints` and await `IdentityEmailDelivery.ValidateAsync<TUser>(application.Services)` during startup validation. Register a delivery implementation of `IEmailSender<TUser>` or `Microsoft.AspNetCore.Identity.UI.Services.IEmailSender`.
+
+Under global MFA, `DrnSignInManager` ignores existing remembered-client cookies and skips issuing new ones. Password sign-in for an enrolled account requires a usable second-factor provider before Identity can start a challenge. With `AddDrnIdentityMfaPolicies`, a non-refreshable setup or challenge cookie keeps its original expiry through security-stamp checks.
 
 Derive custom sign-in managers from `DrnSignInManager<TUser>` to retain DRN's renewal behavior. When customizing `ConfigureSecurityStampValidatorOptions`, set callbacks before calling base. Omit `ConfigureIdentityRenewal` wiring only when Identity cookie renewal is unused.
 

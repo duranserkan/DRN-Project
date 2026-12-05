@@ -44,7 +44,9 @@ public class ExceptionPageContentProviderTests
 
     private sealed class TestCompilationException : Exception, ICompilationException
     {
-        public IEnumerable<CompilationFailure> CompilationFailures => new[] { "first.cshtml", "second.cshtml" }
+        private static readonly string[] SourceFiles = ["first.cshtml", "second.cshtml"];
+
+        public IEnumerable<CompilationFailure> CompilationFailures => SourceFiles
             .Select(file => new CompilationFailure(file, string.Join(Environment.NewLine, "before", "line 2", "line 3", "after"),
                 "generated source", [new DiagnosticMessage("error", "error", file, 2, 0, 3, 1)]));
     }

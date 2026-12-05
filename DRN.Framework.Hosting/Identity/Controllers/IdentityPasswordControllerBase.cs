@@ -11,9 +11,8 @@ using Microsoft.AspNetCore.WebUtilities;
 
 namespace DRN.Framework.Hosting.Identity.Controllers;
 
-/// <summary>Anonymous password recovery endpoints. Place actions that require authorization on a separate controller.</summary>
+/// <summary>Provides the anonymous password recovery actions.</summary>
 [ApiController]
-[AllowAnonymous]
 public abstract class IdentityPasswordControllerBase<TUser> : ControllerBase
     where TUser : IdentityUser, new()
 {
@@ -27,11 +26,15 @@ public abstract class IdentityPasswordControllerBase<TUser> : ControllerBase
         _emailSender = sp.GetRequiredService<IEmailSender<TUser>>();
     }
 
+    [AllowAnonymous]
     [HttpPost(nameof(Reset))]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     public virtual async Task<IResult> Reset([FromBody] ResetPasswordRequest resetRequest)
     {
+        if (!ModelState.IsValid)
+            return TypedResults.ValidationProblem(new ValidationProblemDetails(ModelState).Errors);
+
         var user = await _userManager.FindByEmailAsync(resetRequest.Email);
 
         if (user is null || !(await _userManager.IsEmailConfirmedAsync(user)))
@@ -58,18 +61,25 @@ public abstract class IdentityPasswordControllerBase<TUser> : ControllerBase
         return TypedResults.Ok();
     }
 
+    [AllowAnonymous]
     [HttpPost(nameof(Forgot))]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     public virtual async Task<IResult> Forgot([FromBody] ForgotPasswordRequest resetRequest)
     {
+        if (!ModelState.IsValid)
+            return TypedResults.ValidationProblem(new ValidationProblemDetails(ModelState).Errors);
+
         var user = await _userManager.FindByEmailAsync(resetRequest.Email);
 
         if (user is not null && await _userManager.IsEmailConfirmedAsync(user))
         {
             var storedEmail = await _userManager.GetEmailAsync(user);
             if (string.IsNullOrEmpty(storedEmail))
-                return IdentityApiHelper.CreateValidationProblem("MissingEmail", "Users must have an email.");
+            {
+                ScopeContext.Log.AddWarning("Password reset email skipped because the account has no stored email address.");
+                return TypedResults.Ok();
+            }
 
             var code = await _userManager.GeneratePasswordResetTokenAsync(user);
             code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(code));

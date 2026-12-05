@@ -18,14 +18,42 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
     where TUser : class
 {
     private ClaimsPrincipal? _refreshPrincipal;
+    private TUser? _passwordChallengeUser;
 
-    public override Task<bool> IsTwoFactorClientRememberedAsync(TUser user)
+    private bool IsMfaEnforced => MfaAuthorization.IsMfaEnforced(
+        Context.RequestServices.GetRequiredService<IOptions<AuthorizationOptions>>().Value);
+
+    public override Task<bool> IsTwoFactorClientRememberedAsync(TUser user) =>
+        IsMfaEnforced ? Task.FromResult(false) : base.IsTwoFactorClientRememberedAsync(user);
+
+    public override Task RememberTwoFactorClientAsync(TUser user) =>
+        IsMfaEnforced ? Task.CompletedTask : base.RememberTwoFactorClientAsync(user);
+
+    protected override async Task<SignInResult> SignInOrTwoFactorAsync(TUser user, bool isPersistent,
+        string? loginProvider = null, bool bypassTwoFactor = false)
     {
-        var authorization = Context.RequestServices.GetRequiredService<IOptions<AuthorizationOptions>>();
-        return MfaAuthorization.IsMfaEnforced(authorization.Value)
-            ? Task.FromResult(false)
-            : base.IsTwoFactorClientRememberedAsync(user);
+        if (loginProvider != null || bypassTwoFactor || !IsMfaEnforced)
+            return await base.SignInOrTwoFactorAsync(user, isPersistent, loginProvider, bypassTwoFactor);
+
+        if (!await IsTwoFactorEnabledAsync(user))
+            return SignInResult.NotAllowed;
+
+        // Keep Identity on its challenge path even if provider availability changes before it issues the ticket.
+        _passwordChallengeUser = user;
+        try
+        {
+            return await base.SignInOrTwoFactorAsync(user, isPersistent);
+        }
+        finally
+        {
+            _passwordChallengeUser = null;
+        }
     }
+
+    public override Task<bool> IsTwoFactorEnabledAsync(TUser user) =>
+        _passwordChallengeUser != null && ReferenceEquals(_passwordChallengeUser, user)
+            ? Task.FromResult(true)
+            : base.IsTwoFactorEnabledAsync(user);
 
     public override async Task<ClaimsPrincipal> CreateUserPrincipalAsync(TUser user)
     {

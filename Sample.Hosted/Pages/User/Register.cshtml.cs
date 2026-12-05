@@ -44,11 +44,11 @@ public class RegisterModel(
             var isEmailConfirmationRequired = signIn.RequireConfirmedAccount || signIn.RequireConfirmedEmail;
             if (isEmailConfirmationRequired)
             {
-                var storedEmail = await userManager.GetEmailAsync(user);
-                if (string.IsNullOrEmpty(storedEmail))
-                    throw new InvalidOperationException("Email confirmation requires a stored email address.");
-                await confirmationService.SendConfirmationEmailAsync(
-                    user, userManager, HttpContext, Get.Endpoint.User.Identity.RegisterController.ConfirmEmail, storedEmail);
+                if (!await this.TrySendConfirmationEmailAsync(user, userManager, confirmationService))
+                {
+                    TempData[Get.TempDataKeys.StatusMessage] = "Your account was created. Sign in to retry the confirmation email.";
+                    return RedirectToPage(Get.Page.User.Login);
+                }
                 requiredConfirmations.Add("email");
             }
 
