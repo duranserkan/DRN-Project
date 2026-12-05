@@ -43,6 +43,7 @@ public class IdentityConfirmationService(IServiceProvider serviceProvider, LinkG
 
         var confirmEmailUrl = linkGenerator.GetUriByEndpoint(context, emailEndpoint, routeValues);
 
-        await emailSender.SendConfirmationLinkAsync(user, email, HtmlEncoder.Default.Encode(confirmEmailUrl));
+        var encodedLink = HtmlEncoder.Default.Encode(confirmEmailUrl);
+        await IdentityEmailDelivery.SendAsync(context, () => emailSender.SendConfirmationLinkAsync(user, email, encodedLink));
     }
 }

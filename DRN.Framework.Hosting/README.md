@@ -462,7 +462,13 @@ Sample and Nexus call `IdentityEmailDelivery.RegisterFallback(services)` before 
 | `Smtp:Security` | Defaults to `StartTls`, which requires a successful upgrade. Use `SslOnConnect` for implicit TLS. `None` is accepted only for unauthenticated loopback SMTP in Development. |
 | `Smtp:Username`, `Smtp:Password` | Supply both through secret configuration when the relay requires authentication. |
 
-Staging and Production require a non-local sender domain and an encrypted relay. In Development, the Mailpit launcher supplies `noreply@localhost` when the configured sender is blank. Explicitly starting a test inbox also supplies that address. All other hosts requiring delivery must configure the sender. The SMTP sender reports delivery failures without including the server reply or message data. DRN request diagnostics omit the query string on `ConfirmEmail` routes.
+When SMTP is enabled or confirmation is required, Staging and Production require a non-local sender domain and a configured encrypted relay, even if a custom sender handles delivery. Domains ending in `.local` are accepted only in Development. In Development, a custom sender needs only `Smtp:FromAddress` when SMTP is disabled. The Development Mailpit launcher and explicit test inboxes supply `noreply@localhost` when the configured sender is blank.
+
+To reuse DRN's SMTP transport from a custom `IEmailSender<TUser>`, inject the non-generic `IEmailSender` and configure the relay.
+
+The built-in SMTP sender accepts a single bare recipient address. Delivery has a 30-second deadline and observes request cancellation and host shutdown. Once the relay accepts the message, a disconnect failure does not change the delivery result.
+
+Password recovery and confirmation resend return an empty HTTP 200 response if the built-in or a custom email sender fails. Registration propagates a sanitized delivery error. Cancellation due to a disconnected request or host shutdown propagates to the caller. SMTP diagnostics identify the failed operation without including the server reply or message data. Scoped request logs and developer error pages omit the confirmation action's query string, including when the host renames its route. They also omit queries when routing finds no matching route or rejects the HTTP method.
 
 Under global MFA, `DrnSignInManager` ignores existing remembered-client cookies and skips issuing new ones. Password sign-in for an enrolled account requires a usable second-factor provider before Identity can start a challenge. With `AddDrnIdentityMfaPolicies`, a non-refreshable setup or challenge cookie keeps its original expiry through security-stamp checks.
 

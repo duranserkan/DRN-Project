@@ -13,6 +13,7 @@ public class MailpitIdentityDeliveryTests
     [DataInline]
     public async Task Registered_User_Should_Confirm_Delivered_Link_And_Sign_In_With_Mfa(DrnTestContext context)
     {
+        context.AddToConfiguration("AllowedHosts", "identity.example");
         var inbox = await context.ContainerContext.Mailpit.StartAsync();
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services => services.PostConfigure<IdentityOptions>(options =>
@@ -22,7 +23,7 @@ public class MailpitIdentityDeliveryTests
             })));
         await context.ContainerContext.BindExternalDependenciesAsync();
         application.Server.PreserveExecutionContext = true;
-        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
+        using var client = application.CreateClient(new() { BaseAddress = new Uri("https://identity.example:8443"), AllowAutoRedirect = false });
         var credentials = CredentialsProvider.GenerateCredentials();
         var identity = Get.Endpoint.User.Identity;
         using var registration = await client.PostAsJsonAsync(identity.RegisterController.Register.RoutePattern!,
@@ -41,6 +42,7 @@ public class MailpitIdentityDeliveryTests
         var message = await inbox.GetMessageAsync(summary.Id);
         var body = XElement.Parse($"<body>{message.Html}</body>");
         var link = new Uri(body.Descendants("a").Single().Attribute("href")!.Value);
+        link.GetLeftPart(UriPartial.Authority).Should().Be(client.BaseAddress!.GetLeftPart(UriPartial.Authority));
         link.AbsolutePath.TrimStart('/').Should().Be(identity.RegisterController.ConfirmEmail.RoutePattern!.TrimStart('/'));
         using var confirmed = await client.GetAsync(link.PathAndQuery);
         confirmed.StatusCode.Should().Be(HttpStatusCode.OK);

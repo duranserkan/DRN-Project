@@ -2,22 +2,90 @@ using System.Net.Http.Json;
 using System.Text;
 using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Identity.Controllers;
+using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.Utils.Auth.MFA;
+using DRN.Framework.Utils.Logging.Diagnostics;
 using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ApplicationModels;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.TestHost;
+using Sample.Hosted.Controllers.User;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 
 public class IdentityEndpointsIntegrationTests
 {
+    [Fact]
+    public async Task Method_Rejection_On_Renamed_Confirmation_Route_Should_Omit_The_Query()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            ApplicationName = typeof(SampleIdentityRegisterController).Assembly.GetName().Name
+        });
+        builder.WebHost.UseTestServer();
+        builder.Services.AddControllers(options => options.Conventions.Add(new RenameConfirmationRoute()));
+        await using var application = builder.Build();
+        application.MapControllers();
+        await application.StartAsync();
+
+        var response = await application.GetTestServer().SendAsync(http =>
+        {
+            http.Request.Method = HttpMethods.Post;
+            http.Request.Path = "/account/verify";
+            http.Request.QueryString = new QueryString("?code=fixture");
+        });
+        await using var body = response.Response.Body;
+
+        response.Response.StatusCode.Should().Be(StatusCodes.Status405MethodNotAllowed);
+        response.GetEndpoint().Should().NotBeNull();
+        response.Request.QueryString.Value.Should().Be("?code=fixture");
+        using var settings = SettingsProvider.Development();
+        HttpScopeMiddleware.GetDiagnosticUrl(response.Request, DiagnosticSanitizer.FromSettings(settings)).Should().Be("/account/verify");
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task Anonymous_Recovery_Should_Return_Empty_Ok_When_A_Custom_Sender_Fails(DrnTestContext context)
+    {
+        var sender = Substitute.For<IEmailSender<SampleUser>>();
+        sender.SendConfirmationLinkAsync(Arg.Any<SampleUser>(), Arg.Any<string>(), Arg.Any<string>())
+            .Returns(Task.FromException(new System.Net.Mail.SmtpException("Relay unavailable")));
+        sender.SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), Arg.Any<string>(), Arg.Any<string>())
+            .Returns(Task.FromException(new System.Net.Mail.SmtpException("Relay unavailable")));
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
+            builder.ConfigureServices(services => PageTestHelper.AddStubEmailSender(services, sender)));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        application.Server.PreserveExecutionContext = true;
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
+        using var scope = application.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var email = CredentialsProvider.GenerateCredentials().EmailAddress;
+        (await users.CreateAsync(new SampleUser { UserName = email, Email = email, EmailConfirmed = true })).Succeeded.Should().BeTrue();
+
+        var identity = Get.Endpoint.User.Identity;
+        foreach (var recipient in new[] { email, $"missing-{Guid.NewGuid():N}@example.com" })
+        {
+            using var forgot = await client.PostAsJsonAsync(identity.PasswordController.Forgot.RoutePattern!, new ForgotPasswordRequest { Email = recipient });
+            using var resend = await client.PostAsJsonAsync(identity.RegisterController.ResendConfirmationEmail.RoutePattern!,
+                new ResendConfirmationEmailRequest { Email = recipient });
+            forgot.StatusCode.Should().Be(HttpStatusCode.OK);
+            resend.StatusCode.Should().Be(HttpStatusCode.OK);
+            (await forgot.Content.ReadAsStringAsync()).Should().BeEmpty();
+            (await resend.Content.ReadAsStringAsync()).Should().BeEmpty();
+        }
+        await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), email, Arg.Any<string>());
+        await sender.Received(1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), email, Arg.Any<string>());
+    }
+
     [Theory]
     [DataInline(false)]
     [DataInline(true)]
@@ -155,6 +223,16 @@ public class IdentityEndpointsIntegrationTests
             Password = credentials.Password
         });
         secondLoginWithoutCode.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    private sealed class RenameConfirmationRoute : IActionModelConvention
+    {
+        public void Apply(ActionModel action)
+        {
+            if (action.ActionMethod.Name == nameof(IdentityRegisterControllerBase<SampleUser>.ConfirmEmail) &&
+                action.Controller.ControllerType.AsType() == typeof(SampleIdentityRegisterController))
+                action.Selectors.Single().AttributeRouteModel!.Template = "/account/verify";
+        }
     }
 
     [Route("Api/PasswordProbe")]

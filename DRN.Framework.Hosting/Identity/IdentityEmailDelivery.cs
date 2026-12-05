@@ -2,6 +2,7 @@ using DRN.Framework.SharedKernel;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.UI.Services;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Identity;
@@ -17,7 +18,8 @@ public static class IdentityEmailDelivery
             if (smtp != null && (smtp.Enabled || (required && !string.IsNullOrWhiteSpace(smtp.Host))))
             {
                 smtp.Validate(provider.GetRequiredService<IAppSettings>().IsDevelopmentEnvironment);
-                return new SmtpEmailSender(smtp);
+                return new SmtpEmailSender(smtp, provider.GetService<IHttpContextAccessor>(),
+                    provider.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? default);
             }
             if (required)
                 throw ExceptionFor.Configuration("Configure SMTP or register an Identity email sender before requiring email confirmation.");
@@ -41,6 +43,24 @@ public static class IdentityEmailDelivery
         else
             smtp.ValidateFromAddress(development);
         provider.GetRequiredService<IEmailSender<TUser>>();
+    }
+
+    internal static async Task SendAsync(HttpContext context, Func<Task> send)
+    {
+        try
+        {
+            await send();
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested ||
+            context.RequestServices?.GetService<IHostApplicationLifetime>()?.ApplicationStopping.IsCancellationRequested == true)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not SmtpDeliveryException)
+        {
+            // Custom senders can include recipients or message content in transport errors.
+            throw new SmtpDeliveryException(SmtpDeliveryStage.Send);
+        }
     }
 
     private static bool RequiresDelivery(IServiceProvider provider)

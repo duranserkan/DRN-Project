@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using DRN.Framework.SharedKernel.Json;
+using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler.Utils;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler.Utils.Models;
@@ -10,6 +11,9 @@ using DRN.Framework.Utils.Settings;
 using DRN.Test.Unit.Tests.Framework.Utils.Logging;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Options;
 
@@ -52,13 +56,16 @@ public class DiagnosticModelProjectionTests
         context.Request.Protocol = "HTTP/2";
         context.Request.Scheme = "https";
         context.Request.Method = "PATCH";
+        context.Request.Path = "/account/verify";
+        context.Request.QueryString = new QueryString("?code=confirmation-proof&userId=fixture");
         var bodyBytes = Encoding.UTF8.GetBytes("body-probe");
         context.Request.ContentType = "text/plain";
         context.Request.ContentLength = bodyBytes.Length;
         context.Request.Body = new MemoryStream(bodyBytes);
         RequestBufferingState.TryEnableBuffering(context, new DrnAppFeatures());
-        var metadata = new EndpointMetadataCollection(Enumerable.Range(1, 32).Cast<object>());
-        context.SetEndpoint(new Endpoint(null, metadata, "test"));
+        var action = typeof(IdentityRegisterControllerBase<IdentityUser>).GetMethod(nameof(IdentityRegisterControllerBase<IdentityUser>.ConfirmEmail))!;
+        var metadata = new EndpointMetadataCollection(Enumerable.Range(1, 32).Cast<object>().Concat(action.GetCustomAttributes(true)));
+        context.SetEndpoint(new RouteEndpoint(static _ => Task.CompletedTask, RoutePatternFactory.Parse("/account/verify"), 0, metadata, "test"));
         var host = Substitute.For<IWebHostEnvironment>();
         host.ContentRootFileProvider.Returns(new NullFileProvider());
         var options = Options.Create(new DeveloperExceptionPageOptions());
@@ -67,6 +74,9 @@ public class DiagnosticModelProjectionTests
         var model = await utils.CreateErrorPageModelAsync(context, new InvalidOperationException("failure"));
 
         model.Endpoint!.MetadataCollection.HasOmittedEntries.Should().BeTrue();
+        model.RequestPath.Should().Be("/account/verify");
+        model.Query.QueryString.Should().BeEmpty();
+        model.Query.Queries.Should().BeEmpty();
         model.RequestProtocol.Should().Be("HTTP/2");
         model.RequestScheme.Should().Be("https");
         model.RequestMethod.Should().Be("PATCH");
@@ -155,6 +165,8 @@ public class DiagnosticModelProjectionTests
         context.Request.ContentLength = body.Length;
         context.Request.ContentType = contentType;
         context.Request.Path = "/handoff/path-probe";
+        context.SetEndpoint(new RouteEndpoint(static _ => Task.CompletedTask, RoutePatternFactory.Parse("/handoff/path-probe"), 0,
+            EndpointMetadataCollection.Empty, "handoff"));
         context.Request.QueryString = new QueryString("?token=query-probe");
         context.Request.Headers.Authorization = "Bearer header-probe";
         context.Request.Headers.Cookie = "session=cookie-probe";

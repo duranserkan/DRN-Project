@@ -4,6 +4,7 @@ using DRN.Framework.SharedKernel.Enums;
 using MailKit.Security;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.UI.Services;
+using Microsoft.Extensions.Hosting;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 
@@ -11,11 +12,19 @@ public class SmtpEmailDeliveryTests
 {
     [Theory]
     [DataInlineUnit(AppEnvironment.Development, "noreply@localhost", "localhost", 1025, SecureSocketOptions.None, true)]
+    [DataInlineUnit(AppEnvironment.Development, "noreply@localhost", "127.0.0.1", 1025, SecureSocketOptions.None, true)]
+    [DataInlineUnit(AppEnvironment.Development, "noreply@localhost", "::1", 1025, SecureSocketOptions.None, true)]
+    [DataInlineUnit(AppEnvironment.Production, "noreply@localhost.localdomain", "smtp.example.org", 587, SecureSocketOptions.StartTls, false)]
+    [DataInlineUnit(AppEnvironment.Staging, "noreply@example.org.", "smtp.example.org", 587, SecureSocketOptions.StartTls, false)]
+    [DataInlineUnit(AppEnvironment.Staging, "noreply@example.org", "smtp.example.org", 65536, SecureSocketOptions.StartTls, false)]
     [DataInlineUnit(AppEnvironment.Development, "mailer@localhost", "localhost", 1025, SecureSocketOptions.None, false)]
     [DataInlineUnit(AppEnvironment.Development, "noreply@", "localhost", 1025, SecureSocketOptions.None, false)]
     [DataInlineUnit(AppEnvironment.Development, "noreply@[127.0.0.1]", "localhost", 1025, SecureSocketOptions.None, false)]
     [DataInlineUnit(AppEnvironment.Development, "noreply@localhost", "smtp.example.org", 25, SecureSocketOptions.None, false)]
     [DataInlineUnit(AppEnvironment.Staging, "noreply@localhost", "smtp.example.org", 587, SecureSocketOptions.StartTls, false)]
+    [DataInlineUnit(AppEnvironment.Development, "noreply@printer.local", "localhost", 1025, SecureSocketOptions.None, true)]
+    [DataInlineUnit(AppEnvironment.Staging, "noreply@printer.local", "smtp.example.org", 587, SecureSocketOptions.StartTls, false)]
+    [DataInlineUnit(AppEnvironment.Production, "noreply@printer.LOCAL", "smtp.example.org", 587, SecureSocketOptions.StartTls, false)]
     [DataInlineUnit(AppEnvironment.Staging, "noreply@example.org", "", 587, SecureSocketOptions.StartTls, false)]
     [DataInlineUnit(AppEnvironment.Staging, "noreply@example.org", "smtp.example.org", 0, SecureSocketOptions.StartTls, false)]
     [DataInlineUnit(AppEnvironment.Staging, "noreply@example.org", "smtp.example.org", 587, SecureSocketOptions.StartTls, true)]
@@ -98,38 +107,85 @@ public class SmtpEmailDeliveryTests
     }
 
     [Theory]
-    [DataInlineUnit(null, false)]
-    [DataInlineUnit("", false)]
-    [DataInlineUnit("accounts@example.org", false)]
-    [DataInlineUnit("noreply@example.org", true)]
-    public async Task Development_Custom_Delivery_Should_Require_An_Explicit_Noreply_Sender(
-        string? fromAddress, bool valid)
+    [DataInlineUnit(AppEnvironment.Development, true, false, null, "Smtp:FromAddress")]
+    [DataInlineUnit(AppEnvironment.Development, false, false, "", "Smtp:FromAddress")]
+    [DataInlineUnit(AppEnvironment.Development, true, false, "accounts@example.org", "Smtp:FromAddress")]
+    [DataInlineUnit(AppEnvironment.Development, true, false, "noreply@localhost", null)]
+    [DataInlineUnit(AppEnvironment.Development, false, false, "noreply@example.org", null)]
+    [DataInlineUnit(AppEnvironment.Development, true, true, "noreply@localhost", "Smtp:Host")]
+    [DataInlineUnit(AppEnvironment.Staging, false, false, "noreply@localhost", "Smtp:FromAddress")]
+    [DataInlineUnit(AppEnvironment.Staging, false, false, "noreply@example.org", "Smtp:Host")]
+    [DataInlineUnit(AppEnvironment.Production, true, false, "noreply@example.org", "Smtp:Host")]
+    [DataInlineUnit(AppEnvironment.Production, false, true, "noreply@example.org", "Smtp:Host")]
+    public async Task Custom_Delivery_Without_A_Relay_Should_Enforce_The_Environment_Policy(
+        AppEnvironment environment, bool typedSender, bool enableSmtp, string? fromAddress, string? invalidSetting)
     {
         var services = new ServiceCollection();
         var appSettings = Substitute.For<IAppSettings>();
-        appSettings.IsDevelopmentEnvironment.Returns(true);
+        appSettings.IsDevelopmentEnvironment.Returns(environment == AppEnvironment.Development);
         services.AddSingleton(appSettings);
         if (fromAddress != null)
-            services.AddSingleton(new SmtpEmailSettings { FromAddress = fromAddress });
+            services.AddSingleton(new SmtpEmailSettings { Enabled = enableSmtp, FromAddress = fromAddress });
         IdentityEmailDelivery.RegisterFallback(services);
         services.AddIdentityApiEndpoints<IdentityUser>(options => options.SignIn.RequireConfirmedAccount = true);
-        services.AddSingleton(Substitute.For<IEmailSender<IdentityUser>>());
+        if (typedSender)
+            services.AddSingleton(Substitute.For<IEmailSender<IdentityUser>>());
+        else
+            services.AddSingleton(Substitute.For<IEmailSender>());
 
         await using var provider = services.BuildServiceProvider();
         Func<Task> validate = () => IdentityEmailDelivery.ValidateAsync<IdentityUser>(provider);
-        if (valid)
+        if (invalidSetting == null)
             await validate.Should().NotThrowAsync();
         else
-            await validate.Should().ThrowAsync<ConfigurationException>().WithMessage("*Smtp:FromAddress*");
+            await validate.Should().ThrowAsync<ConfigurationException>().WithMessage($"*{invalidSetting}*");
+    }
+
+    [Theory]
+    [DataInlineUnit("<invalid personal address")]
+    [DataInlineUnit("Support <recipient@example.org>")]
+    [DataInlineUnit("recipient@example.org (Support)")]
+    [DataInlineUnit("recipient@example.org\t")]
+    public async Task Invalid_Recipients_Should_Fail_Before_Connect_With_Sanitized_Diagnostics(string recipient)
+    {
+        IEmailSender sender = new SmtpEmailSender(new SmtpEmailSettings { FromAddress = "noreply@localhost" });
+        Func<Task> send = () => sender.SendEmailAsync(recipient, "Confirmation", "private link");
+        var error = await send.Should().ThrowAsync<SmtpDeliveryException>().WithMessage("Identity email delivery failed.");
+        error.Which.Stage.Should().Be(SmtpDeliveryStage.Compose);
+        error.Which.InnerException.Should().BeNull();
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Delivery_Should_Preserve_Request_And_Shutdown_Cancellation(bool cancelRequest)
+    {
+        var lifetime = Substitute.For<IHostApplicationLifetime>();
+        lifetime.ApplicationStopping.Returns(new CancellationToken(!cancelRequest));
+        await using var services = new ServiceCollection().AddSingleton(lifetime).BuildServiceProvider();
+        var httpContext = new DefaultHttpContext
+        {
+            RequestServices = services,
+            RequestAborted = new CancellationToken(cancelRequest)
+        };
+        var accessor = Substitute.For<IHttpContextAccessor>();
+        accessor.HttpContext.Returns(httpContext);
+        var sender = new SmtpEmailSender(new SmtpEmailSettings(), accessor, lifetime.ApplicationStopping);
+        Func<Task> send = () => IdentityEmailDelivery.SendAsync(httpContext,
+            () => sender.SendEmailAsync("recipient@example.org", "Confirmation", "link"));
+        await send.Should().ThrowAsync<OperationCanceledException>();
     }
 
     [Fact]
-    public async Task Transport_Errors_Should_Omit_Recipient_Content_And_Inner_Exception()
+    public async Task Sender_Timeout_Should_Be_A_Sanitized_Delivery_Failure()
     {
-        IEmailSender sender = new SmtpEmailSender(new SmtpEmailSettings { FromAddress = "noreply@localhost" });
-        Func<Task> send = () => sender.SendEmailAsync("<invalid personal address", "Confirmation", "private link");
-        var error = await send.Should().ThrowAsync<InvalidOperationException>().WithMessage("Identity email delivery failed.");
-        error.Which.InnerException.Should().BeNull();
+        await using var services = new ServiceCollection().BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = services };
+        Func<Task> send = () => IdentityEmailDelivery.SendAsync(http, () => Task.FromCanceled(new CancellationToken(true)));
+
+        var failure = (await send.Should().ThrowAsync<SmtpDeliveryException>()).Which;
+        failure.Stage.Should().Be(SmtpDeliveryStage.Send);
+        failure.InnerException.Should().BeNull();
     }
 
     [Fact]

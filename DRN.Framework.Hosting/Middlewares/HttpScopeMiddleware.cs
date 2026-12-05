@@ -1,4 +1,5 @@
 using DRN.Framework.Hosting.Endpoints;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
 using DRN.Framework.SharedKernel;
@@ -8,6 +9,7 @@ using DRN.Framework.Utils.Logging.Diagnostics;
 using DRN.Framework.Utils.Scope;
 using Flurl.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 
 namespace DRN.Framework.Hosting.Middlewares;
@@ -58,6 +60,8 @@ public class HttpScopeMiddleware(RequestDelegate next)
         }
         catch (Exception e)
         {
+            if (e is SmtpDeliveryException delivery)
+                scopedLog.Add("SmtpDeliveryStage", delivery.Stage.ToString());
             if (context.Response.HasStarted)
             {
                 scopedLog.AddException(e);
@@ -125,18 +129,33 @@ public class HttpScopeMiddleware(RequestDelegate next)
     internal static string GetDiagnosticUrl(HttpRequest request, IDiagnosticSanitizer sanitizer)
     {
         var path = request.PathBase.Add(request.Path).Value;
-        // Scope capture runs before routing. Identity's ConfirmEmail action receives its proof in the query.
+        var endpoint = request.HttpContext.GetEndpoint();
         const string confirmationPath = "/" + nameof(IdentityRegisterControllerBase<IdentityUser>.ConfirmEmail);
-        if (request.Path.Value.AsSpan().TrimEnd('/').EndsWith(confirmationPath, StringComparison.OrdinalIgnoreCase))
+        // Routing can select a synthetic rejection endpoint without the action's metadata.
+        if (endpoint is not RouteEndpoint || endpoint.Metadata.GetMetadata<ConfirmationEmailQueryAttribute>() != null ||
+            request.Path.Value.AsSpan().TrimEnd('/').EndsWith(confirmationPath, StringComparison.OrdinalIgnoreCase))
             return sanitizer.SanitizeUrl(path ?? "");
         return sanitizer.SanitizeUrl(path + request.QueryString.Value);
+    }
+
+    internal static Task CaptureRoutedQueryAsync(HttpContext context, RequestDelegate next)
+    {
+        if (context.Request.QueryString.HasValue)
+        {
+            var log = ScopeContext.Log;
+            var sanitizer = (log as ScopedLog)?.Sanitizer ?? DiagnosticSanitizer.FromSettings(ScopeContext.Settings);
+            var safeUrl = GetDiagnosticUrl(context.Request, sanitizer);
+            var queryStart = safeUrl.IndexOf('?');
+            if (queryStart >= 0)
+                log.AddIfNotNullOrEmpty("Request_QueryString", safeUrl[(queryStart + 1)..]);
+        }
+
+        return next(context);
     }
 
     private static void PrepareScopeLog(HttpContext httpContext, IScopedLog scopedLog, IDiagnosticSanitizer sanitizer)
     {
         var request = httpContext.Request;
-        var safeUrl = GetDiagnosticUrl(request, sanitizer);
-        var queryStart = safeUrl.IndexOf('?');
         // DiagnosticNameExemption: Request_IpAddress | Retain the request peer address in private operational diagnostics.
         scopedLog
         .WithLoggerName(nameof(HttpScopeMiddleware))
@@ -146,8 +165,7 @@ public class HttpScopeMiddleware(RequestDelegate next)
         .Add("HttpMethod", httpContext.Request.Method)
         .Add("HttpScheme", httpContext.Request.Scheme)
         .Add("Request_Host", sanitizer.SanitizeText(httpContext.Request.Host.ToString()))
-        .Add("Request_Path", queryStart < 0 ? safeUrl : safeUrl[..queryStart])
-        .AddIfNotNullOrEmpty("Request_QueryString", queryStart < 0 ? string.Empty : safeUrl[(queryStart + 1)..])
+        .Add("Request_Path", sanitizer.SanitizeUrl(request.PathBase.Add(request.Path).Value ?? ""))
         .Add("Request_IpAddress", httpContext.Connection.RemoteIpAddress?.ToString() ?? string.Empty);
 
         // DiagnosticNameExemption: Request_l5d-client-id | Retain the service mesh client identity in private operational diagnostics.

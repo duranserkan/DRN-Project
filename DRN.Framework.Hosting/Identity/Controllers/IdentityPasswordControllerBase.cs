@@ -84,7 +84,15 @@ public abstract class IdentityPasswordControllerBase<TUser> : ControllerBase
             var code = await _userManager.GeneratePasswordResetTokenAsync(user);
             code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(code));
 
-            await _emailSender.SendPasswordResetCodeAsync(user, storedEmail, HtmlEncoder.Default.Encode(code));
+            try
+            {
+                var encodedCode = HtmlEncoder.Default.Encode(code);
+                await IdentityEmailDelivery.SendAsync(HttpContext, () => _emailSender.SendPasswordResetCodeAsync(user, storedEmail, encodedCode));
+            }
+            catch (SmtpDeliveryException ex)
+            {
+                ScopeContext.Log.AddWarning($"Password reset email delivery failed during {ex.Stage}.");
+            }
         }
 
         // Don't reveal that the user does not exist or is not confirmed.

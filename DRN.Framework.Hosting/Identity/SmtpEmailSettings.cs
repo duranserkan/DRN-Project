@@ -31,7 +31,8 @@ public sealed class SmtpEmailSettings
         var domain = mailbox.Domain;
         if (string.IsNullOrEmpty(domain) || Uri.CheckHostName(domain) != UriHostNameType.Dns || domain.EndsWith('.'))
             throw ExceptionFor.Configuration("Set Smtp:FromAddress to a noreply address with a valid DNS domain.");
-        if (!development && (!domain.Contains('.') || domain.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) ||
+        if (!development && (!domain.Contains('.') || domain.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
+                             domain.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) ||
                              domain.Equals("localhost.localdomain", StringComparison.OrdinalIgnoreCase)))
             throw ExceptionFor.Configuration("Set Smtp:FromAddress to a noreply address on a non-local domain.");
     }

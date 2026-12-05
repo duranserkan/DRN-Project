@@ -1,4 +1,5 @@
 using DRN.Framework.Hosting.Auth.Policies;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Utils.Auth;
@@ -71,8 +72,9 @@ public class IdentityControllersUnitTests
     }
 
     [Theory]
-    [DataInlineUnit]
-    public async Task ResendConfirmationEmail_Should_Send_To_Stored_Email_Instead_Of_Caller_Input(DrnTestContextUnit services)
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task ResendConfirmationEmail_Should_Return_Ok_After_Attempting_Stored_Email_Delivery(DrnTestContextUnit services, bool deliveryFails)
     {
         using var userManager = CreateUserManager();
         var signInManager = CreateSignInManager(userManager);
@@ -85,6 +87,7 @@ public class IdentityControllersUnitTests
 
         var user = new SampleUser { Id = "u1", Email = "stored@example.com" };
         userManager.FindByEmailAsync("CALLER@EXAMPLE.COM").Returns(user);
+        userManager.FindByEmailAsync("unknown@example.com").Returns((SampleUser?)null);
         userManager.GetEmailAsync(user).Returns("stored@example.com");
 
         var httpContext = new DefaultHttpContext { RequestServices = services };
@@ -93,9 +96,16 @@ public class IdentityControllersUnitTests
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };
 
+        if (deliveryFails)
+            confirmationService.SendConfirmationEmailAsync(user, userManager, httpContext, controller.EmailEndpoint, "stored@example.com")
+                .Returns(Task.FromException(new SmtpDeliveryException(SmtpDeliveryStage.Connect)));
+
         var result = await controller.ResendConfirmationEmail(new ResendConfirmationEmailRequest { Email = "CALLER@EXAMPLE.COM" });
+        var unknown = await controller.ResendConfirmationEmail(new ResendConfirmationEmailRequest { Email = "unknown@example.com" });
 
         result.Should().BeOfType<Ok>();
+        unknown.Should().BeOfType<Ok>();
+        ScopeContext.Log.HasWarning.Should().Be(deliveryFails);
         await confirmationService.Received(1).SendConfirmationEmailAsync(
             user, userManager, httpContext, controller.EmailEndpoint, "stored@example.com", false);
     }
@@ -133,8 +143,9 @@ public class IdentityControllersUnitTests
     }
 
     [Theory]
-    [DataInlineUnit]
-    public async Task Forgot_Should_Send_Reset_Code_To_Stored_Email_Instead_Of_Caller_Input(DrnTestContextUnit services)
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Forgot_Should_Return_Ok_After_Attempting_Stored_Email_Delivery(DrnTestContextUnit services, bool deliveryFails)
     {
         using var userManager = CreateUserManager();
         var emailSender = Substitute.For<IEmailSender<SampleUser>>();
@@ -144,6 +155,7 @@ public class IdentityControllersUnitTests
 
         var user = new SampleUser { Id = "u1", Email = "stored@example.com" };
         userManager.FindByEmailAsync("CALLER@EXAMPLE.COM").Returns(user);
+        userManager.FindByEmailAsync("unknown@example.com").Returns((SampleUser?)null);
         userManager.IsEmailConfirmedAsync(user).Returns(true);
         userManager.GetEmailAsync(user).Returns("stored@example.com");
         userManager.GeneratePasswordResetTokenAsync(user).Returns("reset-token");
@@ -153,9 +165,16 @@ public class IdentityControllersUnitTests
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
         };
 
+        if (deliveryFails)
+            emailSender.SendPasswordResetCodeAsync(user, "stored@example.com", Arg.Any<string>())
+                .Returns(Task.FromException(new SmtpDeliveryException(SmtpDeliveryStage.Send)));
+
         var result = await controller.Forgot(new ForgotPasswordRequest { Email = "CALLER@EXAMPLE.COM" });
+        var unknown = await controller.Forgot(new ForgotPasswordRequest { Email = "unknown@example.com" });
 
         result.Should().BeOfType<Ok>();
+        unknown.Should().BeOfType<Ok>();
+        ScopeContext.Log.HasWarning.Should().Be(deliveryFails);
         await emailSender.Received(1).SendPasswordResetCodeAsync(user, "stored@example.com", Arg.Any<string>());
         await emailSender.DidNotReceive().SendPasswordResetCodeAsync(user, "CALLER@EXAMPLE.COM", Arg.Any<string>());
     }
