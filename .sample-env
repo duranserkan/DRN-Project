@@ -9,6 +9,8 @@ AllowedHosts=localhost;127.0.0.1;[::1];sample;drn-sample
 DrnDevelopmentSettings__AutoMigrateStaging=true
 
 Identity__RequireConfirmedPhoneNumber=false
+# This confirmed account receives SystemAdmin on MFA sign-in, once per identity database.
+Identity__InitialSystemAdminEmail=
 
 # Required Staging relay. Enter the host and sender for your deployment.
 Smtp__Host=

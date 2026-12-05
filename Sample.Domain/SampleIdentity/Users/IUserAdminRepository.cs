@@ -1,10 +1,8 @@
-using Microsoft.AspNetCore.Identity;
-
 namespace Sample.Domain.SampleIdentity.Users;
 
 public interface IUserAdminRepository
 {
-    Task<bool> AnySystemAdminExistsAsync();
+    Task<bool> IsInitialSetupCompleteAsync();
 
-    Task<IdentityResult> CreateSystemAdminForInitialSetup(SampleUser user, string inputPassword);
+    Task GrantInitialSystemAdminAsync(SampleUser user);
 }

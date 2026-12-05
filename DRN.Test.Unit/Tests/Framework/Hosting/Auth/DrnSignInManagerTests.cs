@@ -131,6 +131,7 @@ public class DrnSignInManagerTests
             verified ? [new Claim("amr", "mfa")] : [new Claim("amr", "pwd")]);
 
         MfaPrincipal.IsCompleted(fixture.Http.User, config).Should().Be(verified);
+        fixture.Manager.VerifiedSignIns.Should().Be(verified ? 1 : 0);
         fixture.Http.User.HasClaim(type, value).Should().Be(verified);
         fixture.FactoryIdentity.HasClaim(type, value).Should().BeTrue();
     }
@@ -170,6 +171,7 @@ public class DrnSignInManagerTests
         else
             await refresh();
 
+        fixture.Manager.VerifiedSignIns.Should().Be(0);
         if (!allowed)
         {
             await fixture.Authentication.DidNotReceive().SignInAsync(Arg.Any<HttpContext>(), Arg.Any<string>(),
@@ -190,6 +192,20 @@ public class DrnSignInManagerTests
         source.FindFirst("auth_time")!.Value.Should().Be("1700000000");
     }
 
+    private sealed class TestSignInManager(UserManager<IdentityUser> users, IHttpContextAccessor accessor,
+        IUserClaimsPrincipalFactory<IdentityUser> factory, IOptions<IdentityOptions> options, ILogger<DrnSignInManager<IdentityUser>> logger,
+        IAuthenticationSchemeProvider schemes, IUserConfirmation<IdentityUser> confirmation, AuthenticationClaimConfig config)
+        : DrnSignInManager<IdentityUser>(users, accessor, factory, options, logger, schemes, confirmation, config)
+    {
+        public int VerifiedSignIns { get; private set; }
+
+        protected override Task OnTwoFactorSignInVerifiedAsync(IdentityUser user)
+        {
+            VerifiedSignIns++;
+            return Task.CompletedTask;
+        }
+    }
+
     private sealed class SignInFixture : IDisposable
     {
         private readonly ServiceProvider _services;
@@ -199,7 +215,7 @@ public class DrnSignInManagerTests
         [IgnoreLog, Sensitive(false, Justification = "Mock authentication service, not credentials.")]
         public IAuthenticationService Authentication { get; } = Substitute.For<IAuthenticationService>();
         public DefaultHttpContext Http { get; }
-        public DrnSignInManager<IdentityUser> Manager { get; }
+        public TestSignInManager Manager { get; }
 
         public SignInFixture(AuthenticationClaimConfig config)
         {
@@ -216,7 +232,7 @@ public class DrnSignInManagerTests
             factory.CreateAsync(Arg.Any<IdentityUser>()).Returns(_ => new ClaimsPrincipal(FactoryIdentity.Clone()));
             var accessor = Substitute.For<IHttpContextAccessor>();
             accessor.HttpContext.Returns(Http);
-            Manager = new DrnSignInManager<IdentityUser>(_users, accessor, factory,
+            Manager = new TestSignInManager(_users, accessor, factory,
                 _services.GetRequiredService<IOptions<IdentityOptions>>(), _services.GetRequiredService<ILogger<DrnSignInManager<IdentityUser>>>(),
                 Substitute.For<IAuthenticationSchemeProvider>(), Substitute.For<IUserConfirmation<IdentityUser>>(), config);
         }

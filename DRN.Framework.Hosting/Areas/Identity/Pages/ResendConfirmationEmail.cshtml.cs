@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.SharedKernel.Attributes;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace DRN.Framework.Hosting.Areas.Identity.Pages;
@@ -13,10 +14,25 @@ public class ResendConfirmationEmailModel(ResendRegistrationEmail? resend = null
     [BindProperty, FromForm, Personal]
     [Display(Name = "Email address")]
     [Required(ErrorMessage = "Enter your email address.")]
+    [StringLength(RegistrationEmailQueue.MaxEmailLength)]
     [EmailAddress(ErrorMessage = "Enter a valid email address.")]
     public string Email { get; set; } = string.Empty;
 
     [TempData] public bool ResendRequested { get; set; }
+
+    public override void OnPageHandlerExecuting(PageHandlerExecutingContext context)
+    {
+        if (resend == null)
+        {
+            context.Result = NotFound();
+            return;
+        }
+
+        if (context.HandlerMethod != null) return;
+
+        Response.Headers.Allow = "GET, HEAD, POST";
+        context.Result = StatusCode(StatusCodes.Status405MethodNotAllowed);
+    }
 
     public IActionResult OnGet() => resend == null ? NotFound() : Page();
 

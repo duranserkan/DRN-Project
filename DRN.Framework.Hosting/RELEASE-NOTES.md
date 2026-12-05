@@ -14,6 +14,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### New Features
 
+*   **MFA sign-in hook**: Hosts can override `DrnSignInManager<TUser>.OnTwoFactorSignInVerifiedAsync` to update roles before issuing the cookie or bearer token for a fresh MFA sign-in.
 *   **Confirmed email authentication**: Hosts can require verified email for new and existing Identity sessions with `AddConfirmedEmailAuthentication<TUser>()`. Bearer token renewal applies the host's email, phone number and account confirmation sign-in rules. `RegisterFallbackWithConfirmationViews` adds a Razor confirmation email and a browser result page. Its generic overload enables a resend form for invalid or expired registration links. Hosts can override the Razor markup and use `ConfigureEmailConfirmation` to set the subject, sign-in link, resend destination, and optional success redirect.
 
 *   **SMTP Identity delivery** uses MailKit for confirmation and password recovery. Startup requires `Smtp:FromAddress` in the form `noreply@<domain>` whenever SMTP is enabled or Identity requires email or account confirmation. Staging and Production also require a non-local sender domain and a configured encrypted relay, including with a custom sender. Anonymous password recovery and confirmation resend return HTTP 200 on delivery failures from built-in and custom email senders.
@@ -31,7 +32,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 ### Changed
 
 *   **Static `/robots.txt` caching**: Static `/robots.txt` responses require cache revalidation by default.
-*   **Confirmation links**: Scoped request logs and developer error pages omit confirmation queries on custom MVC routes even when routing rejects the request method.
+*   **Confirmation links**: Scoped request logs and developer error pages omit confirmation queries on custom MVC routes even when routing rejects the request method. The default security policy applies `no-referrer` to confirmation responses and method-rejected queries. The resend API and default browser form acknowledge queued requests before account lookup or mail delivery. Both send only to unconfirmed accounts and return HTTP 503 when the host queue is full. The worker moves to the next request after `IdentityConfirmationOptions.ResendDeliveryTimeout` (30 seconds by default).
 *   **Diagnostic redaction and request logging**: HTTP and startup logs redact explicitly classified data within capture limits without runtime name inference, URL processing strips credentials and validates encoding, and `Request_IpAddress` records an empty string when unavailable.
 *   **Swagger 64-bit integer schemas**: `long` and `long?` OpenAPI schemas accept both JSON numbers and decimal strings.
 *   **Rate limit defaults and diagnostics**: Increased defaults to 250 tokens/minute post-auth and 2,500 tokens/minute pre-auth, and added rule action fields to rejection logs.

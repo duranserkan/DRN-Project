@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Identity;
 using Sample.Application;
 using Sample.Domain.SampleIdentity.Users;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
+using Sample.Hosted.Identity;
 using Sample.Hosted.Settings;
 using Sample.Infra;
 using Sample.Infra.Databases.DrnDataProtection;
@@ -28,8 +29,13 @@ public static class SampleModule
             .AddSampleInfraServices()
             .AddSampleApplicationServices()
             .Configure<FormOptions>(options => options.MultipartBodyLengthLimit = 1000 * 1024) // size limit
-            .AddIdentityApiEndpoints<SampleUser>(ConfigureIdentity(settings))
-            .AddSignInManager<DrnSignInManager<SampleUser>>();
+            .AddIdentityApiEndpoints<SampleUser>(IdentitySettings.ApplyDefaults)
+            .AddSignInManager<SampleSignInManager>();
+        services.AddOptions<IdentityOptions>().Configure<IdentityConfig>((options, config) =>
+        {
+            options.SignIn.RequireConfirmedAccount = config.RequireConfirmedAccount;
+            options.SignIn.RequireConfirmedPhoneNumber = config.RequireConfirmedPhoneNumber;
+        });
 
         // Identity replaces cookie events, so apply application customizations after its registration.
         services.ConfigureCookieAuthenticationOptions(settings);
@@ -95,13 +101,4 @@ public static class SampleModule
             options.Events.PreserveAccessDeniedRequestId();
         });
     }
-
-    private static Action<IdentityOptions> ConfigureIdentity(IAppSettings settings) => options =>
-    {
-        IdentitySettings.ApplyDefaults(options);
-
-        var config = settings.Get<IdentityConfig>("Identity") ?? new IdentityConfig();
-        options.SignIn.RequireConfirmedAccount = config.RequireConfirmedAccount;
-        options.SignIn.RequireConfirmedPhoneNumber = config.RequireConfirmedPhoneNumber;
-    };
 }

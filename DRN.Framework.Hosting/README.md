@@ -451,11 +451,15 @@ services.AddDrnIdentityMfaPolicies();
 
 `IdentityPasswordControllerBase.Forgot` and `Reset` allow anonymous requests. Additional actions on derived controllers follow their own authorization policies.
 
-Registration, confirmation resends, and password recovery send to the stored address returned by `GetEmailAsync(user)`. For a valid request with an unknown account or missing stored address, `Forgot` and `ResendConfirmationEmail` return the same empty HTTP 200 response. Registration reports `MissingEmail` if the store creates a user without an address.
+Registration, confirmation resends, and password recovery send to the stored address returned by `GetEmailAsync(user)`. `ResendConfirmationEmail` returns an empty HTTP 200 when the request is queued. It accepts email addresses up to 254 characters. Delivery runs only for unconfirmed accounts. `Forgot` sends only to confirmed accounts and returns the same empty HTTP 200 for ineligible, unknown or address-less accounts. Registration reports `MissingEmail` if the store creates a user without an address.
 
-Sample and Nexus call `IdentityEmailDelivery.RegisterFallbackWithConfirmationViews<TUser>(services, Get.Endpoint.User.Identity.RegisterController.ConfirmEmail)` before `AddIdentityApiEndpoints` and await `IdentityEmailDelivery.ValidateAsync<TUser>(application.Services)` at startup. The fallback sender uses a Razor partial for confirmation emails. Explicit sender registrations retain precedence. Hosts can use the non-generic overload for the email and result page alone, or `IdentityEmailDelivery.RegisterFallback(services)` for the transport alone.
+Sample and Nexus call `IdentityEmailDelivery.RegisterFallbackWithConfirmationViews<TUser>(services, Get.Endpoint.User.Identity.RegisterController.ConfirmEmail)` before `AddIdentityApiEndpoints` and await `IdentityEmailDelivery.ValidateAsync<TUser>(application.Services)` at startup. The fallback sender uses a Razor partial for confirmation emails. Explicit sender registrations retain precedence. The non-generic overload provides confirmation emails and result pages. `IdentityEmailDelivery.RegisterFallback(services)` provides the fallback transport. Both register the resend queue, as does `AddDrnHosting`. A standalone host that uses the DRN register controller with its own email services can register the queue with `IdentityEmailDelivery.RegisterResendQueue(services)`.
 
-When a browser opens an expired or invalid registration link, the result page offers **Resend confirmation email**. The Razor form asks for the registration email address and gives the same acknowledgement for every valid address. It sends a fresh link only to an unconfirmed account. Failed address changes direct users back to their account. A successful confirmation offers a sign-in link when the host has a local login URL configured. API clients keep the existing plain-text success response and error statuses.
+When a browser opens an expired or invalid registration link, the result page offers **Resend confirmation email**. The default form and the resend API share an in-memory queue per host. Both acknowledge accepted requests before account lookup and SMTP delivery. They return HTTP 503 when 128 requests are outstanding.
+
+The worker waits up to 30 seconds per resend, including account lookup. Set `IdentityConfirmationOptions.ResendDeliveryTimeout` to change the deadline. On timeout or shutdown the worker requests cancellation and stops waiting. An uncooperative sender can still deliver the message later and occupies a slot until its work ends. Retries are manual. Users can resubmit after a restart or delivery failure.
+
+Failed address changes direct users back to their account. A successful confirmation offers a sign-in link when the host has a local login URL configured. The default security policy sends `Referrer-Policy: no-referrer` on confirmation responses, including redirects, and on queries rejected by routing for an unsupported method. API clients confirming an address receive the existing plain-text success response and error statuses.
 
 #### Customize confirmation in a consuming app
 
@@ -464,9 +468,9 @@ Override any of these files under the web app's `Areas/Identity/Pages/` director
 | File | Content and model |
 | --- | --- |
 | `Shared/_ConfirmationEmail.cshtml` | Email body. Use `@model string` and `href="@Model"` for the generated confirmation URL. |
-| `Shared/_ConfirmationLayout.cshtml` | Browser layout shared by the result and resend pages. Render the page with `@RenderBody()`. |
-| `ConfirmationResult.cshtml` | Result text and actions. Keep `@page` and `@model DRN.Framework.Hosting.Areas.Identity.Pages.ConfirmationResultModel`. Use `Confirmed`, `IsAddressChange`, and the optional `ResendUrl` on the model. |
-| `ResendConfirmationEmail.cshtml` | Form, validation, and acknowledgement. Keep `@page` and `@model DRN.Framework.Hosting.Areas.Identity.Pages.ResendConfirmationEmailModel`. Bind the email input to `Email`, submit with an antiforgery-protected POST, and use `ResendRequested` to display the acknowledgement. |
+| `Shared/_ConfirmationLayout.cshtml` | Browser layout shared by the result and resend pages. Render the page with `@RenderBody()` and keep `<meta name="referrer" content="no-referrer" />`. |
+| `ConfirmationResult.cshtml` | Result text and actions. Keep `@page`, `@model DRN.Framework.Hosting.Areas.Identity.Pages.ConfirmationResultModel`, and `id="error-title"` on the main heading when using the default layout. Use `Confirmed`, `IsAddressChange`, and the optional `ResendUrl` on the model. |
+| `ResendConfirmationEmail.cshtml` | Form, validation, and acknowledgement. Keep `@page`, `@model DRN.Framework.Hosting.Areas.Identity.Pages.ResendConfirmationEmailModel`, and `id="error-title"` on the main heading when using the default layout. Bind the email input to `Email`, submit with an antiforgery-protected POST, and use `ResendRequested` to display the acknowledgement. |
 
 Use the optional `DrnProgramBase` hook for the email subject and navigation. Each URL is a local browser path relative to the application root. Supply the effective route for pages with custom route templates. DRN applies the deployment's `PathBase`.
 
@@ -503,6 +507,8 @@ Password recovery and confirmation resend return an empty HTTP 200 response if t
 Under global MFA, `DrnSignInManager` ignores existing remembered-client cookies and skips issuing new ones. Password sign-in for an enrolled account requires a usable second-factor provider before Identity can start a challenge. With `AddDrnIdentityMfaPolicies`, a non-refreshable setup or challenge cookie keeps its original expiry through security-stamp checks.
 
 Derive custom sign-in managers from `DrnSignInManager<TUser>` to retain DRN's renewal behavior. When customizing `ConfigureSecurityStampValidatorOptions`, set callbacks before calling base. Omit `ConfigureIdentityRenewal` wiring only when Identity cookie renewal is unused.
+
+Override `OnTwoFactorSignInVerifiedAsync` to act on a fresh Identity MFA sign-in before the cookie or bearer principal is built. Role changes made here apply to that sign-in. Password-only sign-in, enrollment and session refresh skip this hook.
 
 Refresh preserves the original authentication age; it does not count as fresh MFA. `MfaPrincipal.IsRecent` and `IsPhishingResistant` are opt-in checks requiring supporting evidence from the authentication provider.
 

@@ -2,6 +2,7 @@ using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
+using Sample.Hosted.Pages.User;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace Sample.Hosted.Extensions;
@@ -38,10 +39,13 @@ public static class PageModelExtensions
 
     public static IActionResult ReturnLogoutPage(this PageModel pageModel) => pageModel.RedirectToPage(Get.Page.User.Logout);
 
-    /// <summary>Sends a confirmation link to a newly created account and returns to the login page.</summary>
-    internal static async Task<IActionResult> RedirectToLoginAfterConfirmationEmailAsync(this PageModel page, SampleUser user,
+    internal static async Task<IActionResult> RegisterAndSendConfirmationAsync(this PageModel page, RegisterInput input,
         UserManager<SampleUser> users, IIdentityConfirmationService confirmation)
     {
+        var user = new SampleUser { UserName = input.Email, Email = input.Email };
+        var result = await users.CreateAsync(user, input.Password);
+        if (!result.Succeeded) return page.ReturnPageWithUserRegisterErrors(result);
+
         var sent = await page.TrySendConfirmationEmailAsync(user, users, confirmation);
         page.TempData[Get.TempDataKeys.StatusMessage] = sent
             ? "Check your inbox and follow the confirmation link, then sign in."

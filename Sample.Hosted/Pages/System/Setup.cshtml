@@ -2,12 +2,11 @@
 @model Sample.Hosted.Pages.System.SetupModel
 
 @{
-    var options = Get.LayoutOptions.Centered("Initial Setup");
-    ViewData[Get.ViewDataKeys.MainContentLayoutOptions] = options;
+    ViewData[Get.ViewDataKeys.MainContentLayoutOptions] = Get.LayoutOptions.Centered("Initial Setup");
 }
 
 <form method="post" class="text-start">
-    <p>If you haven’t confirmed this email address yet, we’ll send you a confirmation link.</p>
+    <p>Enter the administrator email configured for this site. Confirm that address and sign in with an authenticator to complete setup.</p>
     <div asp-validation-summary="All" class="text-danger" role="alert"></div>
     <div class="form-floating mb-3">
         <input asp-for="Input.Email" class="form-control" type="email" placeholder="name@example.com" autocomplete="email"/>
@@ -24,5 +23,6 @@
         <label asp-for="Input.ConfirmPassword"></label>
         <span asp-validation-for="Input.ConfirmPassword" class="text-danger"></span>
     </div>
-    <button type="submit" class="btn btn-primary w-100 mt-3">Create Admin</button>
+    <button type="submit" class="btn btn-primary w-100 mt-3">Create account</button>
 </form>
+<p class="mt-3"><a asp-page="@Get.Page.User.Login">Already have an account? Sign in</a></p>

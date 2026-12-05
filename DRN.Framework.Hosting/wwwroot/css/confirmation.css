@@ -32,6 +32,9 @@ a, button {
     color: white;
     font-weight: 600;
 }
+.d-flex { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.5rem; }
+.d-flex a { margin-top: 0; }
+.btn-outline-secondary { background: transparent; color: #212529; border: 1px solid #6c757d; }
 form { margin-top: 1.5rem; }
 label { display: block; margin-bottom: .35rem; }
 input[type="email"] { width: 100%; padding: .6rem; border: 1px solid #6c757d; border-radius: .375rem; font: inherit; }

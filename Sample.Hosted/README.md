@@ -24,7 +24,13 @@ The QA database context lives in `Sample.Infra/Databases/QA/`. Its flat `Configu
 
 Razor page folders represent navigation. Identity views and their page models remain together under `Pages/User` and `Pages/System` and may use identity domain entities. Business-subdomain ownership is enforced for SourceKnown controllers and application/domain/persistence roles, not arbitrary presentation namespaces. Controller accessor declarations preserve existing public endpoint groups.
 
-Every account needs a confirmed email to sign in, including in Development. After registering locally, open the [Sample Mailpit inbox](http://127.0.0.1:6825), choose **Confirm email address**, then **Continue to sign in**. Initial setup sends a link only if the administrator’s email address is unconfirmed. Existing users with an unconfirmed email must confirm before using a previous session or starting MFA setup.
+Every account needs a confirmed email to sign in, including in Development. After registering locally, open the [Sample Mailpit inbox](http://127.0.0.1:6825), choose **Confirm email address**, then **Continue to sign in**. Existing users with an unconfirmed email must confirm before using a previous session or starting MFA setup.
+
+To grant the first `SystemAdmin` role, set `Identity:InitialSystemAdminEmail` to the operator's address. For Docker Compose, set `Identity__InitialSystemAdminEmail` in `.env`. Open `/System/Setup` to create the configured account, or sign in if it already exists. This form also works in apps that omit the public signup page. Confirm the address, enroll an authenticator and sign in with MFA. That sign-in grants the role and closes the setup form. A blank setting disables both the form and the automatic grant.
+
+The grant runs once per Sample identity database. Removing the administrator, deleting the role or changing the configured address keeps setup closed after completion. When upgrading, apply the Sample identity migrations. An existing `SystemAdmin` role marks setup complete even if its last member was removed. If the role itself was deleted before the upgrade, leave the email setting blank to keep automatic promotion disabled.
+
+Phone confirmation is optional by default. Set `Identity:RequireConfirmedPhoneNumber` to `true` only if your deployment can verify users' phone numbers. With this setting enabled, users need a confirmed phone number to sign in.
 
 In Staging and Production, configure `Smtp:Host`, `Smtp:Port` and a sender such as `Smtp:FromAddress=noreply@example.org`. SMTP defaults to mandatory STARTTLS. The Debug/Development launcher configures Mailpit and supplies `noreply@localhost` when the sender is blank. See the [Hosting email settings](../DRN.Framework.Hosting/README.md).
 

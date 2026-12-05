@@ -1,7 +1,5 @@
 using DRN.Framework.Hosting.Endpoints;
-using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.SharedKernel;
-using DRN.Framework.Utils.Scope;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.UI.Services;
@@ -16,26 +14,20 @@ public delegate Task ResendRegistrationEmail(HttpContext context, string email);
 
 public static class IdentityEmailDelivery
 {
-    /// <summary>Enable the Razor resend form using the host's user type and confirmation endpoint.</summary>
+    /// <summary>Register before AddIdentityApiEndpoints to enable the Razor resend form using the host's user type and confirmation endpoint.</summary>
     public static void RegisterFallbackWithConfirmationViews<TUser>(IServiceCollection services, ApiEndpoint confirmationEndpoint)
         where TUser : class
     {
         ArgumentNullException.ThrowIfNull(confirmationEndpoint);
         RegisterFallbackWithConfirmationViews(services);
-        services.TryAddScoped<ResendRegistrationEmail>(provider =>
+        services.TryAddSingleton<ResendRegistrationEmail>(provider =>
         {
-            var users = provider.GetRequiredService<UserManager<TUser>>();
-            var confirmation = provider.GetRequiredService<IIdentityConfirmationService>();
-            return async (context, email) =>
-            {
-                var user = await users.FindByEmailAsync(email);
-                if (user != null && !await users.IsEmailConfirmedAsync(user))
-                    await ResendToStoredAddressAsync(user, users, confirmation, context, confirmationEndpoint);
-            };
+            var queue = provider.GetRequiredService<RegistrationEmailQueue>();
+            return (context, email) => queue.EnqueueAsync<TUser>(context, email, confirmationEndpoint);
         });
     }
 
-    /// <summary>Use Razor confirmation messages and browser result pages with the fallback email transport.</summary>
+    /// <summary>Register before AddIdentityApiEndpoints to use Razor confirmation messages and browser result pages with the fallback email transport.</summary>
     public static void RegisterFallbackWithConfirmationViews(IServiceCollection services)
     {
         RegisterFallback(services);
@@ -52,7 +44,9 @@ public static class IdentityEmailDelivery
     private static bool IsLocalDestination(string? url) => url == null || RedirectHttpResult.IsLocalUrl(url);
 
     /// <summary>Register before AddIdentityApiEndpoints to guard Identity's fallback transport.</summary>
-    public static void RegisterFallback(IServiceCollection services) =>
+    public static void RegisterFallback(IServiceCollection services)
+    {
+        RegisterResendQueue(services);
         services.TryAddTransient<IEmailSender>(provider =>
         {
             var smtp = provider.GetService<SmtpEmailSettings>();
@@ -67,6 +61,20 @@ public static class IdentityEmailDelivery
                 throw ExceptionFor.Configuration("Configure SMTP or register an Identity email sender before requiring email confirmation.");
             return new NoOpEmailSender();
         });
+    }
+
+    /// <summary>Register background delivery for the resend API in a host that supplies its own Identity email services.</summary>
+    public static void RegisterResendQueue(IServiceCollection services)
+    {
+        services.AddLogging();
+        services.AddHttpContextAccessor();
+        services.AddOptions<IdentityConfirmationOptions>()
+            .Validate(options => options.ResendDeliveryTimeout.TotalMilliseconds is >= 1 and <= uint.MaxValue - 1,
+                "The resend delivery timeout must be between 1 and 4294967294 milliseconds.")
+            .ValidateOnStart();
+        services.TryAddSingleton<RegistrationEmailQueue>();
+        services.AddHostedService<RegistrationEmailWorker>();
+    }
 
     public static async Task ValidateAsync<TUser>(IServiceProvider services) where TUser : class
     {
@@ -85,26 +93,6 @@ public static class IdentityEmailDelivery
         else
             smtp.ValidateFromAddress(development);
         provider.GetRequiredService<IEmailSender<TUser>>();
-    }
-
-    internal static async Task ResendToStoredAddressAsync<TUser>(TUser user, UserManager<TUser> users,
-        IIdentityConfirmationService confirmation, HttpContext context, ApiEndpoint confirmationEndpoint) where TUser : class
-    {
-        var storedEmail = await users.GetEmailAsync(user);
-        if (string.IsNullOrEmpty(storedEmail))
-        {
-            ScopeContext.Log.AddWarning("Confirmation email resend skipped because the account has no stored email address.");
-            return;
-        }
-
-        try
-        {
-            await confirmation.SendConfirmationEmailAsync(user, users, context, confirmationEndpoint, storedEmail);
-        }
-        catch (SmtpDeliveryException ex)
-        {
-            ScopeContext.Log.AddWarning($"Confirmation email resend failed during {ex.Stage}.");
-        }
     }
 
     internal static async Task SendAsync(HttpContext context, Func<Task> send)

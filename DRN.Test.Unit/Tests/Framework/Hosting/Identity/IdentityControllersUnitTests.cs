@@ -1,4 +1,5 @@
 using DRN.Framework.Hosting.Auth.Policies;
+using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.Hosting.Identity.Services;
@@ -73,22 +74,24 @@ public class IdentityControllersUnitTests
     }
 
     [Theory]
-    [DataInlineUnit(false)]
-    [DataInlineUnit(true)]
-    public async Task ResendConfirmationEmail_Should_Return_Ok_After_Attempting_Stored_Email_Delivery(DrnTestContextUnit services, bool deliveryFails)
+    [DataInlineUnit]
+    public async Task ResendConfirmationEmail_Should_Queue_All_Addresses_Before_Account_Lookup(DrnTestContextUnit services)
     {
         using var userManager = CreateUserManager();
-        var signInManager = CreateSignInManager(userManager);
-        var userStore = Substitute.For<IUserStore<SampleUser>>();
         var confirmationService = Substitute.For<IIdentityConfirmationService>();
-        services.ServiceCollection.AddSingleton(signInManager);
-        services.ServiceCollection.AddSingleton(userStore);
+        services.ServiceCollection.AddSingleton(CreateSignInManager(userManager));
+        services.ServiceCollection.AddSingleton(userManager);
+        services.ServiceCollection.AddSingleton(Substitute.For<IUserStore<SampleUser>>());
         services.ServiceCollection.AddSingleton(confirmationService);
+        services.ServiceCollection.AddSingleton<RegistrationEmailQueue>();
         ScopeContext.InitializeForTest(services);
 
         var user = new SampleUser { Id = "u1", Email = "stored@example.com" };
+        var confirmed = new SampleUser { Id = "u2", Email = "confirmed@example.com", EmailConfirmed = true };
         userManager.FindByEmailAsync("CALLER@EXAMPLE.COM").Returns(user);
+        userManager.FindByEmailAsync("confirmed@example.com").Returns(confirmed);
         userManager.FindByEmailAsync("unknown@example.com").Returns((SampleUser?)null);
+        userManager.IsEmailConfirmedAsync(confirmed).Returns(true);
         userManager.GetEmailAsync(user).Returns("stored@example.com");
 
         var httpContext = new DefaultHttpContext { RequestServices = services };
@@ -97,48 +100,50 @@ public class IdentityControllersUnitTests
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };
 
-        if (deliveryFails)
-            confirmationService.SendConfirmationEmailAsync(user, userManager, httpContext, controller.EmailEndpoint, "stored@example.com")
-                .Returns(Task.FromException(new SmtpDeliveryException(SmtpDeliveryStage.Connect)));
+        string[] addresses = ["CALLER@EXAMPLE.COM", "confirmed@example.com", "unknown@example.com"];
+        foreach (var address in addresses)
+        {
+            var result = await controller.ResendConfirmationEmail(new ResendConfirmationEmailRequest { Email = address });
+            result.Should().BeOfType<Ok>();
+        }
+        await userManager.DidNotReceiveWithAnyArgs().FindByEmailAsync(default!);
 
-        var result = await controller.ResendConfirmationEmail(new ResendConfirmationEmailRequest { Email = "CALLER@EXAMPLE.COM" });
-        var unknown = await controller.ResendConfirmationEmail(new ResendConfirmationEmailRequest { Email = "unknown@example.com" });
-
-        result.Should().BeOfType<Ok>();
-        unknown.Should().BeOfType<Ok>();
-        ScopeContext.Log.HasWarning.Should().Be(deliveryFails);
+        var queue = services.GetRequiredService<RegistrationEmailQueue>();
+        foreach (var address in addresses)
+        {
+            Assert.True(queue.Reader.TryRead(out var request));
+            request.Email.Should().Be(address);
+            (await request.DeliverAsync(httpContext)).Should().BeNull();
+        }
+        var tooLong = await controller.ResendConfirmationEmail(new ResendConfirmationEmailRequest { Email = new string('a', 255) });
+        tooLong.Should().BeOfType<ValidationProblem>();
+        queue.Reader.TryRead(out _).Should().BeFalse();
         await confirmationService.Received(1).SendConfirmationEmailAsync(
             user, userManager, httpContext, controller.EmailEndpoint, "stored@example.com", false);
+        await confirmationService.DidNotReceive().SendConfirmationEmailAsync(
+            confirmed, Arg.Any<UserManager<SampleUser>>(), Arg.Any<HttpContext>(), Arg.Any<ApiEndpoint>(), Arg.Any<string>(), Arg.Any<bool>());
     }
 
     [Theory]
     [DataInlineUnit((string?)null)]
     [DataInlineUnit("")]
-    public async Task ResendConfirmationEmail_Should_Return_Ok_When_Stored_Email_Is_Empty(
+    public async Task Queued_Resend_Should_Report_When_Stored_Email_Is_Empty(
         DrnTestContextUnit services, string? storedEmail)
     {
         using var userManager = CreateUserManager();
-        var signInManager = CreateSignInManager(userManager);
-        var userStore = Substitute.For<IUserStore<SampleUser>>();
         var confirmationService = Substitute.For<IIdentityConfirmationService>();
-        services.ServiceCollection.AddSingleton(signInManager);
-        services.ServiceCollection.AddSingleton(userStore);
+        services.ServiceCollection.AddSingleton(userManager);
         services.ServiceCollection.AddSingleton(confirmationService);
-        ScopeContext.InitializeForTest(services);
 
         var user = new SampleUser { Id = "u1" };
         userManager.FindByEmailAsync("caller@example.com").Returns(user);
         userManager.GetEmailAsync(user).Returns(storedEmail);
 
-        var controller = new SampleIdentityRegisterController
-        {
-            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
-        };
-
-        var result = await controller.ResendConfirmationEmail(new ResendConfirmationEmailRequest { Email = "caller@example.com" });
-
-        result.Should().BeOfType<Ok>();
-        ScopeContext.Log.HasWarning.Should().BeTrue();
+        var http = new DefaultHttpContext { RequestServices = services };
+        var queue = new RegistrationEmailQueue();
+        await queue.EnqueueAsync<SampleUser>(http, "caller@example.com", new ApiEndpoint(typeof(SampleIdentityRegisterController), "ConfirmEmail"));
+        Assert.True(queue.Reader.TryRead(out var request));
+        (await request.DeliverAsync(http)).Should().Contain("no stored email address");
         await confirmationService.DidNotReceiveWithAnyArgs().SendConfirmationEmailAsync<SampleUser>(
             default!, default!, default!, default!, default!, default);
     }
