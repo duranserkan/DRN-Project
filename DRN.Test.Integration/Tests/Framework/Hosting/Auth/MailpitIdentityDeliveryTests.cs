@@ -36,11 +36,20 @@ public class MailpitIdentityDeliveryTests
         summary.To.Single().Address.Should().Be(credentials.EmailAddress);
         var message = await inbox.GetMessageAsync(summary.Id);
         var body = XElement.Parse($"<body>{message.Html}</body>");
-        var link = new Uri(body.Descendants("a").Single().Attribute("href")!.Value);
+        body.Descendants("h1").Single().Value.Should().Be("Confirm your email address");
+        var confirmButton = body.Descendants("a").Single();
+        confirmButton.Value.Should().Be("Confirm email address");
+        var link = new Uri(confirmButton.Attribute("href")!.Value);
         link.GetLeftPart(UriPartial.Authority).Should().Be(client.BaseAddress!.GetLeftPart(UriPartial.Authority));
         link.AbsolutePath.TrimStart('/').Should().Be(identity.RegisterController.ConfirmEmail.RoutePattern!.TrimStart('/'));
-        using var confirmed = await client.GetAsync(link.PathAndQuery);
+        using var browserRequest = new HttpRequestMessage(HttpMethod.Get, link.PathAndQuery);
+        browserRequest.Headers.Accept.ParseAdd("text/html");
+        using var confirmed = await client.SendAsync(browserRequest);
         confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
+        confirmed.Content.Headers.ContentType!.MediaType.Should().Be("text/html");
+        confirmed.Headers.CacheControl!.NoStore.Should().BeTrue();
+        (await confirmed.Content.ReadAsStringAsync()).Should().Contain("Email confirmed")
+            .And.Contain($"href=\"{Get.Page.User.Login}\"").And.Contain("Skip to message");
 
         using var scope = application.Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();

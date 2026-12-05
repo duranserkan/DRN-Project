@@ -11,6 +11,7 @@ using DRN.Framework.Utils.Logging.Diagnostics;
 using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
@@ -25,6 +26,41 @@ namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 
 public class IdentityEndpointsIntegrationTests
 {
+    [Theory]
+    [DataInline]
+    public async Task Invalid_Confirmation_Links_Should_Offer_Browser_Recovery(DrnTestContext context)
+    {
+        const string pathBase = "/gateway";
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
+            services.AddSingleton<IStartupFilter>(new PathBaseStartupFilter(pathBase))));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
+        var route = pathBase + "/" + Get.Endpoint.User.Identity.RegisterController.ConfirmEmail.RoutePattern!.TrimStart('/');
+        var unknownUser = Guid.NewGuid().ToString();
+        foreach (var (query, status, recovery) in new[]
+                 {
+                     ("?code=unused-code", HttpStatusCode.BadRequest, "Sign in to request a fresh confirmation email."),
+                     ($"?userId={unknownUser}&code=unused-code", HttpStatusCode.Unauthorized, "Sign in to request a fresh confirmation email."),
+                     ($"?userId={unknownUser}&code=unused-code&changedEmail=probe%40example.com", HttpStatusCode.Unauthorized, "request the email change again.")
+                 })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, route + query);
+            request.Headers.Accept.ParseAdd("text/html");
+            using var response = await client.SendAsync(request);
+            response.StatusCode.Should().Be(status);
+            response.Content.Headers.ContentType!.MediaType.Should().Be("text/html");
+            (await response.Content.ReadAsStringAsync()).Should().Contain(recovery)
+                .And.Contain($"href=\"{pathBase}{Get.Page.User.Login}\"")
+                .And.NotContain("unused-code").And.NotContain("probe@example.com");
+        }
+
+        using var apiRequest = new HttpRequestMessage(HttpMethod.Get, route + "?code=unused-code");
+        apiRequest.Headers.Accept.ParseAdd("application/problem+json");
+        using var invalid = await client.SendAsync(apiRequest);
+        using var problem = await ProblemDetailsAssertions.ReadProblemAsync(invalid, 400);
+        problem.RootElement.TryGetProperty("errors", out _).Should().BeTrue();
+    }
+
     [Theory]
     [DataInline]
     public async Task Method_Rejection_On_Renamed_Confirmation_Route_Should_Omit_The_Query(DrnTestContext context)

@@ -12,6 +12,20 @@ public class NexusEndpointForTests
 {
     [Theory]
     [DataInline]
+    public async Task Browser_Confirmation_Should_Show_Recovery_For_An_Api_Only_Host(DrnTestContext context)
+    {
+        using var client = await context.ApplicationContext.CreateClientAsync<NexusProgram>();
+        client.DefaultRequestHeaders.Accept.ParseAdd("text/html");
+        using var response = await client.GetAsync(NexusEndpoints.Identity.ConfirmEmail);
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType!.MediaType.Should().Be("text/html");
+        (await response.Content.ReadAsStringAsync()).Should().Contain("Request a fresh confirmation email from the application.")
+            .And.Contain("href=\"/_content/DRN.Framework.Hosting/css/confirmation.css\"")
+            .And.NotContain("Continue to sign in");
+    }
+
+    [Theory]
+    [DataInline]
     public async Task Accessors_Should_Preserve_Shared_Client_Routes_And_Http_Methods(DrnTestContext context)
     {
         var application = await context.ApplicationContext.CreateApplicationAndBindDependenciesAsync<NexusProgram>();

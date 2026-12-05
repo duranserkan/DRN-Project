@@ -452,7 +452,9 @@ services.AddDrnIdentityMfaPolicies();
 
 Registration, confirmation resends, and password recovery send to the stored address returned by `GetEmailAsync(user)`. For a valid request with an unknown account or missing stored address, `Forgot` and `ResendConfirmationEmail` return the same empty HTTP 200 response. Registration reports `MissingEmail` if the store creates a user without an address.
 
-Sample and Nexus call `IdentityEmailDelivery.RegisterFallback(services)` before `AddIdentityApiEndpoints` and await `IdentityEmailDelivery.ValidateAsync<TUser>(application.Services)` at startup. The built-in SMTP transport delivers confirmation links and password recovery messages through ASP.NET Core Identity's email adapter. Explicit sender registrations retain precedence.
+Sample and Nexus call `IdentityEmailDelivery.RegisterFallbackWithConfirmationViews(services)` before `AddIdentityApiEndpoints` and await `IdentityEmailDelivery.ValidateAsync<TUser>(application.Services)` at startup. The fallback sender uses a Razor partial for confirmation emails. Explicit sender registrations retain precedence. Hosts that only need the fallback transport can use `IdentityEmailDelivery.RegisterFallback(services)`.
+
+When a browser requests HTML from the confirmation link, it receives a Razor result page. The page offers a sign-in link when the host has a local login URL configured. API clients keep the existing plain-text success response and error statuses.
 
 Sample and Nexus also register `AddConfirmedEmailAuthentication<TUser>()` after Identity in every environment. This requires confirmed email for sign-in and checks the current account when authenticating an Identity cookie or bearer access token. Startup fails if later configuration disables `RequireConfirmedEmail`. When the host rejects an application cookie for a missing account or unconfirmed email, it clears that cookie. The DRN refresh endpoint applies the same email, phone number and account confirmation rules as sign-in before issuing fresh tokens. Existing unconfirmed accounts can obtain a confirmation link through the resend endpoint or by signing in on the Sample login page.
 

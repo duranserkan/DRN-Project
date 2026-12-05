@@ -22,7 +22,7 @@ public static class SampleModule
     public static IServiceCollection AddSampleHostedServices(this IServiceCollection services, IAppSettings settings)
     {
         var securitySettings = new AppSecuritySettings(settings.Features ?? throw ExceptionFor.Configuration("DrnAppFeatures configuration is required for security settings."));
-        IdentityEmailDelivery.RegisterFallback(services);
+        IdentityEmailDelivery.RegisterFallbackWithConfirmationViews(services);
 
         services
             .AddSampleInfraServices()

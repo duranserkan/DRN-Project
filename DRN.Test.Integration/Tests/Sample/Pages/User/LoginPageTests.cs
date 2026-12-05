@@ -60,6 +60,8 @@ public class LoginPageTests
         var link = new Uri(WebUtility.HtmlDecode(deliveredLink!));
         using var confirmed = await client.GetAsync(link.PathAndQuery);
         confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
+        confirmed.Content.Headers.ContentType!.MediaType.Should().Be("text/plain");
+        (await confirmed.Content.ReadAsStringAsync()).Should().Be("Thank you for confirming your email.");
         using var afterConfirmation = await client.PostAsync(Get.Page.User.Login, login);
         afterConfirmation.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         afterConfirmation.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Management.EnableAuthenticator);

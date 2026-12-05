@@ -8,12 +8,24 @@ using DRN.Framework.Utils.Scope;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.WebUtilities;
 
 namespace DRN.Framework.Hosting.Identity.Controllers;
 
 [AttributeUsage(AttributeTargets.Method, Inherited = true)]
-internal sealed class ConfirmationEmailQueryAttribute : Attribute;
+internal sealed class ConfirmationEmailQueryAttribute : Attribute, IAsyncAlwaysRunResultFilter
+{
+    public async Task OnResultExecutionAsync(ResultExecutingContext context, ResultExecutionDelegate next)
+    {
+        // ApiController rejects incomplete links before the confirmation action runs.
+        if (!context.ModelState.IsValid && context.Result is ObjectResult { StatusCode: StatusCodes.Status400BadRequest } &&
+            IdentityConfirmationViews.ForBrowser(context.HttpContext) is { } views)
+            context.Result = await views.RenderAsync(context.HttpContext, StatusCodes.Status400BadRequest,
+                context.HttpContext.Request.Query.ContainsKey("changedEmail"));
+        await next();
+    }
+}
 
 [ApiController]
 [AllowAnonymous]
@@ -73,9 +85,22 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public virtual async Task<IResult> ConfirmEmail([FromQuery] string userId, [FromQuery] string code, [FromQuery] string? changedEmail)
     {
+        var confirmed = await TryConfirmEmailAsync(userId, code, changedEmail);
+        if (IdentityConfirmationViews.ForBrowser(HttpContext) is { } views)
+        {
+            var status = confirmed ? StatusCodes.Status200OK : StatusCodes.Status401Unauthorized;
+            var page = await views.RenderAsync(HttpContext, status, !string.IsNullOrEmpty(changedEmail));
+            return Results.Content(page.Content, page.ContentType, statusCode: status);
+        }
+
+        return confirmed ? TypedResults.Text("Thank you for confirming your email.") : TypedResults.Unauthorized();
+    }
+
+    private async Task<bool> TryConfirmEmailAsync(string userId, string code, string? changedEmail)
+    {
         var userManager = _signInManager.UserManager;
         if (await userManager.FindByIdAsync(userId) is not { } user)
-            return TypedResults.Unauthorized(); // responding with a 401 to prevent unnecessary information
+            return false;
 
         try
         {
@@ -83,7 +108,7 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
         }
         catch (FormatException)
         {
-            return TypedResults.Unauthorized();
+            return false;
         }
 
         IdentityResult result;
@@ -99,10 +124,7 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
                 result = await userManager.SetUserNameAsync(user, changedEmail);
         }
 
-        if (!result.Succeeded)
-            return TypedResults.Unauthorized();
-
-        return TypedResults.Text("Thank you for confirming your email.");
+        return result.Succeeded;
     }
 
     [HttpPost(nameof(ResendConfirmationEmail))]

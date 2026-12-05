@@ -14,7 +14,7 @@ public static class NexusModule
 {
     public static IServiceCollection AddNexusHostedServices(this IServiceCollection services, IAppSettings settings)
     {
-        IdentityEmailDelivery.RegisterFallback(services);
+        IdentityEmailDelivery.RegisterFallbackWithConfirmationViews(services);
         services
             .AddNexusInfraServices()
             .AddNexusApplicationServices()

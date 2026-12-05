@@ -9,6 +9,14 @@ namespace DRN.Framework.Hosting.Identity;
 
 public static class IdentityEmailDelivery
 {
+    /// <summary>Use Razor confirmation messages and browser result pages with the fallback email transport.</summary>
+    public static void RegisterFallbackWithConfirmationViews(IServiceCollection services)
+    {
+        RegisterFallback(services);
+        services.TryAddTransient<IdentityConfirmationViews>();
+        services.TryAddTransient(typeof(IEmailSender<>), typeof(IdentityMessageSender<>));
+    }
+
     /// <summary>Register before AddIdentityApiEndpoints to guard Identity's fallback transport.</summary>
     public static void RegisterFallback(IServiceCollection services) =>
         services.TryAddTransient<IEmailSender>(provider =>

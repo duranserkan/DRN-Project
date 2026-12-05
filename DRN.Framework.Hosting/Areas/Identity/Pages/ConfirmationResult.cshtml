@@ -1,0 +1,30 @@
+@page
+@using DRN.Framework.Hosting.Middlewares
+@using DRN.Framework.Hosting.Extensions
+@inject MfaRedirectionOptions Redirection
+@model DRN.Framework.Hosting.Areas.Identity.Pages.ConfirmationResultModel
+@{
+    Layout = "/Areas/Identity/Pages/Shared/_ConfirmationLayout.cshtml";
+    var title = Model.Confirmed ? "Email confirmed" : "This link couldn’t confirm your email";
+    ViewData["Title"] = title;
+    var hasLogin = Url.IsLocalUrl(Redirection.LoginUrl);
+}
+<h1 id="error-title" class="h2 mb-0">@title</h1>
+<p class="my-4 text-body-secondary">
+    @if (Model.Confirmed)
+    {
+        @(Model.IsAddressChange ? "Use your new email address the next time you sign in." : "You can now sign in to your account.")
+    }
+    else if (Model.IsAddressChange)
+    {
+        <text>The link may be incomplete or expired. Return to your account and request the email change again.</text>
+    }
+    else
+    {
+        <text>The link may be incomplete or expired. @(hasLogin ? "Sign in to request a fresh confirmation email." : "Request a fresh confirmation email from the application.")</text>
+    }
+</p>
+@if (hasLogin)
+{
+    <a class="btn btn-primary px-3 py-2" href="@HttpContext.Request.ApplicationUrl(Redirection.LoginUrl)">Continue to sign in</a>
+}
