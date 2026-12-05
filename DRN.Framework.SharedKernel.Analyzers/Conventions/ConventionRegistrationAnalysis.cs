@@ -19,18 +19,17 @@ internal static class ConventionRegistrationAnalysis
         Analyze(facts, inputs, calls, lifetimeFailures);
     }
 
-    internal sealed record Inputs(INamedTypeSymbol[] Implementations, ConventionInput[] Demands, bool NeedsModule)
+    internal sealed record Inputs(INamedTypeSymbol[] Implementations, bool NeedsModule)
     {
-        internal bool NeedsComposition => Implementations.Length != 0 || Demands.Length != 0 || NeedsModule;
+        internal bool NeedsComposition => Implementations.Length != 0 || NeedsModule;
     }
 
     internal static Inputs ReadInputs(ConventionFacts facts, bool requireModule)
     {
         var implementations = ReadImplementations(facts);
-        var demands = facts.Records.Where(input => input.Kind == ConventionInputSyntax.RegistrationKind).ToArray();
         var needsModule = requireModule && facts.Project.Role is (ConventionArchitecture.Hosted or
             ConventionArchitecture.Application or ConventionArchitecture.Infra or ConventionArchitecture.Utils);
-        return new(implementations, demands, needsModule);
+        return new(implementations, needsModule);
     }
 
     private static INamedTypeSymbol[] ReadImplementations(ConventionFacts facts)
@@ -423,11 +422,10 @@ internal static class ConventionRegistrationAnalysis
             facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.ModuleScan, Location.None,
                 ImmutableDictionary<string, string?>.Empty.Add(ConventionInputSyntax.TargetField,
                     facts.Project.AssemblyName + ":Module"), facts.Project.Name));
-        if (inputs.Implementations.Length == 0 && inputs.Demands.Length == 0) return;
+        if (inputs.Implementations.Length == 0) return;
 
         var session = new RegistrationSession(facts, inputs.Implementations, lifetimeFailures, evidence);
         IndexConstructorDemands(facts, session);
-        AnalyzeExplicitDemands(facts, inputs.Demands, session);
         AnalyzeImplementationDemands(facts, session);
     }
 
@@ -448,35 +446,6 @@ internal static class ConventionRegistrationAnalysis
         }
     }
 
-    private static void AnalyzeExplicitDemands(ConventionFacts facts, ConventionInput[] demands, RegistrationSession session)
-    {
-        foreach (var input in demands)
-        {
-            facts.Cancellation.ThrowIfCancellationRequested();
-            var key = input.Get(ConventionInputSyntax.KeyField) is { Length: > 0 } selectedKey
-                ? ConventionCompositionReader.KeyIdentity(selectedKey) : "";
-            var serviceName = input.Get(ConventionInputSyntax.ServiceField);
-            if (!session.Seen.Add((input.Identity, serviceName, key))) continue;
-            var implementation = facts.Compilation.GetTypeByMetadataName(input.Identity);
-            var service = facts.Compilation.GetTypeByMetadataName(serviceName);
-            session.ExplicitPairs.Add((input.Identity, serviceName));
-            if (implementation is null || service is null || implementation.IsAbstract ||
-                facts.Symbols.IsOpen(implementation, facts.Cancellation) ||
-                !facts.Compilation.ClassifyCommonConversion(implementation, service).IsImplicit)
-            {
-                facts.Diagnostics.Add(ConventionProject.InputIssue(input.Identity, "an invalid registration relationship",
-                    "concrete implementation assignable to the declared service", input.Location));
-                continue;
-            }
-            if (facts.Symbols.IsTransport(implementation, facts.Cancellation)) continue;
-            var role = facts.Role(implementation).Role;
-            if (role is not (ConventionArchitecture.Infra or ConventionArchitecture.Application)) continue;
-            // Reasoned selections describe an external/custom path, whose runtime behavior is not certified here.
-            if (!string.IsNullOrWhiteSpace(input.Get(ConventionInputSyntax.ReasonField))) continue;
-            session.AnalyzeDemand(implementation, service, key, input.Location);
-        }
-    }
-
     private static void AnalyzeImplementationDemands(ConventionFacts facts, RegistrationSession session)
     {
         foreach (var implementation in session.Implementations)
@@ -488,8 +457,7 @@ internal static class ConventionRegistrationAnalysis
             if (observed is not null) AnalyzeObservedImplementationDemands(implementation, observed, location, session);
             foreach (var service in ServiceContracts(facts, implementation))
             {
-                if (session.ExplicitPairs.Contains((ConventionSymbols.MetadataName(implementation), ConventionSymbols.MetadataName(service))) ||
-                    observed?.Services.Contains(service) is true) continue;
+                if (observed?.Services.Contains(service) is true) continue;
                 session.AnalyzeDemand(implementation, service, null, location);
             }
         }
@@ -519,7 +487,6 @@ internal static class ConventionRegistrationAnalysis
         internal ConventionCompositionReader.Composition Evidence { get; } = evidence;
         internal Dictionary<INamedTypeSymbol, ObservedServices> ObservedByImplementation { get; } = [with(SymbolEqualityComparer.Default)];
         internal HashSet<(string Implementation, string Service, string Key)> Seen { get; } = [];
-        internal HashSet<(string Implementation, string Service)> ExplicitPairs { get; } = [];
 
         internal INamedTypeSymbol? UniqueImplementation(INamedTypeSymbol service)
         {
@@ -612,7 +579,7 @@ internal static class ConventionRegistrationAnalysis
         if (type.TypeKind != TypeKind.Class || type.IsAbstract || type.IsStatic || facts.Symbols.IsOpen(type, facts.Cancellation)) return false;
         if (facts.Role(type).Role is not (ConventionArchitecture.Application or ConventionArchitecture.Infra) &&
             !facts.Symbols.RequiresTransient(type, facts.Cancellation)) return false;
-        if (facts.IsEntity(type) || facts.IsNeutralValue(type) || facts.Symbols.IsTransport(type, facts.Cancellation) ||
+        if (facts.IsEntity(type) || facts.Symbols.IsTransport(type, facts.Cancellation) ||
             facts.Symbols.IsContext(type, facts.Cancellation)) return false;
         return !facts.Symbols.IsKnown(type, facts.Symbols.Dto, facts.Cancellation) &&
                !facts.Symbols.IsKnown(type, facts.Symbols.Configuration, facts.Cancellation) &&

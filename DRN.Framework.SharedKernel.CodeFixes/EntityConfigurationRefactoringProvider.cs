@@ -105,8 +105,8 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
         var infraInfo = ConventionGenerationPreflight.ReadProject(project);
         if (infraInfo.Role != "Infra" || !infraInfo.Layout.Valid || !ValidNamespace(infraInfo.Namespace) ||
             project.FilePath is null || !TryFullPath(project.FilePath, out var projectPath)) return result;
-        var infraInputs = await ReadInputsWithoutRoleOverrideAsync(project, required: false, token);
-        if (infraInputs is null || IsDeclaredValue(infraInputs, entityName, token)) return result;
+        var infraInputs = await ConventionGenerationPreflight.ReadInputs(project, required: false, token);
+        if (infraInputs is null) return result;
         var infra = new InfraProjectContext(project, infraInfo.Namespace, infraInfo.Layout, infraInputs);
         if (await ResolveAccessibleEntityAsync(infra, entityName, entityAssembly, token)
             is not { } resolved) return result;
@@ -184,7 +184,6 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
             .Select(item => item.Context).ToArray();
         var contextDirectory = contextNamespace[(home.Namespace.Length + 1)..].Replace('.', '/');
         if (!AreAffectedContextsCompatible(affected, context, resolved, home.Namespace, home.Layout) ||
-            affected.Any(item => IsDeclaredValue(infraInputs, CodeFixSymbolFacts.MetadataName(item), token)) ||
             !affected.All(item => HasLogicalHome(project, item, contextDirectory, infraInputs, token)))
             return null;
         var contextDocument = await ResolveEditableHomeAsync(project, context, rejectSpanErrors: false, token);
@@ -241,11 +240,7 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
     {
         var (conventional, assemblyMetadata, loadedProject, valid) = await ResolveConventionalOwnerAsync(infra, compilation, entity, entityName, token);
         if (!valid || conventional is null) return null;
-        var metadataExplicitDomain = false;
-        if (assemblyMetadata is not null &&
-            !assemblyMetadata.TryValidateProducerOwnership(entityName, conventional, out metadataExplicitDomain, loadedProject))
-            return null;
-        return conventional.WithExplicitDomain(metadataExplicitDomain);
+        return assemblyMetadata is null || assemblyMetadata.MatchesProducerLayout(conventional, loadedProject) ? conventional : null;
     }
 
     private static async Task<(OwnerKey? Conventional,
@@ -262,7 +257,7 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
         if (declaringProject is null)
         {
             var assemblyMetadata = ConventionGenerationPreflight.MetadataFromAssembly(entity.ContainingAssembly);
-            if (!assemblyMetadata.Layout.Valid || assemblyMetadata.HasRoleOverrides)
+            if (!assemblyMetadata.Layout.Valid)
                 return (null, null, null, false);
             var metadataOwner = ResolveNamespaceOwnerKey(entity, assemblyMetadata.RootNamespace, assemblyMetadata.Layout) ??
                 (assemblyMetadata.HasExplicitRootNamespace ? null : EntityDomainOwner(entity, assemblyMetadata.Layout));
@@ -272,10 +267,9 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
         var isDomain = declaringInfo.Role == "Domain";
         if (!declaringInfo.Layout.Valid || isDomain && !ValidNamespace(declaringInfo.Namespace))
             return (null, null, null, false);
-        var declaringInputs = await ReadInputsWithoutRoleOverrideAsync(declaringProject, required: false, token);
-        if (declaringInputs is null || IsDeclaredValue(declaringInputs, entityName, token)) return (null, null, null, false);
+        var declaringInputs = await ConventionGenerationPreflight.ReadInputs(declaringProject, required: false, token);
+        if (declaringInputs is null) return (null, null, null, false);
         var declaringAssemblyMetadata = ConventionGenerationPreflight.MetadataFromAssembly(entity.ContainingAssembly);
-        if (declaringAssemblyMetadata.HasRoleOverrides) return (null, null, null, false);
         if (!isDomain)
         {
             var nonDomainOwner = ResolveNamespaceOwnerKey(entity, declaringInfo.Namespace, declaringInfo.Layout) ??

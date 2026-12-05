@@ -13,19 +13,14 @@ internal static class ConventionDependencyAnalysis
         var direct = ReadDirectProjects(facts, references);
         // An unresolved declared edge is incomplete evidence, not proof that a layer is absent.
         if (direct is null || facts.Diagnostics.Any(diagnostic => diagnostic.Descriptor == ConventionDiagnosticDescriptors.InvalidInput)) return;
-        var roles = facts.Records.Where(record => record.Kind == ConventionInputSyntax.RoleKind).Select(record => record.Identity)
-            .Append(facts.Project.Role).Distinct(StringComparer.Ordinal);
-        foreach (var role in roles)
+        foreach (var dependency in ConventionArchitecture.Required(facts.Project.Role))
         {
-            foreach (var dependency in ConventionArchitecture.Required(role))
-            {
-                var matches = direct.Where(item => item.Project.Role == dependency).ToArray();
-                if (matches.Length == 0)
-                    facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.RequiredReference, inventory.Location,
-                        ImmutableDictionary<string, string?>.Empty.Add("Target", facts.Project.AssemblyName + ":" + dependency),
-                        facts.Project.Name, dependency));
-                else if (role == ConventionArchitecture.Infra) AnalyzeSubdomains(facts, matches, inventory.Location);
-            }
+            var matches = direct.Where(item => item.Project.Role == dependency).ToArray();
+            if (matches.Length == 0)
+                facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.RequiredReference, inventory.Location,
+                    ImmutableDictionary<string, string?>.Empty.Add("Target", facts.Project.AssemblyName + ":" + dependency),
+                    facts.Project.Name, dependency));
+            else if (facts.Project.Role == ConventionArchitecture.Infra) AnalyzeSubdomains(facts, matches, inventory.Location);
         }
     }
 
@@ -176,7 +171,7 @@ internal static class ConventionDependencyAnalysis
     {
         owner = null;
         if (type.TypeKind != TypeKind.Class || type.IsAbstract || facts.Symbols.IsOpen(type, facts.Cancellation) ||
-            facts.Role(type).Role != ConventionArchitecture.Infra || facts.HasInvalidOwner(type)) return false;
+            facts.Role(type).Role != ConventionArchitecture.Infra) return false;
         if (!facts.Symbols.IsContext(type, facts.Cancellation) &&
             !facts.Symbols.IsKnown(type, facts.Symbols.RepositoryContract, facts.Cancellation)) return false;
         var resolved = facts.Owner(type);

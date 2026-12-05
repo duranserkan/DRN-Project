@@ -42,7 +42,7 @@ internal static class ConventionNamingAnalysis
         var role = facts.Role(type);
         if (role.Role != ConventionArchitecture.Domain || facts.Owner(type) is not { } owner) return;
         var area = owner.NamespacePrefix + "." + ConventionNames.EntityStem(type.Name);
-        var directory = (role.PathPrefix.Length == 0 ? "" : role.PathPrefix + "/") + area.Replace('.', '/');
+        var directory = area.Replace('.', '/');
         ConventionOwnershipAnalysis.AnalyzeTypePlacement(facts, type, location,
             role.Namespace + "." + area, directory, ConventionDiagnosticDescriptors.AggregatePlacement, reportMissingPath: false);
     }

@@ -4,50 +4,19 @@ internal sealed partial class ConventionFacts
 {
     private void PrepareInputs()
     {
-        var roleKeys = new HashSet<(string Role, string Namespace, string Path, string Reason)>();
         foreach (var input in Inputs.Records)
         {
             Cancellation.ThrowIfCancellationRequested();
             if (input.Fields.Keys.Any(field => !ConventionInputSyntax.IsField(input.Kind, field)))
             {
-                var problem = input.Fields.Keys.Any(field => ConventionInputSyntax.IsRetiredOwnerField(input.Kind, field))
-                    ? "declared with retired owner metadata"
-                    : "declared with unknown fields";
-                InvalidInput(input, problem, "record using documented fields for " + input.Kind);
-                if (input.Kind is ConventionInputSyntax.PathKind or ConventionInputSyntax.RoleKind)
+                InvalidInput(input, "declared with unknown fields", "record using documented fields for " + input.Kind);
+                if (input.Kind == ConventionInputSyntax.PathKind)
                     _hasInvalidFolderInput = true;
                 continue;
             }
             Records.Add(input);
-            ProcessInputRecord(input, roleKeys);
-        }
-
-        FindRoleOverlaps(ConventionInputSyntax.NamespacePrefixField, '.');
-        FindRoleOverlaps(ConventionInputSyntax.LogicalPathPrefixField, '/');
-        _roles.RemoveAll(role => _invalidRoles.Contains(role));
-
-    }
-
-    private void ProcessInputRecord(ConventionInput input,
-        HashSet<(string Role, string Namespace, string Path, string Reason)> roleKeys)
-    {
-        switch (input.Kind)
-        {
-            case ConventionInputSyntax.ReferenceKind:
-                ValidateReferenceInput(input);
-                break;
-            case ConventionInputSyntax.PathKind:
-                ProcessPathInput(input);
-                break;
-            case ConventionInputSyntax.RoleKind:
-                ProcessRoleInput(input, roleKeys);
-                break;
-            case ConventionInputSyntax.OwnershipKind:
-                ProcessOwnershipInput(input);
-                break;
-            case ConventionInputSyntax.ContextKind:
-                ProcessContextInput(input);
-                break;
+            if (input.Kind == ConventionInputSyntax.ReferenceKind) ValidateReferenceInput(input);
+            if (input.Kind == ConventionInputSyntax.PathKind) ProcessPathInput(input);
         }
     }
 
@@ -70,83 +39,6 @@ internal sealed partial class ConventionFacts
             return;
         }
         AddUnique(_paths, _invalidPaths, path, input);
-    }
-
-    private void ProcessRoleInput(ConventionInput input,
-        HashSet<(string Role, string Namespace, string Path, string Reason)> roleKeys)
-    {
-        var namespacePrefix = input.Get(ConventionInputSyntax.NamespacePrefixField);
-        var logicalPathPrefix = input.Get(ConventionInputSyntax.LogicalPathPrefixField);
-        if (!ConventionProject.IsRole(input.Identity) || !ConventionProject.IsNamespace(namespacePrefix) ||
-            !ConventionProject.IsLogicalPath(logicalPathPrefix))
-        {
-            InvalidInput(input, "declared with an invalid role or prefix", "role with namespace and logical-path prefixes");
-            _invalidRoles.Add(input);
-            return;
-        }
-        if (roleKeys.Add((input.Identity, namespacePrefix, logicalPathPrefix, input.Get(ConventionInputSyntax.ReasonField))))
-            _roles.Add(input);
-    }
-
-    private void ProcessOwnershipInput(ConventionInput input)
-    {
-        var type = Compilation.GetTypeByMetadataName(input.Identity);
-        var kind = input.Get(ConventionInputSyntax.KindField);
-        if (type is null ||
-            kind is not (ConventionInputSyntax.EntityField or "Value") ||
-            kind == "Value" && Symbols.IsPersistenceType(type, Cancellation))
-        {
-            InvalidInput(input, "declared with an invalid symbol or classification", "exact type and Entity or Value classification");
-            _invalidOwnershipNames.Add(input.Identity);
-            return;
-        }
-        AddUnique(_ownership, _invalidOwnershipNames, input.Identity, input);
-    }
-
-    private void ProcessContextInput(ConventionInput input)
-    {
-        var context = Compilation.GetTypeByMetadataName(input.Identity);
-        if (context is null || !Symbols.IsContext(context, Cancellation))
-        {
-            InvalidInput(input, "not identifying a known persistence context", "exact context metadata name");
-            _invalidContextNames.Add(input.Identity);
-            return;
-        }
-        AddUnique(_contexts, _invalidContextNames, input.Identity, input);
-    }
-
-    private void FindRoleOverlaps(string field, char separator)
-    {
-        var groups = _roles.GroupBy(input => ConventionProject.NormalizeSeparators(input.Get(field)), StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.Ordinal);
-        var overlaps = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (prefix, inputs) in groups)
-        {
-            Cancellation.ThrowIfCancellationRequested();
-            if (inputs.Length > 1) overlaps.Add(prefix);
-            for (var end = prefix.LastIndexOf(separator); end >= 0; end = end == 0 ? -1 : prefix.LastIndexOf(separator, end - 1))
-            {
-                Cancellation.ThrowIfCancellationRequested();
-                var ancestor = prefix[..end];
-                if (!groups.ContainsKey(ancestor)) continue;
-                overlaps.Add(prefix);
-                overlaps.Add(ancestor);
-            }
-        }
-        ReportOverlappingRoles(overlaps, groups);
-    }
-
-    [SuppressMessage("SonarQube", "S3267", Justification = "A Where predicate would mutate _invalidRoles as a side effect during filtering.")]
-    private void ReportOverlappingRoles(HashSet<string> overlaps, Dictionary<string, ConventionInput[]> groups)
-    {
-        foreach (var prefix in overlaps)
-        {
-            foreach (var input in groups[prefix])
-            {
-                if (_invalidRoles.Add(input))
-                    InvalidInput(input, "overlapping another role mapping", "set of nonoverlapping namespace and logical-path prefixes");
-            }
-        }
     }
 
     private void AddUnique(Dictionary<string, ConventionInput> index, HashSet<string> invalid, string key, ConventionInput input)

@@ -66,40 +66,18 @@ public sealed class RepositoryMethodServiceRefactoringTests
     }
 
     [Theory]
-    [DataInlineUnit("Sample.Application", false)]
-    [DataInlineUnit("Sample.Domain", true)]
-    public async Task Forwarding_Service_Checks_The_Alias_In_The_Project_Receiving_The_Service(string projectName, bool offered)
+    [DataInlineUnit("Sample.Application", "QA", false)]
+    [DataInlineUnit("Sample.Domain", "QA", false)]
+    [DataInlineUnit("Sample.Domain", "Legacy", true)]
+    public async Task Forwarding_Service_Checks_Source_And_Destination_Aliases(string projectName, string alias, bool offered)
     {
         using var workspace = new AdhocWorkspace();
         var repository = Create(workspace);
         var project = workspace.CurrentSolution.Projects.Single(candidate => candidate.Name == projectName);
-        workspace.TryApplyChanges(project.WithSubdomainAlias("QA", "Shipping")).Should().BeTrue();
+        workspace.TryApplyChanges(project.WithSubdomainAlias(alias, "Shipping")).Should().BeTrue();
         var actions = await Actions(workspace.CurrentSolution.GetDocument(repository.Id)!);
         if (offered) actions.Should().ContainSingle();
         else actions.Should().BeEmpty();
-    }
-
-    [Theory]
-    [DataInlineUnit("Sample.Application", "Order", "Entity", true)]
-    [DataInlineUnit("Sample.Application", "Order", "Value", false)]
-    [DataInlineUnit("Sample.Application", "IOrderRepository", "Entity", true)]
-    [DataInlineUnit("Sample.Application", "IOrderRepository", "Value", false)]
-    [DataInlineUnit("Sample.Domain", "Order", "Entity", true)]
-    [DataInlineUnit("Sample.Domain", "Order", "Value", false)]
-    [DataInlineUnit("Sample.Domain", "IOrderRepository", "Entity", true)]
-    [DataInlineUnit("Sample.Domain", "IOrderRepository", "Value", false)]
-    public async Task Forwarding_Service_Should_Respect_Target_Classification(string projectName, string target, string kind, bool offered)
-    {
-        using var workspace = new AdhocWorkspace();
-        var repository = Create(workspace);
-        (await Actions(repository)).Should().ContainSingle();
-        var project = workspace.CurrentSolution.Projects.Single(item => item.Name == projectName);
-        var inputs = project.AddAdditionalDocument("DrnConventionInputs.g.cs", $$"""
-            [assembly: DRN.Conventions.Version("1")]
-            [assembly: DRN.Conventions.Ownership("Sample.Domain.QA.Orders.{{target}}", Kind = "{{kind}}")]
-            """);
-        workspace.TryApplyChanges(inputs.Project.Solution).Should().BeTrue();
-        (await Actions(workspace.CurrentSolution.GetDocument(repository.Id)!)).Should().HaveCount(offered ? 1 : 0);
     }
 
     [Theory]
@@ -419,41 +397,6 @@ public sealed class RepositoryMethodServiceRefactoringTests
     [DataInlineUnit(false, false, "DRN.Nexus.Domain.Orders", "DRN.Nexus.Application.Orders", "DRN.Nexus.Domain.Orders.QA.Order", "QA/Order/IOrderRepository.cs", "", true)]
     [DataInlineUnit(false, false, "DRN.Nexus.Domain.Orders", "DRN.Nexus.Application.Campaign", "DRN.Nexus.Domain.Orders.QA.Order", "QA/Order/IOrderRepository.cs", "", false)]
     [DataInlineUnit(true, true, "Abc.Domain.Orders", "Abc.Application.Campaign", "Abc.Domain.Orders.Billing.QA.Order", "Billing/QA/Order/IOrderRepository.cs", "", false)]
-    [DataInlineUnit(false, false, "Sample.Domain", "Sample.Application", "Sample.Domain.QA.Order", "QA/Order/IOrderRepository.cs", """
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Role.Domain", "Sample.Domain")]
-        """, false)]
-    [DataInlineUnit(false, false, "Sample.Domain", "Sample.Application", "Sample.Domain.QA.Order", "QA/Order/IOrderRepository.cs", """
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Domain", "Other")]
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Domain", "Sample")]
-        """, false)]
-    [DataInlineUnit(false, false, "Sample.Domain", "Sample.Application", "Sample.Domain.QA.Order", "QA/Order/IOrderRepository.cs", """
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.Order.OrderEntity.Subdomain", "Billing")]
-        """, true)]
-    [DataInlineUnit(false, false, "Sample.Domain", "Sample.Application", "Sample.Domain.QA.Order", "QA/Order/IOrderRepository.cs", """
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.Order.IOrderRepository.Subdomain", "Billing")]
-        """, true)]
-    [DataInlineUnit(false, false, "Sample.Domain", "Other.Application", "Sample.Domain.QA.Order", "QA/Order/IOrderRepository.cs", """
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.Order.OrderEntity.Domain", "Sample")]
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.Order.OrderEntity.Subdomain", "QA")]
-        """, true)]
-    [DataInlineUnit(true, false, "Sample.Domain", "Billing.Application", "Sample.Domain.Billing.QA.Order", "Billing/QA/Order/IOrderRepository.cs", """
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.Billing.QA.Order.OrderEntity.Domain", "Billing")]
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.Billing.QA.Order.OrderEntity.Subdomain", "QA")]
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.Billing.QA.Order.IOrderRepository.Domain", "Billing")]
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.Billing.QA.Order.IOrderRepository.Subdomain", "QA")]
-        """, true)]
-    [DataInlineUnit(false, true, "Billing.Domain", "Sample.Application", "Billing.Domain.QA.Order", "QA/Order/IOrderRepository.cs", """
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Billing.Domain.QA.Order.OrderEntity.Domain", "Billing")]
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Billing.Domain.QA.Order.OrderEntity.Subdomain", "QA")]
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Billing.Domain.QA.Order.IOrderRepository.Domain", "Billing")]
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Billing.Domain.QA.Order.IOrderRepository.Subdomain", "QA")]
-        """, true)]
-    [DataInlineUnit(true, false, "Sample.Domain", "Billing.Application", "Sample.Domain.Billing.QA.Order", "Billing/QA/Order/IOrderRepository.cs", """
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.Billing.QA.Order.OrderEntity.Domain", "Billing")]
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.Billing.QA.Order.OrderEntity.Subdomain", "QA")]
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.Billing.QA.Order.IOrderRepository.Domain", "Sales")]
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.Billing.QA.Order.IOrderRepository.Subdomain", "QA")]
-        """, true)]
     [DataInlineUnit(true, false, "Sample.Domain", "Billing.Application", "Sample.Domain.Billing.QA.Order", "Billing/QA/Order/IOrderRepository.cs", """
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.DomainLayout", "Folders")]
         """, true)]
@@ -462,9 +405,6 @@ public sealed class RepositoryMethodServiceRefactoringTests
         """, false)]
     [DataInlineUnit(false, false, "Sample.Domain", "Sample.Application", "Sample.Domain.QA.Order", "QA/Order/IOrderRepository.cs", """
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.DomainLayout", "Folders")]
-        """, false)]
-    [DataInlineUnit(true, false, "Sample.Domain", "Billing.Application", "Sample.Domain.Billing.QA.Order", "Billing/QA/Order/IOrderRepository.cs", """
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Domain", "Billing")]
         """, false)]
     [DataInlineUnit(false, false, "Sample.Domain", "Sample.Application", "Sample.Domain.QA.Order", "QA/Order/IOrderRepository.cs", """
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "Domain.Infra")]
@@ -479,18 +419,7 @@ public sealed class RepositoryMethodServiceRefactoringTests
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "Sample.Domain")]
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.RootNamespace", "Sample.Domain")]
         """, true)]
-    [DataInlineUnit(false, false, "Sample.Domain", "Sample.Application", "Sample.Domain.QA.Order", "QA/Order/IOrderRepository.cs", """
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Domain", "Sample")]
-        """, true)]
-    [DataInlineUnit(false, false, "Sample.Domain", "Other.Application", "Sample.Domain.QA.Order", "QA/Order/IOrderRepository.cs", """
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Domain", "Sample")]
-        """, false)]
-    [DataInlineUnit(false, false, "Sample.Domain", "Other.Application", "Sample.Domain.QA.Order", "QA/Order/IOrderRepository.cs", """
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Domain", "Sample")]
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.Order.OrderEntity.Subdomain", "QA")]
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.Order.IOrderRepository.Subdomain", "QA")]
-        """, false)]
-    public async Task Producer_Ownership_Metadata_Should_Validate_Entity_And_Repository_Records_Across_Layouts(
+    public async Task Producer_Identity_And_Layout_Should_Match_Across_Layouts(
         bool domainFolders, bool appFolders, string domainName, string appName, string repoNamespace, string repoPath,
         string metadataAttributes, bool offered)
     {
@@ -535,8 +464,6 @@ public sealed class RepositoryMethodServiceRefactoringTests
 
     [Theory]
     [DataInlineUnit("build_property.DrnDomainLayout = Folders", "Billing.Application", "Domain.Billing.QA.Order", "Billing/QA/Order/IOrderRepository.cs", "", false)]
-    [DataInlineUnit("build_property.DrnDomain = Sales", "Sales.Application", "Domain.QA.Order", "QA/Order/IOrderRepository.cs", "", false)]
-    [DataInlineUnit("build_property.DrnDomain = Sales", "Other.Application", "Domain.QA.Order", "QA/Order/IOrderRepository.cs", "", false)]
     [DataInlineUnit("build_property.DrnDomainLayout = Folders", "Billing.Application", "Domain.Billing.QA.Order", "Billing/QA/Order/IOrderRepository.cs", """
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "Domain")]
         """, false)]
@@ -587,9 +514,6 @@ public sealed class RepositoryMethodServiceRefactoringTests
         """, false)]
     [DataInlineUnit("""
         [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.RootNamespace", "Shop.Domain")]
-        """, false)]
-    [DataInlineUnit("""
-        [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Domain", "Shop")]
         """, false)]
     public async Task Loaded_Domain_Project_With_Ambiguous_AssemblyName_Should_Allow_Absent_Metadata_And_Reject_Explicit_Or_Partial_Metadata(
         string metadataAttributes, bool offered)

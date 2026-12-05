@@ -48,7 +48,6 @@ internal static class ConventionInfrastructureAnalysis
             if (facts.Symbols.Bindings(type, facts.Symbols.Repository, facts.Cancellation) is [var repository] &&
                 repository.TypeArguments[0] is INamedTypeSymbol context && facts.IsLocal(context))
             {
-                if (facts.HasInvalidOwner(type) || facts.HasInvalidOwner(context)) return;
                 if (facts.Owner(context) is not null)
                     CheckDatabaseFolder(facts, type, context, location, ConventionNames.Repositories);
                 else
@@ -68,12 +67,10 @@ internal static class ConventionInfrastructureAnalysis
     private static void CheckConfigurationFolder(ConventionFacts facts, INamedTypeSymbol type, Location location,
         ImmutableArray<INamedTypeSymbol> configurations, ref ConfigurationContexts? configurationContexts)
     {
-        if (facts.HasInvalidOwner(type)) return;
         configurationContexts ??= ConfigurationContexts.Create(facts);
-        if (configurationContexts.TryResolveOwningContext(type, out var context, out var skip))
+        if (configurationContexts.ResolveOwningContext(type) is { } context)
         {
-            if (!skip && context is not null)
-                CheckDatabaseFolder(facts, type, context, location, ConventionNames.Configurations);
+            CheckDatabaseFolder(facts, type, context, location, ConventionNames.Configurations);
             return;
         }
         CheckBoundFolder(facts, type, location, ConventionNames.Configurations, configurations);
@@ -84,7 +81,6 @@ internal static class ConventionInfrastructureAnalysis
     {
         ownerType ??= type;
         var owner = facts.Owner(ownerType);
-        if (facts.HasInvalidOwner(type) || facts.HasInvalidOwner(ownerType)) return;
         string? firstOwner = null;
         HashSet<string>? owners = null;
         foreach (var binding in bindings)
@@ -110,7 +106,6 @@ internal static class ConventionInfrastructureAnalysis
             if (!ownerLoaded)
             {
                 owner = facts.Owner(type);
-                if (facts.HasInvalidOwner(type)) return;
                 ownerLoaded = true;
             }
             var prefix = facts.FeatureOwnerPrefix(owner, contract);
@@ -144,7 +139,6 @@ internal static class ConventionInfrastructureAnalysis
             if (!ConventionSymbols.Same(attribute.AttributeClass, facts.Symbols.ContextAttribute) ||
                 attribute.ConstructorArguments is not [{ Value: INamedTypeSymbol context }] || !IsDrnContext(facts, context)) continue;
             var anchor = location != Location.None ? location : facts.Location(context);
-            if (anchor == Location.None) anchor = facts.ContextInput(context)?.Location ?? Location.None;
             CheckDatabaseFolder(facts, type, context, anchor, "Migrations", includeGenerated: true);
         }
     }
@@ -159,12 +153,12 @@ internal static class ConventionInfrastructureAnalysis
         var role = facts.Role(type);
         if (role.Role != ConventionArchitecture.Infra) return;
         var owner = facts.Owner(ownerType);
-        if (facts.HasInvalidOwner(ownerType) || owner is null && !facts.IsLocal(ownerType)) return;
+        if (owner is null && !facts.IsLocal(ownerType)) return;
         var folderDomain = facts.Project.DomainLayout == ConventionProject.FoldersLayout;
         ownerPrefix ??= ConventionNames.OwnerNamespacePrefix(owner?.Domain ?? "<Domain>", owner?.Subdomain ?? "<Subdomain>", folderDomain);
         var area = ConventionNames.Databases + "." + ownerPrefix + (child is null ? "" : "." + child);
         var expectedNamespace = role.Namespace + "." + area;
-        var directoryName = (role.PathPrefix.Length > 0 ? role.PathPrefix + "/" : "") + area.Replace('.', '/');
+        var directoryName = area.Replace('.', '/');
         var (evidence, missing) = InspectDatabaseDirectories(facts, type, directoryName, includeGenerated);
         // Ownership analysis already reports missing paths for ordinary contexts, repositories and configurations.
         if (missing && (includeGenerated || facts.Symbols.IsKnown(type, facts.Symbols.ContextOptionsAttribute, facts.Cancellation) ||
@@ -245,80 +239,31 @@ internal static class ConventionInfrastructureAnalysis
         ImmutableDictionary<string, string?>.Empty.Add("Target", symbol.GetDocumentationCommentId());
 
     private sealed class ConfigurationContexts(ConventionFacts facts,
-        Dictionary<INamedTypeSymbol, List<INamedTypeSymbol>> explicitMappings,
-        HashSet<INamedTypeSymbol> invalidExplicitMappings,
         Dictionary<INamespaceSymbol, List<INamedTypeSymbol>> byNamespace)
     {
-        internal static ConfigurationContexts Create(ConventionFacts facts)
-        {
-            var (explicitMappings, invalidExplicitMappings) = IndexExplicitContexts(facts);
-            return new(
-                facts,
-                explicitMappings,
-                invalidExplicitMappings,
-                ConventionPersistenceAnalysis.IndexLocalInfraContextsByNamespace(facts,
-                    context => facts.HasInvalidOwner(context) || facts.Owner(context) is not null));
-        }
+        internal static ConfigurationContexts Create(ConventionFacts facts) =>
+            new(facts, ConventionPersistenceAnalysis.IndexLocalInfraContextsByNamespace(facts, context => facts.Owner(context) is not null));
 
-        internal bool TryResolveOwningContext(INamedTypeSymbol configuration, out INamedTypeSymbol? context, out bool skip)
+        internal INamedTypeSymbol? ResolveOwningContext(INamedTypeSymbol configuration)
         {
-            context = null;
-            skip = false;
-            if (invalidExplicitMappings.Count > 0 && invalidExplicitMappings.Contains(configuration))
-            {
-                skip = true;
-                return true;
-            }
-            var candidates = explicitMappings.Count > 0 && explicitMappings.TryGetValue(configuration, out var declared)
-                ? declared
-                : ConventionPersistenceAnalysis.FindNearestAreaContexts(configuration, byNamespace, facts.Cancellation);
-            return candidates is not null && TrySelectContext(candidates, out context, out skip);
-        }
-
-        private bool TrySelectContext(List<INamedTypeSymbol> candidates, out INamedTypeSymbol? context, out bool skip)
-        {
-            context = null;
-            skip = false;
-            var conflict = false;
+            var candidates = ConventionPersistenceAnalysis.FindNearestAreaContexts(configuration, byNamespace, facts.Cancellation);
+            if (candidates is null) return null;
+            INamedTypeSymbol? context = null;
             ConventionOwner? selectedOwner = null;
             foreach (var candidate in candidates)
             {
                 facts.Cancellation.ThrowIfCancellationRequested();
                 var owner = facts.Owner(candidate);
-                if (facts.HasInvalidOwner(candidate)) { context = null; skip = true; return true; }
-                if (conflict || owner is null) continue;
+                if (owner is null) continue;
                 if (selectedOwner is null)
                 {
                     selectedOwner = owner;
                     context = candidate;
                     continue;
                 }
-                if (!selectedOwner.SameOwner(owner)) { context = null; conflict = true; }
+                if (!selectedOwner.SameOwner(owner)) return null;
             }
-            return !conflict && context is not null;
-        }
-
-        private static (Dictionary<INamedTypeSymbol, List<INamedTypeSymbol>> Mappings,
-            HashSet<INamedTypeSymbol> Invalid) IndexExplicitContexts(ConventionFacts facts)
-        {
-            var mappings = new Dictionary<INamedTypeSymbol, List<INamedTypeSymbol>>(SymbolEqualityComparer.Default);
-            var invalid = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-            foreach (var input in facts.Records)
-            {
-                facts.Cancellation.ThrowIfCancellationRequested();
-                if (input.Kind != ConventionInputSyntax.ConfigurationKind) continue;
-                if (facts.Compilation.GetTypeByMetadataName(input.Identity) is not { } configuration) continue;
-                var contextName = input.Get(ConventionInputSyntax.ContextKind);
-                var context = facts.Compilation.GetTypeByMetadataName(contextName);
-                if (context is null || !facts.Symbols.IsContext(context, facts.Cancellation))
-                {
-                    invalid.Add(configuration);
-                    continue;
-                }
-                if (!facts.IsLocal(context)) continue;
-                ConventionPersistenceAnalysis.AddToMap(mappings, configuration, context);
-            }
-            return (mappings, invalid);
+            return context;
         }
     }
 }

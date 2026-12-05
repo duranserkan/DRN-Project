@@ -7,7 +7,7 @@ internal static class ConventionFolderStructureAnalysis
     internal static void Analyze(ConventionFacts facts)
     {
         if (facts.Project.DomainLayout.Length == 0) return;
-        if (!facts.HasDomainRole()) return;
+        if (facts.Project.Role != ConventionArchitecture.Domain) return;
 
         var foldersLayout = facts.Project.DomainLayout == ConventionProject.FoldersLayout;
         var rootIdentityEnums = CollectRootIdentityEnums(facts);
@@ -69,8 +69,7 @@ internal static class ConventionFolderStructureAnalysis
                 scan.HasFallbackPopulatedSubdomain = true;
             return;
         }
-        if (!facts.TryGetDomainRelativeDirectory(placement.Value.Directory, out var relativeDirectory))
-            return;
+        var relativeDirectory = placement.Value.Directory;
         var segments = relativeDirectory.Length == 0
             ? Array.Empty<string>()
             : relativeDirectory.Split('/', StringSplitOptions.RemoveEmptyEntries);
@@ -154,8 +153,8 @@ internal static class ConventionFolderStructureAnalysis
             if (facts.IsGenerated(tree) || facts.HasInvalidPath(tree)) continue;
             var placement = facts.LogicalDirectory(tree);
             if (placement is null) continue;
-            if (!facts.TryGetDomainRelativeDirectory(placement.Value.Directory, out var relativeDirectory) ||
-                relativeDirectory.Length == 0 ||
+            var relativeDirectory = placement.Value.Directory;
+            if (relativeDirectory.Length == 0 ||
                 DirectoryDepth(relativeDirectory.AsSpan()) >= minTypeDepth) continue;
             if (tree.GetRoot(facts.Cancellation) is not CompilationUnitSyntax root) continue;
             if (HasAnyDeclaredType(root)) continue;

@@ -17,7 +17,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### New Features
 
-*   **Application conventions and scaffolding**: Added compile-time architecture, ownership (`<DrnDomainLayout>`, `<DrnDomain>`), subdomain-alias (`DrnSubdomainAlias`), contract-message (`DrnContractMessage`), enum (`[DomainOnly]`, `[AllowZero]`), persistence, repository, and DI convention analyzers with guarded code fixes, refactorings, and review plans. See `CONVENTIONS.md` and `SCAFFOLDING.md`.
+*   **Application conventions and scaffolding** use project identity, logical folders and C# evidence for architecture, ownership, enum, persistence, repository and DI checks. Four optional MSBuild controls cover domain layout (`DrnDomainLayout`), canonical subdomains (`DrnSubdomainAlias`), Contract message mapping (`DrnContractMessage`) and exact reviewed waivers (`DrnConventionException`). Guarded code fixes and refactorings use the same conventions. See `CONVENTIONS.md` and `SCAFFOLDING.md`.
 *   **Domain and Source-Known services**: Added `IDomainService`, `ISourceKnownService<TEntity>` (including response and create-request variants), and matching `SourceKnownService` abstract base classes.
 *   **Source-Known controller authorization**: Added `DRNAUTHORIZATION001`, requiring explicit named `[Authorize(Policy = "...")]` policies on exposed Source-Known controller actions and rejecting `[AllowAnonymous]`.
 *   **Data classification and exemptions**: Added inheritable `[Sensitive]`, `[Personal]`, and `[Sensitive(false)]` attributes, project `data-classification-rules.json` catalogs, `DiagnosticNameExemption` comments, and classification code fixes.

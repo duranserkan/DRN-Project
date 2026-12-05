@@ -16,7 +16,7 @@ For compiler enforcement, diagnostic IDs, and IDE refactorings covering these ru
 - Derive entities from `SourceKnownEntity`, repository roots from `AggregateRoot`, and JSON document aggregates from `AggregateRoot<TModel>`.
 - Annotate each concrete entity with the domain's derived enum-backed entity attribute (`EntityTypeAttribute<TApp>`). Keep an EF materialization constructor, restrict setters, and enforce invariants in constructors and domain methods. [SharedKernel entity contract](../drn-sharedkernel/SKILL.md#entity-base-class)
 - Place each concrete entity and its Domain repository interface together in the singular entity-stem folder below its subdomain (for example `Sales/Order/OrderEntity.cs` and `Sales/Order/IOrderRepository.cs`).
-- Keep Domain grouping folders (`<Subdomain>/` or `<Domain>/<Subdomain>/`) folders-only. Use `<owner>/_Shared/` strictly for shared value objects.
+- In `Project` layout the module, or the last organization segment, supplies the domain. In `Folders` layout the first business folder supplies it. Keep Domain grouping folders (`<Subdomain>/` or `<Domain>/<Subdomain>/`) folders-only. Use `<owner>/_Shared/` strictly for shared value objects.
 - Declare at least one direct `ProjectReference` from each Domain project to a recognized Contract project.
 
 ## EF Core Configuration

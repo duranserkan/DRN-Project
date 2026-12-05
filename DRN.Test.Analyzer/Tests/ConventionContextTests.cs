@@ -43,11 +43,9 @@ public sealed class ConventionContextTests
     }
 
     [Fact]
-    public void Context_Metadata_Should_Recognize_A_Noncompliant_Ef_Context_And_Report_The_Policy()
+    public void Context_Analysis_Should_Recognize_A_Noncompliant_Ef_Context_And_Report_The_Policy()
     {
-        var facts = Facts("namespace Sample.Infra.Databases.QA; public class QAContext : Microsoft.EntityFrameworkCore.DbContext;",
-            new ConventionInput("Context", "Sample.Infra.Databases.QA.QAContext", ImmutableDictionary<string, string>.Empty
-                .Add("Repositories", "Databases/QA/Repositories").Add("Migrations", "Databases/QA/Migrations"), Location.None));
+        var facts = Facts("namespace Sample.Infra.Databases.QA; public class QAContext : Microsoft.EntityFrameworkCore.DbContext;");
         ConventionContextAnalysis.Analyze(facts);
         facts.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNPERSISTENCE007");
     }
@@ -88,17 +86,12 @@ public sealed class ConventionContextTests
     }
 
     [Fact]
-    public void Context_Owner_Overrides_Cannot_Resolve_A_Naming_Mismatch()
+    public void Context_Names_Must_Identify_Their_Subdomain()
     {
         var source = ContextSource("QAReadContext") + ContextSource("QAWriteContext").Replace("namespace Sample.Infra.Databases.QA;", "");
         var unmapped = Facts(source);
         ConventionContextAnalysis.Analyze(unmapped);
         unmapped.Diagnostics.Count(item => item.Id == "DRNCONVENTIONINPUT001" && item.GetMessage().Contains("inconsistent with subdomain")).Should().Be(2);
-        var fields = ImmutableDictionary<string, string>.Empty.Add("Subdomain", "QA").Add("Reason", "Separate CQRS context in QA.");
-        var mapped = Facts(source, new ConventionInput("Context", "Sample.Infra.Databases.QA.QAReadContext", fields, Location.None),
-            new ConventionInput("Context", "Sample.Infra.Databases.QA.QAWriteContext", fields, Location.None));
-        ConventionContextAnalysis.Analyze(mapped);
-        mapped.Diagnostics.Should().Contain(item => item.Id == "DRNCONVENTIONINPUT001");
     }
 
     [Theory]
@@ -350,22 +343,6 @@ public sealed class ConventionContextTests
         facts.Diagnostics.Where(item => item.Id == "DRNPERSISTENCE001").Should().ContainSingle();
     }
 
-    [Fact]
-    public void Reasoned_Custom_Factory_Should_Preserve_The_Construction_Exception()
-    {
-        var facts = Facts("""
-            namespace Sample.Infra.Databases.QA;
-            public class QAContext : DRN.Framework.EntityFramework.Context.DrnContext<QAContext>
-            {
-                public QAContext() : base(null) { }
-            }
-            """, new ConventionInput("Context", "Sample.Infra.Databases.QA.QAContext",
-                ImmutableDictionary<string, string>.Empty.Add("Factory", "Reviewed external factory")
-                    .Add("Reason", "Host supplies options through its tested factory."), Location.None));
-        ConventionContextAnalysis.Analyze(facts);
-        facts.Diagnostics.Should().NotContain(item => item.Id == "DRNPERSISTENCE001");
-    }
-
     [Theory]
     [DataInline("")]
     [DataInline("Configure(builder);")]
@@ -399,7 +376,7 @@ public sealed class ConventionContextTests
         var diagnostics = facts.Diagnostics.Where(item => item.Id == "DRNPERSISTENCE002").ToArray();
         diagnostics.Should().HaveCount(warning ? 1 : 0);
         if (!warning) return;
-        diagnostics[0].GetMessage().Should().Contain("QAContext").And.Contain("Npgsql");
+        diagnostics[0].GetMessage().Should().Contain("QAContext").And.Contain("provider options");
         diagnostics[0].Location.SourceTree!.GetText().ToString(diagnostics[0].Location.SourceSpan).Should().Be("QAContext");
         facts.Diagnostics.Should().NotContain(item => item.Id == "DRNPERSISTENCE001");
     }
@@ -414,16 +391,6 @@ public sealed class ConventionContextTests
             }
             private static void ConfigureProvider(Microsoft.EntityFrameworkCore.DbContextOptionsBuilder builder) { }
             """));
-        ConventionContextAnalysis.Analyze(facts);
-        facts.Diagnostics.Should().NotContain(item => item.Id == "DRNPERSISTENCE002");
-    }
-
-    [Fact]
-    public void Reasoned_Custom_Factory_Should_Defer_The_Drn_Provider_Path()
-    {
-        var facts = Facts(DiscardingContext("null"), new ConventionInput("Context", "Sample.Infra.Databases.QA.QAContext",
-            ImmutableDictionary<string, string>.Empty.Add("Factory", "Alternative reviewed construction")
-                .Add("Reason", "Model validation covers the independently configured host factory."), Location.None));
         ConventionContextAnalysis.Analyze(facts);
         facts.Diagnostics.Should().NotContain(item => item.Id == "DRNPERSISTENCE002");
     }
@@ -459,18 +426,15 @@ public sealed class ConventionContextTests
     }
 
     [Fact]
-    public void Destinations_Should_Be_Tracked_Metadata_Without_Migration_Files()
+    public void Context_Without_Repositories_Or_Migrations_Needs_No_Destination()
     {
-        var input = new ConventionInput("Context", "Sample.Infra.Databases.QA.QAContext",
-            ImmutableDictionary<string, string>.Empty.Add("Repositories", "Databases/QA/Repositories")
-                .Add("Migrations", "Databases/QA/Migrations"), Location.None);
-        var facts = Facts(ContextSource("QAContext"), input);
+        var facts = Facts(ContextSource("QAContext"));
         ConventionContextAnalysis.Analyze(facts);
         facts.Diagnostics.Should().BeEmpty();
     }
 
     [Fact]
-    public void Unknown_Logical_Paths_Should_Require_Explicit_Destinations_And_Bind_The_Context()
+    public void Unknown_Logical_Paths_Should_Report_Conventional_Destinations_And_Bind_The_Context()
     {
         var facts = Facts(ContextSource("QAContext",
             "public Microsoft.EntityFrameworkCore.DbSet<DRN.Framework.SharedKernel.Domain.AggregateRoot> Entities => Set<DRN.Framework.SharedKernel.Domain.AggregateRoot>();") + """
@@ -484,7 +448,7 @@ public sealed class ConventionContextTests
         var diagnostics = facts.Diagnostics.Where(item => item.Id == "DRNSTRUCTURE003").ToArray();
         diagnostics.Should().HaveCount(2);
         diagnostics.Should().OnlyContain(item => item.Properties["Target"] == "T:Sample.Infra.Databases.QA.QAContext");
-        diagnostics.Select(item => item.GetMessage()).Should().Contain(item => item.Contains("Repositories destination"))
+        diagnostics.Select(item => item.GetMessage()).Should().Contain(item => item.Contains("Databases/QA/Repositories"))
             .And.Contain(item => item.Contains("Databases/QA/Migrations"));
     }
 
@@ -498,7 +462,7 @@ public sealed class ConventionContextTests
         var facts = Facts(ContextSource("QAContext", members));
         ConventionContextAnalysis.Analyze(facts);
         var diagnostics = facts.Diagnostics.Where(item => item.Id == "DRNSTRUCTURE003").ToArray();
-        diagnostics.Count(item => item.GetMessage().Contains("Repositories destination")).Should().Be(required ? 1 : 0);
+        diagnostics.Count(item => item.GetMessage().Contains("Databases/QA/Repositories")).Should().Be(required ? 1 : 0);
         diagnostics.Count(item => item.GetMessage().Contains("Databases/QA/Migrations")).Should().Be(0);
     }
 
@@ -515,7 +479,7 @@ public sealed class ConventionContextTests
             public class QAContext : BaseContext<QAContext>;
             """);
         ConventionContextAnalysis.Analyze(facts);
-        facts.Diagnostics.Should().ContainSingle(item => item.Id == "DRNSTRUCTURE003" && item.GetMessage().Contains("Repositories destination"));
+        facts.Diagnostics.Should().ContainSingle(item => item.Id == "DRNSTRUCTURE003" && item.GetMessage().Contains("Databases/QA/Repositories"));
     }
 
     [Theory]
@@ -534,16 +498,6 @@ public sealed class ConventionContextTests
         ConventionContextAnalysis.Analyze(facts);
         facts.Diagnostics.Count(item => item.Id == "DRNSTRUCTURE003" &&
             item.Properties["Context"] == "Sample.Infra.Databases.QA.QAContext").Should().Be(required ? 1 : 0);
-    }
-
-    [Fact]
-    public void Explicit_Migration_Destination_Should_Be_Validated_Without_Migration_Artifacts()
-    {
-        var input = new ConventionInput("Context", "Sample.Infra.Databases.QA.QAContext",
-            ImmutableDictionary<string, string>.Empty.Add("Migrations", "Elsewhere/Migrations"), Location.None);
-        var facts = Facts(ContextSource("QAContext"), input);
-        ConventionContextAnalysis.Analyze(facts);
-        facts.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNSTRUCTURE003");
     }
 
     private static string ContextSource(string name, string members = "") => $$"""
@@ -573,8 +527,7 @@ public sealed class ConventionContextTests
                     {{(forwards ? "base.OnModelCreating(builder);" : "")}}
                 }
             }
-            """, new ConventionInput("Context", "Sample.Infra.Identity.IdentityContext", ImmutableDictionary<string, string>.Empty
-                .Add("Repositories", "Databases/Identity/Repositories").Add("Migrations", "Databases/Identity/Migrations"), Location.None));
+            """);
         ConventionContextAnalysis.Analyze(facts);
         facts.Diagnostics.Should().HaveCount(forwards ? 0 : 1);
         if (forwards) return;
@@ -600,8 +553,7 @@ public sealed class ConventionContextTests
                     Microsoft.EntityFrameworkCore.RelationalModelBuilderExtensions.HasDefaultSchema(builder, "__drn_data_protection_context");
                 }
             }
-            """, new ConventionInput("Context", "Sample.Infra.DataProtection.DataProtectionContext", ImmutableDictionary<string, string>.Empty
-                .Add("Repositories", "Databases/DataProtection/Repositories").Add("Migrations", "Databases/DataProtection/Migrations"), Location.None));
+            """);
         ConventionContextAnalysis.Analyze(facts);
         facts.Diagnostics.Should().BeEmpty();
     }
@@ -626,9 +578,7 @@ public sealed class ConventionContextTests
                 protected Intermediate(Microsoft.EntityFrameworkCore.DbContextOptions<T> options) : base(options) { }
             }
             """ + (nested ? "public class Container { " + context + " }" : context);
-        var identity = "Sample.Infra.Databases.QA." + (nested ? "Container+" : "") + "QAContext";
-        var facts = Facts(source, new ConventionInput("Context", identity, ImmutableDictionary<string, string>.Empty
-            .Add("Repositories", "Databases/QA/Repositories").Add("Migrations", "Databases/QA/Migrations"), Location.None));
+        var facts = Facts(source);
         ConventionContextAnalysis.Analyze(facts);
         facts.Diagnostics.Should().BeEmpty();
     }
@@ -740,73 +690,13 @@ public sealed class ConventionContextTests
         facts.Diagnostics.Count(item => item.Id == "DRNSTRUCTURE003").Should().Be(requiresEntry ? 1 : 0);
     }
 
-    [Theory]
-    [DataInline("Repositories", "Databases/QA/Repositories", "", false)]
-    [DataInline("Repositories", "Other/Repositories", "", true)]
-    [DataInline("Repositories", "Other/Repositories", "Reviewed alternate destination", false)]
-    [DataInline("Migrations", "Other/Migrations", "", true)]
-    [DataInline("Migrations", "Other/Migrations", "Reviewed alternate destination", false)]
-    [DataInline("Migrations", "../Migrations", "Reviewed alternate destination", true)]
-    public void Explicit_Destinations_Should_Remain_Validated_Even_Without_Artifacts(string kind, string path, string reason, bool invalid)
-    {
-        var input = new ConventionInput("Context", "Sample.Infra.Databases.QA.QAContext",
-            ImmutableDictionary<string, string>.Empty.Add(kind, path).Add("Reason", reason), Location.None);
-        var facts = Facts(ContextSource("QAContext"), input, PathInput("Databases/QA/Context.cs", "Databases/QA/Context.cs"));
-        ConventionContextAnalysis.Analyze(facts);
-        facts.Diagnostics.Count(item => item.Id == "DRNSTRUCTURE003").Should().Be(invalid ? 1 : 0);
-    }
-
-    [Theory]
-    [DataInlineUnit("Repositories", "", "", false)]
-    [DataInlineUnit("Repositories", "Legacy/Repositories", "", true)]
-    [DataInlineUnit("Repositories", "Legacy/Repositories", "Existing repository folder", false)]
-    [DataInlineUnit("Migrations", "Legacy/Migrations", "", true)]
-    [DataInlineUnit("Migrations", "Legacy/Migrations", "Existing migrations", false)]
-    [DataInlineUnit("Migrations", "../Migrations", "Existing migrations", true)]
-    public void Context_Without_An_Owner_Should_Validate_Only_Explicit_Destinations(string kind, string path, string reason, bool invalid)
-    {
-        var input = new ConventionInput("Context", "Sample.Infra.StoreContext",
-            ImmutableDictionary<string, string>.Empty.Add(kind, path).Add("Reason", reason), Location.None);
-        var source = ContextSource("StoreContext").Replace("namespace Sample.Infra.Databases.QA;", "namespace Sample.Infra;", StringComparison.Ordinal);
-        var facts = Facts(Compilation(source, "StoreContext.cs"), input, PathInput("StoreContext.cs", "StoreContext.cs"));
-        facts.Owner(facts.Compilation.GetTypeByMetadataName("Sample.Infra.StoreContext")!).Should().BeNull();
-        ConventionContextAnalysis.Analyze(facts);
-        var diagnostics = facts.Diagnostics.Where(item => item.Id == "DRNSTRUCTURE003");
-        if (invalid) diagnostics.Should().ContainSingle().Which.GetMessage().Should().Contain($"Set {kind} to a project-relative path and provide a Reason");
-        else diagnostics.Should().BeEmpty();
-    }
-
-    [Theory]
-    [DataInlineUnit("Sample.Migrations", "", "", true)]
-    [DataInlineUnit("Sample.Infra", "", "", false)]
-    [DataInlineUnit("Sample.Migrations", "Legacy/Migrations", "", true)]
-    [DataInlineUnit("Sample.Migrations", "Legacy/Migrations", "Separate migrations assembly", false)]
-    public void Context_Without_An_Owner_Should_Require_Explicit_Migrations_For_Separate_Migrations_Assembly(
-        string migrationsAssembly, string migrations, string reason, bool invalid)
-    {
-        var fields = ImmutableDictionary<string, string>.Empty
-            .Add("MigrationsAssembly", migrationsAssembly)
-            .Add("Migrations", migrations)
-            .Add("Reason", reason);
-        var input = new ConventionInput("Context", "Sample.Infra.StoreContext", fields, Location.None);
-        var source = ContextSource("StoreContext").Replace("namespace Sample.Infra.Databases.QA;", "namespace Sample.Infra;", StringComparison.Ordinal);
-        var facts = Facts(Compilation(source, "StoreContext.cs").WithAssemblyName("Sample.Infra"), input, PathInput("StoreContext.cs", "StoreContext.cs"));
-        facts.Owner(facts.Compilation.GetTypeByMetadataName("Sample.Infra.StoreContext")!).Should().BeNull();
-        ConventionContextAnalysis.Analyze(facts);
-        var diagnostics = facts.Diagnostics.Where(item => item.Id == "DRNSTRUCTURE003");
-        if (invalid) diagnostics.Should().ContainSingle().Which.GetMessage().Should().Contain("Set Migrations to a project-relative path and provide a Reason");
-        else diagnostics.Should().BeEmpty();
-    }
-
     [Fact]
-    public void Split_Role_And_Link_Paths_Should_Supply_Conventional_Destinations()
+    public void Link_Paths_Should_Supply_Conventional_Destinations()
     {
         var source = ContextSource("QAContext",
             "public Microsoft.EntityFrameworkCore.DbSet<DRN.Framework.SharedKernel.Domain.AggregateRoot> Roots => Set<DRN.Framework.SharedKernel.Domain.AggregateRoot>();");
-        var role = new ConventionInput("Role", "Infra", ImmutableDictionary<string, string>.Empty
-            .Add("NamespacePrefix", "Sample.Infra").Add("LogicalPathPrefix", "Layers\\Storage"), Location.None);
-        var facts = Facts(Compilation(source, "/external/Context.cs"), role,
-            PathInput("/external/Context.cs", "Layers/Storage/Databases/QA/Context.cs"));
+        var facts = Facts(Compilation(source, "/external/Context.cs"),
+            PathInput("/external/Context.cs", "Databases/QA/Context.cs"));
         ConventionContextAnalysis.Analyze(facts);
         facts.Diagnostics.Should().BeEmpty();
     }
@@ -849,16 +739,6 @@ public sealed class ConventionContextTests
 
     private static ConventionInput PathInput(string source, string logical) => new("Path", source,
         ImmutableDictionary<string, string>.Empty.Add("LogicalPath", logical), Location.None);
-
-    [Fact]
-    public void Separate_Migration_Assembly_Should_Require_An_Explicit_Destination()
-    {
-        var input = new ConventionInput("Context", "Sample.Infra.Databases.QA.QAContext",
-            ImmutableDictionary<string, string>.Empty.Add("MigrationsAssembly", "Sample.Migrations"), Location.None);
-        var facts = Facts(ContextSource("QAContext"), input, PathInput("Databases/QA/Context.cs", "Databases/QA/Context.cs"));
-        ConventionContextAnalysis.Analyze(facts);
-        facts.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNSTRUCTURE003");
-    }
 
     private static ConventionFacts Facts(string source, params ConventionInput[] inputs) =>
         Facts(Compilation(source, "Databases/QA/Context.cs"), inputs);

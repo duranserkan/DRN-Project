@@ -12,29 +12,17 @@ internal static class ConventionInputSyntax
 {
     internal const string VersionKind = "Version";
     internal const string PathKind = "Path";
-    internal const string RoleKind = "Role";
-    internal const string ContextKind = "Context";
-    internal const string OwnershipKind = "Ownership";
+    internal const string ContextField = "Context";
     internal const string SubdomainAliasKind = "SubdomainAlias";
     internal const string ContractMessageKind = "ContractMessage";
     internal const string ExceptionKind = "Exception";
     internal const string ReferenceKind = "Reference";
-    internal const string RegistrationKind = "Registration";
-    internal const string ConfigurationKind = "Configuration";
 
     internal const string LogicalPathField = "LogicalPath";
-    internal const string NamespacePrefixField = "NamespacePrefix";
-    internal const string LogicalPathPrefixField = "LogicalPathPrefix";
     internal const string ReasonField = "Reason";
     internal const string SubdomainField = "Subdomain";
     internal const string DtoField = "Dto";
     internal const string SharedField = "Shared";
-    internal const string RepositoriesField = "Repositories";
-    internal const string MigrationsField = "Migrations";
-    internal const string MigrationsAssemblyField = "MigrationsAssembly";
-    internal const string FactoryField = "Factory";
-    internal const string ProviderField = "Provider";
-    internal const string KindField = "Kind";
     internal const string TargetField = "Target";
     internal const string SymbolTargetField = "SymbolTarget";
     internal const string EntityField = "Entity";
@@ -46,8 +34,6 @@ internal static class ConventionInputSyntax
     internal const string ProjectField = "Project";
     internal const string OriginalProjectField = "OriginalProject";
     internal const string PackageField = "Package";
-    internal const string ServiceField = "Service";
-    internal const string KeyField = "Key";
 
     internal const string CompleteStage = "Complete";
     internal const string InventoryIdentity = "Inventory";
@@ -104,7 +90,7 @@ internal static class ConventionInputSyntax
                 problem = "over the record limit";
                 return false;
             }
-            if (!isAssembly || !TryReadAttributeRecord(attribute, token, out var kind, out var identity, out var fields, ref problem))
+            if (!isAssembly || !TryReadAttributeRecord(attribute, token, out var kind, out var identity, out var fields))
                 return false;
             if (!ValidateVersionRecord(kind, identity, fields, ref versions, ref problem))
                 return false;
@@ -118,7 +104,7 @@ internal static class ConventionInputSyntax
     }
 
     private static bool TryReadAttributeRecord(AttributeSyntax attribute, CancellationToken token,
-        out string kind, out string identity, out Dictionary<string, string> fields, ref string problem)
+        out string kind, out string identity, out Dictionary<string, string> fields)
     {
         kind = Kind(attribute);
         identity = "";
@@ -132,30 +118,22 @@ internal static class ConventionInputSyntax
         identity = parsedIdentity;
         for (var index = 1; index < arguments.Arguments.Count; index++)
         {
-            if (!TryAddAttributeField(kind, identity, arguments.Arguments[index], fields, token, ref problem))
+            if (!TryAddAttributeField(kind, arguments.Arguments[index], fields, token))
                 return false;
         }
         return true;
     }
 
-    private static bool TryAddAttributeField(string kind, string identity, AttributeArgumentSyntax argument,
-        Dictionary<string, string> fields, CancellationToken token, ref string problem)
+    private static bool TryAddAttributeField(string kind, AttributeArgumentSyntax argument,
+        Dictionary<string, string> fields, CancellationToken token)
     {
         if (argument.NameEquals is not { } named || argument.NameColon is not null ||
             FieldValue(argument, token) is not { } value)
             return false;
         var field = named.Name.Identifier.ValueText;
         if (kind == ExceptionKind && field == SymbolTargetField) field = TargetField;
-        if (IsRetiredOwnerField(kind, field))
-        {
-            problem = $"using retired '{field}' metadata on {kind}:{identity}";
-            return false;
-        }
         return IsField(kind, field) && fields.TryAdd(field, value);
     }
-
-    internal static bool IsRetiredOwnerField(string kind, string field) =>
-        kind is ContextKind or OwnershipKind && field is "Domain" or SubdomainField;
 
     internal static string? FieldValue(AttributeArgumentSyntax argument, CancellationToken token)
     {
@@ -178,8 +156,7 @@ internal static class ConventionInputSyntax
         Dictionary<(string Kind, string Identity), Dictionary<string, string>> unique,
         string kind, string identity, Dictionary<string, string> fields)
     {
-        // Other kinds support multiple records for one identity (for example keyed services).
-        if (kind is not (ContextKind or OwnershipKind or PathKind or SubdomainAliasKind or ContractMessageKind)) return false;
+        if (kind is not (PathKind or SubdomainAliasKind or ContractMessageKind)) return false;
         var key = (kind, kind == PathKind ? identity.Replace('\\', '/') : identity);
         if (unique.TryGetValue(key, out var previous) && !SameFields(previous, fields))
             return true;
@@ -190,8 +167,8 @@ internal static class ConventionInputSyntax
     private static bool SameFields(Dictionary<string, string> left, Dictionary<string, string> right) =>
         left.Count == right.Count && left.All(field => right.TryGetValue(field.Key, out var value) && value == field.Value);
 
-    private static bool IsSupportedKind(string kind) => kind is VersionKind or PathKind or RoleKind or ContextKind or
-        OwnershipKind or SubdomainAliasKind or ContractMessageKind or ExceptionKind or ReferenceKind or RegistrationKind or ConfigurationKind;
+    private static bool IsSupportedKind(string kind) => kind is VersionKind or PathKind or SubdomainAliasKind or
+        ContractMessageKind or ExceptionKind or ReferenceKind;
 
     internal static string Kind(AttributeSyntax attribute)
     {
@@ -209,8 +186,7 @@ internal static class ConventionInputSyntax
         foreach (var attribute in root.AttributeLists.SelectMany(list => list.Attributes))
         {
             token.ThrowIfCancellationRequested();
-            var ignored = "";
-            if (!TryReadAttributeRecord(attribute, token, out var kind, out var identity, out var fields, ref ignored) ||
+            if (!TryReadAttributeRecord(attribute, token, out var kind, out var identity, out var fields) ||
                 !SupportsAttributeRecord(kind, identity, fields)) return false;
             if (kind == SubdomainAliasKind)
             {
@@ -231,11 +207,6 @@ internal static class ConventionInputSyntax
             SubdomainAliasKind => IsSubdomainAlias(identity, Field(fields, SubdomainField)),
             ContractMessageKind => IsContractMessageMapping(Field(fields, DtoField), Field(fields, SharedField)),
             ReferenceKind => SupportsReferenceRecord(identity, fields),
-            OwnershipKind => Field(fields, KindField) is EntityField or "Value",
-            ContextKind => SupportsContextRecord(fields),
-            RoleKind => SupportsRoleRecord(identity, fields),
-            RegistrationKind => !string.IsNullOrWhiteSpace(Field(fields, ServiceField)),
-            ConfigurationKind => !string.IsNullOrWhiteSpace(Field(fields, ContextKind)),
             // Semantic target/fingerprint validity remains analyzer-owned. This never authorizes generation.
             ExceptionKind => SupportsExceptionRecord(identity, fields),
             _ => false
@@ -245,32 +216,12 @@ internal static class ConventionInputSyntax
     private static string Field(Dictionary<string, string> fields, string name) =>
         fields.TryGetValue(name, out var value) ? value : "";
 
-    private static bool OptionalLogicalPath(Dictionary<string, string> fields, string name)
-    {
-        var value = Field(fields, name);
-        return value.Length == 0 || IsLogicalPath(value);
-    }
-
     private static bool SupportsReferenceRecord(string identity, Dictionary<string, string> fields)
     {
         var stage = Field(fields, StageField);
         return stage is ProjectField or PackageField or "Resolved" ||
                stage == CompleteStage && identity == InventoryIdentity;
     }
-
-    private static bool SupportsContextRecord(Dictionary<string, string> fields)
-    {
-        if (!OptionalLogicalPath(fields, RepositoriesField) || !OptionalLogicalPath(fields, MigrationsField)) return false;
-        return string.IsNullOrWhiteSpace(Field(fields, FactoryField)) &&
-               string.IsNullOrWhiteSpace(Field(fields, ProviderField)) ||
-               !string.IsNullOrWhiteSpace(Field(fields, ReasonField));
-    }
-
-    private static bool SupportsRoleRecord(string identity, Dictionary<string, string> fields) =>
-        identity is "Domain" or "Contract" or "Infra" or "Application" or "Hosted" or "SharedKernel" or "Utils" &&
-        Field(fields, NamespacePrefixField) is { Length: > 0 } namespacePrefix &&
-        namespacePrefix.Split('.').All(SyntaxFacts.IsValidIdentifier) &&
-        IsLogicalPath(Field(fields, LogicalPathPrefixField));
 
     [SuppressMessage("SonarQube", "S3267", Justification = "Scanning the prefixes directly avoids a predicate capturing the diagnostic ID on each lookup.")]
     internal static string? ConventionRulePrefix(string id)
@@ -337,13 +288,8 @@ internal static class ConventionInputSyntax
         PathKind => field == LogicalPathField,
         SubdomainAliasKind => field == SubdomainField,
         ContractMessageKind => field is DtoField or SharedField,
-        RoleKind => field is NamespacePrefixField or LogicalPathPrefixField or ReasonField,
-        ContextKind => field is RepositoriesField or MigrationsField or MigrationsAssemblyField or FactoryField or ProviderField or ReasonField,
-        OwnershipKind => field is KindField or ReasonField,
-        ExceptionKind => field is TargetField or EntityField or ContextKind or ReasonField or OwnerField or ReviewField or FingerprintField,
+        ExceptionKind => field is TargetField or EntityField or ContextField or ReasonField or OwnerField or ReviewField or FingerprintField,
         ReferenceKind => field is StageField or SourceField or ProjectField or OriginalProjectField or PackageField,
-        RegistrationKind => field is ServiceField or KeyField or ReasonField,
-        ConfigurationKind => field is ContextKind or ReasonField,
         _ => false
     };
 }

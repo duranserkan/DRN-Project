@@ -92,7 +92,7 @@ public sealed class ConventionRegistrationTests
             public class ImplicitOverloadedAttribute : OverloadedAttribute;
             {{attribute}}
             public class Pricing : PricingBase;
-            """, role: "Domain", includeDemand: false, includeLifetime: true);
+            """, role: "Domain", includeLifetime: true);
         facts.Diagnostics.Any(item => item.Id == "DRNDEPENDENCYINJECTION004").Should().Be(invalid);
     }
 
@@ -113,7 +113,7 @@ public sealed class ConventionRegistrationTests
             {
                 public ISourceKnownRepository<OrderEntity> Repository => null!;
             }
-            """, role: "Hosted", includeDemand: false, includeLifetime: true);
+            """, role: "Hosted", includeLifetime: true);
         var violations = facts.Diagnostics.Where(item => item.Id == "DRNDEPENDENCYINJECTION004");
         if (invalid) violations.Should().ContainSingle().Which.Properties["Target"].Should().Be("T:Sample.Hosted.Controllers.QA.OrdersController");
         else violations.Should().BeEmpty();
@@ -156,7 +156,7 @@ public sealed class ConventionRegistrationTests
             {
                 public static Action<IServiceCollection> Configure() => services => services.AddScoped<IPricing, Pricing>();
             }
-            """, includeDemand: false, role: "Domain", includeLifetime: true);
+            """, role: "Domain", includeLifetime: true);
         facts.Diagnostics.Where(item => item.Id == "DRNDEPENDENCYINJECTION004").Should().ContainSingle()
             .Which.Properties["Target"].Should().Be("M:Sample.Domain.QA.Composition.Configure");
     }
@@ -177,7 +177,7 @@ public sealed class ConventionRegistrationTests
             {
                 public static void Configure(IServiceCollection services) { {{registration}}; }
             }
-            """, includeDemand: false, includeLifetime: true);
+            """, includeLifetime: true);
         facts.Diagnostics.Count(item => item.Id == "DRNDEPENDENCYINJECTION004").Should().Be(invalid ? 1 : 0);
     }
 
@@ -195,7 +195,7 @@ public sealed class ConventionRegistrationTests
                 public static void Register(IServiceCollection services) =>
                     services.{{method}}<IDomainService>(_ => throw new System.NotImplementedException());
             }
-            """, includeDemand: false, role: "Domain", includeLifetime: true);
+            """, role: "Domain", includeLifetime: true);
         facts.Diagnostics.Count(item => item.Id == "DRNDEPENDENCYINJECTION004").Should().Be(invalid ? 1 : 0);
     }
 
@@ -214,7 +214,7 @@ public sealed class ConventionRegistrationTests
             {
                 public static void Register(IServiceCollection services) => services.AddSingleton<IPriceRule>(new Pricing());
             }
-            """, includeDemand: false, role: "Domain", includeLifetime: true);
+            """, role: "Domain", includeLifetime: true);
         facts.Diagnostics.Where(item => item.Id == "DRNDEPENDENCYINJECTION004").Should().ContainSingle()
             .Which.GetMessage().Should().Contain("'Pricing'");
     }
@@ -232,7 +232,7 @@ public sealed class ConventionRegistrationTests
             {
                 public static void Register(IServiceCollection services) => services.AddTransient<IPricing, Pricing>();
             }
-            """, includeDemand: false, role: "Domain", includeLifetime: true);
+            """, role: "Domain", includeLifetime: true);
         facts.Diagnostics.Should().BeEmpty();
     }
 
@@ -260,7 +260,7 @@ public sealed class ConventionRegistrationTests
             {
                 public int Calculate() => {{expression}};
             }
-            """, role: "Domain", includeDemand: false, includeLifetime: true,
+            """, role: "Domain", includeLifetime: true,
             extraReferences: [AnalyzerTestCompilation.EmitReference(tools)]);
         ConventionBoundaryAnalysis.Analyze(facts);
         facts.Diagnostics.Any(item => item.Id == "DRNDEPENDENCYINJECTION004").Should().Be(wrongLifetime);
@@ -286,7 +286,7 @@ public sealed class ConventionRegistrationTests
                     return services;
                 }
             }
-            """, includeDemand: false);
+            """);
         facts.Diagnostics.Count(item => item.Id == "DRNDEPENDENCYINJECTION001").Should().Be(missing ? 1 : 0);
     }
 
@@ -320,7 +320,7 @@ public sealed class ConventionRegistrationTests
                     return services;
                 }
             }
-            """, includeDemand: false, role: role);
+            """, role: role);
         facts.Diagnostics.Clear();
         ConventionRegistrationAnalysis.AnalyzeAll(facts, requireModule: true);
         facts.Diagnostics.Count(item => item.Id == "DRNDEPENDENCYINJECTION003").Should().Be(missing ? 1 : 0);
@@ -346,7 +346,7 @@ public sealed class ConventionRegistrationTests
                     {{result}}
                 }
             }
-            """, includeDemand: false);
+            """);
         facts.Diagnostics.Clear();
         ConventionRegistrationAnalysis.AnalyzeAll(facts, requireModule: true);
         facts.Diagnostics.Count(item => item.Id == "DRNDEPENDENCYINJECTION003").Should().Be(missing ? 1 : 0);
@@ -374,7 +374,7 @@ public sealed class ConventionRegistrationTests
             public interface IConsumer;
             [Scoped<IConsumer>]
             public class Consumer({{dependency}} worker) : IConsumer;
-            """ + Scan, includeDemand: false);
+            """ + Scan);
         facts.Diagnostics.Clear();
         ConventionRegistrationAnalysis.AnalyzeAll(facts, requireModule: true);
         facts.Diagnostics.Select(diagnostic => diagnostic.Id).Should().Equal(
@@ -399,7 +399,7 @@ public sealed class ConventionRegistrationTests
             {{declaration}}
             {{attribute}}
             public class Worker : IWorker { public void Run() { } }
-            """ + Scan, includeDemand: false);
+            """ + Scan);
         var worker = facts.Compilation.GetTypeByMetadataName("Sample.Application.QA.Worker")!;
         var cached = ConventionRegistrationAnalysis.GetLifetime(facts, worker);
         var count = facts.Lifetimes.Count;
@@ -432,7 +432,7 @@ public sealed class ConventionRegistrationTests
             public class Worker : IWorker { public void Run() { } }
             public interface IHelper { void Run(); }
             public abstract class Helper : IHelper { public abstract void Run(); }
-            """ + Scan, includeDemand: false);
+            """ + Scan);
         facts.Diagnostics.Clear();
         ConventionRegistrationAnalysis.AnalyzeLifetimeAttributes(facts);
         ConventionRegistrationAnalysis.Analyze(facts);
@@ -481,7 +481,7 @@ public sealed class ConventionRegistrationTests
             public class CustomLifetimeAttribute : ScopedAttribute<IWorker>;
             {{attribute}}
             public class Worker : IWorker, IOther;
-            """, includeDemand: false, role: role);
+            """, role: role);
         ConventionRegistrationAnalysis.AnalyzeLifetimeAttributes(facts);
         facts.Diagnostics.Count(item => item.Id == "DRNDEPENDENCYINJECTION002").Should().Be(missing ? 1 : 0);
         if (missing)
@@ -506,7 +506,7 @@ public sealed class ConventionRegistrationTests
             public class Helper : IDifferent;
             public interface IProfilePage;
             public class ProfilePage : Microsoft.AspNetCore.Mvc.RazorPages.PageModel, IProfilePage;
-            """, includeDemand: false);
+            """);
         ConventionRegistrationAnalysis.AnalyzeLifetimeAttributes(facts);
         facts.Diagnostics.Should().NotContain(item => item.Id == "DRNDEPENDENCYINJECTION002");
     }
@@ -531,7 +531,7 @@ public sealed class ConventionRegistrationTests
                 }
                 private static void Custom(IServiceCollection services) { }
             }
-            """, includeDemand: false);
+            """);
         ConventionRegistrationAnalysis.AnalyzeLifetimeAttributes(facts);
         facts.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNDEPENDENCYINJECTION002");
     }
@@ -552,7 +552,7 @@ public sealed class ConventionRegistrationTests
             public abstract class WorkerBase;
             {{directAttribute}}
             public class Worker : WorkerBase, IWorker<int>;
-            """, includeDemand: false);
+            """);
         ConventionRegistrationAnalysis.AnalyzeLifetimeAttributes(facts);
         facts.Diagnostics.Count(item => item.Id == "DRNDEPENDENCYINJECTION002").Should().Be(missing ? 1 : 0);
     }
@@ -595,7 +595,7 @@ public sealed class ConventionRegistrationTests
         if (missing)
         {
             var diagnostic = facts.Diagnostics.Single();
-            diagnostic.Location.Kind.Should().Be(LocationKind.ExternalFile);
+            diagnostic.Location.Kind.Should().Be(LocationKind.SourceFile);
             diagnostic.GetMessage().Should().Contain("CategoryService").And.Contain("ICategoryService");
             diagnostic.Properties["Target"].Should().Be("T:Sample.Application.QA.CategoryService");
         }
@@ -665,13 +665,14 @@ public sealed class ConventionRegistrationTests
     [DataInline("write", true)]
     public void Keyed_Selection_Should_Match_The_Declared_Key(string key, bool missing)
     {
-        var facts = Analyze(Prefix + """
+        var facts = Analyze(Prefix + $$"""
             [ScopedWithKey<ICategoryService>("read")]
             public class CategoryService : ICategoryService
             {
                 public ISourceKnownRepository<Category> Repository => null!;
             }
-            """ + Scan, key: key);
+            [Scoped<Consumer>] public class Consumer([FromKeyedServices("{{key}}")] ICategoryService service);
+            """ + Scan);
         facts.Diagnostics.Count(diagnostic => diagnostic.Id == "DRNDEPENDENCYINJECTION001").Should().Be(missing ? 1 : 0);
     }
 
@@ -684,7 +685,8 @@ public sealed class ConventionRegistrationTests
             {
                 public ISourceKnownRepository<Category> Repository => null!;
             }
-            """ + Scan, key: "read").Diagnostics.Should().BeEmpty();
+            [Scoped<Consumer>] public class Consumer([FromKeyedServices("read")] ICategoryService service);
+            """ + Scan).Diagnostics.Should().BeEmpty();
     }
 
     [Fact]
@@ -717,18 +719,6 @@ public sealed class ConventionRegistrationTests
                     services.AddScoped<ICategoryService>(provider => new CategoryService());
             }
             """).Diagnostics.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void Reasoned_Custom_Composition_Should_Remain_A_Runtime_Verification_Obligation()
-    {
-        Analyze(Prefix + """
-            public class CategoryService : ICategoryService
-            {
-                public ISourceKnownRepository<Category> Repository => null!;
-            }
-            """ + Scan, reason: "Application composition selects a factory verified by its container test.")
-            .Diagnostics.Should().BeEmpty();
     }
 
     [Fact]
@@ -787,7 +777,7 @@ public sealed class ConventionRegistrationTests
             "public interface ICategoryService { int Read(); }", StringComparison.Ordinal) + attribute + """
             public class CategoryService : ICategoryService { public int Read() => 1; }
             """ + Scan;
-        var diagnostics = Analyze(source, includeDemand: false).Diagnostics;
+        var diagnostics = Analyze(source).Diagnostics;
         diagnostics.Count(diagnostic => diagnostic.Id == "DRNDEPENDENCYINJECTION001").Should().Be(missing ? 1 : 0);
         if (missing) diagnostics.Single().Location.Kind.Should().Be(LocationKind.SourceFile);
     }
@@ -805,7 +795,7 @@ public sealed class ConventionRegistrationTests
             public class OrderRepository : IOrderRepository { public int Read() => 1; }
             """ + Scan;
         var diagnostics = Analyze(source.Replace("Sample.Application", "Sample." + role, StringComparison.Ordinal),
-            includeDemand: false, role: role).Diagnostics;
+            role: role).Diagnostics;
         diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNDEPENDENCYINJECTION001");
     }
 
@@ -817,7 +807,7 @@ public sealed class ConventionRegistrationTests
             [Scoped<ICategoryService>]
             public abstract class ServiceBase : ICategoryService { public int Read() => 1; }
             public class CategoryService : ServiceBase;
-            """ + Scan, includeDemand: false).Diagnostics.Should().BeEmpty();
+            """ + Scan).Diagnostics.Should().BeEmpty();
     }
 
     [Theory]
@@ -836,7 +826,7 @@ public sealed class ConventionRegistrationTests
                     services.{{registration}};
                 }
             }
-            """, includeDemand: false).Diagnostics.Should().BeEmpty();
+            """).Diagnostics.Should().BeEmpty();
     }
 
     [Theory]
@@ -859,7 +849,7 @@ public sealed class ConventionRegistrationTests
                 public int Read() => reader.Read();
             }
             """ + Scan;
-        Analyze(source.Replace("KEY", key, StringComparison.Ordinal), includeDemand: false).Diagnostics
+        Analyze(source.Replace("KEY", key, StringComparison.Ordinal)).Diagnostics
             .Count(diagnostic => diagnostic.Id == "DRNDEPENDENCYINJECTION001").Should().Be(missing ? 1 : 0);
     }
 
@@ -886,7 +876,7 @@ public sealed class ConventionRegistrationTests
                 }
             }
             """;
-        Analyze(source, includeDemand: false).Diagnostics.Count(diagnostic => diagnostic.Id == "DRNDEPENDENCYINJECTION001").Should().Be(missing ? 1 : 0);
+        Analyze(source).Diagnostics.Count(diagnostic => diagnostic.Id == "DRNDEPENDENCYINJECTION001").Should().Be(missing ? 1 : 0);
     }
 
     [Fact]
@@ -906,7 +896,7 @@ public sealed class ConventionRegistrationTests
             public interface IWorker { int Read(); }
             public class UnrelatedName : IWorker { public int Read() => 1; }
             public class GenericService<T> { public T Read() => default!; }
-            """ + Scan, includeDemand: false).Diagnostics.Should().BeEmpty();
+            """ + Scan).Diagnostics.Should().BeEmpty();
     }
 
     [Fact]
@@ -929,7 +919,7 @@ public sealed class ConventionRegistrationTests
                     services.AddScoped<IReader, Alternate>();
                 }
             }
-            """, includeDemand: false).Diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNDEPENDENCYINJECTION001");
+            """).Diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNDEPENDENCYINJECTION001");
     }
 
     [Fact]
@@ -947,7 +937,7 @@ public sealed class ConventionRegistrationTests
                 }
                 private static void Configure(IServiceCollection services) { }
             }
-            """, includeDemand: false).Diagnostics.Should().BeEmpty();
+            """).Diagnostics.Should().BeEmpty();
     }
 
     [Fact]
@@ -956,7 +946,7 @@ public sealed class ConventionRegistrationTests
         var facts = Analyze(Prefix.Replace("public interface ICategoryService : ISourceKnownService<Category>;",
             "public interface ICategoryService { int Read(); }", StringComparison.Ordinal) + """
             public class CategoryService : ICategoryService { public int Read() => 1; }
-            """ + Scan, includeDemand: false);
+            """ + Scan);
         facts.Records.Add(new("Exception", "DRNDEPENDENCYINJECTION001", new Dictionary<string, string>
         {
             ["Target"] = "T:Sample.Application.QA.CategoryService",
@@ -1019,7 +1009,7 @@ public sealed class ConventionRegistrationTests
             "public interface ICategoryService { int Read(); }", StringComparison.Ordinal) + $$"""
             [Scoped<ICategoryService>]
             {{accessibility}} class CategoryService : ICategoryService { public int Read() => 1; }
-            """ + Scan, includeDemand: false).Diagnostics.Count(diagnostic => diagnostic.Id == "DRNDEPENDENCYINJECTION001").Should().Be(missing ? 1 : 0);
+            """ + Scan).Diagnostics.Count(diagnostic => diagnostic.Id == "DRNDEPENDENCYINJECTION001").Should().Be(missing ? 1 : 0);
     }
 
     [Theory]
@@ -1040,7 +1030,7 @@ public sealed class ConventionRegistrationTests
                 {{constructors}}
                 public int Read() => 1;
             }
-            """ + Scan, includeDemand: false).Diagnostics.Should().BeEmpty();
+            """ + Scan).Diagnostics.Should().BeEmpty();
     }
 
     [Fact]
@@ -1059,7 +1049,7 @@ public sealed class ConventionRegistrationTests
             public interface IConsumer { int Read(); }
             [Scoped<IConsumer>]
             public class Consumer(IReader reader) : IConsumer { public int Read() => reader.Read(); }
-            """ + Scan, includeDemand: false).Diagnostics.Should().BeEmpty();
+            """ + Scan).Diagnostics.Should().BeEmpty();
     }
 
     [Fact]
@@ -1086,7 +1076,7 @@ public sealed class ConventionRegistrationTests
                     services.AddScoped<IReader, LegacyResponse>();
                 }
             }
-            """, includeDemand: false).Diagnostics.Should().BeEmpty();
+            """).Diagnostics.Should().BeEmpty();
     }
 
     [Fact]
@@ -1108,7 +1098,7 @@ public sealed class ConventionRegistrationTests
             {
                 public int Read() => first.Read() + second.Read() + third.Read();
             }
-            """ + Scan, includeDemand: false).Diagnostics;
+            """ + Scan).Diagnostics;
         diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNDEPENDENCYINJECTION001");
     }
 
@@ -1129,7 +1119,7 @@ public sealed class ConventionRegistrationTests
             {
                 public int Read() => number.Read() + text.Read();
             }
-            """ + Scan, includeDemand: false).Diagnostics;
+            """ + Scan).Diagnostics;
         diagnostics.Should().ContainSingle().Which.GetMessage().Should().Contain("IReader<string>");
     }
 
@@ -1149,7 +1139,7 @@ public sealed class ConventionRegistrationTests
             public interface IConsumer { int Read(); }
             [Scoped<IConsumer>]
             public class Consumer({{selector}} IReader reader) : IConsumer { public int Read() => reader.Read(); }
-            """ + Scan, includeDemand: false).Diagnostics.Count(diagnostic => diagnostic.Id == "DRNDEPENDENCYINJECTION001").Should().Be(missing ? 1 : 0);
+            """ + Scan).Diagnostics.Count(diagnostic => diagnostic.Id == "DRNDEPENDENCYINJECTION001").Should().Be(missing ? 1 : 0);
     }
 
     [Theory]
@@ -1180,7 +1170,7 @@ public sealed class ConventionRegistrationTests
                     {{registration}};
                 }
             }
-            """, includeDemand: false).Diagnostics.Count(diagnostic => diagnostic.Id == "DRNDEPENDENCYINJECTION001").Should().Be(missing ? 1 : 0);
+            """).Diagnostics.Count(diagnostic => diagnostic.Id == "DRNDEPENDENCYINJECTION001").Should().Be(missing ? 1 : 0);
     }
 
     [Fact]
@@ -1198,7 +1188,7 @@ public sealed class ConventionRegistrationTests
                 }
             }
             """;
-        Analyze(source, includeDemand: false).Diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNDEPENDENCYINJECTION001");
+        Analyze(source).Diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNDEPENDENCYINJECTION001");
     }
 
     [Theory]
@@ -1224,7 +1214,7 @@ public sealed class ConventionRegistrationTests
             [Scoped<IConsumer>]
             public class Consumer({{key}} IHostedService worker) : IConsumer { public int Read() => 1; }
             """ + Scan;
-        Analyze(source, includeDemand: false).Diagnostics.Count(diagnostic => diagnostic.Id == "DRNDEPENDENCYINJECTION001").Should().Be(missing ? 1 : 0);
+        Analyze(source).Diagnostics.Count(diagnostic => diagnostic.Id == "DRNDEPENDENCYINJECTION001").Should().Be(missing ? 1 : 0);
     }
 
     [Theory]
@@ -1259,7 +1249,7 @@ public sealed class ConventionRegistrationTests
             [Scoped<IConsumer>]
             public sealed class Consumer({{selector}} IHostedService service) : IConsumer { public void Run() { } }
             """ + Scan;
-        var facts = Analyze(source, includeDemand: false, includeLifetime: true);
+        var facts = Analyze(source, includeLifetime: true);
         facts.Diagnostics.Select(diagnostic => diagnostic.Id).Should().Equal(
             expectedRule.Length == 0 ? Array.Empty<string>() : new[] { expectedRule });
     }
@@ -1285,7 +1275,7 @@ public sealed class ConventionRegistrationTests
             {
                 public void Run() { }
             }
-            """ + Scan, includeDemand: false, includeLifetime: true,
+            """ + Scan, includeLifetime: true,
             extraReferences: [AnalyzerTestCompilation.EmitReference(lookalike)]).Diagnostics;
         diagnostics.Should().BeEmpty();
     }
@@ -1306,7 +1296,7 @@ public sealed class ConventionRegistrationTests
             public interface IConsumer { int Read(); }
             [Scoped<IConsumer>]
             public sealed class Consumer(IExtra extra) : IConsumer { public int Read() => extra.Read(); }
-            """ + Scan, includeDemand: false, includeLifetime: true).Diagnostics;
+            """ + Scan, includeLifetime: true).Diagnostics;
         diagnostics.Should().Contain(item => item.Id == "DRNDEPENDENCYINJECTION002" && item.GetMessage().Contains("IWorker", StringComparison.Ordinal));
         diagnostics.Should().Contain(item => item.Id == "DRNDEPENDENCYINJECTION001" && item.GetMessage().Contains("IExtra", StringComparison.Ordinal));
     }
@@ -1325,27 +1315,21 @@ public sealed class ConventionRegistrationTests
             namespace Sample.Application.QA;
             {{attribute}}
             {{accessibility}} sealed class Worker : Common.SharedKernel.IWorker { public int Read() => 1; }
-            """ + Scan, includeDemand: false, includeLifetime: true, extraReferences: [CommonSharedKernelReference.Value]).Diagnostics;
+            """ + Scan, includeLifetime: true, extraReferences: [CommonSharedKernelReference.Value]).Diagnostics;
         if (expectedRule.Length == 0) diagnostics.Should().BeEmpty();
         else diagnostics.Should().ContainSingle().Which.Id.Should().Be(expectedRule);
     }
 
-    private static ConventionFacts Analyze(string source, string key = "", string reason = "", bool includeDemand = true,
-        string role = "Application", bool includeLifetime = false, MetadataReference[]? extraReferences = null)
+    private static ConventionFacts Analyze(string source, string role = "Application", bool includeLifetime = false,
+        MetadataReference[]? extraReferences = null)
     {
         var compilation = Compilation(source).WithAssemblyName("Sample." + role)
             .AddReferences(UtilsReference, FrameworkReference);
         if (extraReferences is { Length: > 0 }) compilation = compilation.AddReferences(extraReferences);
         compilation.AssertNoCompilerErrors();
         var options = AnalyzerTestCompilation.ConventionOptionsProvider("Sample." + role);
-        var registration = new ConventionInput("Registration", "Sample.Application.QA.CategoryService",
-            new Dictionary<string, string>
-            {
-                ["Service"] = "Sample.Application.QA.ICategoryService", ["Key"] = key, ["Reason"] = reason
-            }.ToImmutableDictionary(),
-            Location.Create("DrnConventionInputs.g.cs", new(0, 1), new(new(0, 0), new(0, 1))));
         var facts = new ConventionFacts(compilation, ConventionProject.Read(compilation, options.GlobalOptions),
-            new(includeDemand ? [registration] : [], []), options, CancellationToken.None);
+            new([], []), options, CancellationToken.None);
         if (includeLifetime) ConventionRegistrationAnalysis.AnalyzeAll(facts);
         else ConventionRegistrationAnalysis.Analyze(facts);
         return facts;

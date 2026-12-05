@@ -2293,11 +2293,10 @@ public sealed class ConventionDtoTests
     }
 
     [Fact]
-    public void Split_Role_Contract_Controller_Arguments_Should_Be_Accepted()
+    public void Controller_Arguments_From_A_Referenced_Contract_Project_Should_Be_Accepted()
     {
-        var splitRole = EmitProjectReference("Sample.SharedKernel", "/split-role-models/Sample.SharedKernel.dll", """
-            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Role.Contract", "Sample.SharedKernel.Contracts")]
-            namespace Sample.SharedKernel.Contracts;
+        var contract = EmitProjectReference("Sample.Contract", "/models/Sample.Contract.dll", """
+            namespace Sample.Contract;
             public class OrderResponse;
             public class OrderRequest;
             """);
@@ -2305,13 +2304,13 @@ public sealed class ConventionDtoTests
             using DRN.Framework.Hosting.Controllers;
             using DRN.Framework.SharedKernel.Domain;
             using Microsoft.AspNetCore.Mvc;
-            using Sample.SharedKernel.Contracts;
+            using Sample.Contract;
             namespace Sample.Hosted.Orders;
             public class OrderEntity : AggregateRoot { public override Dto ToDto() => new(this); }
             [NonController]
             public class OrdersController(ISourceKnownService<OrderEntity, OrderResponse, OrderRequest> service)
                 : SourceKnownController<OrderEntity, OrderResponse, OrderRequest>(service);
-            """).WithAssemblyName("Sample.Hosted").AddReferences(splitRole, AnalyzerTestCompilation.HostingReference);
+            """).WithAssemblyName("Sample.Hosted").AddReferences(contract, AnalyzerTestCompilation.HostingReference);
         hosted.AssertNoCompilerErrors();
         Analyze(hosted, "Hosted").Where(item => item.Id == "DRNDTO006").Should().BeEmpty();
     }

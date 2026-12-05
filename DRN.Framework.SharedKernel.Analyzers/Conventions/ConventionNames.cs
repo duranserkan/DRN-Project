@@ -10,19 +10,15 @@ internal static class ConventionNames
     internal const string Databases = "Databases";
     internal const string Configurations = "Configurations";
     internal const string Repositories = "Repositories";
+    internal const string Migrations = "Migrations";
     internal const string ContextSuffix = "Context";
     internal const string DbContextSuffix = "DbContext";
     internal const string MetadataPrefix = "DRN.Conventions.";
     internal const string ProjectNameMetadataKey = MetadataPrefix + "ProjectName";
     internal const string RootNamespaceMetadataKey = MetadataPrefix + RootNamespaceProperty;
     internal const string DomainLayoutMetadataKey = MetadataPrefix + "DomainLayout";
-    internal const string DomainMetadataKey = MetadataPrefix + "Domain";
-    internal const string RoleMetadataPrefix = MetadataPrefix + "Role.";
-    internal const string ContractRoleMetadataKey = RoleMetadataPrefix + "Contract";
-    internal const string OwnershipMetadataPrefix = MetadataPrefix + "Ownership.";
     private const string RootNamespaceProperty = "RootNamespace";
     private const string DomainLayoutProperty = "DrnDomainLayout";
-    private const string DomainProperty = "DrnDomain";
 
     internal const string ProjectNameFormat = "project name of the form Organization.Layer or Organization.Layer.Module";
 
@@ -33,8 +29,7 @@ internal static class ConventionNames
         internal string DefaultDomain => Module.Length > 0 ? Module : Organization[(Organization.LastIndexOf('.') + 1)..];
     }
 
-    internal readonly record struct OwnerIdentity(string Domain, string Subdomain, bool HasFolderDomain, bool HasExplicitDomain,
-        string Module);
+    internal readonly record struct OwnerIdentity(string Domain, string Subdomain, bool HasFolderDomain, string Module);
 
     internal readonly record struct ReferenceAssemblyMetadata(
         string ProjectName,
@@ -42,9 +37,7 @@ internal static class ConventionNames
         bool HasExplicitProjectName,
         bool HasExplicitRootNamespace,
         bool HasExplicitDomainLayout,
-        bool HasExplicitDomain,
         string DomainLayout,
-        string Domain,
         string ErrorProperty,
         string ErrorProblem,
         string ErrorRemedy)
@@ -87,7 +80,6 @@ internal static class ConventionNames
         string? projectName = null;
         string? rootNamespace = null;
         string? domainLayout = null;
-        string? domain = null;
         ReferenceAssemblyMetadata? invalidRoot = null;
         ReferenceAssemblyMetadata? invalidLayout = null;
         foreach (var (key, value) in metadata)
@@ -97,7 +89,6 @@ internal static class ConventionNames
                 ProjectNameMetadataKey => ReadMetadataValue("MSBuildProjectName", value, ref projectName),
                 RootNamespaceMetadataKey => ReadMetadataValue(RootNamespaceProperty, value, ref rootNamespace),
                 DomainLayoutMetadataKey => ReadMetadataValue(DomainLayoutProperty, value, ref domainLayout),
-                DomainMetadataKey => ReadMetadataValue(DomainProperty, value, ref domain),
                 _ => null
             };
             if (error is null) continue;
@@ -107,16 +98,16 @@ internal static class ConventionNames
         }
         var name = projectName ?? assemblyName;
         var result = new ReferenceAssemblyMetadata(name, rootNamespace ?? name, projectName is not null, rootNamespace is not null,
-            domainLayout is not null, domain is not null, domainLayout ?? "", domain ?? "", "", "", "");
+            domainLayout is not null, domainLayout ?? "", "", "", "");
         return ValidateReferenceMetadata(result, invalidRoot, invalidLayout);
     }
 
     private static ReferenceAssemblyMetadata? ReadMetadataValue(string property, string value, ref string? previous)
     {
         if (previous is not null && previous != value)
-            return new("", "", false, false, false, false, "", "", property, "contradictory", "reference-visible ownership fact");
+            return new("", "", false, false, false, "", property, "contradictory", "reference-visible ownership fact");
         if (string.IsNullOrWhiteSpace(value))
-            return new("", "", false, false, false, false, "", "", property, "incomplete", "reference-visible project identity");
+            return new("", "", false, false, false, "", property, "incomplete", "reference-visible project identity");
         previous = value;
         return null;
     }
@@ -128,10 +119,10 @@ internal static class ConventionNames
             return result;
         var identity = Read(result.ProjectName);
         if (identity.Problem.Length > 0)
-            return new("", "", false, false, false, false, "", "", "MSBuildProjectName", identity.Problem, ProjectNameFormat);
+            return new("", "", false, false, false, "", "MSBuildProjectName", identity.Problem, ProjectNameFormat);
         if (identity.Role.Length > 0 && invalidRoot.HasValue) return invalidRoot.Value;
         if (identity.Role.Length > 0 && result.RootNamespace != result.ProjectName)
-            return new("", "", false, false, false, false, "", "", RootNamespaceProperty,
+            return new("", "", false, false, false, "", RootNamespaceProperty,
                 "different from the project name", "root namespace equal to " + result.ProjectName);
         // Support projects participate in naming checks and skip application layout checks.
         if (identity.AppliesApplicationConventions && invalidLayout.HasValue) return invalidLayout.Value;
@@ -189,7 +180,7 @@ internal static class ConventionNames
     internal static bool MatchesOwnerAcrossLayers(OwnerIdentity left, OwnerIdentity right)
     {
         if (left.Module.Length != 0 && right.Module.Length != 0 && left.Module != right.Module) return false;
-        return left.HasFolderDomain || right.HasFolderDomain || left.HasExplicitDomain || right.HasExplicitDomain
+        return left.HasFolderDomain || right.HasFolderDomain || left.Module.Length > 0 || right.Module.Length > 0
             ? SameOwner(left.Domain, left.Subdomain, right.Domain, right.Subdomain)
             : string.Equals(left.Subdomain, right.Subdomain, StringComparison.Ordinal);
     }
@@ -221,27 +212,12 @@ internal static class ConventionNames
         stem.StartsWith(domain.AsSpan(), StringComparison.Ordinal) &&
         stem.EndsWith(subdomain.AsSpan(), StringComparison.Ordinal);
 
-    internal static (string Layout, string Domain, bool ExplicitDomain, string ErrorKey, string ErrorProblem, string ErrorRemedy)
-        ParseDomainLayout(ProjectIdentity identity, string rawLayout, string rawDomain)
+    internal static string? ParseDomainLayout(string rawLayout) => rawLayout switch
     {
-        var layout = rawLayout.Length == 0 ? ProjectLayout : rawLayout;
-        if (layout is not (ProjectLayout or FoldersLayout))
-            return ("", "", false, DomainLayoutProperty, "malformed", "layout value of 'Project' or 'Folders'");
-        if (layout == FoldersLayout)
-            return rawDomain.Length > 0
-                ? (FoldersLayout, "", false, DomainProperty, "contradictory with Folders layout", "project-level DrnDomain only with Project layout")
-                : (FoldersLayout, "", false, "", "", "");
-        var module = identity.Module;
-        if (rawDomain.Length > 0)
-        {
-            if (module.Length > 0 && rawDomain != module)
-                return (ProjectLayout, "", true, DomainProperty, "different from the project module", "domain matching " + module);
-            return SyntaxFacts.IsValidIdentifier(rawDomain)
-                ? (ProjectLayout, rawDomain, true, "", "", "")
-                : (ProjectLayout, "", true, DomainProperty, "malformed", "valid identifier for project domain");
-        }
-        return (ProjectLayout, identity.DefaultDomain, module.Length > 0, "", "", "");
-    }
+        "" or ProjectLayout => ProjectLayout,
+        FoldersLayout => FoldersLayout,
+        _ => null
+    };
 
     internal static ProjectIdentity Read(string name)
     {

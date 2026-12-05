@@ -151,7 +151,7 @@ public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoring
         ConventionGenerationPreflight.ProjectMetadata domainInfo, Selection selected, CancellationToken token)
     {
         if (domainInfo.Role != "Domain" || !domainInfo.Layout.Valid || !ValidNamespace(domainInfo.Namespace)) return null;
-        var domainInputs = await ReadInputsWithoutRoleOverrideAsync(domain, required: false, token);
+        var domainInputs = await ConventionGenerationPreflight.ReadInputs(domain, required: false, token);
         if (domainInputs is null) return null;
         var source = await domain.GetCompilationAsync(token);
         if (source is null || !SymbolEqualityComparer.Default.Equals(selected.Method.ContainingType.ContainingAssembly, source.Assembly) ||
@@ -173,19 +173,13 @@ public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoring
         var entityName = MetadataName(selected.Entity);
         var repositoryName = MetadataName(selected.Method.ContainingType);
         var repoMetadata = ConventionGenerationPreflight.MetadataFromAssembly(selected.Method.ContainingType.ContainingAssembly);
-        if (repoMetadata.HasRoleOverrides ||
-            IsDeclaredValue(domainInputs, entityName, token) ||
-            IsDeclaredValue(domainInputs, repositoryName, token) ||
-            !repoMetadata.TryValidateProducerOwnership(entityName, entityOwner, out var entityMetadataExplicit, domainInfo) ||
-            !repoMetadata.TryValidateProducerOwnership(repositoryName, repoOwner, out var repoMetadataExplicit, domainInfo))
-            return null;
-        var effectiveOwner = repoOwner.WithExplicitDomain(entityMetadataExplicit || repoMetadataExplicit);
+        if (!repoMetadata.MatchesProducerLayout(repoOwner, domainInfo)) return null;
         var stem = ConventionGenerationPreflight.EntityStem(selected.Entity.Name);
         var operation = selected.Method.Name.EndsWith("Async", StringComparison.Ordinal) ? selected.Method.Name[..^5] : selected.Method.Name;
         var serviceName = stem + operation + "Service";
         if (!SyntaxFacts.IsValidIdentifier(serviceName) || serviceName == selected.Method.Name || selected.Method.Name == "_repository")
             return null;
-        return new(domain, sourceService, effectiveOwner, entityName, repositoryName, serviceName);
+        return new(domain, sourceService, repoOwner, entityName, repositoryName, serviceName);
     }
 
     private static async Task<TargetPlanBase?> ResolveTargetPlanBaseAsync(DomainServicePreflight domain, Selection selected,
@@ -196,9 +190,8 @@ public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoring
         if (applicationInfo.Role != "Application" || !applicationInfo.Layout.Valid || !ValidNamespace(applicationInfo.Namespace) ||
             !HasGlobalReference(application, domain.Project.Id) ||
             application.FilePath is null || !TryFullPath(application.FilePath, out var projectPath)) return null;
-        var applicationInputs = await ReadInputsWithoutRoleOverrideAsync(application, required: false, token);
-        if (applicationInputs is null || IsDeclaredValue(applicationInputs, domain.EntityName, token) ||
-            IsDeclaredValue(applicationInputs, domain.RepositoryName, token)) return null;
+        var applicationInputs = await ConventionGenerationPreflight.ReadInputs(application, required: false, token);
+        if (applicationInputs is null) return null;
         if (!applicationInfo.Layout.TryResolveTargetOwner(domain.Owner, out var targetOwner) ||
             UsesSubdomainAlias(applicationInputs, targetOwner.Subdomain, token)) return null;
         var area = targetOwner.NamespacePrefix;

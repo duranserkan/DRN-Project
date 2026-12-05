@@ -53,11 +53,10 @@ public sealed class ConventionInfrastructureRulesTests
     }
 
     [Theory]
-    [DataInlineUnit("QA", "Configurations", false, false)]
-    [DataInlineUnit("QA", "Configurations.Order", false, true)]
-    [DataInlineUnit("Sales", "Configurations", true, true)]
-    public void A_Configuration_With_A_Local_Context_Should_Use_Its_Database_Owner(string configOwner, string area,
-        bool explicitContext, bool misplaced)
+    [DataInlineUnit("QA", "Configurations", false)]
+    [DataInlineUnit("QA", "Configurations.Order", true)]
+    [DataInlineUnit("Sales", "Configurations", false)]
+    public void A_Configuration_With_A_Local_Context_Should_Use_Its_Database_Owner(string configOwner, string area, bool misplaced)
     {
         var domain = Compilation("""
             namespace Sample.Domain.Sales.Order;
@@ -77,103 +76,10 @@ public sealed class ConventionInfrastructureRulesTests
         var inputs = ImmutableArray.CreateBuilder<ConventionInput>();
         inputs.Add(PathInput("Context.cs", "Databases/QA/Context.cs"));
         inputs.Add(PathInput("Config.cs", $"Databases/{configOwner}/{area.Replace('.', '/')}/Config.cs"));
-        if (explicitContext)
-            inputs.Add(new ConventionInput("Configuration", $"Sample.Infra.Databases.{configOwner}.{area}.OrderConfig",
-                ImmutableDictionary<string, string>.Empty.Add("Context", "Sample.Infra.Databases.QA.QAContext"), Location.None));
         var facts = Facts(compilation, inputs.ToImmutable());
         ConventionInfrastructureAnalysis.Analyze(facts);
         AssertFolder(facts, misplaced);
         if (misplaced) facts.Diagnostics.Single().GetMessage().Should().Contain("Databases/QA/Configurations");
-    }
-
-    [Theory]
-    [DataInlineUnit("Sample.Infra.Databases.QA.MissingContext")]
-    [DataInlineUnit("Sample.Infra.Databases.QA.NotAContext")]
-    public void Invalid_Explicit_Configuration_Context_Should_Defer_Folder_Guessing(string contextName)
-    {
-        var domain = Compilation("""
-            namespace Sample.Domain.Billing.Order;
-            public class OrderEntity : DRN.Framework.SharedKernel.Domain.AggregateRoot { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
-            """).WithAssemblyName("Sample.Domain");
-        domain.AssertNoCompilerErrors();
-        var compilation = Compilation(DatabaseContext + "\npublic class NotAContext;", "Context.cs")
-            .AddReferences(domain.ToMetadataReference())
-            .AddSyntaxTrees(CSharpSyntaxTree.ParseText("""
-                using Sample.Domain.Billing.Order;
-                using Microsoft.EntityFrameworkCore;
-                using Microsoft.EntityFrameworkCore.Metadata.Builders;
-                namespace Sample.Infra.Databases.Sales.Configurations;
-                public class OrderConfig : IEntityTypeConfiguration<OrderEntity>
-                {
-                    public void Configure(EntityTypeBuilder<OrderEntity> builder) { }
-                }
-                """, path: "Config.cs"));
-        var facts = Facts(compilation,
-        [
-            PathInput("Context.cs", "Databases/QA/Context.cs"),
-            PathInput("Config.cs", "Databases/Sales/Configurations/Config.cs"),
-            new ConventionInput("Configuration", "Sample.Infra.Databases.Sales.Configurations.OrderConfig",
-                ImmutableDictionary<string, string>.Empty.Add("Context", contextName), Location.None)
-        ]);
-        ConventionInfrastructureAnalysis.Analyze(facts);
-        facts.Diagnostics.Where(item => item.Id == "DRNSTRUCTURE006").Should().BeEmpty();
-    }
-
-    [Theory]
-    [DataInlineUnit(true)]
-    [DataInlineUnit(false)]
-    public void Conflicting_And_Invalid_Explicit_Contexts_Should_Defer_Folder_Checks_Regardless_Of_Order(bool invalidFirst)
-    {
-        var domain = Compilation("""
-            namespace Sample.Domain.Billing.Order;
-            public class OrderEntity : DRN.Framework.SharedKernel.Domain.AggregateRoot { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
-            """).WithAssemblyName("Sample.Domain");
-        domain.AssertNoCompilerErrors();
-        var compilation = Compilation("""
-            using Sample.Domain.Billing.Order;
-            using Microsoft.EntityFrameworkCore;
-            using Microsoft.EntityFrameworkCore.Metadata.Builders;
-            namespace Sample.Infra.Databases.Other.Configurations;
-            public class OrderConfig : IEntityTypeConfiguration<OrderEntity>
-            {
-                public void Configure(EntityTypeBuilder<OrderEntity> builder) { }
-            }
-            """, "Config.cs")
-            .AddReferences(domain.ToMetadataReference())
-            .AddSyntaxTrees(
-                CSharpSyntaxTree.ParseText(DatabaseContext, path: "QAContext.cs"),
-                CSharpSyntaxTree.ParseText("""
-                    namespace Sample.Infra.Databases.Sales;
-                    public class SalesContextNpgsqlDbContextOptionsAttribute : DRN.Framework.EntityFramework.Attributes.NpgsqlDbContextOptionsAttribute;
-                    [SalesContextNpgsqlDbContextOptions]
-                    public class SalesContext() : DRN.Framework.EntityFramework.Context.DrnContext<SalesContext>(null);
-                    """, path: "SalesContext.cs"),
-                CSharpSyntaxTree.ParseText("""
-                    using DRN.Framework.SharedKernel.Attributes;
-                    namespace Sample.Infra.Databases.Other;
-                    public class InvalidContextNpgsqlDbContextOptionsAttribute : DRN.Framework.EntityFramework.Attributes.NpgsqlDbContextOptionsAttribute;
-                    [InvalidContextNpgsqlDbContextOptions]
-                    public class InvalidContext() : DRN.Framework.EntityFramework.Context.DrnContext<InvalidContext>(null);
-                    """, path: "InvalidContext.cs"));
-        const string configName = "Sample.Infra.Databases.Other.Configurations.OrderConfig";
-        string[] contexts = invalidFirst
-            ? ["Sample.Infra.Databases.Other.InvalidContext", "Sample.Infra.Databases.QA.QAContext", "Sample.Infra.Databases.Sales.SalesContext"]
-            : ["Sample.Infra.Databases.QA.QAContext", "Sample.Infra.Databases.Sales.SalesContext", "Sample.Infra.Databases.Other.InvalidContext"];
-        var inputs = ImmutableArray.CreateBuilder<ConventionInput>();
-        inputs.Add(PathInput("Config.cs", "Databases/Other/Configurations/Config.cs"));
-        inputs.Add(PathInput("QAContext.cs", "Databases/QA/QAContext.cs"));
-        inputs.Add(PathInput("SalesContext.cs", "Databases/Sales/SalesContext.cs"));
-        inputs.Add(PathInput("InvalidContext.cs", "Databases/Other/InvalidContext.cs"));
-        inputs.Add(new ConventionInput("Context", "Sample.Infra.Databases.Other.InvalidContext",
-            ImmutableDictionary<string, string>.Empty.Add("Repositories", "Databases/Other/Repositories"), Location.None));
-        inputs.Add(new ConventionInput("Context", "Sample.Infra.Databases.Other.InvalidContext",
-            ImmutableDictionary<string, string>.Empty.Add("Repositories", "Other/Repositories"), Location.None));
-        foreach (var contextName in contexts)
-            inputs.Add(new ConventionInput("Configuration", configName,
-                ImmutableDictionary<string, string>.Empty.Add("Context", contextName), Location.None));
-        var facts = Facts(compilation, inputs.ToImmutable());
-        ConventionInfrastructureAnalysis.Analyze(facts);
-        facts.Diagnostics.Where(item => item.Id == "DRNSTRUCTURE006").Should().BeEmpty();
     }
 
     [Theory]

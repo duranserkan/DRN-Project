@@ -78,7 +78,6 @@ internal static class ConventionBoundaryAnalysis
         var role = facts.Role(type).Role;
         if (role.Length == 0) return;
         var isDomainService = facts.Symbols.IsKnown(type, facts.Symbols.DomainService, facts.Cancellation);
-        if (facts.IsNeutralValue(type) && !isDomainService) return;
         var classification = ClassifyImplementationRole(facts, type);
         if (classification is null && HasDomainServiceName(type, role) && type.TypeKind == TypeKind.Class && !type.IsAbstract &&
             !type.IsStatic && !facts.Symbols.IsOpen(type, facts.Cancellation) &&
@@ -94,7 +93,7 @@ internal static class ConventionBoundaryAnalysis
     }
 
     internal static bool IsNamedDomainService(ConventionFacts facts, INamedTypeSymbol type, string role) =>
-        HasDomainServiceName(type, role) && !facts.IsNeutralValue(type) && ClassifyImplementationRole(facts, type) is null;
+        HasDomainServiceName(type, role) && ClassifyImplementationRole(facts, type) is null;
 
     private static bool HasDomainServiceName(INamedTypeSymbol type, string role) =>
         role == ConventionArchitecture.Domain && type.Name.Length > "Service".Length &&
@@ -378,9 +377,7 @@ internal static class ConventionBoundaryAnalysis
         named.TypeKind is not TypeKind.Enum &&
         (facts.IsLocal(named) ||
          facts.Symbols.IsKnown(named, facts.Symbols.Dto, facts.Cancellation) ||
-         facts.IsNeutralValue(named) ||
-         facts.Role(named).Role is ConventionArchitecture.Contract or ConventionArchitecture.Domain or
-             ConventionArchitecture.Infra or ConventionArchitecture.Application or ConventionArchitecture.Hosted);
+         facts.Role(named).Role.Length != 0);
 
     private static bool HasPublicAccessor(IPropertySymbol property) =>
         property.GetMethod?.DeclaredAccessibility == Accessibility.Public ||

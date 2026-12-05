@@ -78,7 +78,7 @@ public sealed class ConventionBoundaryTests
             namespace Sample.Domain.QA;
             public abstract class Order : AggregateRoot;
             public class ManagedService : SourceKnownEntity { public override Dto ToDto() => new(this); }
-            public sealed record PostalService(string Code);
+            public sealed record PostalCode(string Code);
             public class PricingService<T>;
             public class OrderService(ISourceKnownRepository<Order> repository) : ISourceKnownService<Order>
             {
@@ -90,10 +90,8 @@ public sealed class ConventionBoundaryTests
             }
             """).WithAssemblyName("Sample.Domain");
         compilation.AssertNoCompilerErrors();
-        var neutralValue = new ConventionInput("Ownership", "Sample.Domain.QA.PostalService",
-            ImmutableDictionary<string, string>.Empty.Add("Kind", "Value"), Location.None);
         var facts = new ConventionFacts(compilation, new(true, "Sample.Domain", "Domain", "Sample.Domain", "Sample.Domain", []),
-            new([neutralValue], []), AnalyzerTestCompilation.EmptyOptionsProvider, CancellationToken.None);
+            new([], []), AnalyzerTestCompilation.EmptyOptionsProvider, CancellationToken.None);
         ConventionBoundaryAnalysis.Analyze(facts);
         facts.Diagnostics.Should().NotContain(item => item.Id == "DRNARCHITECTURE008");
         facts.Diagnostics.Where(item => item.Id == "DRNARCHITECTURE007")
@@ -398,10 +396,8 @@ public sealed class ConventionBoundaryTests
             .Which.Properties["Consumer"].Should().Be("M:Sample.Domain.Billing.Reader.Other");
     }
 
-    [Theory]
-    [DataInline(false)]
-    [DataInline(true)]
-    public void Fully_Generated_Types_Should_Require_A_Related_User_Input_To_Report(bool declaredOwner)
+    [Fact]
+    public void Fully_Generated_Types_Without_A_Handwritten_Consumer_Should_Be_Skipped()
     {
         var compilation = GeneratedCompilation("""
             namespace Sample.Domain.QA { public class User : DRN.Framework.SharedKernel.Domain.SourceKnownEntity { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); } }
@@ -412,20 +408,11 @@ public sealed class ConventionBoundaryTests
                 public class Reader { public Sample.Domain.QA.User Read() => new(); }
             }
             """);
-        var input = new ConventionInput("Ownership", "Sample.Domain.Billing.Reader",
-            ImmutableDictionary<string, string>.Empty.Add("Kind", "Entity"),
-            Location.Create("DrnConventionInputs.g.cs", new(0, 1), new(new(0, 0), new(0, 1))));
         var facts = new ConventionFacts(compilation, new(true, "Sample.Domain", "Domain", "Sample.Domain", compilation.AssemblyName!, []),
-            new(declaredOwner ? [input] : [], []), AnalyzerTestCompilation.EmptyOptionsProvider, CancellationToken.None);
+            new([], []), AnalyzerTestCompilation.EmptyOptionsProvider, CancellationToken.None);
         ConventionBoundaryAnalysis.Analyze(facts);
         var diagnostics = facts.Diagnostics.Where(item => item.Id == "DRNOWNERSHIP002").ToArray();
-        diagnostics.Should().HaveCount(declaredOwner ? 1 : 0);
-        if (declaredOwner)
-        {
-            diagnostics[0].Location.Kind.Should().Be(LocationKind.ExternalFile);
-            diagnostics[0].Properties["Consumer"].Should().Be("T:Sample.Domain.Billing.Reader");
-            diagnostics[0].AdditionalLocations.Should().NotBeEmpty();
-        }
+        diagnostics.Should().BeEmpty();
     }
 
     [Theory]
@@ -1102,8 +1089,7 @@ public sealed class ConventionBoundaryTests
             exposed + "'; expose an explicit Contract Request/Response or value model.");
         diagnostic.Location.SourceTree!.GetText().ToString(diagnostic.Location.SourceSpan).Should().Be("Payload");
         diagnostic.Properties["Target"].Should().Be("P:Sample.Contract.QA.Response.Payload");
-        diagnostic.AdditionalLocations.Should().ContainSingle().Which.SourceTree!.GetText()
-            .ToString(diagnostic.AdditionalLocations.Single().SourceSpan).Should().Be("User");
+        diagnostic.AdditionalLocations.Should().BeEmpty("the exposed entity belongs to the referenced Domain assembly");
     }
 
     [Fact]
@@ -1172,14 +1158,11 @@ public sealed class ConventionBoundaryTests
     [Theory]
     [DataInline(false)]
     [DataInline(true)]
-    public void Explicit_Neutral_Referenced_Value_Should_Be_Traversed_Without_Exempting_Nested_Persistence(bool exposesEntity)
+    public void Referenced_Utility_Value_Should_Be_Traversed_Without_Exempting_Nested_Persistence(bool exposesEntity)
     {
         var dependency = Compilation($$"""
             [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "Shared.Utils")]
             [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.RootNamespace", "Shared.Utils")]
-            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Shared.Utils.Value.Subdomain", "Shared")]
-            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Shared.Utils.Value.Kind", "Value")]
-            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Shared.Utils.Value.Reason", "Reviewed neutral transport value.")]
             namespace Shared.Utils;
             public class Entity : DRN.Framework.SharedKernel.Domain.SourceKnownEntity { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
             public class Value { public {{(exposesEntity ? "Entity" : "System.Guid?")}} Data { get; init; } }
@@ -1448,17 +1431,15 @@ public sealed class ConventionBoundaryTests
 
     private static ConventionFacts ContractFacts(string source)
     {
-        var compilation = Compilation(source).AddSyntaxTrees(CSharpSyntaxTree.ParseText("""
-            global using Sample.Domain.QA;
+        var domain = Compilation("""
             namespace Sample.Domain.QA;
             public class User : DRN.Framework.SharedKernel.Domain.SourceKnownEntity { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
             public class Order : DRN.Framework.SharedKernel.Domain.AggregateRoot { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
-            """, path: "Entities.cs"));
+            """).WithAssemblyName("Sample.Domain");
+        var compilation = Compilation("global using Sample.Domain.QA;\n" + source).AddReferences(domain.ToMetadataReference());
         compilation.AssertNoCompilerErrors();
-        var domain = new ConventionInput("Role", "Domain", ImmutableDictionary<string, string>.Empty
-            .Add("NamespacePrefix", "Sample.Domain").Add("LogicalPathPrefix", "Domain"), Location.None);
         return new(compilation, new(true, "Sample.Contract", "Contract", "Sample.Contract", compilation.AssemblyName!, []),
-            new([domain], []), AnalyzerTestCompilation.EmptyOptionsProvider, CancellationToken.None);
+            new([], []), AnalyzerTestCompilation.EmptyOptionsProvider, CancellationToken.None);
     }
 
     private static ConventionFacts Facts(string source, string role = "Domain")

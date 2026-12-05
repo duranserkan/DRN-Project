@@ -103,7 +103,7 @@ internal static class ConventionAggregateRepositoryAnalysis
                 facts.Role(context).Role != ConventionArchitecture.Infra || !facts.Symbols.IsContext(context, facts.Cancellation))
                 continue;
             var location = facts.Location(context);
-            if (location == Location.None || facts.HasInvalidContext(context)) continue;
+            if (location == Location.None) continue;
             var model = ConventionPersistenceAnalysis.GetModel(facts, context);
             CollectContextEntities(facts, context, model, configurations ??= IndexConfigurations(facts), assigned, selectedConfigurations);
             if (assigned.Count == 0) continue;

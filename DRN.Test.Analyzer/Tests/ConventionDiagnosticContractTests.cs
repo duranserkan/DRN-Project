@@ -521,7 +521,7 @@ public sealed class ConventionDiagnosticContractTests
         return id switch
         {
             "DRNCONVENTIONINPUT001" => new("Infra", infra + Context.Replace("BODY", "", StringComparison.Ordinal).Replace("QAContext", "QAReadContext", StringComparison.Ordinal),
-                [Input("Context", "Sample.Infra.QA.QAReadContext", ("Repositories", "Databases/QA/Repositories"), ("Migrations", "Databases/QA/Migrations"))],
+                [],
                 "T:Sample.Infra.QA.QAReadContext", "QAReadContext",
                 "Convention input 'QAReadContext:Subdomain' is inconsistent with subdomain 'QA'. Use subdomain 'QA' with context 'QAContext' or 'QADbContext', or subdomain 'QARead' with context 'QAReadContext'. Align the namespace and folder.", ConventionContextAnalysis.Analyze),
             "DRNOWNERSHIP001" => new("Domain", """
@@ -533,16 +533,16 @@ public sealed class ConventionDiagnosticContractTests
                 [Input("Path", "ContractFixture.cs", ("LogicalPath", "Other/Category.cs"))], "T:Sample.Domain.QA.Category", "Category",
                 "'Category' belongs in 'Other' with namespace 'Sample.Domain.Other'; current logical placement conflicts.", ConventionOwnershipAnalysis.Analyze),
             "DRNSTRUCTURE002" => new("Infra", infra + Context.Replace("BODY", "", StringComparison.Ordinal).Replace("QAContext", "Store", StringComparison.Ordinal),
-                [Input("Context", "Sample.Infra.QA.Store", ("Repositories", "Databases/QA/Repositories"), ("Migrations", "Databases/QA/Migrations"))],
+                [],
                 "T:Sample.Infra.QA.Store", "Store", "Context 'Store' must have a nonempty name ending in 'Context'.", ConventionContextAnalysis.Analyze),
             "DRNPERSISTENCE001" => new("Infra", infra + "public class QAContext() : DRN.Framework.EntityFramework.Context.DrnContext<QAContext>(null);",
-                [Input("Context", "Sample.Infra.QA.QAContext", ("Repositories", "Databases/QA/Repositories"), ("Migrations", "Databases/QA/Migrations"))],
+                [],
                 "T:Sample.Infra.QA.QAContext", "QAContext", "Context 'QAContext' needs the options constructor required by its declared registration/design-time path.", ConventionContextAnalysis.Analyze),
             "DRNPERSISTENCE002" => new("Infra", infra + Context.Replace("BODY", "", StringComparison.Ordinal).Replace(": base(options)", ": base(null)", StringComparison.Ordinal),
-                [Input("Context", "Sample.Infra.QA.QAContext", ("Repositories", "Databases/QA/Repositories"), ("Migrations", "Databases/QA/Migrations"))],
-                "T:Sample.Infra.QA.QAContext", "QAContext", "Context 'QAContext' has no established Npgsql setup on its declared DRN configuration path; provide or declare the supported setup.", ConventionContextAnalysis.Analyze),
+                [],
+                "T:Sample.Infra.QA.QAContext", "QAContext", "Context 'QAContext' discards the provider options supplied by its DRN construction path.", ConventionContextAnalysis.Analyze),
             "DRNPERSISTENCE003" => new("Infra", infra + Context.Replace("BODY", "protected override void OnModelCreating(Microsoft.EntityFrameworkCore.ModelBuilder model) { }", StringComparison.Ordinal),
-                [Input("Context", "Sample.Infra.QA.QAContext", ("Repositories", "Databases/QA/Repositories"), ("Migrations", "Databases/QA/Migrations"))],
+                [],
                 "M:Sample.Infra.QA.QAContext.OnModelCreating(Microsoft.EntityFrameworkCore.ModelBuilder)", "OnModelCreating",
                 "Override 'OnModelCreating' has a proven path that omits the required base model configuration.", ConventionContextAnalysis.Analyze),
             "DRNPERSISTENCE004" => new("Infra", infra + """
@@ -556,12 +556,12 @@ public sealed class ConventionDiagnosticContractTests
                     public CategoryConfiguration(int dependency) { }
                     public void Configure(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<Category> builder) { }
                 }
-                """, [Input("Configuration", "Sample.Infra.QA.CategoryConfiguration", ("Context", "Sample.Infra.QA.QAContext"))],
+                """, [],
                 "T:Sample.Infra.QA.CategoryConfiguration", "CategoryConfiguration",
                 "Configuration 'CategoryConfiguration' for 'Category' is not discoverable by context 'QAContext'; use its configuration namespace/assembly or an explicit supported application path.", ConventionPersistenceAnalysis.Analyze),
             "DRNSTRUCTURE003" => new("Infra", infra + Context.Replace("BODY", "public Microsoft.EntityFrameworkCore.DbSet<Category> Categories => Set<Category>();", StringComparison.Ordinal),
-                [Input("Context", "Sample.Infra.QA.QAContext", ("Repositories", "Other/Repositories"), ("Migrations", "Databases/QA/Migrations"))], "T:Sample.Infra.QA.QAContext", "input",
-                "Context 'QAContext' has no valid Repositories destination. Set Repositories=\"Databases/QA/Repositories\" on its DrnConventionContext item, or provide a Reason for an alternate destination.", ConventionContextAnalysis.Analyze),
+                [], "T:Sample.Infra.QA.QAContext", "QAContext",
+                "Align context 'QAContext' and its Repositories artifacts with the conventional destination 'Databases/QA/Repositories'.", ConventionContextAnalysis.Analyze),
             "DRNREPOSITORY001" => new("Infra", infra + """
                 [DRN.Framework.EntityFramework.Attributes.SourceKnownPersistence(typeof(Category), Inclusion = DRN.Framework.EntityFramework.Attributes.SourceKnownPersistenceInclusion.Exclude)]
                 """ + Context.Replace("BODY", "", StringComparison.Ordinal) + """
@@ -573,12 +573,15 @@ public sealed class ConventionDiagnosticContractTests
                 public interface ICategoryService : ISourceKnownService<Category>;
                 [DRN.Framework.Utils.DependencyInjection.Attributes.ScopedWithKey<ICategoryService>("read")]
                 public class CategoryService : ICategoryService { public ISourceKnownRepository<Category> Repository => null!; }
+                [DRN.Framework.Utils.DependencyInjection.Attributes.Scoped<IConsumer>]
+                public class Consumer([FromKeyedServices("write")] ICategoryService service) : IConsumer { public void Run() { } }
+                public interface IConsumer { void Run(); }
                 public static class Module
                 {
                     public static void Register(IServiceCollection services) => services.AddServicesWithAttributes(typeof(Module).Assembly);
                 }
-                """, [Input("Registration", "Sample.Application.QA.CategoryService", ("Service", "Sample.Application.QA.ICategoryService"))],
-                "T:Sample.Application.QA.CategoryService", "input",
+                """, [],
+                "T:Sample.Application.QA.CategoryService", "CategoryService",
                 "'CategoryService' has no effective registration for declared service 'Sample.Application.QA.ICategoryService' on the supported composition path.", ConventionRegistrationAnalysis.Analyze),
             "DRNREPOSITORY002" => new("Application", application + """
                 public class Other : AggregateRoot { public override Dto ToDto() => new(this); }
@@ -644,9 +647,9 @@ public sealed class ConventionDiagnosticContractTests
                         protected override void BuildModel(Microsoft.EntityFrameworkCore.ModelBuilder builder) { }
                     }
                 }
-                """, [Input("Context", "Sample.Infra.QA.QAContext", ("Migrations", "Elsewhere/Migrations"))],
-                "T:Sample.Infra.QA.Migrations.QASnapshot", "input",
-                "Migration artifact 'QASnapshot' identifies context 'QAContext' inconsistently with declared destination 'Sample.Infra:Elsewhere/Migrations'.", ConventionPersistenceAnalysis.Analyze),
+                """, [],
+                "T:Sample.Infra.QA.Migrations.QASnapshot", "QASnapshot",
+                "Migration artifact 'QASnapshot' identifies context 'QAContext' inconsistently with conventional destination 'Sample.Infra:Databases/QA/Migrations'.", ConventionPersistenceAnalysis.Analyze),
             "DRNOWNERSHIP002" => new("Domain", """
                 namespace Sample.Domain.QA { public class OtherTarget; public class Category : DRN.Framework.SharedKernel.Domain.AggregateRoot { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); } }
                 namespace Sample.Domain.Billing { public class Reader { public Sample.Domain.QA.Category Entity => null!; } }

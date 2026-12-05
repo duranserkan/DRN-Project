@@ -237,21 +237,6 @@ public sealed class RepositoryPairRefactoringTests
         (await Actions(current, bundles: true)).Should().HaveCount(offered ? 1 : 0);
     }
 
-    [Fact]
-    public async Task Producer_Role_Override_Should_Decline_Pair_And_Bundle()
-    {
-        using var workspace = new AdhocWorkspace();
-        var entity = CreateDocuments(workspace);
-        var domain = entity.Project.AddDocument("AssemblyInfo.cs",
-            """[assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Role.Domain", "Sample.Domain")]""",
-            filePath: SourcePath("Sample.Domain/Properties/AssemblyInfo.cs")).Project;
-        workspace.TryApplyChanges(domain.Solution).Should().BeTrue();
-        var current = workspace.CurrentSolution.GetDocument(entity.Id)!;
-        (await current.Project.GetCompilationAsync())!.AssertNoCompilerErrors();
-        (await Actions(current)).Should().BeEmpty();
-        (await Actions(current, bundles: true)).Should().BeEmpty();
-    }
-
     [Theory]
     [DataInlineUnit(false, true)]
     [DataInlineUnit(false, false)]
@@ -306,23 +291,11 @@ public sealed class RepositoryPairRefactoringTests
         (await Actions(current, bundles: true)).Should().HaveCount(expectedCount);
     }
 
-    [Theory]
-    [DataInlineUnit(false)]
-    [DataInlineUnit(true)]
-    public async Task Conventional_Repository_Destination_Should_Not_Require_Explicit_Metadata(bool contextRecord)
+    [Fact]
+    public async Task Conventional_Repository_Destination_Should_Not_Require_Explicit_Metadata()
     {
         using var workspace = new AdhocWorkspace();
         var entity = CreateDocuments(workspace, destination: false);
-        if (contextRecord)
-        {
-            var infra = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Infra");
-            var input = infra.AddAdditionalDocument("DrnConventionInputs.g.cs", """
-                [assembly: DRN.Conventions.Version("1")]
-                [assembly: DRN.Conventions.Context("Sample.Infra.Databases.QA.QAContext", Migrations = "Databases/QA/Migrations")]
-                """);
-            workspace.TryApplyChanges(input.Project.Solution).Should().BeTrue();
-            entity = workspace.CurrentSolution.GetDocument(entity.Id)!;
-        }
         var action = (await Actions(entity)).Should().ContainSingle().Which;
         var changed = await action.GetChangedSolutionAsync();
         var implementation = changed.Projects.Single(project => project.Name == "Sample.Infra")
@@ -392,24 +365,6 @@ public sealed class RepositoryPairRefactoringTests
         actions.Should().BeEmpty();
     }
 
-    [Theory]
-    [DataInlineUnit("Entity", true)]
-    [DataInlineUnit("Value", false)]
-    public async Task Infra_Classification_Should_Permit_Only_An_Entity_For_Repository_Generation(string kind, bool offered)
-    {
-        using var workspace = new AdhocWorkspace();
-        var entity = CreateDocuments(workspace, destination: false);
-        var infra = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Infra");
-        var inputs = infra.AddAdditionalDocument("DrnConventionInputs.g.cs", $$"""
-            [assembly: DRN.Conventions.Version("1")]
-            [assembly: DRN.Conventions.Ownership("Sample.Domain.QA.Order.OrderEntity", Kind = "{{kind}}")]
-            """);
-        workspace.TryApplyChanges(inputs.Project.Solution).Should().BeTrue();
-        var current = workspace.CurrentSolution.GetDocument(entity.Id)!;
-        (await Actions(current)).Should().HaveCount(offered ? 1 : 0);
-        (await Actions(current, bundles: true)).Should().HaveCount(offered ? 1 : 0);
-    }
-
     [Fact]
     public async Task Unmapped_Cqrs_Context_Should_Not_Become_An_Implicit_Ownership_Choice()
     {
@@ -454,21 +409,6 @@ public sealed class RepositoryPairRefactoringTests
     }
 
     [Theory]
-    [DataInlineUnit("[assembly: DRN.Conventions.Role(\"Infra\", NamespacePrefix = \"Sample.Infra\", LogicalPathPrefix = \"Storage\")]")]
-    [DataInlineUnit("[assembly: DRN.Conventions.Ownership(\"Sample.Infra.Databases.QA.QAContext\", Subdomain = \"Billing\", Reason = \"Reviewed ownership alias\")]")]
-    public async Task Split_Roles_Or_Conflicting_Ownership_Should_Not_Use_Default_Pair_Placement(string record)
-    {
-        using var workspace = new AdhocWorkspace();
-        var entity = CreateDocuments(workspace);
-        var infra = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Infra");
-        var inputs = infra.AdditionalDocuments.Single();
-        var text = (await inputs.GetTextAsync()).ToString();
-        var changed = infra.Solution.WithAdditionalDocumentText(inputs.Id, SourceText.From(text + "\n" + record));
-        workspace.TryApplyChanges(changed).Should().BeTrue();
-        (await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!)).Should().BeEmpty();
-    }
-
-    [Theory]
     [DataInlineUnit("Sample.Domain", "namespace Sample.Domain.QA.Order.IOrderRepository { public class Detail; }")]
     [DataInlineUnit("Sample.Infra", "namespace Sample.Infra.Databases.QA.Repositories.OrderRepository { public class Detail; }")]
     [DataInlineUnit("Sample.Infra", "namespace Sample.Infra.Databases.QA { public class Repositories; }")]
@@ -480,57 +420,6 @@ public sealed class RepositoryPairRefactoringTests
         var project = workspace.CurrentSolution.Projects.Single(item => item.Name == projectName);
         var changed = project.AddDocument("Legacy.cs", collision).Project.Solution;
         workspace.TryApplyChanges(changed).Should().BeTrue();
-        var current = workspace.CurrentSolution.GetDocument(entity.Id)!;
-        (await Actions(current)).Should().BeEmpty();
-        (await Actions(current, bundles: true)).Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task Identical_Concatenated_Context_Records_Should_Preserve_Repository_Destination()
-    {
-        using var workspace = new AdhocWorkspace();
-        var entity = CreateDocuments(workspace);
-        var infra = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Infra");
-        var input = infra.AdditionalDocuments.Single();
-        var text = await input.GetTextAsync();
-        var changed = infra.Solution.WithAdditionalDocumentText(input.Id, SourceText.From(text + """
-
-            [assembly: DRN.Conventions.Context(("Sample.Infra.Databases.QA." + "QAContext"), Repositories = ("Databases/QA/" + "Repositories"))]
-            """));
-        workspace.TryApplyChanges(changed).Should().BeTrue();
-        (await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!)).Should().ContainSingle();
-    }
-
-    [Fact]
-    public async Task Contradictory_Context_Destinations_Should_Block_Repository_Generation()
-    {
-        using var workspace = new AdhocWorkspace();
-        var entity = CreateDocuments(workspace);
-        var infra = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Infra");
-        var input = infra.AdditionalDocuments.Single();
-        var text = await input.GetTextAsync();
-        var changed = infra.Solution.WithAdditionalDocumentText(input.Id, SourceText.From(text + """
-
-            [assembly: DRN.Conventions.Context("Sample.Infra.Databases.QA.QAContext", Repositories = "Other/Repositories")]
-            """));
-        workspace.TryApplyChanges(changed).Should().BeTrue();
-        (await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!)).Should().BeEmpty();
-    }
-
-    [Theory]
-    [DataInlineUnit("Databases/QA")]
-    [DataInlineUnit("Databases/QA/Order")]
-    [DataInlineUnit("Databases/QA/Repositories/Order")]
-    public async Task Context_Metadata_Should_Not_Redirect_A_Pair_Outside_The_Flat_Repository_Folder(string destination)
-    {
-        using var workspace = new AdhocWorkspace();
-        var entity = CreateDocuments(workspace, destination: false);
-        var infra = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Infra");
-        var input = infra.AddAdditionalDocument("DrnConventionInputs.g.cs", $$"""
-            [assembly: DRN.Conventions.Version("1")]
-            [assembly: DRN.Conventions.Context("Sample.Infra.Databases.QA.QAContext", Repositories = "{{destination}}", Reason = "Legacy repository layout")]
-            """);
-        workspace.TryApplyChanges(input.Project.Solution).Should().BeTrue();
         var current = workspace.CurrentSolution.GetDocument(entity.Id)!;
         (await Actions(current)).Should().BeEmpty();
         (await Actions(current, bundles: true)).Should().BeEmpty();
@@ -674,24 +563,6 @@ public sealed class RepositoryPairRefactoringTests
     }
 
     [Theory]
-    [DataInlineUnit("Domain = \"Sample\", Subdomain = \"QA\"")]
-    [DataInlineUnit("Domain = \"Other\", Subdomain = \"QA\", Reason = \"Other domain\"")]
-    [DataInlineUnit("Domain = \"Sample\"")]
-    public async Task Context_Input_Domain_Should_Be_Validated_For_Repository_Pair(string extraFields)
-    {
-        using var workspace = new AdhocWorkspace();
-        var entity = CreateDocuments(workspace, destination: false);
-        (await Actions(entity)).Should().ContainSingle();
-        var infra = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Infra");
-        var input = infra.AddAdditionalDocument("DrnConventionInputs.g.cs", $$"""
-            [assembly: DRN.Conventions.Version("1")]
-            [assembly: DRN.Conventions.Context("Sample.Infra.Databases.QA.QAContext", Repositories = "Databases/QA/Repositories", {{extraFields}})]
-            """, filePath: SourcePath("Sample.Infra/obj/DrnConventionInputs.g.cs"));
-        workspace.TryApplyChanges(input.Project.Solution).Should().BeTrue();
-        (await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!)).Should().BeEmpty();
-    }
-
-    [Theory]
     [DataInlineUnit("More.g.cs", true)]
     [DataInlineUnit("More.cs", false)]
     public async Task Generated_Entity_Partials_Should_Not_Block_Repository_Pair_Or_Bundle(string partFile, bool offered)
@@ -717,25 +588,6 @@ public sealed class RepositoryPairRefactoringTests
         var changed = await bundleActions.Should().ContainSingle().Which.GetChangedSolutionAsync();
         foreach (var project in changed.Projects)
             (await project.GetCompilationAsync())!.AssertNoCompilerErrors();
-    }
-
-    [Theory]
-    [DataInlineUnit("Entity", true)]
-    [DataInlineUnit("Value", false)]
-    public async Task Context_Declared_As_Value_Should_Decline_Repository_Pair(string kind, bool offered)
-    {
-        using var workspace = new AdhocWorkspace();
-        var entity = CreateDocuments(workspace, destination: false);
-        (await Actions(entity)).Should().ContainSingle();
-        var infra = workspace.CurrentSolution.Projects.Single(project => project.Name == "Sample.Infra");
-        var input = infra.AddAdditionalDocument("DrnConventionInputs.g.cs", $$"""
-            [assembly: DRN.Conventions.Version("1")]
-            [assembly: DRN.Conventions.Ownership("Sample.Infra.Databases.QA.QAContext", Kind = "{{kind}}")]
-            """, filePath: SourcePath("Sample.Infra/obj/DrnConventionInputs.g.cs"));
-        workspace.TryApplyChanges(input.Project.Solution).Should().BeTrue();
-        var actions = await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!);
-        if (offered) actions.Should().ContainSingle();
-        else actions.Should().BeEmpty();
     }
 
     [Theory]
@@ -792,7 +644,6 @@ public sealed class RepositoryPairRefactoringTests
         var infra = AddInfraProject(workspace, infraName, domain.Id);
         var contexts = cqrs ? new[] { ("ReadContext", "Databases.QA", "Databases/QA"), ("WriteContext", "Databases.QA", "Databases/QA") }
             : new[] { (contextName, "Databases.QA", "Databases/QA") };
-        var records = new List<string> { "[assembly: DRN.Conventions.Version(\"1\")]" };
         foreach (var (name, ns, path) in contexts)
         {
             var member = membership ? "public Microsoft.EntityFrameworkCore.DbSet<Sample.Domain.QA.Order.OrderEntity> Orders { get; set; }" : "";
@@ -805,11 +656,9 @@ public sealed class RepositoryPairRefactoringTests
                     {{contextMembers}}
                 }
                 """, filePath: SourcePath(infraName, path, name + ".cs")).Project;
-            records.Add("[assembly: DRN.Conventions.Context(\"" + infraName + "." + ns + "." + name + "\", Repositories = \"" + path +
-                        "/Repositories\"" + (cqrs ? ", Subdomain = \"QA\", Reason = \"CQRS context in QA.\"" : "") + ")]");
         }
         if (destination)
-            infra = infra.AddAdditionalDocument("DrnConventionInputs.g.cs", string.Join("\n", records),
+            infra = infra.AddAdditionalDocument("DrnConventionInputs.g.cs", """[assembly: DRN.Conventions.Version("1")]""",
                 filePath: SourcePath(infraName, "obj/DrnConventionInputs.g.cs")).Project;
         workspace.TryApplyChanges(infra.Solution).Should().BeTrue();
         return workspace.CurrentSolution.GetDocument(entity.Id)!;

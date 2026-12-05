@@ -14,7 +14,7 @@ For EF convention diagnostics (`DRNPERSISTENCE*`, `DRNSTRUCTURE002`/`003`/`006`/
 ## DrnContext Pattern
 
 - Concrete application EF contexts implement `IDrnContext` (directly or through `DrnContext<TContext>` / `DrnContextIdentity`).
-- Place contexts and their custom options attributes directly in `Databases/<owner>/`. Use flat `Configurations/` (`*Config`), `Repositories/` (`*Repository`), and `Migrations/` directories underneath.
+- Place contexts and their custom options attributes directly in `Databases/<owner>/`. Use flat `Configurations/` (`*Config`), `Repositories/` (`*Repository`), and `Migrations/` directories underneath. Keep migrations and snapshots in the associated context assembly. Use model-building code or `[SourceKnownPersistence]` for entity membership evidence.
 - Match context names to their inferred owner using `Context` or `DbContext` (`<Subdomain>Context`, `<Subdomain>DbContext`, or in `Folders` layout `<Domain><Subdomain>Context` / `<Domain><Subdomain>DbContext`).
 - Expose only `AggregateRoot` descendants via instance `DbSet<TEntity>` properties on `DrnContext<TContext>` (excludes `DrnContextIdentity`). Keep child entities behind aggregate boundaries.
 - Provide both `public OrdersContext(DbContextOptions<OrdersContext> options) : base(options)` and parameterless `public OrdersContext() : base(null)` for DRN design-time factories.

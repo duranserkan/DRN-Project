@@ -73,17 +73,13 @@ public sealed class ConventionDomainOwnershipAndEnumTests
     }
 
     [Theory]
-    [DataInlineUnit("Sample.Domain", "Invalid", "")]
-    [DataInlineUnit("Sample.Domain", "Folders", "QA")]
-    [DataInlineUnit("Domain", "", "")]
+    [DataInlineUnit("Sample.Domain", "Invalid")]
+    [DataInlineUnit("Domain", "")]
     public void Ambiguous_Or_Invalid_Domain_Layout_Configuration_Should_Report_DRNCONVENTIONINPUT001(
-        string projectName, string layout, string domain)
+        string projectName, string layout)
     {
         var compilation = Compilation($"namespace {projectName}.QA.Order; public class OrderEntity;").WithAssemblyName(projectName);
-        var entries = new List<(string, string)>();
-        if (layout.Length > 0) entries.Add(("DrnDomainLayout", layout));
-        if (domain.Length > 0) entries.Add(("DrnDomain", domain));
-        var options = Options(projectName, [.. entries]);
+        var options = Options(projectName, ("DrnDomainLayout", layout));
         var project = ConventionProject.Read(compilation, options.GlobalOptions);
         project.Diagnostics.Should().Contain(d => d.Id == "DRNCONVENTIONINPUT001");
     }
@@ -185,10 +181,10 @@ public sealed class ConventionDomainOwnershipAndEnumTests
 
         var options = Options("Sample.Domain");
         var project = ConventionProject.Read(compilation, options.GlobalOptions);
-        var badOwnership = new ConventionInput("Ownership", "Sample.Domain.MissingType",
+        var badAlias = new ConventionInput("SubdomainAlias", "QA",
             ImmutableDictionary<string, string>.Empty.Add("Subdomain", "QA"), Location.None);
         var facts = new ConventionFacts(compilation, project,
-            new([PathInput("SampleEntityTypes.cs", "SampleEntityTypes.cs"), badOwnership], []), options, CancellationToken.None);
+            new([PathInput("SampleEntityTypes.cs", "SampleEntityTypes.cs"), badAlias], []), options, CancellationToken.None);
         ConventionOwnershipAnalysis.Analyze(facts);
         ConventionFolderStructureAnalysis.Analyze(facts);
         facts.Diagnostics.Should().Contain(d => d.Id == "DRNCONVENTIONINPUT001");
@@ -204,7 +200,7 @@ public sealed class ConventionDomainOwnershipAndEnumTests
     }
 
     [Fact]
-    public void Invalid_Folder_Inputs_Paths_And_Roles_Should_Suppress_DRNOWNERSHIP004()
+    public void Invalid_Folder_Inputs_And_Paths_Should_Suppress_DRNOWNERSHIP004()
     {
         var compilation = Compilation("""
             using DRN.Framework.SharedKernel.Attributes;
@@ -243,29 +239,6 @@ public sealed class ConventionDomainOwnershipAndEnumTests
         ConventionFolderStructureAnalysis.Analyze(invalidPathFacts);
         invalidPathFacts.Diagnostics.Should().Contain(d => d.Id == "DRNCONVENTIONINPUT001");
         invalidPathFacts.Diagnostics.Should().NotContain(d => d.Id == "DRNOWNERSHIP004");
-
-        var invalidRole = new ConventionInput("Role", "Domain", ImmutableDictionary<string, string>.Empty
-            .Add("NamespacePrefix", "Sample.Domain.QA")
-            .Add("LogicalPathPrefix", "/invalid"), Location.None);
-        var invalidRoleFacts = new ConventionFacts(compilation, project,
-            new([PathInput("SampleEntityTypes.cs", "SampleEntityTypes.cs"), PathInput("QA/Order/OrderEntity.cs", "QA/Order/OrderEntity.cs"), invalidRole], []),
-            options, CancellationToken.None);
-        ConventionFolderStructureAnalysis.Analyze(invalidRoleFacts);
-        invalidRoleFacts.Diagnostics.Should().Contain(d => d.Id == "DRNCONVENTIONINPUT001");
-        invalidRoleFacts.Diagnostics.Should().NotContain(d => d.Id == "DRNOWNERSHIP004");
-
-        var firstRole = new ConventionInput("Role", "Domain", ImmutableDictionary<string, string>.Empty
-            .Add("NamespacePrefix", "Sample.Domain.QA")
-            .Add("LogicalPathPrefix", "QA"), Location.None);
-        var secondRole = new ConventionInput("Role", "Contract", ImmutableDictionary<string, string>.Empty
-            .Add("NamespacePrefix", "Sample.Domain.QA.Order")
-            .Add("LogicalPathPrefix", "QA/Order"), Location.None);
-        var overlapFacts = new ConventionFacts(compilation, project,
-            new([PathInput("SampleEntityTypes.cs", "SampleEntityTypes.cs"), PathInput("QA/Order/OrderEntity.cs", "QA/Order/OrderEntity.cs"), firstRole, secondRole], []),
-            options, CancellationToken.None);
-        ConventionFolderStructureAnalysis.Analyze(overlapFacts);
-        overlapFacts.Diagnostics.Should().Contain(d => d.Id == "DRNCONVENTIONINPUT001");
-        overlapFacts.Diagnostics.Should().NotContain(d => d.Id == "DRNOWNERSHIP004");
     }
 
     [Fact]
@@ -424,7 +397,7 @@ public sealed class ConventionDomainOwnershipAndEnumTests
     }
 
     [Fact]
-    public void Domain_Folder_Structure_Should_Reject_Stray_Root_Enums_Invalid_Shared_Types_And_Split_Role_Zero_Type_Files()
+    public void Domain_Folder_Structure_Should_Reject_Stray_Root_Enums_Invalid_Shared_Types()
     {
         var compilation = Compilation("""
             namespace Sample.Domain;
@@ -476,28 +449,6 @@ public sealed class ConventionDomainOwnershipAndEnumTests
             "T:Sample.Domain.QA._Shared.SharedHelpers",
             "T:Sample.Domain.QA._Shared.SharedPricingService",
             "T:Sample.Domain.QA._Shared.BoundWorker");
-
-        var split = Compilation("""
-            namespace Sample.Application.Domain.QA.Order;
-            public class OrderEntity : DRN.Framework.SharedKernel.Domain.AggregateRoot { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
-            """, "Domain/QA/Order/OrderEntity.cs")
-            .AddSyntaxTrees(CSharpSyntaxTree.ParseText("global using System.Linq;", path: "Domain/QA/BadUsings.cs"))
-            .WithAssemblyName("Sample.Application");
-        split.AssertNoCompilerErrors();
-        ConventionInput[] splitInputs =
-        [
-            new("Role", "Domain", ImmutableDictionary<string, string>.Empty
-                .Add("NamespacePrefix", "Sample.Application.Domain")
-                .Add("LogicalPathPrefix", "Domain"), Location.None),
-            PathInput("Domain/QA/Order/OrderEntity.cs", "Domain/QA/Order/OrderEntity.cs"),
-            PathInput("Domain/QA/BadUsings.cs", "Domain/QA/BadUsings.cs")
-        ];
-        var splitOptions = Options("Sample.Application");
-        var splitProject = ConventionProject.Read(split, splitOptions.GlobalOptions);
-        var splitFacts = new ConventionFacts(split, splitProject, new([.. splitInputs], []), splitOptions, CancellationToken.None);
-        ConventionFolderStructureAnalysis.Analyze(splitFacts);
-
-        splitFacts.Diagnostics.Should().ContainSingle().Which.Properties["Target"].Should().Be("Domain/QA/BadUsings.cs");
     }
 
     [Fact]
@@ -559,9 +510,6 @@ public sealed class ConventionDomainOwnershipAndEnumTests
         var domain = Compilation("""
             [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "QA.Domain")]
             [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.RootNamespace", "QA.Domain")]
-            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.QA.Domain.Legacy.BillingItem.Domain", "Billing")]
-            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.QA.Domain.Legacy.BillingItem.Subdomain", "QA")]
-            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.QA.Domain.Legacy.BillingItem.Reason", "Explicit billing owner.")]
             namespace QA.Domain.Legacy { public class BillingItem; }
             namespace QA.Domain.Order { public class OrderEntity : DRN.Framework.SharedKernel.Domain.AggregateRoot { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); } }
             """).WithAssemblyName("QA.Domain");
@@ -595,7 +543,7 @@ public sealed class ConventionDomainOwnershipAndEnumTests
         var invalidDomain = Compilation("""
             [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "Broken.Domain")]
             [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.RootNamespace", "Broken.Domain")]
-            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Broken.Domain.Legacy.InvalidItem.Kind", "Unsupported")]
+            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.DomainLayout", "Invalid")]
             namespace Broken.Domain.Legacy
             {
                 public class InvalidItem;
@@ -615,7 +563,7 @@ public sealed class ConventionDomainOwnershipAndEnumTests
         var brokenFacts = new ConventionFacts(brokenInfra, ConventionProject.Read(brokenInfra, brokenOptions.GlobalOptions),
             new([.. invalidRecords], []), brokenOptions, CancellationToken.None);
         ConventionDependencyAnalysis.Analyze(brokenFacts);
-        brokenFacts.Diagnostics.Select(d => d.Id).Should().BeEquivalentTo("DRNCONVENTIONINPUT001", "DRNOWNERSHIP003");
+        brokenFacts.Diagnostics.Select(d => d.Id).Should().BeEquivalentTo("DRNCONVENTIONINPUT001");
     }
 
     [Fact]
@@ -695,14 +643,11 @@ public sealed class ConventionDomainOwnershipAndEnumTests
     }
 
     [Fact]
-    public void Legacy_Per_Type_Metadata_Should_Not_Make_The_Project_Domain_Explicit()
+    public void Referenced_Context_Should_Inherit_The_Project_Domain()
     {
         var producer = Compilation("""
             [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "Sample.Infra")]
             [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.RootNamespace", "Sample.Infra")]
-            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Context.Sample.Infra.QA.QAContext.Subdomain", "QA")]
-            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Infra.QA.QAContext.Domain", "Sample")]
-            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Infra.QA.QAContext.Subdomain", "QA")]
             namespace Sample.Infra.QA;
             public class QAContext : Microsoft.EntityFrameworkCore.DbContext;
             """).WithAssemblyName("Sample.Infra").AddReferences(AnalyzerTestCompilation.EntityFrameworkReference);
@@ -721,7 +666,6 @@ public sealed class ConventionDomainOwnershipAndEnumTests
         owner.Should().NotBeNull();
         owner!.Domain.Should().Be("Sample");
         owner.Subdomain.Should().Be("QA");
-        owner.HasExplicitDomain.Should().BeFalse();
         facts.Diagnostics.Should().NotContain(d => d.Id == "DRNCONVENTIONINPUT001");
     }
 
@@ -1029,7 +973,7 @@ public sealed class ConventionDomainOwnershipAndEnumTests
     }
 
     [Fact]
-    public void Folder_Structure_Should_Ignore_Generated_Types_Defer_Missing_Paths_And_Isolate_Split_Role_Prefixes()
+    public void Folder_Structure_Should_Ignore_Generated_Types_Defer_Missing_Paths()
     {
         var generatedOnly = Compilation("""
             using DRN.Framework.SharedKernel.Attributes;
@@ -1088,34 +1032,6 @@ public sealed class ConventionDomainOwnershipAndEnumTests
         {
             ("DRNSTRUCTURE008", "T:Sample.Domain.QA.Stray"),
             ("DRNOWNERSHIP004", "Sample.Domain:Domain")
-        });
-
-        var split = Compilation("""
-            namespace Sample.Application.QA.Order;
-            public class AppService;
-            """, "Application/QA/Order/AppService.cs")
-            .AddSyntaxTrees(CSharpSyntaxTree.ParseText("""
-                namespace Sample.Application.QA;
-                public class StrayAppType;
-                """, path: "Domain/QA/StrayAppType.cs"))
-            .WithAssemblyName("Sample.Application");
-        split.AssertNoCompilerErrors();
-        ConventionInput[] splitInputs =
-        [
-            new("Role", "Domain", ImmutableDictionary<string, string>.Empty
-                .Add("NamespacePrefix", "Sample.Application.Domain")
-                .Add("LogicalPathPrefix", "Domain"), Location.None),
-            PathInput("Application/QA/Order/AppService.cs", "Application/QA/Order/AppService.cs"),
-            PathInput("Domain/QA/StrayAppType.cs", "Domain/QA/StrayAppType.cs")
-        ];
-        var splitOptions = Options("Sample.Application");
-        var splitFacts = new ConventionFacts(split, ConventionProject.Read(split, splitOptions.GlobalOptions),
-            new([.. splitInputs], []), splitOptions, CancellationToken.None);
-        ConventionFolderStructureAnalysis.Analyze(splitFacts);
-        splitFacts.Diagnostics.Select(d => (d.Id, d.Properties["Target"])).Should().BeEquivalentTo(new (string, string?)[]
-        {
-            ("DRNSTRUCTURE008", "T:Sample.Application.QA.StrayAppType"),
-            ("DRNOWNERSHIP004", "Sample.Application:Domain")
         });
     }
 

@@ -23,7 +23,6 @@ internal static class ConventionDtoPlacementAnalysis
         var location = facts.Location(dto);
         if (ConventionBoundaryAnalysis.IsPublic(dto) && location.IsInSource)
             messages.AddDto(dto, owner, group);
-        if (facts.HasInvalidOwner(dto)) return;
         // DRNSTRUCTURE001 independently verifies each declaration's logical folder against its namespace.
         if (location != Location.None && !InDtoNamespace(facts, dto, owner, group))
             ConventionBoundaryAnalysis.Report(facts, ConventionDiagnosticDescriptors.DtoFolder, dto, location, dto.Name, group);
@@ -33,7 +32,6 @@ internal static class ConventionDtoPlacementAnalysis
         ConventionFacts facts, INamedTypeSymbol entity, Lazy<ClassificationContract?> classifications)
     {
         var owner = facts.Owner(entity);
-        if (facts.HasInvalidOwner(entity)) return;
         var group = ConventionNames.EntityStem(entity.Name);
         var expectedDtoName = group + "Dto";
         var method = FindParameterlessPublicToDto(entity);

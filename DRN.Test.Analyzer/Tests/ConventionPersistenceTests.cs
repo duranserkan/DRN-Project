@@ -198,7 +198,7 @@ public sealed class ConventionPersistenceTests
                     public void Configure(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<Sample.Infra.QA.Category> builder) { }
                 }
             }
-            """, Input("Configuration", "Sample.Infra.Other.CategoryConfiguration", ("Context", "Sample.Infra.QA.QAContext")));
+            """);
         facts.Diagnostics.Should().BeEmpty();
     }
 
@@ -238,8 +238,8 @@ public sealed class ConventionPersistenceTests
 
     [Theory]
     [DataInline("Sample.Infra.QA.Configurations", false)]
-    [DataInline("Sample.Infra.QAOther.Configurations", true)]
-    public void Declared_Configuration_Should_Respect_Exact_Or_Child_Namespace(string configNamespace, bool invalid)
+    [DataInline("Sample.Infra.QAOther.Configurations", false)]
+    public void Configuration_Association_Should_Respect_Namespace_Segment_Boundaries(string configNamespace, bool invalid)
     {
         var source = """
             using Microsoft.EntityFrameworkCore;
@@ -259,15 +259,8 @@ public sealed class ConventionPersistenceTests
                 }
             }
             """;
-        var configuration = configNamespace + ".CategoryConfiguration";
-        var facts = Analyze(source, Input("Configuration", configuration, ("Context", "Sample.Infra.QA.QAContext")));
+        var facts = Analyze(source);
         facts.Diagnostics.Count(diagnostic => diagnostic.Id == "DRNPERSISTENCE005").Should().Be(invalid ? 1 : 0);
-        if (invalid)
-        {
-            var diagnostic = facts.Diagnostics.Single();
-            diagnostic.Properties["Target"].Should().Be("T:" + configuration);
-            diagnostic.GetMessage().Should().Contain("CategoryConfiguration").And.Contain("QAContext");
-        }
     }
 
     [Fact]
@@ -286,7 +279,7 @@ public sealed class ConventionPersistenceTests
             {
                 public void Configure(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<Category> builder) { }
             }
-            """, Input("Configuration", "Sample.Infra.QA.OtherConfiguration", ("Context", "Sample.Infra.QA.QAContext")));
+            """);
         facts.Diagnostics.Should().BeEmpty();
     }
 
@@ -343,8 +336,7 @@ public sealed class ConventionPersistenceTests
                 }
             }
             """;
-        var facts = Analyze(source, Input("Configuration", "Sample.Infra.QA.Configurations.SharedConfig",
-            ("Context", "Sample.Infra.QA.Read.ReadContext")));
+        var facts = Analyze(source);
         if (missingEntity.Length == 0) facts.Diagnostics.Should().BeEmpty();
         else
         {
@@ -415,7 +407,7 @@ public sealed class ConventionPersistenceTests
                 {{constructor}}
                 public void Configure(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<Category> builder) { }
             }
-            """, Input("Configuration", "Sample.Infra.QA.CategoryConfiguration", ("Context", "Sample.Infra.QA.QAContext")));
+            """);
         facts.Diagnostics.Count(diagnostic => diagnostic.Id == "DRNPERSISTENCE005").Should().Be(invalid ? 1 : 0);
     }
 
@@ -493,17 +485,18 @@ public sealed class ConventionPersistenceTests
             {
                 public void Configure(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<Category> builder) { }
             }
-            """, Input("Configuration", "Sample.Infra.QA.CategoryConfiguration", ("Context", "Sample.Infra.QA.ReadContext")));
+            """);
         var context = facts.Compilation.GetTypeByMetadataName("Sample.Infra.QA.ReadContext")!;
         ConventionPersistenceAnalysis.GetModel(facts, context).DefaultScan.Should().BeTrue();
+        var childDiagnostics = facts.Diagnostics.Where(item => item.Properties["Context"] == "Sample.Infra.QA.ReadContext");
         if (missing)
         {
-            var diagnostic = facts.Diagnostics.Should().ContainSingle().Which;
+            var diagnostic = childDiagnostics.Should().ContainSingle().Which;
             diagnostic.Id.Should().Be("DRNPERSISTENCE005");
             diagnostic.Properties["Entity"].Should().Be("Sample.Infra.QA.Category");
             diagnostic.Properties["Context"].Should().Be("Sample.Infra.QA.ReadContext");
         }
-        else facts.Diagnostics.Should().BeEmpty();
+        else childDiagnostics.Should().BeEmpty();
     }
 
     [Theory]
@@ -741,7 +734,7 @@ public sealed class ConventionPersistenceTests
     }
 
     [Fact]
-    public void Composition_In_One_Context_Area_Should_Not_Waive_An_Explicit_Association_To_Another()
+    public void Composition_Should_Use_The_Nearest_Context_Area()
     {
         var facts = Analyze("""
             using Microsoft.EntityFrameworkCore;
@@ -768,108 +761,98 @@ public sealed class ConventionPersistenceTests
             {
                 public class WriteContext() : DrnContext<WriteContext>(null);
             }
-            """, Input("Configuration", "Sample.Infra.QA.Read.Configurations.HelperConfiguration",
-            ("Context", "Sample.Infra.QA.Write.WriteContext")));
-        facts.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNPERSISTENCE005");
-        facts.Diagnostics.Single().Properties["Context"].Should().Be("Sample.Infra.QA.Write.WriteContext");
+            """);
+        facts.Diagnostics.Should().BeEmpty();
     }
 
     [Theory]
-    [DataInline("QA/Migrations", false)]
-    [DataInline("Other/Migrations", true)]
+    [DataInline("Sample.Infra.Databases.QA.Migrations", false)]
+    [DataInline("Sample.Infra.Other.Migrations", true)]
     public void Migration_And_Designer_Partials_Should_Report_One_Context_Association(string destination, bool conflict)
     {
-        var facts = Analyze("""
+        var facts = Analyze($$"""
             using Microsoft.EntityFrameworkCore;
             using Microsoft.EntityFrameworkCore.Infrastructure;
             using Microsoft.EntityFrameworkCore.Migrations;
             using DRN.Framework.EntityFramework.Context;
-            namespace Sample.Infra.QA
+            namespace Sample.Infra.Databases.QA
             {
                 public class QAContext() : DrnContext<QAContext>(null);
             }
-            namespace Sample.Infra.QA.Migrations
+            namespace {{destination}}
             {
                 public partial class Initial : Migration
                 {
                     protected override void Up(MigrationBuilder migrationBuilder) { }
                     protected override void Down(MigrationBuilder migrationBuilder) { }
                 }
-                [DbContext(typeof(Sample.Infra.QA.QAContext))]
+                [DbContext(typeof(Sample.Infra.Databases.QA.QAContext))]
                 [Migration("20260101000000_Initial")]
                 public partial class Initial
                 {
                     protected override void BuildTargetModel(ModelBuilder modelBuilder) { }
                 }
             }
-            """, Input("Context", "Sample.Infra.QA.QAContext", ("Migrations", destination)));
+            """);
         facts.Diagnostics.Count(diagnostic => diagnostic.Id == "DRNPERSISTENCE006").Should().Be(conflict ? 1 : 0);
-        if (conflict) facts.Diagnostics.Single().Properties["Target"].Should().Be("T:Sample.Infra.QA.Migrations.Initial");
+        if (conflict) facts.Diagnostics.Single().Properties["Target"].Should().Be("T:" + destination + ".Initial");
     }
 
     [Theory]
-    [DataInline("QA/Migrations", false)]
-    [DataInline("Other/Migrations", true)]
+    [DataInline("Sample.Infra.Databases.QA.Migrations", false)]
+    [DataInline("Sample.Infra.Other.Migrations", true)]
     public void Snapshot_Metadata_Should_Be_Checked_Even_When_Generated(string destination, bool conflict)
     {
-        var source = """
+        var source = $$"""
             // <auto-generated />
             using Microsoft.EntityFrameworkCore;
             using Microsoft.EntityFrameworkCore.Infrastructure;
             using DRN.Framework.EntityFramework.Context;
-            namespace Sample.Infra.QA
+            namespace Sample.Infra.Databases.QA
             {
                 public class QAContext() : DrnContext<QAContext>(null);
             }
-            namespace Sample.Infra.QA.Migrations
+            namespace {{destination}}
             {
-                [DbContext(typeof(Sample.Infra.QA.QAContext))]
+                [DbContext(typeof(Sample.Infra.Databases.QA.QAContext))]
                 public class QASnapshot : ModelSnapshot
                 {
                     protected override void BuildModel(ModelBuilder modelBuilder) { }
                 }
             }
             """;
-        var facts = Analyze(source, Input("Context", "Sample.Infra.QA.QAContext", ("Migrations", destination)));
+        var facts = Analyze(source);
         facts.Diagnostics.Count(diagnostic => diagnostic.Id == "DRNPERSISTENCE006").Should().Be(conflict ? 1 : 0);
-        if (conflict)
-        {
-            facts.Diagnostics.Single().Location.Kind.Should().Be(LocationKind.ExternalFile);
-            facts.Diagnostics.Single().AdditionalLocations.Should().NotBeEmpty();
-        }
+        if (conflict) facts.Diagnostics.Single().AdditionalLocations.Should().NotBeEmpty();
     }
 
     [Theory]
-    [DataInline("Shop.Persistence.Sales.Migrations", "Infra/Sales/Migrations/Snapshot.cs", false)]
-    [DataInline("Shop.Persistence.Sales.Migrations.Archive", "Infra/Sales/Migrations/Snapshot.cs", true)]
-    [DataInline("Shop.Persistence.Sales.Migrations", "Infra/Sales/Migrations/Archive/Snapshot.cs", true)]
-    [DataInline("Shop.Persistence.Infra.Sales.Migrations", "Infra/Sales/Migrations/Snapshot.cs", true)]
-    [DataInline("Shop.Persistence.Sales.Migrations", "Sales/Migrations/Snapshot.cs", true)]
-    public void Split_Role_Migration_Namespace_Should_Exclude_Only_The_Logical_Role_Prefix(string snapshotNamespace, string logicalPath, bool conflict)
+    [DataInline("Sample.Infra.Databases.Sales.Migrations", "Databases/Sales/Migrations/Snapshot.cs", false)]
+    [DataInline("Sample.Infra.Databases.Sales.Migrations.Archive", "Databases/Sales/Migrations/Snapshot.cs", true)]
+    [DataInline("Sample.Infra.Databases.Sales.Migrations", "Databases/Sales/Migrations/Archive/Snapshot.cs", true)]
+    public void Migration_Namespace_And_Logical_Path_Must_Match_The_Context(string snapshotNamespace, string logicalPath, bool conflict)
     {
         var facts = Analyze($$"""
             using Microsoft.EntityFrameworkCore;
             using Microsoft.EntityFrameworkCore.Infrastructure;
             using DRN.Framework.EntityFramework.Context;
-            namespace Shop.Persistence.Sales
+            namespace Sample.Infra.Databases.Sales
             {
                 public class SalesContext() : DrnContext<SalesContext>(null);
             }
             namespace {{snapshotNamespace}}
             {
-                [DbContext(typeof(Shop.Persistence.Sales.SalesContext))]
+                [DbContext(typeof(Sample.Infra.Databases.Sales.SalesContext))]
                 public class SalesSnapshot : ModelSnapshot
                 {
                     protected override void BuildModel(ModelBuilder modelBuilder) { }
                 }
             }
             """,
-            Input("Role", "Infra", ("NamespacePrefix", "Shop.Persistence"), ("LogicalPathPrefix", "Infra")),
-            Input("Context", "Shop.Persistence.Sales.SalesContext", ("Migrations", "Infra/Sales/Migrations")),
             Input("Path", "Models.cs", ("LogicalPath", logicalPath)));
         facts.Diagnostics.Count(diagnostic => diagnostic.Id == "DRNPERSISTENCE006").Should().Be(conflict ? 1 : 0);
         if (conflict)
-            facts.Diagnostics.Single().GetMessage().Should().Contain("Infra/Sales/Migrations");
+            facts.Diagnostics.Single().GetMessage().Should().Contain("Databases/Sales/Migrations");
     }
 
     [Fact]
@@ -885,11 +868,9 @@ public sealed class ConventionPersistenceTests
     }
 
     [Theory]
-    [DataInline(false, false)]
-    [DataInline(false, true)]
-    [DataInline(true, false)]
-    [DataInline(true, true)]
-    public async Task Separate_Migration_Assembly_Should_Use_Its_Own_Namespace_And_Exact_Declared_Assembly(bool emitted, bool wrongAssembly)
+    [DataInline(false)]
+    [DataInline(true)]
+    public async Task Separate_Migration_Assembly_Should_Report_The_Referenced_Context_Destination(bool emitted)
     {
         var framework = FrameworkReference;
         var utils = UtilsReference;
@@ -930,26 +911,22 @@ public sealed class ConventionPersistenceTests
                 }
                 """, path: "MigrationsModule.cs"));
         consumer.AssertNoCompilerErrors();
-        var expectedAssembly = wrongAssembly ? "Sample.OtherMigrations" : "Sample.Migrations";
         var fixture = ConventionTestDependencies.WithRequiredLayers(consumer, "Infra");
-        var input = new ProjectDiagnosticRulesTests.RuleFile(ConventionInputs.FileName, $$"""
+        var input = new ProjectDiagnosticRulesTests.RuleFile(ConventionInputs.FileName, """
             [assembly: DRN.Conventions.Version("1")]
             [assembly: DRN.Conventions.Reference("Inventory", Stage = "Complete")]
             [assembly: DRN.Conventions.Path("QASnapshot.cs", LogicalPath = "Databases/QA/Migrations/QASnapshot.cs")]
-            [assembly: DRN.Conventions.Context("Sample.Infra.Databases.QA.QAContext", Migrations = "Databases/QA/Migrations", MigrationsAssembly = "{{expectedAssembly}}")]
             """ + "\n" + ConventionTestDependencies.Serialize(fixture.Records));
         var diagnostics = await AnalyzerTestCompilation.Analyze(fixture.Compilation, new SourceKnownConventionAnalyzer(),
             AnalyzerTestCompilation.ConventionOptions("Migrations.Infra", files: input));
-        diagnostics.Should().HaveCount(wrongAssembly ? 1 : 0);
-        if (!wrongAssembly) return;
         var diagnostic = diagnostics.Single();
         diagnostic.Id.Should().Be("DRNPERSISTENCE006");
         diagnostic.Severity.Should().Be(DiagnosticSeverity.Warning);
-        diagnostic.GetMessage().Should().Be("Migration artifact 'QASnapshot' identifies context 'QAContext' inconsistently with declared destination 'Sample.OtherMigrations:Databases/QA/Migrations'.");
+        diagnostic.GetMessage().Should().Be("Migration artifact 'QASnapshot' identifies context 'QAContext' inconsistently with conventional destination 'Sample.Persistence:Databases/QA/Migrations'.");
         diagnostic.Location.Kind.Should().Be(LocationKind.ExternalFile);
         diagnostic.Properties["Context"].Should().Be("Sample.Infra.Databases.QA.QAContext");
         var snapshotTree = consumer.SyntaxTrees.Single(tree => tree.FilePath == "QASnapshot.cs");
-        diagnostic.AdditionalLocations.Should().OnlyContain(location => location.SourceTree == snapshotTree);
+        diagnostic.AdditionalLocations.Should().ContainSingle().Which.SourceTree.Should().Be(snapshotTree);
     }
 
     [Theory]

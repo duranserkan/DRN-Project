@@ -14,7 +14,7 @@ Before producing files, record these explicit selections:
 | Ownership | Subdomain and optional feature. Use the project layout and matching namespace. |
 | Aggregate | Existing exact type, or user-supplied identity allocation plus business constructor/invariants for a new type. Never choose the next local EntityType byte. |
 | Persistence | Exact target context and established inclusion. Conventional names use `<Subdomain>Context` or `<Subdomain>DbContext`. Folders layout also accepts `<Domain><Subdomain>Context` or `<Domain><Subdomain>DbContext`. Other additional same-subdomain context names require an explicit `DRNCONVENTIONINPUT001` exception. Cross-owner reuse needs a separate narrow DRNOWNERSHIP002 exception. |
-| Artifacts | Select context, configuration, repository contract/implementation, actual use-case service, DTO/request, controller and destination metadata individually. |
+| Artifacts | Select context, configuration, repository contract/implementation, actual use-case service, DTO/request, and controller individually. |
 | Service | Requested use case, repository binding, service contract, lifetime and implemented business operation. No empty service solely to connect layers. |
 | Transport | Exact routes, operations, request/response fields, mapping, creation/deletion behavior, named policies, authentication transport and resource-authorization rules. |
 
@@ -34,11 +34,11 @@ Before application, verify:
 
 Cancellation before application leaves the workspace unchanged. A repeated operation is a no-op or reports an existing matching artifact. It never duplicates declarations. No Fix All is available for identity, membership, ownership, policy or multi-file scaffold decisions. A manual template plan requires the same review and conflict checks. It does not claim atomic workspace support that the host has not demonstrated.
 
-Supplied convention input must pass the shared version, size, record-count and data-only syntax checks described in [conventions](CONVENTIONS.md#declared-inputs). Generation also validates structural field values, including logical paths and reference provenance. Invalid or unsupported input prevents default-path generation. Identical records are idempotent, while contradictory unique-target records are rejected. These checks and symbol preflight run again before applying the solution change. Analyzers validate declared type relationships and exception targets and fingerprints. Refactorings do not use exceptions as generation authority.
+Supplied convention input must pass the shared version, size, record-count and data-only syntax checks described in [conventions](CONVENTIONS.md#declared-inputs). Generation also validates structural field values, including logical paths and reference provenance. Invalid or unsupported input prevents default-path generation. Identical records are idempotent, while contradictory unique-target records are rejected. These checks and symbol preflight run again before applying the solution change. Analyzers validate contract-message mappings and exception targets and fingerprints. Refactorings do not use exceptions as generation authority.
 
 Each `DrnSubdomainAlias` must point directly to a canonical subdomain. An alias chain or cycle blocks generation even for an unrelated destination. With valid inputs, the DTO, forwarding service, repository pair and EF configuration actions check the subdomain of each new file in its target project. If any destination uses an alias, the IDE withholds that action. Align the destination owner with the canonical subdomain to enable the offer.
 
-For a selected Domain entity, the configuration, repository, DTO, service, and aggregate review actions validate the producer's assembly metadata against the loaded project. Invalid or ambiguous project identities, explicit project-name, root-namespace, or layout contradictions, assembly-level `DRN.Conventions.Domain` on folder-layout owners, conflicting type classifications, and unsupported role overrides prevent an offer. A loaded project layout fallback applies only when explicit identity and layout metadata are absent. Valid assembly-level `DRN.Conventions.Domain` metadata enforces cross-layer domain matching during target selection. Forwarding a repository operation also requires the repository interface and aggregate to belong to the same Domain assembly.
+For a selected Domain entity, the configuration, repository, DTO, service and aggregate review actions check project identity, root namespace and layout against the producer’s assembly metadata. Contradictory metadata prevents an offer. Project naming, folder layout, canonical subdomains and direct project references determine eligible targets. Forwarding a repository operation also requires the repository interface and aggregate to belong to the same Domain assembly.
 
 ## Context and tracked destinations
 
@@ -72,17 +72,9 @@ public class SalesContext : DrnContext<SalesContext>
 
 The existing DRN base supplies its normal convention/default path. It is an example, not a mandatory base class. Enabled application conventions require concrete application contexts to implement `IDrnContext`, including inherited implementations. The interface alone is not proof of runtime safeguards. Concrete DRN contexts must directly apply a custom options attribute. Prefer a name such as `SalesContextNpgsqlDbContextOptionsAttribute`. Add configuration overrides only for actual selected values.
 
-The context's logical home supplies the default repository and migration directories. When an explicit declaration is needed to resolve ambiguity, use the complete paths.
+Place `SalesContext` in `Databases/Sales/` with the matching namespace. Add configurations to `Databases/Sales/Configurations/`, repositories to `Databases/Sales/Repositories/` and EF migrations to `Databases/Sales/Migrations/`.
 
-```xml
-<ItemGroup>
-  <DrnConventionContext Include="Shop.Infra.Databases.Sales.SalesContext"
-                        Repositories="Databases/Sales/Repositories"
-                        Migrations="Databases/Sales/Migrations" />
-</ItemGroup>
-```
-
-IDE actions use the same DDD layer and optional module as the analyzer. For example, `DRN.Nexus.Infra.Orders` can target the Orders module through a direct Domain project reference. Reuse existing context items. Empty destinations need no placeholder files. Infra must reference at least one Domain project directly. The referenced Domain projects collectively supply populated subdomain namespaces matching concrete Infra contexts and repositories. Record existing alternate destinations with explicit metadata and a reason. DRNSTRUCTURE006 independently checks source placement. EF tooling owns generated migrations. Same-owner read/write membership is valid. Verify read-only behavior at runtime. See [project identity by convention](CONVENTIONS.md#project-identity-by-convention).
+IDE actions use the same DDD layer and optional module as the analyzer. For example, `DRN.Nexus.Infra.Orders` can target the Orders module through a direct Domain project reference. Empty destinations need no placeholder files. Infra must reference at least one Domain project directly. The referenced Domain projects collectively supply populated subdomain namespaces matching concrete Infra contexts and repositories. Use an exact justified exception for exceptional placement. DRNSTRUCTURE006 independently checks source placement. EF tooling owns generated migrations. Same-owner read/write membership is valid. Verify read-only behavior at runtime. See [project identity by convention](CONVENTIONS.md#project-identity-by-convention).
 
 ## Optional entity configuration
 
@@ -109,16 +101,9 @@ Confirm the selected context's real discovery path before adding this file. The 
 
 Contexts in the global namespace are not configuration-generation candidates.
 
-An intended association can be declared explicitly:
-
-```xml
-<DrnConventionConfiguration Include="Shop.Infra.Databases.Sales.Configurations.OrderConfig"
-                            Context="Shop.Infra.Databases.Sales.SalesContext" />
-```
-
 ## Optional repository
 
-On an existing Domain aggregate, the Add scoped repository pair action offers each eligible Infra context separately through the existing project-reference graph. It previews the Domain interface and Infra implementation together. The Infra project must already reference the selected Domain project and include the entity through an exact `DbSet<T>` property or `[SourceKnownPersistence(typeof(T))]` (without `Inclusion = SourceKnownPersistenceInclusion.Exclude`). The action infers `Databases/<owner>/Repositories/` when the context namespace and logical directory agree. For a source entity, its handwritten declarations establish its logical home. An explicit repository destination must resolve to that directory for the action to be offered. Naming prefixes do not have to match. Existing repository bindings, conflicting ownership, unsafe destinations or unsupported discovery prevent the offer. It adds no project reference or destination metadata. The selected action requests scoped registration and names both files in its title.
+On an existing Domain aggregate, the Add scoped repository pair action offers each eligible Infra context separately through the existing project-reference graph. It previews the Domain interface and Infra implementation together. The Infra project must already reference the selected Domain project and include the entity through an exact `DbSet<T>` property or `[SourceKnownPersistence(typeof(T))]` (without `Inclusion = SourceKnownPersistenceInclusion.Exclude`). The action infers `Databases/<owner>/Repositories/` when the context namespace and logical directory agree. For a source entity, its handwritten declarations establish its logical home. Naming prefixes do not have to match. Existing repository bindings, conflicting ownership, unsafe destinations or unsupported discovery prevent the offer. It adds no project reference or destination metadata. The selected action requests scoped registration and names both files in its title.
 
 Choose **Add scoped repository pair and entity configuration** to request those two files plus the optional configuration in one solution change. Its title names the selected context and all three paths. The combined action is offered only when configuration discovery identifies that same single context. A shared configuration scan needs the separate configuration action with its all-context preview. An existing mapping or configuration collision prevents the combined action while an independently valid repository pair can remain available. Cancellation or a changed workspace invalidates the entire combined action. It never applies only part of the three-file selection.
 

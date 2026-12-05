@@ -352,9 +352,9 @@ public sealed class EntityDtoRefactoringProvider : CodeRefactoringProvider
         ConventionGenerationPreflight.ProjectMetadata sourceInfo, Selection selection, CancellationToken token)
     {
         if (!ValidNamespace(sourceInfo.Namespace)) return null;
-        var sourceInputs = await ReadInputsWithoutRoleOverrideAsync(source, required: false, token);
+        var sourceInputs = await ConventionGenerationPreflight.ReadInputs(source, required: false, token);
         var entityName = MetadataName(selection.Entity);
-        if (sourceInputs is null || IsDeclaredValue(sourceInputs, entityName, token)) return null;
+        if (sourceInputs is null) return null;
         var sourceCompilation = await source.GetCompilationAsync(token);
         if (sourceCompilation is null ||
             !selection.Entity.ContainingAssembly.Identity.Equals(sourceCompilation.Assembly.Identity)) return null;
@@ -365,9 +365,7 @@ public sealed class EntityDtoRefactoringProvider : CodeRefactoringProvider
         if (!sourceNamespace.StartsWith(sourceInfo.Namespace + ".", StringComparison.Ordinal)) return null;
         var owner = ResolveSourceOwner(source, selection.Entity, sourceInfo, sourceInputs, token);
         var metadata = ConventionGenerationPreflight.MetadataFromAssembly(selection.Entity.ContainingAssembly);
-        if (owner is null || !metadata.TryValidateProducerOwnership(entityName, owner, out var explicitDomain, sourceInfo))
-            return null;
-        owner = owner.WithExplicitDomain(explicitDomain);
+        if (owner is null || !metadata.MatchesProducerLayout(owner, sourceInfo)) return null;
         var group = ConventionGenerationPreflight.EntityStem(selection.Entity.Name);
         var dtoName = group + "Dto";
         if (!ConventionGenerationPreflight.ValidNamespaceSegment(group) || !SyntaxFacts.IsValidIdentifier(dtoName) ||
@@ -410,9 +408,8 @@ public sealed class EntityDtoRefactoringProvider : CodeRefactoringProvider
             !domain.Source.ProjectReferences.Any(reference => reference.ProjectId == target.Id &&
                 (reference.Aliases.IsEmpty || reference.Aliases.Contains("global", StringComparer.Ordinal))) ||
             target.FilePath is null || !TryFullPath(target.FilePath, out var targetProjectPath)) return null;
-        var targetInputs = await ReadInputsWithoutRoleOverrideAsync(target, required: false, token);
-        if (targetInputs is null || IsDeclaredValue(targetInputs, domain.EntityName, token) ||
-            UsesSubdomainAlias(targetInputs, targetOwner.Subdomain, token)) return null;
+        var targetInputs = await ConventionGenerationPreflight.ReadInputs(target, required: false, token);
+        if (targetInputs is null || UsesSubdomainAlias(targetInputs, targetOwner.Subdomain, token)) return null;
         var targetCompilation = await target.GetCompilationAsync(token);
         if (targetCompilation is null) return null;
         var dto = targetCompilation.GetTypeByMetadataName("DRN.Framework.SharedKernel.Domain.Dto");

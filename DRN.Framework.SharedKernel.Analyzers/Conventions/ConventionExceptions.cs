@@ -7,7 +7,7 @@ namespace DRN.Framework.SharedKernel.Analyzers.Conventions;
 
 internal sealed class ConventionExceptions
 {
-    private static readonly string[] ScopedExceptionFields = [ConventionInputSyntax.EntityField, ConventionInputSyntax.ContextKind];
+    private static readonly string[] ScopedExceptionFields = [ConventionInputSyntax.EntityField, ConventionInputSyntax.ContextField];
     private readonly ConventionFacts _facts;
     private readonly DateOnly _reviewDate;
     private readonly List<(ConventionInput Input, ISymbol? Symbol)> _valid = [];

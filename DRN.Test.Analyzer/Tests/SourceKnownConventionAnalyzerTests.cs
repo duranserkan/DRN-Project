@@ -82,14 +82,13 @@ public sealed class SourceKnownConventionAnalyzerTests
             using System.Diagnostics.CodeAnalysis;
             namespace Sample.Domain.QA;
             [SuppressMessage("DRN.Conventions.Structure", "DRNSTRUCTURE001", Justification = "")]
-            public class Thing;
+            public abstract class Thing : DRN.Framework.SharedKernel.Domain.SourceKnownEntity;
             """, "Thing.cs");
         var fixture = ConventionTestDependencies.WithRequiredLayers(compilation, "Domain");
         var input = new RuleFile(ConventionInputs.FileName, """
             [assembly: DRN.Conventions.Version("1")]
             [assembly: DRN.Conventions.Reference("Inventory", Stage = "Complete")]
             [assembly: DRN.Conventions.Path("Thing.cs", LogicalPath = "Other/Things/Thing.cs")]
-            [assembly: DRN.Conventions.Ownership("Sample.Domain.QA.Thing", Kind = "Entity")]
             """ + "\n" + ConventionTestDependencies.Serialize(fixture.Records));
         var options = AnalyzerTestCompilation.ConventionOptions("Sample.Domain", files: input);
         var diagnostics = await AnalyzerTestCompilation.Analyze(fixture.Compilation, new SourceKnownConventionAnalyzer(), options);
@@ -144,9 +143,6 @@ public sealed class SourceKnownConventionAnalyzerTests
         var producer = Compilation("""
             [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "Sample.Domain")]
             [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.RootNamespace", "Sample.Domain")]
-            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.Customer.Subdomain", "Other")]
-            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.Customer.Kind", "Entity")]
-            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.Customer.Reason", "Preserve a published model namespace while retaining QA ownership.")]
             namespace Sample.Domain.QA;
             public class Customer : DRN.Framework.SharedKernel.Domain.SourceKnownEntity { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
             """).WithAssemblyName("Published.Domain");

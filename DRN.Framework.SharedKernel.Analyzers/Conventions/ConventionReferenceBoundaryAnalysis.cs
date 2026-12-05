@@ -32,8 +32,7 @@ internal static class ConventionReferenceBoundaryAnalysis
         {
             facts.Cancellation.ThrowIfCancellationRequested();
             if (FrameworkPackage(declared.Identity) is not { } framework) continue;
-            foreach (var role in inventory.Roles)
-                ReportFrameworkReference(facts, declared, declared.Identity, framework, role, "package", reported);
+            ReportFrameworkReference(facts, declared, declared.Identity, framework, "package", reported);
         }
     }
 
@@ -49,37 +48,25 @@ internal static class ConventionReferenceBoundaryAnalysis
         if (project is null)
         {
             if (FrameworkAssembly(facts, assembly) is { } framework)
-                foreach (var role in inventory.Roles)
-                    ReportFrameworkReference(facts, resolved, target, framework, role, kind, reported);
+                ReportFrameworkReference(facts, resolved, target, framework, kind, reported);
             return;
         }
-        ReportDisallowedRoleReferences(facts, inventory.Roles, resolved, assembly, project, (kind, target), reported);
-    }
-
-    private static void ReportDisallowedRoleReferences(ConventionFacts facts, string[] roles, ConventionInput resolved,
-        IAssemblySymbol assembly, ConventionProject project, (string Kind, string Target) declaration, HashSet<string> reported)
-    {
-        foreach (var role in roles)
-        {
-            if (ConventionArchitecture.Allows(role, project.Role)) continue;
-            var key = role + ":" + assembly.Identity.Name;
-            if (!reported.Add(key)) continue;
-            facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.Reference, resolved.Location,
-                ImmutableDictionary<string, string?>.Empty.Add(ConventionInputSyntax.TargetField, declaration.Target),
-                declaration.Kind, facts.Project.Name, project.Name));
-        }
+        if (ConventionArchitecture.Allows(facts.Project.Role, project.Role) || !reported.Add(assembly.Identity.Name)) return;
+        facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.Reference, resolved.Location,
+            ImmutableDictionary<string, string?>.Empty.Add(ConventionInputSyntax.TargetField, target),
+            kind, facts.Project.Name, project.Name));
     }
 
     private static void ReportFrameworkReference(ConventionFacts facts, ConventionInput input, string target, string framework,
-        string role, string kind, HashSet<string> reported)
+        string kind, HashSet<string> reported)
     {
-        var forbidden = role switch
+        var forbidden = facts.Project.Role switch
         {
             ConventionArchitecture.Contract or ConventionArchitecture.SharedKernel => framework != SharedKernelPackage,
             ConventionArchitecture.Domain or ConventionArchitecture.Utils => framework is not (SharedKernelPackage or UtilsPackage),
             _ => false
         };
-        if (!forbidden || !reported.Add(role + ":" + framework)) return;
+        if (!forbidden || !reported.Add(framework)) return;
         facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.Reference, input.Location,
             ImmutableDictionary<string, string?>.Empty.Add(ConventionInputSyntax.TargetField, target), kind,
             facts.Project.Name, framework));
@@ -109,10 +96,9 @@ internal static class ConventionReferenceBoundaryAnalysis
         private readonly Dictionary<string, int> _projectItems = [with(StringComparer.Ordinal)];
         internal HashSet<string> Packages { get; }
         internal Dictionary<string, PortableExecutableReference> Metadata { get; }
-        internal string[] Roles { get; }
 
         private ReferenceInventory(ConventionInput[] references, HashSet<string> packages,
-            Dictionary<string, PortableExecutableReference> metadata, string[] roles)
+            Dictionary<string, PortableExecutableReference> metadata)
         {
             References = references;
             for (var index = 0; index < references.Length; index++)
@@ -126,7 +112,6 @@ internal static class ConventionReferenceBoundaryAnalysis
             }
             Packages = packages;
             Metadata = metadata;
-            Roles = roles;
         }
 
         internal string? DeclaredProject(ConventionInput resolved)
@@ -146,9 +131,7 @@ internal static class ConventionReferenceBoundaryAnalysis
                 .Where(reference => reference.FilePath is not null)
                 .GroupBy(reference => ConventionProject.NormalizeSeparators(reference.FilePath!), StringComparer.Ordinal)
                 .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
-            var roles = facts.Records.Where(record => record.Kind == ConventionInputSyntax.RoleKind).Select(record => record.Identity)
-                .Append(facts.Project.Role).Where(ConventionProject.IsRole).Distinct(StringComparer.Ordinal).ToArray();
-            return new(references, packages, metadata, roles);
+            return new(references, packages, metadata);
         }
     }
 }
