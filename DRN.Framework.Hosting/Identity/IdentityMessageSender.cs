@@ -17,7 +17,7 @@ internal sealed class IdentityMessageSender<TUser>(IEmailSender transport, IServ
 {
     public async Task SendConfirmationLinkAsync(TUser user, string email, string confirmationLink)
     {
-        var http = services.GetRequiredService<IHttpContextAccessor>().HttpContext ?? new DefaultHttpContext { RequestServices = services };
+        var http = services.GetService<IHttpContextAccessor>()?.HttpContext ?? new DefaultHttpContext { RequestServices = services };
         var action = new ActionContext(http, http.GetRouteData(), new ActionDescriptor());
         var view = services.GetRequiredService<IRazorViewEngine>()
             .GetView(null, "/Areas/Identity/Pages/Shared/_ConfirmationEmail.cshtml", isMainPage: false).View

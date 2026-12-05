@@ -52,6 +52,7 @@ public class MailpitIdentityDeliveryTests
         browserRequest.Headers.Accept.ParseAdd("text/html");
         using var confirmed = await client.SendAsync(browserRequest);
         confirmed.Headers.CacheControl!.NoStore.Should().BeTrue();
+        confirmed.Headers.GetValues("Referrer-Policy").Should().Equal("no-referrer");
         if (redirectOnSuccess)
         {
             confirmed.StatusCode.Should().Be(HttpStatusCode.SeeOther);

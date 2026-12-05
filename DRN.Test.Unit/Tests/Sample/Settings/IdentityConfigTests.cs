@@ -6,12 +6,12 @@ namespace DRN.Test.Unit.Tests.Sample.Settings;
 public class IdentityConfigTests
 {
     [Fact]
-    public void IdentityConfig_Should_Default_To_Confirmed_SignIn_Requirements()
+    public void IdentityConfig_Should_Require_Confirmed_Accounts_And_Make_Phone_Confirmation_Optional_By_Default()
     {
         var config = new IdentityConfig();
 
         config.RequireConfirmedAccount.Should().BeTrue();
-        config.RequireConfirmedPhoneNumber.Should().BeTrue();
+        config.RequireConfirmedPhoneNumber.Should().BeFalse();
     }
 
     [Fact]

@@ -36,5 +36,11 @@ public class IdentityConfig
 {
     public bool RequireConfirmedAccount { get; init; } = true;
     [Sensitive(false, Justification = "Identity verification configuration flag.")]
-    public bool RequireConfirmedPhoneNumber { get; init; } = true;
+    public bool RequireConfirmedPhoneNumber { get; init; }
+
+    [Personal] public string? InitialSystemAdminEmail { get; init; }
+
+    internal bool IsInitialAdminEmail(string? email) =>
+        !string.IsNullOrWhiteSpace(InitialSystemAdminEmail) &&
+        string.Equals(InitialSystemAdminEmail, email, StringComparison.OrdinalIgnoreCase);
 }

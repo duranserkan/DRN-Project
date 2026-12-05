@@ -18,10 +18,23 @@ namespace Sample.Infra.Databases.SampleIdentity.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("sample_identity_context")
-                .HasAnnotation("ProductVersion", "10.0.1")
+                .HasAnnotation("ProductVersion", "11.0.0")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
+
+            modelBuilder.Entity("Sample.Infra.Databases.SampleIdentity.InitialAdminSetup", b =>
+                {
+                    b.Property<bool>("Completed")
+                        .HasColumnType("boolean")
+                        .HasColumnName("completed");
+
+                    b.HasKey("Completed")
+                        .HasName("pk_initial_admin_setup");
+
+                    b.ToTable("initial_admin_setup", "sample_identity_context", t =>
+                        t.HasCheckConstraint("ck_initial_admin_setup_completed", "completed"));
+                });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRole", b =>
                 {

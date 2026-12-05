@@ -30,8 +30,8 @@ MFA is enforced globally (including role and named-policy endpoints). Use `[Allo
 
 - Register an effective default or policy-selected auth scheme (exemption allowlists do not select schemes).
 - Identity apps register `AddSignInManager<DrnSignInManager<TUser>>()` and `AddDrnIdentityMfaPolicies()`. Override `ConfigureAuthenticationClaims()` only for custom providers.
-- Attribute-route derived management and password controllers. Allow anonymous `Forgot` and `Reset`. Recovery and resends use the stored address and return 200 for missing accounts or addresses. Global MFA ignores and skips issuing remembered-client cookies. Override Razor markup for confirmation content and `ConfigureEmailConfirmation` for subject and local destinations. See the Hosting README for delivery and partial MFA expiry.
-- `ConfigureMFARedirection()` configures local setup and challenge pages (`null` disables redirection). Preserve base Identity renewal callbacks (refresh is not fresh MFA).
+- Attribute-route management and password controllers. Allow anonymous `Forgot` and `Reset`. Recovery and resends use stored addresses. The resend API and form acknowledge before lookup and return 503 when full. Global MFA ignores and skips issuing remembered-client cookies. See the Hosting README for Razor overrides, `ConfigureEmailConfirmation`, delivery and partial MFA expiry.
+- `ConfigureMFARedirection()` sets local setup and challenge pages (`null` disables redirects). Preserve base renewal callbacks. Use `OnTwoFactorSignInVerifiedAsync` for fresh MFA before ticket issuance.
 - Follow the [return URL checks](../basic-security-checklist/SKILL.md#redirect-destinations). External MFA claims must come from a validating authentication handler. The Hosting README's MFA section owns the mapping requirements.
 
 ### GDPR And Consent

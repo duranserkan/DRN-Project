@@ -68,6 +68,41 @@ public class ConfirmedEmailAuthenticationTests
         await store.Received(accountExists ? 1 : 0).GetEmailConfirmedAsync(user, Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task Reinitializing_Handler_Should_Clear_Cached_Authentication_Result()
+    {
+        var user = new IdentityUser();
+        var store = Substitute.For<IUserEmailStore<IdentityUser>>();
+        store.FindByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        store.GetEmailConfirmedAsync(user, Arg.Any<CancellationToken>()).Returns(false, true);
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id)], IdentityConstants.BearerScheme));
+        var stub = new StubSignInHandler(AuthenticateResult.Success(new AuthenticationTicket(principal, IdentityConstants.BearerScheme)));
+
+        var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<IdentityUser>>(store).AddSingleton(stub);
+        services.AddIdentityCore<IdentityUser>();
+        await using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var handler = new ConfirmedEmailHandler<IdentityUser, StubSignInHandler>(scope.ServiceProvider);
+        var scheme = new AuthenticationScheme(IdentityConstants.BearerScheme, null, typeof(ConfirmedEmailHandler<IdentityUser, StubSignInHandler>));
+
+        await handler.InitializeAsync(scheme, new DefaultHttpContext { RequestServices = scope.ServiceProvider });
+        (await handler.AuthenticateAsync()).Succeeded.Should().BeFalse();
+
+        await handler.InitializeAsync(scheme, new DefaultHttpContext { RequestServices = scope.ServiceProvider });
+        (await handler.AuthenticateAsync()).Succeeded.Should().BeTrue();
+        await store.Received(2).GetEmailConfirmedAsync(user, Arg.Any<CancellationToken>());
+    }
+
+    private sealed class StubSignInHandler(AuthenticateResult result) : IAuthenticationSignInHandler
+    {
+        public Task InitializeAsync(AuthenticationScheme scheme, HttpContext context) => Task.CompletedTask;
+        public Task<AuthenticateResult> AuthenticateAsync() => Task.FromResult(result);
+        public Task ChallengeAsync(AuthenticationProperties? properties) => Task.CompletedTask;
+        public Task ForbidAsync(AuthenticationProperties? properties) => Task.CompletedTask;
+        public Task SignOutAsync(AuthenticationProperties? properties) => Task.CompletedTask;
+        public Task SignInAsync(ClaimsPrincipal user, AuthenticationProperties? properties) => Task.CompletedTask;
+    }
+
     private static async Task<AuthenticateResult[]> AuthenticateBearerTwiceAsync(IUserEmailStore<IdentityUser> store, string userId)
     {
         var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<IdentityUser>>(store);

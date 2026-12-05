@@ -128,13 +128,15 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
 
     [HttpPost(nameof(ResendConfirmationEmail))]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     public virtual async Task<IResult> ResendConfirmationEmail([FromBody] ResendConfirmationEmailRequest resendRequest)
     {
-        var userManager = _signInManager.UserManager;
-        if (await userManager.FindByEmailAsync(resendRequest.Email) is { } user)
-            await IdentityEmailDelivery.ResendToStoredAddressAsync(user, userManager, _confirmationService, HttpContext, EmailEndpoint);
+        if (resendRequest.Email is not { Length: > 0 and <= RegistrationEmailQueue.MaxEmailLength })
+            return IdentityApiHelper.CreateValidationProblem("InvalidEmail", "Enter a valid email address.");
 
+        var queue = HttpContext.RequestServices.GetRequiredService<RegistrationEmailQueue>();
+        await queue.EnqueueAsync<TUser>(HttpContext, resendRequest.Email, EmailEndpoint);
         return TypedResults.Ok();
     }
 }

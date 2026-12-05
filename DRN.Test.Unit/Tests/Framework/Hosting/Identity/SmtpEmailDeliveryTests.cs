@@ -1,4 +1,6 @@
+using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.SharedKernel.Enums;
 using MailKit.Security;
@@ -232,5 +234,75 @@ public class SmtpEmailDeliveryTests
         type.GetProperty(nameof(SmtpEmailSettings.FromAddress))!.IsDefined(typeof(PersonalAttribute)).Should().BeTrue();
         type.GetProperty(nameof(SmtpEmailSettings.Username))!.IsDefined(typeof(PersonalAttribute)).Should().BeTrue();
         type.GetProperty(nameof(SmtpEmailSettings.Password))!.GetCustomAttribute<SensitiveAttribute>()!.IsSensitive.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Registration_Email_Queue_Should_Reject_Overflow_With_Service_Unavailable()
+    {
+        var queue = new RegistrationEmailQueue();
+        var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
+        var http = new DefaultHttpContext();
+        http.Request.Scheme = "https";
+        http.Request.Host = new HostString("example.test");
+        http.Request.PathBase = "/gateway";
+
+        for (var i = 0; i < 128; i++)
+            await queue.EnqueueAsync<IdentityUser>(http, $"pending-{i}@example.test", endpoint);
+
+        Func<Task> overflow = () => queue.EnqueueAsync<IdentityUser>(http, "overflow@example.test", endpoint);
+        var error = await overflow.Should().ThrowAsync<BadHttpRequestException>();
+        error.Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+    }
+
+    [Fact]
+    public async Task Standard_Host_Worker_Should_Resolve_Each_Store_With_Its_Origin_And_Continue_After_A_Delivery_Failure()
+    {
+        var services = new ServiceCollection().AddLogging();
+        var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
+        IdentityEmailDelivery.RegisterFallbackWithConfirmationViews<IdentityUser>(services, endpoint);
+        services.AddIdentityCore<IdentityUser>();
+        const string email = "pending@example.test";
+        services.AddScoped<IUserStore<IdentityUser>>(scope =>
+        {
+            var origin = scope.GetRequiredService<IHttpContextAccessor>().HttpContext!.Request.Host.Host;
+            var user = new IdentityUser { Id = origin, Email = email };
+            var store = Substitute.For<IUserEmailStore<IdentityUser>>();
+            store.FindByEmailAsync(email.ToUpperInvariant(), Arg.Any<CancellationToken>()).Returns(user);
+            store.GetEmailAsync(user, Arg.Any<CancellationToken>()).Returns(email);
+            return store;
+        });
+        var received = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var confirmation = Substitute.For<IIdentityConfirmationService>();
+        confirmation.SendConfirmationEmailAsync(Arg.Any<IdentityUser>(), Arg.Any<UserManager<IdentityUser>>(), Arg.Any<HttpContext>(), endpoint, email)
+            .Returns(call =>
+            {
+                var user = call.Arg<IdentityUser>();
+                if (user.Id == "first.example.test")
+                    return Task.FromException(new SmtpDeliveryException(SmtpDeliveryStage.Send));
+                received.TrySetResult(user.Id);
+                return Task.CompletedTask;
+            });
+        services.AddSingleton(confirmation);
+        await using var provider = services.BuildServiceProvider();
+
+        var worker = provider.GetServices<IHostedService>().OfType<RegistrationEmailWorker>().Single();
+        await worker.StartAsync(CancellationToken.None);
+        try
+        {
+            var resend = provider.GetRequiredService<ResendRegistrationEmail>();
+            var http = new DefaultHttpContext();
+            foreach (var host in new[] { "first.example.test", "second.example.test" })
+            {
+                http.Request.Host = new HostString(host);
+                await resend(http, email);
+            }
+            (await received.Task.WaitAsync(TimeSpan.FromSeconds(10))).Should().Be("second.example.test");
+            await confirmation.Received(1).SendConfirmationEmailAsync(Arg.Is<IdentityUser>(user => user.Id == "first.example.test"),
+                Arg.Any<UserManager<IdentityUser>>(), Arg.Any<HttpContext>(), endpoint, email);
+        }
+        finally
+        {
+            await worker.StopAsync(CancellationToken.None);
+        }
     }
 }

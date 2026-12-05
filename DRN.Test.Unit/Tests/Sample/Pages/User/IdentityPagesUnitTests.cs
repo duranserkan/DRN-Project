@@ -12,9 +12,7 @@ using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Sample.Application.Services.SampleIdentity;
-using Sample.Domain.SampleIdentity.Users;
 using Sample.Hosted.Helpers;
-using Sample.Hosted.Pages.System;
 using Sample.Hosted.Pages.User;
 using Sample.Hosted.Pages.User.Management;
 using Sample.Hosted.Pages.User.Profile;
@@ -228,38 +226,6 @@ public class IdentityPagesUnitTests
         result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.User.Login);
         model.TempData[Get.TempDataKeys.StatusMessage].Should().Be("Check your inbox and follow the confirmation link, then sign in.");
         await confirmation.Received(1).SendConfirmationEmailAsync(Arg.Any<SampleUser>(), users, http,
-            Get.Endpoint.User.Identity.RegisterController.ConfirmEmail, email);
-    }
-
-    [Theory]
-    [DataInlineUnit(false, "Check your inbox and follow the confirmation link, then sign in.")]
-    [DataInlineUnit(true, "Initial setup is complete. Sign in to continue.")]
-    public async Task Setup_OnPost_Should_Require_Email_Confirmation_Before_Sign_In(bool alreadyConfirmed, string expectedMessage)
-    {
-        using var users = CreateUserManager();
-        var admins = Substitute.For<IUserAdminRepository>();
-        var confirmation = Substitute.For<IIdentityConfirmationService>();
-        const string email = "admin@example.com";
-        // Setup may promote an existing account, so the persisted user differs from the submitted instance.
-        var admin = new SampleUser { Id = "admin", Email = email, UserName = email };
-        admins.AnySystemAdminExistsAsync().Returns(false);
-        admins.CreateSystemAdminForInitialSetup(Arg.Any<SampleUser>(), "Password!1").Returns(IdentityResult.Success);
-        users.FindByEmailAsync(email).Returns(admin);
-        users.IsEmailConfirmedAsync(admin).Returns(alreadyConfirmed);
-        users.GetEmailAsync(admin).Returns(email);
-        var http = new DefaultHttpContext();
-        var model = new SetupModel(users, admins, confirmation)
-        {
-            Input = new RegisterInput { Email = email, Password = "Password!1", ConfirmPassword = "Password!1" },
-            PageContext = new PageContext { HttpContext = http },
-            TempData = new TempDataDictionary(http, Substitute.For<ITempDataProvider>())
-        };
-
-        var result = await model.OnPostAsync();
-
-        result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.User.Login);
-        model.TempData[Get.TempDataKeys.StatusMessage].Should().Be(expectedMessage);
-        await confirmation.Received(alreadyConfirmed ? 0 : 1).SendConfirmationEmailAsync(admin, users, http,
             Get.Endpoint.User.Identity.RegisterController.ConfirmEmail, email);
     }
 

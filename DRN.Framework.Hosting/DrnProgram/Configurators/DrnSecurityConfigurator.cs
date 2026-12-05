@@ -3,12 +3,15 @@ using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Consent;
 using DRN.Framework.Hosting.Endpoints;
+using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.Utils.Data.Encodings;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.CookiePolicy;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Routing;
+using NetEscapades.AspNetCore.SecurityHeaders.Headers;
 using NetEscapades.AspNetCore.SecurityHeaders.Infrastructure;
 
 namespace DRN.Framework.Hosting.DrnProgram.Configurators;
@@ -37,10 +40,11 @@ internal static class DrnSecurityConfigurator
     internal static void ConfigureDefaultSecurityHeaders(HeaderPolicyCollection policies, IAppSettings appSettings,
         Action<CspBuilder> configureDefaultCsp)
     {
+        var referrerPolicy = new IdentityReferrerPolicy();
+        policies[referrerPolicy.Header] = referrerPolicy;
         var policyCollection = policies.RemoveServerHeader()
             .AddFrameOptionsDeny()
             .AddContentTypeOptionsNoSniff()
-            .AddReferrerPolicyStrictOriginWhenCrossOrigin()
             .AddContentSecurityPolicy(configureDefaultCsp)
             .AddCrossOriginOpenerPolicy(x => x.SameOrigin())
             .AddCrossOriginEmbedderPolicy(builder => builder.Credentialless())
@@ -58,6 +62,19 @@ internal static class DrnSecurityConfigurator
             // Monitor proactively, automate renewal, and test staging first.
             // Keep an emergency response plan to deploy a certificate fix in < 5 min (e.g., via CI/CD or infra-as-code).
             policyCollection.AddStrictTransportSecurity(63072000, true, false);
+        }
+    }
+
+    private sealed class IdentityReferrerPolicy() : ReferrerPolicyHeader("strict-origin-when-cross-origin")
+    {
+        protected override string GetValue(HttpContext context)
+        {
+            var endpoint = context.GetEndpoint();
+            // Routing's method-rejection endpoint has no action metadata, including on custom confirmation routes.
+            var rejectedQuery = endpoint is not null and not RouteEndpoint && context.Request.QueryString.HasValue;
+            return rejectedQuery || endpoint?.Metadata.GetMetadata<ConfirmationEmailQueryAttribute>() != null
+                ? "no-referrer"
+                : base.GetValue(context);
         }
     }
 

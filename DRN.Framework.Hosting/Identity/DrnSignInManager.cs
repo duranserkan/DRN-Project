@@ -86,30 +86,39 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
         return new ClaimsPrincipal(identities);
     }
 
-    public override Task SignInWithClaimsAsync(TUser user, AuthenticationProperties? authenticationProperties,
+    public override async Task SignInWithClaimsAsync(TUser user, AuthenticationProperties? authenticationProperties,
         IEnumerable<Claim> additionalClaims)
     {
         if (_refreshPrincipal != null)
-            return base.SignInWithClaimsAsync(user, authenticationProperties, []);
+        {
+            await base.SignInWithClaimsAsync(user, authenticationProperties, []);
+            return;
+        }
 
         var evidence = additionalClaims.ToList();
         // Identity supplies this additional claim only after successful two-factor sign-in.
         // It is deliberately not read from the principal factory or an ambient provider principal.
-        var usesIdentityMfaMarker = claims.Mfa == MfaClaimConfig.AspNetIdentity;
-        if (usesIdentityMfaMarker)
-            return base.SignInWithClaimsAsync(user, authenticationProperties, evidence);
+        var mfaMarkers = evidence.Where(claim => claim is { Type: AuthClaimTypes.AuthenticationMethods, Value: MfaClaimValues.Amr }).ToArray();
+        if (mfaMarkers.Length > 0)
+            await OnTwoFactorSignInVerifiedAsync(user);
 
-        foreach (var marker in evidence.Where(claim => claim is { Type: AuthClaimTypes.AuthenticationMethods, Value: MfaClaimValues.Amr }).ToArray())
+        if (claims.Mfa != MfaClaimConfig.AspNetIdentity)
         {
-            var mapped = new Claim(claims.Mfa.ClaimType, claims.Mfa.ClaimValue, marker.ValueType,
-                marker.Issuer, marker.OriginalIssuer);
-            foreach (var property in marker.Properties)
-                mapped.Properties.Add(property.Key, property.Value);
-            evidence.Add(mapped);
+            foreach (var marker in mfaMarkers)
+            {
+                var mapped = new Claim(claims.Mfa.ClaimType, claims.Mfa.ClaimValue, marker.ValueType,
+                    marker.Issuer, marker.OriginalIssuer);
+                foreach (var property in marker.Properties)
+                    mapped.Properties.Add(property.Key, property.Value);
+                evidence.Add(mapped);
+            }
         }
 
-        return base.SignInWithClaimsAsync(user, authenticationProperties, evidence);
+        await base.SignInWithClaimsAsync(user, authenticationProperties, evidence);
     }
+
+    /// <summary>Called after Identity verifies a second factor and before it builds the sign-in principal.</summary>
+    protected virtual Task OnTwoFactorSignInVerifiedAsync(TUser user) => Task.CompletedTask;
 
     public override async Task RefreshSignInAsync(TUser user)
     {

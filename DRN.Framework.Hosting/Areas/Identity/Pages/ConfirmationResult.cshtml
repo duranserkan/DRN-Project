@@ -31,11 +31,16 @@
         }
     }
 </p>
-@if (Model.ResendUrl != null)
+@if (Model.ResendUrl != null || hasLogin)
 {
-    <a class="btn btn-primary px-3 py-2" href="@Model.ResendUrl">Resend confirmation email</a>
-}
-@if (hasLogin)
-{
-    <a class="btn @(Model.ResendUrl == null ? "btn-primary" : "btn-outline-secondary") px-3 py-2" href="@HttpContext.Request.ApplicationUrl(login)">Continue to sign in</a>
+    <div class="d-flex flex-wrap gap-2">
+        @if (Model.ResendUrl != null)
+        {
+            <a class="btn btn-primary px-3 py-2" href="@Model.ResendUrl">Resend confirmation email</a>
+        }
+        @if (hasLogin)
+        {
+            <a class="btn @(Model.ResendUrl == null ? "btn-primary" : "btn-outline-secondary") px-3 py-2" href="@HttpContext.Request.ApplicationUrl(login)">Continue to sign in</a>
+        }
+    </div>
 }

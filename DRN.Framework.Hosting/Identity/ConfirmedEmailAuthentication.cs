@@ -43,6 +43,7 @@ internal sealed class ConfirmedEmailHandler<TUser, THandler>(IServiceProvider se
     {
         _context = context;
         _applicationCookie = scheme.Name == IdentityConstants.ApplicationScheme;
+        _authentication = null;
         return _handler.InitializeAsync(new AuthenticationScheme(scheme.Name, scheme.DisplayName, typeof(THandler)), context);
     }
 
