@@ -105,7 +105,7 @@ For each modified Git root, persist the accepted base, exact paths and expected 
 
 - `auto unstage`: Verify the original index and HEAD and each accepted worktree postimage, including additions and deletions. Mark the unit `unstaged` after every root passes.
 - `auto stage`: Stage only accepted additions, edits and deletions using literal Git-root-relative paths. Verify exact index entries against accepted bytes and modes, unchanged HEAD and disjoint state. Mark the unit `staged` after every root passes.
-- `auto`: Stage as above. Use [commit-polish Section 2](./commit-polish.md#2-commit-staged-changes) for one new commit per changed root and coherent unit. If unrelated work is staged, use a temporary index based on the accepted HEAD (empty for an unborn branch) containing only verified output entries. Bind the exact staged diff, message and plan to the invocation. Use commit-polish's transaction checks on the selected index and revalidate the real index. Stop if isolation cannot be proven. Verify each result under Section 8. On partial completion record successful roots and resume only pending roots here. Never enter history polishing.
+- `auto`: Stage as above. Use only [commit-polish Section 2](./commit-polish.md#2-commit-staged-changes), once per changed root and coherent unit. With unrelated staged work, seed a temporary index from accepted HEAD (empty if unborn) and stage only verified outputs there. Set `GIT_INDEX_FILE` to it for staged diff, status, `write-tree` and `commit-tree`. Pass that tree to `commit-tree`. Independently revalidate the real index. Stop on isolation failure. Bind diff, message and plan to the invocation. Verify under Section 8, record completed roots and resume only pending roots.
 
 ## 8. Verify User Commit
 

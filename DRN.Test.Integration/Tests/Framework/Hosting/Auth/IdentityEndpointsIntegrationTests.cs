@@ -1,14 +1,16 @@
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text;
 using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.Hosting.Middlewares;
+using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
+using DRN.Framework.Utils.Logging;
 using DRN.Framework.Utils.Logging.Diagnostics;
 using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
@@ -16,7 +18,6 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ApplicationModels;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
-using Microsoft.AspNetCore.TestHost;
 using Sample.Hosted.Controllers.User;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
@@ -24,21 +25,23 @@ namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 
 public class IdentityEndpointsIntegrationTests
 {
-    [Fact]
-    public async Task Method_Rejection_On_Renamed_Confirmation_Route_Should_Omit_The_Query()
+    [Theory]
+    [DataInline]
+    public async Task Method_Rejection_On_Renamed_Confirmation_Route_Should_Omit_The_Query(DrnTestContext context)
     {
-        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
-        {
-            ApplicationName = typeof(SampleIdentityRegisterController).Assembly.GetName().Name
-        });
-        builder.WebHost.UseTestServer();
-        builder.Services.AddControllers(options => options.Conventions.Add(new RenameConfirmationRoute()));
-        await using var application = builder.Build();
-        application.MapControllers();
-        await application.StartAsync();
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
+            services.Configure<MvcOptions>(options => options.Conventions.Add(new RenameConfirmationRoute()))));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        using var scope = application.Services.CreateScope();
+        var log = scope.ServiceProvider.GetRequiredService<IScopedLog>();
+        var mfa = AuthenticationClaimConfig.Default.Mfa;
 
-        var response = await application.GetTestServer().SendAsync(http =>
+        var response = await application.Server.SendAsync(http =>
         {
+            http.RequestServices = scope.ServiceProvider;
+            // The synthetic method-rejection endpoint uses the host's fallback MFA policy.
+            http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(mfa.ClaimType, mfa.ClaimValue)], "Test"));
+            http.Request.Host = new HostString("localhost");
             http.Request.Method = HttpMethods.Post;
             http.Request.Path = "/account/verify";
             http.Request.QueryString = new QueryString("?code=fixture");
@@ -50,6 +53,9 @@ public class IdentityEndpointsIntegrationTests
         response.Request.QueryString.Value.Should().Be("?code=fixture");
         using var settings = SettingsProvider.Development();
         HttpScopeMiddleware.GetDiagnosticUrl(response.Request, DiagnosticSanitizer.FromSettings(settings)).Should().Be("/account/verify");
+        var diagnostics = log.GetLogs();
+        diagnostics["Request_Path"].Should().Be("/account/verify");
+        diagnostics.Should().NotContainKey("Request_QueryString");
     }
 
     [Theory]

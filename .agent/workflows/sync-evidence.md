@@ -44,7 +44,7 @@ For Git operations and accepted/actual commit comparisons, prepend `endpoint-top
 
 Field order is normative.
 
-For uncommitted checkpoints use `origin=staged` or `unstaged` for accepted outputs and `N/A` for absent commit evidence. Verify disposition against the accepted paths, index and postimages. These checkpoints stay run-local.
+For uncommitted outputs record `origin=staged` or `unstaged` and `N/A` for absent commit evidence. Verify paths, index and postimages. Keep these checkpoints run-local.
 
 | Kind | Sort Key | Ordered Fields |
 |---|---|---|
@@ -88,11 +88,10 @@ Hash exact subject UTF-8 bytes as `approval_subject_sha256`. Mutating `/sync` su
 
 `baseline-selector` and `baseline-store-key` are frozen address artifacts. Always serialize both with the canonical `DRN-SYNC-EVIDENCE` framing, ordered fields, record ordering, LF endings, and trailing LF. Hash their exact bytes as `baseline-selector-sha256` and `baseline-store-key-sha256`.
 
-Normalize invocation into `baseline-selector` records with one monotonically increasing sequence allocation across every selector record (including `map-default`):
-1. Sequence `00000000000000000000`: Emit `invocation` record with canonical direction (`both`, `left-to-right`, `right-to-left`) and `left=N/A`, `right=N/A`.
-2. `only` scope IDs: Canonicalize path/glob selectors to POSIX relative, deduplicate, sort bytewise, and emit `only` records with 20-digit sequence numbers allocated monotonically starting immediately after `invocation` (`00000000000000000001`, `00000000000000000002`...), setting both `left` and `right` to the scope ID and `direction=N/A`.
-3. `map` rules: Explicit mappings byte-sorted by `(left, right)` emitting `map` records with 20-digit sequence numbers allocated monotonically continuing directly from the previous allocation (`only` or `invocation`), with `direction=N/A`. When `map` is omitted, emit one `map-default` record with the next monotonically allocated 20-digit sequence number, with `left=same-relative-paths`, `right=same-relative-paths`, and `direction=N/A`.
-4. Hash the text artifact as `baseline-selector-sha256`.
+Allocate consecutive 20-digit sequences across all selectors, starting at zero:
+1. Emit `invocation` with direction (`both`, `left-to-right`, `right-to-left`) and both endpoint fields set to `N/A`.
+2. Emit `only` IDs in both endpoint fields, with `direction=N/A`. Normalize path/glob IDs to POSIX relative, deduplicate and sort bytewise.
+3. Emit explicit `map` pairs in bytewise `(left, right)` order with `direction=N/A`. For omitted mappings emit one `map-default` with both endpoints set to `same-relative-paths` and `direction=N/A`.
 
 Generate `baseline-store-key` binding parent/endpoint identities, topology, direction, and `baseline-selector-sha256`.
 
@@ -117,3 +116,5 @@ variance_sha256="<lowercase-hex>"
 Select a baseline using the baseline key directory's valid `current` pointer. Only an absent directory means first comparison. Otherwise fail closed on `promotion.lock`, absent/malformed `current`, missing/digest-mismatched companions, or checkpoint evidence mismatching the normalized invocation.
 
 Promote only after `/sync-execute` proves full final scope. Acquire `promotion.lock` with a standard exclusive operation. Abort if it exists. Write and `shasum`-verify companions. Write and verify a temporary `current` in the same directory. Then replace `current` with a same-directory `mv`. Revalidate the resulting pointer and companions before releasing the owned lock. Any failure, observed change, or leftover lock fails closed.
+
+Before classifying drift, check verified stage/unstage runs for the same key and starting pointer (including absent). Verify retained digests. For each accepted pair, prove each output entered its recorded ref after the accepted base (from root if unborn), in a commit reachable from HEAD whose path delta matches accepted presence, type, mode and bytes. Use both accepted endpoint states as the pair's baseline. Bind the final-verification digest and commit IDs to the preview. Compare current dirt and later edits against that reference. Use the latest proven successor per pair. Stop on conflicting proofs. Without proof, retain the stored baseline or first comparison.

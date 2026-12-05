@@ -99,8 +99,8 @@ Retain root-specific names, namespaces, ports, URLs, environment variables, exte
 1. **Parent & Control Plane**: Verify physical current directory as common parent. Hash non-linked controlling files into `control` evidence.
 2. **Topology**: Resolve endpoints into `repository` mode or `project` mode per [Topology Definitions](./_shared/sync-shared.md#2-topology-definitions). Reject mixed topology or mount crossings.
 3. **VCS Evidence**: Capture top-level, HEAD/ref, index hash, and staged/unstaged/untracked state using read-only Git commands. Invoke fixed built-ins with explicit Git/work-tree paths. Disable optional locks, external diff/text conversion, hooks, filters, aliases, pagers, prompts, credentials, replacement objects, lazy fetch, maintenance, fsmonitor, and network.
-4. **Live-Work Safeguards**: Stop if staged change intersects an output or target has unexplained dirt/mode changes. Record source-only dirty path adoption under the selected mode.
-5. **Baselines**: Load the baseline matching topology, direction, scope, and variance ledger via [Baseline Store](./sync-evidence.md#4-reusable-baseline-store). An absent baseline key directory defaults to first comparison. Malformed state fails closed.
+4. **Live-Work Safeguards**: Stop if a staged change intersects an output or the target has unexplained dirt or mode changes. Before copying a source-only dirty path, obtain and record explicit user adoption in manual mode. In automatic modes record adoption and its evidence under the [shared decision rules](./_shared/sync-shared.md#3-decision-model).
+5. **Baselines**: Load the baseline matching topology, direction, scope, and variance ledger via [Baseline Store](./sync-evidence.md#4-reusable-baseline-store). Check for subsequently committed accepted pairs even on first comparison. Malformed state fails closed.
 
 Persist records via [Evidence Protocol](./sync-evidence.md). Unexplained state changes fail the run.
 
