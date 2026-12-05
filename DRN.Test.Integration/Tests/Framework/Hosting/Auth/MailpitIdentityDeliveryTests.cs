@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using System.Xml.Linq;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
@@ -10,12 +11,17 @@ namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 public class MailpitIdentityDeliveryTests
 {
     [Theory]
-    [DataInline]
-    public async Task Registered_User_Should_Confirm_Delivered_Link_And_Sign_In_With_Mfa(DrnTestContext context)
+    [DataInline(false)]
+    [DataInline(true)]
+    public async Task Registered_User_Should_Confirm_Delivered_Link_And_Sign_In_With_Mfa(DrnTestContext context, bool redirectOnSuccess)
     {
         context.AddToConfiguration("AllowedHosts", "identity.example");
         var inbox = await context.ContainerContext.Mailpit.StartAsync();
-        var application = context.ApplicationContext.CreateApplication<SampleProgram>();
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
+        {
+            if (redirectOnSuccess)
+                services.Configure<IdentityConfirmationOptions>(options => options.SuccessRedirectUrl = Get.Page.User.Login);
+        }));
         await context.ContainerContext.BindExternalDependenciesAsync();
         application.Server.PreserveExecutionContext = true;
         using var client = application.CreateClient(new() { BaseAddress = new Uri("https://identity.example:8443"), AllowAutoRedirect = false });
@@ -32,7 +38,7 @@ public class MailpitIdentityDeliveryTests
 
         var summary = (await inbox.GetMessagesAsync()).Single();
         (summary.From?.Address).Should().Be("noreply@localhost");
-        summary.Subject.Should().Be("Confirm your email");
+        summary.Subject.Should().Be("Confirm your email address for Sample");
         summary.To.Single().Address.Should().Be(credentials.EmailAddress);
         var message = await inbox.GetMessageAsync(summary.Id);
         var body = XElement.Parse($"<body>{message.Html}</body>");
@@ -45,11 +51,20 @@ public class MailpitIdentityDeliveryTests
         using var browserRequest = new HttpRequestMessage(HttpMethod.Get, link.PathAndQuery);
         browserRequest.Headers.Accept.ParseAdd("text/html");
         using var confirmed = await client.SendAsync(browserRequest);
-        confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
-        confirmed.Content.Headers.ContentType!.MediaType.Should().Be("text/html");
         confirmed.Headers.CacheControl!.NoStore.Should().BeTrue();
-        (await confirmed.Content.ReadAsStringAsync()).Should().Contain("Email confirmed")
-            .And.Contain($"href=\"{Get.Page.User.Login}\"").And.Contain("Skip to message");
+        if (redirectOnSuccess)
+        {
+            confirmed.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+            confirmed.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Login);
+        }
+        else
+        {
+            confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
+            confirmed.Content.Headers.ContentType!.MediaType.Should().Be("text/html");
+            (await confirmed.Content.ReadAsStringAsync()).Should().Contain("Email confirmed")
+                .And.Contain($"href=\"{Get.Page.User.Login}\"").And.Contain("Skip to message")
+                .And.NotContain("Resend confirmation email");
+        }
 
         using var scope = application.Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();

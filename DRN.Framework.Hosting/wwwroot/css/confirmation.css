@@ -23,7 +23,7 @@ article {
 header { color: #495057; font-weight: 600; }
 h1 { margin: .75rem 0; line-height: 1.2; font-size: clamp(1.65rem, 4vw, 2.25rem); }
 p { margin: 0; }
-a {
+a, button {
     display: inline-block;
     margin-top: 1.5rem;
     padding: .65rem 1.2rem;
@@ -32,4 +32,9 @@ a {
     color: white;
     font-weight: 600;
 }
-a:focus-visible { outline: 3px solid #212529; outline-offset: 3px; }
+form { margin-top: 1.5rem; }
+label { display: block; margin-bottom: .35rem; }
+input[type="email"] { width: 100%; padding: .6rem; border: 1px solid #6c757d; border-radius: .375rem; font: inherit; }
+button { border: 0; font-family: inherit; font-size: inherit; cursor: pointer; }
+.field-validation-error { display: block; color: #a61e2c; }
+:focus-visible { outline: 3px solid #212529; outline-offset: 3px; }

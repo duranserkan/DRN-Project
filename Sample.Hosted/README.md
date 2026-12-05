@@ -28,7 +28,7 @@ Every account needs a confirmed email to sign in, including in Development. Afte
 
 In Staging and Production, configure `Smtp:Host`, `Smtp:Port` and a sender such as `Smtp:FromAddress=noreply@example.org`. SMTP defaults to mandatory STARTTLS. The Debug/Development launcher configures Mailpit and supplies `noreply@localhost` when the sender is blank. See the [Hosting email settings](../DRN.Framework.Hosting/README.md).
 
-If registration succeeds and confirmation email delivery fails, sign in with the new account to retry delivery. The login page sends a fresh link to the stored email address after verifying the password for an account awaiting email confirmation.
+If a registration link is invalid or expired, choose **Resend confirmation email** and enter the address you registered with. If the original email never arrives, signing in also requests a fresh link after the login page verifies the password for an account awaiting confirmation.
 
 QA aggregates use `Entity` names under `Sample.Domain.QA.<AggregateName>`, with repository interfaces beside them. The QA `UserEntity` is separate from the authentication `SampleUser` in `Sample.Domain.SampleIdentity.Users`. Identity persistence uses `Sample.Infra.Databases.SampleIdentity`, and key-ring storage uses `Sample.Infra.Databases.DrnDataProtection`. Historical migration models retain their original type-name strings. `DrnDataProtectionContext` and its ASP.NET-owned `DataProtectionKeys` property carry narrow DRNOWNERSHIP003 and DRNPERSISTENCE008 exceptions because `IDataProtectionKeyContext` persists infrastructure key-ring state without Domain aggregates.
 

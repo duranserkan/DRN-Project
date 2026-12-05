@@ -36,4 +36,7 @@ public class SampleProgram : DrnProgramBase<SampleProgram>, IDrnProgram
             Get.Page.User.LoginWith2Fa, Get.Page.User.Login,
             Get.Page.User.Logout, Get.Page.All);
 
+    protected override void ConfigureEmailConfirmation(IdentityConfirmationOptions options)
+        => options.Subject = "Confirm your email address for Sample";
+
 }

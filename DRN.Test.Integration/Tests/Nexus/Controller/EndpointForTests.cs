@@ -19,9 +19,13 @@ public class NexusEndpointForTests
         using var response = await client.GetAsync(NexusEndpoints.Identity.ConfirmEmail);
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         response.Content.Headers.ContentType!.MediaType.Should().Be("text/html");
-        (await response.Content.ReadAsStringAsync()).Should().Contain("Request a fresh confirmation email from the application.")
+        const string resendPath = "/Identity/ResendConfirmationEmail";
+        (await response.Content.ReadAsStringAsync()).Should().Contain($"href=\"{resendPath}\"")
             .And.Contain("href=\"/_content/DRN.Framework.Hosting/css/confirmation.css\"")
             .And.NotContain("Continue to sign in");
+        using var form = await client.GetAsync(resendPath);
+        form.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await form.Content.ReadAsStringAsync()).Should().Contain("name=\"Email\"").And.Contain("name=\"__RequestVerificationToken\"");
     }
 
     [Theory]

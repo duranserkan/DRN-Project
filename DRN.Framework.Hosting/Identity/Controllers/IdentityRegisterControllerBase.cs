@@ -88,9 +88,8 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
         var confirmed = await TryConfirmEmailAsync(userId, code, changedEmail);
         if (IdentityConfirmationViews.ForBrowser(HttpContext) is { } views)
         {
-            var status = confirmed ? StatusCodes.Status200OK : StatusCodes.Status401Unauthorized;
-            var page = await views.RenderAsync(HttpContext, status, !string.IsNullOrEmpty(changedEmail));
-            return Results.Content(page.Content, page.ContentType, statusCode: status);
+            var changingEmail = confirmed ? !string.IsNullOrEmpty(changedEmail) : Request.Query.ContainsKey(nameof(changedEmail));
+            return await views.BrowserResultAsync(HttpContext, confirmed, changingEmail);
         }
 
         return confirmed ? TypedResults.Text("Thank you for confirming your email.") : TypedResults.Unauthorized();
@@ -133,24 +132,8 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
     public virtual async Task<IResult> ResendConfirmationEmail([FromBody] ResendConfirmationEmailRequest resendRequest)
     {
         var userManager = _signInManager.UserManager;
-        if (await userManager.FindByEmailAsync(resendRequest.Email) is not { } user)
-            return TypedResults.Ok();
-
-        var storedEmail = await userManager.GetEmailAsync(user);
-        if (string.IsNullOrEmpty(storedEmail))
-        {
-            ScopeContext.Log.AddWarning("Confirmation email resend skipped because the account has no stored email address.");
-            return TypedResults.Ok();
-        }
-
-        try
-        {
-            await _confirmationService.SendConfirmationEmailAsync(user, userManager, HttpContext, EmailEndpoint, storedEmail);
-        }
-        catch (SmtpDeliveryException ex)
-        {
-            ScopeContext.Log.AddWarning($"Confirmation email resend failed during {ex.Stage}.");
-        }
+        if (await userManager.FindByEmailAsync(resendRequest.Email) is { } user)
+            await IdentityEmailDelivery.ResendToStoredAddressAsync(user, userManager, _confirmationService, HttpContext, EmailEndpoint);
 
         return TypedResults.Ok();
     }

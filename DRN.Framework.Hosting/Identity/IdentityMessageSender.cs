@@ -8,10 +8,12 @@ using Microsoft.AspNetCore.Mvc.Razor;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Identity;
 
-internal sealed class IdentityMessageSender<TUser>(IEmailSender transport, IServiceProvider services) : IEmailSender<TUser> where TUser : class
+internal sealed class IdentityMessageSender<TUser>(IEmailSender transport, IServiceProvider services, IOptions<IdentityConfirmationOptions> options)
+    : IEmailSender<TUser> where TUser : class
 {
     public async Task SendConfirmationLinkAsync(TUser user, string email, string confirmationLink)
     {
@@ -26,7 +28,7 @@ internal sealed class IdentityMessageSender<TUser>(IEmailSender transport, IServ
         using var writer = new StringWriter();
         var tempData = services.GetRequiredService<ITempDataDictionaryFactory>().GetTempData(http);
         await view.RenderAsync(new ViewContext(action, view, data, tempData, writer, new HtmlHelperOptions()));
-        await transport.SendEmailAsync(email, "Confirm your email", writer.ToString());
+        await transport.SendEmailAsync(email, options.Value.Subject, writer.ToString());
     }
 
     public Task SendPasswordResetLinkAsync(TUser user, string email, string resetLink) =>

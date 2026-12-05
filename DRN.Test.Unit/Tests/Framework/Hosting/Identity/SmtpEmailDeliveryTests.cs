@@ -5,11 +5,40 @@ using MailKit.Security;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.UI.Services;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 
 public class SmtpEmailDeliveryTests
 {
+    [Theory]
+    [DataInlineUnit("Confirm your email", null, null, null, true)]
+    [DataInlineUnit("Confirm your registration", "/login", "~/account/resend", "/welcome", true)]
+    [DataInlineUnit(" ", null, null, null, false)]
+    [DataInlineUnit("Confirm\r\nmessage", null, null, null, false)]
+    [DataInlineUnit("Confirm", "//example.com", null, null, false)]
+    [DataInlineUnit("Confirm", null, "https://example.com/resend", null, false)]
+    [DataInlineUnit("Confirm", null, null, "https://example.com/welcome", false)]
+    public void Confirmation_Options_Should_Require_A_Subject_And_Local_Destinations(
+        string subject, string? signInUrl, string? resendUrl, string? successUrl, bool valid)
+    {
+        var services = new ServiceCollection();
+        IdentityEmailDelivery.RegisterFallbackWithConfirmationViews(services);
+        services.Configure<IdentityConfirmationOptions>(options =>
+        {
+            options.Subject = subject;
+            options.SignInUrl = signInUrl;
+            options.ResendUrl = resendUrl;
+            options.SuccessRedirectUrl = successUrl;
+        });
+        using var provider = services.BuildServiceProvider();
+        Action validate = () => _ = provider.GetRequiredService<IOptions<IdentityConfirmationOptions>>().Value;
+        if (valid)
+            validate.Should().NotThrow();
+        else
+            validate.Should().Throw<OptionsValidationException>();
+    }
+
     [Theory]
     [DataInlineUnit(AppEnvironment.Development, "noreply@localhost", "localhost", 1025, SecureSocketOptions.None, true)]
     [DataInlineUnit(AppEnvironment.Development, "noreply@localhost", "127.0.0.1", 1025, SecureSocketOptions.None, true)]
