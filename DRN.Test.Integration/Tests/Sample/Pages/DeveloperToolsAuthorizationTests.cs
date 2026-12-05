@@ -52,7 +52,7 @@ public class DeveloperToolsAuthorizationTests
         var application = context.ApplicationContext.CreateApplicationCore<SampleProgram>(output, builder =>
             builder.ConfigureServices(services =>
             {
-                services.AddSingleton(Substitute.For<IEmailSender<SampleUser>>());
+                PageTestHelper.AddStubEmailSender(services);
                 services.AddSingleton<IStartupFilter>(new PathBaseStartupFilter(pathBase));
                 if (previewScheme != null)
                     services.PostConfigure<AuthorizationOptions>(options => options.AddPolicy(Get.Policy.DeveloperException, policy =>

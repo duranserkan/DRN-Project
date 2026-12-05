@@ -59,8 +59,7 @@ internal static class ConventionSubdomainAliasAnalysis
     private static string? DescribeFolderAlias(ConventionFacts facts, SyntaxTree tree, bool foldersLayout)
     {
         if (facts.HasInvalidPath(tree) || facts.LogicalDirectory(tree) is not { } placement) return null;
-        var directory = facts.ResolveDirectoryRole(placement.Directory);
-        return DescribeAlias(facts.SubdomainAliasLookup, directory.Role, directory.RelativeDirectory, '/', foldersLayout, "folder");
+        return DescribeAlias(facts.SubdomainAliasLookup, facts.Project.Role, placement.Directory, '/', foldersLayout, "folder");
     }
 
     internal static Dictionary<string, string> ReadAliases(ConventionFacts facts)

@@ -49,7 +49,7 @@ internal static class ConventionDtoAnalysis
     }
 
     private static void AnalyzeConcreteType(
-        ConventionFacts facts, INamedTypeSymbol type, (string Role, string Namespace, string PathPrefix) role,
+        ConventionFacts facts, INamedTypeSymbol type, (string Role, string Namespace) role,
         bool hasLocation, Lazy<ClassificationContract?> classifications,
         ConventionContractMessages messages)
     {

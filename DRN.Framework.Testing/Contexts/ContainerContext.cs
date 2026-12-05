@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using DotNet.Testcontainers.Containers;
+using DRN.Framework.Testing.Contexts.Mailpit;
 using DRN.Framework.Testing.Contexts.Postgres;
 using DRN.Framework.Testing.Contexts.RabbitMQ;
 
@@ -16,6 +17,7 @@ public sealed class ContainerContext(DrnTestContext testContext) : IDisposable
     public DrnTestContext TestContext { get; } = testContext;
     public PostgresContext Postgres { get; } = new(testContext);
     public RabbitMQContext RabbitMq { get; } = new(testContext);
+    public MailpitContext Mailpit { get; } = new(testContext);
 
     /// <summary>
     /// Intentionally made public to allow extension methods to support more containers

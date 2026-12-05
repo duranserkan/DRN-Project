@@ -21,17 +21,13 @@ On any compare-and-swap (CAS) rollback failure, stop without further mutation. N
 
 ## 2. Commit Staged Changes
 
-Check staged work:
-
-```bash
-git diff --cached --stat
-```
+For [sync auto](./sync-execute.md#automatic-disposition), bind the invocation to the diff and plan. When isolated, set `GIT_INDEX_FILE` to the selected temporary index for staged diffs, status, path checks, `write-tree` and `commit-tree`, including rechecks. Pass only that tree to `commit-tree`. Revalidate the real index separately. If unborn, create a root commit with absent-ref CAS. Return on verification or empty delta.
 
 - If nothing is staged, continue to non-pushed commit detection.
 - If changes are staged, inspect `git diff --cached --binary --full-index --no-ext-diff --no-textconv`. Persist `HEAD`, staged tree and paths, exact author/committer metadata, organization/order, message, and SHA-256 digests of the staged diff, plan, and raw `git status --porcelain=v1 -z --untracked-files=all`. Present the staged-diff and plan digests for approval.
-- Bind approval to one staged-diff and plan digest. When reorganizing staged work, prepare and approve each coherent commit after its exact changes are staged.
+- Bind approval to one diff and plan digest per coherent staged commit.
 - Treat each commit as a transaction. Create an empty hooks directory and exact message file. Recheck `HEAD`, status, index tree, paths, and diff/plan digests. Abort on mismatch. With approved metadata, create the candidate without moving a ref via `git -c core.hooksPath="$empty_hooks_dir" commit-tree`. Recheck protected state and verify its raw tree, parent, message, author, and committer. Then atomically run `git -c core.hooksPath="$empty_hooks_dir" update-ref HEAD "$candidate_sha" "$approved_head"`. Verify `HEAD` and planned status. CAS-rollback on mismatch. Clean up on every exit. Never use `git commit` here. Any future path must isolate hooks and use `--no-verify --cleanup=verbatim`.
-- If staged files span unrelated scopes, stage and separately approve each scope before committing it.
+- Stage and approve unrelated scopes separately.
 
 ## 3. Select Rewrite Candidates
 

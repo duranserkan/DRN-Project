@@ -24,7 +24,9 @@ The QA database context lives in `Sample.Infra/Databases/QA/`. Its flat `Configu
 
 Razor page folders represent navigation. Identity views and their page models remain together under `Pages/User` and `Pages/System` and may use identity domain entities. Business-subdomain ownership is enforced for SourceKnown controllers and application/domain/persistence roles, not arbitrary presentation namespaces. Controller accessor declarations preserve existing public endpoint groups.
 
-Production uses the Sample's confirmation-required defaults unless you override them. When `Identity:RequireConfirmedAccount` or `Identity:RequireConfirmedEmail` is enabled, register a delivery implementation of `IEmailSender<SampleUser>` or `Microsoft.AspNetCore.Identity.UI.Services.IEmailSender`. Startup fails if the default no-op sender would handle confirmation mail. The checked-in Development and Staging settings disable these requirements. Startup, registration, and login all use the effective `IdentityOptions.SignIn`, including `PostConfigure` overrides.
+Production uses the Sample's confirmation-required defaults. Configure `Smtp:Host`, `Smtp:Port` and a sender such as `Smtp:FromAddress=noreply@example.org`, including when using a custom sender. The Development Mailpit launcher supplies `noreply@localhost` if the sender is blank. SMTP defaults to mandatory STARTTLS. Set `Smtp:Enabled=true` to deliver mail when confirmation is optional. The checked-in Sample Development and Staging configurations make confirmation optional. Startup, registration and login use the effective `IdentityOptions.SignIn`, including `PostConfigure` overrides. See the [Hosting email settings](../DRN.Framework.Hosting/README.md).
+
+If registration succeeds and confirmation email delivery fails, sign in with the new account to retry delivery. The login page sends a fresh link to the stored email address after verifying the password for an account awaiting email confirmation.
 
 QA aggregates use `Entity` names under `Sample.Domain.QA.<AggregateName>`, with repository interfaces beside them. The QA `UserEntity` is separate from the authentication `SampleUser` in `Sample.Domain.SampleIdentity.Users`. Identity persistence uses `Sample.Infra.Databases.SampleIdentity`, and key-ring storage uses `Sample.Infra.Databases.DrnDataProtection`. Historical migration models retain their original type-name strings. `DrnDataProtectionContext` and its ASP.NET-owned `DataProtectionKeys` property carry narrow DRNOWNERSHIP003 and DRNPERSISTENCE008 exceptions because `IDataProtectionKeyContext` persists infrastructure key-ring state without Domain aggregates.
 
@@ -38,7 +40,7 @@ Install the [.NET SDK required by the repository](../docs/quick-start.md#prerequ
 dotnet run --project Sample.Hosted -c Debug
 ```
 
-The sample runs at [http://localhost:5998](http://localhost:5998). Its Debug/Development startup provisions local PostgreSQL through Testcontainers. See the [Docker and Docker Compose guide](../Docker/README.md) for dependency ports, container setup, credentials, data migration, and published image verification.
+The sample runs at [http://localhost:5998](http://localhost:5998). Its Debug/Development launcher provisions PostgreSQL and a reusable Mailpit inbox. Open [the Sample inbox](http://127.0.0.1:6825) to inspect local messages. SMTP listens on port 6025. See the [Docker and Docker Compose guide](../Docker/README.md).
 
 For framework setup and solution-wide build and test commands, see the [project quick start](../docs/quick-start.md).
 

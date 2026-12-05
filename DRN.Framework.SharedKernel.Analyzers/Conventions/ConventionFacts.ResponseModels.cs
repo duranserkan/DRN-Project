@@ -51,14 +51,7 @@ internal sealed partial class ConventionFacts
         var identity = ConventionNames.ParseReferenceMetadata(assembly.Name, metadata);
         if (!identity.Valid) return false;
         var project = ConventionNames.Read(identity.ProjectName);
-        if (!project.AppliesApplicationConventions) return false;
-        if (project.Role == ConventionArchitecture.Contract) return true;
-        foreach (var entry in metadata)
-        {
-            if (entry.Key == ConventionNames.ContractRoleMetadataKey)
-                return true;
-        }
-        return false;
+        return project.AppliesApplicationConventions && project.Role == ConventionArchitecture.Contract;
     }
 
     private void CollectAssemblyResponseRoots(

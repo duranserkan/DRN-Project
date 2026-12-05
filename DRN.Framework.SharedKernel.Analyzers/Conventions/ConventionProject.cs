@@ -5,13 +5,11 @@ namespace DRN.Framework.SharedKernel.Analyzers.Conventions;
 internal sealed record ConventionProject(bool Enabled, string Name, string Role, string RootNamespace,
     string AssemblyName, ImmutableArray<Diagnostic> Diagnostics)
 {
-    internal const string MetadataPrefix = "DRN.Conventions.";
     internal const string ProjectLayout = ConventionNames.ProjectLayout;
     internal const string FoldersLayout = ConventionNames.FoldersLayout;
 
     internal string DomainLayout { get; init; } = ProjectLayout;
     internal string DefaultDomain { get; init; } = "";
-    internal bool HasExplicitDomain { get; init; }
     internal string Module { get; init; } = "";
 
     internal static bool IsRole(string role) => ConventionArchitecture.IsRole(role);
@@ -34,24 +32,15 @@ internal sealed record ConventionProject(bool Enabled, string Name, string Role,
         var assemblyName = compilation.AssemblyName ?? "";
         if (identity.IsSupportProject) return new(false, projectName, "", rootNamespace, assemblyName, diagnostics.ToImmutable());
 
-        var (domainLayout, defaultDomain, hasExplicitDomain) = ReadDomainLayout(options, identity, diagnostics);
+        var layout = ConventionNames.ParseDomainLayout(Property(options, "DrnDomainLayout"));
+        if (layout is null)
+            diagnostics.Add(InputIssue("DrnDomainLayout", "malformed", "layout value of 'Project' or 'Folders'"));
         return new(true, projectName, identity.Role, rootNamespace, assemblyName, diagnostics.ToImmutable())
         {
-            DomainLayout = domainLayout,
-            DefaultDomain = defaultDomain,
-            HasExplicitDomain = hasExplicitDomain,
+            DomainLayout = layout ?? "",
+            DefaultDomain = layout == ProjectLayout ? identity.DefaultDomain : "",
             Module = identity.Module
         };
-    }
-
-    private static (string Layout, string Domain, bool Explicit) ReadDomainLayout(AnalyzerConfigOptions options,
-        ConventionNames.ProjectIdentity identity, ImmutableArray<Diagnostic>.Builder diagnostics)
-    {
-        var (layout, domain, explicitDomain, errorKey, errorProblem, errorRemedy) = ConventionNames.ParseDomainLayout(
-            identity, Property(options, "DrnDomainLayout"), Property(options, "DrnDomain"));
-        if (errorKey.Length > 0)
-            diagnostics.Add(InputIssue(errorKey, errorProblem, errorRemedy));
-        return (layout, domain, explicitDomain);
     }
 
     internal static string Property(AnalyzerConfigOptions options, string name) =>

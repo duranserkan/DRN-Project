@@ -7,9 +7,6 @@ using DRN.Framework.Utils.Settings;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.Identity.UI.Services;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Options;
 using Sample.Application;
 using Sample.Domain.SampleIdentity.Users;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
@@ -25,14 +22,7 @@ public static class SampleModule
     public static IServiceCollection AddSampleHostedServices(this IServiceCollection services, IAppSettings settings)
     {
         var securitySettings = new AppSecuritySettings(settings.Features ?? throw ExceptionFor.Configuration("DrnAppFeatures configuration is required for security settings."));
-        // Identity's fallback transport is appropriate only when sign-in does not depend on delivery.
-        services.TryAddTransient<IEmailSender>(provider =>
-        {
-            var signIn = provider.GetRequiredService<IOptions<IdentityOptions>>().Value.SignIn;
-            if (signIn.RequireConfirmedAccount || signIn.RequireConfirmedEmail)
-                throw ExceptionFor.Configuration("Register an Identity email sender before requiring email confirmation in Sample.Hosted.");
-            return new NoOpEmailSender();
-        });
+        IdentityEmailDelivery.RegisterFallback(services);
 
         services
             .AddSampleInfraServices()

@@ -79,7 +79,7 @@ internal static class ConventionBoundUseAnalysis
                 ScanNestedTypes(facts, tracker, tree, ref model, skippedType.Members, generated);
             return;
         }
-        var typeConsumer = UserConsumer(facts, declaredType, tracker.InputAnchors);
+        var typeConsumer = UserConsumer(facts, declaredType);
         if (typeConsumer is not null)
             ScanTypeHeader(facts, tracker, model, typeDeclaration, typeConsumer, scope, generated);
 
@@ -169,7 +169,7 @@ internal static class ConventionBoundUseAnalysis
         var role = facts.Role(declaredType).Role;
         var scope = TypeScope.Create(facts, declaredType, role);
         if (scope.DomainService is null && !IsBoundUseType(facts, declaredType, role)) return;
-        var consumer = UserConsumer(facts, declaredType, tracker.InputAnchors);
+        var consumer = UserConsumer(facts, declaredType);
         if (consumer is null) return;
         ScanExpressions(facts, tracker, model, delegateDeclaration, consumer, scope, generated);
     }
@@ -184,7 +184,7 @@ internal static class ConventionBoundUseAnalysis
         }
 
         var firstSymbol = model.GetDeclaredSymbol(field.Declaration.Variables[0], facts.Cancellation);
-        var headerConsumer = UserConsumer(facts, firstSymbol, tracker.InputAnchors);
+        var headerConsumer = UserConsumer(facts, firstSymbol);
         if (headerConsumer is not null)
         {
             foreach (var attributeList in field.AttributeLists)
@@ -196,7 +196,7 @@ internal static class ConventionBoundUseAnalysis
         {
             var symbol = ReferenceEquals(variable, field.Declaration.Variables[0])
                 ? firstSymbol : model.GetDeclaredSymbol(variable, facts.Cancellation);
-            var consumer = UserConsumer(facts, symbol, tracker.InputAnchors);
+            var consumer = UserConsumer(facts, symbol);
             if (consumer is not null)
                 ScanExpressions(facts, tracker, model, variable, consumer, scope, generated);
         }
@@ -207,7 +207,7 @@ internal static class ConventionBoundUseAnalysis
     {
         var raw = model.GetDeclaredSymbol(declaration, facts.Cancellation);
         var symbol = UnwrapMemberSymbol(raw);
-        var consumer = UserConsumer(facts, symbol, tracker.InputAnchors);
+        var consumer = UserConsumer(facts, symbol);
         if (consumer is not null)
             ScanExpressions(facts, tracker, model, declaration, consumer, scope, generated);
     }
@@ -220,7 +220,7 @@ internal static class ConventionBoundUseAnalysis
         {
             facts.Cancellation.ThrowIfCancellationRequested();
             if (IsNamespaceName(node)) continue;
-            var consumer = UserConsumer(facts, ReportingSymbol(facts, model, node), tracker.InputAnchors);
+            var consumer = UserConsumer(facts, ReportingSymbol(facts, model, node));
             var type = consumer as INamedTypeSymbol ?? consumer?.ContainingType;
             if (consumer is null || type is null) continue;
             var role = facts.Role(type).Role;
@@ -287,7 +287,7 @@ internal static class ConventionBoundUseAnalysis
         foreach (var type in facts.Types)
         {
             facts.Cancellation.ThrowIfCancellationRequested();
-            var consumer = UserConsumer(facts, type, tracker.InputAnchors);
+            var consumer = UserConsumer(facts, type);
             if (consumer is null) continue;
             var scope = TypeScope.Create(facts, type, facts.Role(type).Role);
             if (scope.DomainService is not null || facts.Owner(type) is not null)
@@ -357,8 +357,7 @@ internal static class ConventionBoundUseAnalysis
                 var owner = facts.Owner(consumer as INamedTypeSymbol ?? consumer.ContainingType)!;
                 var entityOwner = facts.Owner(entity)!;
                 var primary = OrderLocations(facts, locations.UserUses).FirstOrDefault() ?? facts.Location(consumer);
-                if (primary == Location.None && consumer is INamedTypeSymbol target) tracker.InputAnchors.TryGetValue(target, out primary);
-                if (primary is null || primary == Location.None) continue;
+                if (primary == Location.None) continue;
                 var additional = OrderLocations(facts, locations.UserUses.Concat(locations.Evidence).Distinct())
                     .Where(location => !location.Equals(primary));
                 facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.CrossSubdomain, primary,
@@ -372,8 +371,7 @@ internal static class ConventionBoundUseAnalysis
         locations.OrderBy(location => location.SourceTree is { } tree ? facts.LogicalPath(tree) ?? tree.FilePath :
                 location.GetLineSpan().Path, StringComparer.Ordinal).ThenBy(location => location.SourceSpan.Start);
 
-    private static ISymbol? UserConsumer(ConventionFacts facts, ISymbol? symbol,
-        Dictionary<INamedTypeSymbol, Location> inputAnchors)
+    private static ISymbol? UserConsumer(ConventionFacts facts, ISymbol? symbol)
     {
         symbol = symbol switch
         {
@@ -385,7 +383,7 @@ internal static class ConventionBoundUseAnalysis
         for (var current = symbol; current is not null; current = current.ContainingType)
         {
             facts.Cancellation.ThrowIfCancellationRequested();
-            if (facts.Location(current) != Location.None || current is INamedTypeSymbol type && inputAnchors.ContainsKey(type)) return current;
+            if (facts.Location(current) != Location.None) return current;
             if (current is INamedTypeSymbol) return null;
         }
         return null;
@@ -503,7 +501,6 @@ internal static class ConventionBoundUseAnalysis
     private sealed class BoundUseTracker
     {
         internal Dictionary<ISymbol, Dictionary<INamedTypeSymbol, EntityUseLocations>> Uses { get; } = [with(SymbolEqualityComparer.Default)];
-        internal Dictionary<INamedTypeSymbol, Location> InputAnchors { get; }
         internal Dictionary<INamedTypeSymbol, string?> DomainDependencies { get; } = [with(SymbolEqualityComparer.Default)];
         internal Dictionary<INamedTypeSymbol, Dictionary<(bool DomainService, string Family), HashSet<Location>>> Forbidden { get; } = [with(SymbolEqualityComparer.Default)];
         internal List<ITypeSymbol> Dependencies { get; } = [with(2)];
@@ -512,27 +509,18 @@ internal static class ConventionBoundUseAnalysis
         internal INamedTypeSymbol[] TransportTypes { get; }
         internal INamedTypeSymbol[] IoTypes { get; }
 
-        private BoundUseTracker(Dictionary<INamedTypeSymbol, Location> inputAnchors, INamedTypeSymbol[] transportTypes, INamedTypeSymbol[] ioTypes)
+        private BoundUseTracker(INamedTypeSymbol[] transportTypes, INamedTypeSymbol[] ioTypes)
         {
-            InputAnchors = inputAnchors;
             TransportTypes = transportTypes;
             IoTypes = ioTypes;
         }
 
         internal static BoundUseTracker Create(ConventionFacts facts)
         {
-            var inputAnchors = new Dictionary<INamedTypeSymbol, Location>(SymbolEqualityComparer.Default);
-            foreach (var input in facts.Records.Where(input =>
-                         input.Kind is ConventionInputSyntax.OwnershipKind or ConventionInputSyntax.ContextKind))
-            {
-                facts.Cancellation.ThrowIfCancellationRequested();
-                if (input.Location != Location.None && facts.Compilation.GetTypeByMetadataName(input.Identity) is { } type &&
-                    !facts.HasInvalidOwner(type)) inputAnchors.TryAdd(type, input.Location);
-            }
             var transportTypes = TransportMetadataNames.Select(facts.Compilation.GetTypeByMetadataName)
                 .Where(type => type is not null).Cast<INamedTypeSymbol>().ToArray();
             var ioTypes = IoMetadataNames.Select(facts.Compilation.GetTypeByMetadataName).OfType<INamedTypeSymbol>().ToArray();
-            return new(inputAnchors, transportTypes, ioTypes);
+            return new(transportTypes, ioTypes);
         }
 
         internal void RecordUse(ConventionFacts facts, ISymbol consumer, INamedTypeSymbol entity, Location evidence, bool userUse)

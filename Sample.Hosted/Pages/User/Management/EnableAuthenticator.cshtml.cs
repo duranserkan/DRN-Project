@@ -15,6 +15,8 @@ namespace Sample.Hosted.Pages.User.Management;
 [Authorize(IdentityMfaPolicy.BrowserEnrollment)]
 public class EnableAuthenticator(SignInManager<SampleUser> signInManager, UserManager<SampleUser> userManager) : PageModel
 {
+    private static readonly Uri TotpBaseUri = new UriBuilder("otpauth", "totp").Uri;
+
     [Sensitive, BindProperty] public QrCodeVerifyModel QrCodeVerify { get; set; } = new();
 
     [Sensitive] public string SharedKey { get; set; } = string.Empty;
@@ -126,13 +128,11 @@ public class EnableAuthenticator(SignInManager<SampleUser> signInManager, UserMa
     private static string GenerateQrCodeUri(string email, string secret)
     {
         var issuer = ScopeContext.Settings.ApplicationName;
-        var otpAuthUri = "otpauth://totp"
+        return TotpBaseUri
             .AppendPathSegment($"{issuer}:{email}")
             .SetQueryParam("secret", secret)
             .SetQueryParam("issuer", issuer)
             .SetQueryParam("digits", 6);
-
-        return otpAuthUri;
     }
 
     private static string FormatKey(string unformattedKey)

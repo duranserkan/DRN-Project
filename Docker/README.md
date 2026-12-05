@@ -18,6 +18,10 @@ When running the sample with `dotnet run --project Sample.Hosted` from the repos
 
 ### Start the application stack
 
+The local Development launchers also provision reusable Mailpit inboxes. Sample uses SMTP port 6025 and [inbox port 6825](http://127.0.0.1:6825). Nexus uses SMTP port 7025 and [inbox port 7825](http://127.0.0.1:7825). Both ports bind to loopback. Use synthetic recipients in these shared development inboxes.
+
+The Staging Compose stack accepts relay settings through `Smtp__Host`, `Smtp__Port`, `Smtp__FromAddress`, `Smtp__Security` and optional `Smtp__Username` and `Smtp__Password` secrets. Use `noreply@<domain>` on your deployment's domain for `Smtp__FromAddress`. Set `Smtp__Enabled=true` for delivery when confirmation is optional. Use a relay that supports STARTTLS or implicit TLS. The Nexus Staging image retains its confirmation requirements and needs an operator-provided sender, relay, host allowlist and deployment keys.
+
 For a fresh local stack, run these commands from the repository root:
 
 ```bash

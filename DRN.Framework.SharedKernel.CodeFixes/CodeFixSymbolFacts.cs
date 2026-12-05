@@ -210,46 +210,20 @@ internal static class CodeFixSymbolFacts
         return false;
     }
 
-    internal static async Task<CompilationUnitSyntax?> ReadInputsWithoutRoleOverrideAsync(Project project, bool required, CancellationToken token)
-    {
-        var root = await ConventionGenerationPreflight.ReadInputs(project, required, token);
-        return root is null || HasRoleOverride(root) ? null : root;
-    }
-
-    internal static bool HasRoleOverride(CompilationUnitSyntax root) =>
-        root.AttributeLists.SelectMany(list => list.Attributes).Any(attribute =>
-            ConventionInputSyntax.Kind(attribute) == ConventionInputSyntax.RoleKind);
-
-    internal static string? DeclaredValueTarget(AttributeSyntax attribute, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        if (ConventionInputSyntax.Kind(attribute) != ConventionInputSyntax.OwnershipKind) return null;
-        var arguments = attribute.ArgumentList!.Arguments;
-        return TryReadSingleOptionalField(arguments, ConventionInputSyntax.KindField, token, out var kind) && kind == "Value"
-            ? ConventionInputSyntax.String(arguments[0].Expression, token)
-            : null;
-    }
-
-    internal static bool IsDeclaredValue(CompilationUnitSyntax inputs, string typeName, CancellationToken token) =>
-        inputs.AttributeLists.SelectMany(list => list.Attributes).Any(attribute => DeclaredValueTarget(attribute, token) == typeName);
-
     internal static bool ValidNamespace(string ns) =>
         !string.IsNullOrEmpty(ns) && ns.Split('.').All(ConventionGenerationPreflight.ValidNamespaceSegment);
 
-    internal sealed record OwnerKey(string Domain, string Subdomain, bool HasFolderDomain, bool HasExplicitDomain, string Module = "")
+    internal sealed record OwnerKey(string Domain, string Subdomain, bool HasFolderDomain, string Module = "")
     {
         internal string NamespacePrefix => ConventionNames.OwnerNamespacePrefix(Domain, Subdomain, HasFolderDomain);
-
-        internal OwnerKey WithExplicitDomain(bool explicitDomain) =>
-            explicitDomain && !HasExplicitDomain ? this with { HasExplicitDomain = true } : this;
 
         internal bool SameOwner(OwnerKey other) =>
             ConventionNames.SameOwner(Domain, Subdomain, other.Domain, other.Subdomain);
 
         internal bool MatchesAcrossLayers(OwnerKey other) =>
             ConventionNames.MatchesOwnerAcrossLayers(
-                new(Domain, Subdomain, HasFolderDomain, HasExplicitDomain, Module),
-                new(other.Domain, other.Subdomain, other.HasFolderDomain, other.HasExplicitDomain, other.Module));
+                new(Domain, Subdomain, HasFolderDomain, Module),
+                new(other.Domain, other.Subdomain, other.HasFolderDomain, other.Module));
     }
 
     internal static bool TryReadSingleOptionalField(SeparatedSyntaxList<AttributeArgumentSyntax> arguments,
@@ -280,7 +254,7 @@ internal static class CodeFixSymbolFacts
         ConventionGenerationPreflight.ProjectMetadata projectInfo, CompilationUnitSyntax inputs, CancellationToken token)
     {
         var owner = ResolveNamespaceOwnerKey(type, projectInfo.Namespace, projectInfo.Layout);
-        if (owner is null) return null;
+        if (owner is null || UsesSubdomainAlias(inputs, owner.Subdomain, token)) return null;
         var directory = type.ContainingNamespace.ToDisplayString()[(projectInfo.Namespace.Length + 1)..].Replace('.', '/');
         return HasLogicalHome(project, type, directory, inputs, token, handwrittenOnly: true) ? owner : null;
     }
@@ -309,7 +283,7 @@ internal static class CodeFixSymbolFacts
         if (!ConventionGenerationPreflight.ValidNamespaceSegment(owner.Subdomain) ||
             owner.HasFolderDomain && !ConventionGenerationPreflight.ValidNamespaceSegment(owner.Domain))
             return null;
-        return new(owner.Domain, owner.Subdomain, owner.HasFolderDomain, layout.HasExplicitDomain, layout.Module);
+        return new(owner.Domain, owner.Subdomain, owner.HasFolderDomain, layout.Module);
     }
 
 }

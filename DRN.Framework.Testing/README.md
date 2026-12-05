@@ -20,7 +20,7 @@ SharedKernel classification analyzers also cover test models. Classify credentia
 ## TL;DR
 
 - **Auto-Mocking** - `[DataInline]` / `[DataInlineUnit]` provide requested context objects and auto-mock interface parameters with NSubstitute
-- **Container Context** - Postgres migration binding on demand; RabbitMQ is available as an explicit opt-in container helper
+- **Container Context** - PostgreSQL migration binding on demand, with opt-in RabbitMQ and Mailpit containers.
 - **Application Context** - `WebApplicationFactory` integration that syncs services/configuration and binds Postgres dependencies before client creation
 - **File Conventions** - Settings and data resolve from the test's namespace-based output folder, then global folders
 - **DTT Pattern** - Integration-first tests with minimal setup, AwesomeAssertions, and MTP-friendly execution
@@ -175,7 +175,7 @@ See [Providers](#providers) for file lookup rules and examples.
 
 ## ContainerContext
 
-`ContainerContext` manages real PostgreSQL dependencies and exposes RabbitMQ helpers. Container tests require a working Docker-compatible container runtime.
+`ContainerContext` manages PostgreSQL dependencies and exposes RabbitMQ and Mailpit helpers. Container tests require a working Docker-compatible container runtime.
 
 ### PostgreSQL Container
 
@@ -214,6 +214,23 @@ public async Task RabbitMQ_Integration_Test()
     connectionString.Should().NotBeNullOrWhiteSpace();
 }
 ```
+
+### Mailpit inbox
+
+Call `await context.ContainerContext.Mailpit.StartAsync()` before creating the test host. Each call creates an isolated inbox on dynamically allocated loopback ports and configures the test host's `Smtp` section with `noreply@localhost` as the sender. The test context owns container disposal. Use a local Docker engine for loopback access.
+
+After triggering delivery, inspect the captured message:
+
+```csharp
+var summary = (await inbox.GetMessagesAsync()).Single();
+(summary.From?.Address).Should().Be("noreply@localhost");
+var message = await inbox.GetMessageAsync(summary.Id);
+message.To.Single().Address.Should().Be(expectedRecipient);
+message.Subject.Should().Be(expectedSubject);
+await inbox.ClearAsync();
+```
+
+`GetMessagesAsync(start, limit)` pages through newest-first summaries. Full messages expose `Html` and `Text`. `ClearAsync()` removes every message in that inbox. The default image is `axllent/mailpit:v1.34.1`, pinned by multi-platform digest. Supply a matching `Digest` when overriding the image or tag.
 
 ### Advanced Container Configuration
 
@@ -470,7 +487,7 @@ pass a real helper to the optional compatibility parameters. Those overrides sti
 
 ## Local Development Experience
 
-Hosted applications can use `LaunchExternalDependenciesAsync` to provision local PostgreSQL dependencies.
+Hosted applications can use `LaunchExternalDependenciesAsync` to provision local PostgreSQL and optionally Mailpit. Set `ExternalDependencyLaunchOptions.MailpitContainerSettings` to opt in. Set `SmtpHostPort` and `WebHostPort` for stable ports. The launcher reuses the inbox, configures local SMTP and logs the Web UI root. It honors the same Development, launch flag, test context and temporary application checks as PostgreSQL.
 
 ### Setup
 
@@ -564,7 +581,7 @@ Usually set by `appsettings.Development.json`, environment variables, or config 
 | `DrnDevelopmentSettings:AutoMigrateDevelopment` | `true` | DrnDevelopmentSettings.AutoMigrateDevelopment | Auto-migrate in Development |
 | `DrnDevelopmentSettings:AutoMigrateStaging` | `false` | DrnDevelopmentSettings.AutoMigrateStaging | Auto-migrate in Staging; migrations only |
 | `DrnDevelopmentSettings:Prototype` | `false` | DrnDevelopmentSettings.Prototype | Development-only DB recreation on model changes |
-| `DrnDevelopmentSettings:LaunchExternalDependencies` | `false` | DrnDevelopmentSettings.LaunchExternalDependencies | Launch local PostgreSQL Testcontainers |
+| `DrnDevelopmentSettings:LaunchExternalDependencies` | `false` | DrnDevelopmentSettings.LaunchExternalDependencies | Launch local PostgreSQL and any opted-in Mailpit container |
 | `DrnDevelopmentSettings:TemporaryApplication` | `false` | DrnDevelopmentSettings.TemporaryApplication | Marks a temporary application; not a general test marker |
 
 #### Container Defaults

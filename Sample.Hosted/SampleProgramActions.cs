@@ -1,5 +1,6 @@
 #if DEBUG
 using DRN.Framework.Hosting.DrnProgram;
+using DRN.Framework.Testing.Contexts.Mailpit;
 using DRN.Framework.Testing.Contexts.Postgres;
 using DRN.Framework.Testing.Extensions;
 using DRN.Framework.Utils.Logging;
@@ -21,6 +22,7 @@ public class SampleProgramActions : DrnProgramActions
     {
         var launchOptions = new ExternalDependencyLaunchOptions
         {
+            MailpitContainerSettings = new MailpitContainerSettings { SmtpHostPort = 6025, WebHostPort = 6825 },
             PostgresContainerSettings = new PostgresContainerSettings
             {
                 Reuse = true,

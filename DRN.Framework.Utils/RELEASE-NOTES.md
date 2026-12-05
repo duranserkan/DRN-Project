@@ -17,11 +17,13 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### Changed
 
+*   **Mail dependencies**: `DRN.Framework.Utils` brings in MailKit 5.0.0 and its dependencies, including for consumers that use Utils without Hosting.
 *   **Rate limit defaults**: Increased defaults from 100 to 250 tokens post-auth and from 1,000 to 2,500 tokens pre-auth per 60-second period.
 *   **Scope event retention**: Scoped logs retain one primary and up to eight additional events, reporting omitted counts in `OmittedEventCount`. Retained event contents bypass sanitization and diagnostic byte limits.
 
 ### Bug Fixes
 
+*   **Configuration summaries** redact the SMTP host, username and sender address when raw values are disabled.
 *   **Pagination diagnostics**: Invalid first-cursor errors report the supplied `FirstId` instead of `LastId`.
 
 ## Version 0.10.0

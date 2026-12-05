@@ -1,4 +1,6 @@
 using System.ComponentModel.DataAnnotations;
+using System.Security.Claims;
+using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
@@ -15,7 +17,8 @@ public class LoginModel(
     UserManager<SampleUser> userManager,
     IOptions<AuthorizationOptions> authorizationOptions,
     TimeProvider timeProvider,
-    AuthenticationClaimConfig claimConfig) : PageModel
+    AuthenticationClaimConfig claimConfig,
+    IIdentityConfirmationService confirmationService) : PageModel
 {
     [BindProperty]
     public LoginInput Input { get; set; } = new();
@@ -44,8 +47,8 @@ public class LoginModel(
         if (!await signInManager.CanSignInAsync(user))
             return await HandleDisallowedSignInAsync(user);
 
-        var twoFactorEnabled = await userManager.GetTwoFactorEnabledAsync(user);
-        if (!twoFactorEnabled) // enforce MFA
+        var enforceMfa = MfaAuthorization.IsMfaEnforced(authorizationOptions.Value);
+        if (enforceMfa && !await userManager.GetTwoFactorEnabledAsync(user))
         {
             var passwordCheck = await signInManager.CheckPasswordSignInAsync(user, Input.Password, lockoutOnFailure: true);
             if (passwordCheck.IsLockedOut)
@@ -59,6 +62,15 @@ public class LoginModel(
         var result = await signInManager.PasswordSignInAsync(user, Input.Password, Input.RememberMe, lockoutOnFailure: true);
         if (result.IsLockedOut)
             return RedirectToPage(Get.Page.User.Lockout);
+        if (result.Succeeded)
+        {
+            if (!enforceMfa)
+                return Url.IsLocalUrl(Input.ReturnUrl) ? LocalRedirect(Input.ReturnUrl) : RedirectToPage(Get.Page.Root.Home);
+
+            await signInManager.SignOutAsync();
+            HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity());
+            return ReturnInvalidAttempt();
+        }
         if (!result.RequiresTwoFactor)
             return ReturnInvalidAttempt();
 
@@ -97,28 +109,25 @@ public class LoginModel(
             return ReturnInvalidAttempt();
         }
 
-        var missingConfirmations = await GetMissingConfirmationsAsync(user);
+        var signIn = signInManager.Options.SignIn;
+        List<string> missingConfirmations = [];
+        if ((signIn.RequireConfirmedAccount || signIn.RequireConfirmedEmail) && !await userManager.IsEmailConfirmedAsync(user))
+        {
+            if (!await this.TrySendConfirmationEmailAsync(user, userManager, confirmationService))
+            {
+                ModelState.AddModelError(string.Empty, "We couldn't send the confirmation email. Try signing in again to retry delivery.");
+                return Page();
+            }
+            missingConfirmations.Add("email");
+        }
+        if (signIn.RequireConfirmedPhoneNumber && !await userManager.IsPhoneNumberConfirmedAsync(user))
+            missingConfirmations.Add("phone number");
+
         var errorMessage = missingConfirmations.Count > 0
             ? $"Confirmation is required to log in. Please confirm your {string.Join(" and ", missingConfirmations)}."
             : "Sign-in is not allowed for this account.";
         ModelState.AddModelError(string.Empty, errorMessage);
         return Page();
-    }
-
-    private async Task<List<string>> GetMissingConfirmationsAsync(SampleUser user)
-    {
-        List<string> missingConfirmations = [];
-
-        // DefaultUserConfirmation only checks email for RequireConfirmedAccount
-        var signIn = signInManager.Options.SignIn;
-        var isEmailConfirmationRequired = signIn.RequireConfirmedAccount || signIn.RequireConfirmedEmail;
-        if (isEmailConfirmationRequired && !await userManager.IsEmailConfirmedAsync(user))
-            missingConfirmations.Add("email");
-
-        if (signIn.RequireConfirmedPhoneNumber && !await userManager.IsPhoneNumberConfirmedAsync(user))
-            missingConfirmations.Add("phone number");
-
-        return missingConfirmations;
     }
 
     private PageResult ReturnInvalidAttempt()

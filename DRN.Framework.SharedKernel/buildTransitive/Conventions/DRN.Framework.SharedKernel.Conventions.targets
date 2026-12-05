@@ -3,7 +3,6 @@
     <CompilerVisibleProperty Include="MSBuildProjectName" />
     <CompilerVisibleProperty Include="RootNamespace" />
     <CompilerVisibleProperty Include="DrnDomainLayout" />
-    <CompilerVisibleProperty Include="DrnDomain" />
   </ItemGroup>
 
   <Target Name="_CaptureDrnDirectProjectReferences"
@@ -68,49 +67,6 @@
         <Shared Condition="'%(DrnContractMessage.Shared)' != ''">%(DrnContractMessage.Shared)</Shared>
         <Shared_TypeName Condition="'%(DrnContractMessage.Shared)' != ''">System.String</Shared_TypeName>
       </_DrnConventionInput>
-      <_DrnConventionInput Include="DRN.Conventions.Role" Condition="'%(DrnConventionRole.Identity)' != ''">
-        <_Parameter1>%(DrnConventionRole.Identity)</_Parameter1>
-        <_Parameter1_TypeName>System.String</_Parameter1_TypeName>
-        <NamespacePrefix>%(DrnConventionRole.NamespacePrefix)</NamespacePrefix>
-        <NamespacePrefix_TypeName>System.String</NamespacePrefix_TypeName>
-        <LogicalPathPrefix>%(DrnConventionRole.LogicalPathPrefix)</LogicalPathPrefix>
-        <LogicalPathPrefix_TypeName>System.String</LogicalPathPrefix_TypeName>
-        <Reason>%(DrnConventionRole.Reason)</Reason>
-        <Reason_TypeName>System.String</Reason_TypeName>
-      </_DrnConventionInput>
-      <!-- Preserve supplied retired fields in the input fragment so the analyzer and IDE can reject them. -->
-      <_DrnConventionInput Include="DRN.Conventions.Context" Condition="'%(DrnConventionContext.Identity)' != ''">
-        <_Parameter1>%(DrnConventionContext.Identity)</_Parameter1>
-        <_Parameter1_TypeName>System.String</_Parameter1_TypeName>
-        <Domain Condition="'%(DrnConventionContext.Domain)' != ''">%(DrnConventionContext.Domain)</Domain>
-        <Domain_TypeName Condition="'%(DrnConventionContext.Domain)' != ''">System.String</Domain_TypeName>
-        <Subdomain Condition="'%(DrnConventionContext.Subdomain)' != ''">%(DrnConventionContext.Subdomain)</Subdomain>
-        <Subdomain_TypeName Condition="'%(DrnConventionContext.Subdomain)' != ''">System.String</Subdomain_TypeName>
-        <Repositories>%(DrnConventionContext.Repositories)</Repositories>
-        <Repositories_TypeName>System.String</Repositories_TypeName>
-        <Migrations>%(DrnConventionContext.Migrations)</Migrations>
-        <Migrations_TypeName>System.String</Migrations_TypeName>
-        <MigrationsAssembly>%(DrnConventionContext.MigrationsAssembly)</MigrationsAssembly>
-        <MigrationsAssembly_TypeName>System.String</MigrationsAssembly_TypeName>
-        <Factory>%(DrnConventionContext.Factory)</Factory>
-        <Factory_TypeName>System.String</Factory_TypeName>
-        <Provider>%(DrnConventionContext.Provider)</Provider>
-        <Provider_TypeName>System.String</Provider_TypeName>
-        <Reason>%(DrnConventionContext.Reason)</Reason>
-        <Reason_TypeName>System.String</Reason_TypeName>
-      </_DrnConventionInput>
-      <_DrnConventionInput Include="DRN.Conventions.Ownership" Condition="'%(DrnConventionOwnership.Identity)' != ''">
-        <_Parameter1>%(DrnConventionOwnership.Identity)</_Parameter1>
-        <_Parameter1_TypeName>System.String</_Parameter1_TypeName>
-        <Domain Condition="'%(DrnConventionOwnership.Domain)' != ''">%(DrnConventionOwnership.Domain)</Domain>
-        <Domain_TypeName Condition="'%(DrnConventionOwnership.Domain)' != ''">System.String</Domain_TypeName>
-        <Subdomain Condition="'%(DrnConventionOwnership.Subdomain)' != ''">%(DrnConventionOwnership.Subdomain)</Subdomain>
-        <Subdomain_TypeName Condition="'%(DrnConventionOwnership.Subdomain)' != ''">System.String</Subdomain_TypeName>
-        <Kind>%(DrnConventionOwnership.Kind)</Kind>
-        <Kind_TypeName>System.String</Kind_TypeName>
-        <Reason>%(DrnConventionOwnership.Reason)</Reason>
-        <Reason_TypeName>System.String</Reason_TypeName>
-      </_DrnConventionInput>
       <_DrnConventionInput Include="DRN.Conventions.Exception" Condition="'%(DrnConventionException.Identity)' != ''">
         <_Parameter1>%(DrnConventionException.Identity)</_Parameter1>
         <_Parameter1_TypeName>System.String</_Parameter1_TypeName>
@@ -128,24 +84,6 @@
         <Review_TypeName>System.String</Review_TypeName>
         <Fingerprint>%(DrnConventionException.Fingerprint)</Fingerprint>
         <Fingerprint_TypeName>System.String</Fingerprint_TypeName>
-      </_DrnConventionInput>
-      <_DrnConventionInput Include="DRN.Conventions.Configuration" Condition="'%(DrnConventionConfiguration.Identity)' != ''">
-        <_Parameter1>%(DrnConventionConfiguration.Identity)</_Parameter1>
-        <_Parameter1_TypeName>System.String</_Parameter1_TypeName>
-        <Context>%(DrnConventionConfiguration.Context)</Context>
-        <Context_TypeName>System.String</Context_TypeName>
-        <Reason>%(DrnConventionConfiguration.Reason)</Reason>
-        <Reason_TypeName>System.String</Reason_TypeName>
-      </_DrnConventionInput>
-      <_DrnConventionInput Include="DRN.Conventions.Registration" Condition="'%(DrnConventionRegistration.Identity)' != ''">
-        <_Parameter1>%(DrnConventionRegistration.Identity)</_Parameter1>
-        <_Parameter1_TypeName>System.String</_Parameter1_TypeName>
-        <Service>%(DrnConventionRegistration.Service)</Service>
-        <Service_TypeName>System.String</Service_TypeName>
-        <Key>%(DrnConventionRegistration.Key)</Key>
-        <Key_TypeName>System.String</Key_TypeName>
-        <Reason>%(DrnConventionRegistration.Reason)</Reason>
-        <Reason_TypeName>System.String</Reason_TypeName>
       </_DrnConventionInput>
       <_DrnConventionInput Include="DRN.Conventions.Reference"
                            Condition="'%(_DrnDirectProjectReference.Identity)' != ''">
@@ -190,23 +128,6 @@
                              Condition="'$(DrnDomainLayout)' != ''">
         <_Parameter1>DRN.Conventions.DomainLayout</_Parameter1>
         <_Parameter2>$(DrnDomainLayout)</_Parameter2>
-      </_DrnConventionProject>
-      <_DrnConventionProject Include="System.Reflection.AssemblyMetadataAttribute"
-                             Condition="'$(DrnDomain)' != ''">
-        <_Parameter1>DRN.Conventions.Domain</_Parameter1>
-        <_Parameter2>$(DrnDomain)</_Parameter2>
-      </_DrnConventionProject>
-      <_DrnConventionProject Include="System.Reflection.AssemblyMetadataAttribute"
-                             Condition="'%(DrnConventionRole.Identity)' != ''">
-        <_Parameter1>DRN.Conventions.Role.%(DrnConventionRole.Identity)</_Parameter1>
-        <_Parameter2>%(DrnConventionRole.NamespacePrefix)</_Parameter2>
-      </_DrnConventionProject>
-      <_DrnConventionProject Include="System.Reflection.AssemblyMetadataAttribute"
-                             Condition="'%(DrnConventionOwnership.Identity)' != '' and
-                                        '%(DrnConventionOwnership.Kind)' != '' and
-                                        '%(DrnConventionOwnership.Domain)' == '' and '%(DrnConventionOwnership.Subdomain)' == ''">
-        <_Parameter1>DRN.Conventions.Ownership.%(DrnConventionOwnership.Identity).Kind</_Parameter1>
-        <_Parameter2>%(DrnConventionOwnership.Kind)</_Parameter2>
       </_DrnConventionProject>
     </ItemGroup>
 

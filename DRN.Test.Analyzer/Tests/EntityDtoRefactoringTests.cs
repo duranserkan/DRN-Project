@@ -79,16 +79,6 @@ public sealed class EntityDtoRefactoringTests
     }
 
     [Theory, DataInlineUnit]
-    public async Task Legacy_Producer_Ownership_Should_Allow_Conventionally_Placed_Dto_Projection(DrnTestContextUnit context)
-    {
-        using var workspace = new AdhocWorkspace();
-        const string metadata = """[assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.Ownership.Sample.Domain.QA.User.Subdomain", "Sales")]""";
-        var document = Create(workspace, context, metadata + "\n" + Source);
-        AssertCompilesBeforeMapper((await document.Project.GetCompilationAsync())!);
-        (await Actions(document)).Should().ContainSingle();
-    }
-
-    [Theory, DataInlineUnit]
     public async Task Selected_Property_Matching_Dto_Class_Name_Should_Decline_Projection(DrnTestContextUnit context)
     {
         using var workspace = new AdhocWorkspace();
@@ -428,7 +418,7 @@ public sealed class EntityDtoRefactoringTests
     [Theory]
     [DataInlineUnit("Sample.Domain", "[module: DRN.Conventions.Version(\"1\")]")]
     [DataInlineUnit("Sample.Contract", "[assembly: DRN.Conventions.Version(\"2\")]")]
-    [DataInlineUnit("Sample.Contract", "[assembly: DRN.Conventions.Context(\"Sample.Context\")]")]
+    [DataInlineUnit("Sample.Contract", "[assembly: DRN.Conventions.ContractMessage(\"Sample.Context\")]")]
     public async Task Invalid_Input_In_Either_Project_Should_Prevent_Dto_Generation(DrnTestContextUnit context, string projectName, string input)
     {
         using var workspace = new AdhocWorkspace();
@@ -478,19 +468,6 @@ public sealed class EntityDtoRefactoringTests
         var actions = await Actions(workspace.CurrentSolution.GetDocument(document.Id)!);
         if (offered) actions.Should().ContainSingle().Which.Title.Should().Contain(directory + "/User/UserDto.cs");
         else actions.Should().BeEmpty();
-    }
-
-    [Theory]
-    [DataInlineUnit("[assembly: DRN.Conventions.Role(\"Domain\", NamespacePrefix = \"Sample.Domain\", LogicalPathPrefix = \"Business\")]")]
-    [DataInlineUnit("[assembly: DRN.Conventions.Ownership(\"Sample.Domain.QA.User\", Subdomain = \"Identity\", Reason = \"Reviewed owner\")]")]
-    public async Task Explicit_Role_Or_Ownership_Inputs_Should_Not_Be_Ignored_By_Dto_Placement(DrnTestContextUnit context, string record)
-    {
-        using var workspace = new AdhocWorkspace();
-        var document = Create(workspace, context);
-        var input = document.Project.AddAdditionalDocument("DrnConventionInputs.g.cs",
-            "[assembly: DRN.Conventions.Version(\"1\")]\n" + record);
-        workspace.TryApplyChanges(input.Project.Solution).Should().BeTrue();
-        (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!)).Should().BeEmpty();
     }
 
     [Theory, DataInlineUnit]
@@ -1094,45 +1071,6 @@ public sealed class EntityDtoRefactoringTests
             .And.NotContain("IMapsToDto");
         foreach (var project in changed.Projects)
             (await project.GetCompilationAsync())!.AssertNoCompilerErrors();
-    }
-
-    [Theory]
-    [DataInlineUnit("Sample")]
-    [DataInlineUnit("Other")]
-    public async Task Ownership_Input_Domain_Should_Be_Validated_Before_Dto_Generation(
-        DrnTestContextUnit context, string domain)
-    {
-        using var workspace = new AdhocWorkspace();
-        var document = Create(workspace, context);
-        (await Actions(document)).Should().ContainSingle();
-        var input = document.Project.AddAdditionalDocument("DrnConventionInputs.g.cs", $$"""
-            [assembly: DRN.Conventions.Version("1")]
-            [assembly: DRN.Conventions.Ownership("Sample.Domain.QA.User", Domain = "{{domain}}", Subdomain = "QA")]
-            """);
-        workspace.TryApplyChanges(input.Project.Solution).Should().BeTrue();
-        (await Actions(workspace.CurrentSolution.GetDocument(document.Id)!)).Should().BeEmpty();
-    }
-
-    [Theory]
-    [DataInlineUnit("Sample.Domain", "Entity", true)]
-    [DataInlineUnit("Sample.Domain", "Value", false)]
-    [DataInlineUnit("Sample.Contract", "Entity", true)]
-    [DataInlineUnit("Sample.Contract", "Value", false)]
-    public async Task Value_Classification_In_Domain_Or_Contract_Should_Decline_Dto_Generation(
-        DrnTestContextUnit context, string projectName, string kind, bool offered)
-    {
-        using var workspace = new AdhocWorkspace();
-        var document = Create(workspace, context);
-        (await Actions(document)).Should().ContainSingle();
-        var project = workspace.CurrentSolution.Projects.Single(item => item.Name == projectName);
-        var input = project.AddAdditionalDocument("DrnConventionInputs.g.cs", $$"""
-            [assembly: DRN.Conventions.Version("1")]
-            [assembly: DRN.Conventions.Ownership("Sample.Domain.QA.User", Kind = "{{kind}}")]
-            """);
-        workspace.TryApplyChanges(input.Project.Solution).Should().BeTrue();
-        var actions = await Actions(workspace.CurrentSolution.GetDocument(document.Id)!);
-        if (offered) actions.Should().ContainSingle();
-        else actions.Should().BeEmpty();
     }
 
     [Theory]

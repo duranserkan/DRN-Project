@@ -107,7 +107,7 @@ internal static partial class ConventionPersistenceAnalysis
         foreach (var binding in bindings)
         {
             if (binding.TypeArguments is not [INamedTypeSymbol context, INamedTypeSymbol entity] ||
-                facts.HasInvalidContext(context) || facts.Symbols.IsOpen(binding, facts.Cancellation)) continue;
+                facts.Symbols.IsOpen(binding, facts.Cancellation)) continue;
             var membership = model(context);
             membership.Candidates.Add(entity);
             if (!membership.Excluded.Contains(entity) && !membership.Ignored.Contains(entity)) continue;
@@ -119,34 +119,8 @@ internal static partial class ConventionPersistenceAnalysis
     private static void CheckConfigurations(ConventionFacts facts, Func<INamedTypeSymbol, ContextModel> model,
         Lazy<ConfigurationUses> uses)
     {
-        var declared = CheckExplicitConfigurationInputs(facts, model, uses);
         var (contextsByNamespace, contextsByEntity) = IndexInfraContexts(facts, model);
-        CheckImplicitConfigurations(facts, model, uses, declared, contextsByNamespace, contextsByEntity);
-    }
-
-    private static HashSet<INamedTypeSymbol> CheckExplicitConfigurationInputs(ConventionFacts facts,
-        Func<INamedTypeSymbol, ContextModel> model, Lazy<ConfigurationUses> uses)
-    {
-        var seen = new HashSet<(string Configuration, string Context)>();
-        var declared = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        foreach (var input in facts.Records.Where(input => input.Kind == ConventionInputSyntax.ConfigurationKind))
-        {
-            facts.Cancellation.ThrowIfCancellationRequested();
-            var contextName = input.Get(ConventionInputSyntax.ContextKind);
-            if (!seen.Add((input.Identity, contextName))) continue;
-            var configuration = facts.Compilation.GetTypeByMetadataName(input.Identity);
-            var context = facts.Compilation.GetTypeByMetadataName(contextName);
-            if (configuration is not null) declared.Add(configuration);
-            if (configuration is null || context is null || !facts.Symbols.IsContext(context, facts.Cancellation) ||
-                !ConventionSymbols.Is(configuration, facts.Symbols.Configuration, facts.Cancellation))
-            {
-                facts.Diagnostics.Add(ConventionProject.InputIssue(input.Identity, "an invalid configuration association",
-                    "configuration type and exact context metadata name", input.Location));
-                continue;
-            }
-            CheckConfiguration(facts, configuration, context, model(context), uses, input.Location);
-        }
-        return declared;
+        CheckConfigurationsInAreas(facts, model, uses, contextsByNamespace, contextsByEntity);
     }
 
     private static (Dictionary<INamespaceSymbol, List<INamedTypeSymbol>> ByNamespace,
@@ -155,13 +129,12 @@ internal static partial class ConventionPersistenceAnalysis
     {
         var contextsByEntity = new Dictionary<INamedTypeSymbol, HashSet<INamedTypeSymbol>>(SymbolEqualityComparer.Default);
         var contextsByNamespace = IndexLocalInfraContextsByNamespace(facts,
-            context => !facts.HasInvalidContext(context),
-            context => IndexContextEntities(context, model(context), contextsByEntity));
+            onAdded: context => IndexContextEntities(context, model(context), contextsByEntity));
         return (contextsByNamespace, contextsByEntity);
     }
 
     internal static Dictionary<INamespaceSymbol, List<INamedTypeSymbol>> IndexLocalInfraContextsByNamespace(
-        ConventionFacts facts, Func<INamedTypeSymbol, bool> include, Action<INamedTypeSymbol>? onAdded = null)
+        ConventionFacts facts, Func<INamedTypeSymbol, bool>? include = null, Action<INamedTypeSymbol>? onAdded = null)
     {
         var contextsByNamespace = new Dictionary<INamespaceSymbol, List<INamedTypeSymbol>>(SymbolEqualityComparer.Default);
         foreach (var context in facts.Types)
@@ -169,7 +142,7 @@ internal static partial class ConventionPersistenceAnalysis
             facts.Cancellation.ThrowIfCancellationRequested();
             if (context.IsAbstract || facts.Symbols.IsOpen(context, facts.Cancellation) ||
                 facts.Role(context).Role != ConventionArchitecture.Infra ||
-                !facts.Symbols.IsContext(context, facts.Cancellation) || !include(context)) continue;
+                !facts.Symbols.IsContext(context, facts.Cancellation) || include?.Invoke(context) == false) continue;
             AddToMap(contextsByNamespace, context.ContainingNamespace, context);
             onAdded?.Invoke(context);
         }
@@ -202,26 +175,26 @@ internal static partial class ConventionPersistenceAnalysis
         }
     }
 
-    private static void CheckImplicitConfigurations(ConventionFacts facts, Func<INamedTypeSymbol, ContextModel> model,
-        Lazy<ConfigurationUses> uses, HashSet<INamedTypeSymbol> declared,
+    private static void CheckConfigurationsInAreas(ConventionFacts facts, Func<INamedTypeSymbol, ContextModel> model,
+        Lazy<ConfigurationUses> uses,
         Dictionary<INamespaceSymbol, List<INamedTypeSymbol>> contextsByNamespace,
         Dictionary<INamedTypeSymbol, HashSet<INamedTypeSymbol>> contextsByEntity)
     {
         foreach (var configuration in facts.Types)
         {
             facts.Cancellation.ThrowIfCancellationRequested();
-            if (declared.Contains(configuration) || configuration.IsAbstract || facts.Symbols.IsOpen(configuration, facts.Cancellation) ||
+            if (configuration.IsAbstract || facts.Symbols.IsOpen(configuration, facts.Cancellation) ||
                 facts.Role(configuration).Role != ConventionArchitecture.Infra || facts.Location(configuration) == Location.None ||
                 !facts.Symbols.IsKnown(configuration, facts.Symbols.Configuration, facts.Cancellation)) continue;
             if (FindNearestAreaContexts(configuration, contextsByNamespace, facts.Cancellation) is { } nearest)
             {
                 // Same-area contexts intentionally share the scan. Nested CQRS areas select their nearest context area.
                 foreach (var context in nearest)
-                    CheckConfiguration(facts, configuration, context, model(context), uses, facts.Location(configuration));
+                    CheckConfiguration(facts, configuration, context, model(context), uses);
                 continue;
             }
             if (FindSingleSubdomainContext(facts, configuration, contextsByEntity) is { } single)
-                CheckConfiguration(facts, configuration, single, model(single), uses, facts.Location(configuration));
+                CheckConfiguration(facts, configuration, single, model(single), uses);
         }
     }
 
@@ -261,9 +234,9 @@ internal static partial class ConventionPersistenceAnalysis
     }
 
     private static void CheckConfiguration(ConventionFacts facts, INamedTypeSymbol configuration, INamedTypeSymbol context,
-        ContextModel evidence, Lazy<ConfigurationUses> uses, Location fallback)
+        ContextModel evidence, Lazy<ConfigurationUses> uses)
     {
-        if (facts.HasInvalidContext(context) || facts.Role(context).Role != ConventionArchitecture.Infra || !evidence.DefaultScan ||
+        if (facts.Role(context).Role != ConventionArchitecture.Infra || !evidence.DefaultScan ||
             DefaultDiscoverable(facts, configuration, context)) return;
         foreach (var binding in facts.Symbols.Bindings(configuration, facts.Symbols.Configuration, facts.Cancellation)
                      .OrderBy(binding => ConventionSymbols.MetadataName(binding.TypeArguments[0] as INamedTypeSymbol ?? configuration), StringComparer.Ordinal))
@@ -273,7 +246,7 @@ internal static partial class ConventionPersistenceAnalysis
             if (HasPossibleApplication(facts, configuration, binding, context, evidence, uses.Value)) continue;
             var location = facts.Location(configuration);
             facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.Configuration,
-                location == Location.None ? fallback : location, Properties(configuration, context, entity), configuration.Name, entity.Name, context.Name));
+                location, Properties(configuration, context, entity), configuration.Name, entity.Name, context.Name));
             break;
         }
     }
@@ -446,45 +419,30 @@ internal static partial class ConventionPersistenceAnalysis
     {
         if (!ConventionSymbols.Same(attribute.AttributeClass, facts.Symbols.ContextAttribute) ||
             attribute.ConstructorArguments is not [{ Value: INamedTypeSymbol context }]) return;
-        var input = facts.ContextInput(context);
-        if (input is null || facts.HasInvalidContext(context)) return;
-        var path = ConventionProject.NormalizeSeparators(input.Get(ConventionInputSyntax.MigrationsField));
-        if (!ConventionProject.IsLogicalPath(path)) return;
-        var assembly = input.Get(ConventionInputSyntax.MigrationsAssemblyField);
-        if (assembly.Length == 0) assembly = context.ContainingAssembly.Name;
-        var namespaceConflict = HasMigrationNamespaceConflict(facts, artifact, path);
+        if (facts.Role(context).Role != ConventionArchitecture.Infra || facts.Owner(context) is not { } owner) return;
+        var home = ConventionContextAnalysis.ConventionalHome(facts, context, owner);
+        var path = home.Directory + "/" + ConventionNames.Migrations;
+        var expectedNamespace = home.Namespace + "." + ConventionNames.Migrations;
+        var namespaceConflict = facts.NamespaceName(artifact.ContainingNamespace) != expectedNamespace;
         var locations = artifact.Locations.Where(location => location.IsInSource).ToArray();
         var pathConflict = locations.Any(location => !facts.HasInvalidPath(location.SourceTree!) &&
             facts.LogicalDirectory(location.SourceTree!) is { } logical && logical.Directory != path);
-        if (assembly == artifact.ContainingAssembly.Name && !namespaceConflict && !pathConflict) return;
-        facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.Migration, input.Location,
-            additionalLocations: locations, properties: Properties(artifact, context),
-            messageArgs: [artifact.Name, context.Name, assembly + ":" + path]));
-    }
-
-    private static bool HasMigrationNamespaceConflict(ConventionFacts facts, INamedTypeSymbol artifact, string path)
-    {
-        // A separate assembly's namespace belongs to that project, not the context project.
-        var role = facts.Role(artifact);
-        var prefix = ConventionProject.NormalizeSeparators(role.PathPrefix);
-        var namespacePath = ResolveMigrationNamespacePath(path, prefix);
-        if (role.Namespace.Length == 0 || namespacePath is null) return false;
-        var expectedNamespace = role.Namespace + (namespacePath.Length == 0 ? "" : "." + namespacePath.Replace('/', '.'));
-        return artifact.ContainingNamespace.ToDisplayString() != expectedNamespace;
-    }
-
-    private static string? ResolveMigrationNamespacePath(string path, string prefix)
-    {
-        if (prefix.Length == 0) return path;
-        if (path == prefix) return "";
-        return path.StartsWith(prefix + "/", StringComparison.Ordinal) ? path[(prefix.Length + 1)..] : null;
+        if (SymbolEqualityComparer.Default.Equals(artifact.ContainingAssembly, context.ContainingAssembly) &&
+            !namespaceConflict && !pathConflict) return;
+        var location = facts.Location(artifact);
+        // Generated-only artifacts still have a reportable build input when their source location is filtered.
+        if (location == Location.None && locations.FirstOrDefault()?.SourceTree is { } tree)
+            location = facts.PathInput(tree)?.Location ?? Location.None;
+        facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.Migration, location,
+            additionalLocations: locations.Where(item => item != location), properties: Properties(artifact, context),
+            messageArgs: [artifact.Name, context.Name, context.ContainingAssembly.Name + ":" + path]));
     }
 
     private static ImmutableDictionary<string, string?> Properties(ISymbol target,
         INamedTypeSymbol? context = null, INamedTypeSymbol? entity = null)
     {
         var values = ImmutableDictionary<string, string?>.Empty.Add(ConventionInputSyntax.TargetField, target.GetDocumentationCommentId());
-        if (context is not null) values = values.Add(ConventionInputSyntax.ContextKind, ConventionSymbols.MetadataName(context));
+        if (context is not null) values = values.Add(ConventionInputSyntax.ContextField, ConventionSymbols.MetadataName(context));
         if (entity is not null) values = values.Add(ConventionInputSyntax.EntityField, ConventionSymbols.MetadataName(entity));
         return values;
     }

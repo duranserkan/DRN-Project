@@ -84,5 +84,5 @@
         <PackageReference Include="NLog.Web.AspNetCore" Version="6.3.0" />
         <PackageReference Include="Swashbuckle.AspNetCore" Version="11.0.1" />
     </ItemGroup>
-    
+
 </Project>

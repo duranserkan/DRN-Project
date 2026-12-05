@@ -12,6 +12,9 @@ using Microsoft.AspNetCore.WebUtilities;
 
 namespace DRN.Framework.Hosting.Identity.Controllers;
 
+[AttributeUsage(AttributeTargets.Method, Inherited = true)]
+internal sealed class ConfirmationEmailQueryAttribute : Attribute;
+
 [ApiController]
 [AllowAnonymous]
 public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
@@ -55,12 +58,17 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
         if (!result.Succeeded)
             return IdentityApiHelper.CreateValidationProblem(result);
 
-        await _confirmationService.SendConfirmationEmailAsync(user, userManager, HttpContext, EmailEndpoint, email);
+        var storedEmail = await userManager.GetEmailAsync(user);
+        if (string.IsNullOrEmpty(storedEmail))
+            return IdentityApiHelper.CreateValidationProblem("MissingEmail", "Users must have an email.");
+
+        await _confirmationService.SendConfirmationEmailAsync(user, userManager, HttpContext, EmailEndpoint, storedEmail);
 
         return TypedResults.Ok();
     }
 
     [HttpGet(nameof(ConfirmEmail))]
+    [ConfirmationEmailQuery]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public virtual async Task<IResult> ConfirmEmail([FromQuery] string userId, [FromQuery] string code, [FromQuery] string? changedEmail)
@@ -108,9 +116,19 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
 
         var storedEmail = await userManager.GetEmailAsync(user);
         if (string.IsNullOrEmpty(storedEmail))
-            return IdentityApiHelper.CreateValidationProblem("MissingEmail", "Users must have an email.");
+        {
+            ScopeContext.Log.AddWarning("Confirmation email resend skipped because the account has no stored email address.");
+            return TypedResults.Ok();
+        }
 
-        await _confirmationService.SendConfirmationEmailAsync(user, userManager, HttpContext, EmailEndpoint, storedEmail);
+        try
+        {
+            await _confirmationService.SendConfirmationEmailAsync(user, userManager, HttpContext, EmailEndpoint, storedEmail);
+        }
+        catch (SmtpDeliveryException ex)
+        {
+            ScopeContext.Log.AddWarning($"Confirmation email resend failed during {ex.Stage}.");
+        }
 
         return TypedResults.Ok();
     }

@@ -29,6 +29,26 @@ public class ConfigurationDebugViewTests
     }
 
     [Theory]
+    [DataInlineUnit("Smtp")]
+    [DataInlineUnit("ASPNETCORE_Smtp")]
+    [DataInlineUnit("dotnet_SMTP")]
+    public void Summary_Should_Redact_Smtp_Values_Under_Each_Environment_Alias(DrnTestContextUnit context, string section)
+    {
+        context.AddToConfiguration($"{section}:HOST", "relay-probe");
+        context.AddToConfiguration($"{section}:Username", "login-probe");
+        context.AddToConfiguration($"{section}:FromAddress", "sender-probe");
+        context.AddToConfiguration($"{section}:Port", "587");
+
+        var summary = context.GetConfigurationDebugView();
+        var entries = summary.SettingsByProvider.Values.SelectMany(values => values).ToArray();
+        entries.Should().Contain($"{section}:HOST=[redacted]");
+        entries.Should().Contain($"{section}:Username=[redacted]");
+        entries.Should().Contain($"{section}:FromAddress=[redacted]");
+        entries.Should().Contain($"{section}:Port=587");
+        JsonSerializer.Serialize(summary).Should().NotContain("relay-probe").And.NotContain("login-probe").And.NotContain("sender-probe");
+    }
+
+    [Theory]
     [DataInlineUnit("testDb", "Server=127.0.0.1;Port=5432;Database=myDataBase;User Id=myUsername;Password=myPassword;")]
     public void ConfigurationDebugView_Should_List_Child_Keys_With_Provider_Casing_When_Parent_Section_Has_Value(
         DrnTestContextUnit context, string name, string connectionString)

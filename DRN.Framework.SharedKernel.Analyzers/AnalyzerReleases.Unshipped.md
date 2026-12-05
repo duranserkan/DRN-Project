@@ -28,7 +28,7 @@
 | DRNCLASSIFICATION012 | DRN.Classification | Error | Logging capture exceeds the interface-property analysis limit and may leave classifications unchecked |
 | DRNCONVENTIONEXCEPTION001 | DRN.Conventions.Exceptions | Warning | Keep observable exceptions narrow and reasoned |
 | DRNCONVENTIONINPUT001 | DRN.Conventions.Configuration | Warning | Invalid or incomplete application convention input |
-| DRNDEPENDENCYINJECTION001 | DRN.Conventions.Registration | Warning | Establish effective registration for explicit demands and eligible services on observed attribute-scan paths |
+| DRNDEPENDENCYINJECTION001 | DRN.Conventions.Registration | Warning | Establish effective registration for observed constructor demands and eligible services on observed attribute-scan paths |
 | DRNDEPENDENCYINJECTION002 | DRN.Conventions.Registration | Warning | Require one lifetime attribute bound to the matching IName interface on concrete Application/Infra implementations |
 | DRNDEPENDENCYINJECTION003 | DRN.Conventions.Registration | Warning | Require Hosted, Application, Infra and Utils project modules to scan their own assembly for attributed services |
 | DRNDEPENDENCYINJECTION004 | DRN.Conventions.Registration | Warning | Require transient registration of domain and SourceKnown services |
@@ -65,7 +65,7 @@
 | DRNPERSISTENCE002 | DRN.Conventions.Context | Warning | Establish effective Npgsql setup on the selected path |
 | DRNPERSISTENCE003 | DRN.Conventions.Context | Warning | Preserve required base model configuration |
 | DRNPERSISTENCE004 | DRN.Conventions.Persistence | Warning | Resolve inconsistent persistence membership |
-| DRNPERSISTENCE005 | DRN.Conventions.Persistence | Warning | Make declared configuration discoverable |
+| DRNPERSISTENCE005 | DRN.Conventions.Persistence | Warning | Make EF configuration discoverable |
 | DRNPERSISTENCE006 | DRN.Conventions.Migrations | Warning | Align migration context identity and destination |
 | DRNPERSISTENCE007 | DRN.Conventions.Context | Warning | Require IDrnContext for concrete application-owned DbContext implementations |
 | DRNPERSISTENCE008 | DRN.Conventions.Persistence | Warning | Require AggregateRoot entities for DrnContext DbSet properties |
@@ -76,7 +76,7 @@
 | DRNREPOSITORY004 | DRN.Conventions.Repository | Warning | Require Infra repository implementations for assigned aggregates |
 | DRNSTRUCTURE001 | DRN.Conventions.Structure | Warning | Align namespace and logical placement |
 | DRNSTRUCTURE002 | DRN.Conventions.Context | Warning | Context name requires a nonempty Context stem |
-| DRNSTRUCTURE003 | DRN.Conventions.Structure | Warning | Infer conventional context destinations and require explicit alternate or ambiguous destinations |
+| DRNSTRUCTURE003 | DRN.Conventions.Structure | Warning | Use conventional context destinations |
 | DRNSTRUCTURE004 | DRN.Conventions.Structure | Warning | Require semantic Entity, Repository, Service, Controller and Config suffixes |
 | DRNSTRUCTURE005 | DRN.Conventions.Structure | Warning | Group Domain SourceKnown entities directly under their owner by entity stem |
 | DRNSTRUCTURE006 | DRN.Conventions.Structure | Warning | Place database configurations, repository implementations and migrations directly in their role folder below the database owner |

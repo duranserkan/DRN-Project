@@ -446,11 +446,31 @@ services.AddDrnIdentityMfaPolicies();
 
 `AddDrnIdentityMfaPolicies` is in `DRN.Framework.Hosting.Identity`. `IdentityMfaPolicy.Enrollment` uses the Identity cookie/bearer composite. `BrowserEnrollment` and `Challenge` use application cookies only. Pass `identityApiScheme` to select an equivalent application-owned composite.
 
-`IdentityManagementControllerBase` and `IdentityPasswordControllerBase` use API controller behavior: invalid request models return validation Problem Details before the action runs, and derived controllers must use attribute routes. `IdentityManagementControllerBase` returns 401 or 403 on cookie authentication failures instead of redirecting.
+`IdentityManagementControllerBase` and `IdentityPasswordControllerBase` use API controller behavior and require attribute routes on derived controllers. Invalid password recovery requests return HTTP 400 validation Problem Details even when the host suppresses MVC's automatic model validation filter. Management endpoints return 401 or 403 on cookie authentication failures.
 
-`IdentityPasswordControllerBase` applies `[AllowAnonymous]` to every action on derived controllers. Move actions that require authorization to a separate protected controller before upgrading. Adding `[Authorize]` to the derived class or action leaves it anonymously accessible.
+`IdentityPasswordControllerBase.Forgot` and `Reset` allow anonymous requests. Additional actions on derived controllers follow their own authorization policies.
 
-`IdentityPasswordControllerBase.Forgot` and `IdentityRegisterControllerBase.ResendConfirmationEmail` send emails only to the user's stored email from `GetEmailAsync(user)` and return HTTP 400 `ValidationProblemDetails` (`MissingEmail`) when no stored email exists. Under global MFA, `DrnSignInManager` ignores remembered-client cookies, including cookies issued before an upgrade. The login API also disables `rememberClient` when completing MFA.
+Registration, confirmation resends, and password recovery send to the stored address returned by `GetEmailAsync(user)`. For a valid request with an unknown account or missing stored address, `Forgot` and `ResendConfirmationEmail` return the same empty HTTP 200 response. Registration reports `MissingEmail` if the store creates a user without an address.
+
+Sample and Nexus call `IdentityEmailDelivery.RegisterFallback(services)` before `AddIdentityApiEndpoints` and await `IdentityEmailDelivery.ValidateAsync<TUser>(application.Services)` at startup. The built-in SMTP transport delivers confirmation links and password recovery messages through ASP.NET Core Identity's email adapter. Explicit sender registrations retain precedence.
+
+| SMTP setting | Configuration |
+|---|---|
+| `Smtp:Enabled` | Set to `true` to deliver mail even when sign-in permits unconfirmed accounts. A configured SMTP host also activates the fallback when confirmation is required. |
+| `Smtp:Host`, `Smtp:Port` | Supply the server name and port explicitly. Valid ports are 1 through 65535. |
+| `Smtp:FromAddress` | Use exactly `noreply` as the lowercase local part, for example `noreply@example.org`. Every environment requires this setting when SMTP is enabled or Identity requires a confirmed email or account. Custom transports must use the configured sender too. |
+| `Smtp:Security` | Defaults to `StartTls`, which requires a successful upgrade. Use `SslOnConnect` for implicit TLS. `None` is accepted only for unauthenticated loopback SMTP in Development. |
+| `Smtp:Username`, `Smtp:Password` | Supply both through secret configuration when the relay requires authentication. |
+
+When SMTP is enabled or confirmation is required, Staging and Production require a non-local sender domain and a configured encrypted relay, even if a custom sender handles delivery. Domains ending in `.local` are accepted only in Development. In Development, a custom sender needs only `Smtp:FromAddress` when SMTP is disabled. The Development Mailpit launcher and explicit test inboxes supply `noreply@localhost` when the configured sender is blank.
+
+To reuse DRN's SMTP transport from a custom `IEmailSender<TUser>`, inject the non-generic `IEmailSender` and configure the relay.
+
+The built-in SMTP sender accepts a single bare recipient address. Delivery has a 30-second deadline and observes request cancellation and host shutdown. Once the relay accepts the message, a disconnect failure does not change the delivery result.
+
+Password recovery and confirmation resend return an empty HTTP 200 response if the built-in or a custom email sender fails. Registration propagates a sanitized delivery error. Cancellation due to a disconnected request or host shutdown propagates to the caller. SMTP diagnostics identify the failed operation without including the server reply or message data. Scoped request logs and developer error pages omit the confirmation action's query string, including when the host renames its route. They also omit queries when routing finds no matching route or rejects the HTTP method.
+
+Under global MFA, `DrnSignInManager` ignores existing remembered-client cookies and skips issuing new ones. Password sign-in for an enrolled account requires a usable second-factor provider before Identity can start a challenge. With `AddDrnIdentityMfaPolicies`, a non-refreshable setup or challenge cookie keeps its original expiry through security-stamp checks.
 
 Derive custom sign-in managers from `DrnSignInManager<TUser>` to retain DRN's renewal behavior. When customizing `ConfigureSecurityStampValidatorOptions`, set callbacks before calling base. Omit `ConfigureIdentityRenewal` wiring only when Identity cookie renewal is unused.
 

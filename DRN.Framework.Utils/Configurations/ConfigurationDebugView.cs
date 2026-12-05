@@ -109,6 +109,9 @@ internal static class ConfigurationDebugValueRedactor
 {
     private const string RedactedValue = "[redacted]";
 
+    // The unprefixed environment provider also exposes the two prefixed SMTP sections.
+    private static readonly string[] SmtpSections = ["Smtp", "ASPNETCORE_Smtp", "DOTNET_Smtp"];
+
     private static readonly string[] SensitiveSections =
     [
         "apikeys",
@@ -161,6 +164,10 @@ internal static class ConfigurationDebugValueRedactor
             return true;
 
         var normalizedKey = Normalize(key);
+        if (segments.Length == 2 && SmtpSections.Contains(segments[0], StringComparer.OrdinalIgnoreCase) &&
+            normalizedKey is "host" or "username" or "fromaddress")
+            return true;
+
         return SensitiveContains.Any(marker => normalizedKey.Contains(marker))
                || SensitiveSuffixes.Any(suffix => normalizedKey.EndsWith(suffix, StringComparison.Ordinal));
     }

@@ -79,7 +79,7 @@ public class LoginWith2Fa(SignInManager<SampleUser> signInManager) : PageModel
         return Page();
     }
 
-    public int TrackInvalidCodeAttempt(HttpContext context)
+    public static int TrackInvalidCodeAttempt(HttpContext context)
     {
         var count = ReadInvalidCodeAttempts(context);
         var updatedCount = count + 1;

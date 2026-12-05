@@ -5,7 +5,7 @@ namespace DRN.Framework.SharedKernel.Analyzers.Conventions;
 
 // Represents resolved ownership identity by (AssemblyName, Domain, Subdomain) and project layout metadata.
 internal sealed record ConventionOwner(string AssemblyName, string Domain, string Subdomain, string Role, string RoleNamespace,
-    bool HasFolderDomain = false, bool HasExplicitDomain = false, string Module = "")
+    bool HasFolderDomain = false, string Module = "")
 {
     internal string NamespacePrefix => ConventionNames.OwnerNamespacePrefix(Domain, Subdomain, HasFolderDomain);
     internal string DisplayName => HasFolderDomain ? Domain + "/" + Subdomain : Subdomain;
@@ -15,8 +15,8 @@ internal sealed record ConventionOwner(string AssemblyName, string Domain, strin
 
     internal bool MatchesAcrossLayers(ConventionOwner other) =>
         ConventionNames.MatchesOwnerAcrossLayers(
-            new(Domain, Subdomain, HasFolderDomain, HasExplicitDomain, Module),
-            new(other.Domain, other.Subdomain, other.HasFolderDomain, other.HasExplicitDomain, other.Module));
+            new(Domain, Subdomain, HasFolderDomain, Module),
+            new(other.Domain, other.Subdomain, other.HasFolderDomain, other.Module));
 }
 
 internal sealed partial class ConventionFacts
@@ -28,19 +28,11 @@ internal sealed partial class ConventionFacts
     private readonly Dictionary<SyntaxTree, (string Directory, string Name)?> _directories = [];
     private readonly Dictionary<INamespaceSymbol, string> _namespaceNames = [with(SymbolEqualityComparer.Default)];
     private readonly Dictionary<ISymbol, Location> _locations = [with(SymbolEqualityComparer.Default)];
-    private readonly Dictionary<INamedTypeSymbol, (string Role, string Namespace, string PathPrefix)> _typeRoles = [with(SymbolEqualityComparer.Default)];
+    private readonly Dictionary<IAssemblySymbol, (string Role, string Namespace)> _assemblyRoles = [with(SymbolEqualityComparer.Default)];
     private readonly Dictionary<IAssemblySymbol, ConventionProject?> _referenceProjects = [with(SymbolEqualityComparer.Default)];
     private readonly Dictionary<IAssemblySymbol, HashSet<IAssemblySymbol>> _reachableAssemblies = [with(SymbolEqualityComparer.Default)];
     private readonly Dictionary<INamedTypeSymbol, ConventionOwner?> _owners = [with(SymbolEqualityComparer.Default)];
-    private readonly HashSet<INamedTypeSymbol> _invalidOwners = [with(SymbolEqualityComparer.Default)];
-    private readonly HashSet<INamedTypeSymbol> _reportedInvalidOwners = [with(SymbolEqualityComparer.Default)];
-    private readonly Dictionary<string, ConventionInput> _ownership = [with(StringComparer.Ordinal)];
-    private readonly Dictionary<string, ConventionInput> _contexts = [with(StringComparer.Ordinal)];
     private readonly Dictionary<string, ConventionInput> _paths = [with(StringComparer.Ordinal)];
-    private readonly List<ConventionInput> _roles = [];
-    private readonly HashSet<ConventionInput> _invalidRoles = [];
-    private readonly HashSet<string> _invalidOwnershipNames = [with(StringComparer.Ordinal)];
-    private readonly HashSet<string> _invalidContextNames = [with(StringComparer.Ordinal)];
     private readonly HashSet<string> _invalidPaths = [with(StringComparer.Ordinal)];
     private readonly Dictionary<ISymbol, HashSet<ISymbol>> _incompleteContracts = [with(SymbolEqualityComparer.Default)];
     private readonly Dictionary<INamedTypeSymbol, ImmutableArray<ISymbol>> _publicContractMembers = [with(SymbolEqualityComparer.Default)];
@@ -95,42 +87,14 @@ internal sealed partial class ConventionFacts
 
     internal bool IsLocal(INamedTypeSymbol type) => SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, Compilation.Assembly);
 
-    internal bool HasDomainRole() => Project.Role == ConventionArchitecture.Domain ||
-        _roles.Any(role => role.Identity == ConventionArchitecture.Domain);
-
     internal void MarkIncompleteInventory() => _hasIncompleteInventory = true;
 
     internal bool HasInvalidFolderStructureInputs() =>
         _hasIncompleteInventory ||
         _hasInvalidFolderInput ||
-        _invalidRoles.Count > 0 ||
         _invalidPaths.Count > 0 ||
         Project.Diagnostics.Any(diagnostic => diagnostic.Descriptor == ConventionDiagnosticDescriptors.InvalidInput) ||
         Inputs.Diagnostics.Any(diagnostic => diagnostic.Descriptor == ConventionDiagnosticDescriptors.InvalidInput);
-
-    internal bool TryGetDomainRelativeDirectory(string directory, out string relativeDirectory)
-    {
-        var placement = ResolveDirectoryRole(directory);
-        relativeDirectory = placement.Role == ConventionArchitecture.Domain ? placement.RelativeDirectory : "";
-        return placement.Role == ConventionArchitecture.Domain;
-    }
-
-    internal (string Role, string RelativeDirectory, string PathPrefix) ResolveDirectoryRole(string directory)
-    {
-        foreach (var invalid in _invalidRoles)
-        {
-            var prefix = ConventionProject.NormalizeSeparators(invalid.Get(ConventionInputSyntax.LogicalPathPrefixField));
-            if (prefix.Length > 0 && (directory == prefix || directory.StartsWith(prefix + "/", StringComparison.Ordinal)))
-                return ("", "", "");
-        }
-        foreach (var mapping in _roles)
-        {
-            var prefix = ConventionProject.NormalizeSeparators(mapping.Get(ConventionInputSyntax.LogicalPathPrefixField));
-            if (directory != prefix && !directory.StartsWith(prefix + "/", StringComparison.Ordinal)) continue;
-            return (mapping.Identity, directory.Length == prefix.Length ? "" : directory[(prefix.Length + 1)..], prefix);
-        }
-        return (Project.Role, directory, "");
-    }
 
     internal void ReportIncompleteContract(ISymbol reportingSymbol, ISymbol member, Location location)
     {
@@ -270,27 +234,9 @@ internal sealed partial class ConventionFacts
         return name;
     }
 
-    internal bool HasInvalidOwner(INamedTypeSymbol type)
-    {
-        for (var current = type; current is not null; current = current.ContainingType)
-        {
-            if (_invalidOwners.Count > 0 && _invalidOwners.Contains(current.OriginalDefinition) ||
-                _invalidOwnershipNames.Count > 0 && _invalidOwnershipNames.Contains(ConventionSymbols.MetadataName(current)) ||
-                HasInvalidContext(current))
-                return true;
-        }
-        return false;
-    }
-
-    internal bool HasInvalidContext(INamedTypeSymbol type) =>
-        _invalidContextNames.Count > 0 && _invalidContextNames.Contains(ConventionSymbols.MetadataName(type));
-
     internal bool HasInvalidPath(SyntaxTree tree) => _invalidPaths.Count > 0 && _invalidPaths.Contains(ConventionProject.NormalizeSeparators(tree.FilePath));
 
-    internal ConventionInput? ContextInput(INamedTypeSymbol type) =>
-        _contexts.Count > 0 && _contexts.TryGetValue(ConventionSymbols.MetadataName(type), out var input) ? input : null;
-
-    internal bool IsEntity(INamedTypeSymbol type) => Symbols.IsEntity(type, Cancellation) || DeclaredKind(type) == "Entity";
+    internal bool IsEntity(INamedTypeSymbol type) => Symbols.IsEntity(type, Cancellation);
 
     internal bool IsRepositoryPort(INamedTypeSymbol type) =>
         type.TypeKind == TypeKind.Interface && type.Name.EndsWith("Repository", StringComparison.Ordinal) &&
@@ -322,10 +268,10 @@ internal sealed partial class ConventionFacts
         return type.ContainingType is { } containing && HasSubdomainBoundary(containing);
     }
 
-    internal bool IsNeutralValue(INamedTypeSymbol type) => !Symbols.IsPersistenceType(type, Cancellation) && DeclaredKind(type) == "Value";
+    internal ConventionInput? PathInput(SyntaxTree tree) =>
+        _paths.GetValueOrDefault(ConventionProject.NormalizeSeparators(tree.FilePath));
 
-    internal string? LogicalPath(SyntaxTree tree) =>
-        _paths.TryGetValue(ConventionProject.NormalizeSeparators(tree.FilePath), out var input) ? input.Get("LogicalPath") : null;
+    internal string? LogicalPath(SyntaxTree tree) => PathInput(tree)?.Get(ConventionInputSyntax.LogicalPathField);
 
     internal bool HasLogicalPath(string logicalPath)
     {
@@ -395,50 +341,16 @@ internal sealed partial class ConventionFacts
         return result;
     }
 
-    internal (string Role, string Namespace, string PathPrefix) Role(INamedTypeSymbol type)
+    internal (string Role, string Namespace) Role(INamedTypeSymbol type)
     {
         Cancellation.ThrowIfCancellationRequested();
-        if (_typeRoles.TryGetValue(type, out var cached)) return cached;
-        var result = ResolveRole(type);
-        Cancellation.ThrowIfCancellationRequested();
-        _typeRoles.Add(type, result);
-        return result;
-    }
-
-    private (string Role, string Namespace, string PathPrefix) ResolveRole(INamedTypeSymbol type)
-    {
-        if (type.TypeKind == TypeKind.Error || type.ContainingAssembly is null) return ("", "", "");
-        var project = IsLocal(type) ? Project : ReferenceProject(type.ContainingAssembly);
-        if (project is null || !ConventionProject.IsRole(project.Role) ||
-            !ConventionProject.IsNamespace(project.RootNamespace)) return ("", "", "");
-        var ns = NamespaceName(type.ContainingNamespace);
-        return IsLocal(type) ? ResolveLocalRole(ns, project) : ResolveReferencedRole(type.ContainingAssembly, ns, project);
-    }
-
-    private (string Role, string Namespace, string PathPrefix) ResolveLocalRole(string ns, ConventionProject project)
-    {
-        if (_invalidRoles.Count > 0 && _invalidRoles.Any(item => ConventionProject.IsNamespaceWithin(ns, item.Get(ConventionInputSyntax.NamespacePrefixField))))
-            return ("", "", "");
-        var mapping = _roles.Count > 0
-            ? _roles.FirstOrDefault(item => ConventionProject.IsNamespaceWithin(ns, item.Get(ConventionInputSyntax.NamespacePrefixField)))
-            : null;
-        if (mapping is null) return (project.Role, project.RootNamespace, "");
-        return (mapping.Identity, mapping.Get(ConventionInputSyntax.NamespacePrefixField),
-            ConventionProject.NormalizeSeparators(mapping.Get(ConventionInputSyntax.LogicalPathPrefixField)));
-    }
-
-    private (string Role, string Namespace, string PathPrefix) ResolveReferencedRole(
-        IAssemblySymbol assembly, string ns, ConventionProject project)
-    {
-        foreach (var metadata in AssemblyMetadata(assembly))
-        {
-            if (!metadata.Key.StartsWith(ConventionProject.MetadataPrefix + ConventionInputSyntax.RoleKind + ".", StringComparison.Ordinal))
-                continue;
-            var role = metadata.Key[(ConventionProject.MetadataPrefix.Length + 5)..];
-            if (ConventionProject.IsRole(role) && ConventionProject.IsNamespaceWithin(ns, metadata.Value))
-                return (role, metadata.Value, "");
-        }
-        return (project.Role, project.RootNamespace, "");
+        if (type.TypeKind == TypeKind.Error || type.ContainingAssembly is not { } assembly) return ("", "");
+        if (_assemblyRoles.TryGetValue(assembly, out var role)) return role;
+        var project = IsLocal(type) ? Project : ReferenceProject(assembly);
+        role = project is not null && ConventionProject.IsRole(project.Role) && ConventionProject.IsNamespace(project.RootNamespace)
+            ? (project.Role, project.RootNamespace) : ("", "");
+        _assemblyRoles.Add(assembly, role);
+        return role;
     }
 
     internal ConventionOwner? Owner(INamedTypeSymbol type)
@@ -453,18 +365,16 @@ internal sealed partial class ConventionFacts
     private ConventionOwner? ResolveOwner(INamedTypeSymbol type)
     {
         if (type.TypeKind == TypeKind.Error || type.ContainingAssembly is null) return null;
-        _ = DeclaredKind(type);
-        if (HasInvalidOwner(type)) return null;
         if (type.ContainingType is { } containing) return Owner(containing);
         var local = IsLocal(type);
         var project = local ? Project : ReferenceProject(type.ContainingAssembly);
         var role = Role(type);
         if (project is null || role.Role.Length == 0) return null;
-        var placement = local ? InferFolderOwner(type, role.Role, role.PathPrefix, project) : null;
+        var placement = local ? InferFolderOwner(type, role.Role, project) : null;
         placement ??= InferNamespaceOwner(type, role.Role, role.Namespace, project);
         if (placement is not { } inferred) return null;
         return new(type.ContainingAssembly.Name, inferred.Domain, inferred.Subdomain, role.Role, role.Namespace,
-            inferred.HasFolderDomain, project.HasExplicitDomain, project.Module);
+            inferred.HasFolderDomain, project.Module);
     }
 
     internal string? FeatureOwnerPrefix(ConventionOwner? local, INamedTypeSymbol entity)
@@ -515,7 +425,7 @@ internal sealed partial class ConventionFacts
             ? 1
             : 0;
 
-    internal string? AgreedLogicalDirectory(INamedTypeSymbol type, (string Role, string Namespace, string PathPrefix) role, ConventionOwner owner)
+    internal string? AgreedLogicalDirectory(INamedTypeSymbol type, (string Role, string Namespace) role, ConventionOwner owner)
     {
         if (!IsLocal(type)) return null;
         string? agreed = null;
@@ -524,8 +434,8 @@ internal sealed partial class ConventionFacts
             Cancellation.ThrowIfCancellationRequested();
             if (IsGenerated(tree)) continue;
             if (LogicalDirectory(tree) is not { } home) return null;
-            var (folderRole, directory, folderPrefix) = ResolveDirectoryRole(home.Directory);
-            if (folderRole != role.Role || folderPrefix != role.PathPrefix || directory.Length == 0) return null;
+            var directory = home.Directory;
+            if (directory.Length == 0) return null;
             if (agreed is not null && agreed != directory) return null;
             agreed = directory;
         }
@@ -535,7 +445,7 @@ internal sealed partial class ConventionFacts
         return MatchesOwner(InferPlacement(type, role.Role, parts, Project), owner) ? agreed : null;
     }
 
-    internal bool NamespaceMatchesOwner(INamedTypeSymbol type, (string Role, string Namespace, string PathPrefix) role, ConventionOwner owner) =>
+    internal bool NamespaceMatchesOwner(INamedTypeSymbol type, (string Role, string Namespace) role, ConventionOwner owner) =>
         MatchesOwner(InferNamespaceOwner(type, role.Role, role.Namespace, Project), owner);
 
     private static bool MatchesOwner((string Domain, string Subdomain, bool HasFolderDomain)? inferred, ConventionOwner owner) =>
@@ -544,15 +454,15 @@ internal sealed partial class ConventionFacts
         placement.HasFolderDomain == owner.HasFolderDomain;
 
     private (string Domain, string Subdomain, bool HasFolderDomain)? InferFolderOwner(
-        INamedTypeSymbol type, string role, string pathPrefix, ConventionProject project)
+        INamedTypeSymbol type, string role, ConventionProject project)
     {
         (string Domain, string Subdomain, bool HasFolderDomain)? owner = null;
         foreach (var tree in type.DeclaringSyntaxReferences.Select(reference => reference.SyntaxTree))
         {
             if (IsGenerated(tree)) continue;
             if (LogicalDirectory(tree) is not { } home) return null;
-            var (folderRole, directory, folderPrefix) = ResolveDirectoryRole(home.Directory);
-            if (folderRole != role || folderPrefix != pathPrefix || directory.Length == 0) return null;
+            var directory = home.Directory;
+            if (directory.Length == 0) return null;
             var placement = InferPlacement(type, role, directory.Split('/'), project);
             // Conflicting partial homes are checked individually against their common namespace.
             if (placement is not { } candidate || !SyntaxFacts.IsValidIdentifier(candidate.Subdomain) ||
@@ -604,41 +514,17 @@ internal sealed partial class ConventionFacts
             ["build_property.RootNamespace"] = parsed.RootNamespace
         };
         if (parsed.DomainLayout.Length > 0) values["build_property.DrnDomainLayout"] = parsed.DomainLayout;
-        if (parsed.Domain.Length > 0) values["build_property.DrnDomain"] = parsed.Domain;
         ConventionProject? project = ConventionProject.Read(Compilation, new MetadataOptions(values)) with { AssemblyName = assembly.Name };
         if (project.Diagnostics.IsEmpty && !project.Enabled) project = null;
-        else if (!project.Diagnostics.IsEmpty || !ValidReferenceRoles(metadata))
+        else if (!project.Diagnostics.IsEmpty)
         {
             // An ordinary package name can contain a layer token without declaring a DRN project.
-            if (metadata.Any(entry => entry.Key.StartsWith(ConventionProject.MetadataPrefix, StringComparison.Ordinal)))
+            if (parsed.HasExplicitProjectName || parsed.HasExplicitRootNamespace || parsed.HasExplicitDomainLayout)
                 Diagnostics.Add(ConventionProject.InputIssue(assembly.Name, "incomplete", "reference-visible project identity"));
             project = null;
         }
         _referenceProjects.Add(assembly, project);
         return project;
-    }
-
-    private bool ValidReferenceRoles(ImmutableArray<KeyValuePair<string, string>> metadata)
-    {
-        var prefixes = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var (key, value) in metadata)
-        {
-            Cancellation.ThrowIfCancellationRequested();
-            if (!key.StartsWith(ConventionProject.MetadataPrefix + "Role.", StringComparison.Ordinal)) continue;
-            var role = key[(ConventionProject.MetadataPrefix.Length + 5)..];
-            if (!ConventionProject.IsRole(role) || !ConventionProject.IsNamespace(value)) return false;
-            if (prefixes.TryGetValue(value, out var previous) && previous != role) return false;
-            prefixes[value] = role;
-        }
-        foreach (var prefix in prefixes.Keys)
-        {
-            for (var end = prefix.LastIndexOf('.'); end >= 0; end = end == 0 ? -1 : prefix.LastIndexOf('.', end - 1))
-            {
-                Cancellation.ThrowIfCancellationRequested();
-                if (prefixes.ContainsKey(prefix[..end])) return false;
-            }
-        }
-        return true;
     }
 
     internal ImmutableArray<KeyValuePair<string, string>> AssemblyMetadata(IAssemblySymbol assembly)
@@ -661,13 +547,6 @@ internal sealed partial class ConventionFacts
     internal Location AttributeLocation(AttributeData attribute, INamedTypeSymbol fallback) =>
         attribute.ApplicationSyntaxReference is { } reference && Compilation.ContainsSyntaxTree(reference.SyntaxTree)
             ? reference.GetSyntax(Cancellation).GetLocation() : Location(fallback);
-
-    private void InvalidOwner(INamedTypeSymbol type, string key, string problem, Location location)
-    {
-        _invalidOwners.Add(type.OriginalDefinition);
-        if (!_reportedInvalidOwners.Add(type.OriginalDefinition)) return;
-        Diagnostics.Add(ConventionProject.InputIssue(key, problem, "consistent entity or value classification", location));
-    }
 
     private sealed class MetadataOptions(Dictionary<string, string> values) : AnalyzerConfigOptions
     {

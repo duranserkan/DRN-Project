@@ -23,7 +23,6 @@ internal static class ConventionOwnershipAnalysis
             return;
 
         var owner = facts.Owner(type);
-        if (facts.HasInvalidOwner(type)) return;
         if (owner is null)
         {
             if (entity && !type.IsAbstract && role.Role == ConventionArchitecture.Domain || service || repository ||
@@ -55,16 +54,15 @@ internal static class ConventionOwnershipAnalysis
     }
 
     private static (string ExpectedNamespace, string ExpectedDirectory) ComputeExpectedPlacement(
-        ConventionFacts facts, INamedTypeSymbol type, (string Role, string Namespace, string PathPrefix) role, ConventionOwner owner)
+        ConventionFacts facts, INamedTypeSymbol type, (string Role, string Namespace) role, ConventionOwner owner)
     {
         var suffix = ComputeExpectedSuffix(facts, type, role, owner);
         var directory = suffix.Replace('.', '/');
-        if (role.PathPrefix.Length > 0) directory = role.PathPrefix + "/" + directory;
         return (role.Namespace + "." + suffix, directory);
     }
 
     private static string ComputeExpectedSuffix(
-        ConventionFacts facts, INamedTypeSymbol type, (string Role, string Namespace, string PathPrefix) role, ConventionOwner owner)
+        ConventionFacts facts, INamedTypeSymbol type, (string Role, string Namespace) role, ConventionOwner owner)
     {
         var ns = facts.NamespaceName(type.ContainingNamespace);
         var suffix = ns.StartsWith(role.Namespace + ".", StringComparison.Ordinal)

@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Sample.Application.Services.SampleIdentity;
@@ -190,7 +191,15 @@ public class RazorValidationTests
 
         result.Should().BeOfType<PageResult>();
         page.SharedKey.Should().Be("abcd efgh ijkl mnop");
-        page.AuthenticatorUri.Should().Contain("secret=ABCDEFGHIJKLMNOP");
+        var uri = new Uri(page.AuthenticatorUri, UriKind.Absolute);
+        uri.Scheme.Should().Be("otpauth");
+        uri.Authority.Should().Be("totp");
+        var issuer = ScopeContext.Settings.ApplicationName;
+        Uri.UnescapeDataString(uri.AbsolutePath).Should().Be($"/{issuer}:{user.Email}");
+        var query = QueryHelpers.ParseQuery(uri.Query);
+        query["secret"].ToString().Should().Be("ABCDEFGHIJKLMNOP");
+        query["issuer"].ToString().Should().Be(issuer);
+        query["digits"].ToString().Should().Be("6");
     }
 
     [Theory]

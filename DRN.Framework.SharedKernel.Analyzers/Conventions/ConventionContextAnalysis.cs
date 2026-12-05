@@ -30,26 +30,17 @@ internal static class ConventionContextAnalysis
         if (!ConventionNames.HasContextSuffix(type.Name))
             facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.ContextName, location, type.Name));
 
-        var input = facts.ContextInput(type);
-        if (!facts.HasInvalidContext(type))
-        {
-            AnalyzeAlias(facts, type, location);
-            AnalyzeDestinations(facts, type, input, location, artifacts ??= ReadContextArtifacts(facts));
-            registeredContexts ??= calls.ReadEfRegistrations();
-            AnalyzeConstruction(facts, type, input, registeredContexts.Contains(type), location);
-            // Options may be supplied by another composition path. An empty local delegate is not proof of absence.
-            if (!string.IsNullOrWhiteSpace(input?.Get(ConventionInputSyntax.ProviderField)) &&
-                string.IsNullOrWhiteSpace(input.Get(ConventionInputSyntax.ReasonField)))
-                facts.Diagnostics.Add(ConventionProject.InputIssue(type.Name + ":Provider", "missing its review reason",
-                    "reasoned provider declaration with model-validation coverage", input.Location));
-        }
+        AnalyzeAlias(facts, type, location);
+        AnalyzeDestinations(facts, type, location, artifacts ??= ReadContextArtifacts(facts));
+        registeredContexts ??= calls.ReadEfRegistrations();
+        AnalyzeConstruction(facts, type, registeredContexts.Contains(type), location);
         AnalyzeModelOverrides(facts, type);
     }
 
     private static void AnalyzeAlias(ConventionFacts facts, INamedTypeSymbol type, Location location)
     {
         if (!ConventionNames.HasContextSuffix(type.Name) ||
-            facts.Owner(type) is not { } owner || facts.HasInvalidOwner(type) ||
+            facts.Owner(type) is not { } owner ||
             ConventionNames.IsConventionalContextName(type.Name, owner.Domain, owner.Subdomain, owner.HasFolderDomain)) return;
         var expected = owner.HasFolderDomain
             ? $"'{owner.Subdomain}{ConventionNames.ContextSuffix}', '{owner.Subdomain}{ConventionNames.DbContextSuffix}', '{owner.Domain}{owner.Subdomain}{ConventionNames.ContextSuffix}', or '{owner.Domain}{owner.Subdomain}{ConventionNames.DbContextSuffix}'"
@@ -59,10 +50,9 @@ internal static class ConventionContextAnalysis
             $"Use subdomain '{owner.DisplayName}' with context {expected}, or subdomain '{ConventionNames.ContextStem(type.Name)}' with context '{type.Name}'. Align the namespace and folder"));
     }
 
-    private static void AnalyzeConstruction(ConventionFacts facts, INamedTypeSymbol type, ConventionInput? input,
+    private static void AnalyzeConstruction(ConventionFacts facts, INamedTypeSymbol type,
         bool registered, Location location)
     {
-        if (ValidateCustomFactoryReason(facts, type, input)) return;
         var drnBase = ConventionSymbols.Is(type, facts.Symbols.DrnContext, facts.Cancellation) ||
                       ConventionSymbols.Is(type, facts.Symbols.DrnIdentityContext, facts.Cancellation);
         if ((!drnBase && !registered) || facts.Symbols.ContextOptions is null) return;
@@ -85,15 +75,6 @@ internal static class ConventionContextAnalysis
         // Generic constraint errors already explain unusable DRN construction.
         if (HasGenericConstraintDiagnostics(facts, type)) return;
         facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.ContextConstructor, location, type.Name));
-    }
-
-    private static bool ValidateCustomFactoryReason(ConventionFacts facts, INamedTypeSymbol type, ConventionInput? input)
-    {
-        if (string.IsNullOrWhiteSpace(input?.Get(ConventionInputSyntax.FactoryField))) return false;
-        if (string.IsNullOrWhiteSpace(input.Get(ConventionInputSyntax.ReasonField)))
-            facts.Diagnostics.Add(ConventionProject.InputIssue(type.Name + ":" + ConventionInputSyntax.FactoryField,
-                "missing its review reason", "reasoned custom construction declaration", input.Location));
-        return true;
     }
 
     private static bool HasInjectableOptionsConstructor(ConventionFacts facts, INamedTypeSymbol type, INamedTypeSymbol options)
@@ -148,61 +129,43 @@ internal static class ConventionContextAnalysis
         return SymbolEqualityComparer.Default.Equals(created.ContainingType, options) && created.Parameters.Length == 0;
     }
 
-    private static void AnalyzeDestinations(ConventionFacts facts, INamedTypeSymbol type, ConventionInput? input, Location location,
+    private static void AnalyzeDestinations(ConventionFacts facts, INamedTypeSymbol type, Location location,
         ContextArtifacts artifacts)
     {
-        var owner = facts.Owner(type);
-        if (facts.HasInvalidOwner(type)) return;
-        (string Namespace, string Directory)? home = owner is null ? null : ConventionalHome(facts, type, owner);
-        if (input?.Get(ConventionInputSyntax.RepositoriesField) is { Length: > 0 } ||
-            home.HasValue && (HasAggregateDbSet(facts, type) || artifacts.Repositories.ContainsKey(type)))
-            CheckDestination(facts, type, input, location, artifacts, home, ConventionInputSyntax.RepositoriesField);
-        var migrationsAssembly = input?.Get(ConventionInputSyntax.MigrationsAssemblyField);
-        if (input?.Get(ConventionInputSyntax.MigrationsField) is { Length: > 0 } ||
-            !string.IsNullOrWhiteSpace(migrationsAssembly) &&
-            (home.HasValue || migrationsAssembly != type.ContainingAssembly.Name) ||
-            home.HasValue && artifacts.Migrations.ContainsKey(type))
-            CheckDestination(facts, type, input, location, artifacts, home, ConventionInputSyntax.MigrationsField);
+        if (facts.Owner(type) is not { } owner) return;
+        var home = ConventionalHome(facts, type, owner);
+        if (HasAggregateDbSet(facts, type) || artifacts.Repositories.ContainsKey(type))
+            CheckDestination(facts, type, location, artifacts, home, ConventionNames.Repositories);
+        if (artifacts.Migrations.ContainsKey(type))
+            CheckDestination(facts, type, location, artifacts, home, ConventionNames.Migrations);
     }
 
-    private static (string Namespace, string Directory) ConventionalHome(ConventionFacts facts, INamedTypeSymbol type, ConventionOwner owner)
+    internal static (string Namespace, string Directory) ConventionalHome(ConventionFacts facts, INamedTypeSymbol type, ConventionOwner owner)
     {
         var role = facts.Role(type);
         var ownerArea = ConventionNames.Databases + "." + owner.NamespacePrefix;
         var ns = role.Namespace + "." + ownerArea;
         var area = ownerArea.Replace('.', '/');
-        if (role.PathPrefix.Length > 0) area = role.PathPrefix + "/" + area;
         return (ns, area);
     }
 
-    private static void CheckDestination(ConventionFacts facts, INamedTypeSymbol type, ConventionInput? input,
-        Location location, ContextArtifacts artifacts, (string Namespace, string Directory)? home, string kind)
+    private static void CheckDestination(ConventionFacts facts, INamedTypeSymbol type,
+        Location location, ContextArtifacts artifacts, (string Namespace, string Directory) home, string kind)
     {
-        var actual = input?.Get(kind) ?? "";
-        if (actual.Length == 0 && home is { } placement && HasConventionalDestination(facts, type, input, artifacts, placement, kind)) return;
-        var expected = home is { } ownerHome ? ownerHome.Directory + "/" + kind : null;
-        if (ConventionProject.IsLogicalPath(actual) &&
-            (ConventionProject.NormalizeSeparators(actual) == expected || !string.IsNullOrWhiteSpace(input?.Get(ConventionInputSyntax.ReasonField)))) return;
-        var remedy = expected is null
-            ? $"Set {kind} to a project-relative path and provide a Reason on its DrnConventionContext item."
-            : $"Set {kind}=\"{expected}\" on its DrnConventionContext item, or provide a Reason for an alternate destination.";
-        facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.Destination,
-            input?.Location ?? location,
+        if (HasConventionalDestination(facts, type, artifacts, home, kind)) return;
+        facts.Diagnostics.Add(Diagnostic.Create(ConventionDiagnosticDescriptors.Destination, location,
             properties: ImmutableDictionary<string, string?>.Empty
                 .Add(ConventionInputSyntax.TargetField, type.GetDocumentationCommentId())
-                .Add(ConventionInputSyntax.ContextKind, ConventionSymbols.MetadataName(type)),
-            messageArgs: [type.Name, kind, remedy]));
+                .Add(ConventionInputSyntax.ContextField, ConventionSymbols.MetadataName(type)),
+            messageArgs: [type.Name, kind, home.Directory + "/" + kind]));
     }
 
-    private static bool HasConventionalDestination(ConventionFacts facts, INamedTypeSymbol type, ConventionInput? input,
+    private static bool HasConventionalDestination(ConventionFacts facts, INamedTypeSymbol type,
         ContextArtifacts artifacts, (string Namespace, string Directory) home, string kind)
     {
-        if (kind == ConventionInputSyntax.MigrationsField &&
-            input?.Get(ConventionInputSyntax.MigrationsAssemblyField) is { Length: > 0 } assembly &&
-            assembly != type.ContainingAssembly.Name) return false;
         if (type.ContainingNamespace.ToDisplayString() != home.Namespace ||
             !HasLogicalHome(facts, type, home.Directory, ignoreGenerated: true)) return false;
-        var index = kind == ConventionInputSyntax.RepositoriesField ? artifacts.Repositories : artifacts.Migrations;
+        var index = kind == ConventionNames.Repositories ? artifacts.Repositories : artifacts.Migrations;
         if (!index.TryGetValue(type, out var associated)) return true;
         foreach (var artifact in associated)
         {

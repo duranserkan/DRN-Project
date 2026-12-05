@@ -1,3 +1,4 @@
+using DRN.Framework.Testing.Contexts.Mailpit;
 using DRN.Framework.Testing.Contexts.Postgres;
 using DRN.Framework.Testing.Contexts.RabbitMQ;
 
@@ -5,6 +6,35 @@ namespace DRN.Test.Unit.Tests.Framework.Testing.Contexts;
 
 public class ContainerSettingsTests
 {
+    [Fact]
+    public void Mailpit_Should_Pin_The_Default_Image_And_Leave_Test_Ports_Unassigned()
+    {
+        var settings = new MailpitContainerSettings();
+        settings.GetImageTag().Should().Be("axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d");
+        settings.SmtpHostPort.Should().Be(0);
+        settings.WebHostPort.Should().Be(0);
+
+        var custom = new MailpitContainerSettings { Image = "registry.example.com/mailpit", Version = "custom" };
+        custom.GetImageTag().Should().Be("registry.example.com/mailpit:custom");
+        var pinned = new MailpitContainerSettings { Version = "custom", Digest = MailpitContainerSettings.DefaultDigest };
+        pinned.GetImageTag().Should().Be($"axllent/mailpit:custom@{pinned.Digest}");
+    }
+
+    [Fact]
+    public void Changing_Mailpit_Defaults_Should_Not_Reapply_The_Upstream_Digest()
+    {
+        var original = MailpitContainerSettings.DefaultVersion;
+        try
+        {
+            MailpitContainerSettings.DefaultVersion = "custom";
+            new MailpitContainerSettings().GetImageTag().Should().Be("axllent/mailpit:custom");
+        }
+        finally
+        {
+            MailpitContainerSettings.DefaultVersion = original;
+        }
+    }
+
     [Fact]
     public void PostgresContainerSettings_GetImageTag_Should_Pin_Default_Image_By_Digest()
     {

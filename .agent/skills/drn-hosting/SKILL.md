@@ -24,11 +24,13 @@ For `DRNHOSTING001`/`002`, `DRNAUTHORIZATION001`, and contract diagnostics, see 
 
 ### MFA By Default
 
+SMTP or required Identity confirmation needs `Smtp:FromAddress=noreply@<domain>` everywhere. Only Development Mailpit and explicit test inboxes supply `noreply@localhost`. See the Hosting README.
+
 MFA is enforced globally (including role and named-policy endpoints). Use `[AllowAnonymous]` for public routes and `AuthPolicy.MfaExempt` for authenticated access without MFA.
 
 - Register an effective default or policy-selected auth scheme (exemption allowlists do not select schemes).
 - Identity apps register `AddSignInManager<DrnSignInManager<TUser>>()` and `AddDrnIdentityMfaPolicies()`. Override `ConfigureAuthenticationClaims()` only for custom providers.
-- `IdentityManagementControllerBase<TUser>` and `IdentityPasswordControllerBase<TUser>` use `[ApiController]` (v0.11.0): add attribute routes on derived controllers. Invalid models return validation Problem Details before the action runs. Management cookie auth failures return 401 or 403 instead of redirects, while `IdentityPasswordControllerBase<TUser>` adds `[AllowAnonymous]`. `Forgot` and `ResendConfirmationEmail` send only to `GetEmailAsync(user)` and return 400 `MissingEmail` when empty. Move protected actions to a separate controller before upgrading. Under global MFA the DRN sign-in manager ignores remembered clients and the login API disables `rememberClient`.
+- Add attribute routes to derived management and password API controllers. Password recovery grants anonymous access to `Forgot` and `Reset`. Recovery and confirmation resends use the stored address and return the same HTTP 200 for missing accounts and addresses. Under global MFA the DRN sign-in manager ignores existing remembered clients and skips issuing new remembered-client cookies. The Hosting README owns email delivery and partial MFA expiry contracts.
 - `ConfigureMFARedirection()` configures local setup and challenge pages (`null` disables redirection). Preserve base Identity renewal callbacks (refresh is not fresh MFA).
 - Follow the [return URL checks](../basic-security-checklist/SKILL.md#redirect-destinations). External MFA claims must come from a validating authentication handler. The Hosting README's MFA section owns the mapping requirements.
 

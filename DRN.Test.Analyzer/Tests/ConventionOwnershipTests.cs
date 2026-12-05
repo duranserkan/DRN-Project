@@ -91,7 +91,7 @@ public sealed class ConventionOwnershipTests
     [Fact]
     public void Linked_Entity_Should_Take_Its_Owner_From_Its_Logical_Folder()
     {
-        var facts = Facts("namespace Sample.Domain.QA; public class Thing;", "Sales/Thing.cs");
+        var facts = Facts("namespace Sample.Domain.QA; public abstract class Thing : DRN.Framework.SharedKernel.Domain.SourceKnownEntity;", "Sales/Thing.cs");
         var type = facts.Compilation.GetTypeByMetadataName("Sample.Domain.QA.Thing")!;
         facts.Owner(type)!.Subdomain.Should().Be("Sales");
         ConventionOwnershipAnalysis.Analyze(facts);
@@ -126,7 +126,7 @@ public sealed class ConventionOwnershipTests
             [SuppressMessage("DRN.Conventions.Structure", "DRNSTRUCTURE001")]
             [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822")]
             [System.Diagnostics.CodeAnalysis.SuppressMessage("DRN.Domain", "DRNENTITY013")]
-            public class Thing;
+            public abstract class Thing : DRN.Framework.SharedKernel.Domain.SourceKnownEntity;
             """, "QA/Thing.cs");
         _ = new ConventionExceptions(facts, new DateOnly(2026, 11, 15));
         facts.Diagnostics.Should().BeEmpty();
@@ -141,7 +141,7 @@ public sealed class ConventionOwnershipTests
         var facts = Facts($$"""
             namespace Sample.Domain.QA;
             #pragma warning {{pragma}}
-            public class Thing;
+            public abstract class Thing : DRN.Framework.SharedKernel.Domain.SourceKnownEntity;
             """, "QA/Thing.cs");
         _ = new ConventionExceptions(facts, new DateOnly(2026, 11, 15));
         var diagnostic = facts.Diagnostics.Should().ContainSingle().Which;
@@ -156,7 +156,7 @@ public sealed class ConventionOwnershipTests
     [DataInline("QA\\Thing.cs", false)]
     public void Placement_Should_Use_Logical_Path_And_Ordinal_Case(string path, bool violation)
     {
-        var facts = Facts("namespace Sample.Domain.QA; public class Thing;", path);
+        var facts = Facts("namespace Sample.Domain.QA; public abstract class Thing : DRN.Framework.SharedKernel.Domain.SourceKnownEntity;", path);
         ConventionOwnershipAnalysis.Analyze(facts);
         var diagnostics = facts.Diagnostics.Where(item => item.Id == "DRNSTRUCTURE001").ToArray();
         diagnostics.Should().HaveCount(violation ? 1 : 0);
@@ -171,7 +171,7 @@ public sealed class ConventionOwnershipTests
     [Fact]
     public void Unknown_Logical_Path_Should_Not_Be_Compared_As_A_Physical_Path()
     {
-        var facts = Facts("namespace Sample.Domain.QA; public class Thing;", null);
+        var facts = Facts("namespace Sample.Domain.QA; public abstract class Thing : DRN.Framework.SharedKernel.Domain.SourceKnownEntity;", null);
         ConventionOwnershipAnalysis.Analyze(facts);
         facts.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNCONVENTIONINPUT001");
     }
@@ -188,7 +188,7 @@ public sealed class ConventionOwnershipTests
     [Fact]
     public void Exact_Project_Exception_Should_Not_Waive_Another_Type_Or_Rule()
     {
-        var facts = Facts("namespace Sample.Domain.QA; public class Thing;", "Other/Thing.cs",
+        var facts = Facts("namespace Sample.Domain.QA; public abstract class Thing : DRN.Framework.SharedKernel.Domain.SourceKnownEntity;", "Other/Thing.cs",
             new ConventionInput("Exception", "DRNSTRUCTURE001", ImmutableDictionary<string, string>.Empty
                 .Add("Target", "T:Sample.Domain.QA.Thing").Add("Reason", "Linked compatibility source remains in its existing logical home.")
                 .Add("Owner", "Application maintainers").Add("Review", "2027-01-01"), Location.None));
@@ -206,7 +206,7 @@ public sealed class ConventionOwnershipTests
     [DataInline("Reviewed", "T:Sample.Domain.QA.Missing")]
     public void Invalid_Project_Exception_Should_Remain_Visible(string reason, string target)
     {
-        var facts = Facts("namespace Sample.Domain.QA; public class Thing;", "QA/Thing.cs",
+        var facts = Facts("namespace Sample.Domain.QA; public abstract class Thing : DRN.Framework.SharedKernel.Domain.SourceKnownEntity;", "QA/Thing.cs",
             new ConventionInput("Exception", "DRNSTRUCTURE001", ImmutableDictionary<string, string>.Empty.Add("Target", target)
                 .Add("Reason", reason).Add("Owner", "Maintainers").Add("Review", "2027-01-01"), Location.None));
         _ = new ConventionExceptions(facts, new DateOnly(2026, 11, 15));
@@ -216,7 +216,7 @@ public sealed class ConventionOwnershipTests
     [Fact]
     public void Review_Due_And_Changed_Baselines_Should_Not_Waive_Placement()
     {
-        const string source = "namespace Sample.Domain.QA; public class Thing;";
+        const string source = "namespace Sample.Domain.QA; public abstract class Thing : DRN.Framework.SharedKernel.Domain.SourceKnownEntity;";
         var declaration = Compilation(source).GetTypeByMetadataName("Sample.Domain.QA.Thing")!
             .DeclaringSyntaxReferences.Single().GetSyntax().ToFullString();
         var fingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
@@ -247,7 +247,7 @@ public sealed class ConventionOwnershipTests
     {
         var facts = Facts("""
             namespace Sample.Domain.QA;
-            public class Thing;
+            public abstract class Thing : DRN.Framework.SharedKernel.Domain.SourceKnownEntity;
             public class AddedAggregate : DRN.Framework.SharedKernel.Domain.AggregateRoot { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
             """, "Wrong/Thing.cs",
             new ConventionInput("Exception", "DRNSTRUCTURE001", ImmutableDictionary<string, string>.Empty
@@ -317,7 +317,7 @@ public sealed class ConventionOwnershipTests
             namespace Sample.Domain.QA;
             // This fixture reviews a declaration whose diagnostic is attached outside an attribute target.
             #pragma warning disable {{rule}}
-            public class Thing;
+            public abstract class Thing : DRN.Framework.SharedKernel.Domain.SourceKnownEntity;
             {{other}}
             #pragma warning restore {{rule}}
             """, "QA/Thing.cs");
@@ -345,21 +345,17 @@ public sealed class ConventionOwnershipTests
                 }
                 public class UnboundService;
             }
-            """, "Service.cs").AddSyntaxTrees(CSharpSyntaxTree.ParseText("""
+            """, "Service.cs").AddReferences(Compilation("""
             namespace Sample.Domain.QA;
             public class Category : DRN.Framework.SharedKernel.Domain.AggregateRoot { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
             public interface ICategoryRepository : DRN.Framework.SharedKernel.Domain.Repository.ISourceKnownRepository<Category>;
-            """, path: "Category.cs"));
+            """).WithAssemblyName("Sample.Domain").ToMetadataReference());
         compilation.AssertNoCompilerErrors();
         var input = new ConventionInput("Path", "Service.cs", ImmutableDictionary<string, string>.Empty
             .Add("LogicalPath", path), Location.None);
-        var domain = new ConventionInput("Role", "Domain", ImmutableDictionary<string, string>.Empty
-            .Add("NamespacePrefix", "Sample.Domain").Add("LogicalPathPrefix", "Domain"), Location.None);
-        var domainPath = new ConventionInput("Path", "Category.cs", ImmutableDictionary<string, string>.Empty
-            .Add("LogicalPath", "Domain/QA/Category.cs"), Location.None);
         var facts = new ConventionFacts(compilation,
             new(true, "Sample.Application", "Application", "Sample.Application", compilation.AssemblyName!, []),
-            new([input, domain, domainPath], []), AnalyzerTestCompilation.EmptyOptionsProvider, CancellationToken.None);
+            new([input], []), AnalyzerTestCompilation.EmptyOptionsProvider, CancellationToken.None);
         ConventionOwnershipAnalysis.Analyze(facts);
         facts.Diagnostics.Count(diagnostic => diagnostic.Id == "DRNOWNERSHIP001").Should().Be(missingOwners,
             "only the service and its contract may lack ownership. Diagnostics: {0}",
@@ -372,14 +368,12 @@ public sealed class ConventionOwnershipTests
     [Fact]
     public void Divergent_Partial_Homes_Should_Report_Once_With_Conflicting_Part_Locations()
     {
-        var compilation = Compilation("namespace Sample.Domain.QA; public partial class Thing;", "/outside/first.cs")
+        var compilation = Compilation("namespace Sample.Domain.QA; public abstract partial class Thing : DRN.Framework.SharedKernel.Domain.SourceKnownEntity;", "/outside/first.cs")
             .AddSyntaxTrees(CSharpSyntaxTree.ParseText("namespace Sample.Domain.QA; public partial class Thing;",
                 path: "/outside/second.cs"));
         compilation.AssertNoCompilerErrors();
         var records = new ConventionInput[]
         {
-            new("Ownership", "Sample.Domain.QA.Thing", ImmutableDictionary<string, string>.Empty
-                .Add("Kind", "Entity"), Location.None),
             new("Path", "/outside/first.cs", ImmutableDictionary<string, string>.Empty.Add("LogicalPath", "QA/Thing.cs"), Location.None),
             new("Path", "/outside/second.cs", ImmutableDictionary<string, string>.Empty.Add("LogicalPath", "Wrong/Thing.More.cs"), Location.None)
         };
@@ -425,7 +419,7 @@ public sealed class ConventionOwnershipTests
     }
 
     [Fact]
-    public void Nested_Type_Should_Inherit_Invalid_Owner_Suppression_From_Containing_Type()
+    public void Nested_Type_Should_Inherit_Ownership_From_Containing_Type()
     {
         var compilation = Compilation("""
             namespace Sample.Domain.QA;
@@ -438,16 +432,12 @@ public sealed class ConventionOwnershipTests
             }
             """, "QA/Container.cs");
         compilation.AssertNoCompilerErrors();
-        var invalidOwner = new ConventionInput("Ownership", "Sample.Domain.QA.Container",
-            ImmutableDictionary<string, string>.Empty.Add("Kind", "Invalid"), Location.None);
         var facts = new ConventionFacts(compilation, Project(compilation),
-            new([invalidOwner, PathInput("QA/Container.cs", "QA/Container.cs")], []),
+            new([PathInput("QA/Container.cs", "QA/Container.cs")], []),
             AnalyzerTestCompilation.EmptyOptionsProvider, CancellationToken.None);
         ConventionOwnershipAnalysis.Analyze(facts);
         var nested = compilation.GetTypeByMetadataName("Sample.Domain.QA.Container+NestedEntity")!;
-        facts.HasInvalidOwner(nested).Should().BeTrue();
-        facts.Owner(nested).Should().BeNull();
-        facts.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("DRNCONVENTIONINPUT001");
+        facts.Owner(nested)!.Subdomain.Should().Be("QA");
     }
 
     [Theory]
@@ -483,11 +473,7 @@ public sealed class ConventionOwnershipTests
     {
         var compilation = Compilation(source, "/outside/linked.cs");
         compilation.AssertNoCompilerErrors();
-        var records = new List<ConventionInput>
-        {
-            new("Ownership", "Sample.Domain.QA.Thing", ImmutableDictionary<string, string>.Empty
-                .Add("Kind", "Entity"), Location.None)
-        };
+        var records = new List<ConventionInput>();
         if (logicalPath is not null)
             records.Add(new("Path", "/outside/linked.cs", ImmutableDictionary<string, string>.Empty
                 .Add("LogicalPath", logicalPath), Location.None));

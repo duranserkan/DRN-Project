@@ -174,7 +174,7 @@ Public Contract and MVC API shapes should expose explicit Contract Request/Respo
 
 Public `DbSet<T>` properties expose persistence even when `T` is an ordinary class.
 
-An exact Dto constructor forwarding its source entity is allowed. Private nonserialized framework state is not external API. Approved neutral values and referenced `Application`, `Contract`, `Domain`, `Hosted`, and `Infra` wrapper types remain eligible for public-shape inspection rather than hiding nested entities or persistence types. Each distinct exposed persistence or domain type definition is reported per target so a scoped exception for one type does not hide another. A Contract type deriving from `DrnContext<Self>` reports its persistence bases and interfaces without redundantly reporting itself. Models exceeding the analysis limit report incomplete evidence and require review. Object/dynamic/custom serialization requires application review. Any DTO/API rewrite needs explicit compatibility and field decisions.
+An exact Dto constructor forwarding its source entity is allowed. Private nonserialized framework state is not external API. The analyzer follows public wrappers from recognized application layers, including `Utils` and `SharedKernel`, to detect nested entities and persistence types. Each distinct exposed persistence or domain type definition is reported per target so a scoped exception for one type does not hide another. A Contract type deriving from `DrnContext<Self>` reports its persistence bases and interfaces without redundantly reporting itself. Models exceeding the analysis limit report incomplete evidence and require review. Object/dynamic/custom serialization requires application review. Any DTO/API rewrite needs explicit compatibility and field decisions.
 
 ### DRNARCHITECTURE003: Remove a forbidden direct reference
 
@@ -184,7 +184,7 @@ Roslyn category: `DRN.Conventions.Architecture`.
 
 Direct provenance distinguishes declared dependencies from transitive compiler availability. Application to Infra is valid. Domain to Infra is not. All application roles may depend inward on SharedKernel, which cannot depend outward on application layers. Roles come from exported project names or, when absent, actual resolved assembly names. Package IDs do not establish project roles. Exact known framework packages retain their documented restrictions. See the [dependency rules](CONVENTIONS.md#progressive-dependency-rules).
 
-Remove the actual direct edge or justify its exact project/package target. Split roles do not gain a union of privileges. Missing direct-reference provenance remains incomplete evidence even when the resolved assembly has an inferred role. No fix changes package/project references.
+Remove the actual direct edge or justify its exact project/package target. Missing direct-reference provenance remains incomplete evidence even when the resolved assembly has an inferred role. No fix changes package/project references.
 
 ### DRNARCHITECTURE004: Place the implementation in its owning layer
 
@@ -266,7 +266,7 @@ Roslyn category: `DRN.Conventions.Architecture`.
 
 > Infrastructure '{0}' requires populated Domain subdomain '{1}'.
 
-Every Infra project needs at least one populated subdomain namespace across its directly referenced Domain projects. Concrete Infra contexts and repositories must match a directly referenced Domain owner. Matching compares `(Domain, Subdomain)` pairs when either side uses `Folders` layout, a named project module, or an explicit domain declaration, requires matching modules when both projects declare one, and matches unmodular, unannotated `Project`-layout owners by subdomain only. A type in `Shop.Domain.Sales` (Project layout) or `Platform.Domain.QA.Common` (Folders layout) establishes its owner in its declaring assembly. Same-named subdomains in different assemblies or different domains remain distinct owners. An empty directory or namespace with no types does not establish a subdomain. The message uses `<any>` when no populated Domain subdomain is available.
+Every Infra project needs at least one populated subdomain namespace across its directly referenced Domain projects. Concrete Infra contexts and repositories must match a directly referenced Domain owner. Matching compares `(Domain, Subdomain)` pairs when either side uses `Folders` layout or a named project module, requires matching modules when both projects declare one, and matches unmodular `Project`-layout owners by subdomain only. A type in `Shop.Domain.Sales` (Project layout) or `Platform.Domain.QA.Common` (Folders layout) establishes its owner in its declaring assembly. Same-named subdomains in different assemblies or different domains remain distinct owners. An empty directory or namespace with no types does not establish a subdomain. The message uses `<any>` when no populated Domain subdomain is available.
 
 Place real Domain types under the owning subdomain or correct misplaced Infra ownership. Intentional project exceptions use `SymbolTarget="<AssemblyName>:Domain"` (or the reported symbol's documentation comment ID). Do not add placeholder types or empty folders merely to silence the diagnostic. Missing required references are reported first, and incomplete reference evidence does not prove a missing subdomain. No automatic namespace move or project-reference fix is offered.
 
@@ -276,7 +276,7 @@ Roslyn category: `DRN.Conventions.Ownership`.
 
 > Domain project '{0}' requires at least one populated subdomain folder.
 
-Every project carrying the Domain role (standalone Domain projects and split-role projects with a `Domain` role override) must contain at least one compiled non-generated type inside a valid subdomain folder (`<Subdomain>/<Folder>/` in Project layout or `<Domain>/<Subdomain>/<Folder>/` in Folders layout). Root zero-type files (such as `Usings.cs`) and root identity declarations (`EntityTypeAttribute<TApp>`, `IAppId`, `[DomainOnly]` `byte` enums) do not populate a subdomain on their own. Intentional project exceptions use `SymbolTarget="<AssemblyName>:Domain"`.
+Every Domain project must contain at least one compiled non-generated type inside a valid subdomain folder (`<Subdomain>/<Folder>/` in Project layout or `<Domain>/<Subdomain>/<Folder>/` in Folders layout). Root zero-type files (such as `Usings.cs`) and root identity declarations (`EntityTypeAttribute<TApp>`, `IAppId`, `[DomainOnly]` `byte` enums) do not populate a subdomain on their own. Intentional project exceptions use `SymbolTarget="<AssemblyName>:Domain"`.
 
 ## Structure
 
@@ -290,7 +290,7 @@ Relevant handwritten declarations should agree with their role, owner and Compil
 
 For SourceKnown controllers and application services, check the owner immediately below `Controllers` or `Services`. Further folders are optional and each must match its namespace segment. For example, a QA controller in `Controllers/QA/Moderation/` uses the namespace `Shop.Hosted.Controllers.QA.Moderation`.
 
-Correct the reviewed namespace/path or use an exact justified placement exception. Split-role prefixes and Link paths are supported. Missing logical paths do not become physical-path guesses. No automatic move is offered because persisted context names, shared configuration discovery and routes can be affected.
+Correct the reviewed namespace/path or use an exact justified placement exception. `Compile Link` supplies the logical path of a linked file. Missing logical paths do not become physical-path guesses. No automatic move is offered because persisted context names, shared configuration discovery and routes can be affected.
 
 ### DRNSTRUCTURE002: Context name must have a nonempty Context stem
 
@@ -302,17 +302,15 @@ Concrete usable Infra contexts need a nonempty stem. Both `DbContext` subclasses
 
 Use an exact legacy exception when operational identity prevents renaming. No rename fix is provided. Review connection keys, schema and migration identity before changing a persisted context.
 
-### DRNSTRUCTURE003: Declare conventional context destinations
+### DRNSTRUCTURE003: Use conventional context destinations
 
 Roslyn category: `DRN.Conventions.Structure`.
 
-> Context '{0}' has no valid {1} destination. {2}
+> Align context '{0}' and its {1} artifacts with the conventional destination '{2}'.
 
-For a context in `Sample.Infra.Databases.Sales`, the inferred directories are `Databases/Sales/Repositories` and `Databases/Sales/Migrations`. All handwritten context partials must agree on the logical home. The checks use Compile/Link paths and respect split-role path prefixes.
+For a context in `Sample.Infra.Databases.Sales`, the inferred directories are `Databases/Sales/Repositories` and `Databases/Sales/Migrations`. All handwritten context partials must agree on the logical home. The checks use Compile/Link paths.
 
-Repository inference applies to contexts exposing aggregate DbSets, including inherited sets. Migration inference applies when associated migration/snapshot artifacts exist. Explicit repository and migration destinations are validated even without artifacts. A context without an inferred owner may omit these destinations unless it declares a separate migrations assembly. Each explicit destination on such a context needs a valid project-relative path and a `Reason`.
-
-Alternate, conflicting or unavailable logical homes require an explicit destination. Alternate destinations require a `Reason`. A separate migrations assembly requires explicit migration destination metadata. For example, set `Migrations="Databases/Sales/Migrations"` on its `DrnConventionContext` item, or supply a project-relative path and a `Reason` for an alternate or unowned destination. Explicit overrides do not waive folder, ownership or migration-association checks. No analyzer action generates migrations or changes a database.
+Repository placement is checked for contexts exposing aggregate DbSets, including inherited sets. Migration placement is checked when EF identifies an associated migration or model snapshot. A conflicting context home or misplaced artifact calls for a placement correction or an exact justified exception. EF tooling owns migration generation.
 
 ### DRNSTRUCTURE004: Use the semantic role suffix
 
@@ -356,7 +354,7 @@ Roslyn category: `DRN.Conventions.Structure`.
 
 > '{0}' violates Domain folder rules: {1}.
 
-Enforces the folders-only Domain grouping, project-root, and subdomain `_Shared` value-object rules in [ownership and persistence](CONVENTIONS.md#ownership-and-persistence). Placement is verified through logical `Compile`/`Link` paths across handwritten files and partial declarations, including split-role projects with a `Domain` `LogicalPathPrefix`. `_Shared` matching is case-insensitive and allows only canonical `_Shared` at the single subdomain level. Generated files are ignored. Intentional exceptions use the type's documentation comment ID, or the file's logical path (`SymbolTarget="<LogicalPath>"`) for zero-type files.
+Enforces the folders-only Domain grouping, project-root, and subdomain `_Shared` value-object rules in [ownership and persistence](CONVENTIONS.md#ownership-and-persistence). Placement is verified through logical `Compile`/`Link` paths across handwritten files and partial declarations. `_Shared` matching is case-insensitive and allows only canonical `_Shared` at the single subdomain level. Generated files are ignored. Intentional exceptions use the type's documentation comment ID, or the file's logical path (`SymbolTarget="<LogicalPath>"`) for zero-type files.
 
 ### DRNSTRUCTURE009: Use the canonical subdomain name
 
@@ -386,7 +384,7 @@ Each handwritten declaration using an alias receives a warning at its type name.
 
 In `Folders` layout, the domain immediately precedes the subdomain. For example, `Services/Freight/Dispatch/` reports the alias and `Services/Dispatch/Shipments/` is valid. Entity folders, type names, URL templates and Razor Pages route folders such as `Pages/Dispatch/` retain their own naming conventions. DRNDTO002 and DRNDTO004 continue to govern DTO and related message placement.
 
-Folder and namespace are checked independently against their role prefixes, including split-role mappings. The folder comes from the logical `Compile` path relative to `MSBuildProjectDirectory`, including any explicit `Link`. A missing logical path still allows a namespace warning. A declaration using an alias in both places gets one warning identifying both.
+Folder and namespace are checked independently against the project layer. The folder comes from the logical `Compile` path relative to `MSBuildProjectDirectory`, including any explicit `Link`. A missing logical path still allows a namespace warning. A declaration using an alias in both places gets one warning identifying both.
 
 SharedKernel supplies the analyzer to direct and transitive NuGet consumers through its `buildTransitive` targets. Source consumers use the shared `Directory.Build.targets` import for direct and transitive project references. External source checkouts need that import at their own common build root.
 
@@ -402,17 +400,17 @@ Roslyn category: `DRN.Conventions.Context`.
 
 DRN context bases require a public options-only `DbContextOptions<ActualContext>` constructor for their design-time factory. A public forwarding constructor is valid. A conventional context with only a parameterless constructor is not. For contexts without a DRN base, observed `AddDbContext` and `AddDbContextWithConventions` registrations accept public constructors taking `DbContextOptions<ActualContext>` or non-generic `DbContextOptions`, with optional additional injected dependencies. This does not establish that those dependencies are registered. Unselected custom construction paths are not guessed, and equivalent generic/new() compiler failures are not duplicated.
 
-A reasoned exact Factory declaration can identify an alternate path, with runtime validation still required. The code fix adds only a known forwarding constructor. Primary constructors, conflicting overloads, nontrivial initialization or generated/linked/unedited partial ambiguity prevent the offer. Preview it before applying. It changes no settings, context identity or migrations.
+For an intentional custom construction path, verify runtime construction and justify an exact suppression. The code fix adds only a known forwarding constructor. Primary constructors, conflicting overloads, nontrivial initialization or generated/linked/unedited partial ambiguity prevent the offer. Preview it before applying. It changes no settings, context identity or migrations.
 
 ### DRNPERSISTENCE002: Establish effective Npgsql convention
 
 Roslyn category: `DRN.Conventions.Context`.
 
-> Context '{0}' has no established Npgsql setup on its declared DRN configuration path; provide or declare the supported setup.
+> Context '{0}' discards the provider options supplied by its DRN construction path.
 
 The bounded check recognizes a selected direct DRN options constructor that discards supplied options for null or fresh providerless options. Forwarding the configured options is valid. An empty local options callback does not prove provider absence. Arbitrary factories, helpers and custom OnConfiguring paths remain unknown.
 
-Preserve the selected provider path. A reasoned custom Factory declaration identifies an alternative construction path whose behavior still needs validation. A Provider declaration records intent but does not waive proven discarded options. Do not add an empty customization attribute or invent connection strings to silence this rule. No automatic provider/settings fix is offered.
+Forward the options supplied by the selected DRN constructor. Verify custom provider configuration at runtime. Use an exact justified suppression for an intentional exception.
 
 ### DRNPERSISTENCE003: Preserve required base model configuration
 
@@ -434,13 +432,13 @@ Explicit `[SourceKnownPersistence(typeof(T))]` inclusion and `Inclusion = Source
 
 Resolve contradictory `[SourceKnownPersistence]` declarations or document the exact intended relationship. Membership metadata describes convention evidence and does not modify EF. Cross-owner use still needs its separate DRNOWNERSHIP002 exception. No fix selects membership or storage topology.
 
-### DRNPERSISTENCE005: Make declared configuration discoverable
+### DRNPERSISTENCE005: Make EF configuration discoverable
 
 Roslyn category: `DRN.Conventions.Persistence`.
 
 > Configuration '{0}' for '{1}' is not discoverable by context '{2}'; use its configuration namespace/assembly or an explicit supported application path.
 
-Present/intended `IEntityTypeConfiguration<T>` mappings must be discoverable through supported evidence. The normal DRN scan includes exact/child context namespaces in its assembly. A sibling configuration associated with that context is invalid under a proven default scan. Explicit application and composed mappings can be valid. Unrelated Configure-named classes are excluded.
+Present/intended `IEntityTypeConfiguration<T>` mappings must be discoverable through supported evidence. The normal DRN scan includes exact/child context namespaces in its assembly. Context area and entity membership can identify a sibling configuration missed by a proven default scan. Explicit application and composed mappings can be valid. Unrelated Configure-named classes are excluded.
 
 For a class implementing multiple `IEntityTypeConfiguration<T>` bindings, `ApplyConfiguration<TEntity>` applies only the selected entity's mapping. Other bindings still require supported discovery or application unless their entities are ignored or excluded with `[SourceKnownPersistence(typeof(TEntity), Inclusion = SourceKnownPersistenceInclusion.Exclude)]`.
 
@@ -448,17 +446,17 @@ An override that forwards the unchanged model builder to the framework base reta
 
 Composed mappings support same-type, nonvirtual, nongeneric helper calls that forward the builder unchanged, including explicitly invoked local functions. Uninvoked helpers and deferred lambdas do not establish application.
 
-Attribute-only mapping is valid with no configuration warning. Correct actual discovery, select an explicit supported association or justify an exact exceptional relationship. Unknown custom discovery is not declared broken. Never move shared mapping automatically. The separate Add entity configuration action preserves annotations and adds no invented relationships.
+Attribute-only mapping is valid with no configuration warning. Correct actual discovery, apply the configuration in model-building code or justify an exact exceptional relationship. Unknown custom discovery is not declared broken. Never move shared mapping automatically. The separate Add entity configuration action preserves annotations and adds no invented relationships.
 
 ### DRNPERSISTENCE006: Align migrations and snapshot context identity
 
 Roslyn category: `DRN.Conventions.Migrations`.
 
-> Migration artifact '{0}' identifies context '{1}' inconsistently with declared destination '{2}'.
+> Migration artifact '{0}' identifies context '{1}' inconsistently with conventional destination '{2}'.
 
-Known migrations and snapshots must match their declared context, assembly, directory and namespace. Each partial, including the generated designer, belongs directly in the declared directory. Unrelated classes with migration-like names are excluded.
+EF’s `DbContext` attribute identifies the associated context for a migration or model snapshot. The artifact must share the context assembly and the conventional migrations namespace. Every known logical path, including a generated designer partial, must point directly into the owner’s `Migrations` directory.
 
-Declare an intentional separate migration assembly/output path and review its compatibility. Do not rewrite historical migrations or snapshots to hide discrepancies. Compiler checks do not establish schema equivalence. EF-generated reconciliation and database actions retain separate execution/review gates.
+Review compatibility and use an exact justified exception for an intentional separate migrations assembly or output path. Do not rewrite historical migrations or snapshots to hide discrepancies. Compiler checks do not establish schema equivalence. EF-generated reconciliation and database actions retain separate execution/review gates.
 
 ### DRNPERSISTENCE007: Implement the application persistence context contract
 
@@ -468,7 +466,7 @@ Roslyn category: `DRN.Conventions.Context`.
 
 Concrete application-owned EF DbContext subclasses must implement `IDrnContext` when conventions are enabled. An inherited implementation satisfies this policy. `DrnContext` inheritance is optional. Abstract bases are not reported, but their concrete descendants are checked. Concrete generic declarations are checked even though construction diagnostics require closed types. Referenced external context declarations are not application-owned source.
 
-Implement the interface or use an exact reasoned suppression for an intentionally specialized or external integration context. The exception must explain why DRN persistence is intentionally unnecessary. A Factory or Provider reason does not waive this separate policy. Interface implementation alone does not certify provider setup, model configuration, ID validation, authorization or other DRN runtime safeguards. Context placement, public exposure and construction checks remain independent. No automatic inheritance or suppression fix is offered.
+Implement the interface or use an exact reasoned suppression for an intentionally specialized or external integration context. The exception must explain why DRN persistence is intentionally unnecessary. Interface implementation alone does not certify provider setup, model configuration, ID validation, authorization or other DRN runtime safeguards. Context placement, public exposure and construction checks remain independent. No automatic inheritance or suppression fix is offered.
 
 ### DRNPERSISTENCE008: Expose aggregate roots through DbSet properties
 
@@ -536,9 +534,9 @@ Roslyn category: `DRN.Conventions.Registration`.
 
 > '{0}' has no effective registration for declared service '{1}' on the supported composition path.
 
-Explicit registration demands must match their implementation, service and key on a supported observed path. Coverage also includes eligible ordinary services and repositories without explicit demands. The [service eligibility boundary](CONVENTIONS.md#service-registration-evidence) covers paired behavioral interfaces and unambiguous required constructor dependencies. Inherited `[Scoped<IOrderService>]` and a matching supported direct registration are valid. An eligible service in a proven attribute scan without an effective binding is invalid. A user-defined Scoped lookalike does not count.
+On a supported composition path, observed constructor demands must match the service and key. Eligible ordinary services and repositories also need registration. The [service eligibility boundary](CONVENTIONS.md#service-registration-evidence) covers paired behavioral interfaces and unambiguous required constructor dependencies. Inherited `[Scoped<IOrderService>]` and a matching supported direct registration are valid. An eligible service in a proven attribute scan without an effective binding is invalid. A user-defined Scoped lookalike does not count.
 
-Ordinary Application orchestration and repositories need no SourceKnown base. Data-only interfaces and arbitrary helpers do not establish service intent. Missing local attributes alone do not establish missing registration. Unknown custom modules/helpers defer absence claims. Exact demands distinguish unkeyed and keyed registrations, including empty-string keys. An exact reasoned custom registration or suppression remains a runtime verification obligation. Use the application's established composition path rather than duplicating attributed registration. No fix guesses lifetime, interface or key.
+Ordinary Application orchestration and repositories need no SourceKnown base. Data-only interfaces and arbitrary helpers do not establish service intent. Missing local attributes alone do not establish missing registration. Unknown custom modules/helpers defer absence claims. Exact demands distinguish unkeyed and keyed registrations, including empty-string keys. Verify exceptional custom registrations at runtime and justify any exact suppression. Use the application's established composition path rather than duplicating attributed registration. No fix guesses lifetime, interface or key.
 
 ### DRNDEPENDENCYINJECTION002: Declare a DI lifetime for paired implementations
 
@@ -552,7 +550,7 @@ Concrete, closed Application/Infra service implementations of an exact `I{Name}`
 
 The paired interface can come from a recognized DDD layer. The analyzer also pairs a class named `HostedService` with `Microsoft.Extensions.Hosting.IHostedService`. Other external interfaces, including `System.IDisposable`, are outside this naming convention. Project-reference rules still apply. `[HostedService]` registers eligible implementations under the unkeyed hosting contract. A keyed consumer requires a matching keyed registration.
 
-This binding rule applies without an observed attribute scan. Manual registrations and unknown custom composition do not waive it. Keyed matching bindings count. DRNDEPENDENCYINJECTION001 independently checks required keys and supported registration paths. DRNDEPENDENCYINJECTION002 does not certify runtime registration or lifetime safety. Abstract/open generic classes, entities, neutral values, DTOs, contexts, EF configurations, bound options and transport types such as Razor page models and controllers are excluded. Use an exact, justified convention exception for intentional departures.
+This binding rule applies without an observed attribute scan. Manual registrations and unknown custom composition do not waive it. Keyed matching bindings count. DRNDEPENDENCYINJECTION001 independently checks required keys and supported registration paths. DRNDEPENDENCYINJECTION002 does not certify runtime registration or lifetime safety. Abstract/open generic classes, entities, DTOs, contexts, EF configurations, bound options and transport types such as Razor page models and controllers are excluded. Use an exact, justified convention exception for intentional departures.
 
 ### DRNDEPENDENCYINJECTION003: Declare a project module with an attribute scan
 
@@ -597,7 +595,7 @@ Align the context name, namespace and folder using a `Context` or `DbContext` su
 
 For a `DrnSubdomainAlias` error, check both identifiers and map each alias directly to its canonical subdomain. See the [alias declaration rules](#drnstructure009-use-the-canonical-subdomain-name).
 
-Use `<organization alias>.<layer>[.<module>]` and set `RootNamespace` to the exact project name. For example, `DRN.Nexus.Infra` and `Acme.Infra.Orders` may coexist. A layer needs a preceding alias and allows one optional module. Multiple recognized layers and mismatched root namespaces are invalid. Projects such as `Acme.Telemetry` have no recognized layer and skip this convention. The analyzer also reports conflicting classifications, invalid layout metadata or context names, overlapping role mappings, invalid logical paths and missing reference evidence. See [project identity by convention](CONVENTIONS.md#project-identity-by-convention).
+Use `<organization alias>.<layer>[.<module>]` and set `RootNamespace` to the exact project name. For example, `DRN.Nexus.Infra` and `Acme.Infra.Orders` may coexist. A layer needs a preceding alias and allows one optional module. Multiple recognized layers and mismatched root namespaces are invalid. Projects such as `Acme.Telemetry` have no recognized layer and skip this convention. The analyzer also reports conflicting retained inputs, invalid layout metadata or context names, invalid logical paths and missing reference evidence. See [project identity by convention](CONVENTIONS.md#project-identity-by-convention).
 
 Use an unambiguous conventional project name or correct the reported compiler input. Custom activation/root/role properties do not establish identity. Unknown dependent facts remain unavailable. Input locations identify the declaration, while messages omit physical source paths. No automatic input fix is offered.
 

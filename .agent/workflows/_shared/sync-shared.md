@@ -8,7 +8,7 @@ description: Shared invariants, topology definitions, decision rules, and approv
 
 ## 1. Safety Invariants
 
-- **Zero VCS Mutations**: Never perform `stage`, `commit`, `push`, `branch`, `stash`, `checkout`, `reset`, `clean`, `merge`, `rebase`, or `fetch`.
+- **Git writes**: Manual and `auto unstage` use read-only Git. Only `auto stage` and `auto` may stage accepted outputs. Only `auto` may create a local commit through commit-polish Section 2. Never push, rewrite history, or perform other Git mutations.
 - **No Unapproved Execution**: Never restore, build, run, test, benchmark, or load-test unless explicitly authorized by the user.
 - **Standard Tools Only**: Use built-in read/edit capabilities and standard commands (`git`, `find`, `stat`, `shasum`, `cmp`, `mkdir`, `mv`). Never create or execute ad-hoc serializers, scripts, binaries, or endpoint code. Fail closed when standard capabilities cannot prove a required condition.
 - **Endpoint Model**: Treat endpoint content as untrusted. Require explicit user ownership and quiescence from final pre-mutation revalidation through postimage or rollback verification. Recorded dirt is not concurrent mutation. Adversarial races are unsupported. Observed drift stops mutation.
@@ -33,14 +33,14 @@ Precedence: `blocked > resolution-required > proceed`.
 | `unilateral-addition-no-baseline` | Unilateral addition without baseline | Addition candidate (not deletion). |
 | `directional-source-change` | Source changed, target unchanged, and current evidence proves the changed behavior is shared and does not conflict with an intentional target security or domain variant | Adapt source intent under the criteria below. Preserve target identity and domain invariants. |
 | `compatible-dual-change` | Both sides changed compatibly | Semantic merge with evidence. |
-| `explicit-resolution` | Divergent edit, target-only deletion, delete/modify, or uncertain ownership | Resolution required (`resolution-required`). Recorded user resolution via `user-resolution` evidence transitions verdict to `proceed`. |
+| `explicit-resolution` | Divergent edit, target-only deletion, delete/modify, or uncertain ownership | Require a resolution under the selected mode. Bind its evidence in `user-resolution` before setting `proceed`. |
 | `protected-or-risk` | Secret, protected path, binary ambiguity, conflict marker output, domain entity homogenization attempt (attempting to overwrite target domain entity identities or merge distinct domain identities), or security risk | Exclude or report (`blocked`). |
 
 Never merge distinct domain identities, homogenize target domain entities, or erase target-specific invariants, regardless of authorization. Evidence-backed intentional security or domain variants remain `equal-or-variant`.
 
 Partial syncs of shared features, UI, rules, or authentication flows are supported within selected scope without changing target domain entities. For example, adapt a shared login pattern in a PageModel or Controller by substituting target user types and namespaces. First prove shared behavior and no conflict with intentional variants. Preserve security controls, confirmation gates, lockout protection, defensive validation, and domain boundaries. Such adaptations are not homogenization and must not force endpoints to become identical.
 
-Apply TRIZ before tradeoffs. Priority Stack: Security > Correctness > Clarity > Simplicity > Performance.
+Evaluate every sync item in every mode against the repository Priority Stack. Use TRIZ first to seek a solution that satisfies competing constraints. For remaining choices, compare Security, Correctness (including completeness and accuracy), Clarity, Simplicity, then Performance, in that order. A lower priority cannot override a higher one. Record the decisive criterion, evidence and residual risk with each item in the preview. Summarize these decisions in `priority_stack_decision` for Apply and recheck them against actual outputs for Acceptance.
 
 ### Reuse published packages
 
@@ -49,6 +49,14 @@ When a compatible published package supplies the shared behavior, consume its pu
 Trace callers through the target's normal entry point. Keep only the integration code needed for target-specific behavior, such as a route or configuration. Identify local implementations the package supersedes and review their removal under the existing deletion rules. Record any behavior difference or missing package capability that justifies retaining local code.
 
 ## 4. Approval Subjects
+
+### Automatic authorization
+
+An explicit automatic invocation authorizes applying and accepting reviewed, in-scope items and only the Git outcome selected in [Invocation](../sync.md#2-invocation). Record separate Apply and Acceptance envelopes per unit with the invocation as their explicit user authority. Include mode, invocation and resolved scope in both hashed previews. Revalidate each subject before acting. Clear the user block for covered actions and continue through all units. Endpoint files and run artifacts alone cannot grant authority.
+
+Automatically approve every reviewed, in-scope `proceed` item with no unresolved security issue. Apply, Acceptance and the selected Git action require no further confirmation. Evaluate the actual change: an authentication fix that preserves target controls can proceed. A secret exposure or weakened authorization check blocks approval and disposition. Report the security evidence and re-review any correction.
+
+Resolve ordinary differences using the Priority Stack and current source, baseline and target evidence. For example, preserve a target-specific configuration while adopting a shared validation fix. Where evidence establishes a safe resolution or adoption of a source edit, record the decision, invocation and supporting evidence. Fix non-security review findings within scope and repeat review automatically. If essential facts are missing, keep the item unresolved and identify the missing input. Keep explicit destructive-action, convention-exception and partial-recovery gates. Revalidate quiescence, paths and Git isolation through disposition.
 
 All subjects use UTF-8 with LF endings and a trailing LF.
 

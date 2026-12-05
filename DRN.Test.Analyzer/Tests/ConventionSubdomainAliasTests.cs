@@ -206,9 +206,8 @@ public sealed class ConventionSubdomainAliasTests
     [Fact]
     public async Task Message_Mappings_Require_A_Handwritten_Request_Or_Response_In_The_Local_Contract_Role()
     {
-        const string role = """[assembly: DRN.Conventions.Role("Utils", NamespacePrefix = "Sample.Contract.Embedded", LogicalPathPrefix = "Embedded", Reason = "Embedded utility types")]""";
         string[] invalidTargets = ["Sample.Contract.Shipments.MissingRequest", "Sample.Contract.Shipments.Label",
-            "Sample.Contract.Embedded.InternalRequest", "Sample.Contract.Shipments.GeneratedResponse", "External.Contract.TrackingRequest"];
+            "Sample.Contract.Shipments.GeneratedResponse", "External.Contract.TrackingRequest"];
         var mappings = invalidTargets.Append("Sample.Contract.Shipments.BookingRequest")
             .Select(name => $"""[assembly: DRN.Conventions.ContractMessage("{name}", Shared = "true")]""");
         var reference = AnalyzerTestCompilation.EmitReference(Compilation("namespace External.Contract; public record TrackingRequest;")
@@ -217,7 +216,7 @@ public sealed class ConventionSubdomainAliasTests
             .AddReferences(reference).AddSyntaxTrees(
                 CSharpSyntaxTree.ParseText("namespace Sample.Contract.Embedded; internal record InternalRequest;", path: "Embedded.cs"),
                 CSharpSyntaxTree.ParseText("namespace Sample.Contract.Shipments; public record GeneratedResponse;", path: "Message.g.cs"));
-        var diagnostics = await AnalyzeContracts(compilation, role + "\n" + string.Join("\n", mappings),
+        var diagnostics = await AnalyzeContracts(compilation, string.Join("\n", mappings),
             ("Models.cs", "Shipments/Models.cs"), ("Embedded.cs", "Embedded/InternalRequest.cs"));
         diagnostics.Should().NotContain(d => d.Id == "AD0001");
         var issues = diagnostics.Where(d => d.Id == "DRNCONVENTIONINPUT001").ToArray();
@@ -382,16 +381,6 @@ public sealed class ConventionSubdomainAliasTests
         "[Microsoft.AspNetCore.Mvc.Route(\"Dispatch/{id}\")] public class TrackingController : Microsoft.AspNetCore.Mvc.ControllerBase;")]
     public Task Entity_And_Route_Names_Can_Use_An_Alias(string layer, string folder, string ns, string declaration) =>
         AssertLayerPlacement(layer, folder, ns, "Project", folderIssue: false, namespaceIssue: false, declaration: declaration);
-
-    [Fact]
-    public Task Split_Roles_Resolve_The_Logical_Folder_Independently_Of_The_Namespace()
-    {
-        const string mapping = """
-            [assembly: DRN.Conventions.Role("Infra", NamespacePrefix = "Sample.Hosted.Storage", LogicalPathPrefix = "Persistence", Reason = "Embedded storage layer")]
-            """;
-        return AssertLayerPlacement("Hosted", "Persistence/Databases/Dispatch", "Controllers.Dispatch",
-            "Project", folderIssue: true, namespaceIssue: true, extraInput: mapping);
-    }
 
     private static async Task AssertLayerPlacement(string layer, string folder, string ns, string layout, bool folderIssue,
         bool namespaceIssue, string extraInput = "", string declaration = "internal class Parcel;")

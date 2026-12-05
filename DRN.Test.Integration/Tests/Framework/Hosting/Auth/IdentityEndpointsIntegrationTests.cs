@@ -1,11 +1,24 @@
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text;
+using DRN.Framework.Hosting.Auth;
+using DRN.Framework.Hosting.Identity.Controllers;
+using DRN.Framework.Hosting.Middlewares;
+using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
+using DRN.Framework.Utils.Logging;
+using DRN.Framework.Utils.Logging.Diagnostics;
 using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ApplicationModels;
+using Microsoft.AspNetCore.Mvc.ApplicationParts;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Sample.Hosted.Controllers.User;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
@@ -14,10 +27,84 @@ public class IdentityEndpointsIntegrationTests
 {
     [Theory]
     [DataInline]
-    public async Task Password_Endpoints_Should_Allow_Anonymous_Access_And_Return_ValidationProblemDetails(DrnTestContext context)
+    public async Task Method_Rejection_On_Renamed_Confirmation_Route_Should_Omit_The_Query(DrnTestContext context)
     {
-        using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>(
-            clientOptions: new() { AllowAutoRedirect = false });
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
+            services.Configure<MvcOptions>(options => options.Conventions.Add(new RenameConfirmationRoute()))));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        using var scope = application.Services.CreateScope();
+        var log = scope.ServiceProvider.GetRequiredService<IScopedLog>();
+        var mfa = AuthenticationClaimConfig.Default.Mfa;
+
+        var response = await application.Server.SendAsync(http =>
+        {
+            http.RequestServices = scope.ServiceProvider;
+            // The synthetic method-rejection endpoint uses the host's fallback MFA policy.
+            http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(mfa.ClaimType, mfa.ClaimValue)], "Test"));
+            http.Request.Host = new HostString("localhost");
+            http.Request.Method = HttpMethods.Post;
+            http.Request.Path = "/account/verify";
+            http.Request.QueryString = new QueryString("?code=fixture");
+        });
+        await using var body = response.Response.Body;
+
+        response.Response.StatusCode.Should().Be(StatusCodes.Status405MethodNotAllowed);
+        response.GetEndpoint().Should().NotBeNull();
+        response.Request.QueryString.Value.Should().Be("?code=fixture");
+        using var settings = SettingsProvider.Development();
+        HttpScopeMiddleware.GetDiagnosticUrl(response.Request, DiagnosticSanitizer.FromSettings(settings)).Should().Be("/account/verify");
+        var diagnostics = log.GetLogs();
+        diagnostics["Request_Path"].Should().Be("/account/verify");
+        diagnostics.Should().NotContainKey("Request_QueryString");
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task Anonymous_Recovery_Should_Return_Empty_Ok_When_A_Custom_Sender_Fails(DrnTestContext context)
+    {
+        var sender = Substitute.For<IEmailSender<SampleUser>>();
+        sender.SendConfirmationLinkAsync(Arg.Any<SampleUser>(), Arg.Any<string>(), Arg.Any<string>())
+            .Returns(Task.FromException(new System.Net.Mail.SmtpException("Relay unavailable")));
+        sender.SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), Arg.Any<string>(), Arg.Any<string>())
+            .Returns(Task.FromException(new System.Net.Mail.SmtpException("Relay unavailable")));
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
+            builder.ConfigureServices(services => PageTestHelper.AddStubEmailSender(services, sender)));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        application.Server.PreserveExecutionContext = true;
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
+        using var scope = application.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var email = CredentialsProvider.GenerateCredentials().EmailAddress;
+        (await users.CreateAsync(new SampleUser { UserName = email, Email = email, EmailConfirmed = true })).Succeeded.Should().BeTrue();
+
+        var identity = Get.Endpoint.User.Identity;
+        foreach (var recipient in new[] { email, $"missing-{Guid.NewGuid():N}@example.com" })
+        {
+            using var forgot = await client.PostAsJsonAsync(identity.PasswordController.Forgot.RoutePattern!, new ForgotPasswordRequest { Email = recipient });
+            using var resend = await client.PostAsJsonAsync(identity.RegisterController.ResendConfirmationEmail.RoutePattern!,
+                new ResendConfirmationEmailRequest { Email = recipient });
+            forgot.StatusCode.Should().Be(HttpStatusCode.OK);
+            resend.StatusCode.Should().Be(HttpStatusCode.OK);
+            (await forgot.Content.ReadAsStringAsync()).Should().BeEmpty();
+            (await resend.Content.ReadAsStringAsync()).Should().BeEmpty();
+        }
+        await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), email, Arg.Any<string>());
+        await sender.Received(1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), email, Arg.Any<string>());
+    }
+
+    [Theory]
+    [DataInline(false)]
+    [DataInline(true)]
+    public async Task Password_Endpoints_Should_Allow_Anonymous_Recovery_And_Validate_Requests(
+        DrnTestContext context, bool suppressAutomaticValidation)
+    {
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
+        {
+            services.Configure<ApiBehaviorOptions>(options => options.SuppressModelStateInvalidFilter = suppressAutomaticValidation);
+            services.AddControllers().ConfigureApplicationPartManager(parts => parts.FeatureProviders.Add(new PasswordControllerProvider()));
+        }));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
         var passwordEndpoints = Get.Endpoint.User.Identity.PasswordController;
         var forgotUrl = passwordEndpoints.Forgot.RoutePattern!;
         var resetUrl = passwordEndpoints.Reset.RoutePattern!;
@@ -33,6 +120,11 @@ public class IdentityEndpointsIntegrationTests
         using var invalidForgotProblem = await ProblemDetailsAssertions.ReadProblemAsync(invalidForgotResponse, 400);
         invalidForgotProblem.RootElement.TryGetProperty("errors", out _).Should().BeTrue();
 
+        using var invalidResetContent = new StringContent("{}", Encoding.UTF8, "application/json");
+        using var invalidResetResponse = await client.PostAsync(resetUrl, invalidResetContent);
+        using var invalidResetProblem = await ProblemDetailsAssertions.ReadProblemAsync(invalidResetResponse, 400);
+        invalidResetProblem.RootElement.GetProperty("errors").EnumerateObject().Should().NotBeEmpty();
+
         using var resetResponse = await client.PostAsJsonAsync(resetUrl, new ResetPasswordRequest
         {
             Email = $"missing-{Guid.NewGuid():N}@example.com",
@@ -42,8 +134,42 @@ public class IdentityEndpointsIntegrationTests
         using var resetProblem = await ProblemDetailsAssertions.ReadProblemAsync(resetResponse, 400);
         resetProblem.RootElement.GetProperty("errors").TryGetProperty("InvalidToken", out _).Should().BeTrue();
 
-        using var protectedResponse = await client.GetAsync(Get.Endpoint.User.Identity.ManagementController.GetInfo.RoutePattern!);
+        using var protectedResponse = await client.GetAsync("/Api/PasswordProbe/Protected");
         protectedResponse.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task Enrolled_Account_Without_A_Usable_Factor_Should_Not_Receive_A_Password_Only_Session(DrnTestContext context)
+    {
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>();
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
+        using var scope = application.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var credentials = CredentialsProvider.GenerateCredentials();
+        var user = new SampleUser { UserName = credentials.EmailAddress, Email = credentials.EmailAddress };
+        (await users.CreateAsync(user, credentials.Password)).Succeeded.Should().BeTrue();
+        (await users.SetTwoFactorEnabledAsync(user, true)).Succeeded.Should().BeTrue();
+        (await users.GetValidTwoFactorProvidersAsync(user)).Should().BeEmpty();
+
+        var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Login);
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Input.Email"] = credentials.EmailAddress,
+            ["Input.Password"] = credentials.Password,
+            ["__RequestVerificationToken"] = token
+        });
+        using var browserLogin = await client.PostAsync(Get.Page.User.Login, form);
+        browserLogin.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await browserLogin.Content.ReadAsStringAsync()).Should().Contain("Invalid login attempt.");
+        using var logout = await client.GetAsync(Get.Page.User.Logout);
+        logout.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        logout.Headers.Location!.OriginalString.Should().Be(Get.Page.Root.Root);
+
+        using var apiLogin = await client.PostAsJsonAsync(Get.Endpoint.User.Identity.LoginController.Login.RoutePattern!,
+            new LoginRequest { Email = credentials.EmailAddress, Password = credentials.Password });
+        apiLogin.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
     [Theory]
@@ -64,6 +190,13 @@ public class IdentityEndpointsIntegrationTests
         using var scope = application.Services.CreateScope();
         var manager = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
         var (user, credentials, authenticatorKey) = await PageTestHelper.CreateMfaUserAsync(manager);
+        using (var issuanceScope = application.Services.CreateScope())
+        {
+            var signIn = issuanceScope.ServiceProvider.GetRequiredService<SignInManager<SampleUser>>();
+            signIn.Context = new DefaultHttpContext { RequestServices = issuanceScope.ServiceProvider };
+            await signIn.RememberTwoFactorClientAsync(user);
+            signIn.Context.Response.Headers.ContainsKey("Set-Cookie").Should().Be(!enforceMfa);
+        }
         await PageTestHelper.AddRememberedClientCookieAsync(client, scope.ServiceProvider, user);
         var loginUrl = $"{Get.Endpoint.User.Identity.LoginController.Login.RoutePattern!}?useCookies=true";
 
@@ -96,5 +229,29 @@ public class IdentityEndpointsIntegrationTests
             Password = credentials.Password
         });
         secondLoginWithoutCode.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    private sealed class RenameConfirmationRoute : IActionModelConvention
+    {
+        public void Apply(ActionModel action)
+        {
+            if (action.ActionMethod.Name == nameof(IdentityRegisterControllerBase<SampleUser>.ConfirmEmail) &&
+                action.Controller.ControllerType.AsType() == typeof(SampleIdentityRegisterController))
+                action.Selectors.Single().AttributeRouteModel!.Template = "/account/verify";
+        }
+    }
+
+    [Route("Api/PasswordProbe")]
+    public sealed class PasswordProbeController : IdentityPasswordControllerBase<SampleUser>
+    {
+        [Authorize(Policy = AuthPolicy.Mfa)]
+        [HttpGet("Protected")]
+        public IActionResult Protected() => Ok();
+    }
+
+    private sealed class PasswordControllerProvider : IApplicationFeatureProvider<ControllerFeature>
+    {
+        public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature) =>
+            feature.Controllers.Add(typeof(PasswordProbeController).GetTypeInfo());
     }
 }

@@ -9,7 +9,7 @@ difficulty: intermediate
 
 Contract and Domain projects can reference `DRN.Framework.SharedKernel` directly. Use its installed README, `CONVENTIONS.md`, and XML documentation for full signatures and rules. [Locate the package](../overview-drn-framework/SKILL.md#documentation-and-source-references)
 
-For Roslyn warnings, errors, `.editorconfig` severity settings, MSBuild convention inputs, and IDE refactorings, see [DRN Roslyn](../drn-roslyn/SKILL.md).
+Consumers infer layer and ownership from the producing project’s name, root namespace, domain layout and CLR types. For Roslyn warnings, errors, `.editorconfig` severity settings, MSBuild convention inputs, and IDE refactorings, see [DRN Roslyn](../drn-roslyn/SKILL.md).
 
 ## Entity Base Class
 

@@ -24,7 +24,7 @@
 - [X] DataProvider & DrnTestContext conventions
 - [X] Settings Provider & DrnTestContext conventions
 - [ ] AuthContext for OpenID Connect (OIDC)
-- [ ] EmailContext with MailHog
+- [X] Email capture with Mailpit (`ContainerContext.Mailpit`)
 - [ ] MessageBrokerContext with MassTransit
 
 ### DRN.Framework.Utils

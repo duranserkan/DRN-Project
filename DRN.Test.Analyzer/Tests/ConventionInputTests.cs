@@ -176,11 +176,11 @@ public sealed class ConventionInputTests
     {
         const string reason = "Identity alias; preserve \"named\" storage.\nReviewed owner.";
         var input = Read("[assembly: DRN.Conventions.Version(\"1\")]\n" +
-                         "[assembly: DRN.Conventions.Context(\"Sample.Infra.Identity.SampleIdentityContext\", " +
-                         "Reason = " + SymbolDisplay.FormatLiteral(reason, true) + ", Provider = \"Identity\")]");
+                         "[assembly: DRN.Conventions.Exception(\"DRNSTRUCTURE001\", " +
+                         "Reason = " + SymbolDisplay.FormatLiteral(reason, true) + ", Owner = \"Identity\")]");
         input.Diagnostics.Should().BeEmpty();
         input.Records[1].Get("Reason").Should().Be(reason);
-        input.Records[1].Get("Provider").Should().Be("Identity");
+        input.Records[1].Get("Owner").Should().Be("Identity");
         input.Records[1].Location.Kind.Should().Be(LocationKind.ExternalFile);
         input.Records[1].Location.GetLineSpan().StartLinePosition.Line.Should().Be(1);
     }
@@ -189,7 +189,7 @@ public sealed class ConventionInputTests
     [DataInline("[assembly: DRN.Conventions.Version(1)]")]
     [DataInline("[assembly: DRN.Conventions.Version(\"2\")]")]
     [DataInline("[assembly: DRN.Conventions.Version(\"1\")][assembly: DRN.Conventions.Version(\"1\")]")]
-    [DataInline("[assembly: DRN.Conventions.Context(System.Environment.MachineName)]")]
+    [DataInline("[assembly: DRN.Conventions.Path(System.Environment.MachineName)]")]
     [DataInline("[assembly: Other.Context(\"1\")]")]
     [DataInline("class Executable { }")]
     public void Malformed_Or_Nonliteral_Input_Should_Report_Incomplete_Evidence(string source) =>
@@ -200,10 +200,10 @@ public sealed class ConventionInputTests
     {
         var input = Read("""
             [assembly: DRN.Conventions.Version("1")]
-            [assembly: DRN.Conventions.Context("Sample.Infra." + "QA.QAContext", Reason = ("Reviewed " + "mapping"))]
+            [assembly: DRN.Conventions.Exception("DRN" + "STRUCTURE001", Reason = ("Reviewed " + "mapping"))]
             """);
         input.Diagnostics.Should().BeEmpty();
-        input.Records[1].Identity.Should().Be("Sample.Infra.QA.QAContext");
+        input.Records[1].Identity.Should().Be("DRNSTRUCTURE001");
         input.Records[1].Get("Reason").Should().Be("Reviewed mapping");
     }
 
@@ -227,24 +227,11 @@ public sealed class ConventionInputTests
     [DataInline("[assembly: DRN.Conventions.Version(\"1\", Extra = \"x\")]")]
     [DataInline("extern alias Untrusted; [assembly: DRN.Conventions.Version(\"1\")]")]
     [DataInline("[assembly: DRN.Conventions.Version(\"1\")][assembly: Unknown.Record(\"x\")]")]
-    [DataInline("""[assembly: DRN.Conventions.Version("1")][assembly: DRN.Conventions.Ownership("Sample.User", Subdomain = "QA", Kind = "Entity")]""")]
-    [DataInline("""[assembly: DRN.Conventions.Version("1")][assembly: DRN.Conventions.Context("Sample.Context", Domain = "Billing", Subdomain = "QA")]""")]
     public void Unsupported_Data_Fragment_Should_Fail_Closed(string source)
     {
         var input = Read(source);
         input.Diagnostics.Should().NotBeEmpty();
         input.Records.Should().BeEmpty();
-    }
-
-    [Theory]
-    [DataInlineUnit("""[assembly: DRN.Conventions.Version("1")][assembly: DRN.Conventions.Ownership("Sample.User", Subdomain = "QA", Kind = "Entity")]""", "Subdomain", "Ownership:Sample.User")]
-    [DataInlineUnit("""[assembly: DRN.Conventions.Version("1")][assembly: DRN.Conventions.Context("Sample.Context", Domain = "Billing", Subdomain = "QA")]""", "Domain", "Context:Sample.Context")]
-    public void Retired_Owner_Metadata_Should_Fail_Closed_With_Specific_Diagnostic(string source, string field, string target)
-    {
-        var input = Read(source);
-        input.Records.Should().BeEmpty();
-        input.Diagnostics.Should().ContainSingle().Which.GetMessage()
-            .Should().Contain($"using retired '{field}' metadata on {target}");
     }
 
     [Fact]
@@ -254,13 +241,13 @@ public sealed class ConventionInputTests
             using System;
             using System.Reflection;
             [assembly: DRN.Conventions.Version(("" + "1"))]
-            [assembly: DRN.Conventions.Context("Sample.Context", Repositories = "QA", Reason = "reviewed")]
-            [assembly: DRN.Conventions.Context(("Sample." + "Context"), Reason = "reviewed", Repositories = "QA")]
+            [assembly: DRN.Conventions.SubdomainAlias("Legacy", Subdomain = "Sales")]
+            [assembly: DRN.Conventions.SubdomainAlias(("Leg" + "acy"), Subdomain = "Sales")]
             """;
         var same = Read(source);
         same.Diagnostics.Should().BeEmpty();
         same.Records.Should().HaveCount(2);
-        var conflict = Read(source + "[assembly: DRN.Conventions.Context(\"Sample.Context\", Repositories = \"Other\")]");
+        var conflict = Read(source + """[assembly: DRN.Conventions.SubdomainAlias("Legacy", Subdomain = "Other")]""");
         conflict.Records.Should().BeEmpty();
         conflict.Diagnostics.Should().ContainSingle().Which.GetMessage().Should().Contain("contradictory");
     }
@@ -326,10 +313,6 @@ public sealed class ConventionInputTests
     [DataInline("[assembly: DRN.Conventions.Reference(\"Inventory\", Stage = \"Complete\")]", true)]
     [DataInline("[assembly: DRN.Conventions.Reference(\"Other\", Stage = \"Complete\")]", false)]
     [DataInline("[assembly: DRN.Conventions.Reference(\"Inventory\", Stage = \"Custom\")]", false)]
-    [DataInline("[assembly: DRN.Conventions.Ownership(\"Sample.User\", Kind = \"Entity\")]", true)]
-    [DataInline("[assembly: DRN.Conventions.Ownership(\"Sample.User\", Kind = \"Helper\")]", false)]
-    [DataInline("[assembly: DRN.Conventions.Registration(\"Sample.Service\", Service = \"\")]", false)]
-    [DataInline("[assembly: DRN.Conventions.Configuration(\"Sample.Mapping\", Context = \"\")]", false)]
     [DataInline("""[assembly: DRN.Conventions.SubdomainAlias("Dispatch", Subdomain = "Shipments")]""", true)]
     [DataInline("""[assembly: DRN.Conventions.SubdomainAlias("Dispatch")]""", false)]
     [DataInline("""[assembly: DRN.Conventions.SubdomainAlias("Order.Dispatch", Subdomain = "Shipments")]""", false)]

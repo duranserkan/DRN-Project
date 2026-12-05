@@ -90,8 +90,8 @@ internal static class ConventionDiagnosticDescriptors
     internal static readonly DiagnosticDescriptor ContextName = Create("DRNSTRUCTURE002", "Context name must have a nonempty Context stem",
         "Context '{0}' must have a nonempty name ending in 'Context'.", ContextArea);
 
-    internal static readonly DiagnosticDescriptor Destination = Create("DRNSTRUCTURE003", "Declare conventional context destinations",
-        "Context '{0}' has no valid {1} destination. {2}", StructureArea);
+    internal static readonly DiagnosticDescriptor Destination = Create("DRNSTRUCTURE003", "Use conventional context destinations",
+        "Align context '{0}' and its {1} artifacts with the conventional destination '{2}'.", StructureArea);
 
     internal static readonly DiagnosticDescriptor RoleSuffix = Create("DRNSTRUCTURE004", "Use the semantic role suffix",
         "Rename '{0}' to end with '{1}' and include a name before the suffix.", StructureArea);
@@ -115,7 +115,7 @@ internal static class ConventionDiagnosticDescriptors
         "Context '{0}' needs the options constructor required by its declared registration/design-time path.", ContextArea);
 
     internal static readonly DiagnosticDescriptor Provider = Create("DRNPERSISTENCE002", "Establish effective Npgsql convention",
-        "Context '{0}' has no established Npgsql setup on its declared DRN configuration path; provide or declare the supported setup.", ContextArea);
+        "Context '{0}' discards the provider options supplied by its DRN construction path.", ContextArea);
 
     internal static readonly DiagnosticDescriptor BaseModel = Create("DRNPERSISTENCE003", "Preserve required base model configuration",
         "Override '{0}' has a proven path that omits the required base model configuration.", ContextArea);
@@ -123,11 +123,11 @@ internal static class ConventionDiagnosticDescriptors
     internal static readonly DiagnosticDescriptor Persistence = Create("DRNPERSISTENCE004", "Make persistence assignment consistent",
         "Assignment of '{0}' to context '{1}' conflicts with '{2}'; resolve or declare the intended relationship.", PersistenceArea);
 
-    internal static readonly DiagnosticDescriptor Configuration = Create("DRNPERSISTENCE005", "Make declared configuration discoverable",
+    internal static readonly DiagnosticDescriptor Configuration = Create("DRNPERSISTENCE005", "Make EF configuration discoverable",
         "Configuration '{0}' for '{1}' is not discoverable by context '{2}'; use its configuration namespace/assembly or an explicit supported application path.", PersistenceArea);
 
     internal static readonly DiagnosticDescriptor Migration = Create("DRNPERSISTENCE006", "Align migrations and snapshot context identity",
-        "Migration artifact '{0}' identifies context '{1}' inconsistently with declared destination '{2}'.", MigrationsArea);
+        "Migration artifact '{0}' identifies context '{1}' inconsistently with conventional destination '{2}'.", MigrationsArea);
 
     internal static readonly DiagnosticDescriptor ContextContract = Create("DRNPERSISTENCE007", "Implement the application persistence context contract",
         "Application context '{0}' must implement IDrnContext or declare a narrow, justified exception.", ContextArea);
