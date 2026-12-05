@@ -2,7 +2,9 @@ import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('../../../../DRN.Framework.Hosting/wwwroot/js/error-page.js', import.meta.url));
-const stylesheet = fileURLToPath(new URL('../../../../DRN.Framework.Hosting/wwwroot/css/error-page.css', import.meta.url));
+const stylesheet = fileURLToPath(
+    new URL('../../../../DRN.Framework.Hosting/wwwroot/css/error-page.css', import.meta.url),
+);
 
 test('Enter and Space toggle one frame once and preserve the other frame', async ({ page }) => {
     await page.setContent(`
