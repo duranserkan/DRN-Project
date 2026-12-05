@@ -11,6 +11,7 @@ public class ClientErrorControllerTests
     public async Task Reports_Should_Require_Authentication_Validate_Payloads_And_Limit_Each_User(DrnTestContext context)
     {
         context.AddToConfiguration("DrnAppFeatures:DrnRateLimit:Disabled", "false");
+        var inbox = await context.ContainerContext.Mailpit.StartAsync();
         using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
         const string path = "/Api/Diagnostics/ClientError/Report";
         var payload = new ClientErrorPayload { Message = "Browser test error", ClientErrorId = new string('a', 32) };
@@ -18,7 +19,7 @@ public class ClientErrorControllerTests
         anonymous.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
         var identity = Get.Endpoint.User.Identity;
-        var endpoints = new AuthenticationEndpoints(identity.LoginController.Login.RoutePattern!,
+        var endpoints = new AuthenticationEndpoints(inbox, identity.LoginController.Login.RoutePattern!,
             identity.RegisterController.Register.RoutePattern!, identity.ManagementController.TwoFactorAuth.RoutePattern!);
         await AuthenticationHelper.AuthenticateClientAsync(client, CredentialsProvider.GenerateCredentials(), endpoints);
         for (var index = 0; index < 5; index++)

@@ -15,18 +15,13 @@ public class LoginPageTests
     public async Task Email_Confirmation_Should_Allow_Delivery_Retry_After_Registration(DrnTestContext context, bool failFirstDelivery)
     {
         context.AddToConfiguration("Identity:RequireConfirmedAccount", "false");
-        context.AddToConfiguration("Identity:RequireConfirmedEmail", "false");
         context.AddToConfiguration("Identity:RequireConfirmedPhoneNumber", "false");
         var sender = Substitute.For<IEmailSender<SampleUser>>();
-        if (failFirstDelivery)
-            sender.SendConfirmationLinkAsync(Arg.Any<SampleUser>(), Arg.Any<string>(), Arg.Any<string>())
-                .Returns(Task.FromException(new IOException("Delivery unavailable")), Task.CompletedTask);
+        string? deliveredLink = null;
+        sender.SendConfirmationLinkAsync(Arg.Any<SampleUser>(), Arg.Any<string>(), Arg.Do<string>(link => deliveredLink = link))
+            .Returns(failFirstDelivery ? Task.FromException(new IOException("Delivery unavailable")) : Task.CompletedTask, Task.CompletedTask);
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
-            builder.ConfigureServices(services =>
-            {
-                PageTestHelper.AddStubEmailSender(services, sender);
-                services.PostConfigure<IdentityOptions>(options => options.SignIn.RequireConfirmedEmail = true);
-            }));
+            builder.ConfigureServices(services => PageTestHelper.AddStubEmailSender(services, sender)));
         await context.ContainerContext.BindExternalDependenciesAsync();
         application.Server.PreserveExecutionContext = true;
         using var client = application.CreateClient(new() { AllowAutoRedirect = false });
@@ -60,15 +55,26 @@ public class LoginPageTests
         blocked.StatusCode.Should().Be(HttpStatusCode.OK);
         (await blocked.Content.ReadAsStringAsync()).Should().Contain("Confirmation is required to log in. Please confirm your email.");
         await sender.Received(2).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
+
+        deliveredLink.Should().NotBeNullOrEmpty();
+        var link = new Uri(WebUtility.HtmlDecode(deliveredLink!));
+        using var confirmed = await client.GetAsync(link.PathAndQuery);
+        confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
+        confirmed.Content.Headers.ContentType!.MediaType.Should().Be("text/plain");
+        (await confirmed.Content.ReadAsStringAsync()).Should().Be("Thank you for confirming your email.");
+        using var afterConfirmation = await client.PostAsync(Get.Page.User.Login, login);
+        afterConfirmation.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        afterConfirmation.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Management.EnableAuthenticator);
     }
 
     [Theory]
     [DataInline]
     public async Task Login_Page_Should_Record_Failed_Password_Attempts_For_Lockout(DrnTestContext context)
     {
+        var inbox = await context.ContainerContext.Mailpit.StartAsync();
         var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
         var identity = Get.Endpoint.User.Identity;
-        var endpoints = new AuthenticationEndpoints(identity.LoginController.Login.RoutePattern!, identity.RegisterController.Register.RoutePattern!);
+        var endpoints = new AuthenticationEndpoints(inbox, identity.LoginController.Login.RoutePattern!, identity.RegisterController.Register.RoutePattern!);
         var registerRequest = new RegisterRequest
         {
             Email = $"lockout-{Guid.NewGuid():N}@example.com",

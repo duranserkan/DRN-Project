@@ -22,7 +22,7 @@ public static class SampleModule
     public static IServiceCollection AddSampleHostedServices(this IServiceCollection services, IAppSettings settings)
     {
         var securitySettings = new AppSecuritySettings(settings.Features ?? throw ExceptionFor.Configuration("DrnAppFeatures configuration is required for security settings."));
-        IdentityEmailDelivery.RegisterFallback(services);
+        IdentityEmailDelivery.RegisterFallbackWithConfirmationViews<SampleUser>(services, Get.Endpoint.User.Identity.RegisterController.ConfirmEmail);
 
         services
             .AddSampleInfraServices()
@@ -33,6 +33,7 @@ public static class SampleModule
 
         // Identity replaces cookie events, so apply application customizations after its registration.
         services.ConfigureCookieAuthenticationOptions(settings);
+        services.AddConfirmedEmailAuthentication<SampleUser>();
         services.AddDrnIdentityMfaPolicies();
         services.Configure<DrnApiErrorOptions>(options =>
         {
@@ -101,7 +102,6 @@ public static class SampleModule
 
         var config = settings.Get<IdentityConfig>("Identity") ?? new IdentityConfig();
         options.SignIn.RequireConfirmedAccount = config.RequireConfirmedAccount;
-        options.SignIn.RequireConfirmedEmail = config.RequireConfirmedEmail;
         options.SignIn.RequireConfirmedPhoneNumber = config.RequireConfirmedPhoneNumber;
     };
 }

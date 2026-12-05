@@ -1,4 +1,8 @@
+using DRN.Framework.Hosting.Endpoints;
+using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.SharedKernel;
+using DRN.Framework.Utils.Scope;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.UI.Services;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -7,8 +11,46 @@ using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Identity;
 
+/// <summary>Requests a new confirmation link for an unconfirmed registration.</summary>
+public delegate Task ResendRegistrationEmail(HttpContext context, string email);
+
 public static class IdentityEmailDelivery
 {
+    /// <summary>Enable the Razor resend form using the host's user type and confirmation endpoint.</summary>
+    public static void RegisterFallbackWithConfirmationViews<TUser>(IServiceCollection services, ApiEndpoint confirmationEndpoint)
+        where TUser : class
+    {
+        ArgumentNullException.ThrowIfNull(confirmationEndpoint);
+        RegisterFallbackWithConfirmationViews(services);
+        services.TryAddScoped<ResendRegistrationEmail>(provider =>
+        {
+            var users = provider.GetRequiredService<UserManager<TUser>>();
+            var confirmation = provider.GetRequiredService<IIdentityConfirmationService>();
+            return async (context, email) =>
+            {
+                var user = await users.FindByEmailAsync(email);
+                if (user != null && !await users.IsEmailConfirmedAsync(user))
+                    await ResendToStoredAddressAsync(user, users, confirmation, context, confirmationEndpoint);
+            };
+        });
+    }
+
+    /// <summary>Use Razor confirmation messages and browser result pages with the fallback email transport.</summary>
+    public static void RegisterFallbackWithConfirmationViews(IServiceCollection services)
+    {
+        RegisterFallback(services);
+        services.AddOptions<IdentityConfirmationOptions>()
+            .Validate(options => !string.IsNullOrWhiteSpace(options.Subject) && !options.Subject.Any(char.IsControl),
+                "The confirmation subject must be nonempty and on one line.")
+            .Validate(options => IsLocalDestination(options.SignInUrl) && IsLocalDestination(options.ResendUrl) &&
+                                 IsLocalDestination(options.SuccessRedirectUrl), "Confirmation destinations must be local application URLs.")
+            .ValidateOnStart();
+        services.TryAddTransient<IdentityConfirmationViews>();
+        services.TryAddTransient(typeof(IEmailSender<>), typeof(IdentityMessageSender<>));
+    }
+
+    private static bool IsLocalDestination(string? url) => url == null || RedirectHttpResult.IsLocalUrl(url);
+
     /// <summary>Register before AddIdentityApiEndpoints to guard Identity's fallback transport.</summary>
     public static void RegisterFallback(IServiceCollection services) =>
         services.TryAddTransient<IEmailSender>(provider =>
@@ -43,6 +85,26 @@ public static class IdentityEmailDelivery
         else
             smtp.ValidateFromAddress(development);
         provider.GetRequiredService<IEmailSender<TUser>>();
+    }
+
+    internal static async Task ResendToStoredAddressAsync<TUser>(TUser user, UserManager<TUser> users,
+        IIdentityConfirmationService confirmation, HttpContext context, ApiEndpoint confirmationEndpoint) where TUser : class
+    {
+        var storedEmail = await users.GetEmailAsync(user);
+        if (string.IsNullOrEmpty(storedEmail))
+        {
+            ScopeContext.Log.AddWarning("Confirmation email resend skipped because the account has no stored email address.");
+            return;
+        }
+
+        try
+        {
+            await confirmation.SendConfirmationEmailAsync(user, users, context, confirmationEndpoint, storedEmail);
+        }
+        catch (SmtpDeliveryException ex)
+        {
+            ScopeContext.Log.AddWarning($"Confirmation email resend failed during {ex.Stage}.");
+        }
     }
 
     internal static async Task SendAsync(HttpContext context, Func<Task> send)

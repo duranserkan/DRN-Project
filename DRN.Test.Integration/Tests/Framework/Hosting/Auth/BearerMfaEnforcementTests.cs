@@ -36,6 +36,7 @@ public class BearerMfaEnforcementTests
                 Roles = new("app-role"), Mfa = new("completed", "yes")
             }
             : AuthenticationClaimConfig.Default;
+        var inbox = await context.ContainerContext.Mailpit.StartAsync();
         var app = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services =>
             {
@@ -46,7 +47,7 @@ public class BearerMfaEnforcementTests
         await context.ContainerContext.BindExternalDependenciesAsync();
         using var client = app.CreateClient();
         var identity = Get.Endpoint.User.Identity;
-        var endpoints = new AuthenticationEndpoints(
+        var endpoints = new AuthenticationEndpoints(inbox,
             identity.LoginController.Login.RoutePattern!,
             identity.RegisterController.Register.RoutePattern!,
             identity.ManagementController.TwoFactorAuth.RoutePattern!);
@@ -191,9 +192,10 @@ public class BearerMfaEnforcementTests
     [DataInline]
     public async Task Enforced_Mfa_Login_Should_Not_Disclose_User_Or_Enrollment_State(DrnTestContext context)
     {
+        var inbox = await context.ContainerContext.Mailpit.StartAsync();
         using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
         var identity = Get.Endpoint.User.Identity;
-        var endpoints = new AuthenticationEndpoints(
+        var endpoints = new AuthenticationEndpoints(inbox,
             identity.LoginController.Login.RoutePattern!,
             identity.RegisterController.Register.RoutePattern!,
             identity.ManagementController.TwoFactorAuth.RoutePattern!);
@@ -274,9 +276,10 @@ public class BearerMfaEnforcementTests
     [DataInline]
     public async Task Bearer_Mfa_Flow_Should_Reject_Setup_Token_And_Preserve_Mfa_After_Refresh(DrnTestContext context)
     {
+        var inbox = await context.ContainerContext.Mailpit.StartAsync();
         using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
         var identity = Get.Endpoint.User.Identity;
-        var endpoints = new AuthenticationEndpoints(
+        var endpoints = new AuthenticationEndpoints(inbox,
             identity.LoginController.Login.RoutePattern!,
             identity.RegisterController.Register.RoutePattern!,
             identity.ManagementController.TwoFactorAuth.RoutePattern!);
@@ -356,9 +359,10 @@ public class BearerMfaEnforcementTests
     [DataInline]
     public async Task Optional_Mfa_Should_Allow_Authenticated_User_To_Start_Enrollment(DrnTestContext context)
     {
+        var inbox = await context.ContainerContext.Mailpit.StartAsync();
         using var client = await CreateOptionalMfaClientAsync(context);
         var identity = Get.Endpoint.User.Identity;
-        var endpoints = new AuthenticationEndpoints(
+        var endpoints = new AuthenticationEndpoints(inbox,
             identity.LoginController.Login.RoutePattern!,
             identity.RegisterController.Register.RoutePattern!,
             identity.ManagementController.TwoFactorAuth.RoutePattern!);
@@ -402,6 +406,7 @@ public class BearerMfaEnforcementTests
         const string mfaClaimValue = "mfa";
         const string unrelatedClaimValue = "admin";
 
+        var inbox = await context.ContainerContext.Mailpit.StartAsync();
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services =>
             {
@@ -416,7 +421,7 @@ public class BearerMfaEnforcementTests
         using var client = application.CreateClient();
 
         var identity = Get.Endpoint.User.Identity;
-        var endpoints = new AuthenticationEndpoints(
+        var endpoints = new AuthenticationEndpoints(inbox,
             identity.LoginController.Login.RoutePattern!,
             identity.RegisterController.Register.RoutePattern!,
             identity.ManagementController.TwoFactorAuth.RoutePattern!);
@@ -493,13 +498,14 @@ public class BearerMfaEnforcementTests
     [DataInline]
     public async Task Refresh_Should_Not_Promote_Unauthenticated_Mfa_Claim_To_Mfa_Complete(DrnTestContext context)
     {
+        var inbox = await context.ContainerContext.Mailpit.StartAsync();
         var application = context.ApplicationContext.CreateApplication<SampleProgram>();
         await context.ContainerContext.BindExternalDependenciesAsync();
         application.Server.PreserveExecutionContext = true;
         using var client = application.CreateClient();
 
         var identity = Get.Endpoint.User.Identity;
-        var endpoints = new AuthenticationEndpoints(
+        var endpoints = new AuthenticationEndpoints(inbox,
             identity.LoginController.Login.RoutePattern!,
             identity.RegisterController.Register.RoutePattern!,
             identity.ManagementController.TwoFactorAuth.RoutePattern!);

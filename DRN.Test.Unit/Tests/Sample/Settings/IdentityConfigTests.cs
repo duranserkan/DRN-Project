@@ -11,7 +11,6 @@ public class IdentityConfigTests
         var config = new IdentityConfig();
 
         config.RequireConfirmedAccount.Should().BeTrue();
-        config.RequireConfirmedEmail.Should().BeTrue();
         config.RequireConfirmedPhoneNumber.Should().BeTrue();
     }
 

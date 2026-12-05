@@ -4,6 +4,7 @@ using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.DrnProgram.Configurators;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Extensions;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.Hosting.Utils.Vite;
@@ -273,6 +274,7 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
         services.AddSingleton(ConfigureAuthenticationClaims());
         services.AddOptions<IdentityOptions>().PostConfigure<AuthenticationClaimConfig>(DrnSecurityConfigurator.ConfigureIdentityClaims);
         services.AddDrnHosting(DrnProgramSwaggerOptions, appSettings.Configuration);
+        services.Configure<IdentityConfirmationOptions>(ConfigureEmailConfirmation);
         services.AddSingleton<IEndpointAccessor>(sp =>
         {
             var endpointHelper = sp.GetRequiredService<IEndpointHelper>();
@@ -697,6 +699,9 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
     /// This hook configures navigation; it neither registers authentication schemes nor replaces endpoint authorization.
     /// </remarks>
     protected virtual MfaRedirectionConfig? ConfigureMFARedirection() => null;
+
+    /// <summary>Customize the confirmation email subject and local browser destinations for this host.</summary>
+    protected virtual void ConfigureEmailConfirmation(IdentityConfirmationOptions options) { }
 
     /// <summary>
     /// Override to identify authentication schemes eligible to supply MFA exemption evidence, such as a dedicated service credential scheme.

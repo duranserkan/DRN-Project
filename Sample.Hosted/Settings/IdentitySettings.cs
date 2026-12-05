@@ -1,3 +1,4 @@
+using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.DependencyInjection.Attributes;
 using Microsoft.AspNetCore.Identity;
 
@@ -31,12 +32,9 @@ public static class IdentitySettings
 }
 
 [Config("Identity")]
-public class IdentityConfig : SignInOptions
+public class IdentityConfig
 {
-    public IdentityConfig()
-    {
-        RequireConfirmedAccount = true;
-        RequireConfirmedEmail = true;
-        RequireConfirmedPhoneNumber = true;
-    }
+    public bool RequireConfirmedAccount { get; init; } = true;
+    [Sensitive(false, Justification = "Identity verification configuration flag.")]
+    public bool RequireConfirmedPhoneNumber { get; init; } = true;
 }

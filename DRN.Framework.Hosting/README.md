@@ -177,6 +177,7 @@ These hooks register services or customize configuration. Options callbacks run 
 | **Security** | `ConfigureSecurityHeaderPolicyBuilder` | Advanced conditional security policies (e.g., per-route CSP). |
 | **Cookies** | `ConfigureCookiePolicy` | Set GDPR consent logic and security attributes for all cookies. |
 | **Cookies** | `ConfigureCookieTempDataProvider` | Configure TempData cookie settings (HttpOnly, IsEssential). |
+| **Identity** | `ConfigureEmailConfirmation` | Set the confirmation email subject and local browser destinations. |
 | **Identity** | `ConfigureIdentityRenewal(IServiceCollection, IAppSettings)`; `ConfigureSecurityStampValidatorOptions(SecurityStampValidatorOptions, IAppSettings, AuthenticationClaimConfig)` | Register/customize Identity cookie renewal while retaining shared claim configuration. |
 | **Infras.** | `ConfigureStaticFileOptions` | Customize static-file serving and public cache headers. |
 | **Infras.** | `ConfigureForwardedHeadersOptions` | Configure proxy/load-balancer header forwarding. |
@@ -452,7 +453,36 @@ services.AddDrnIdentityMfaPolicies();
 
 Registration, confirmation resends, and password recovery send to the stored address returned by `GetEmailAsync(user)`. For a valid request with an unknown account or missing stored address, `Forgot` and `ResendConfirmationEmail` return the same empty HTTP 200 response. Registration reports `MissingEmail` if the store creates a user without an address.
 
-Sample and Nexus call `IdentityEmailDelivery.RegisterFallback(services)` before `AddIdentityApiEndpoints` and await `IdentityEmailDelivery.ValidateAsync<TUser>(application.Services)` at startup. The built-in SMTP transport delivers confirmation links and password recovery messages through ASP.NET Core Identity's email adapter. Explicit sender registrations retain precedence.
+Sample and Nexus call `IdentityEmailDelivery.RegisterFallbackWithConfirmationViews<TUser>(services, Get.Endpoint.User.Identity.RegisterController.ConfirmEmail)` before `AddIdentityApiEndpoints` and await `IdentityEmailDelivery.ValidateAsync<TUser>(application.Services)` at startup. The fallback sender uses a Razor partial for confirmation emails. Explicit sender registrations retain precedence. Hosts can use the non-generic overload for the email and result page alone, or `IdentityEmailDelivery.RegisterFallback(services)` for the transport alone.
+
+When a browser opens an expired or invalid registration link, the result page offers **Resend confirmation email**. The Razor form asks for the registration email address and gives the same acknowledgement for every valid address. It sends a fresh link only to an unconfirmed account. Failed address changes direct users back to their account. A successful confirmation offers a sign-in link when the host has a local login URL configured. API clients keep the existing plain-text success response and error statuses.
+
+#### Customize confirmation in a consuming app
+
+Override any of these files under the web app's `Areas/Identity/Pages/` directory. The web app's Razor markup takes precedence over the NuGet package. Sample overrides only the shared layout so both browser pages use its existing status-page design. [ASP.NET Core Razor class library overrides](https://learn.microsoft.com/en-us/aspnet/core/razor-pages/ui-class#override-views-partial-views-and-pages)
+
+| File | Content and model |
+| --- | --- |
+| `Shared/_ConfirmationEmail.cshtml` | Email body. Use `@model string` and `href="@Model"` for the generated confirmation URL. |
+| `Shared/_ConfirmationLayout.cshtml` | Browser layout shared by the result and resend pages. Render the page with `@RenderBody()`. |
+| `ConfirmationResult.cshtml` | Result text and actions. Keep `@page` and `@model DRN.Framework.Hosting.Areas.Identity.Pages.ConfirmationResultModel`. Use `Confirmed`, `IsAddressChange`, and the optional `ResendUrl` on the model. |
+| `ResendConfirmationEmail.cshtml` | Form, validation, and acknowledgement. Keep `@page` and `@model DRN.Framework.Hosting.Areas.Identity.Pages.ResendConfirmationEmailModel`. Bind the email input to `Email`, submit with an antiforgery-protected POST, and use `ResendRequested` to display the acknowledgement. |
+
+Use the optional `DrnProgramBase` hook for the email subject and navigation. Each URL is a local browser path relative to the application root. Supply the effective route for pages with custom route templates. DRN applies the deployment's `PathBase`.
+
+```csharp
+protected override void ConfigureEmailConfirmation(IdentityConfirmationOptions options)
+{
+    options.Subject = "Confirm your email address for Contoso";
+    options.SignInUrl = Get.Page.User.Login;
+    options.ResendUrl = "/Account/RequestConfirmation"; // Form provided by this app.
+    options.SuccessRedirectUrl = "/Account/Welcome";   // Optional browser redirect.
+}
+```
+
+All settings are optional. By default the browser displays the result page after success, uses the MFA login URL when configured, and links failed registrations to the built-in resend form when enabled. A custom success redirect receives no values from the confirmation request. Apps using standard service registration can configure the same `IdentityConfirmationOptions` with `services.Configure<IdentityConfirmationOptions>(...)`.
+
+Sample and Nexus also register `AddConfirmedEmailAuthentication<TUser>()` after Identity in every environment. This requires confirmed email for sign-in and checks the current account when authenticating an Identity cookie or bearer access token. Startup fails if later configuration disables `RequireConfirmedEmail`. When the host rejects an application cookie for a missing account or unconfirmed email, it clears that cookie. The DRN refresh endpoint applies the same email, phone number and account confirmation rules as sign-in before issuing fresh tokens. Existing unconfirmed accounts can obtain a confirmation link through the resend endpoint or by signing in on the Sample login page.
 
 | SMTP setting | Configuration |
 |---|---|

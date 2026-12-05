@@ -1,5 +1,7 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Xml.Linq;
+using DRN.Framework.Testing.Contexts.Mailpit;
 using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth.MFA;
@@ -11,13 +13,8 @@ namespace DRN.Test.Integration.Tests.Sample.Controller.Helpers;
 public abstract class AuthenticationHelper<TProgram> : AuthenticationHelper where TProgram : DrnProgramBase<TProgram>, IDrnProgram, new()
 {
     private static AuthenticatedUserModel? TestUser;
-    public static AuthenticationEndpoints AuthEndpoints { get; set; } = null!;
-
-    public static async Task<AuthenticatedUserModel> AuthenticateClientAsync(HttpClient client)
+    public static async Task<AuthenticatedUserModel> AuthenticateClientAsync(HttpClient client, AuthenticationEndpoints? startupEndpoints = null)
     {
-        if (AuthEndpoints == null)
-            throw ExceptionFor.Validation($"{nameof(AuthEndpoints)} can not be null");
-
         if (TestUser != null)
         {
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", TestUser.Token);
@@ -25,7 +22,8 @@ public abstract class AuthenticationHelper<TProgram> : AuthenticationHelper wher
         }
 
         var credentials = CredentialsProvider.Credentials;
-        TestUser = await AuthenticateClientAsync(client, credentials, AuthEndpoints);
+        ArgumentNullException.ThrowIfNull(startupEndpoints);
+        TestUser = await AuthenticateClientAsync(client, credentials, startupEndpoints);
 
         return TestUser;
     }
@@ -33,14 +31,6 @@ public abstract class AuthenticationHelper<TProgram> : AuthenticationHelper wher
 
 public abstract class AuthenticationHelper
 {
-    public static async Task<AuthenticatedUserModel> AuthenticateClientAsync(HttpClient client, AuthenticationEndpoints endpoints)
-    {
-        var credentials = CredentialsProvider.Credentials;
-        var user = await AuthenticateClientAsync(client, credentials, endpoints);
-
-        return user;
-    }
-
     public static async Task<AuthenticatedUserModel> AuthenticateClientAsync(HttpClient client,
         TestUserCredentials credentials,
         AuthenticationEndpoints endpoints)
@@ -116,10 +106,17 @@ public abstract class AuthenticationHelper
 
     public static async Task RegisterUserAsync(HttpClient client, RegisterRequest registerRequest, AuthenticationEndpoints endpoints)
     {
-        var responseMessage = await client.PostAsJsonAsync(endpoints.RegisterUrl, registerRequest);
+        using var responseMessage = await client.PostAsJsonAsync(endpoints.RegisterUrl, registerRequest);
         responseMessage.StatusCode.Should().Be(HttpStatusCode.OK);
+        var messages = await endpoints.Inbox.GetMessagesAsync();
+        var summary = messages.Single(message => message.To.Any(recipient => recipient.Address == registerRequest.Email));
+        var mail = await endpoints.Inbox.GetMessageAsync(summary.Id);
+        var body = XElement.Parse($"<body>{mail.Html}</body>");
+        var link = new Uri(body.Descendants("a").Single().Attribute("href")!.Value);
+        using var confirmed = await client.GetAsync(link.PathAndQuery);
+        confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 }
 
-public record AuthenticationEndpoints(string LoginUrl, string RegisterUrl,
+public record AuthenticationEndpoints(MailpitInbox Inbox, string LoginUrl, string RegisterUrl,
     [property: Sensitive(false, Justification = "Two-factor authentication endpoint URL, not credential material.")] string? TwoFactorAuthUrl = null);

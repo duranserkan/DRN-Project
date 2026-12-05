@@ -12,7 +12,9 @@ using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Sample.Application.Services.SampleIdentity;
+using Sample.Domain.SampleIdentity.Users;
 using Sample.Hosted.Helpers;
+using Sample.Hosted.Pages.System;
 using Sample.Hosted.Pages.User;
 using Sample.Hosted.Pages.User.Management;
 using Sample.Hosted.Pages.User.Profile;
@@ -205,69 +207,60 @@ public class IdentityPagesUnitTests
         }
     }
 
-    [Theory]
-    [DataInlineUnit(false, true, false, false, true)]
-    [DataInlineUnit(false, false, true, false, true)]
-    [DataInlineUnit(false, false, false, true, false)]
-    [DataInlineUnit(true, false, false, false, false)]
-    public async Task Register_OnPost_Should_Check_CanSignIn_And_Send_Confirmation_Email_When_Required(
-        bool canSignIn, bool requireConfirmedAccount, bool requireConfirmedEmail, bool requireConfirmedPhone, bool shouldSendEmail)
+    [Fact]
+    public async Task Register_OnPost_Should_Send_Confirmation_And_Redirect_To_Login()
     {
-        var now = new DateTimeOffset(2026, 12, 4, 17, 10, 0, TimeSpan.Zero);
-        var clock = new FixedTimeProvider(now);
-        using var userManager = CreateUserManager();
-        var signInManager = CreateSignInManager(userManager);
-        var confirmationService = Substitute.For<IIdentityConfirmationService>();
-        userManager.CreateAsync(Arg.Any<SampleUser>(), "Password!1").Returns(IdentityResult.Success);
-        userManager.GetEmailAsync(Arg.Any<SampleUser>()).Returns("newuser@example.com");
-        signInManager.CanSignInAsync(Arg.Any<SampleUser>()).Returns(canSignIn);
-
-        AuthenticationProperties? issuedProperties = null;
-        signInManager.SignInAsync(Arg.Any<SampleUser>(), Arg.Do<AuthenticationProperties>(props => issuedProperties = props), MfaClaimValues.MfaSetupRequired)
-            .Returns(Task.CompletedTask);
-
-        var httpContext = new DefaultHttpContext();
-        var signIn = signInManager.Options.SignIn;
-        signIn.RequireConfirmedAccount = requireConfirmedAccount;
-        signIn.RequireConfirmedEmail = requireConfirmedEmail;
-        signIn.RequireConfirmedPhoneNumber = requireConfirmedPhone;
-        var model = new RegisterModel(userManager, signInManager, confirmationService, clock)
+        using var users = CreateUserManager();
+        var confirmation = Substitute.For<IIdentityConfirmationService>();
+        const string email = "newuser@example.com";
+        users.CreateAsync(Arg.Any<SampleUser>(), "Password!1").Returns(IdentityResult.Success);
+        users.GetEmailAsync(Arg.Any<SampleUser>()).Returns(email);
+        var http = new DefaultHttpContext();
+        var model = new RegisterModel(users, confirmation)
         {
-            Input = new RegisterInput { Email = "newuser@example.com", Password = "Password!1", ConfirmPassword = "Password!1" },
-            PageContext = new PageContext { HttpContext = httpContext },
-            TempData = new TempDataDictionary(httpContext, Substitute.For<ITempDataProvider>())
+            Input = new RegisterInput { Email = email, Password = "Password!1", ConfirmPassword = "Password!1" },
+            PageContext = new PageContext { HttpContext = http },
+            TempData = new TempDataDictionary(http, Substitute.For<ITempDataProvider>())
         };
 
         var result = await model.OnPostAsync();
 
-        if (canSignIn)
-        {
-            result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be("/User/Management/EnableAuthenticator");
-            issuedProperties.Should().NotBeNull();
-            issuedProperties!.AllowRefresh.Should().BeFalse();
-            issuedProperties.ExpiresUtc.Should().Be(now.AddMinutes(5));
-            await confirmationService.DidNotReceiveWithAnyArgs().SendConfirmationEmailAsync<SampleUser>(
-                default!, default!, default!, default!, default!, default);
-            return;
-        }
+        result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.User.Login);
+        model.TempData[Get.TempDataKeys.StatusMessage].Should().Be("Check your inbox and follow the confirmation link, then sign in.");
+        await confirmation.Received(1).SendConfirmationEmailAsync(Arg.Any<SampleUser>(), users, http,
+            Get.Endpoint.User.Identity.RegisterController.ConfirmEmail, email);
+    }
 
-        result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be("/User/Login");
-        model.TempData[Get.TempDataKeys.StatusMessage].Should().NotBeNull();
-        if (shouldSendEmail)
+    [Theory]
+    [DataInlineUnit(false, "Check your inbox and follow the confirmation link, then sign in.")]
+    [DataInlineUnit(true, "Initial setup is complete. Sign in to continue.")]
+    public async Task Setup_OnPost_Should_Require_Email_Confirmation_Before_Sign_In(bool alreadyConfirmed, string expectedMessage)
+    {
+        using var users = CreateUserManager();
+        var admins = Substitute.For<IUserAdminRepository>();
+        var confirmation = Substitute.For<IIdentityConfirmationService>();
+        const string email = "admin@example.com";
+        // Setup may promote an existing account, so the persisted user differs from the submitted instance.
+        var admin = new SampleUser { Id = "admin", Email = email, UserName = email };
+        admins.AnySystemAdminExistsAsync().Returns(false);
+        admins.CreateSystemAdminForInitialSetup(Arg.Any<SampleUser>(), "Password!1").Returns(IdentityResult.Success);
+        users.FindByEmailAsync(email).Returns(admin);
+        users.IsEmailConfirmedAsync(admin).Returns(alreadyConfirmed);
+        users.GetEmailAsync(admin).Returns(email);
+        var http = new DefaultHttpContext();
+        var model = new SetupModel(users, admins, confirmation)
         {
-            await confirmationService.Received(1).SendConfirmationEmailAsync(
-                Arg.Any<SampleUser>(),
-                userManager,
-                httpContext,
-                Get.Endpoint.User.Identity.RegisterController.ConfirmEmail,
-                "newuser@example.com",
-                false);
-        }
-        else
-        {
-            await confirmationService.DidNotReceiveWithAnyArgs().SendConfirmationEmailAsync<SampleUser>(
-                default!, default!, default!, default!, default!, default);
-        }
+            Input = new RegisterInput { Email = email, Password = "Password!1", ConfirmPassword = "Password!1" },
+            PageContext = new PageContext { HttpContext = http },
+            TempData = new TempDataDictionary(http, Substitute.For<ITempDataProvider>())
+        };
+
+        var result = await model.OnPostAsync();
+
+        result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.User.Login);
+        model.TempData[Get.TempDataKeys.StatusMessage].Should().Be(expectedMessage);
+        await confirmation.Received(alreadyConfirmed ? 0 : 1).SendConfirmationEmailAsync(admin, users, http,
+            Get.Endpoint.User.Identity.RegisterController.ConfirmEmail, email);
     }
 
     [Fact]
@@ -310,7 +303,7 @@ public class IdentityPagesUnitTests
     [Fact]
     public void Sample_Identity_PageModels_Should_Initialize_Bound_Inputs_NonNull()
     {
-        var register = new RegisterModel(null!, null!, null!, TimeProvider.System);
+        var register = new RegisterModel(null!, null!);
         var authenticator = new EnableAuthenticator(null!, null!);
         var profileEdit = new ProfileEditModel(Substitute.For<IUserProfileService>(), null!);
         var profilePicture = new ProfilePictureModel(Substitute.For<IProfilePictureService>(), null!, null!);

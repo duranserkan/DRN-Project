@@ -14,6 +14,8 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### New Features
 
+*   **Confirmed email authentication**: Hosts can require verified email for new and existing Identity sessions with `AddConfirmedEmailAuthentication<TUser>()`. Bearer token renewal applies the host's email, phone number and account confirmation sign-in rules. `RegisterFallbackWithConfirmationViews` adds a Razor confirmation email and a browser result page. Its generic overload enables a resend form for invalid or expired registration links. Hosts can override the Razor markup and use `ConfigureEmailConfirmation` to set the subject, sign-in link, resend destination, and optional success redirect.
+
 *   **SMTP Identity delivery** uses MailKit for confirmation and password recovery. Startup requires `Smtp:FromAddress` in the form `noreply@<domain>` whenever SMTP is enabled or Identity requires email or account confirmation. Staging and Production also require a non-local sender domain and a configured encrypted relay, including with a custom sender. Anonymous password recovery and confirmation resend return HTTP 200 on delivery failures from built-in and custom email senders.
 
 *   **Hosted accessor generation**: SDK Web hosts generate `<ProgramStem>PageFor` and `<ProgramStem>EndpointFor` roots (`DRNHOSTING001`, `DRNHOSTING002`) from local controllers and Razor `@page` files with route-template inference, `AccessorGroup`/`AccessorController`/`AccessorMember` customization, partial extensions, and `[NonAction]` exclusions.

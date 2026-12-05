@@ -42,7 +42,7 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
         _passwordChallengeUser = user;
         try
         {
-            return await base.SignInOrTwoFactorAsync(user, isPersistent);
+            return await base.SignInOrTwoFactorAsync(user, isPersistent, loginProvider, bypassTwoFactor);
         }
         finally
         {

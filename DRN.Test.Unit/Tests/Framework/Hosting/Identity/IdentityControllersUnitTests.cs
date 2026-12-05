@@ -7,6 +7,7 @@ using DRN.Framework.Utils.Scope;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.BearerToken;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
@@ -261,6 +262,40 @@ public class IdentityControllersUnitTests
 
         result.Should().BeOfType<EmptyHttpResult>();
         await signInManager.Received(1).TwoFactorAuthenticatorSignInAsync("123456", true, expectedRememberClient);
+    }
+
+    [Theory]
+    [DataInlineUnit]
+    public async Task Refresh_Should_Challenge_When_The_Account_Can_No_Longer_Sign_In(DrnTestContextUnit services)
+    {
+        using var userManager = CreateUserManager();
+        var signInManager = CreateSignInManager(userManager);
+        var protector = new TicketDataFormat(new EphemeralDataProtectionProvider().CreateProtector("refresh-test"));
+        var bearerMonitor = Substitute.For<IOptionsMonitor<BearerTokenOptions>>();
+        bearerMonitor.Get(Arg.Any<string>()).Returns(new BearerTokenOptions { RefreshTokenProtector = protector });
+        services.ServiceCollection.AddSingleton(signInManager);
+        services.ServiceCollection.AddSingleton(TimeProvider.System);
+        services.ServiceCollection.AddSingleton(bearerMonitor);
+        services.ServiceCollection.AddSingleton(Options.Create(new AuthorizationOptions()));
+        services.ServiceCollection.AddSingleton(AuthenticationClaimConfig.Default);
+        ScopeContext.InitializeForTest(services);
+
+        var user = new SampleUser { Id = "u1" };
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id)], IdentityConstants.BearerScheme));
+        signInManager.ValidateSecurityStampAsync(Arg.Any<ClaimsPrincipal?>()).Returns(user);
+        signInManager.CanSignInAsync(user).Returns(false);
+        var refreshToken = protector.Protect(new AuthenticationTicket(principal,
+            new AuthenticationProperties { ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(5) }, $"{IdentityConstants.BearerScheme}:RefreshToken"));
+        var controller = new SampleIdentityLoginController
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
+        };
+
+        var result = await controller.Refresh(new RefreshRequest { RefreshToken = refreshToken });
+
+        result.Should().BeOfType<ChallengeHttpResult>();
+        await signInManager.Received(1).CanSignInAsync(user);
+        await signInManager.DidNotReceive().CreateUserPrincipalAsync(Arg.Any<SampleUser>());
     }
 
     private static void AssertValidationProblem400Metadata(Type controllerType, string methodName)

@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
 using DRN.Framework.Hosting.Auth;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.Utils.Auth;
@@ -11,6 +12,7 @@ using DRN.Framework.Utils.Logging.Diagnostics;
 using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
@@ -18,6 +20,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ApplicationModels;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.WebUtilities;
 using Sample.Hosted.Controllers.User;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
@@ -25,6 +28,118 @@ namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 
 public class IdentityEndpointsIntegrationTests
 {
+    [Theory]
+    [DataInline]
+    public async Task Expired_Registration_Links_Should_Lead_To_A_Resend_Form_For_Unconfirmed_Accounts(DrnTestContext context)
+    {
+        var sender = Substitute.For<IEmailSender<SampleUser>>();
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
+        {
+            PageTestHelper.AddStubEmailSender(services, sender);
+            services.Configure<DataProtectionTokenProviderOptions>(options => options.TokenLifespan = TimeSpan.Zero);
+        }));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        application.Server.PreserveExecutionContext = true;
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
+        client.DefaultRequestHeaders.Accept.ParseAdd("text/html");
+        using var scope = application.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var email = CredentialsProvider.GenerateCredentials().EmailAddress;
+        var pending = new SampleUser { Email = email, UserName = email };
+        (await users.CreateAsync(pending)).Succeeded.Should().BeTrue();
+        var confirmed = CredentialsProvider.GenerateCredentials().EmailAddress;
+        (await users.CreateAsync(new SampleUser { Email = confirmed, UserName = confirmed, EmailConfirmed = true })).Succeeded.Should().BeTrue();
+
+        var token = await users.GenerateEmailConfirmationTokenAsync(pending);
+        var code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token));
+        var confirmPath = Get.Endpoint.User.Identity.RegisterController.ConfirmEmail.RoutePattern!;
+        using var expired = await client.GetAsync($"{confirmPath}?userId={pending.Id}&code={code}");
+        expired.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        const string resendPath = "/Identity/ResendConfirmationEmail";
+        (await expired.Content.ReadAsStringAsync()).Should().Contain($"href=\"{resendPath}\"");
+
+        var antiforgery = await PageTestHelper.GetAntiforgeryTokenAsync(client, resendPath);
+        using var missingToken = new FormUrlEncodedContent(new Dictionary<string, string> { ["Email"] = email });
+        using var rejected = await client.PostAsync(resendPath, missingToken);
+        rejected.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        using var invalid = await SubmitAsync("invalid-address");
+        invalid.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await invalid.Content.ReadAsStringAsync()).Should().Contain("Enter a valid email address.");
+
+        foreach (var address in new[] { email, confirmed, $"missing-{Guid.NewGuid():N}@example.com" })
+        {
+            using var submitted = await SubmitAsync(address);
+            submitted.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+            submitted.Headers.Location!.OriginalString.Should().Be(resendPath);
+            using var receipt = await client.GetAsync(resendPath);
+            (await receipt.Content.ReadAsStringAsync()).Should().Contain("If this address belongs to an account that still needs confirmation")
+                .And.NotContain(address);
+        }
+        await sender.Received(1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), email, Arg.Any<string>());
+        await sender.DidNotReceive().SendConfirmationLinkAsync(Arg.Any<SampleUser>(), Arg.Is<string>(address => address != email), Arg.Any<string>());
+
+        async Task<HttpResponseMessage> SubmitAsync(string address)
+        {
+            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+                { ["Email"] = address, ["__RequestVerificationToken"] = antiforgery });
+            return await client.PostAsync(resendPath, form);
+        }
+    }
+
+    [Theory]
+    [DataInline(false)]
+    [DataInline(true)]
+    public async Task Invalid_Confirmation_Links_Should_Offer_Browser_Recovery(DrnTestContext context, bool customDestinations)
+    {
+        const string pathBase = "/gateway";
+        var signInPath = Get.Page.User.Login + (customDestinations ? "?from=confirmation" : "");
+        var resendPath = "/Identity/ResendConfirmationEmail" + (customDestinations ? "?from=confirmation" : "");
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
+        {
+            services.AddSingleton<IStartupFilter>(new PathBaseStartupFilter(pathBase));
+            if (customDestinations)
+                services.Configure<IdentityConfirmationOptions>(options =>
+                {
+                    options.ResendUrl = resendPath;
+                    options.SignInUrl = signInPath;
+                    options.SuccessRedirectUrl = Get.Page.Root.Home;
+                });
+        }));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
+        var route = pathBase + "/" + Get.Endpoint.User.Identity.RegisterController.ConfirmEmail.RoutePattern!.TrimStart('/');
+        var unknownUser = Guid.NewGuid().ToString();
+        var resendLink = $"href=\"{pathBase}{resendPath}\"";
+        foreach (var (query, status, registration) in new[]
+                 {
+                     ("?code=unused-code", HttpStatusCode.BadRequest, true),
+                     ($"?userId={unknownUser}&code=unused-code", HttpStatusCode.Unauthorized, true),
+                     ("?code=unused-code&changedEmail=", HttpStatusCode.BadRequest, false),
+                     ($"?userId={unknownUser}&code=unused-code&changedEmail=", HttpStatusCode.Unauthorized, false),
+                     ($"?userId={unknownUser}&code=unused-code&changedEmail=probe%40example.com", HttpStatusCode.Unauthorized, false)
+                 })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, route + query);
+            request.Headers.Accept.ParseAdd("text/html");
+            using var response = await client.SendAsync(request);
+            response.StatusCode.Should().Be(status);
+            response.Content.Headers.ContentType!.MediaType.Should().Be("text/html");
+            var html = await response.Content.ReadAsStringAsync();
+            html.Should().Contain($"href=\"{pathBase}{signInPath}\"")
+                .And.NotContain("unused-code").And.NotContain("probe@example.com");
+            if (registration)
+                html.Should().Contain(resendLink).And.Contain("Resend confirmation email");
+            else
+                html.Should().NotContain(resendLink).And.Contain("request the email change again.");
+        }
+
+        using var apiRequest = new HttpRequestMessage(HttpMethod.Get, route + "?code=unused-code");
+        apiRequest.Headers.Accept.ParseAdd("application/problem+json");
+        using var invalid = await client.SendAsync(apiRequest);
+        using var problem = await ProblemDetailsAssertions.ReadProblemAsync(invalid, 400);
+        problem.RootElement.TryGetProperty("errors", out _).Should().BeTrue();
+    }
+
     [Theory]
     [DataInline]
     public async Task Method_Rejection_On_Renamed_Confirmation_Route_Should_Omit_The_Query(DrnTestContext context)
@@ -142,13 +257,14 @@ public class IdentityEndpointsIntegrationTests
     [DataInline]
     public async Task Enrolled_Account_Without_A_Usable_Factor_Should_Not_Receive_A_Password_Only_Session(DrnTestContext context)
     {
-        var application = context.ApplicationContext.CreateApplication<SampleProgram>();
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
+            services.PostConfigure<IdentityOptions>(options => options.Tokens.ProviderMap.Remove(TokenOptions.DefaultEmailProvider))));
         await context.ContainerContext.BindExternalDependenciesAsync();
         using var client = application.CreateClient(new() { AllowAutoRedirect = false });
         using var scope = application.Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
         var credentials = CredentialsProvider.GenerateCredentials();
-        var user = new SampleUser { UserName = credentials.EmailAddress, Email = credentials.EmailAddress };
+        var user = new SampleUser { UserName = credentials.EmailAddress, Email = credentials.EmailAddress, EmailConfirmed = true };
         (await users.CreateAsync(user, credentials.Password)).Succeeded.Should().BeTrue();
         (await users.SetTwoFactorEnabledAsync(user, true)).Succeeded.Should().BeTrue();
         (await users.GetValidTwoFactorProvidersAsync(user)).Should().BeEmpty();

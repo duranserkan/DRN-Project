@@ -421,7 +421,7 @@ internal static partial class ConventionPersistenceAnalysis
             attribute.ConstructorArguments is not [{ Value: INamedTypeSymbol context }]) return;
         if (facts.Role(context).Role != ConventionArchitecture.Infra || facts.Owner(context) is not { } owner) return;
         var home = ConventionContextAnalysis.ConventionalHome(facts, context, owner);
-        var path = home.Directory + "/" + ConventionNames.Migrations;
+        var path = ConventionProject.NormalizeSeparators(Path.Join(home.Directory, ConventionNames.Migrations));
         var expectedNamespace = home.Namespace + "." + ConventionNames.Migrations;
         var namespaceConflict = facts.NamespaceName(artifact.ContainingNamespace) != expectedNamespace;
         var locations = artifact.Locations.Where(location => location.IsInSource).ToArray();

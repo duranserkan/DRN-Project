@@ -49,28 +49,13 @@ public class LoginModel(
 
         var enforceMfa = MfaAuthorization.IsMfaEnforced(authorizationOptions.Value);
         if (enforceMfa && !await userManager.GetTwoFactorEnabledAsync(user))
-        {
-            var passwordCheck = await signInManager.CheckPasswordSignInAsync(user, Input.Password, lockoutOnFailure: true);
-            if (passwordCheck.IsLockedOut)
-                return RedirectToPage(Get.Page.User.Lockout);
-            if (!passwordCheck.Succeeded)
-                return ReturnInvalidAttempt();
-
-            return await this.RedirectToEnableAuthenticator(signInManager, user, timeProvider);
-        }
+            return await BeginAuthenticatorSetupAsync(user);
 
         var result = await signInManager.PasswordSignInAsync(user, Input.Password, Input.RememberMe, lockoutOnFailure: true);
         if (result.IsLockedOut)
             return RedirectToPage(Get.Page.User.Lockout);
         if (result.Succeeded)
-        {
-            if (!enforceMfa)
-                return Url.IsLocalUrl(Input.ReturnUrl) ? LocalRedirect(Input.ReturnUrl) : RedirectToPage(Get.Page.Root.Home);
-
-            await signInManager.SignOutAsync();
-            HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity());
-            return ReturnInvalidAttempt();
-        }
+            return await CompletePasswordLoginAsync(enforceMfa);
         if (!result.RequiresTwoFactor)
             return ReturnInvalidAttempt();
 
@@ -78,6 +63,27 @@ public class LoginModel(
 
         Input.ReturnUrl = Url.IsLocalUrl(Input.ReturnUrl) ? Input.ReturnUrl : string.Empty;
         return RedirectToPage(Get.Page.User.LoginWith2Fa, new { Input.ReturnUrl, Input.RememberMe });
+    }
+
+    private async Task<IActionResult> BeginAuthenticatorSetupAsync(SampleUser user)
+    {
+        var passwordCheck = await signInManager.CheckPasswordSignInAsync(user, Input.Password, lockoutOnFailure: true);
+        if (passwordCheck.IsLockedOut)
+            return RedirectToPage(Get.Page.User.Lockout);
+        if (!passwordCheck.Succeeded)
+            return ReturnInvalidAttempt();
+
+        return await this.RedirectToEnableAuthenticator(signInManager, user, timeProvider);
+    }
+
+    private async Task<IActionResult> CompletePasswordLoginAsync(bool enforceMfa)
+    {
+        if (!enforceMfa)
+            return Url.IsLocalUrl(Input.ReturnUrl) ? LocalRedirect(Input.ReturnUrl) : RedirectToPage(Get.Page.Root.Home);
+
+        await signInManager.SignOutAsync();
+        HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity());
+        return ReturnInvalidAttempt();
     }
 
     private bool HasSatisfiedLoginPolicy()
@@ -98,20 +104,11 @@ public class LoginModel(
 
         var passwordValid = await userManager.CheckPasswordAsync(user, Input.Password);
         if (!passwordValid)
-        {
-            if (userManager.SupportsUserLockout && await userManager.GetLockoutEnabledAsync(user))
-            {
-                var accessFailedResult = await userManager.AccessFailedAsync(user);
-                if (accessFailedResult.Succeeded && await userManager.IsLockedOutAsync(user))
-                    return RedirectToPage(Get.Page.User.Lockout);
-            }
-
-            return ReturnInvalidAttempt();
-        }
+            return await RecordInvalidPasswordAsync(user);
 
         var signIn = signInManager.Options.SignIn;
         List<string> missingConfirmations = [];
-        if ((signIn.RequireConfirmedAccount || signIn.RequireConfirmedEmail) && !await userManager.IsEmailConfirmedAsync(user))
+        if (!await userManager.IsEmailConfirmedAsync(user))
         {
             if (!await this.TrySendConfirmationEmailAsync(user, userManager, confirmationService))
             {
@@ -128,6 +125,18 @@ public class LoginModel(
             : "Sign-in is not allowed for this account.";
         ModelState.AddModelError(string.Empty, errorMessage);
         return Page();
+    }
+
+    private async Task<IActionResult> RecordInvalidPasswordAsync(SampleUser user)
+    {
+        if (userManager.SupportsUserLockout && await userManager.GetLockoutEnabledAsync(user))
+        {
+            var failed = await userManager.AccessFailedAsync(user);
+            if (failed.Succeeded && await userManager.IsLockedOutAsync(user))
+                return RedirectToPage(Get.Page.User.Lockout);
+        }
+
+        return ReturnInvalidAttempt();
     }
 
     private PageResult ReturnInvalidAttempt()

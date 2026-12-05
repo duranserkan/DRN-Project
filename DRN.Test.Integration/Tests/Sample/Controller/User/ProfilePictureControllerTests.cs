@@ -10,9 +10,10 @@ public class ProfilePictureControllerTests
     [DataInline]
     public async Task Profile_Picture_Should_Return_Image_With_User_Id_And_Reject_No_User_Id_Route(DrnTestContext context)
     {
+        var inbox = await context.ContainerContext.Mailpit.StartAsync();
         var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
         var identity = Get.Endpoint.User.Identity;
-        var endpoints = new AuthenticationEndpoints(
+        var endpoints = new AuthenticationEndpoints(inbox,
             identity.LoginController.Login.RoutePattern!,
             identity.RegisterController.Register.RoutePattern!,
             identity.ManagementController.TwoFactorAuth.RoutePattern!);

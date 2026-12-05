@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using System.Xml.Linq;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
@@ -10,17 +11,17 @@ namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 public class MailpitIdentityDeliveryTests
 {
     [Theory]
-    [DataInline]
-    public async Task Registered_User_Should_Confirm_Delivered_Link_And_Sign_In_With_Mfa(DrnTestContext context)
+    [DataInline(false)]
+    [DataInline(true)]
+    public async Task Registered_User_Should_Confirm_Delivered_Link_And_Sign_In_With_Mfa(DrnTestContext context, bool redirectOnSuccess)
     {
         context.AddToConfiguration("AllowedHosts", "identity.example");
         var inbox = await context.ContainerContext.Mailpit.StartAsync();
-        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
-            builder.ConfigureServices(services => services.PostConfigure<IdentityOptions>(options =>
-            {
-                options.SignIn.RequireConfirmedEmail = true;
-                options.SignIn.RequireConfirmedPhoneNumber = false;
-            })));
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
+        {
+            if (redirectOnSuccess)
+                services.Configure<IdentityConfirmationOptions>(options => options.SuccessRedirectUrl = Get.Page.User.Login);
+        }));
         await context.ContainerContext.BindExternalDependenciesAsync();
         application.Server.PreserveExecutionContext = true;
         using var client = application.CreateClient(new() { BaseAddress = new Uri("https://identity.example:8443"), AllowAutoRedirect = false });
@@ -37,15 +38,33 @@ public class MailpitIdentityDeliveryTests
 
         var summary = (await inbox.GetMessagesAsync()).Single();
         (summary.From?.Address).Should().Be("noreply@localhost");
-        summary.Subject.Should().Be("Confirm your email");
+        summary.Subject.Should().Be("Confirm your email address for Sample");
         summary.To.Single().Address.Should().Be(credentials.EmailAddress);
         var message = await inbox.GetMessageAsync(summary.Id);
         var body = XElement.Parse($"<body>{message.Html}</body>");
-        var link = new Uri(body.Descendants("a").Single().Attribute("href")!.Value);
+        body.Descendants("h1").Single().Value.Should().Be("Confirm your email address");
+        var confirmButton = body.Descendants("a").Single();
+        confirmButton.Value.Should().Be("Confirm email address");
+        var link = new Uri(confirmButton.Attribute("href")!.Value);
         link.GetLeftPart(UriPartial.Authority).Should().Be(client.BaseAddress!.GetLeftPart(UriPartial.Authority));
         link.AbsolutePath.TrimStart('/').Should().Be(identity.RegisterController.ConfirmEmail.RoutePattern!.TrimStart('/'));
-        using var confirmed = await client.GetAsync(link.PathAndQuery);
-        confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var browserRequest = new HttpRequestMessage(HttpMethod.Get, link.PathAndQuery);
+        browserRequest.Headers.Accept.ParseAdd("text/html");
+        using var confirmed = await client.SendAsync(browserRequest);
+        confirmed.Headers.CacheControl!.NoStore.Should().BeTrue();
+        if (redirectOnSuccess)
+        {
+            confirmed.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+            confirmed.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Login);
+        }
+        else
+        {
+            confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
+            confirmed.Content.Headers.ContentType!.MediaType.Should().Be("text/html");
+            (await confirmed.Content.ReadAsStringAsync()).Should().Contain("Email confirmed")
+                .And.Contain($"href=\"{Get.Page.User.Login}\"").And.Contain("Skip to message")
+                .And.NotContain("Resend confirmation email");
+        }
 
         using var scope = application.Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();

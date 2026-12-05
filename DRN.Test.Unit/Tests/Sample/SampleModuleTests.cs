@@ -16,25 +16,18 @@ namespace DRN.Test.Unit.Tests.Sample;
 public class SampleModuleTests
 {
     [Theory]
-    [DataInlineUnit(false, false, false)]
-    [DataInlineUnit(true, false, false)]
-    [DataInlineUnit(false, true, false)]
-    [DataInlineUnit(true, true, true)]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
     public void Required_Email_Confirmation_Should_Resolve_Only_A_Configured_Sender(
-        DrnTestContextUnit context, bool requireAccount, bool requireEmail, bool hasTransport, IAppSettings settings)
+        DrnTestContextUnit context, bool hasTransport, IAppSettings settings)
     {
         settings.Features.Returns(new DrnAppFeatures());
         context.ServiceCollection.AddSampleHostedServices(settings);
-        context.ServiceCollection.PostConfigure<IdentityOptions>(options =>
-        {
-            options.SignIn.RequireConfirmedAccount = requireAccount;
-            options.SignIn.RequireConfirmedEmail = requireEmail;
-        });
         if (hasTransport)
             context.ServiceCollection.AddSingleton(Substitute.For<Microsoft.AspNetCore.Identity.UI.Services.IEmailSender>());
 
         Action resolve = () => context.GetRequiredService<IEmailSender<SampleUser>>();
-        if ((requireAccount || requireEmail) && !hasTransport)
+        if (!hasTransport)
             resolve.Should().Throw<ConfigurationException>().WithMessage("*email sender*");
         else
             resolve.Should().NotThrow();

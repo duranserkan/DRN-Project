@@ -25,7 +25,7 @@ public sealed class SmtpEmailSettings
     internal void ValidateFromAddress(bool development)
     {
         if (string.IsNullOrWhiteSpace(FromAddress) || FromAddress.Any(char.IsControl) ||
-            !MailboxAddress.TryParse(FromAddress, out var mailbox) || mailbox is null || FromAddress != $"noreply@{mailbox.Domain}")
+            !MailboxAddress.TryParse(FromAddress, out var mailbox) || FromAddress != $"noreply@{mailbox.Domain}")
             throw ExceptionFor.Configuration("Set Smtp:FromAddress to a single noreply@<domain> address.");
 
         var domain = mailbox.Domain;

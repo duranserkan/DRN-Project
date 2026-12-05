@@ -14,7 +14,7 @@ public static class NexusModule
 {
     public static IServiceCollection AddNexusHostedServices(this IServiceCollection services, IAppSettings settings)
     {
-        IdentityEmailDelivery.RegisterFallback(services);
+        IdentityEmailDelivery.RegisterFallbackWithConfirmationViews<NexusUser>(services, Get.Endpoint.User.Identity.RegisterController.ConfirmEmail);
         services
             .AddNexusInfraServices()
             .AddNexusApplicationServices()
@@ -24,6 +24,7 @@ public static class NexusModule
             .AddSignInManager<DrnSignInManager<NexusUser>>();
         //.AddPersonalDataProtection<>() //todo: enable personal data protection
 
+        services.AddConfirmedEmailAuthentication<NexusUser>();
         services.AddDrnIdentityMfaPolicies();
         services.Configure<DrnApiErrorOptions>(options => options.PathPrefixes = ["/Api"]);
         services.AddServicesWithAttributes();
@@ -38,7 +39,6 @@ public static class NexusModule
 
         var config = settings.Get<NexusIdentityConfig>("Identity") ?? new NexusIdentityConfig();
         options.SignIn.RequireConfirmedAccount = config.RequireConfirmedAccount;
-        options.SignIn.RequireConfirmedEmail = config.RequireConfirmedEmail;
         options.SignIn.RequireConfirmedPhoneNumber = config.RequireConfirmedPhoneNumber;
     };
 }
