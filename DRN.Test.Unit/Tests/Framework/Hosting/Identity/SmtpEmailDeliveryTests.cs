@@ -14,6 +14,19 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 public class SmtpEmailDeliveryTests
 {
     [Theory]
+    [DataInlineUnit(0L)]
+    [DataInlineUnit(4294967295L)]
+    public void Standalone_Resend_Queue_Should_Reject_Unsupported_Timeouts(long milliseconds)
+    {
+        var services = new ServiceCollection();
+        IdentityEmailDelivery.RegisterResendQueue(services);
+        services.Configure<IdentityConfirmationOptions>(options => options.ResendDeliveryTimeout = TimeSpan.FromMilliseconds(milliseconds));
+        using var provider = services.BuildServiceProvider();
+        Action validate = () => _ = provider.GetRequiredService<IOptions<IdentityConfirmationOptions>>().Value;
+        validate.Should().Throw<OptionsValidationException>();
+    }
+
+    [Theory]
     [DataInlineUnit("Confirm your email", null, null, null, true)]
     [DataInlineUnit("Confirm your registration", "/login", "~/account/resend", "/welcome", true)]
     [DataInlineUnit(" ", null, null, null, false)]
@@ -249,9 +262,83 @@ public class SmtpEmailDeliveryTests
         for (var i = 0; i < 128; i++)
             await queue.EnqueueAsync<IdentityUser>(http, $"pending-{i}@example.test", endpoint);
 
+        // A request being delivered still occupies capacity after the worker reads it.
+        queue.Reader.TryRead(out _).Should().BeTrue();
         Func<Task> overflow = () => queue.EnqueueAsync<IdentityUser>(http, "overflow@example.test", endpoint);
         var error = await overflow.Should().ThrowAsync<BadHttpRequestException>();
         error.Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        queue.ReleaseRequest();
+        await queue.EnqueueAsync<IdentityUser>(http, "retry@example.test", endpoint);
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Stalled_Resend_Should_Keep_Its_Scope_Without_Blocking_The_Queue_Or_Shutdown(bool stopDuringDelivery)
+    {
+        var services = new ServiceCollection();
+        var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
+        IdentityEmailDelivery.RegisterFallbackWithConfirmationViews<IdentityUser>(services, endpoint);
+        services.Configure<IdentityConfirmationOptions>(options =>
+            options.ResendDeliveryTimeout = stopDuringDelivery ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(1));
+        services.AddIdentityCore<IdentityUser>();
+        const string email = "pending@example.test";
+        var firstDisposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        services.AddScoped<IUserStore<IdentityUser>>(scope =>
+        {
+            var store = Substitute.For<IUserEmailStore<IdentityUser>>();
+            var user = new IdentityUser { Email = email };
+            store.FindByEmailAsync(email.ToUpperInvariant(), Arg.Any<CancellationToken>()).Returns(user);
+            store.GetEmailAsync(user, Arg.Any<CancellationToken>()).Returns(email);
+            if (scope.GetRequiredService<IHttpContextAccessor>().HttpContext!.Request.Host.Host == "first.example.test")
+                store.When(s => s.Dispose()).Do(_ => firstDisposed.TrySetResult());
+            return store;
+        });
+        var first = new TaskCompletionSource<HttpContext>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sender = Substitute.For<IIdentityConfirmationService>();
+        sender.SendConfirmationEmailAsync(Arg.Any<IdentityUser>(), Arg.Any<UserManager<IdentityUser>>(), Arg.Any<HttpContext>(), endpoint, email)
+            .Returns(call =>
+            {
+                var http = call.Arg<HttpContext>();
+                if (http.Request.Host.Host == "first.example.test")
+                {
+                    first.TrySetResult(http);
+                    return release.Task;
+                }
+                second.TrySetResult();
+                return Task.CompletedTask;
+            });
+        services.AddSingleton(sender);
+        await using var provider = services.BuildServiceProvider();
+        var worker = provider.GetServices<IHostedService>().OfType<RegistrationEmailWorker>().Single();
+        var resend = provider.GetRequiredService<ResendRegistrationEmail>();
+        var limit = TimeSpan.FromSeconds(10);
+        await worker.StartAsync(CancellationToken.None);
+        try
+        {
+            var http = new DefaultHttpContext();
+            http.Request.Host = new HostString("first.example.test");
+            await resend(http, email);
+            var stalled = await first.Task.WaitAsync(limit);
+            if (!stopDuringDelivery)
+            {
+                http.Request.Host = new HostString("second.example.test");
+                await resend(http, email);
+                await second.Task.WaitAsync(limit);
+            }
+            await worker.StopAsync(CancellationToken.None).WaitAsync(limit);
+            stalled.RequestAborted.IsCancellationRequested.Should().BeTrue();
+            firstDisposed.Task.IsCompleted.Should().BeFalse();
+            stalled.RequestServices.GetRequiredService<UserManager<IdentityUser>>().Should().NotBeNull();
+        }
+        finally
+        {
+            release.TrySetResult();
+            await worker.StopAsync(CancellationToken.None).WaitAsync(limit);
+        }
+        await firstDisposed.Task.WaitAsync(limit);
     }
 
     [Fact]

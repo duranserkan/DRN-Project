@@ -10,15 +10,16 @@ public class UserAdminRepository(UserManager<SampleUser> userManager, RoleManage
 {
     private const long BootstrapLockId = 0x53414D504C454144L;
 
+    public Task<bool> IsInitialSetupCompleteAsync() => identityContext.Set<InitialAdminSetup>().AnyAsync();
+
     public async Task GrantInitialSystemAdminAsync(SampleUser user)
     {
-        var completed = identityContext.Set<InitialAdminSetup>();
-        if (await completed.AnyAsync()) return;
+        if (await IsInitialSetupCompleteAsync()) return;
 
         await using var transaction = await identityContext.Database.BeginTransactionAsync();
         await identityContext.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock({0})", BootstrapLockId);
         // Another instance may have completed setup while this sign-in waited for the lock.
-        if (await completed.AnyAsync()) return;
+        if (await IsInitialSetupCompleteAsync()) return;
 
         var role = await roleManager.FindByNameAsync(UserRoles.SystemAdmin);
         if (role == null)
@@ -30,7 +31,7 @@ public class UserAdminRepository(UserManager<SampleUser> userManager, RoleManage
         if (!await identityContext.UserRoles.AnyAsync(membership => membership.RoleId == role.Id))
             EnsureSucceeded(await userManager.AddToRoleAsync(user, UserRoles.SystemAdmin));
 
-        completed.Add(new InitialAdminSetup());
+        identityContext.Set<InitialAdminSetup>().Add(new InitialAdminSetup());
         await identityContext.SaveChangesAsync();
         await transaction.CommitAsync();
     }

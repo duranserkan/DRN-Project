@@ -2,6 +2,9 @@ namespace DRN.Framework.Hosting.Identity;
 
 public sealed class IdentityConfirmationOptions
 {
+    /// <summary>Maximum time the resend worker waits for one delivery, including account lookup.</summary>
+    public TimeSpan ResendDeliveryTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
     /// <summary>Subject of confirmation messages sent by the Razor email sender.</summary>
     public string Subject { get; set; } = "Confirm your email";
 

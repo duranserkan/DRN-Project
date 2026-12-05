@@ -34,9 +34,26 @@ public class InitialSetupTests
         using var client = app.CreateClient(new() { AllowAutoRedirect = false, BaseAddress = new Uri("https://localhost") });
         var identity = Get.Endpoint.User.Identity;
         var loginUrl = identity.LoginController.Login.RoutePattern + "?useCookies=true";
-        using var registered = await client.PostAsJsonAsync(identity.RegisterController.Register.RoutePattern,
-            new RegisterRequest { Email = credentials.EmailAddress, Password = credentials.Password });
-        registered.StatusCode.Should().Be(HttpStatusCode.OK);
+        if (configured && useCookies)
+        {
+            var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.System.Setup);
+            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["Input.Email"] = credentials.EmailAddress,
+                ["Input.Password"] = credentials.Password,
+                ["Input.ConfirmPassword"] = credentials.Password,
+                ["__RequestVerificationToken"] = token
+            });
+            using var registered = await client.PostAsync(Get.Page.System.Setup, form);
+            registered.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+            registered.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Login);
+        }
+        else
+        {
+            using var registered = await client.PostAsJsonAsync(identity.RegisterController.Register.RoutePattern,
+                new RegisterRequest { Email = credentials.EmailAddress, Password = credentials.Password });
+            registered.StatusCode.Should().Be(HttpStatusCode.OK);
+        }
         var login = new LoginRequest { Email = credentials.EmailAddress, Password = credentials.Password };
         using var unconfirmed = await client.PostAsJsonAsync(loginUrl, login);
         unconfirmed.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
@@ -97,6 +114,8 @@ public class InitialSetupTests
         laterSignIn.EnsureSuccessStatusCode();
         (await TicketHasAdminRoleAsync(laterSignIn, app.Services, useCookies)).Should().BeFalse();
         (await roles.RoleExistsAsync(UserRoles.SystemAdmin)).Should().BeFalse();
+        using var closed = await client.GetAsync(Get.Page.System.Setup);
+        closed.Headers.Location!.OriginalString.Should().Be(Get.Page.Root.Home);
     }
 
     private static async Task<bool> TicketHasAdminRoleAsync(HttpResponseMessage response, IServiceProvider services, bool useCookies)

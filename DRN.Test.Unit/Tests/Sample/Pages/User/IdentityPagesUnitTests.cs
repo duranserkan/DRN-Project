@@ -12,10 +12,13 @@ using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Sample.Application.Services.SampleIdentity;
+using Sample.Domain.SampleIdentity.Users;
 using Sample.Hosted.Helpers;
+using Sample.Hosted.Pages.System;
 using Sample.Hosted.Pages.User;
 using Sample.Hosted.Pages.User.Management;
 using Sample.Hosted.Pages.User.Profile;
+using Sample.Hosted.Settings;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 using IdentitySignInResult = Microsoft.AspNetCore.Identity.SignInResult;
 
@@ -227,6 +230,37 @@ public class IdentityPagesUnitTests
         model.TempData[Get.TempDataKeys.StatusMessage].Should().Be("Check your inbox and follow the confirmation link, then sign in.");
         await confirmation.Received(1).SendConfirmationEmailAsync(Arg.Any<SampleUser>(), users, http,
             Get.Endpoint.User.Identity.RegisterController.ConfirmEmail, email);
+    }
+
+    [Theory]
+    [DataInlineUnit("", false, false)]
+    [DataInlineUnit("operator@example.test", true, false)]
+    [DataInlineUnit("other@example.test", false, true)]
+    public async Task Setup_Should_Reject_An_Unconfigured_Address_Or_Completed_Setup(
+        string configuredEmail, bool completed, bool formOpen)
+    {
+        using var users = CreateUserManager();
+        var admins = Substitute.For<IUserAdminRepository>();
+        admins.IsInitialSetupCompleteAsync().Returns(completed);
+        var model = new SetupModel(new IdentityConfig { InitialSystemAdminEmail = configuredEmail }, admins,
+            users, Substitute.For<IIdentityConfirmationService>())
+        {
+            Input = new RegisterInput { Email = "operator@example.test" }
+        };
+
+        if (formOpen)
+        {
+            (await model.OnGetAsync()).Should().BeOfType<PageResult>();
+            (await model.OnPostAsync()).Should().BeOfType<PageResult>();
+            model.ModelState.IsValid.Should().BeFalse();
+        }
+        else
+        {
+            (await model.OnGetAsync()).Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.Root.Home);
+            (await model.OnPostAsync()).Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.Root.Home);
+        }
+        await users.DidNotReceiveWithAnyArgs().CreateAsync(default!, default!);
+        await admins.DidNotReceiveWithAnyArgs().GrantInitialSystemAdminAsync(default!);
     }
 
     [Fact]

@@ -68,6 +68,10 @@ public static class IdentityEmailDelivery
     {
         services.AddLogging();
         services.AddHttpContextAccessor();
+        services.AddOptions<IdentityConfirmationOptions>()
+            .Validate(options => options.ResendDeliveryTimeout.TotalMilliseconds is >= 1 and <= uint.MaxValue - 1,
+                "The resend delivery timeout must be between 1 and 4294967294 milliseconds.")
+            .ValidateOnStart();
         services.TryAddSingleton<RegistrationEmailQueue>();
         services.AddHostedService<RegistrationEmailWorker>();
     }
