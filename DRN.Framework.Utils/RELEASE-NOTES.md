@@ -22,6 +22,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### Bug Fixes
 
+*   **Configuration summaries** redact the SMTP host, username and sender address when raw values are disabled.
 *   **Pagination diagnostics**: Invalid first-cursor errors report the supplied `FirstId` instead of `LastId`.
 
 ## Version 0.10.0

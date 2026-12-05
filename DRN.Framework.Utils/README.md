@@ -337,7 +337,7 @@ public class MyService(IAppSettings settings)
 }
 ```
 
-`GetDebugView(includeRawValues: true)` only includes raw values in Development. Summaries apply best-effort key-name redaction, not a complete security boundary; review them before logging or exposure. Child keys remain listed even when a provider also defines a scalar value for the parent section, and summary paths use the value provider's key casing. Object-based configuration helpers serialize through the framework JSON defaults and therefore use camelCase keys; explicit key/value configuration preserves the key text supplied by the caller.
+`GetDebugView(includeRawValues: true)` only includes raw values in Development. By default, summaries redact the SMTP host, username, sender address and password. Review summaries before logging or exposure because key-name redaction is best effort. Child keys remain listed even when a provider also defines a scalar value for the parent section, and summary paths use the value provider's key casing. Object-based configuration helpers serialize through the framework JSON defaults and therefore use camelCase keys. Explicit key/value configuration preserves the key text supplied by the caller.
 
 ### Configuration Attributes (`[Config]`)
 
