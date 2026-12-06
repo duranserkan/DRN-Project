@@ -586,6 +586,8 @@ Usually set by `appsettings.Development.json`, environment variables, or config 
 
 #### Container Defaults
 
+Each settings instance captures the process image defaults at construction. Cloning PostgreSQL settings preserves that snapshot, including its image pin. Explicit digests use the OCI `algorithm:encoded` format. SHA-256 requires 64 lowercase hexadecimal characters and SHA-512 requires 128.
+
 PostgreSQL and RabbitMQ container usernames, and generated test usernames, carry personal-data classification for diagnostics. Container `HasUsername` flags remain visible as configuration-presence metadata.
 
 PostgreSQL defaults used by `ContainerContext.Postgres` and `LaunchExternalDependencies`:
@@ -612,6 +614,13 @@ RabbitMQ defaults used when a test explicitly calls `RabbitMQContext.StartAsync(
 | `Password` | unset |
 
 The default image/tag pair is resolved with `DefaultDigest`. Set `Digest` when a custom RabbitMQ image must also be immutable.
+
+| Mailpit property | Default |
+|------------------|---------|
+| `DefaultImage` | `axllent/mailpit` |
+| `DefaultVersion` | `v1.34.1` |
+| `DefaultDigest` | `sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d` |
+| `SmtpHostPort`, `WebHostPort` | `0` (dynamic loopback port) |
 
 RabbitMQ is explicit: it is not started by `CreateClientAsync`, `BindExternalDependenciesAsync`, or PostgreSQL binding.
 

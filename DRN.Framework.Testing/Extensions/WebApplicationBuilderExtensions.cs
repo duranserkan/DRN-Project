@@ -28,7 +28,12 @@ public static class WebApplicationBuilderExtensions
         if (options.MailpitContainerSettings is { } settings)
         {
             var container = MailpitContext.BuildContainer(settings, reuse: true);
-            await container.StartAsync();
+            try { await container.StartAsync(); }
+            catch
+            {
+                await container.DisposeAsync();
+                throw;
+            }
             var inbox = new MailpitInbox(container);
             var sender = builder.Configuration[$"{SmtpEmailSettings.Section}:FromAddress"];
             builder.Configuration.AddInMemoryCollection(inbox.SmtpConfiguration(sender));

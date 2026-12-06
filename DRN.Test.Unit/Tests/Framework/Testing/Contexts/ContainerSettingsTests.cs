@@ -4,6 +4,10 @@ using DRN.Framework.Testing.Contexts.RabbitMQ;
 
 namespace DRN.Test.Unit.Tests.Framework.Testing.Contexts;
 
+[CollectionDefinition(DisableParallelization = true)]
+public sealed class ContainerDefaultsCollection;
+
+[Collection<ContainerDefaultsCollection>]
 public class ContainerSettingsTests
 {
     [Fact]
@@ -36,12 +40,67 @@ public class ContainerSettingsTests
     }
 
     [Fact]
+    public void Blank_Image_And_Version_Should_Use_The_Pinned_Default()
+    {
+        var settings = new MailpitContainerSettings { Image = " ", Version = " ", Digest = " " };
+        settings.GetImageTag().Should().Be(new MailpitContainerSettings().GetImageTag());
+    }
+
+    [Theory]
+    [DataInlineUnit("sha256:1234")]
+    [DataInlineUnit("sha256:")]
+    [DataInlineUnit("sha256:0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF")]
+    [DataInlineUnit("sha512:1")]
+    [DataInlineUnit("SHA512:abc")]
+    [DataInlineUnit("example..hash:abc")]
+    [DataInlineUnit("example-:abc")]
+    [DataInlineUnit("example:ab+c")]
+    [DataInlineUnit("missing-separator")]
+    [DataInlineUnit("registry/image:tag@sha256:1234")]
+    public void Invalid_Digest_Should_Be_Rejected(string digest)
+    {
+        var settings = new MailpitContainerSettings { Digest = digest };
+        var resolve = () => settings.GetImageTag();
+        resolve.Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    public void Valid_Sha512_And_Extensible_Oci_Digests_Should_Be_Preserved()
+    {
+        var sha512 = "sha512:" + new string('a', 128);
+        const string custom = "example+v1.hash_2-3:AbC_0-9=";
+        var tag = $"{MailpitContainerSettings.DefaultImage}:{MailpitContainerSettings.DefaultVersion}";
+        new MailpitContainerSettings { Digest = sha512 }.GetImageTag().Should().Be($"{tag}@{sha512}");
+        new MailpitContainerSettings { Digest = custom }.GetImageTag().Should().Be($"{tag}@{custom}");
+    }
+
+    [Fact]
     public void PostgresContainerSettings_GetImageTag_Should_Pin_Default_Image_By_Digest()
     {
         var image = new PostgresContainerSettings().GetImageTag();
 
         image.Should().Be($"{PostgresContainerSettings.DefaultImage}:{PostgresContainerSettings.DefaultVersion}@{PostgresContainerSettings.DefaultDigest}");
         PostgresContainerSettings.DefaultDigest.Should().StartWith("sha256:");
+    }
+
+    [Fact]
+    public void Postgres_Clone_Should_Keep_The_Original_Image_Pin_When_Process_Defaults_Change()
+    {
+        var originalVersion = PostgresContainerSettings.DefaultVersion;
+        var settings = new PostgresContainerSettings { HostPort = 5432 };
+        var pinned = $"{PostgresContainerSettings.DefaultImage}:{originalVersion}@{PostgresContainerSettings.DefaultDigest}";
+        try
+        {
+            PostgresContainerSettings.DefaultVersion = "custom";
+            var clone = settings.Clone(5433);
+            clone.GetImageTag().Should().Be(pinned);
+            clone.HostPort.Should().Be(5433);
+            settings.HostPort.Should().Be(5432);
+        }
+        finally
+        {
+            PostgresContainerSettings.DefaultVersion = originalVersion;
+        }
     }
 
     [Fact]

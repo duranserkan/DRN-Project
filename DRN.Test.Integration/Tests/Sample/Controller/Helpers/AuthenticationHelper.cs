@@ -116,17 +116,9 @@ public abstract class AuthenticationHelper
         confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
-    internal static async Task<MailpitMessageSummary> WaitForRegistrationEmailAsync(MailpitInbox inbox, string email)
-    {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        while (true)
-        {
-            var messages = await inbox.GetMessagesAsync(cancellationToken: deadline.Token);
-            var message = messages.SingleOrDefault(item => item.To.Any(recipient => recipient.Address == email));
-            if (message != null) return message;
-            await Task.Delay(50, deadline.Token);
-        }
-    }
+    internal static Task<MailpitMessageSummary> WaitForRegistrationEmailAsync(MailpitInbox inbox, string email) =>
+        inbox.WaitForMessageAsync(item => item.To.Any(recipient => recipient.Address == email),
+            TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 }
 
 public record AuthenticationEndpoints(MailpitInbox Inbox, string LoginUrl, string RegisterUrl,
