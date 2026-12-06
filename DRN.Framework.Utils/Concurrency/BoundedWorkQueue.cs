@@ -74,8 +74,6 @@ public sealed class BoundedWorkQueue<T>(int capacity)
         try
         {
             var reader = _channel.Reader;
-            var hasDeadline = timeout != Timeout.InfiniteTimeSpan;
-            var canCancel = hasDeadline || cancellationToken.CanBeCanceled;
             while (await reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 while (true)
@@ -83,22 +81,7 @@ public sealed class BoundedWorkQueue<T>(int capacity)
                     cancellationToken.ThrowIfCancellationRequested();
                     if (!reader.TryRead(out var item)) break;
 
-                    var cancellation = canCancel ? new CancellationTokenSource() : null;
-                    var work = StartItem(item, handle, cancellation?.Token ?? CancellationToken.None);
-                    TimeoutException? deadline = null;
-                    try
-                    {
-                        await (canCancel ? work.WaitAsync(timeout, cancellationToken) : work).ConfigureAwait(false);
-                    }
-                    catch (TimeoutException ex) when (hasDeadline && !ReferenceEquals(work.Exception?.InnerException, ex))
-                    {
-                        // WaitAsync also propagates the handler's own exception.
-                        deadline = ex;
-                    }
-                    finally
-                    {
-                        _ = ReleaseWhenFinishedAsync(item, work, cancellation, deadline != null);
-                    }
+                    var deadline = await ProcessItemAsync(item, handle, timeout, cancellationToken).ConfigureAwait(false);
                     if (deadline != null && onTimeout != null)
                         await onTimeout(item, deadline).ConfigureAwait(false);
                 }
@@ -113,6 +96,29 @@ public sealed class BoundedWorkQueue<T>(int capacity)
     // Isolate each invocation because a handler can block before returning its task.
     private static Task StartItem(T item, Func<T, CancellationToken, Task> handle, CancellationToken token) =>
         Task.Run(() => handle(item, token), token);
+
+    private async Task<TimeoutException?> ProcessItemAsync(T item, Func<T, CancellationToken, Task> handle,
+        TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var hasDeadline = timeout != Timeout.InfiniteTimeSpan;
+        var cancellation = hasDeadline || cancellationToken.CanBeCanceled ? new CancellationTokenSource() : null;
+        var work = StartItem(item, handle, cancellation?.Token ?? CancellationToken.None);
+        TimeoutException? deadline = null;
+        try
+        {
+            await (cancellation == null ? work : work.WaitAsync(timeout, cancellationToken)).ConfigureAwait(false);
+        }
+        catch (TimeoutException ex) when (hasDeadline && !ReferenceEquals(work.Exception?.InnerException, ex))
+        {
+            // WaitAsync also propagates the handler's own exception.
+            deadline = ex;
+        }
+        finally
+        {
+            _ = ReleaseWhenFinishedAsync(item, work, cancellation, deadline != null);
+        }
+        return deadline;
+    }
 
     private async Task ReleaseWhenFinishedAsync(T item, Task work, CancellationTokenSource? cancellation, bool deadlineReached)
     {
