@@ -1,7 +1,7 @@
-using System.Threading.Channels;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.SharedKernel.Attributes;
+using DRN.Framework.Utils.Concurrency;
 using DRN.Framework.Utils.Logging;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Routing;
@@ -25,26 +25,15 @@ internal abstract class RegistrationEmailRequest(HttpRequest origin, string emai
 internal sealed class RegistrationEmailQueue
 {
     internal const int MaxEmailLength = 254;
-    private const int Capacity = 128;
-    private int _outstanding;
-    private readonly Channel<RegistrationEmailRequest> _requests = Channel.CreateBounded<RegistrationEmailRequest>(
-        new BoundedChannelOptions(Capacity) { SingleReader = true });
-
-    internal ChannelReader<RegistrationEmailRequest> Reader => _requests.Reader;
+    internal BoundedWorkQueue<RegistrationEmailRequest> Requests { get; } = new(128);
 
     internal Task EnqueueAsync<TUser>(HttpContext context, string email, ApiEndpoint endpoint) where TUser : class
     {
-        // Capture the processed origin and routing values. Request services belong to the submitting request.
-        var item = new Request<TUser>(context.Request, email, endpoint);
-        if (Interlocked.Increment(ref _outstanding) > Capacity || !_requests.Writer.TryWrite(item))
-        {
-            ReleaseRequest();
+        // Delivery can outlive the submitting request. Copy its processed origin and route values while the request is active.
+        if (!Requests.TryEnqueue((context.Request, email, endpoint), static args => new Request<TUser>(args.Request, args.email, args.endpoint)))
             throw new BadHttpRequestException("Confirmation email requests are busy. Try again later.", StatusCodes.Status503ServiceUnavailable);
-        }
         return Task.CompletedTask;
     }
-
-    internal void ReleaseRequest() => Interlocked.Decrement(ref _outstanding);
 
     private sealed class Request<TUser>(HttpRequest origin, string email, ApiEndpoint endpoint) : RegistrationEmailRequest(origin, email)
         where TUser : class
@@ -71,44 +60,62 @@ internal sealed class RegistrationEmailQueue
 internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, IServiceScopeFactory scopes,
     ILogger<RegistrationEmailWorker> logger, IHttpContextAccessor accessor, IOptions<IdentityConfirmationOptions> options) : BackgroundService
 {
+    private const string TimeoutWarning = "Queued confirmation email delivery timed out.";
+    private const string DeliveryFailureWarning = "The queued confirmation email could not be processed.";
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var timeout = options.Value.ResendDeliveryTimeout;
-        await foreach (var request in queue.Reader.ReadAllAsync(stoppingToken))
+        while (!stoppingToken.IsCancellationRequested)
         {
-            if (stoppingToken.IsCancellationRequested)
-            {
-                queue.ReleaseRequest();
-                return;
-            }
-            var cancellation = new CancellationTokenSource();
-            // Custom stores and senders can block before returning a Task.
-            var delivery = Task.Run(() => DeliverAsync(request, cancellation.Token), CancellationToken.None);
             try
             {
-                await delivery.WaitAsync(timeout, stoppingToken);
+                await queue.Requests.RunAsync(DeliverAsync, timeout,
+                    (_, deadline) => LogWarningAsync(TimeoutWarning, deadline), stoppingToken);
+                return;
             }
-            catch (TimeoutException)
+            catch (TimeoutException) when (!stoppingToken.IsCancellationRequested)
             {
-                logger.LogWarning("Queued confirmation email delivery timed out.");
+                // A host service's own timeout can contain private details. Resume with the next item.
+                await LogWarningAsync(TimeoutWarning);
             }
-            finally
+            catch (Exception) when (!stoppingToken.IsCancellationRequested)
             {
-                _ = ReleaseWhenFinishedAsync(delivery, cancellation);
+                // Scope creation, disposal, or host services can fail outside DeliverAsync. Resume with the next item.
+                await LogWarningAsync(DeliveryFailureWarning);
             }
         }
     }
 
-    private async Task ReleaseWhenFinishedAsync(Task delivery, CancellationTokenSource cancellation)
+    private async Task LogWarningAsync(string warning, Exception? exception = null)
     {
-        using (cancellation)
+        try
         {
-            // Cancellation callbacks are also sender code. Keep them off the queue and shutdown paths.
-            if (!delivery.IsCompleted)
-                await cancellation.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            await delivery.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            if (!logger.IsEnabled(LogLevel.Warning)) return;
+            // Delivery still owns its scope if it outlives the deadline.
+            await using var scope = scopes.CreateAsyncScope();
+            if (scope.ServiceProvider.GetService<IScopedLog>() is { } log)
+            {
+                log.AddWarning(warning, exception);
+                logger.LogScoped(log);
+                return;
+            }
         }
-        queue.ReleaseRequest();
+        catch (Exception)
+        {
+            // A host's scoped diagnostics may require a request. Use the worker logger below.
+        }
+
+        LogFallbackWarning(warning, exception);
+    }
+
+    private void LogFallbackWarning(string warning, Exception? exception = null)
+    {
+        try { logger.LogWarning(exception, "{DeliveryWarning}", warning); }
+        catch (Exception)
+        {
+            // Keep processing the queue even when the fallback provider fails.
+        }
     }
 
     private async Task DeliverAsync(RegistrationEmailRequest request, CancellationToken cancellationToken)
@@ -120,11 +127,18 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
         string? warning;
         try
         {
-            var http = new DefaultHttpContext { RequestServices = services, RequestAborted = cancellationToken };
-            http.Request.Scheme = request.Scheme;
-            http.Request.Host = request.Host;
-            http.Request.PathBase = request.PathBase;
-            http.Request.RouteValues = request.RouteValues;
+            // Link generation and Razor rendering need the original routing data with the worker's services and cancellation token.
+            var http = new DefaultHttpContext
+            {
+                RequestServices = services, RequestAborted = cancellationToken,
+                Request =
+                {
+                    Scheme = request.Scheme,
+                    Host = request.Host,
+                    PathBase = request.PathBase,
+                    RouteValues = request.RouteValues
+                }
+            };
             accessor.HttpContext = http;
             log = services.GetService<IScopedLog>();
             warning = await request.DeliverAsync(http);
@@ -136,7 +150,7 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
             // Store and transport exception messages can contain addresses or confirmation links.
-            warning = "The queued confirmation email could not be processed.";
+            warning = DeliveryFailureWarning;
         }
         finally
         {
@@ -145,9 +159,12 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
 
         if (warning != null)
         {
-            if (log == null) logger.LogWarning("{DeliveryWarning}", warning);
-            else log.AddWarning(warning);
+            if (log == null)
+                LogFallbackWarning(warning);
+            else
+                log.AddWarning(warning);
         }
-        if (log?.HasWarning == true) logger.LogScoped(log);
+        if (log?.HasWarning == true)
+            logger.LogScoped(log);
     }
 }

@@ -1,18 +1,11 @@
 using DRN.Framework.Hosting.Identity;
-using DRN.Framework.Utils.Auth;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Identity;
-using Microsoft.Extensions.Options;
 using Sample.Domain.SampleIdentity.Users;
 using Sample.Hosted.Settings;
 
 namespace Sample.Hosted.Identity;
 
-public sealed class SampleSignInManager(UserManager<SampleUser> users, IHttpContextAccessor accessor,
-    IUserClaimsPrincipalFactory<SampleUser> factory, IOptions<IdentityOptions> options,
-    ILogger<DrnSignInManager<SampleUser>> logger, IAuthenticationSchemeProvider schemes, IUserConfirmation<SampleUser> confirmation,
-    AuthenticationClaimConfig claims, IdentityConfig config, IUserAdminRepository admins)
-    : DrnSignInManager<SampleUser>(users, accessor, factory, options, logger, schemes, confirmation, claims)
+public sealed class SampleSignInManager(DrnSignInManagerServices<SampleUser> services, ILogger<SampleSignInManager> logger,
+    IdentityConfig config, IUserAdminRepository admins) : DrnSignInManager<SampleUser>(services, logger)
 {
     protected override async Task OnTwoFactorSignInVerifiedAsync(SampleUser user)
     {

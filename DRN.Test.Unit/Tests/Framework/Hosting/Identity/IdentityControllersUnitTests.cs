@@ -108,16 +108,17 @@ public class IdentityControllersUnitTests
         }
         await userManager.DidNotReceiveWithAnyArgs().FindByEmailAsync(default!);
 
-        var queue = services.GetRequiredService<RegistrationEmailQueue>();
-        foreach (var address in addresses)
-        {
-            Assert.True(queue.Reader.TryRead(out var request));
-            request.Email.Should().Be(address);
-            (await request.DeliverAsync(httpContext)).Should().BeNull();
-        }
         var tooLong = await controller.ResendConfirmationEmail(new ResendConfirmationEmailRequest { Email = new string('a', 255) });
         tooLong.Should().BeOfType<ValidationProblem>();
-        queue.Reader.TryRead(out _).Should().BeFalse();
+        var requests = services.GetRequiredService<RegistrationEmailQueue>().Requests;
+        requests.Complete();
+        var processed = new List<string>();
+        await requests.RunAsync(async (request, _) =>
+        {
+            processed.Add(request.Email);
+            (await request.DeliverAsync(httpContext)).Should().BeNull();
+        }, Timeout.InfiniteTimeSpan);
+        processed.Should().Equal(addresses);
         await confirmationService.Received(1).SendConfirmationEmailAsync(
             user, userManager, httpContext, controller.EmailEndpoint, "stored@example.com", false);
         await confirmationService.DidNotReceive().SendConfirmationEmailAsync(
@@ -142,8 +143,10 @@ public class IdentityControllersUnitTests
         var http = new DefaultHttpContext { RequestServices = services };
         var queue = new RegistrationEmailQueue();
         await queue.EnqueueAsync<SampleUser>(http, "caller@example.com", new ApiEndpoint(typeof(SampleIdentityRegisterController), "ConfirmEmail"));
-        Assert.True(queue.Reader.TryRead(out var request));
-        (await request.DeliverAsync(http)).Should().Contain("no stored email address");
+        queue.Requests.Complete();
+        string? warning = null;
+        await queue.Requests.RunAsync(async (request, _) => { warning = await request.DeliverAsync(http); }, Timeout.InfiniteTimeSpan);
+        warning.Should().Contain("no stored email address");
         await confirmationService.DidNotReceiveWithAnyArgs().SendConfirmationEmailAsync<SampleUser>(
             default!, default!, default!, default!, default!, default);
     }

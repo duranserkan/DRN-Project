@@ -1318,6 +1318,24 @@ Source-Known numeric IDs encode creation time relative to the configured epoch. 
 
 ## Concurrency
 
+### Bounded work queue
+
+`DRN.Framework.Utils.Concurrency.BoundedWorkQueue<T>` accepts work from multiple producers and wakes a single asynchronous consumer when an item arrives. Capacity covers pending and active work. `TryEnqueue` returns `false` immediately when the queue is full or closed. Use the state-and-factory overload to construct an expensive item only after reserving capacity.
+
+```csharp
+using DRN.Framework.Utils.Concurrency;
+
+var queue = new BoundedWorkQueue<string>(capacity: 128);
+queue.TryEnqueue("Order accepted");
+queue.Complete();
+await queue.RunAsync((message, token) => Console.Out.WriteLineAsync(message.AsMemory(), token),
+    TimeSpan.FromSeconds(5));
+```
+
+In a hosted worker, pass the host stopping token to `RunAsync`. Return a task covering the full operation from the handler. At the per-item deadline the queue requests cancellation, awaits the optional `onTimeout` callback, and proceeds to the next item. Keep that callback brief. Use `Timeout.InfiniteTimeSpan` for an unlimited wait. A handler failure during the wait, including its own `TimeoutException`, propagates to the consumer. A subsequent run can process the remaining items.
+
+`Complete()` closes admission and lets the consumer drain the queue. Canceling the consumer stops its wait and requests cancellation of active work. A handler that outlives its deadline or the consumer retains its slot until its task and cancellation callbacks finish.
+
 ### Lock-Free Atomic Utilities (`LockUtils`)
 
 `LockUtils` provides static helpers for lock-free atomic operations built on `Interlocked`. Use these primitives to coordinate concurrent access without OS-level locks.

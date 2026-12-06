@@ -14,9 +14,13 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
     IUserClaimsPrincipalFactory<TUser> claimsFactory, IOptions<IdentityOptions> optionsAccessor,
     ILogger<DrnSignInManager<TUser>> logger, IAuthenticationSchemeProvider schemes, IUserConfirmation<TUser> confirmation,
     AuthenticationClaimConfig claims)
-    : SignInManager<TUser>(userManager, contextAccessor, claimsFactory, optionsAccessor, logger, schemes, confirmation)
+    : SignInManager<TUser>(userManager, contextAccessor, claimsFactory, optionsAccessor,
+        new IdentityScopedLogger<SignInManager<TUser>>(logger, contextAccessor, "IdentitySignInEvents"), schemes, confirmation)
     where TUser : class
 {
+    protected DrnSignInManager(DrnSignInManagerServices<TUser> services, ILogger<DrnSignInManager<TUser>> logger)
+        : this(services.Users, services.Accessor, services.ClaimsFactory, services.Options, logger, services.Schemes, services.Confirmation, services.Claims) { }
+
     private ClaimsPrincipal? _refreshPrincipal;
     private TUser? _passwordChallengeUser;
 

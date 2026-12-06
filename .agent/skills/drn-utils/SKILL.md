@@ -1,7 +1,7 @@
 ---
 name: drn-utils
 description: "DRN utilities for DI, configuration, scoped diagnostics, HTTP, Source-Known IDs, cancellation, and MFA."
-last-updated: 2026-12-04
+last-updated: 2026-12-06
 difficulty: intermediate
 ---
 
@@ -58,6 +58,7 @@ Configure `NexusAppSettings:AppId` (`0` to `127`) and `AppInstanceId` (`0` to `6
 - `TotpUtils` defaults to 6 digits, 30-second steps, and 1 step of drift. Verification is stateless, so callers must enforce atomic per-account replay protection and attempt limits.
 - Use stream hashing for large inputs, bounded stream reads (10 MB default), strict RFC 4648 `Base32Encoding`, `JpegValidator`, `Type.GetPropertiesOfType<T>`, and `Aes256` (safe for concurrent portable operations on .NET 11).
 - `RecurringAction` runs synchronous callbacks. Use `RecurringActionAsync` for async work with token-aware callbacks. `Stop()` requests cancellation without waiting, while async restart and disposal wait for active work.
+- Use `BoundedWorkQueue<T>` for on-demand background work with a limit on queued and active items. The Utils README covers deadlines, consumer shutdown, and draining.
 - Prefer `[UnsafeAccessor]` for known compile-time accessible types (exact declaring type for static methods). Use reflection only for dynamic or inaccessible types.
 
 ## Related Skills

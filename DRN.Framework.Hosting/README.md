@@ -437,11 +437,10 @@ References: [MVC registration](https://github.com/dotnet/aspnetcore/blob/v11.0.0
 
 #### Renewal and assurance
 
-Register the Identity sign-in integration and MFA policies through the standard builder:
+Register DRN Identity API services and MFA policies in the host:
 
 ```csharp
-services.AddIdentityApiEndpoints<AppUser>()
-    .AddSignInManager<DrnSignInManager<AppUser>>();
+services.AddDrnIdentityApiEndpoints<AppUser>();
 services.AddDrnIdentityMfaPolicies();
 ```
 
@@ -456,6 +455,8 @@ Registration, confirmation resends, and password recovery send to the stored add
 Sample and Nexus call `IdentityEmailDelivery.RegisterFallbackWithConfirmationViews<TUser>(services, Get.Endpoint.User.Identity.RegisterController.ConfirmEmail)` before `AddIdentityApiEndpoints` and await `IdentityEmailDelivery.ValidateAsync<TUser>(application.Services)` at startup. The fallback sender uses a Razor partial for confirmation emails. Explicit sender registrations retain precedence. The non-generic overload provides confirmation emails and result pages. `IdentityEmailDelivery.RegisterFallback(services)` provides the fallback transport. Both register the resend queue, as does `AddDrnHosting`. A standalone host that uses the DRN register controller with its own email services can register the queue with `IdentityEmailDelivery.RegisterResendQueue(services)`.
 
 When a browser opens an expired or invalid registration link, the result page offers **Resend confirmation email**. The default form and the resend API share an in-memory queue per host. Both acknowledge accepted requests before account lookup and SMTP delivery. They return HTTP 503 when 128 requests are outstanding.
+
+Queued confirmation links use the submitting request's processed scheme, host, and `PathBase` so they include the deployment prefix. Delivery runs in its own service scope with its own cancellation token and can continue after the HTTP request ends.
 
 The worker waits up to 30 seconds per resend, including account lookup. Set `IdentityConfirmationOptions.ResendDeliveryTimeout` to change the deadline. On timeout or shutdown the worker requests cancellation and stops waiting. An uncooperative sender can still deliver the message later and occupies a slot until its work ends. Retries are manual. Users can resubmit after a restart or delivery failure.
 
@@ -506,7 +507,15 @@ Password recovery and confirmation resend return an empty HTTP 200 response if t
 
 Under global MFA, `DrnSignInManager` ignores existing remembered-client cookies and skips issuing new ones. Password sign-in for an enrolled account requires a usable second-factor provider before Identity can start a challenge. With `AddDrnIdentityMfaPolicies`, a non-refreshable setup or challenge cookie keeps its original expiry through security-stamp checks.
 
-Derive custom sign-in managers from `DrnSignInManager<TUser>` to retain DRN's renewal behavior. When customizing `ConfigureSecurityStampValidatorOptions`, set callbacks before calling base. Omit `ConfigureIdentityRenewal` wiring only when Identity cookie renewal is unused.
+`AddDrnIdentityApiEndpoints<TUser>()` selects `DrnSignInManager<TUser>`. Standalone hosts get the default authentication claim mapping unless they register their own `AuthenticationClaimConfig`. For a derived manager, use `AddDrnIdentityApiEndpoints<AppUser, AppSignInManager>()`. Its constructor can pass `DrnSignInManagerServices<AppUser>` and `ILogger<AppSignInManager>` to the base constructor and inject its own dependencies. Both overloads accept an Identity options callback.
+
+When customizing `ConfigureSecurityStampValidatorOptions`, set callbacks before calling base. Omit `ConfigureIdentityRenewal` wiring only when Identity cookie renewal is unused.
+
+During requests handled by `HttpScopeMiddleware`, `DrnSignInManager<TUser>` appends enabled sign-in logger events to `IdentitySignInEvents` in the request log. Each entry contains the numeric `EventId`, optional `EventName`, and `Level`. The manager also forwards the original event to its configured logger.
+
+DRN Identity API registration also captures enabled events from the standard user and role managers in `IdentityUserEvents` and `IdentityRoleEvents`. Both use the same three fields and forward events to their original loggers. Hosts with custom manager registrations retain them.
+
+Register roles before the DRN call or chain `services.AddDrnIdentityApiEndpoints<AppUser>().AddRoles<AppRole>()`. Both forms support custom role types. Hosts using `DrnProgramBase` also pick up roles registered later through a separate Identity builder before the host builds. In a standalone service collection, use the returned builder for late roles or call `AddRoleManagerEventCapture<AppRole>()` after a separate builder registers them.
 
 Override `OnTwoFactorSignInVerifiedAsync` to act on a fresh Identity MFA sign-in before the cookie or bearer principal is built. Role changes made here apply to that sign-in. Password-only sign-in, enrollment and session refresh skip this hook.
 

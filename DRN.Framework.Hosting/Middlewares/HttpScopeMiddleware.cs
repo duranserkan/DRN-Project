@@ -48,6 +48,7 @@ public class HttpScopeMiddleware(RequestDelegate next)
             RequestBufferingState.TryEnableBuffering(context, appSettings.Features);
             ResponseControls(context);
             PrepareScopeLog(context, scopedLog, sanitizer);
+            context.Features.Set(scopedLog);
             ScopeContext.Initialize(context.TraceIdentifier, scopedLog, scopedUser, appSettings, serviceProvider);
             if (ExceptionPageAccessor.IsExceptionPage(context.Request.Path.Value))
             {

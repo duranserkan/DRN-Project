@@ -208,6 +208,7 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
         var (program, applicationBuilder) = await CreateApplicationBuilder(args, appSettings, scopeLog, configureBuilder);
         await (actions?.ApplicationBuilderCreatedAsync(program, applicationBuilder, appSettings, scopeLog) ?? Task.CompletedTask);
 
+        DrnIdentityRegistration.CompleteRoleEventCapture(applicationBuilder.Services);
         var application = applicationBuilder.Build();
         program.ConfigureApplication(application, appSettings);
         await (actions?.ApplicationBuiltAsync(program, application, appSettings, scopeLog) ?? Task.CompletedTask);

@@ -14,6 +14,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### New Features
 
+*   **Identity registration and diagnostics**: `AddDrnIdentityApiEndpoints<TUser>()` selects the DRN sign-in manager and captures enabled events from standard user and role managers, including custom role types added with a subsequent `AddRoles<TRole>()` on the returned builder. DRN hosts also capture roles registered by later modules. The two-type overload selects a host-specific DRN sign-in manager. Request logs capture event IDs, names and levels alongside the original logger output.
 *   **MFA sign-in hook**: Hosts can override `DrnSignInManager<TUser>.OnTwoFactorSignInVerifiedAsync` to update roles before issuing the cookie or bearer token for a fresh MFA sign-in.
 *   **Confirmed email authentication**: Hosts can require verified email for new and existing Identity sessions with `AddConfirmedEmailAuthentication<TUser>()`. Bearer token renewal applies the host's email, phone number and account confirmation sign-in rules. `RegisterFallbackWithConfirmationViews` adds a Razor confirmation email and a browser result page. Its generic overload enables a resend form for invalid or expired registration links. Hosts can override the Razor markup and use `ConfigureEmailConfirmation` to set the subject, sign-in link, resend destination, and optional success redirect.
 
