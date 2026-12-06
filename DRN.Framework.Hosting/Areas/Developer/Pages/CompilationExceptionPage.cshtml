@@ -47,8 +47,6 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
             {
                 stackFrameCount++;
                 var frameId = "frame" + stackFrameCount;
-                var contextCode = frame.ContextCode as IReadOnlyCollection<string> ?? frame.ContextCode.ToArray();
-                var hasCollapsibleContext = frame.PreContextCode.Any() || frame.PostContextCode.Any();
 
                 <li class="frame" id="@frameId">
                     @if (!string.IsNullOrEmpty(frame.ErrorDetails))
@@ -56,39 +54,7 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
                         <h3>@frame.ErrorDetails</h3>
                     }
 
-                    @if (frame.Line != 0 && contextCode.Count > 0)
-                    {
-                        if (hasCollapsibleContext)
-                        {
-                            <button type="button" class="expandCollapseButton" data-frameId="@frameId" aria-expanded="false" aria-label="Toggle source code context">+</button>
-                        }
-                        <div class="source">
-                            @if (frame.PreContextCode.Any())
-                            {
-                                <ol start="@frame.PreContextLine" class="collapsible">
-                                    @foreach (var line in frame.PreContextCode)
-                                    {
-                                        <li><span>@line</span></li>
-                                    }
-                                </ol>
-                            }
-                            <ol start="@frame.Line" class="highlight">
-                                @foreach (var line in contextCode)
-                                {
-                                    <li><span>@line</span></li>
-                                }
-                            </ol>
-                            @if (frame.PostContextCode.Any())
-                            {
-                                <ol start="@(frame.Line + contextCode.Count)" class="collapsible">
-                                    @foreach (var line in frame.PostContextCode)
-                                    {
-                                        <li><span>@line</span></li>
-                                    }
-                                </ol>
-                            }
-                        </div>
-                    }
+                    @await Html.PartialAsync("/Areas/Developer/Pages/Shared/_StackFrameSource.cshtml", frame)
                 </li>
             }
         </ul>
@@ -97,7 +63,7 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
         {
             <div class="rawExceptionBlock">
                 <button type="button" class="showRawException" data-exceptionDetailId="@exceptionDetailId" aria-expanded="false" aria-controls="@exceptionDetailId">Show compilation source</button>
-                <div id="@exceptionDetailId" class="rawExceptionDetails">
+                <div id="@exceptionDetailId" class="rawExceptionDetails" hidden>
                     <pre class="rawExceptionStackTrace">@errorModel.CompiledContent[i]</pre>
                 </div>
             </div>

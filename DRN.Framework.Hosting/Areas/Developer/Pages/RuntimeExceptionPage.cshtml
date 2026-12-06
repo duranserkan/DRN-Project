@@ -24,11 +24,6 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
     <link rel="stylesheet" href="~/_content/DRN.Framework.Hosting/jsoneditor/json-editor-darktheme.css" media="(prefers-color-scheme: dark)"/>
     <script src="~/_content/DRN.Framework.Hosting/jsoneditor/json-editor.js"></script>
 
-    <style>
-        .jsoneditor {
-            height: 70vh;
-        }
-    </style>
 </head>
 <body>
 @{
@@ -101,8 +96,6 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
                     {
                         stackFrameCount++;
                         var frameId = "frame" + stackFrameCount;
-                        var contextCode = frame.ContextCode as IReadOnlyCollection<string> ?? frame.ContextCode.ToArray();
-                        var hasCollapsibleContext = frame.PreContextCode.Any() || frame.PostContextCode.Any();
 
                         <li class="frame" id="@frameId">
                             @if (string.IsNullOrEmpty(frame.File))
@@ -114,41 +107,7 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
                                 <h3>@frame.Function in <code title="@frame.File">@System.IO.Path.GetFileName(frame.File)</code></h3>
                             }
 
-                            @if (frame.Line != 0 && contextCode.Count > 0)
-                            {
-                                if (hasCollapsibleContext)
-                                {
-                                    <button type="button" class="expandCollapseButton" data-frameId="@frameId" aria-expanded="false" aria-label="Toggle source code context">+</button>
-                                }
-                                <div class="source">
-                                    @if (frame.PreContextCode.Any())
-                                    {
-                                        <ol start="@frame.PreContextLine" class="collapsible">
-                                            @foreach (var line in frame.PreContextCode)
-                                            {
-                                                <li><span>@line</span></li>
-                                            }
-                                        </ol>
-                                    }
-
-                                    <ol start="@frame.Line" class="highlight">
-                                        @foreach (var line in contextCode)
-                                        {
-                                            <li><span>@line</span></li>
-                                        }
-                                    </ol>
-
-                                    @if (frame.PostContextCode.Any())
-                                    {
-                                        <ol start="@(frame.Line + contextCode.Count)" class="collapsible">
-                                            @foreach (var line in frame.PostContextCode)
-                                            {
-                                                <li><span>@line</span></li>
-                                            }
-                                        </ol>
-                                    }
-                                </div>
-                            }
+                            @await Html.PartialAsync("/Areas/Developer/Pages/Shared/_StackFrameSource.cshtml", frame)
                         </li>
                     }
                 </ul>
@@ -157,7 +116,7 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
                 <br/>
                 <div class="rawExceptionBlock">
                     <button type="button" class="showRawException" data-exceptionDetailId="@exceptionDetailId" aria-expanded="false" aria-controls="@exceptionDetailId">Show exception details</button>
-                    <div id="@exceptionDetailId" class="rawExceptionDetails">
+                    <div id="@exceptionDetailId" class="rawExceptionDetails" hidden>
                         <pre class="rawExceptionStackTrace">@errorDetail.FormattedException</pre>
                     </div>
                 </div>
@@ -166,7 +125,7 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
     </ul>
 </div>
 
-<div id="routingpage" class="page">
+<div id="routingpage" class="page" hidden>
     <h2>Endpoint</h2>
     @if (errorModel.Endpoint != null)
     {
@@ -270,7 +229,7 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
     }
 </div>
 
-<div id="cookiespage" class="page">
+<div id="cookiespage" class="page" hidden>
     @if (errorModel.Cookies.Any())
     {
         <table>
@@ -297,7 +256,7 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
     }
 </div>
 
-<div id="headerspage" class="page">
+<div id="headerspage" class="page" hidden>
     @if (errorModel.Headers.Any())
     {
         <table>
@@ -327,7 +286,7 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
     }
 </div>
 
-<div id="querystringpage" class="page">
+<div id="querystringpage" class="page" hidden>
     @if (errorModel.Query.Queries.Any())
     {
         <table>
@@ -357,7 +316,7 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
     }
 </div>
 
-<div id="requestbodypage" class="page">
+<div id="requestbodypage" class="page" hidden>
     @if (string.IsNullOrEmpty(errorModel.RequestBody))
     {
         <p>No Request Body</p>
@@ -371,7 +330,7 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
 @{
     var configurationDebugView = Model.ErrorModel.ConfigurationDebugViewSummary;
 }
-<div id="configurationpage" class="page">
+<div id="configurationpage" class="page" hidden>
     @if (configurationDebugView == null)
     {
         <p>No Configuration Data</p>
@@ -448,7 +407,7 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
     }
 </div>
 
-<div id="logpage" class="page">
+<div id="logpage" class="page" hidden>
     @if (!errorModel.Logs.Any())
     {
         <p>No log</p>
@@ -457,25 +416,7 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
 
 @if (errorModel.Logs.Any())
 {
-    <script>
-        const container = document.getElementById("logpage")
-        const options = {
-            mode: 'code',
-            onEditable: function (node) {
-                if (!node.path) {
-                    // In modes code and text, node is empty: no path, field, or value
-                    // returning false makes the text area read-only
-                    return false;
-                }
-            }
-        }
-        // Read-only server logs do not need Ace's background JSON validation.
-        JSONEditor.ace.config.setDefaultValue('session', 'useWorker', false)
-        const editor = new JSONEditor(container, options)
-        const initialJson = @Json.Serialize(errorModel.Logs);
-        editor.set(initialJson)
-        container.querySelector('button.jsoneditor-repair')?.remove()
-    </script>
+    <script type="application/json" id="exception-log-data">@Json.Serialize(errorModel.Logs)</script>
 }
 
 <script src="~/_content/DRN.Framework.Hosting/js/error-page.js"></script>

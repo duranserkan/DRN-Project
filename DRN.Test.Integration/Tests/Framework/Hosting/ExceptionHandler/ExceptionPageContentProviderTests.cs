@@ -35,9 +35,8 @@ public class ExceptionPageContentProviderTests
             .And.Contain("Nonce=\"error-page-test-nonce\"")
             .And.NotContain("~/_content/");
         if (compilation)
-            result.Content.Should().Contain("id=\"frame1\"").And.Contain("data-frameId=\"frame1\"")
-                .And.Contain("id=\"frame2\"").And.Contain("data-frameId=\"frame2\"")
-                .And.Contain("<ol start=\"4\" class=\"collapsible\">");
+            result.Content.Should().Contain("id=\"frame1\"").And.Contain("id=\"frame2\"")
+                .And.Contain("class=\"expandCollapseButton\"").And.Contain("<ol start=\"4\" class=\"collapsible\" hidden>");
         else
             result.Content.Should().Contain($"src=\"{pathBase}/_content/DRN.Framework.Hosting/jsoneditor/json-editor.js\"");
     }
