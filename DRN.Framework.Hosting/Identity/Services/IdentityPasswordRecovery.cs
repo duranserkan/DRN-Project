@@ -20,14 +20,15 @@ public static class IdentityPasswordRecovery
         ArgumentNullException.ThrowIfNull(sender);
         if (string.IsNullOrWhiteSpace(email)) return;
         var warning = await DeliverCodeAsync(context, users, sender, email);
-        if (warning != null)
+        if (warning is { } deliveryWarning)
         {
-            try { GetLog(context)?.AddWarning(warning); }
+            try { GetLog(context)?.AddWarning(deliveryWarning.GetMessage(isRecovery: true)); }
             catch (Exception) { /* Recovery acknowledgements must survive a failing diagnostic sink. */ }
         }
     }
 
-    internal static async Task<string?> DeliverCodeAsync<TUser>(HttpContext context, UserManager<TUser> users, IEmailSender<TUser> sender, string email)
+    internal static async Task<IdentityEmailDeliveryWarning?> DeliverCodeAsync<TUser>(
+        HttpContext context, UserManager<TUser> users, IEmailSender<TUser> sender, string email)
         where TUser : class
     {
         var user = await FindConfirmedUserAsync(users, email);
@@ -35,7 +36,7 @@ public static class IdentityPasswordRecovery
 
         var recipient = await users.GetEmailAsync(user);
         if (string.IsNullOrEmpty(recipient))
-            return "Password reset email skipped because the account has no stored email address.";
+            return IdentityEmailDeliveryWarning.MissingStoredEmail;
 
         var token = await users.GeneratePasswordResetTokenAsync(user);
         var code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token));
@@ -47,7 +48,7 @@ public static class IdentityPasswordRecovery
         }
         catch (SmtpDeliveryException ex)
         {
-            return ex.GetDeliveryWarning(GetLog(context), "Password reset email delivery");
+            return ex.GetDeliveryWarning(GetLog(context));
         }
     }
 

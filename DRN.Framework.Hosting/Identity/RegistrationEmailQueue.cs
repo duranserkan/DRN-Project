@@ -28,7 +28,7 @@ internal abstract class RegistrationEmailRequest(HttpRequest origin, string emai
     internal RouteValueDictionary RouteValues { get; } = [with(origin.RouteValues)];
     internal RequestCulture Culture { get; } = new(CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture);
 
-    internal abstract Task<string?> DeliverAsync(HttpContext context);
+    internal abstract Task<IdentityEmailDeliveryWarning?> DeliverAsync(HttpContext context);
 }
 
 internal sealed class RegistrationEmailQueue
@@ -110,7 +110,7 @@ internal sealed class RegistrationEmailQueue
     private sealed class Request<TUser>(HttpRequest origin, string email, ApiEndpoint? endpoint, RegistrationEmailKey key) : RegistrationEmailRequest(origin, email, key)
         where TUser : class
     {
-        internal override async Task<string?> DeliverAsync(HttpContext context)
+        internal override async Task<IdentityEmailDeliveryWarning?> DeliverAsync(HttpContext context)
         {
             var services = context.RequestServices;
             var users = services.GetRequiredService<UserManager<TUser>>();
@@ -124,7 +124,7 @@ internal sealed class RegistrationEmailQueue
 
             var storedEmail = await users.GetEmailAsync(user);
             if (string.IsNullOrEmpty(storedEmail))
-                return "Confirmation email resend skipped because the account has no stored email address.";
+                return IdentityEmailDeliveryWarning.MissingStoredEmail;
 
             context.RequestAborted.ThrowIfCancellationRequested();
             var confirmation = services.GetRequiredService<IIdentityConfirmationService>();
@@ -236,19 +236,20 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
     {
         var log = http.RequestServices.GetService<IScopedLog>();
         if (log != null) http.Features.Set(log);
-        string? warning;
+        IdentityEmailDeliveryWarning? warning;
         try
         {
             warning = await request.DeliverAsync(http);
         }
         catch (SmtpDeliveryException ex)
         {
-            warning = ex.GetDeliveryWarning(log, "Confirmation email resend");
+            warning = ex.GetDeliveryWarning(log);
         }
-        if (warning != null)
+        if (warning is { } deliveryWarning)
         {
-            if (log == null) LogFallbackWarning(warning);
-            else log.AddWarning(warning);
+            var message = deliveryWarning.GetMessage(request.Key.IsRecovery);
+            if (log == null) LogFallbackWarning(message);
+            else log.AddWarning(message);
         }
         if (log?.HasWarning == true) logger.LogScoped(log);
     }

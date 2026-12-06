@@ -247,7 +247,9 @@ public class IdentityControllersUnitTests
         }
         var warnings = logger.ReceivedCalls().Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log) &&
             Equals(call.GetArguments()[0], LogLevel.Warning));
-        warnings.Should().ContainSingle().Which.GetArguments()[2]!.ToString().Should().Be(expectedWarning);
+        var arguments = warnings.Should().ContainSingle().Which.GetArguments();
+        arguments[2]!.ToString().Should().Be(expectedWarning);
+        arguments[3].Should().BeNull();
     }
 
     [Theory]
@@ -313,25 +315,34 @@ public class IdentityControllersUnitTests
     [Theory]
     [DataInlineUnit((string?)null)]
     [DataInlineUnit("")]
-    public async Task Queued_Resend_Should_Report_When_Stored_Email_Is_Empty(
-        DrnTestContextUnit services, string? storedEmail)
+    public async Task Queued_Resend_Should_Log_A_Warning_When_Stored_Email_Is_Empty(string? storedEmail)
     {
+        const string email = "caller@example.com";
         using var userManager = CreateUserManager();
         var confirmationService = Substitute.For<IIdentityConfirmationService>();
-        services.ServiceCollection.AddSingleton(userManager);
-        services.ServiceCollection.AddSingleton(confirmationService);
-
         var user = new SampleUser { Id = "u1" };
-        userManager.FindByEmailAsync("caller@example.com").Returns(user);
+        userManager.FindByEmailAsync(email).Returns(user);
         userManager.GetEmailAsync(user).Returns(storedEmail);
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(LogLevel.Warning).Returns(true);
+        var loggerFactory = Substitute.For<ILoggerFactory>();
+        loggerFactory.CreateLogger(Arg.Any<string>()).Returns(logger);
+        var services = new ServiceCollection().AddSingleton(userManager).AddSingleton(confirmationService).AddSingleton(loggerFactory);
+        IdentityEmailDelivery.RegisterResendQueue(services);
+        await using var provider = services.BuildServiceProvider();
 
-        var http = new DefaultHttpContext { RequestServices = services };
-        var queue = new RegistrationEmailQueue();
-        queue.TryEnqueue<SampleUser>(http, "caller@example.com", new ApiEndpoint(typeof(SampleIdentityRegisterController), "ConfirmEmail")).Should().BeTrue();
-        queue.Requests.Complete();
-        string? warning = null;
-        await queue.Requests.RunAsync(async (request, _) => { warning = await request.DeliverAsync(http); }, Timeout.InfiniteTimeSpan);
-        warning.Should().Contain("no stored email address");
+        var http = new DefaultHttpContext { RequestServices = provider };
+        var endpoint = new ApiEndpoint(typeof(SampleIdentityRegisterController), nameof(SampleIdentityRegisterController.ConfirmEmail));
+        IdentityEmailDelivery.QueueRegistrationInstructions<SampleUser>(http, email, endpoint).Should().Be(IdentityEmailAdmission.Acknowledged);
+        provider.GetRequiredService<RegistrationEmailQueue>().Requests.Complete();
+        var worker = provider.GetServices<IHostedService>().OfType<RegistrationEmailWorker>().Single();
+        await worker.StartAsync(CancellationToken.None);
+        await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var warnings = logger.ReceivedCalls().Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log) &&
+            Equals(call.GetArguments()[0], LogLevel.Warning));
+        warnings.Should().ContainSingle().Which.GetArguments()[2]!.ToString().Should()
+            .Be("Confirmation email resend skipped because the account has no stored email address.");
         await confirmationService.DidNotReceiveWithAnyArgs().SendConfirmationEmailAsync<SampleUser>(
             null!, null!, null!, null!, null!, default);
     }

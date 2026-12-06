@@ -16,6 +16,21 @@ public delegate Task ResendRegistrationEmail(HttpContext context, string email);
 /// <summary>Acknowledged includes duplicate and rate-limited requests to keep account eligibility private.</summary>
 public enum IdentityEmailAdmission { Acknowledged, InvalidEmail, QueueUnavailable }
 
+internal readonly record struct IdentityEmailDeliveryWarning(SmtpDeliveryStage? FailedStage)
+{
+    internal static IdentityEmailDeliveryWarning MissingStoredEmail => new(null);
+
+    internal string GetMessage(bool isRecovery)
+    {
+        if (FailedStage is { } stage)
+            return isRecovery ? $"Password reset email delivery failed during {stage}."
+                : $"Confirmation email resend failed during {stage}.";
+
+        return isRecovery ? "Password reset email skipped because the account has no stored email address."
+            : "Confirmation email resend skipped because the account has no stored email address.";
+    }
+}
+
 public static class IdentityEmailDelivery
 {
     /// <summary>Queues a confirmation link under the shared resend limits.</summary>

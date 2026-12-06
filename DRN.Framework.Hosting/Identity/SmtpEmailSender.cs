@@ -13,11 +13,11 @@ public sealed class SmtpDeliveryException : InvalidOperationException
 
     public SmtpDeliveryStage Stage { get; }
 
-    internal string GetDeliveryWarning(IScopedLog? log, string operation)
+    internal IdentityEmailDeliveryWarning GetDeliveryWarning(IScopedLog? log)
     {
         try { log?.Add("SmtpDeliveryStage", Stage.ToString()); }
         catch (Exception) { /* The sanitized warning is still available if the diagnostic sink fails. */ }
-        return $"{operation} failed during {Stage}.";
+        return new(Stage);
     }
 }
 
