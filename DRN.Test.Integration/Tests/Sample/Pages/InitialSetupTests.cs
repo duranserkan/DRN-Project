@@ -1,10 +1,15 @@
 using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text;
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.BearerToken;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using Sample.Domain.SampleIdentity.Users;
@@ -13,6 +18,102 @@ namespace DRN.Test.Integration.Tests.Sample.Pages;
 
 public class InitialSetupTests
 {
+    [Theory]
+    [DataInline(false, false)]
+    [DataInline(true, false)]
+    [DataInline(false, true)]
+    public async Task Setup_Should_Protect_Existing_Credentials_And_Acknowledge_Every_Valid_Address(
+        DrnTestContext context, bool alreadyConfirmed, bool legacyGrant)
+    {
+        var credentials = CredentialsProvider.GenerateCredentials();
+        context.AddToConfiguration("Identity:InitialSystemAdminEmail", legacyGrant ? "" : credentials.EmailAddress);
+        var sender = Substitute.For<IEmailSender<SampleUser>>();
+        var app = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
+            builder.ConfigureServices(services => PageTestHelper.AddStubEmailSender(services, sender)));
+        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        using var client = app.CreateClient(new() { AllowAutoRedirect = false, BaseAddress = new Uri("https://localhost") });
+        string previousConfirmation;
+        ClaimsPrincipal previousPrincipal;
+        using (var seed = app.Services.CreateScope())
+        {
+            var users = seed.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var account = new SampleUser { Email = credentials.EmailAddress, UserName = credentials.EmailAddress, EmailConfirmed = alreadyConfirmed };
+            (await users.CreateAsync(account, credentials.Password)).Succeeded.Should().BeTrue();
+            (await users.ResetAuthenticatorKeyAsync(account)).Succeeded.Should().BeTrue();
+            (await users.SetTwoFactorEnabledAsync(account, true)).Succeeded.Should().BeTrue();
+            await users.GenerateNewTwoFactorRecoveryCodesAsync(account, 1);
+            (await users.AddLoginAsync(account, new UserLoginInfo("legacy", "external-key", "Legacy"))).Succeeded.Should().BeTrue();
+            if (legacyGrant)
+                await seed.ServiceProvider.GetRequiredService<IUserAdminRepository>().GrantInitialSystemAdminAsync(account);
+            previousPrincipal = await seed.ServiceProvider.GetRequiredService<SignInManager<SampleUser>>().CreateUserPrincipalAsync(account);
+            var token = await users.GenerateEmailConfirmationTokenAsync(account);
+            previousConfirmation = $"{Get.Endpoint.User.Identity.RegisterController.ConfirmEmail.RoutePattern}?userId={account.Id}&code={WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token))}";
+            if (!alreadyConfirmed)
+            {
+                const string changedEmail = "new-address@example.test";
+                var changeToken = await users.GenerateChangeEmailTokenAsync(account, changedEmail);
+                var url = QueryHelpers.AddQueryString(Get.Endpoint.User.Identity.RegisterController.ConfirmEmail.RoutePattern!, new Dictionary<string, string?>
+                {
+                    ["userId"] = account.Id, ["code"] = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(changeToken)), ["changedEmail"] = changedEmail
+                });
+                using var change = await client.GetAsync(url);
+                change.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            }
+        }
+
+        if (!legacyGrant)
+        {
+            foreach (var email in new[] { "unrelated@example.test", credentials.EmailAddress })
+            {
+                var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.System.Setup);
+                using var form = new FormUrlEncodedContent(new Dictionary<string, string> { ["Email"] = email, ["__RequestVerificationToken"] = token });
+                using var submitted = await client.PostAsync(Get.Page.System.Setup, form);
+                submitted.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+                submitted.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Login);
+                using var acknowledgement = await client.GetAsync(submitted.Headers.Location);
+                (await acknowledgement.Content.ReadAsStringAsync()).Should().Contain(
+                    "If setup instructions are available for this address, check your inbox. Enter any emailed reset code under Forgot password.");
+            }
+        }
+        await sender.Received(alreadyConfirmed ? 1 : 0).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
+        await sender.Received(alreadyConfirmed || legacyGrant ? 0 : 1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
+        await sender.DidNotReceive().SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), "unrelated@example.test", Arg.Any<string>());
+        await sender.DidNotReceive().SendConfirmationLinkAsync(Arg.Any<SampleUser>(), "unrelated@example.test", Arg.Any<string>());
+
+        using var confirmed = await client.GetAsync(previousConfirmation);
+        confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var scope = app.Services.CreateScope();
+        var manager = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var user = (await manager.FindByEmailAsync(credentials.EmailAddress))!;
+        (await manager.IsEmailConfirmedAsync(user)).Should().BeTrue();
+        (await manager.CheckPasswordAsync(user, credentials.Password)).Should().Be(alreadyConfirmed);
+        (await manager.GetTwoFactorEnabledAsync(user)).Should().Be(alreadyConfirmed);
+        (await manager.GetAuthenticatorKeyAsync(user) != null).Should().Be(alreadyConfirmed);
+        (await manager.CountRecoveryCodesAsync(user)).Should().Be(alreadyConfirmed ? 1 : 0);
+        (await manager.GetLoginsAsync(user)).Count.Should().Be(alreadyConfirmed ? 1 : 0);
+        await AssertPreviousTicketsAsync(scope.ServiceProvider, previousPrincipal, alreadyConfirmed);
+        await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
+        if (!alreadyConfirmed)
+        {
+            using var replay = await client.GetAsync(previousConfirmation);
+            replay.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        }
+    }
+
+    private static async Task AssertPreviousTicketsAsync(IServiceProvider services, ClaimsPrincipal principal, bool stillCurrent)
+    {
+        var http = new DefaultHttpContext { RequestServices = services };
+        var properties = new AuthenticationProperties { IssuedUtc = DateTimeOffset.UtcNow, ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(5) };
+        var bearer = services.GetRequiredService<IOptionsMonitor<BearerTokenOptions>>().Get(IdentityConstants.BearerScheme);
+        var access = bearer.BearerTokenProtector.Protect(new AuthenticationTicket(principal, properties, IdentityConstants.BearerScheme));
+        http.Request.Headers.Authorization = $"Bearer {access}";
+        var cookies = services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(IdentityConstants.ApplicationScheme);
+        var cookie = cookies.TicketDataFormat.Protect(new AuthenticationTicket(principal, properties, IdentityConstants.ApplicationScheme));
+        http.Request.Headers.Cookie = $"{cookies.Cookie.Name}={cookie}";
+        (await http.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Succeeded.Should().Be(stillCurrent);
+        (await http.AuthenticateAsync(IdentityConstants.BearerScheme)).Succeeded.Should().Be(stillCurrent);
+    }
+
     [Theory]
     [DataInline(false, true, true)]
     [DataInline(false, true, false)]
@@ -23,10 +124,14 @@ public class InitialSetupTests
     {
         context.AddToConfiguration("Identity:RequireConfirmedPhoneNumber", requirePhone.ToString());
         var credentials = CredentialsProvider.GenerateCredentials();
-        context.AddToConfiguration("Identity:InitialSystemAdminEmail", configured ? credentials.EmailAddress.ToUpperInvariant() : "");
+        context.AddToConfiguration("Identity:InitialSystemAdminEmail", configured ? $" {credentials.EmailAddress} " : "");
+        var submittedEmail = configured ? credentials.EmailAddress.ToUpperInvariant() : credentials.EmailAddress;
         var sender = Substitute.For<IEmailSender<SampleUser>>();
         string? confirmationLink = null;
         sender.SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Do<string>(link => confirmationLink = link))
+            .Returns(Task.CompletedTask);
+        string? resetCode = null;
+        sender.SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Do<string>(code => resetCode = code))
             .Returns(Task.CompletedTask);
         var app = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services => PageTestHelper.AddStubEmailSender(services, sender)));
@@ -34,24 +139,44 @@ public class InitialSetupTests
         using var client = app.CreateClient(new() { AllowAutoRedirect = false, BaseAddress = new Uri("https://localhost") });
         var identity = Get.Endpoint.User.Identity;
         var loginUrl = identity.LoginController.Login.RoutePattern + "?useCookies=true";
+        if (configured && useCookies && !requirePhone)
+        {
+            using var existing = app.Services.CreateScope();
+            var existingUsers = existing.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var (otherUser, _, _) = await PageTestHelper.CreateMfaUserAsync(existingUsers);
+            var changeToken = await existingUsers.GenerateChangeEmailTokenAsync(otherUser, credentials.EmailAddress);
+            var url = QueryHelpers.AddQueryString(identity.RegisterController.ConfirmEmail.RoutePattern!, new Dictionary<string, string?>
+            {
+                ["userId"] = otherUser.Id, ["code"] = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(changeToken)),
+                ["changedEmail"] = credentials.EmailAddress
+            });
+            using var change = await client.GetAsync(url);
+            change.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            (await existingUsers.FindByEmailAsync(credentials.EmailAddress)).Should().BeNull();
+        }
         if (configured && useCookies)
         {
-            var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.System.Setup);
-            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+            var page = requirePhone ? Get.Page.User.Register : Get.Page.System.Setup;
+            var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, page);
+            var fields = new Dictionary<string, string>
             {
-                ["Input.Email"] = credentials.EmailAddress,
-                ["Input.Password"] = credentials.Password,
-                ["Input.ConfirmPassword"] = credentials.Password,
+                [requirePhone ? "Input.Email" : "Email"] = submittedEmail,
                 ["__RequestVerificationToken"] = token
-            });
-            using var registered = await client.PostAsync(Get.Page.System.Setup, form);
+            };
+            if (requirePhone)
+            {
+                fields["Input.Password"] = credentials.Password;
+                fields["Input.ConfirmPassword"] = credentials.Password;
+            }
+            using var form = new FormUrlEncodedContent(fields);
+            using var registered = await client.PostAsync(page, form);
             registered.StatusCode.Should().Be(HttpStatusCode.SeeOther);
             registered.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Login);
         }
         else
         {
             using var registered = await client.PostAsJsonAsync(identity.RegisterController.Register.RoutePattern,
-                new RegisterRequest { Email = credentials.EmailAddress, Password = credentials.Password });
+                new RegisterRequest { Email = submittedEmail, Password = credentials.Password });
             registered.StatusCode.Should().Be(HttpStatusCode.OK);
         }
         var login = new LoginRequest { Email = credentials.EmailAddress, Password = credentials.Password };
@@ -60,6 +185,18 @@ public class InitialSetupTests
         confirmationLink.Should().NotBeNullOrEmpty();
         using var confirmed = await client.GetAsync(new Uri(WebUtility.HtmlDecode(confirmationLink!)).PathAndQuery);
         confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
+        if (configured)
+        {
+            resetCode.Should().NotBeNullOrEmpty();
+            using var previous = await client.PostAsJsonAsync(loginUrl, login);
+            previous.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            login = new LoginRequest { Email = credentials.EmailAddress, Password = CredentialsProvider.GenerateCredentials().Password };
+            using var reset = await client.PostAsJsonAsync(identity.PasswordController.Reset.RoutePattern,
+                new ResetPasswordRequest { Email = login.Email, ResetCode = resetCode!, NewPassword = login.Password });
+            reset.StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+        else
+            resetCode.Should().BeNull();
 
         using var scope = app.Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
@@ -91,7 +228,7 @@ public class InitialSetupTests
 
         var mfaLogin = new LoginRequest
         {
-            Email = credentials.EmailAddress, Password = credentials.Password, TwoFactorCode = TotpUtils.GenerateTotpCode(key)
+            Email = credentials.EmailAddress, Password = login.Password, TwoFactorCode = TotpUtils.GenerateTotpCode(key)
         };
         var finalLoginUrl = useCookies ? loginUrl : identity.LoginController.Login.RoutePattern!;
         using var signedIn = await client.PostAsJsonAsync(finalLoginUrl, mfaLogin);
@@ -109,7 +246,7 @@ public class InitialSetupTests
 
         using var laterSignIn = await client.PostAsJsonAsync(finalLoginUrl, new LoginRequest
         {
-            Email = credentials.EmailAddress, Password = credentials.Password, TwoFactorCode = TotpUtils.GenerateTotpCode(key)
+            Email = credentials.EmailAddress, Password = login.Password, TwoFactorCode = TotpUtils.GenerateTotpCode(key)
         });
         laterSignIn.EnsureSuccessStatusCode();
         (await TicketHasAdminRoleAsync(laterSignIn, app.Services, useCookies)).Should().BeFalse();

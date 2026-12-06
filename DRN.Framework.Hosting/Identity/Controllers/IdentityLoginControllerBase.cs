@@ -145,7 +145,8 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
             return TypedResults.Challenge();
 
         // Apply the same email, phone and account confirmation rules as sign-in.
-        if (!await _signInManager.CanSignInAsync(user))
+        if (!await _signInManager.CanSignInAsync(user) ||
+            !await ConfirmedEmailAuthentication.IsTicketCurrentAsync(HttpContext.RequestServices, user, refreshTicket.Principal))
             return TypedResults.Challenge();
 
         var newPrincipal = await _signInManager.CreateUserPrincipalAsync(user);

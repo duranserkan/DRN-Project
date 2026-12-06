@@ -8,11 +8,35 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Sample.Domain.SampleIdentity.Users;
+using Sample.Hosted.Identity;
+using Sample.Hosted.Settings;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.Auth;
 
 public class DrnSignInManagerTests
 {
+    [Fact]
+    public void Sample_SignIn_Events_Should_Use_The_Sample_Logger_Category()
+    {
+        var logger = Substitute.For<ILogger<SampleSignInManager>>();
+        var services = new ServiceCollection().AddLogging().AddSingleton(logger);
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddSingleton<IUserStore<SampleUser>>(Substitute.For<IUserEmailStore<SampleUser>>());
+        services.AddSingleton(Substitute.For<IUserAdminRepository>());
+        services.AddSingleton(new IdentityConfig());
+        services.AddDrnIdentityApiEndpoints<SampleUser, SampleSignInManager>();
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var manager = scope.ServiceProvider.GetRequiredService<SignInManager<SampleUser>>();
+        var eventId = new EventId(17, "SignInProbe");
+        Func<string, Exception?, string> formatter = (state, _) => state;
+
+        manager.Logger.Log(LogLevel.Information, eventId, "sign-in", null, formatter);
+
+        logger.Received(1).Log(LogLevel.Information, eventId, "sign-in", null, formatter);
+    }
+
     [Fact]
     public void Drn_Identity_Registration_Should_Keep_Host_Manager_Factories()
     {
@@ -342,8 +366,8 @@ public class DrnSignInManagerTests
     [DataInlineUnit("amr", "mfa", true)]
     [DataInlineUnit("completed", "yes", true)]
     [DataInlineUnit("completed", "yes", false)]
-    public async Task SignIn_Should_Map_Additional_TwoFactor_Evidence_And_Ignore_Stored_Markers(
-        string type, string value, bool verified)
+    public async Task Direct_SignIn_Should_Map_Additional_Claims_Without_Invoking_Verification_Hook(
+        string type, string value, bool suppliesMfaClaim)
     {
         var config = new AuthenticationClaimConfig { Subject = new("uid"), Mfa = new(type, value) };
         using var fixture = new SignInFixture(config);
@@ -351,11 +375,11 @@ public class DrnSignInManagerTests
         fixture.FactoryIdentity.AddClaim(new Claim("amr", "mfa"));
 
         await fixture.Manager.SignInWithClaimsAsync(fixture.User, false,
-            verified ? [new Claim("amr", "mfa")] : [new Claim("amr", "pwd")]);
+            suppliesMfaClaim ? [new Claim("amr", "mfa")] : [new Claim("amr", "pwd")]);
 
-        MfaPrincipal.IsCompleted(fixture.Http.User, config).Should().Be(verified);
-        fixture.Manager.VerifiedSignIns.Should().Be(verified ? 1 : 0);
-        fixture.Http.User.HasClaim(type, value).Should().Be(verified);
+        MfaPrincipal.IsCompleted(fixture.Http.User, config).Should().Be(suppliesMfaClaim);
+        fixture.Manager.VerifiedSignIns.Should().Be(0);
+        fixture.Http.User.HasClaim(type, value).Should().Be(suppliesMfaClaim);
         fixture.FactoryIdentity.HasClaim(type, value).Should().BeTrue();
     }
 

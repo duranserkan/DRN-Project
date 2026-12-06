@@ -14,6 +14,7 @@ using Microsoft.Extensions.Options;
 using Sample.Application.Services.SampleIdentity;
 using Sample.Domain.SampleIdentity.Users;
 using Sample.Hosted.Helpers;
+using Sample.Hosted.Identity;
 using Sample.Hosted.Pages.System;
 using Sample.Hosted.Pages.User;
 using Sample.Hosted.Pages.User.Management;
@@ -217,7 +218,9 @@ public class IdentityPagesUnitTests
         users.CreateAsync(Arg.Any<SampleUser>(), "Password!1").Returns(IdentityResult.Success);
         users.GetEmailAsync(Arg.Any<SampleUser>()).Returns(email);
         var http = new DefaultHttpContext();
-        var model = new RegisterModel(users, confirmation)
+        var initialAdmin = new InitialAdminRegistration(new IdentityConfig(), Substitute.For<IUserAdminRepository>(), users, confirmation,
+            Substitute.For<IEmailSender<SampleUser>>());
+        var model = new RegisterModel(users, confirmation, initialAdmin)
         {
             Input = new RegisterInput { Email = email, Password = "Password!1", ConfirmPassword = "Password!1" },
             PageContext = new PageContext { HttpContext = http },
@@ -236,29 +239,30 @@ public class IdentityPagesUnitTests
     [DataInlineUnit("", false, false)]
     [DataInlineUnit("operator@example.test", true, false)]
     [DataInlineUnit("other@example.test", false, true)]
-    public async Task Setup_Should_Reject_An_Unconfigured_Address_Or_Completed_Setup(
+    public async Task Setup_Should_Acknowledge_Even_An_Unconfigured_Address_Or_Completed_Setup(
         string configuredEmail, bool completed, bool formOpen)
     {
         using var users = CreateUserManager();
         var admins = Substitute.For<IUserAdminRepository>();
         admins.IsInitialSetupCompleteAsync().Returns(completed);
-        var model = new SetupModel(new IdentityConfig { InitialSystemAdminEmail = configuredEmail }, admins,
-            users, Substitute.For<IIdentityConfirmationService>())
+        var initialAdmin = new InitialAdminRegistration(new IdentityConfig { InitialSystemAdminEmail = configuredEmail }, admins,
+            users, Substitute.For<IIdentityConfirmationService>(), Substitute.For<IEmailSender<SampleUser>>());
+        var http = new DefaultHttpContext();
+        var model = new SetupModel(initialAdmin)
         {
-            Input = new RegisterInput { Email = "operator@example.test" }
+            Email = "operator@example.test",
+            PageContext = new PageContext { HttpContext = http },
+            TempData = new TempDataDictionary(http, Substitute.For<ITempDataProvider>())
         };
 
         if (formOpen)
-        {
             (await model.OnGetAsync()).Should().BeOfType<PageResult>();
-            (await model.OnPostAsync()).Should().BeOfType<PageResult>();
-            model.ModelState.IsValid.Should().BeFalse();
-        }
         else
-        {
             (await model.OnGetAsync()).Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.Root.Home);
-            (await model.OnPostAsync()).Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.Root.Home);
-        }
+        (await model.OnPostAsync()).Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.User.Login);
+        model.TempData[Get.TempDataKeys.StatusMessage].Should().Be(
+            "If setup instructions are available for this address, check your inbox. Enter any emailed reset code under Forgot password.");
+        await admins.Received(completed ? 1 : 0).GetOrCreateInitialUserAsync("operator@example.test");
         await users.DidNotReceiveWithAnyArgs().CreateAsync(default!, default!);
         await admins.DidNotReceiveWithAnyArgs().GrantInitialSystemAdminAsync(default!);
     }
@@ -303,7 +307,7 @@ public class IdentityPagesUnitTests
     [Fact]
     public void Sample_Identity_PageModels_Should_Initialize_Bound_Inputs_NonNull()
     {
-        var register = new RegisterModel(null!, null!);
+        var register = new RegisterModel(null!, null!, null!);
         var authenticator = new EnableAuthenticator(null!, null!);
         var profileEdit = new ProfileEditModel(Substitute.For<IUserProfileService>(), null!);
         var profilePicture = new ProfilePictureModel(Substitute.For<IProfilePictureService>(), null!, null!);

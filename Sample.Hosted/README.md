@@ -26,9 +26,17 @@ Razor page folders represent navigation. Identity views and their page models re
 
 Every account needs a confirmed email to sign in, including in Development. After registering locally, open the [Sample Mailpit inbox](http://127.0.0.1:6825), choose **Confirm email address**, then **Continue to sign in**. Existing users with an unconfirmed email must confirm before using a previous session or starting MFA setup.
 
-To grant the first `SystemAdmin` role, set `Identity:InitialSystemAdminEmail` to the operator's address. For Docker Compose, set `Identity__InitialSystemAdminEmail` in `.env`. Open `/System/Setup` to create the configured account, or sign in if it already exists. This form also works in apps that omit the public signup page. Confirm the address, enroll an authenticator and sign in with MFA. That sign-in grants the role and closes the setup form. A blank setting disables both the form and the automatic grant.
+To recover a password, open **Forgot password?** on the login page and submit the account email. Select **Enter the emailed code**, enter the email and code, and enter the new password twice. A successful reset returns you to login. Only confirmed accounts receive a code. Sign in with the new password and complete the usual MFA challenge or enrollment.
 
-The grant runs once per Sample identity database. Removing the administrator, deleting the role or changing the configured address keeps setup closed after completion. When upgrading, apply the Sample identity migrations. An existing `SystemAdmin` role marks setup complete even if its last member was removed. If the role itself was deleted before the upgrade, leave the email setting blank to keep automatic promotion disabled.
+For first-administrator setup, set `Identity:InitialSystemAdminEmail` to the operator's address, or set `Identity__InitialSystemAdminEmail` in the Compose `.env`. Sample trims the setting at startup. A blank value disables bootstrap. An invalid nonblank address prevents startup.
+
+1. Open `/System/Setup` and submit the configured address. Every valid submission gets the same acknowledgement. While setup is open, public registration and the register API also reserve this address for the mailbox owner.
+2. For a new or unconfirmed account, follow the confirmation link. Then use **Forgot password?** and **Enter the emailed code** to set a password with the code sent after confirmation. Confirmation clears credentials established on that account before mailbox proof. A previously confirmed operator can continue using their existing password and factors, or use the emailed reset code.
+3. Enroll an authenticator if needed, then sign in with MFA. The first successful MFA sign-in grants `SystemAdmin` and includes the role in that ticket. Setup stays closed after role or account deletion, or a change to the configured address.
+
+When upgrading from v0.10.0, take old Sample instances out of service and apply the Sample identity migration `20261205190000_RecordInitialAdminSetup` before enabling bootstrap. It records completion if the `SystemAdmin` role exists, including an empty role. If the role itself was deleted before migration, leave the email setting blank to keep automatic promotion disabled. The old setup password form has been replaced by the mailbox flow above.
+
+If the earlier setup granted `SystemAdmin` to an unconfirmed account, have its owner confirm the stored address and use the emailed reset code. The account keeps its existing role. Credentials and sessions established before that confirmation are invalidated. Previously confirmed accounts keep their existing sign-in path.
 
 Phone confirmation is optional by default. Set `Identity:RequireConfirmedPhoneNumber` to `true` only if your deployment can verify users' phone numbers. With this setting enabled, users need a confirmed phone number to sign in.
 

@@ -1,6 +1,10 @@
 using DRN.Framework.Utils.Auth.MFA;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
+using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
+using Sample.Domain.SampleIdentity.Users;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 using DRN.Test.Integration.Tests.Sample.Controller.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
@@ -192,14 +196,16 @@ public class LoginPageTests
 
     [Theory]
     [DataInline]
-    public async Task Login_Page_Should_Support_Renamed_UserName_Avoid_Incomplete_Mfa_Loop_And_Accept_Formatted_2Fa_Code(
+    public async Task Login_Page_Should_Issue_First_Admin_Ticket_After_Formatted_2Fa_For_Renamed_User(
         DrnTestContext context)
     {
+        var credentials = CredentialsProvider.GenerateCredentials();
+        context.AddToConfiguration("Identity:InitialSystemAdminEmail", credentials.EmailAddress);
         using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>(
             clientOptions: new() { AllowAutoRedirect = false });
         using var scope = context.CreateScope();
         var manager = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
-        var (user, credentials, authenticatorKey) = await PageTestHelper.CreateMfaUserAsync(manager);
+        var (user, _, authenticatorKey) = await PageTestHelper.CreateMfaUserAsync(manager, credentials);
         (await manager.SetUserNameAsync(user, $"renamed-{Guid.NewGuid():N}")).Succeeded.Should().BeTrue();
         await PageTestHelper.AddRememberedClientCookieAsync(client, scope.ServiceProvider, user);
 
@@ -215,12 +221,22 @@ public class LoginPageTests
         loginResponse.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         var challengePath = loginResponse.Headers.Location!.OriginalString;
         challengePath.Should().StartWith(Get.Page.User.LoginWith2Fa + "?");
+        (await manager.IsInRoleAsync(user, UserRoles.SystemAdmin)).Should().BeFalse();
 
         // Incomplete MFA principal must render Login without bouncing to Home in a redirect loop.
         using var loginDuringMfa = await client.GetAsync(Get.Page.User.Login);
         loginDuringMfa.StatusCode.Should().Be(HttpStatusCode.OK);
 
         token = await PageTestHelper.GetAntiforgeryTokenAsync(client, challengePath);
+        using var invalidFactor = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Login2FaModel.TwoFactorCode"] = "abcdef",
+            ["__RequestVerificationToken"] = token
+        });
+        using var rejected = await client.PostAsync(challengePath, invalidFactor);
+        rejected.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await manager.IsInRoleAsync(user, UserRoles.SystemAdmin)).Should().BeFalse();
+
         var totp = TotpUtils.GenerateTotpCode(authenticatorKey);
         var spacedTotp = $"{totp[..3]} {totp[3..]}";
         using var challengeForm = new FormUrlEncodedContent(new Dictionary<string, string>
@@ -232,6 +248,12 @@ public class LoginPageTests
         using var challengeResponse = await client.PostAsync(Get.Page.User.LoginWith2Fa, challengeForm);
         challengeResponse.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         challengeResponse.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Profile.Details);
+
+        var options = scope.ServiceProvider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(IdentityConstants.ApplicationScheme);
+        var cookies = SetCookieHeaderValue.ParseList(challengeResponse.Headers.GetValues(HeaderNames.SetCookie).ToArray());
+        var issuedCookie = cookies.Single(cookie => cookie.Name.Value == options.Cookie.Name);
+        var ticket = options.TicketDataFormat.Unprotect(issuedCookie.Value.Value!);
+        ticket!.Principal.IsInRole(UserRoles.SystemAdmin).Should().BeTrue();
 
         using var loginAfterMfa = await client.GetAsync(Get.Page.User.Login);
         loginAfterMfa.StatusCode.Should().Be(HttpStatusCode.SeeOther);

@@ -4,6 +4,12 @@ using Microsoft.AspNetCore.Identity;
 
 namespace DRN.Framework.Hosting.Identity;
 
+/// <summary>Checks a host's application cookies and bearer credentials, including the original principal during refresh.</summary>
+public interface IConfirmedEmailTicketValidator<TUser> where TUser : class
+{
+    Task<bool> IsCurrentAsync(TUser user, ClaimsPrincipal principal);
+}
+
 public static class ConfirmedEmailAuthentication
 {
     /// <summary>Require confirmed email for sign-in and previously issued Identity credentials.</summary>
@@ -19,6 +25,9 @@ public static class ConfirmedEmailAuthentication
             WrapIdentityScheme<TUser>(options, IdentityConstants.BearerScheme);
         });
     }
+
+    internal static Task<bool> IsTicketCurrentAsync<TUser>(IServiceProvider services, TUser user, ClaimsPrincipal principal) where TUser : class =>
+        services.GetService<IConfirmedEmailTicketValidator<TUser>>()?.IsCurrentAsync(user, principal) ?? Task.FromResult(true);
 
     private static void WrapIdentityScheme<TUser>(AuthenticationOptions options, string name) where TUser : class
     {
@@ -57,7 +66,8 @@ internal sealed class ConfirmedEmailHandler<TUser, THandler>(IServiceProvider se
 
         var users = services.GetRequiredService<UserManager<TUser>>();
         var user = await users.GetUserAsync(result.Principal);
-        if (user != null && await users.IsEmailConfirmedAsync(user))
+        if (user != null && await users.IsEmailConfirmedAsync(user) &&
+            await ConfirmedEmailAuthentication.IsTicketCurrentAsync(services, user, result.Principal))
             return result;
 
         // Cookie authentication may already have queued sliding or security-stamp renewal for OnStarting.

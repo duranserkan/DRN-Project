@@ -1,4 +1,5 @@
 using DRN.Framework.Hosting.Endpoints;
+using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.SharedKernel;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
@@ -23,7 +24,14 @@ public static class IdentityEmailDelivery
         services.TryAddSingleton<ResendRegistrationEmail>(provider =>
         {
             var queue = provider.GetRequiredService<RegistrationEmailQueue>();
-            return (context, email) => queue.EnqueueAsync<TUser>(context, email, confirmationEndpoint);
+            return (context, email) =>
+            {
+                if (!IdentityApiHelper.IsValidEmail(email))
+                    context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                else if (!queue.TryEnqueue<TUser>(context, email, confirmationEndpoint))
+                    context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                return Task.CompletedTask;
+            };
         });
     }
 

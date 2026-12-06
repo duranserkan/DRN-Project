@@ -113,6 +113,48 @@ public class BoundedWorkQueueTests
     }
 
     [Fact]
+    public async Task Isolated_Timeout_Diagnostics_Should_Hold_Their_Slot_And_Allow_The_Next_Item_To_Run()
+    {
+        var queue = new BoundedWorkQueue<int>(2);
+        var diagnosticStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseDiagnostic = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSecond = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        queue.TryEnqueue(1).Should().BeTrue();
+        queue.TryEnqueue(2).Should().BeTrue();
+        var consumer = queue.RunWithIsolatedTimeoutsAsync(async (item, token) =>
+        {
+            if (item == 1)
+            {
+                try { await Task.Delay(Timeout.Infinite, token); }
+                finally { firstFinished.TrySetResult(); }
+                return;
+            }
+            secondStarted.TrySetResult();
+            await releaseSecond.Task;
+        }, TimeSpan.FromSeconds(1), (_, _) =>
+        {
+            diagnosticStarted.TrySetResult();
+            return releaseDiagnostic.Task;
+        }, CancellationToken.None);
+        try
+        {
+            await Task.WhenAll(diagnosticStarted.Task, firstFinished.Task, secondStarted.Task).WaitAsync(TimeSpan.FromSeconds(5));
+            queue.TryEnqueue(3).Should().BeFalse();
+            queue.Complete();
+            releaseSecond.TrySetResult();
+            await consumer.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            releaseDiagnostic.TrySetResult();
+            releaseSecond.TrySetResult();
+            queue.Complete();
+        }
+    }
+
+    [Fact]
     public async Task Canceling_The_Consumer_Should_Leave_Buffered_Items_For_A_Later_Run()
     {
         var queue = new BoundedWorkQueue<int>(2);

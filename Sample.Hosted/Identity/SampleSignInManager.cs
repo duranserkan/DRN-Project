@@ -9,7 +9,8 @@ public sealed class SampleSignInManager(DrnSignInManagerServices<SampleUser> ser
 {
     protected override async Task OnTwoFactorSignInVerifiedAsync(SampleUser user)
     {
-        if (config.IsInitialAdminEmail(user.Email) && await UserManager.IsEmailConfirmedAsync(user) &&
+        if (config.InitialSystemAdminEmail != null && config.IsInitialAdminEmail(await UserManager.GetEmailAsync(user)) &&
+            await UserManager.IsEmailConfirmedAsync(user) &&
             await CanSignInAsync(user) && !await UserManager.IsLockedOutAsync(user))
             await admins.GrantInitialSystemAdminAsync(user);
     }

@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.SharedKernel.Attributes;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
@@ -14,8 +15,8 @@ public class ResendConfirmationEmailModel(ResendRegistrationEmail? resend = null
     [BindProperty, FromForm, Personal]
     [Display(Name = "Email address")]
     [Required(ErrorMessage = "Enter your email address.")]
-    [StringLength(RegistrationEmailQueue.MaxEmailLength)]
-    [EmailAddress(ErrorMessage = "Enter a valid email address.")]
+    [StringLength(IdentityApiHelper.MaxEmailLength)]
+    [IdentityEmailAddress(ErrorMessage = "Enter a valid email address.")]
     public string Email { get; set; } = string.Empty;
 
     [TempData] public bool ResendRequested { get; set; }
@@ -41,7 +42,14 @@ public class ResendConfirmationEmailModel(ResendRegistrationEmail? resend = null
         if (resend == null) return NotFound();
         if (!ModelState.IsValid) return Page();
 
-        await resend(HttpContext, Email);
+        try { await resend(HttpContext, Email); }
+        catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status503ServiceUnavailable)
+        {
+            // A host-provided delegate may still use the original queue-full signal.
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+        if (Response.StatusCode == StatusCodes.Status503ServiceUnavailable)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
         ResendRequested = true;
         return RedirectToPage();
     }

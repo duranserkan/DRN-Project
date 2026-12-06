@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics.CodeAnalysis;
+using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.SharedKernel.Attributes;
 using Microsoft.AspNetCore.Identity;
 using Sample.Hosted.Settings;
@@ -13,7 +14,8 @@ public class RegisterInput
     private const string PasswordConfirmationErrorMessage = "The password and confirmation password do not match.";
 
     [Personal, PersonalData]
-    [Required] [EmailAddress] public string Email { get; init; } = string.Empty;
+    [Required, StringLength(IdentityApiHelper.MaxEmailLength), IdentityEmailAddress(ErrorMessage = "Enter a valid email address.")]
+    public string Email { get; init; } = string.Empty;
 
     [Required]
     [DataType(DataType.Password)]

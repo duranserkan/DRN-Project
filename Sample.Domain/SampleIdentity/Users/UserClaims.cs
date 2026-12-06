@@ -8,4 +8,5 @@ public abstract class UserClaims
     public const string SlimUI = nameof(SlimUI);
     public const string SwaggerAccess = nameof(SwaggerAccess);
     public const string TestPagesAccess = nameof(TestPagesAccess);
+    public const string InitialAdminCredentialGeneration = nameof(InitialAdminCredentialGeneration);
 }

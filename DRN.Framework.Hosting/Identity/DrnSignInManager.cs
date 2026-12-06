@@ -23,6 +23,7 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
 
     private ClaimsPrincipal? _refreshPrincipal;
     private TUser? _passwordChallengeUser;
+    private readonly AsyncLocal<PendingTwoFactorSignIn?> _twoFactorAttempt = new();
 
     private bool IsMfaEnforced => MfaAuthorization.IsMfaEnforced(
         Context.RequestServices.GetRequiredService<IOptions<AuthorizationOptions>>().Value);
@@ -90,6 +91,49 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
         return new ClaimsPrincipal(identities);
     }
 
+    public override Task<SignInResult> TwoFactorAuthenticatorSignInAsync(string code, bool isPersistent, bool rememberClient) =>
+        CompleteTwoFactorSignInAsync(() => base.TwoFactorAuthenticatorSignInAsync(code, isPersistent, rememberClient));
+
+    public override Task<SignInResult> TwoFactorSignInAsync(string provider, string code, bool isPersistent, bool rememberClient) =>
+        CompleteTwoFactorSignInAsync(() => base.TwoFactorSignInAsync(provider, code, isPersistent, rememberClient));
+
+    public override Task<SignInResult> TwoFactorRecoveryCodeSignInAsync(string recoveryCode) =>
+        CompleteTwoFactorSignInAsync(() => base.TwoFactorRecoveryCodeSignInAsync(recoveryCode));
+
+    private async Task<SignInResult> CompleteTwoFactorSignInAsync(Func<Task<SignInResult>> verify)
+    {
+        // Identity asks for a ticket inside its verifier. Defer that one write until the verifier returns success.
+        var attempt = new PendingTwoFactorSignIn();
+        _twoFactorAttempt.Value = attempt;
+        SignInResult result;
+        try
+        {
+            result = await verify();
+        }
+        finally
+        {
+            _twoFactorAttempt.Value = null;
+        }
+
+        if (result.Succeeded)
+            await attempt.IssueAsync();
+        return result;
+    }
+
+    private sealed class PendingTwoFactorSignIn
+    {
+        private Func<Task>? _issueTicket;
+
+        internal void Capture(Func<Task> issueTicket)
+        {
+            if (Interlocked.CompareExchange(ref _issueTicket, issueTicket, null) != null)
+                throw new InvalidOperationException("Identity supplied multiple tickets for one two-factor sign-in.");
+        }
+
+        internal Task IssueAsync() =>
+            (_issueTicket ?? throw new InvalidOperationException("Identity did not supply a two-factor ticket."))();
+    }
+
     public override async Task SignInWithClaimsAsync(TUser user, AuthenticationProperties? authenticationProperties,
         IEnumerable<Claim> additionalClaims)
     {
@@ -100,11 +144,7 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
         }
 
         var evidence = additionalClaims.ToList();
-        // Identity supplies this additional claim only after successful two-factor sign-in.
-        // It is deliberately not read from the principal factory or an ambient provider principal.
         var mfaMarkers = evidence.Where(claim => claim is { Type: AuthClaimTypes.AuthenticationMethods, Value: MfaClaimValues.Amr }).ToArray();
-        if (mfaMarkers.Length > 0)
-            await OnTwoFactorSignInVerifiedAsync(user);
 
         if (claims.Mfa != MfaClaimConfig.AspNetIdentity)
         {
@@ -116,6 +156,16 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
                     mapped.Properties.Add(property.Key, property.Value);
                 evidence.Add(mapped);
             }
+        }
+
+        if (mfaMarkers.Length > 0 && _twoFactorAttempt.Value is { } attempt)
+        {
+            attempt.Capture(async () =>
+            {
+                await OnTwoFactorSignInVerifiedAsync(user);
+                await base.SignInWithClaimsAsync(user, authenticationProperties, evidence);
+            });
+            return;
         }
 
         await base.SignInWithClaimsAsync(user, authenticationProperties, evidence);

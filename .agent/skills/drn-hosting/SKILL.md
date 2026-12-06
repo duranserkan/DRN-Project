@@ -30,7 +30,7 @@ MFA is enforced globally (including role and named-policy endpoints). Use `[Allo
 
 - Register an effective default or policy-selected auth scheme (exemption allowlists do not select schemes).
 - Call `AddDrnIdentityApiEndpoints<TUser>()` and `AddDrnIdentityMfaPolicies()`. Chain `AddRoles<TRole>()` for late roles. Only custom providers override `ConfigureAuthenticationClaims()`.
-- Attribute-route management and password controllers. Allow anonymous `Forgot` and `Reset`. Recovery and resends use stored addresses. The resend API and form acknowledge before lookup and return 503 when full. Global MFA ignores and skips issuing remembered-client cookies. See the Hosting README for Razor overrides, `ConfigureEmailConfirmation`, delivery and partial MFA expiry.
+- Attribute-route management and password controllers. Allow anonymous `Forgot` and `Reset`. Use `IdentityPasswordRecovery` for browser recovery. Resends share caller limits and return 503 at capacity. The Hosting README covers tenant routing, standalone queue registration, Razor overrides, remembered-client cookies and partial MFA expiry.
 - `ConfigureMFARedirection()` sets local setup and challenge pages (`null` disables redirects). Preserve base renewal callbacks. Use `OnTwoFactorSignInVerifiedAsync` for fresh MFA before ticket issuance.
 - Follow the [return URL checks](../basic-security-checklist/SKILL.md#redirect-destinations). External MFA claims must come from a validating authentication handler. The Hosting README's MFA section owns the mapping requirements.
 

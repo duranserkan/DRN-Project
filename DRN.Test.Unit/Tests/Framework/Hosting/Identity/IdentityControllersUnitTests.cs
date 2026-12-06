@@ -16,6 +16,9 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Sample.Hosted.Controllers.User;
+using Sample.Hosted.Identity;
+using Sample.Hosted.Settings;
+using Sample.Domain.SampleIdentity.Users;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 using IdentitySignInResult = Microsoft.AspNetCore.Identity.SignInResult;
 
@@ -53,7 +56,9 @@ public class IdentityControllersUnitTests
         users.SupportsUserEmail.Returns(true);
         users.CreateAsync(Arg.Any<SampleUser>(), Arg.Any<string>()).Returns(IdentityResult.Success);
         users.GetEmailAsync(Arg.Any<SampleUser>()).Returns(storedEmail);
-        var controller = new SampleIdentityRegisterController
+        var initialAdmin = new InitialAdminRegistration(new IdentityConfig(), Substitute.For<IUserAdminRepository>(), users,
+            confirmation, Substitute.For<IEmailSender<SampleUser>>());
+        var controller = new SampleIdentityRegisterController(initialAdmin)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
         };
@@ -95,7 +100,7 @@ public class IdentityControllersUnitTests
         userManager.GetEmailAsync(user).Returns("stored@example.com");
 
         var httpContext = new DefaultHttpContext { RequestServices = services };
-        var controller = new SampleIdentityRegisterController
+        var controller = new SampleIdentityRegisterController(null!)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };
@@ -108,8 +113,16 @@ public class IdentityControllersUnitTests
         }
         await userManager.DidNotReceiveWithAnyArgs().FindByEmailAsync(default!);
 
-        var tooLong = await controller.ResendConfirmationEmail(new ResendConfirmationEmailRequest { Email = new string('a', 255) });
-        tooLong.Should().BeOfType<ValidationProblem>();
+        var suffix = $"@{new string('d', 60)}.{new string('d', 60)}.{new string('d', 60)}.example.org";
+        string LegacyAddress(int length) => new string('a', length - suffix.Length) + suffix;
+        foreach (var invalid in new[] { "missing-at", "user name@example.com", "Name <user@example.com>", LegacyAddress(257) })
+        {
+            var rejected = await controller.ResendConfirmationEmail(new ResendConfirmationEmailRequest { Email = invalid });
+            rejected.Should().BeOfType<ValidationProblem>();
+        }
+        string[] legacy = [LegacyAddress(255), LegacyAddress(256)];
+        foreach (var address in legacy)
+            (await controller.ResendConfirmationEmail(new ResendConfirmationEmailRequest { Email = address })).Should().BeOfType<Ok>();
         var requests = services.GetRequiredService<RegistrationEmailQueue>().Requests;
         requests.Complete();
         var processed = new List<string>();
@@ -118,7 +131,7 @@ public class IdentityControllersUnitTests
             processed.Add(request.Email);
             (await request.DeliverAsync(httpContext)).Should().BeNull();
         }, Timeout.InfiniteTimeSpan);
-        processed.Should().Equal(addresses);
+        processed.Should().Equal(addresses.Concat(legacy));
         await confirmationService.Received(1).SendConfirmationEmailAsync(
             user, userManager, httpContext, controller.EmailEndpoint, "stored@example.com", false);
         await confirmationService.DidNotReceive().SendConfirmationEmailAsync(
@@ -142,7 +155,7 @@ public class IdentityControllersUnitTests
 
         var http = new DefaultHttpContext { RequestServices = services };
         var queue = new RegistrationEmailQueue();
-        await queue.EnqueueAsync<SampleUser>(http, "caller@example.com", new ApiEndpoint(typeof(SampleIdentityRegisterController), "ConfirmEmail"));
+        queue.TryEnqueue<SampleUser>(http, "caller@example.com", new ApiEndpoint(typeof(SampleIdentityRegisterController), "ConfirmEmail")).Should().BeTrue();
         queue.Requests.Complete();
         string? warning = null;
         await queue.Requests.RunAsync(async (request, _) => { warning = await request.DeliverAsync(http); }, Timeout.InfiniteTimeSpan);
@@ -273,14 +286,17 @@ public class IdentityControllersUnitTests
     }
 
     [Theory]
-    [DataInlineUnit]
-    public async Task Refresh_Should_Challenge_When_The_Account_Can_No_Longer_Sign_In(DrnTestContextUnit services)
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Refresh_Should_Challenge_When_The_Account_Or_Original_Ticket_Is_Ineligible(DrnTestContextUnit services, bool canSignIn)
     {
         using var userManager = CreateUserManager();
         var signInManager = CreateSignInManager(userManager);
         var protector = new TicketDataFormat(new EphemeralDataProtectionProvider().CreateProtector("refresh-test"));
         var bearerMonitor = Substitute.For<IOptionsMonitor<BearerTokenOptions>>();
         bearerMonitor.Get(Arg.Any<string>()).Returns(new BearerTokenOptions { RefreshTokenProtector = protector });
+        var validator = Substitute.For<IConfirmedEmailTicketValidator<SampleUser>>();
+        services.ServiceCollection.AddSingleton(validator);
         services.ServiceCollection.AddSingleton(signInManager);
         services.ServiceCollection.AddSingleton(TimeProvider.System);
         services.ServiceCollection.AddSingleton(bearerMonitor);
@@ -291,7 +307,8 @@ public class IdentityControllersUnitTests
         var user = new SampleUser { Id = "u1" };
         var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id)], IdentityConstants.BearerScheme));
         signInManager.ValidateSecurityStampAsync(Arg.Any<ClaimsPrincipal?>()).Returns(user);
-        signInManager.CanSignInAsync(user).Returns(false);
+        signInManager.CanSignInAsync(user).Returns(canSignIn);
+        validator.IsCurrentAsync(user, Arg.Any<ClaimsPrincipal>()).Returns(false);
         var refreshToken = protector.Protect(new AuthenticationTicket(principal,
             new AuthenticationProperties { ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(5) }, $"{IdentityConstants.BearerScheme}:RefreshToken"));
         var controller = new SampleIdentityLoginController
@@ -303,6 +320,7 @@ public class IdentityControllersUnitTests
 
         result.Should().BeOfType<ChallengeHttpResult>();
         await signInManager.Received(1).CanSignInAsync(user);
+        await validator.Received(canSignIn ? 1 : 0).IsCurrentAsync(user, Arg.Any<ClaimsPrincipal>());
         await signInManager.DidNotReceive().CreateUserPrincipalAsync(Arg.Any<SampleUser>());
     }
 

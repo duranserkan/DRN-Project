@@ -59,7 +59,7 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
         var emailStore = (IUserEmailStore<TUser>)_userStore;
         var email = registration.Email;
 
-        if (string.IsNullOrEmpty(email) || !IdentityApiHelper.EmailAddressAttribute.IsValid(email))
+        if (!IdentityApiHelper.IsValidEmail(email))
             return IdentityApiHelper.CreateValidationProblem(IdentityResult.Failed(userManager.ErrorDescriber.InvalidEmail(email)));
 
         var user = new TUser();
@@ -110,33 +110,31 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
             return false;
         }
 
-        IdentityResult result;
+        return (await ConfirmAccountEmailAsync(userManager, user, code, changedEmail)).Succeeded;
+    }
 
+    /// <summary>Applies a decoded confirmation or change token through the host's account policy.</summary>
+    protected virtual async Task<IdentityResult> ConfirmAccountEmailAsync(UserManager<TUser> userManager, TUser user, string code, string? changedEmail)
+    {
         if (string.IsNullOrEmpty(changedEmail))
-            result = await userManager.ConfirmEmailAsync(user, code);
-        else
-        {
-            // As with Identity UI, email and username are one and the same. So when we update the email,
-            // we need to update the username.
-            result = await userManager.ChangeEmailAsync(user, changedEmail, code);
-            if (result.Succeeded)
-                result = await userManager.SetUserNameAsync(user, changedEmail);
-        }
+            return await userManager.ConfirmEmailAsync(user, code);
 
-        return result.Succeeded;
+        var result = await userManager.ChangeEmailAsync(user, changedEmail, code);
+        return result.Succeeded ? await userManager.SetUserNameAsync(user, changedEmail) : result;
     }
 
     [HttpPost(nameof(ResendConfirmationEmail))]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
-    public virtual async Task<IResult> ResendConfirmationEmail([FromBody] ResendConfirmationEmailRequest resendRequest)
+    public virtual Task<IResult> ResendConfirmationEmail([FromBody] ResendConfirmationEmailRequest resendRequest)
     {
-        if (resendRequest.Email is not { Length: > 0 and <= RegistrationEmailQueue.MaxEmailLength })
-            return IdentityApiHelper.CreateValidationProblem("InvalidEmail", "Enter a valid email address.");
+        if (!IdentityApiHelper.IsValidEmail(resendRequest.Email))
+            return Task.FromResult<IResult>(IdentityApiHelper.CreateValidationProblem("InvalidEmail", "Enter a valid email address."));
 
         var queue = HttpContext.RequestServices.GetRequiredService<RegistrationEmailQueue>();
-        await queue.EnqueueAsync<TUser>(HttpContext, resendRequest.Email, EmailEndpoint);
-        return TypedResults.Ok();
+        return Task.FromResult<IResult>(queue.TryEnqueue<TUser>(HttpContext, resendRequest.Email, EmailEndpoint)
+            ? TypedResults.Ok()
+            : TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable));
     }
 }

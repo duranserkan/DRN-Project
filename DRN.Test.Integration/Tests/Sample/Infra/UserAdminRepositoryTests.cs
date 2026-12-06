@@ -10,6 +10,21 @@ public class UserAdminRepositoryTests
 {
     [Theory]
     [DataInline]
+    public async Task Concurrent_Setup_Submissions_Should_Share_A_Passwordless_Account(DrnTestContext context)
+    {
+        context.ServiceCollection.AddSampleInfraServices();
+        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        using var first = context.CreateScope();
+        using var second = context.CreateScope();
+        var email = CredentialsProvider.GenerateCredentials().EmailAddress;
+        var accounts = await Task.WhenAll(first.ServiceProvider.GetRequiredService<IUserAdminRepository>().GetOrCreateInitialUserAsync(email),
+            second.ServiceProvider.GetRequiredService<IUserAdminRepository>().GetOrCreateInitialUserAsync(email));
+        accounts.Should().OnlyContain(user => user != null && user.Email == email && user.PasswordHash == null && !user.EmailConfirmed);
+        accounts[0]!.Id.Should().Be(accounts[1]!.Id);
+    }
+
+    [Theory]
+    [DataInline]
     public async Task Concurrent_Grants_Should_Complete_Once(DrnTestContext context)
     {
         context.ServiceCollection.AddSampleInfraServices();
@@ -26,9 +41,17 @@ public class UserAdminRepositoryTests
         await Task.WhenAll(first.ServiceProvider.GetRequiredService<IUserAdminRepository>().GrantInitialSystemAdminAsync(firstUser),
             second.ServiceProvider.GetRequiredService<IUserAdminRepository>().GrantInitialSystemAdminAsync(secondUser));
 
-        (await firstUsers.GetUsersInRoleAsync(UserRoles.SystemAdmin)).Should().ContainSingle();
+        var administrator = (await firstUsers.GetUsersInRoleAsync(UserRoles.SystemAdmin)).Should().ContainSingle().Which;
         var db = first.ServiceProvider.GetRequiredService<SampleIdentityContext>();
         (await db.Set<InitialAdminSetup>().CountAsync()).Should().Be(1);
+
+        using var afterGrant = context.CreateScope();
+        var users = afterGrant.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        (await users.DeleteAsync((await users.FindByIdAsync(administrator.Id))!)).Succeeded.Should().BeTrue();
+        var replacement = new SampleUser { UserName = administrator.Email, Email = administrator.Email, EmailConfirmed = true };
+        (await users.CreateAsync(replacement)).Succeeded.Should().BeTrue();
+        await afterGrant.ServiceProvider.GetRequiredService<IUserAdminRepository>().GrantInitialSystemAdminAsync(replacement);
+        (await users.IsInRoleAsync(replacement, UserRoles.SystemAdmin)).Should().BeFalse();
     }
 
     [Theory]

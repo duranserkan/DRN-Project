@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Services;
@@ -9,6 +10,7 @@ using Microsoft.AspNetCore.Identity.UI.Services;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 
@@ -251,21 +253,52 @@ public class SmtpEmailDeliveryTests
     }
 
     [Fact]
-    public async Task Registration_Email_Queue_Should_Reject_Overflow_With_Service_Unavailable()
+    public async Task Pending_Resends_Should_Coalesce_Within_The_Store_And_Share_One_Caller_Limit()
     {
-        var queue = new RegistrationEmailQueue();
+        var queue = new RegistrationEmailQueue(Options.Create(new IdentityConfirmationOptions { ResendTenantRouteParameter = "tenant" }));
         var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
         var http = new DefaultHttpContext();
-        http.Request.Scheme = "https";
         http.Request.Host = new HostString("example.test");
         http.Request.PathBase = "/gateway";
+        http.Request.RouteValues["tenant"] = "east";
+        const string email = "pending@example.test";
+        queue.TryEnqueue<IdentityUser>(http, email, endpoint).Should().BeTrue();
+        queue.TryEnqueue<IdentityUser>(http, email.ToUpperInvariant(), endpoint).Should().BeTrue();
+        http.Request.RouteValues["tenant"] = "west";
+        queue.TryEnqueue<IdentityUser>(http, email, endpoint).Should().BeTrue();
+        queue.TryEnqueue<SampleUser>(http, email, endpoint).Should().BeTrue();
+        foreach (var name in new[] { "four", "five", "suppressed" })
+            queue.TryEnqueue<IdentityUser>(http, $"{name}@example.test", endpoint).Should().BeTrue();
+        http.Connection.RemoteIpAddress = System.Net.IPAddress.Loopback;
+        queue.TryEnqueue<IdentityUser>(http, "other-caller@example.test", endpoint).Should().BeTrue();
 
-        for (var i = 0; i < 128; i++)
-            await queue.EnqueueAsync<IdentityUser>(http, $"pending-{i}@example.test", endpoint);
+        queue.Requests.Complete();
+        var items = new List<(string?, string)>();
+        await queue.Requests.RunAsync((request, _) =>
+        {
+            items.Add((request.Key.Tenant, request.Email));
+            return Task.CompletedTask;
+        }, Timeout.InfiniteTimeSpan);
+        items.Should().Equal(("east", email), ("west", email), ("west", email), ("west", "four@example.test"),
+            ("west", "five@example.test"), ("west", "other-caller@example.test"));
+    }
 
-        Func<Task> overflow = () => queue.EnqueueAsync<IdentityUser>(http, "overflow@example.test", endpoint);
-        var error = await overflow.Should().ThrowAsync<BadHttpRequestException>();
-        error.Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+    [Fact]
+    public void Full_Queue_Should_Return_Capacity_Pressure_Even_When_The_Tenant_Is_Missing()
+    {
+        var queue = new RegistrationEmailQueue(Options.Create(new IdentityConfirmationOptions { ResendTenantRouteParameter = "tenant" }));
+        var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
+        var http = new DefaultHttpContext();
+        const string email = "pending@example.test";
+        queue.TryEnqueue<IdentityUser>(http, email, endpoint).Should().BeTrue();
+        for (var i = 1; i <= 128; i++)
+        {
+            http.Connection.RemoteIpAddress = System.Net.IPAddress.Parse($"192.0.2.{i}");
+            http.Request.RouteValues["tenant"] = $"tenant-{i}";
+            queue.TryEnqueue<IdentityUser>(http, email, endpoint).Should().BeTrue();
+        }
+        http.Request.RouteValues.Clear();
+        queue.TryEnqueue<IdentityUser>(http, email, endpoint).Should().BeFalse();
     }
 
     [Theory]
@@ -274,6 +307,8 @@ public class SmtpEmailDeliveryTests
     [DataInlineUnit(false, "scoped")]
     [DataInlineUnit(false, "factory")]
     [DataInlineUnit(false, "warning")]
+    [DataInlineUnit(false, "disposal")]
+    [DataInlineUnit(false, "stalled-disposal")]
     public async Task Stalled_Resend_Should_Keep_Its_Scope_Without_Blocking_The_Queue_Or_Shutdown(bool stopDuringDelivery, string diagnosticFailure)
     {
         using var settings = diagnosticFailure == "scoped" ? SettingsProvider.Development() : null;
@@ -283,8 +318,9 @@ public class SmtpEmailDeliveryTests
         services.Configure<IdentityConfirmationOptions>(options =>
             options.ResendDeliveryTimeout = stopDuringDelivery ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(1));
         services.AddIdentityCore<IdentityUser>();
-        var workerLog = Substitute.For<ILogger>();
-        workerLog.IsEnabled(LogLevel.Warning).Returns(true);
+        var workerLog = new DeliveryTestLogger();
+        var disposalStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseDiagnostics = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var loggerFactory = Substitute.For<ILoggerFactory>();
         loggerFactory.CreateLogger(Arg.Any<string>()).Returns(workerLog);
         services.AddSingleton(loggerFactory);
@@ -296,9 +332,23 @@ public class SmtpEmailDeliveryTests
         {
             services.AddScoped<IScopedLog>(scope =>
             {
-                var log = Substitute.For<IScopedLog>();
+                var log = Substitute.For<IScopedLog, IAsyncDisposable>();
                 if (scope.GetRequiredService<IHttpContextAccessor>().HttpContext != null) return log;
                 if (diagnosticFailure == "factory") throw new InvalidOperationException("Diagnostics require a request.");
+                if (diagnosticFailure == "disposal")
+                {
+                    ((IAsyncDisposable)log).DisposeAsync().Returns(ValueTask.FromException(new InvalidOperationException("Diagnostics scope failed.")));
+                    return log;
+                }
+                if (diagnosticFailure == "stalled-disposal")
+                {
+                    ((IAsyncDisposable)log).DisposeAsync().Returns(_ =>
+                    {
+                        disposalStarted.TrySetResult();
+                        return new ValueTask(releaseDiagnostics.Task);
+                    });
+                    return log;
+                }
                 log.When(s => s.AddWarning(Arg.Any<string>(), Arg.Any<Exception?>()))
                     .Do(_ => throw new InvalidOperationException("Warning sink unavailable."));
                 return log;
@@ -349,13 +399,17 @@ public class SmtpEmailDeliveryTests
                 http.Request.Host = new HostString("second.example.test");
                 await resend(http, email);
                 await second.Task.WaitAsync(limit);
-                var loggedMessages = workerLog.ReceivedCalls().Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
-                    .Select(call => call.GetArguments()[2]?.ToString()).ToArray();
+                if (diagnosticFailure == "stalled-disposal")
+                {
+                    await disposalStarted.Task.WaitAsync(limit);
+                    await worker.StopAsync(CancellationToken.None).WaitAsync(limit);
+                    releaseDiagnostics.TrySetException(new InvalidOperationException("Diagnostic disposer failed."));
+                }
+                var warning = await workerLog.TimeoutWarning.Task.WaitAsync(limit);
                 if (diagnosticFailure == "scoped")
-                    loggedMessages.Should().ContainSingle(message =>
-                        message != null && message.Contains("Queued confirmation email delivery timed out.") && message.Contains(nameof(TimeoutException)));
+                    warning.Should().Contain(nameof(TimeoutException));
                 else
-                    loggedMessages.Should().ContainSingle(message => message == "Queued confirmation email delivery timed out.");
+                    warning.Should().Be("Queued confirmation email delivery timed out.");
             }
             await worker.StopAsync(CancellationToken.None).WaitAsync(limit);
             stalled.RequestAborted.IsCancellationRequested.Should().BeTrue();
@@ -365,6 +419,7 @@ public class SmtpEmailDeliveryTests
         finally
         {
             release.TrySetResult();
+            releaseDiagnostics.TrySetResult();
             await worker.StopAsync(CancellationToken.None).WaitAsync(limit);
         }
         await firstDisposed.Task.WaitAsync(limit);
@@ -423,13 +478,13 @@ public class SmtpEmailDeliveryTests
     }
 
     [Fact]
-    public async Task Worker_Should_Continue_After_Scope_Or_Logger_Failure()
+    public async Task Worker_Should_Continue_After_Async_Disposal_And_Logger_Failure()
     {
         var services = new ServiceCollection();
         var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
         IdentityEmailDelivery.RegisterFallbackWithConfirmationViews<IdentityUser>(services, endpoint);
         services.AddIdentityCore<IdentityUser>();
-        var workerLog = new FailingOnceLogger();
+        var workerLog = new DeliveryTestLogger(failFirst: true);
         var loggerFactory = Substitute.For<ILoggerFactory>();
         loggerFactory.CreateLogger(Arg.Any<string>()).Returns(workerLog);
         services.AddSingleton(loggerFactory);
@@ -441,22 +496,31 @@ public class SmtpEmailDeliveryTests
             var store = Substitute.For<IUserEmailStore<IdentityUser>>();
             store.FindByEmailAsync(email.ToUpperInvariant(), Arg.Any<CancellationToken>()).Returns(user);
             store.GetEmailAsync(user, Arg.Any<CancellationToken>()).Returns(email);
-            if (origin == "first.example.test")
-                store.When(s => s.Dispose()).Do(_ => throw new InvalidOperationException("Scope disposal failed."));
             return store;
         });
         var received = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var confirmation = Substitute.For<IIdentityConfirmationService>();
-        confirmation.SendConfirmationEmailAsync(Arg.Any<IdentityUser>(), Arg.Any<UserManager<IdentityUser>>(), Arg.Any<HttpContext>(), endpoint, email)
-            .Returns(call =>
-            {
-                var user = call.Arg<IdentityUser>();
-                if (user.Id == "first.example.test")
-                    return Task.FromException(new SmtpDeliveryException(SmtpDeliveryStage.Send));
-                received.TrySetResult(user.Id);
-                return Task.CompletedTask;
-            });
-        services.AddSingleton(confirmation);
+        var firstAttempts = 0;
+        var retried = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        services.AddScoped<IIdentityConfirmationService>(scope =>
+        {
+            var confirmation = Substitute.For<IIdentityConfirmationService, IAsyncDisposable>();
+            var host = scope.GetRequiredService<IHttpContextAccessor>().HttpContext!.Request.Host.Host;
+            if (host == "first.example.test")
+                ((IAsyncDisposable)confirmation).DisposeAsync().Returns(ValueTask.FromException(new InvalidOperationException(email)));
+            confirmation.SendConfirmationEmailAsync(Arg.Any<IdentityUser>(), Arg.Any<UserManager<IdentityUser>>(), Arg.Any<HttpContext>(), endpoint, email)
+                .Returns(call =>
+                {
+                    var user = call.Arg<IdentityUser>();
+                    if (user.Id == "first.example.test")
+                    {
+                        if (Interlocked.Increment(ref firstAttempts) == 2) retried.SetResult();
+                        return Task.FromException(new SmtpDeliveryException(SmtpDeliveryStage.Send));
+                    }
+                    received.TrySetResult(user.Id);
+                    return Task.CompletedTask;
+                });
+            return confirmation;
+        });
         await using var provider = services.BuildServiceProvider();
 
         var worker = provider.GetServices<IHostedService>().OfType<RegistrationEmailWorker>().Single();
@@ -472,6 +536,10 @@ public class SmtpEmailDeliveryTests
             }
             (await received.Task.WaitAsync(TimeSpan.FromSeconds(10))).Should().Be("second.example.test");
             workerLog.Messages.Should().ContainSingle(message => message == "The queued confirmation email could not be processed.");
+            workerLog.Messages.Should().NotContain(message => message != null && message.Contains(email));
+            http.Request.Host = new HostString("first.example.test");
+            await resend(http, email);
+            await retried.Task.WaitAsync(TimeSpan.FromSeconds(10));
         }
         finally
         {
@@ -479,18 +547,22 @@ public class SmtpEmailDeliveryTests
         }
     }
 
-    private sealed class FailingOnceLogger : ILogger
+    private sealed class DeliveryTestLogger(bool failFirst = false) : ILogger
     {
         private int _calls;
-        public List<string?> Messages { get; } = [];
+        public ConcurrentQueue<string> Messages { get; } = new();
+        public TaskCompletionSource<string> TimeoutWarning { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Warning;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
-            if (Interlocked.Increment(ref _calls) == 1)
+            if (failFirst && Interlocked.Increment(ref _calls) == 1)
                 throw new InvalidOperationException("Logger sink unavailable.");
-            Messages.Add(formatter(state, exception));
+            var message = formatter(state, exception);
+            Messages.Enqueue(message);
+            if (message.Contains("Queued confirmation email delivery timed out."))
+                TimeoutWarning.TrySetResult(message);
         }
     }
 }

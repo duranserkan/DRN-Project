@@ -19,9 +19,9 @@ internal static class PageTestHelper
     }
 
     public static async Task<(SampleUser User, TestUserCredentials Credentials, string AuthenticatorKey)> CreateMfaUserAsync(
-        UserManager<SampleUser> manager)
+        UserManager<SampleUser> manager, TestUserCredentials? credentials = null)
     {
-        var credentials = CredentialsProvider.GenerateCredentials();
+        credentials ??= CredentialsProvider.GenerateCredentials();
         var user = new SampleUser
         {
             UserName = credentials.EmailAddress, Email = credentials.EmailAddress,
@@ -60,6 +60,11 @@ internal static class PageTestHelper
                 response.RequestMessage?.RequestUri?.ToString() ?? pagePath,
                 (int)response.StatusCode, response.ReasonPhrase, excerpt);
         }
+        return ReadAntiforgeryToken(html);
+    }
+
+    public static string ReadAntiforgeryToken(string html)
+    {
         const string tokenName = "__RequestVerificationToken";
         var nameIndex = html.IndexOf($"name=\"{tokenName}\"", StringComparison.Ordinal);
         nameIndex.Should().BeGreaterThanOrEqualTo(0);

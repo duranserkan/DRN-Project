@@ -1,0 +1,7 @@
+@using System.Globalization
+@using Microsoft.AspNetCore.Mvc
+@model string
+<div lang="@CultureInfo.CurrentUICulture.Name" data-culture="@CultureInfo.CurrentCulture.Name">
+    <a href="@Model">@(CultureInfo.CurrentUICulture.Name == "tr" ? "E-postayı doğrula" : "Confirm email")</a>
+    <a href="@Url.Page("/User/Login", new { area = "" })">Login</a>
+</div>
