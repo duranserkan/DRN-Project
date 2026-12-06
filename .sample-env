@@ -17,6 +17,8 @@ Smtp__Host=
 Smtp__Port=587
 Smtp__FromAddress=
 Smtp__Security=StartTls
+Smtp__Username=
+Smtp__Password=
 
 # Optional Docker registry prefix (e.g. registry.hub.docker.com/ or local registry)
 DOCKER_REGISTRY=

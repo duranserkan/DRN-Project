@@ -34,7 +34,7 @@ Set the relay and sender in `.env`, then start the stack:
 docker compose up -d --build
 ```
 
-The [root Compose stack](../docker-compose.yml) runs `Sample.Hosted` with PostgreSQL, RabbitMQ, and Graylog. The template includes working, public local development credentials and keys. No manual secret generation is needed for disposable local data.
+The [root Compose stack](../docker-compose.yml) runs `Sample.Hosted` with the services from [Docker/Infra](Infra/docker-compose.yml). The template includes public local development credentials and keys. Set the relay host and sender before validating or starting this stack.
 
 The copy command preserves an existing `.env`. Existing installations should edit their current file and follow the [migration guidance](#existing-data-and-migration).
 
