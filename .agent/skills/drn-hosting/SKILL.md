@@ -14,7 +14,7 @@ For `DRNHOSTING001`/`002`, `DRNAUTHORIZATION001`, and contract diagnostics, see 
 ## DrnProgramBase Pattern
 
 - Derive from `DrnProgramBase<TProgram>` implementing `IDrnProgram` and `AddServicesAsync`. Every derived program class must end with the case-sensitive suffix `Program` (`DRNHOSTING002`).
-- Use public and protected override hooks only. `DrnProgramActions` exposes `ApplicationBuilderCreatedAsync` and `ApplicationValidatedAsync`.
+- `DrnProgramActions` exposes `ApplicationBuilderCreatedAsync`, `ApplicationBuiltAsync` and `ApplicationValidatedAsync`. Use public and protected hooks.
 - Configure Source-Known epoch and minimum UTC before startup or first ID/epoch use. Temporary hosts and `SkipValidation` never bypass time validation. Temporary apps skip endpoint validation and accessor population, run service validation and `ApplicationValidatedAsync`, and return without starting.
 - Use explicit `DrnDevelopmentSettings` flags for tests. Never weaken runtime checks with environment branches. [DRN testing](../drn-testing/SKILL.md)
 - Runtime response compression and startup static-asset pre-warming are removed in v0.11.0 (removed `ConfigureResponseCompressionOptions`, `ConfigureCompressionProviders`, `ConfigureBrotliCompressionLevel`, `ConfigureGzipCompressionLevel`, `StaticAssetWarmService`, and `IViteManifest.WarmReport`). Precompress static assets during the frontend build.
