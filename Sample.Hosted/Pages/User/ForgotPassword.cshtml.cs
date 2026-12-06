@@ -11,7 +11,7 @@ namespace Sample.Hosted.Pages.User;
 public class ForgotPasswordModel : PageModel
 {
     [BindProperty, FromForm, Required, Personal, PersonalData]
-    [StringLength(IdentityApiHelper.MaxEmailLength), IdentityEmailAddress(ErrorMessage = "Enter a valid email address.")]
+    [StringLength(IdentityApiHelper.MaxEmailLength), IdentityEmailAddress]
     [Display(Name = "Email address")]
     public string Email { get; set; } = string.Empty;
 

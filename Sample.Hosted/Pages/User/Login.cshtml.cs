@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
 using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
@@ -116,8 +117,14 @@ public class LoginModel(
             {
                 if (admission == IdentityEmailAdmission.QueueUnavailable)
                 {
+                    const string detail = "We couldn't queue the confirmation email. Try signing in again later.";
+                    if (Request.Headers["HX-Request"] is ["true"])
+                    {
+                        ScopeContext.Problem.Detail = detail;
+                        return StatusCode(StatusCodes.Status503ServiceUnavailable);
+                    }
                     Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-                    ModelState.AddModelError(string.Empty, "We couldn't queue the confirmation email. Try signing in again later.");
+                    ModelState.AddModelError(string.Empty, detail);
                 }
                 else
                 {
@@ -160,17 +167,20 @@ public class LoginModel(
 
 public class LoginInput
 {
+    // Preserve the form reader's existing 4 MiB limit for accounts registered with longer passwords.
+    private const int MaxPasswordLength = 4 * 1024 * 1024;
     public string? ReturnUrl { get; set; }
 
     [Required]
-    [EmailAddress]
+    [StringLength(IdentityApiHelper.MaxEmailLength), IdentityEmailAddress]
     [Personal, PersonalData]
-    public string Email { get; init; } = null!;
+    public string Email { get; init; } = string.Empty;
 
     [Required]
     [DataType(DataType.Password)]
+    [StringLength(MaxPasswordLength)]
     [Sensitive]
-    public string Password { get; init; } = null!;
+    public string Password { get; init; } = string.Empty;
 
     [Display(Name = "Remember me?")]
     public bool RememberMe { get; init; }

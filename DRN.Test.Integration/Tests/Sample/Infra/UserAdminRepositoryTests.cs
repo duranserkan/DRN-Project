@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Sample.Domain.SampleIdentity.Users;
 using Sample.Infra;
 using Sample.Infra.Databases.SampleIdentity;
+using Sample.Infra.Databases.SampleIdentity.Repositories;
 
 namespace DRN.Test.Integration.Tests.Sample.Infra;
 
@@ -56,7 +57,7 @@ public class UserAdminRepositoryTests
         using var lockScope = context.CreateScope();
         var lockDb = lockScope.ServiceProvider.GetRequiredService<SampleIdentityContext>();
         await using var heldLock = await lockDb.Database.BeginTransactionAsync();
-        await lockDb.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock({0})", 0x53414D504C454144L);
+        await lockDb.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock({0})", UserAdminRepository.BootstrapLockId);
         var postGrantLookup = await afterGrant.ServiceProvider.GetRequiredService<IUserAdminRepository>()
             .GetOrCreateInitialUserAsync("after-grant@example.test").WaitAsync(TimeSpan.FromSeconds(2));
         postGrantLookup.Should().BeNull();

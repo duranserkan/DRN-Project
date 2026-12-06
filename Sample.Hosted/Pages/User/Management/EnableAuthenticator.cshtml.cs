@@ -13,7 +13,8 @@ using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 namespace Sample.Hosted.Pages.User.Management;
 
 [Authorize(IdentityMfaPolicy.BrowserEnrollment)]
-public class EnableAuthenticator(SignInManager<SampleUser> signInManager, UserManager<SampleUser> userManager) : PageModel
+public class EnableAuthenticator(SignInManager<SampleUser> signInManager, UserManager<SampleUser> userManager,
+    IOptions<AuthorizationOptions> authorization, AuthenticationClaimConfig claims) : PageModel
 {
     private static readonly Uri TotpBaseUri = new UriBuilder("otpauth", "totp").Uri;
 
@@ -24,6 +25,7 @@ public class EnableAuthenticator(SignInManager<SampleUser> signInManager, UserMa
     [Sensitive] public string[] RecoveryCodes { get; set; } = [];
     [Sensitive(false, Justification = "Recovery code availability flag.")]
     public bool HasRecoveryCodes => RecoveryCodes.Length > 0;
+    public bool SetupCompleted { get; private set; }
 
     public async Task<IActionResult> OnGetAsync()
     {
@@ -49,7 +51,7 @@ public class EnableAuthenticator(SignInManager<SampleUser> signInManager, UserMa
         if (!ModelState.IsValid)
             return await LoadSharedKeyAndQrCodeUriAsync(user);
 
-        var verificationCode = QrCodeVerify.Code.Replace(" ", string.Empty).Replace("-", string.Empty);
+        var verificationCode = PageModelExtensions.NormalizeAuthenticatorCode(QrCodeVerify.Code);
         var is2FaTokenValid = await userManager.VerifyTwoFactorTokenAsync(user, userManager.Options.Tokens.AuthenticatorTokenProvider, verificationCode);
 
         if (!is2FaTokenValid)
@@ -61,21 +63,13 @@ public class EnableAuthenticator(SignInManager<SampleUser> signInManager, UserMa
         var enableResult = await userManager.SetTwoFactorEnabledAsync(user, true);
         if (!enableResult.Succeeded)
         {
-            var hasError = false;
-            foreach (var error in enableResult.Errors)
-            {
-                ModelState.AddModelError(string.Empty, error.Description);
-                hasError = true;
-            }
-
-            if (!hasError)
-                ModelState.AddModelError(string.Empty, "Unable to enable two-factor authentication. Please try again.");
-
+            this.AddIdentityErrors(enableResult, "Unable to enable two-factor authentication. Please try again.");
             return await LoadSharedKeyAndQrCodeUriAsync(user);
         }
 
         var recoveryCodes = await userManager.GenerateNewTwoFactorRecoveryCodesAsync(user, 10);
         RecoveryCodes = recoveryCodes?.ToArray() ?? [];
+        SetupCompleted = true;
 
         await signInManager.SignOutAsync();
 
@@ -84,10 +78,8 @@ public class EnableAuthenticator(SignInManager<SampleUser> signInManager, UserMa
 
     private async Task<bool> CanManageAsync(SampleUser user)
     {
-        var services = HttpContext.RequestServices;
-        var config = services.GetRequiredService<AuthenticationClaimConfig>();
-        var enforced = MfaAuthorization.IsMfaEnforced(services.GetRequiredService<IOptions<AuthorizationOptions>>().Value);
-        return IdentityMfaPolicy.CanManage(User, await userManager.GetTwoFactorEnabledAsync(user), enforced, config);
+        var enforced = MfaAuthorization.IsMfaEnforced(authorization.Value);
+        return IdentityMfaPolicy.CanManage(User, await userManager.GetTwoFactorEnabledAsync(user), enforced, claims);
     }
 
     public string GenerateQrCodeImageAsBase64()
@@ -95,7 +87,7 @@ public class EnableAuthenticator(SignInManager<SampleUser> signInManager, UserMa
         using var qrGenerator = new QRCodeGenerator();
         using var qrCodeData = qrGenerator.CreateQrCode(AuthenticatorUri, QRCodeGenerator.ECCLevel.Q);
 
-        var qrCode = new Base64QRCode(qrCodeData);
+        using var qrCode = new Base64QRCode(qrCodeData);
 
         return qrCode.GetGraphic(20);
     }

@@ -6,8 +6,9 @@ using Sample.Domain.SampleIdentity.Users;
 namespace Sample.Hosted.Identity;
 
 [Scoped<IConfirmedEmailTicketValidator<SampleUser>>(tryAdd: false)]
-public sealed class InitialAdminTicketValidator(IUserAdminRepository admins) : IConfirmedEmailTicketValidator<SampleUser>
+public sealed class InitialAdminTicketValidator(IUserAdminRepository admins, IHttpContextAccessor? accessor = null) : IConfirmedEmailTicketValidator<SampleUser>
 {
     public Task<bool> IsCurrentAsync(SampleUser user, ClaimsPrincipal principal) =>
-        admins.IsCredentialCurrentAsync(user, principal.FindFirst(UserClaims.InitialAdminCredentialGeneration)?.Value);
+        admins.IsCredentialCurrentAsync(user, principal.FindFirst(UserClaims.InitialAdminCredentialGeneration)?.Value,
+            accessor?.HttpContext?.RequestAborted ?? default);
 }

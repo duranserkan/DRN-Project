@@ -20,6 +20,9 @@ public class SampleIdentityManagementController : IdentityManagementControllerBa
 {
     [Sensitive(false, Justification = "Email confirmation endpoint descriptor.")]
     public override ApiEndpoint EmailEndpoint => Get.Endpoint.User.Identity.RegisterController.ConfirmEmail;
+
+    protected override async Task<bool> CanSendEmailChangeAsync(string address) =>
+        !await HttpContext.RequestServices.GetRequiredService<InitialAdminRegistration>().IsReservedAsync(address, HttpContext.RequestAborted);
 }
 
 [Route(ControllerRoutes.User)]

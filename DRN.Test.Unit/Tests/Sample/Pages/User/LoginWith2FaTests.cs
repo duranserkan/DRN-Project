@@ -1,4 +1,5 @@
 using DRN.Framework.Utils.Auth.MFA;
+using static DRN.Test.Unit.Tests.Framework.Hosting.Identity.IdentityUnitTestSupport;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Identity;
@@ -221,14 +222,4 @@ public class LoginWith2FaTests
 
     private static UrlHelper CreateUrlHelper() => new(new ActionContext { RouteData = new() });
 
-    private static UserManager<SampleUser> CreateUserManager() => Substitute.For<UserManager<SampleUser>>(
-        Substitute.For<IUserStore<SampleUser>>(), Options.Create(new IdentityOptions()), new PasswordHasher<SampleUser>(),
-        Array.Empty<IUserValidator<SampleUser>>(), Array.Empty<IPasswordValidator<SampleUser>>(),
-        new UpperInvariantLookupNormalizer(), new IdentityErrorDescriber(), Substitute.For<IServiceProvider>(),
-        NullLogger<UserManager<SampleUser>>.Instance);
-
-    private static SignInManager<SampleUser> CreateSignInManager(UserManager<SampleUser> users) => Substitute.For<SignInManager<SampleUser>>(
-        users, Substitute.For<IHttpContextAccessor>(), Substitute.For<IUserClaimsPrincipalFactory<SampleUser>>(),
-        Options.Create(new IdentityOptions()), NullLogger<SignInManager<SampleUser>>.Instance,
-        Substitute.For<IAuthenticationSchemeProvider>(), Substitute.For<IUserConfirmation<SampleUser>>());
 }

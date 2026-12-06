@@ -11,7 +11,6 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Routing;
-using Microsoft.Extensions.Hosting;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace DRN.Test.Integration.Tests.Sample.Pages.User;
@@ -158,9 +157,7 @@ public partial class PasswordRecoveryPageTests
                 .And.NotContain(address);
             ReadLink(receipt, "Enter the emailed code").Should().Be(Get.Page.User.ResetPassword);
         }
-        application.Services.GetRequiredService<RegistrationEmailQueue>().Requests.Complete();
-        var worker = application.Services.GetServices<IHostedService>().OfType<RegistrationEmailWorker>().Single();
-        await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+        await PageTestHelper.DrainRegistrationEmailWorkerAsync(application.Services);
         await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), confirmed, Arg.Any<string>());
         await sender.DidNotReceive().SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), Arg.Is<string>(address => address != confirmed), Arg.Any<string>());
     }
@@ -180,8 +177,9 @@ public partial class PasswordRecoveryPageTests
 
     [Theory]
     [DataInline("/User/ResetPassword")]
-    [DataInline("/User/ForgotPassword")]
+    [DataInline("/User/Login")]
     [DataInline("/User/Register")]
+    [DataInline("/User/ForgotPassword")]
     [DataInline("/System/Setup")]
     [DataInline("/ResendConfirmationEmail")]
     public async Task Identity_Page_Exception_Models_Should_Include_The_Buffered_Form(DrnTestContext context, string viewPath)

@@ -4,6 +4,8 @@ using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Framework.Utils.Scope;
+using static DRN.Test.Unit.Tests.Framework.Hosting.Identity.IdentityUnitTestSupport;
+using DRN.Test.Utils.Testing;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
@@ -65,7 +67,7 @@ public class IdentityPagesUnitTests
     public async Task Login_OnPost_Should_Use_TUser_Overload_Single_Hash_And_5m_NonRefreshable_MfaInProgress_Cookie()
     {
         var now = new DateTimeOffset(2026, 12, 4, 17, 0, 0, TimeSpan.Zero);
-        var clock = new FixedTimeProvider(now);
+        var clock = new TestTimeProvider(now);
         using var userManager = CreateUserManager();
         var signInManager = CreateSignInManager(userManager);
         var user = new SampleUser { Id = "u1", UserName = "renamed-account", Email = "user@example.com" };
@@ -99,13 +101,14 @@ public class IdentityPagesUnitTests
     }
 
     [Theory]
-    [DataInlineUnit(false, IdentityEmailAdmission.Acknowledged, "stored@example.com", "Invalid login attempt.")]
-    [DataInlineUnit(true, IdentityEmailAdmission.Acknowledged, "stored@example.com", "Confirmation is required to log in. Please confirm your email.")]
-    [DataInlineUnit(true, IdentityEmailAdmission.QueueUnavailable, "stored@example.com", "We couldn't queue the confirmation email. Try signing in again later.")]
-    [DataInlineUnit(true, IdentityEmailAdmission.InvalidEmail, null, "We couldn't send a confirmation email for this account.")]
-    [DataInlineUnit(true, IdentityEmailAdmission.InvalidEmail, "invalid", "We couldn't send a confirmation email for this account.")]
+    [DataInlineUnit(false, IdentityEmailAdmission.Acknowledged, "stored@example.com", "Invalid login attempt.", false)]
+    [DataInlineUnit(true, IdentityEmailAdmission.Acknowledged, "stored@example.com", "Confirmation is required to log in. Please confirm your email.", false)]
+    [DataInlineUnit(true, IdentityEmailAdmission.QueueUnavailable, "stored@example.com", "We couldn't queue the confirmation email. Try signing in again later.", false)]
+    [DataInlineUnit(true, IdentityEmailAdmission.QueueUnavailable, "stored@example.com", "We couldn't queue the confirmation email. Try signing in again later.", true)]
+    [DataInlineUnit(true, IdentityEmailAdmission.InvalidEmail, null, "We couldn't send a confirmation email for this account.", false)]
+    [DataInlineUnit(true, IdentityEmailAdmission.InvalidEmail, "invalid", "We couldn't send a confirmation email for this account.", false)]
     public async Task Login_OnPost_When_CanSignIn_Is_False_Should_Check_Password_Once_Before_Confirmation_Errors(
-        DrnTestContextUnit services, bool passwordValid, IdentityEmailAdmission admission, string? storedEmail, string expectedMessage)
+        DrnTestContextUnit services, bool passwordValid, IdentityEmailAdmission admission, string? storedEmail, string expectedMessage, bool boosted)
     {
         using var userManager = CreateUserManager();
         var signInManager = CreateSignInManager(userManager);
@@ -134,13 +137,22 @@ public class IdentityPagesUnitTests
             PageContext = new PageContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
         };
 
+        if (boosted) model.Request.Headers["HX-Request"] = "true";
         var result = await model.OnPostAsync();
 
-        result.Should().BeOfType<PageResult>();
-        model.ModelState[string.Empty]!.Errors.Should().ContainSingle().Which.ErrorMessage.Should().Be(expectedMessage);
+        if (boosted)
+        {
+            result.Should().BeOfType<StatusCodeResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+            ScopeContext.Problem.Detail.Should().Be(expectedMessage);
+        }
+        else
+        {
+            result.Should().BeOfType<PageResult>();
+            model.ModelState[string.Empty]!.Errors.Should().ContainSingle().Which.ErrorMessage.Should().Be(expectedMessage);
+            model.Response.StatusCode.Should().Be(queueUnavailable ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status200OK);
+        }
         await userManager.Received(1).CheckPasswordAsync(user, "Password!1");
         await signInManager.DidNotReceive().PasswordSignInAsync(Arg.Any<SampleUser>(), Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<bool>());
-        model.Response.StatusCode.Should().Be(queueUnavailable ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status200OK);
         var recipients = new List<string>();
         queue.Requests.Complete();
         await queue.Requests.RunAsync((request, _) =>
@@ -163,7 +175,7 @@ public class IdentityPagesUnitTests
     public async Task Login_OnPost_Without_TwoFactor_Should_Check_Password_Once_And_Issue_5m_NonRefreshable_Setup_Cookie()
     {
         var now = new DateTimeOffset(2026, 12, 4, 17, 5, 0, TimeSpan.Zero);
-        var clock = new FixedTimeProvider(now);
+        var clock = new TestTimeProvider(now);
         using var userManager = CreateUserManager();
         var signInManager = CreateSignInManager(userManager);
         var user = new SampleUser { Id = "u1", Email = "user@example.com", UserName = "user@example.com" };
@@ -327,7 +339,8 @@ public class IdentityPagesUnitTests
         admins.IsInitialSetupCompleteAsync().Returns(completed);
         var initialAdmin = new InitialAdminRegistration(new IdentityConfig { InitialSystemAdminEmail = configuredEmail }, admins,
             users, Substitute.For<IEmailSender<SampleUser>>());
-        var http = new DefaultHttpContext();
+        using var provider = new ServiceCollection().AddSingleton<RegistrationEmailQueue>().BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = provider };
         var model = new SetupModel(initialAdmin)
         {
             Email = "operator@example.test",
@@ -435,7 +448,7 @@ public class IdentityPagesUnitTests
     public void Sample_Identity_PageModels_Should_Initialize_Bound_Inputs_NonNull()
     {
         var register = new RegisterModel(null!);
-        var authenticator = new EnableAuthenticator(null!, null!);
+        var authenticator = new EnableAuthenticator(null!, null!, CreateAuthorizationOptions(true), AuthenticationClaimConfig.Default);
         var profileEdit = new ProfileEditModel(Substitute.For<IUserProfileService>(), null!);
         var profilePicture = new ProfilePictureModel(Substitute.For<IProfilePictureService>(), null!, null!);
 
@@ -468,20 +481,5 @@ public class IdentityPagesUnitTests
 
     private static UrlHelper CreateUrlHelper() => new(new ActionContext { RouteData = new() });
 
-    private static UserManager<SampleUser> CreateUserManager(IdentityOptions? options = null,
-        params IPasswordValidator<SampleUser>[] passwordValidators) => Substitute.For<UserManager<SampleUser>>(
-        Substitute.For<IUserStore<SampleUser>>(), Options.Create(options ?? new IdentityOptions()), new PasswordHasher<SampleUser>(),
-        Array.Empty<IUserValidator<SampleUser>>(), passwordValidators,
-        new UpperInvariantLookupNormalizer(), new IdentityErrorDescriber(), Substitute.For<IServiceProvider>(),
-        NullLogger<UserManager<SampleUser>>.Instance);
 
-    private static SignInManager<SampleUser> CreateSignInManager(UserManager<SampleUser> users) => Substitute.For<SignInManager<SampleUser>>(
-        users, Substitute.For<IHttpContextAccessor>(), Substitute.For<IUserClaimsPrincipalFactory<SampleUser>>(),
-        Options.Create(new IdentityOptions()), NullLogger<SignInManager<SampleUser>>.Instance,
-        Substitute.For<IAuthenticationSchemeProvider>(), Substitute.For<IUserConfirmation<SampleUser>>());
-
-    private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => utcNow;
-    }
 }

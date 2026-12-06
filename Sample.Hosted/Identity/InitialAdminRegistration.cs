@@ -15,26 +15,27 @@ public sealed class InitialAdminRegistration(IdentityConfig config, IUserAdminRe
     internal const string Acknowledgement = "If setup instructions are available for this address, check your inbox. Enter any emailed reset code under Forgot password.";
     internal const string RegistrationAcknowledgement = "Check your inbox for account instructions. If you still need a confirmation link, you can request another.";
 
-    internal async Task<bool> IsOpenAsync() =>
-        config.InitialSystemAdminEmail != null && !await admins.IsInitialSetupCompleteAsync();
+    internal async Task<bool> IsOpenAsync(CancellationToken cancellationToken) =>
+        config.InitialSystemAdminEmail != null && !await admins.IsInitialSetupCompleteAsync(cancellationToken);
 
-    private async Task<bool> IsReservedAsync(string? email) =>
-        config.IsInitialAdminEmail(email) && !await admins.IsInitialSetupCompleteAsync();
+    internal async Task<bool> IsReservedAsync(string? email, CancellationToken cancellationToken) =>
+        config.IsInitialAdminEmail(email) && !await admins.IsInitialSetupCompleteAsync(cancellationToken);
 
     internal async Task<IdentityResult> RegisterAsync(HttpContext context, string email, string password)
     {
         if (!IdentityApiHelper.IsValidEmail(email))
             return IdentityResult.Failed(users.ErrorDescriber.InvalidEmail(email));
 
+        IdentityEmailDelivery.ReserveCallerAdmission(context);
         var user = new SampleUser { UserName = email, Email = email };
-        if (await IsReservedAsync(email))
+        if (await IsReservedAsync(email, context.RequestAborted))
         {
             var validation = await ValidatePasswordAsync(user, password);
             if (!validation.Succeeded) return validation;
             if (await TrySendInstructionsAsync(context, email)) return IdentityResult.Success;
         }
 
-        var created = await admins.CreateRegistrationAsync(user, password);
+        var created = await admins.CreateRegistrationAsync(user, password, context.RequestAborted);
         if (!created.Succeeded)
         {
             var duplicate = created.Errors.Any() && created.Errors.All(error =>
@@ -70,7 +71,7 @@ public sealed class InitialAdminRegistration(IdentityConfig config, IUserAdminRe
         bool confirmed;
         try
         {
-            var user = await admins.GetOrCreateInitialUserAsync(configuredEmail);
+            var user = await admins.GetOrCreateInitialUserAsync(configuredEmail, context.RequestAborted);
             if (user == null) return false;
             storedAddress = await users.GetEmailAsync(user);
             if (storedAddress == null || !config.IsInitialAdminEmail(storedAddress)) return true;
@@ -120,15 +121,15 @@ public sealed class InitialAdminRegistration(IdentityConfig config, IUserAdminRe
     {
         // An existing account must not carry previously chosen credentials onto the reserved address.
         var changingEmail = !string.IsNullOrEmpty(changedEmail);
-        if (changingEmail && await IsReservedAsync(changedEmail))
+        if (changingEmail && await IsReservedAsync(changedEmail, context.RequestAborted))
             return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
 
         if (await users.IsEmailConfirmedAsync(user)) return null;
         var email = await users.GetEmailAsync(user);
         // The legacy setup could grant the role before confirmation and the migration preserves that existing membership.
-        if (!await IsReservedAsync(email) && !await users.IsInRoleAsync(user, UserRoles.SystemAdmin)) return null;
+        if (!await IsReservedAsync(email, context.RequestAborted) && !await users.IsInRoleAsync(user, UserRoles.SystemAdmin)) return null;
         if (changingEmail || email == null) return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
-        var result = await admins.ConfirmInitialUserAsync(user, code);
+        var result = await admins.ConfirmInitialUserAsync(user, code, context.RequestAborted);
         if (result.Succeeded)
             await IdentityPasswordRecovery.SendCodeAsync(context, users, sender, email);
         return result;

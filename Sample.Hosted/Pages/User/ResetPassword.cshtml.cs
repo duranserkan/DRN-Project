@@ -21,9 +21,12 @@ public class ResetPasswordModel(UserManager<SampleUser> users) : PageModel
 
         foreach (var error in result.Errors)
         {
-            var field = error.Code.StartsWith("Password", StringComparison.Ordinal) ? nameof(Input.NewPassword) :
-                error.Code == nameof(IdentityErrorDescriber.InvalidToken) ? nameof(Input.ResetCode) : null;
-            ModelState.AddModelError(field == null ? string.Empty : $"{nameof(Input)}.{field}", error.Description);
+            var field = string.Empty;
+            if (error.Code.StartsWith("Password", StringComparison.Ordinal))
+                field = $"{nameof(Input)}.{nameof(Input.NewPassword)}";
+            else if (error.Code == nameof(IdentityErrorDescriber.InvalidToken))
+                field = $"{nameof(Input)}.{nameof(Input.ResetCode)}";
+            ModelState.AddModelError(field, error.Description);
         }
         return Page();
     }
@@ -32,20 +35,23 @@ public class ResetPasswordModel(UserManager<SampleUser> users) : PageModel
 public class ResetPasswordInput
 {
     [Required, Personal, PersonalData]
-    [StringLength(IdentityApiHelper.MaxEmailLength), IdentityEmailAddress(ErrorMessage = "Enter a valid email address.")]
+    [StringLength(IdentityApiHelper.MaxEmailLength), IdentityEmailAddress]
     [Display(Name = "Email address")]
     public string Email { get; set; } = string.Empty;
 
     [Required, Sensitive, DataType(DataType.Password)]
     [Display(Name = "Reset code")]
+    [StringLength(IdentityPasswordRecovery.MaxResetCodeLength)]
     public string ResetCode { get; set; } = string.Empty;
 
     [Required, Sensitive, DataType(DataType.Password)]
     [Display(Name = "New password")]
+    [StringLength(IdentityPasswordRecovery.MaxNewPasswordLength)]
     public string NewPassword { get; set; } = string.Empty;
 
     [Required, Sensitive, DataType(DataType.Password)]
     [Display(Name = "Confirm new password")]
+    [StringLength(IdentityPasswordRecovery.MaxNewPasswordLength)]
     [Compare(nameof(NewPassword), ErrorMessage = "The passwords do not match.")]
     public string ConfirmPassword { get; set; } = string.Empty;
 }

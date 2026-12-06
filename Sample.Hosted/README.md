@@ -30,7 +30,7 @@ To recover a password, open **Forgot password?** on the login page and submit th
 
 For first-administrator setup, set `Identity:InitialSystemAdminEmail` to the operator's address, or set `Identity__InitialSystemAdminEmail` in the Compose `.env`. Sample trims the setting at startup. A blank value disables bootstrap. An invalid nonblank address prevents startup.
 
-1. Open `/System/Setup` and submit the configured address. Every valid submission gets the same acknowledgement. While setup is open, public registration and the register API also reserve this address for the mailbox owner.
+1. Open `/System/Setup` and submit the configured address. Valid submissions receive the same acknowledgement while the queue has capacity. A full queue returns HTTP 503 for any address. While setup is open, public registration reserves this address for the mailbox owner and account management skips change-email delivery to it.
 2. For a new or unconfirmed account, follow the confirmation link. Then use **Forgot password?** and **Enter the emailed code** to set a password with the code sent after confirmation. Confirmation clears credentials established on that account before mailbox proof. A previously confirmed operator can continue using their existing password and factors, or use the emailed reset code.
 3. Enroll an authenticator if needed, then sign in with MFA. The first successful MFA sign-in grants `SystemAdmin` and includes the role in that ticket. Setup stays closed after role or account deletion, or a change to the configured address.
 
