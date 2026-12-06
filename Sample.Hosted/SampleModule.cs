@@ -23,13 +23,11 @@ public static class SampleModule
     public static IServiceCollection AddSampleHostedServices(this IServiceCollection services, IAppSettings settings)
     {
         var securitySettings = new AppSecuritySettings(settings.Features ?? throw ExceptionFor.Configuration("DrnAppFeatures configuration is required for security settings."));
-        IdentityEmailDelivery.RegisterFallbackWithConfirmationViews<SampleUser>(services, Get.Endpoint.User.Identity.RegisterController.ConfirmEmail);
-
         services
             .AddSampleInfraServices()
             .AddSampleApplicationServices()
             .Configure<FormOptions>(options => options.MultipartBodyLengthLimit = 1000 * 1024) // size limit
-            .AddDrnIdentityApiEndpoints<SampleUser, SampleSignInManager>(IdentitySettings.ApplyDefaults);
+            .AddConfirmedIdentityApiEndpoints<SampleUser, SampleSignInManager>(Get.Endpoint.User.Identity.RegisterController.ConfirmEmail);
         services.AddOptions<IdentityOptions>().Configure<IdentityConfig>((options, config) =>
         {
             options.SignIn.RequireConfirmedAccount = config.RequireConfirmedAccount;
@@ -38,8 +36,6 @@ public static class SampleModule
 
         // Identity replaces cookie events, so apply application customizations after its registration.
         services.ConfigureCookieAuthenticationOptions(settings);
-        services.AddConfirmedEmailAuthentication<SampleUser>();
-        services.AddDrnIdentityMfaPolicies();
         services.Configure<DrnApiErrorOptions>(options =>
         {
             options.PathPrefixes = ["/Api"];

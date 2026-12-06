@@ -72,7 +72,7 @@ dotnet run --project DRN.Test.Integration/DRN.Test.Integration.csproj
 
 ## Conventions
 
-Sample and Nexus require confirmed email everywhere. Sample grants `SystemAdmin` once per identity database on MFA sign-in by `Identity:InitialSystemAdminEmail`. Debug/Development uses Mailpit (SMTP/UI: Sample 6025/6825, Nexus 7025/7825). The Hosting and Testing READMEs own SMTP policy and inbox usage.
+Sample and Nexus require confirmed email everywhere. Phone confirmation is opt-in. Sample grants `SystemAdmin` once per identity database on MFA sign-in by `Identity:InitialSystemAdminEmail`. Development Mailpit SMTP/UI ports are Sample 6025/6825 and Nexus 7025/7825. See the Hosting and Testing READMEs for mail policy.
 
 - Respect root `.editorconfig` (`charset = utf-8`, `end_of_line = lf`, `insert_final_newline = true`, `trim_trailing_whitespace = true`, `dotnet_style_namespace_match_folder = true`, and warning severities for `IDE0130`, `IDE0028`, `IDE0037`) alongside `Directory.Build.props` (`TreatWarningsAsErrors=true`, `EnforceCodeStyleInBuild=true`).
 - Downgrades, weaker enforcement and convention exceptions require [explicit user approval](../AGENTS.md#convention-exceptions).

@@ -11,7 +11,7 @@ using Microsoft.Extensions.Options;
 namespace DRN.Framework.Hosting.Identity;
 
 /// <summary>Requests a new confirmation link for an unconfirmed registration.</summary>
-public delegate Task ResendRegistrationEmail(HttpContext context, string email);
+public delegate Task<IdentityEmailAdmission> ResendRegistrationEmail(HttpContext context, string email);
 
 /// <summary>Acknowledged includes duplicate and rate-limited requests to keep account eligibility private.</summary>
 public enum IdentityEmailAdmission { Acknowledged, InvalidEmail, QueueUnavailable }
@@ -33,6 +33,10 @@ internal readonly record struct IdentityEmailDeliveryWarning(SmtpDeliveryStage? 
 
 public static class IdentityEmailDelivery
 {
+    /// <summary>Charge this submission before account checks. The next queued message on this request uses that admission.</summary>
+    public static IdentityEmailAdmission ReserveCallerAdmission(HttpContext context) =>
+        context.RequestServices.GetRequiredService<RegistrationEmailQueue>().ReserveCaller(context);
+
     /// <summary>Queues a confirmation link under the shared resend limits.</summary>
     public static IdentityEmailAdmission QueueRegistrationInstructions<TUser>(HttpContext context, string email, ApiEndpoint confirmationEndpoint)
         where TUser : class
@@ -62,17 +66,12 @@ public static class IdentityEmailDelivery
     {
         ArgumentNullException.ThrowIfNull(confirmationEndpoint);
         RegisterFallbackWithConfirmationViews(services);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IdentityEmailStartupCheck, IdentityEmailStartupCheck<TUser>>());
+        services.AddHostedService<IdentityEmailStartupValidation>();
         services.TryAddSingleton<ResendRegistrationEmail>(provider =>
         {
             var queue = provider.GetRequiredService<RegistrationEmailQueue>();
-            return (context, email) =>
-            {
-                var admission = QueueInstructions<TUser>(context, email, confirmationEndpoint, queue);
-                if (admission == IdentityEmailAdmission.InvalidEmail) context.Response.StatusCode = StatusCodes.Status400BadRequest;
-                if (admission == IdentityEmailAdmission.QueueUnavailable)
-                    throw new BadHttpRequestException("Confirmation email requests are busy. Try again later.", StatusCodes.Status503ServiceUnavailable);
-                return Task.CompletedTask;
-            };
+            return (context, email) => Task.FromResult(QueueInstructions<TUser>(context, email, confirmationEndpoint, queue));
         });
     }
 
@@ -102,7 +101,7 @@ public static class IdentityEmailDelivery
             var required = RequiresDelivery(provider);
             if (smtp != null && (smtp.Enabled || (required && !string.IsNullOrWhiteSpace(smtp.Host))))
             {
-                smtp.Validate(provider.GetRequiredService<IAppSettings>().IsDevelopmentEnvironment);
+                smtp.Validate(IsDevelopment(provider));
                 return new SmtpEmailSender(smtp, provider.GetService<IHttpContextAccessor>(),
                     provider.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? default);
             }
@@ -140,7 +139,7 @@ public static class IdentityEmailDelivery
         if (smtp == null)
             throw ExceptionFor.Configuration("Configure Smtp:FromAddress as noreply@<domain> before requiring Identity email delivery.");
 
-        var development = provider.GetRequiredService<IAppSettings>().IsDevelopmentEnvironment;
+        var development = IsDevelopment(provider);
         if (smtp.Enabled || !development)
             smtp.Validate(development);
         else
@@ -166,9 +165,34 @@ public static class IdentityEmailDelivery
         }
     }
 
+    private static bool IsDevelopment(IServiceProvider provider) => provider.GetService<IAppSettings>()?.IsDevelopmentEnvironment ??
+        provider.GetService<IHostEnvironment>()?.IsDevelopment() == true;
+
     private static bool RequiresDelivery(IServiceProvider provider)
     {
         var options = provider.GetRequiredService<IOptions<IdentityOptions>>().Value.SignIn;
         return options.RequireConfirmedAccount || options.RequireConfirmedEmail;
+    }
+}
+
+internal abstract class IdentityEmailStartupCheck
+{
+    internal abstract Task ValidateAsync();
+}
+
+internal sealed class IdentityEmailStartupCheck<TUser>(IServiceProvider services) : IdentityEmailStartupCheck where TUser : class
+{
+    private readonly Lazy<Task> _validation = new(() => IdentityEmailDelivery.ValidateAsync<TUser>(services));
+    internal override Task ValidateAsync() => _validation.Value;
+}
+
+internal sealed class IdentityEmailStartupValidation(IEnumerable<IdentityEmailStartupCheck> checks) : IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken) => ValidateAsync(checks);
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    internal static async Task ValidateAsync(IEnumerable<IdentityEmailStartupCheck> checks)
+    {
+        foreach (var check in checks) await check.ValidateAsync();
     }
 }

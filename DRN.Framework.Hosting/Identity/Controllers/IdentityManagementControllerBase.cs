@@ -169,10 +169,12 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
         {
             var email = await userManager.GetEmailAsync(user);
 
-            if (email != infoRequest.NewEmail)
+            if (email != infoRequest.NewEmail && await CanSendEmailChangeAsync(infoRequest.NewEmail))
                 await _confirmationService.SendConfirmationEmailAsync(user, userManager, HttpContext, EmailEndpoint, infoRequest.NewEmail, isChange: true);
         }
 
         return TypedResults.Ok(await IdentityApiHelper.CreateInfoResponseAsync(user, userManager));
     }
+
+    protected virtual Task<bool> CanSendEmailChangeAsync(string address) => Task.FromResult(true);
 }

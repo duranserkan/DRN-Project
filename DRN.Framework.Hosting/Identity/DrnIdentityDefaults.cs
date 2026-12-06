@@ -1,15 +1,8 @@
 using Microsoft.AspNetCore.Identity;
 
-namespace DRN.Nexus.Hosted.Settings;
+namespace DRN.Framework.Hosting.Identity;
 
-//https://learn.microsoft.com/en-us/aspnet/core/security/?view=aspnetcore-8.0
-//https://learn.microsoft.com/en-us/aspnet/core/security/authentication/identity
-//https://learn.microsoft.com/en-us/aspnet/core/security/authentication/mfa?view=aspnetcore-8.0
-//https://learn.microsoft.com/en-us/aspnet/core/security/authorization/limitingidentitybyscheme?view=aspnetcore-8.0
-//https://learn.microsoft.com/en-us/aspnet/core/security/authentication/social/microsoft-logins?view=aspnetcore-8.0
-//https://stackoverflow.com/questions/52492666/what-is-the-point-of-configuring-defaultscheme-and-defaultchallengescheme-on-asp
-//IdentityConstants.BearerAndApplicationScheme; //ClaimsIdentity.DefaultIssuer; //ClaimTypes.Name;
-public static class IdentitySettings
+public static class DrnIdentityDefaults
 {
     public const string AllowedUserNameCharacters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._@+";
     public const int MinPasswordLength = 8;

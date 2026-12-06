@@ -13,6 +13,8 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting;
 public class ApplicationUrlTests
 {
     [Theory]
+    [DataInlineUnit("", "~", "/")]
+    [DataInlineUnit("/api", "~", "/api/")]
     [DataInlineUnit("", "/Api/Sample/Report", "/Api/Sample/Report")]
     [DataInlineUnit("/api", "/Api/Sample/Report", "/api/Api/Sample/Report")]
     [DataInlineUnit("/Api", "/Api/Sample/Report", "/Api/Api/Sample/Report")]

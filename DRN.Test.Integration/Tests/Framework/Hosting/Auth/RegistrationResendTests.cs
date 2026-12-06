@@ -19,20 +19,25 @@ namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 
 public class RegistrationResendTests
 {
+    private static readonly string[] SupportedCultures = ["en", "de-CH", "tr"];
+
     [Theory]
     [DataInline(StatusCodes.Status400BadRequest, false, null)]
     [DataInline(StatusCodes.Status429TooManyRequests, false, null)]
     [DataInline(StatusCodes.Status429TooManyRequests, false, "Please retry later.")]
     [DataInline(StatusCodes.Status503ServiceUnavailable, false, null)]
     [DataInline(StatusCodes.Status503ServiceUnavailable, true, null)]
+    [DataInline(StatusCodes.Status307TemporaryRedirect, false, null)]
     public async Task Resend_Form_Should_Preserve_A_Custom_Delegate_Rejection(DrnTestContext context, int status, bool throws, string? body)
     {
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
-            services.AddSingleton<ResendRegistrationEmail>((http, _) =>
+            services.AddSingleton<ResendRegistrationEmail>(async (http, _) =>
             {
                 if (throws) throw new BadHttpRequestException("Queue unavailable.", status);
                 http.Response.StatusCode = status;
-                return body == null ? Task.CompletedTask : http.Response.WriteAsync(body);
+                if (status == StatusCodes.Status307TemporaryRedirect) http.Response.Headers.Location = "/receipt";
+                if (body != null) await http.Response.WriteAsync(body);
+                return IdentityEmailAdmission.Acknowledged;
             })));
         await context.ContainerContext.BindExternalDependenciesAsync();
         using var client = application.CreateClient(new() { AllowAutoRedirect = false });
@@ -44,7 +49,7 @@ public class RegistrationResendTests
         using var response = await client.PostAsync(page, form);
 
         ((int)response.StatusCode).Should().Be(status);
-        response.Headers.Location.Should().BeNull();
+        (response.Headers.Location?.OriginalString).Should().Be(status == StatusCodes.Status307TemporaryRedirect ? "/receipt" : null);
         if (body != null) (await response.Content.ReadAsStringAsync()).Should().Be(body);
     }
 
@@ -102,9 +107,7 @@ public class RegistrationResendTests
         using var scope = application.Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
         (await users.Users.CountAsync(user => user.Email == email)).Should().Be(1);
-        application.Services.GetRequiredService<RegistrationEmailQueue>().Requests.Complete();
-        var worker = application.Services.GetServices<IHostedService>().OfType<RegistrationEmailWorker>().Single();
-        await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+        await PageTestHelper.DrainRegistrationEmailWorkerAsync(application.Services);
         await sender.Received(1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), email, Arg.Any<string>());
     }
 
@@ -149,7 +152,7 @@ public class RegistrationResendTests
             using var valid = await client.PostAsJsonAsync(register.Register.RoutePattern, new RegisterRequest { Email = address, Password = credentials.Password });
             valid.StatusCode.Should().Be(HttpStatusCode.OK);
             (await valid.Content.ReadAsStringAsync()).Should().BeEmpty();
-            using var repeated = await SubmitPageAsync(Get.Page.User.Register, new()
+            using var repeated = await PageTestHelper.PostFormAsync(client, Get.Page.User.Register, new()
             {
                 ["Input.Email"] = address, ["Input.Password"] = credentials.Password, ["Input.ConfirmPassword"] = credentials.Password
             });
@@ -157,7 +160,7 @@ public class RegistrationResendTests
             repeated.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Login);
             (await client.GetStringAsync(repeated.Headers.Location)).Should().Contain("Check your inbox for account instructions.");
         }
-        using var setup = await SubmitPageAsync(Get.Page.System.Setup, new() { ["Email"] = email });
+        using var setup = await PageTestHelper.PostFormAsync(client, Get.Page.System.Setup, new() { ["Email"] = email });
         setup.StatusCode.Should().Be(HttpStatusCode.SeeOther);
 
         var requests = application.Services.GetRequiredService<RegistrationEmailQueue>().Requests;
@@ -171,12 +174,6 @@ public class RegistrationResendTests
         if (callerLimitReached) adminRequests.Should().BeEmpty();
         else adminRequests.Should().Equal(confirmed);
 
-        async Task<HttpResponseMessage> SubmitPageAsync(string path, Dictionary<string, string> fields)
-        {
-            fields["__RequestVerificationToken"] = await PageTestHelper.GetAntiforgeryTokenAsync(client, path);
-            using var form = new FormUrlEncodedContent(fields);
-            return await client.PostAsync(path, form);
-        }
     }
 
     [Theory]
@@ -228,8 +225,7 @@ public class RegistrationResendTests
             await resend(http, $"pending-{i}@example.test");
             http.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
         }
-        Func<Task> directResend = () => resend(http, "direct@example.test");
-        (await directResend.Should().ThrowAsync<BadHttpRequestException>()).Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        (await resend(http, "direct@example.test")).Should().Be(IdentityEmailAdmission.QueueUnavailable);
         using var api = await client.PostAsJsonAsync(apiPath, new ResendConfirmationEmailRequest { Email = "api@example.test" });
         using var page = await SubmitFormAsync("form@example.test");
         var forgotPath = Get.Page.User.ForgotPassword;
@@ -282,7 +278,7 @@ public class RegistrationResendTests
         });
         context.AddToConfiguration(new
         {
-            DrnLocalizationSettings = new { Enabled = true, DefaultCulture = "en", SupportedCultures = new[] { "en", "de-CH", "tr" } }
+            DrnLocalizationSettings = new { Enabled = true, DefaultCulture = "en", SupportedCultures }
         });
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
         {
@@ -310,6 +306,7 @@ public class RegistrationResendTests
         var message = XElement.Parse(await delivered.Task.WaitAsync(TimeSpan.FromSeconds(10)));
         message.Attribute("lang")!.Value.Should().Be("tr");
         message.Attribute("data-culture")!.Value.Should().Be("de-CH");
+        message.Element("p")!.Value.Should().Be(scope.ServiceProvider.GetRequiredService<IAppSettings>().ApplicationName);
         var links = message.Elements("a").ToArray();
         links[0].Value.Should().Be("E-postayı doğrula");
         var confirm = new Uri(links[0].Attribute("href")!.Value);

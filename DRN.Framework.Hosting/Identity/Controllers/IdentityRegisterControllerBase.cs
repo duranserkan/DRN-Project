@@ -52,6 +52,8 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     public virtual async Task<IResult> Register([FromBody] RegisterRequest registration)
     {
+        if (!ModelState.IsValid)
+            return TypedResults.ValidationProblem(new ValidationProblemDetails(ModelState).Errors);
         var userManager = _signInManager.UserManager;
         if (!userManager.SupportsUserEmail)
             throw new NotSupportedException($"{GetType().FullName}.{nameof(Register)} requires a user store with email support.");
@@ -129,6 +131,8 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     public virtual Task<IResult> ResendConfirmationEmail([FromBody] ResendConfirmationEmailRequest resendRequest)
     {
+        if (!ModelState.IsValid)
+            return Task.FromResult<IResult>(TypedResults.ValidationProblem(new ValidationProblemDetails(ModelState).Errors));
         var admission = IdentityEmailDelivery.QueueRegistrationInstructions<TUser>(HttpContext, resendRequest.Email, EmailEndpoint);
         return Task.FromResult(IdentityApiHelper.CreateEmailAdmissionResult(admission));
     }
