@@ -130,7 +130,7 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
         return result;
     }
 
-    private static async Task<(Compilation Compilation, INamedTypeSymbol Entity, OwnerKey EntityOwner)?> ResolveAccessibleEntityAsync(
+    private static async Task<(Compilation Compilation, INamedTypeSymbol Entity, OwnerIdentity EntityOwner)?> ResolveAccessibleEntityAsync(
         InfraProjectContext infra, string entityName, AssemblyIdentity entityAssembly, CancellationToken token)
     {
         var compilation = await infra.Project.GetCompilationAsync(token);
@@ -166,7 +166,7 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
     }
 
     private static async Task<ConfigurationCandidate?> TryBuildContextCandidateAsync(Project project,
-        (Compilation Compilation, INamedTypeSymbol Entity, OwnerKey EntityOwner) resolved,
+        (Compilation Compilation, INamedTypeSymbol Entity, OwnerIdentity EntityOwner) resolved,
         (string Namespace, string Directory, ConventionGenerationPreflight.ProjectLayout Layout) home,
         CompilationUnitSyntax infraInputs, (INamedTypeSymbol Context, List<ConfigurationDiscovery.Scope>? Scopes)[] discovery,
         INamedTypeSymbol context, CancellationToken token)
@@ -202,7 +202,7 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
     }
 
     private static bool AreAffectedContextsCompatible(INamedTypeSymbol[] affected, INamedTypeSymbol context,
-        (Compilation Compilation, INamedTypeSymbol Entity, OwnerKey EntityOwner) resolved, string infraNamespace,
+        (Compilation Compilation, INamedTypeSymbol Entity, OwnerIdentity EntityOwner) resolved, string infraNamespace,
         ConventionGenerationPreflight.ProjectLayout infraLayout) =>
         affected.Any(item => SymbolEqualityComparer.Default.Equals(item, context)) &&
         !affected.Any(item => !HasMembership(item, resolved.Entity, resolved.Compilation) ||
@@ -235,7 +235,7 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
         return false;
     }
 
-    private static async Task<OwnerKey?> EntityOwner(InfraProjectContext infra, Compilation compilation,
+    private static async Task<OwnerIdentity?> EntityOwner(InfraProjectContext infra, Compilation compilation,
         INamedTypeSymbol entity, string entityName, CancellationToken token)
     {
         var (conventional, assemblyMetadata, loadedProject, valid) = await ResolveConventionalOwnerAsync(infra, compilation, entity, entityName, token);
@@ -243,7 +243,7 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
         return assemblyMetadata is null || assemblyMetadata.MatchesProducerLayout(conventional, loadedProject) ? conventional : null;
     }
 
-    private static async Task<(OwnerKey? Conventional,
+    private static async Task<(OwnerIdentity? Conventional,
         ConventionGenerationPreflight.AssemblyConventionMetadata? AssemblyMetadata,
         ConventionGenerationPreflight.ProjectMetadata? LoadedProject, bool Valid)> ResolveConventionalOwnerAsync(
         InfraProjectContext infra, Compilation compilation, INamedTypeSymbol entity, string entityName, CancellationToken token)
@@ -274,6 +274,8 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
         {
             var nonDomainOwner = ResolveNamespaceOwnerKey(entity, declaringInfo.Namespace, declaringInfo.Layout) ??
                 EntityDomainOwner(entity, declaringInfo.Layout);
+            if (nonDomainOwner is not null && UsesSubdomainAlias(declaringInputs, nonDomainOwner.Subdomain, token))
+                return (null, null, null, false);
             return (nonDomainOwner, declaringAssemblyMetadata, declaringInfo, true);
         }
         var domainCompilation = await declaringProject.GetCompilationAsync(token);
@@ -285,7 +287,7 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
     private readonly record struct InfraProjectContext(Project Project, string Namespace,
         ConventionGenerationPreflight.ProjectLayout Layout, CompilationUnitSyntax Inputs);
 
-    private static OwnerKey? ResolveInfraSourceOwner(InfraProjectContext infra, INamedTypeSymbol entity, CancellationToken token)
+    private static OwnerIdentity? ResolveInfraSourceOwner(InfraProjectContext infra, INamedTypeSymbol entity, CancellationToken token)
     {
         var ns = entity.ContainingNamespace.ToDisplayString();
         var inInfraNamespace = ns.StartsWith(infra.Namespace + ".", StringComparison.Ordinal);
@@ -324,7 +326,7 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
         return null;
     }
 
-    private static OwnerKey? EntityDomainOwner(INamedTypeSymbol entity, ConventionGenerationPreflight.ProjectLayout layout)
+    private static OwnerIdentity? EntityDomainOwner(INamedTypeSymbol entity, ConventionGenerationPreflight.ProjectLayout layout)
     {
         if (!layout.Valid || entity.ContainingNamespace.IsGlobalNamespace) return null;
         var suffix = DomainNamespaceSuffix(entity.ContainingNamespace.ToDisplayString());

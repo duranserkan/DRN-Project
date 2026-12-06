@@ -35,8 +35,8 @@ internal sealed class ConventionContractMessages(ConventionFacts facts)
             if (facts.IsGenerated(tree)) continue;
             if (facts.HasInvalidPath(tree) || facts.LogicalDirectory(tree) is not { } path) return null;
             // Split partial DTOs have a known namespace but no unique folder.
-            if (directory is not null && directory != path.Directory) return null;
-            directory = path.Directory;
+            if (directory is not null && directory != path) return null;
+            directory = path;
         }
         return directory;
     }

@@ -124,7 +124,7 @@ internal static class ConventionReferenceBoundaryAnalysis
 
         internal static ReferenceInventory Create(ConventionFacts facts)
         {
-            var references = facts.Records.Where(record => record.Kind == ConventionInputSyntax.ReferenceKind).ToArray();
+            var references = facts.ReferenceInputs;
             var packages = references.Where(record => record.Get(ConventionInputSyntax.StageField) == ConventionInputSyntax.PackageField)
                 .Select(record => record.Identity).Where(value => value.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var metadata = facts.Compilation.References.OfType<PortableExecutableReference>()

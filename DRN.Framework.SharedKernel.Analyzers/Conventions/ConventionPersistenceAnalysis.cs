@@ -214,8 +214,14 @@ internal static partial class ConventionPersistenceAnalysis
         Dictionary<INamedTypeSymbol, HashSet<INamedTypeSymbol>> contextsByEntity)
     {
         // Recognize configuration folders, including old entity folders being moved into the context's scan.
-        var configurationFolder = configuration.ContainingNamespace.ToDisplayString().Split('.')
-            .Contains(ConventionNames.Configurations, StringComparer.Ordinal);
+        var configurationFolder = false;
+        for (var ns = configuration.ContainingNamespace; !ns.IsGlobalNamespace; ns = ns.ContainingNamespace)
+        {
+            facts.Cancellation.ThrowIfCancellationRequested();
+            if (ns.Name != ConventionNames.Configurations) continue;
+            configurationFolder = true;
+            break;
+        }
         var owner = facts.Owner(configuration);
         if (owner is null) return null;
         var candidates = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
@@ -426,7 +432,7 @@ internal static partial class ConventionPersistenceAnalysis
         var namespaceConflict = facts.NamespaceName(artifact.ContainingNamespace) != expectedNamespace;
         var locations = artifact.Locations.Where(location => location.IsInSource).ToArray();
         var pathConflict = locations.Any(location => !facts.HasInvalidPath(location.SourceTree!) &&
-            facts.LogicalDirectory(location.SourceTree!) is { } logical && logical.Directory != path);
+            facts.LogicalDirectory(location.SourceTree!) is { } logical && logical != path);
         if (SymbolEqualityComparer.Default.Equals(artifact.ContainingAssembly, context.ContainingAssembly) &&
             !namespaceConflict && !pathConflict) return;
         var location = facts.Location(artifact);

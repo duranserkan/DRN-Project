@@ -49,7 +49,7 @@ internal static class ConventionDtoPlacementAnalysis
             ConstructsWithEntity(facts, creation) &&
             dto.Name == expectedDtoName &&
             IsPublicDtoType(dto) &&
-            InDtoNamespace(facts, dto, owner, group);
+            (facts.Project.DomainLayout.Length == 0 || InDtoNamespace(facts, dto, owner, group));
         if (!hasValidDtoConstruction)
             ConventionBoundaryAnalysis.Report(facts, ConventionDiagnosticDescriptors.EntityDto, entity,
                 facts.Location(entity), entity.Name, expectedDtoName);

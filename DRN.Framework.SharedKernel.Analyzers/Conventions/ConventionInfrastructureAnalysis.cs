@@ -151,11 +151,11 @@ internal static class ConventionInfrastructureAnalysis
         Location location, string? child = null, bool includeGenerated = false, string? ownerPrefix = null)
     {
         var role = facts.Role(type);
-        if (role.Role != ConventionArchitecture.Infra) return;
+        if (role.Role != ConventionArchitecture.Infra || facts.Project.DomainLayout.Length == 0) return;
         var owner = facts.Owner(ownerType);
         if (owner is null && !facts.IsLocal(ownerType)) return;
         var folderDomain = facts.Project.DomainLayout == ConventionProject.FoldersLayout;
-        ownerPrefix ??= ConventionNames.OwnerNamespacePrefix(owner?.Domain ?? "<Domain>", owner?.Subdomain ?? "<Subdomain>", folderDomain);
+        ownerPrefix ??= owner?.NamespacePrefix ?? ConventionNames.OwnerNamespacePrefix("<Domain>", "<Subdomain>", folderDomain);
         var area = ConventionNames.Databases + "." + ownerPrefix + (child is null ? "" : "." + child);
         var expectedNamespace = role.Namespace + "." + area;
         var directoryName = area.Replace('.', '/');
@@ -182,7 +182,7 @@ internal static class ConventionInfrastructureAnalysis
             if (!includeGenerated && facts.IsGenerated(tree) || facts.HasInvalidPath(tree)) continue;
             var directory = facts.LogicalDirectory(tree);
             if (directory is null) { missing = true; continue; }
-            if (directory.Value.Directory == directoryName) continue;
+            if (directory == directoryName) continue;
             (evidence ??= []).Add(reference.GetSyntax(facts.Cancellation).GetLocation());
         }
         return (evidence, missing);

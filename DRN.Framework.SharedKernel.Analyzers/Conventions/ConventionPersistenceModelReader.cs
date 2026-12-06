@@ -13,7 +13,7 @@ internal static partial class ConventionPersistenceAnalysis
     }
 
     internal static bool DefaultDiscoverable(ConventionFacts facts, INamedTypeSymbol configuration, INamedTypeSymbol context) =>
-        ConventionProject.IsNamespaceWithin(configuration.ContainingNamespace.ToDisplayString(), context.ContainingNamespace.ToDisplayString()) &&
+        ConventionProject.IsNamespaceWithin(facts.NamespaceName(configuration.ContainingNamespace), facts.NamespaceName(context.ContainingNamespace)) &&
         SymbolEqualityComparer.Default.Equals(configuration.ContainingAssembly, context.ContainingAssembly) &&
         !configuration.IsAbstract && !facts.Symbols.IsOpen(configuration, facts.Cancellation) &&
         configuration.InstanceConstructors.Any(constructor => constructor.Parameters.Length == 0);

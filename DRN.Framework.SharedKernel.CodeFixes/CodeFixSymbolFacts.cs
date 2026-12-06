@@ -6,6 +6,10 @@ namespace DRN.Framework.SharedKernel.CodeFixes;
 
 internal static class CodeFixSymbolFacts
 {
+    internal static bool HasGlobalReference(Project project, ProjectId targetId) =>
+        project.ProjectReferences.Any(reference => reference.ProjectId == targetId &&
+            (reference.Aliases.IsEmpty || reference.Aliases.Contains("global", StringComparer.Ordinal)));
+
     internal static bool Same(INamedTypeSymbol? left, INamedTypeSymbol? right) => left is not null && right is not null &&
         SymbolEqualityComparer.Default.Equals(left.OriginalDefinition, right.OriginalDefinition);
 
@@ -53,7 +57,7 @@ internal static class CodeFixSymbolFacts
         }
     }
 
-    internal static string MetadataName(INamedTypeSymbol type) => ConventionGenerationPreflight.MetadataName(type);
+    internal static string MetadataName(INamedTypeSymbol type) => ConventionNames.MetadataName(type);
 
     internal static string EscapeIdentifier(string name) =>
         SyntaxFacts.GetKeywordKind(name) == SyntaxKind.None ? name : "@" + name;
@@ -83,17 +87,20 @@ internal static class CodeFixSymbolFacts
         bool rejectSpanErrors, CancellationToken token, bool handwrittenOnly = false)
     {
         Document? home = null;
+        string? homeDirectory = null;
         foreach (var reference in type.DeclaringSyntaxReferences)
         {
             token.ThrowIfCancellationRequested();
             if (handwrittenOnly && GeneratedSource.IsGenerated(reference.SyntaxTree, project.CompilationOptions,
                     project.AnalyzerOptions.AnalyzerConfigOptionsProvider, token)) continue;
             var document = project.GetDocument(reference.SyntaxTree);
-            if (document?.FilePath is null || !CodeFixDestinationGuard.TryFullPath(document.FilePath, out _) ||
+            if (document?.FilePath is null || !CodeFixDestinationGuard.TryFullPath(document.FilePath, out var fullPath) ||
                 !await IsEditablePartAsync(document, reference, rejectSpanErrors, token))
                 return null;
-            if (home is not null && Path.GetDirectoryName(home.FilePath) != Path.GetDirectoryName(document.FilePath))
+            var directory = Path.GetDirectoryName(fullPath);
+            if (home is not null && !string.Equals(homeDirectory, directory, ConventionGenerationPreflight.RootComparison))
                 return null;
+            homeDirectory = directory;
             home = document;
         }
         return home;
@@ -105,9 +112,10 @@ internal static class CodeFixSymbolFacts
         var comparer = StringComparer.FromComparison(ConventionGenerationPreflight.RootComparison);
         var sourcePaths = new HashSet<string>(comparer);
         var needsPhysicalHome = new HashSet<string>(comparer);
-        foreach (var tree in type.DeclaringSyntaxReferences.Select(reference => reference.SyntaxTree))
+        foreach (var reference in type.DeclaringSyntaxReferences)
         {
             token.ThrowIfCancellationRequested();
+            var tree = reference.SyntaxTree;
             if (handwrittenOnly && GeneratedSource.IsGenerated(tree, project.CompilationOptions,
                     project.AnalyzerOptions.AnalyzerConfigOptionsProvider, token)) continue;
             var document = project.GetDocument(tree);
@@ -213,19 +221,6 @@ internal static class CodeFixSymbolFacts
     internal static bool ValidNamespace(string ns) =>
         !string.IsNullOrEmpty(ns) && ns.Split('.').All(ConventionGenerationPreflight.ValidNamespaceSegment);
 
-    internal sealed record OwnerKey(string Domain, string Subdomain, bool HasFolderDomain, string Module = "")
-    {
-        internal string NamespacePrefix => ConventionNames.OwnerNamespacePrefix(Domain, Subdomain, HasFolderDomain);
-
-        internal bool SameOwner(OwnerKey other) =>
-            ConventionNames.SameOwner(Domain, Subdomain, other.Domain, other.Subdomain);
-
-        internal bool MatchesAcrossLayers(OwnerKey other) =>
-            ConventionNames.MatchesOwnerAcrossLayers(
-                new(Domain, Subdomain, HasFolderDomain, Module),
-                new(other.Domain, other.Subdomain, other.HasFolderDomain, other.Module));
-    }
-
     internal static bool TryReadSingleOptionalField(SeparatedSyntaxList<AttributeArgumentSyntax> arguments,
         string name, CancellationToken token, out string value)
     {
@@ -241,7 +236,7 @@ internal static class CodeFixSymbolFacts
         return true;
     }
 
-    internal static OwnerKey? ResolveNamespaceOwnerKey(INamedTypeSymbol type, string rootNamespace,
+    internal static OwnerIdentity? ResolveNamespaceOwnerKey(INamedTypeSymbol type, string rootNamespace,
         ConventionGenerationPreflight.ProjectLayout layout)
     {
         if (!layout.Valid || type.ContainingNamespace.IsGlobalNamespace || rootNamespace.Length == 0) return null;
@@ -250,7 +245,7 @@ internal static class CodeFixSymbolFacts
         return ResolveOwnerKey(type, ns[(rootNamespace.Length + 1)..].Split('.'), layout);
     }
 
-    internal static OwnerKey? ResolveSourceOwner(Project project, INamedTypeSymbol type,
+    internal static OwnerIdentity? ResolveSourceOwner(Project project, INamedTypeSymbol type,
         ConventionGenerationPreflight.ProjectMetadata projectInfo, CompilationUnitSyntax inputs, CancellationToken token)
     {
         var owner = ResolveNamespaceOwnerKey(type, projectInfo.Namespace, projectInfo.Layout);
@@ -259,7 +254,7 @@ internal static class CodeFixSymbolFacts
         return HasLogicalHome(project, type, directory, inputs, token, handwrittenOnly: true) ? owner : null;
     }
 
-    internal static OwnerKey? ResolveDatabaseOwner(INamedTypeSymbol context, string rootNamespace,
+    internal static OwnerIdentity? ResolveDatabaseOwner(INamedTypeSymbol context, string rootNamespace,
         ConventionGenerationPreflight.ProjectLayout layout)
     {
         var databaseRoot = rootNamespace + "." + ConventionNames.Databases;
@@ -268,11 +263,11 @@ internal static class CodeFixSymbolFacts
             ? owner : null;
     }
 
-    internal static OwnerKey? ResolveSuffixOwnerKey(INamedTypeSymbol type, string suffix,
+    internal static OwnerIdentity? ResolveSuffixOwnerKey(INamedTypeSymbol type, string suffix,
         ConventionGenerationPreflight.ProjectLayout layout) =>
         layout.Valid ? ResolveOwnerKey(type, suffix.Split('.'), layout) : null;
 
-    private static OwnerKey? ResolveOwnerKey(INamedTypeSymbol type, string[] parts,
+    private static OwnerIdentity? ResolveOwnerKey(INamedTypeSymbol type, string[] parts,
         ConventionGenerationPreflight.ProjectLayout layout)
     {
         if (ConventionNames.IsMissingEntitySubdomain(parts, 0, layout.IsFoldersLayout, type.Name) &&

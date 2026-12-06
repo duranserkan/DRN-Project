@@ -163,14 +163,14 @@ internal static class ConventionContextAnalysis
     private static bool HasConventionalDestination(ConventionFacts facts, INamedTypeSymbol type,
         ContextArtifacts artifacts, (string Namespace, string Directory) home, string kind)
     {
-        if (type.ContainingNamespace.ToDisplayString() != home.Namespace ||
+        if (facts.NamespaceName(type.ContainingNamespace) != home.Namespace ||
             !HasLogicalHome(facts, type, home.Directory, ignoreGenerated: true)) return false;
         var index = kind == ConventionNames.Repositories ? artifacts.Repositories : artifacts.Migrations;
         if (!index.TryGetValue(type, out var associated)) return true;
         foreach (var artifact in associated)
         {
             facts.Cancellation.ThrowIfCancellationRequested();
-            if (artifact.ContainingNamespace.ToDisplayString() != home.Namespace + "." + kind ||
+            if (facts.NamespaceName(artifact.ContainingNamespace) != home.Namespace + "." + kind ||
                 !HasLogicalHome(facts, artifact, home.Directory + "/" + kind)) return false;
         }
         return true;
@@ -185,7 +185,7 @@ internal static class ConventionContextAnalysis
             facts.Cancellation.ThrowIfCancellationRequested();
             if (ignoreGenerated && facts.IsGenerated(reference.SyntaxTree)) continue;
             if (facts.HasInvalidPath(reference.SyntaxTree) ||
-                facts.LogicalDirectory(reference.SyntaxTree)?.Directory != expected) return false;
+                facts.LogicalDirectory(reference.SyntaxTree) != expected) return false;
         }
         return true;
     }

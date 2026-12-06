@@ -29,7 +29,12 @@ internal static class ConventionNames
         internal string DefaultDomain => Module.Length > 0 ? Module : Organization[(Organization.LastIndexOf('.') + 1)..];
     }
 
-    internal readonly record struct OwnerIdentity(string Domain, string Subdomain, bool HasFolderDomain, string Module);
+    internal record OwnerIdentity(string Domain, string Subdomain, bool HasFolderDomain, string Module = "")
+    {
+        internal string NamespacePrefix => OwnerNamespacePrefix(Domain, Subdomain, HasFolderDomain);
+        internal bool SameOwner(OwnerIdentity other) => ConventionNames.SameOwner(Domain, Subdomain, other.Domain, other.Subdomain);
+        internal bool MatchesAcrossLayers(OwnerIdentity other) => MatchesOwnerAcrossLayers(this, other);
+    }
 
     internal readonly record struct ReferenceAssemblyMetadata(
         string ProjectName,
@@ -115,7 +120,8 @@ internal static class ConventionNames
     private static ReferenceAssemblyMetadata ValidateReferenceMetadata(ReferenceAssemblyMetadata result,
         ReferenceAssemblyMetadata? invalidRoot, ReferenceAssemblyMetadata? invalidLayout)
     {
-        if (!result.HasExplicitProjectName && !result.HasExplicitRootNamespace && invalidRoot is null && invalidLayout is null)
+        if (!result.HasExplicitProjectName && !result.HasExplicitRootNamespace && !result.HasExplicitDomainLayout &&
+            invalidRoot is null && invalidLayout is null)
             return result;
         var identity = Read(result.ProjectName);
         if (identity.Problem.Length > 0)
@@ -126,6 +132,8 @@ internal static class ConventionNames
                 "different from the project name", "root namespace equal to " + result.ProjectName);
         // Support projects participate in naming checks and skip application layout checks.
         if (identity.AppliesApplicationConventions && invalidLayout.HasValue) return invalidLayout.Value;
+        if (identity.AppliesApplicationConventions && ParseDomainLayout(result.DomainLayout) is null)
+            return result with { ErrorProperty = DomainLayoutProperty, ErrorProblem = "malformed", ErrorRemedy = "layout value of 'Project' or 'Folders'" };
         return result;
     }
 
@@ -233,7 +241,7 @@ internal static class ConventionNames
             role = candidate;
         }
         if (position < 0) return new("", "", "", "");
-        if (position == 0 || parts.Length - position > 2 || !parts.All(IsProjectSegment))
+        if (position == 0 || parts.Length - position > 2 || !parts.All(IsValidPlainIdentifier))
             return new("", "", "", "outside the organization, layer and optional module naming convention");
         var organization = string.Join(".", parts, 0, position);
         var module = position + 1 == parts.Length ? "" : parts[^1];
@@ -245,7 +253,7 @@ internal static class ConventionNames
         return new(organization, role, module, "", support);
     }
 
-    private static bool IsProjectSegment(string value) =>
+    internal static bool IsValidPlainIdentifier(string value) =>
         SyntaxFacts.IsValidIdentifier(value) && !value.StartsWith('@') && SyntaxFacts.GetKeywordKind(value) == SyntaxKind.None;
 
     private static bool IsSupportSegment(string part) =>

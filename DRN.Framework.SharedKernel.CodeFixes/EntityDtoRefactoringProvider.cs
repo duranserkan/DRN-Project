@@ -405,8 +405,7 @@ public sealed class EntityDtoRefactoringProvider : CodeRefactoringProvider
         var targetInfo = ConventionGenerationPreflight.ReadProject(target);
         if (targetInfo.Role != "Contract" || !ValidNamespace(targetInfo.Namespace) ||
             !targetInfo.Layout.TryResolveTargetOwner(domain.Owner, out var targetOwner) ||
-            !domain.Source.ProjectReferences.Any(reference => reference.ProjectId == target.Id &&
-                (reference.Aliases.IsEmpty || reference.Aliases.Contains("global", StringComparer.Ordinal))) ||
+            !HasGlobalReference(domain.Source, target.Id) ||
             target.FilePath is null || !TryFullPath(target.FilePath, out var targetProjectPath)) return null;
         var targetInputs = await ConventionGenerationPreflight.ReadInputs(target, required: false, token);
         if (targetInputs is null || UsesSubdomainAlias(targetInputs, targetOwner.Subdomain, token)) return null;
@@ -626,7 +625,7 @@ public sealed class EntityDtoRefactoringProvider : CodeRefactoringProvider
     }
 
     private sealed record DomainDtoPreflight(Project Source, Compilation SourceCompilation, INamedTypeSymbol SourceDto,
-        OwnerKey Owner, string EntityName, string Folder, string DtoName);
+        OwnerIdentity Owner, string EntityName, string Folder, string DtoName);
     private sealed record DtoCompilations(Compilation TargetCompilation, INamedTypeSymbol Dto,
         string TargetRoot, string DtoNamespace, string Area);
     private sealed record DtoDestinations(string DtoNamespace, string DtoName, string DtoPath, string RelativeDtoPath);

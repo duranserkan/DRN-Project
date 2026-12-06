@@ -25,6 +25,8 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### Bug Fixes
 
+*   Malformed domain layouts now identify the offending property. Database folder diagnostics follow the declaring owner's layout, and code fixes compare partial type homes using the platform's path comparison.
+
 *   **Entity diagnostics**: `DRNENTITY002` detects collisions across transitive project references. `DRNENTITY009` and `DRNENTITY010` check constants passed through nullable numeric casts. `DRNENTITY013` reports an invalid repository initializer once. Incomplete primary-constructor base lists no longer fail analysis on derived entity attributes.
 *   **Pagination**: Refresh results detect a next page from an extra fetched row without a known total or caller hint. Null JSON `PageSize` and `PageCursor` members use defaults instead of throwing.
 *   **Path containment**: `GetPathWithinDirectory()` accepts missing child files and directories while rejecting symbolic links along existing ancestors.

@@ -13,7 +13,7 @@ internal static class ConventionGenerationPreflight
     {
         internal bool IsFoldersLayout => DomainLayout == ConventionNames.FoldersLayout;
 
-        internal bool TryResolveTargetOwner(CodeFixSymbolFacts.OwnerKey sourceOwner, out CodeFixSymbolFacts.OwnerKey targetOwner)
+        internal bool TryResolveTargetOwner(OwnerIdentity sourceOwner, out OwnerIdentity targetOwner)
         {
             targetOwner = default!;
             if (!Valid || !ValidNamespaceSegment(sourceOwner.Subdomain)) return false;
@@ -33,7 +33,7 @@ internal static class ConventionGenerationPreflight
     internal sealed record AssemblyConventionMetadata(ProjectLayout Layout, string ProjectName, string RootNamespace,
         bool HasExplicitProjectName, bool HasExplicitRootNamespace, bool HasExplicitDomainLayout, bool HasMetadataError)
     {
-        internal bool MatchesProducerLayout(CodeFixSymbolFacts.OwnerKey owner, ProjectMetadata? loadedProject)
+        internal bool MatchesProducerLayout(OwnerIdentity owner, ProjectMetadata? loadedProject)
         {
             if (HasMetadataError) return false;
             if (!Layout.Valid) return CanUseAbsentMetadataFallback(loadedProject);
@@ -73,7 +73,7 @@ internal static class ConventionGenerationPreflight
         foreach (var attribute in assembly.GetAttributes())
         {
             var isAssemblyMetadata = attribute.AttributeClass is { Name: "AssemblyMetadataAttribute" } attributeClass &&
-                MetadataName(attributeClass) == "System.Reflection.AssemblyMetadataAttribute";
+                ConventionNames.MetadataName(attributeClass) == "System.Reflection.AssemblyMetadataAttribute";
             if (!isAssemblyMetadata || !ConventionNames.TryReadAssemblyMetadata(attribute, out var entry))
                 continue;
             metadata.Add(entry);
@@ -100,12 +100,6 @@ internal static class ConventionGenerationPreflight
         return new(layout ?? "", layout == ConventionNames.ProjectLayout ? identity.DefaultDomain : "", layout is not null, identity.Module);
     }
 
-    internal static (string Role, string Namespace) Identity(Project project)
-    {
-        var info = ReadProject(project);
-        return (info.Role, info.Namespace);
-    }
-
     internal static string DirectoryPrefix(string directory)
     {
         var trimmed = Path.TrimEndingDirectorySeparator(directory);
@@ -118,15 +112,13 @@ internal static class ConventionGenerationPreflight
     internal static string EntityStem(string name) => ConventionNames.EntityStem(name);
 
     internal static bool ValidNamespaceSegment(string segment) =>
-        SyntaxFacts.IsValidIdentifier(segment) && !segment.StartsWith('@') && SyntaxFacts.GetKeywordKind(segment) == SyntaxKind.None;
+        ConventionNames.IsValidPlainIdentifier(segment);
 
     private const string InputsFileName = "DrnConventionInputs.g.cs";
 
     internal static bool IsInputsDocument(TextDocument document) =>
         LastSegment(document.FilePath ?? document.Name) == InputsFileName ||
         LastSegment(document.Name) == InputsFileName;
-
-    internal static string MetadataName(INamedTypeSymbol type) => ConventionNames.MetadataName(type);
 
     private static string LastSegment(string value) => value.Replace('\\', '/').Split('/')[^1];
 

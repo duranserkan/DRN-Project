@@ -5,7 +5,7 @@ internal static class ConventionDependencyAnalysis
     internal static void Analyze(ConventionFacts facts)
     {
         if (facts.Diagnostics.Any(diagnostic => diagnostic.Descriptor == ConventionDiagnosticDescriptors.InvalidInput)) return;
-        var references = facts.Records.Where(record => record.Kind == ConventionInputSyntax.ReferenceKind).ToArray();
+        var references = facts.ReferenceInputs;
         var inventories = references.Where(record =>
             record.Identity == ConventionInputSyntax.InventoryIdentity &&
             record.Get(ConventionInputSyntax.StageField) == ConventionInputSyntax.CompleteStage).ToArray();
