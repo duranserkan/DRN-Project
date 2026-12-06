@@ -683,9 +683,9 @@ public class DiagnosticSanitizerTests
     [Fact]
     public void Processing_Time_Budget_Should_Bound_Model_Capture_And_Propagate_TimeProvider_To_Snapshot_Workers()
     {
-        var time = new StepTimeProvider();
+        var time = new DRN.Test.Utils.Testing.TestTimeProvider();
         var sanitizer = new DiagnosticSanitizer(new DiagnosticLogOptions { MaxProcessingMilliseconds = 10 }, time);
-        var model = new SlowCaptureModel(() => time.AdvanceMilliseconds(11));
+        var model = new SlowCaptureModel(() => time.Advance(TimeSpan.FromMilliseconds(11)));
 
         var projected = (IReadOnlyDictionary<string, object?>)sanitizer.SanitizeValue("Payload", model)!;
 
@@ -696,7 +696,7 @@ public class DiagnosticSanitizerTests
         sanitizer.GetStatus()["DiagnosticCaptureWarnings"].Should().BeEquivalentTo(ScopeWorkLimitWarnings);
 
         using var settings = SettingsProvider.Development();
-        var snapshotTime = new StepTimeProvider();
+        var snapshotTime = new DRN.Test.Utils.Testing.TestTimeProvider();
         var log = new ScopedLog(settings, new DiagnosticSanitizer(new DiagnosticLogOptions(), snapshotTime));
         log.Add("Target", new Uri("https://example.test/?item=visible"));
         var callsBeforeRead = snapshotTime.TimestampCalls;
@@ -726,21 +726,6 @@ public class DiagnosticSanitizerTests
                 return "second";
             }
         }
-    }
-
-    private sealed class StepTimeProvider : TimeProvider
-    {
-        private long _timestamp;
-        public int TimestampCalls { get; private set; }
-        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-
-        public override long GetTimestamp()
-        {
-            TimestampCalls++;
-            return _timestamp;
-        }
-
-        public void AdvanceMilliseconds(long milliseconds) => _timestamp += milliseconds * TimeSpan.TicksPerMillisecond;
     }
 
     [Fact]

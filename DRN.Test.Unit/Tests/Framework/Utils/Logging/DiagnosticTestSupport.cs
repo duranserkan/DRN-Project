@@ -14,7 +14,7 @@ internal static class DiagnosticTestSupport
         PropertyNamingPolicy = null
     };
 
-    internal static readonly TimeProvider FrozenTime = new FrozenTimeProvider();
+    internal static readonly TimeProvider FrozenTime = new DRN.Test.Utils.Testing.TestTimeProvider();
 
     internal static DiagnosticSanitizer Sanitizer(DiagnosticLogOptions? options = null) =>
         new(options ?? new DiagnosticLogOptions(), FrozenTime);
@@ -37,8 +37,4 @@ internal static class DiagnosticTestSupport
         });
     }
 
-    private sealed class FrozenTimeProvider : TimeProvider
-    {
-        public override long GetTimestamp() => 0;
-    }
 }

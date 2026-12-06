@@ -227,8 +227,10 @@ public class ConfirmedEmailAuthenticationTests
         await validator.Received(1).IsCurrentAsync(user, Arg.Any<ClaimsPrincipal>());
     }
 
-    [Fact]
-    public async Task Replacing_The_Validation_Callback_Between_Registrations_Should_Still_Check_The_Issued_Cookie()
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Changing_The_Principal_Between_Registrations_Should_Still_Check_The_Issued_Cookie(bool mutateInPlace)
     {
         var user = new IdentityUser();
         var store = Substitute.For<IUserEmailStore<IdentityUser>>();
@@ -245,9 +247,9 @@ public class ConfirmedEmailAuthenticationTests
             options.SlidingExpiration = false;
             options.Events.OnValidatePrincipal = context =>
             {
-                var replacement = context.Principal!.Clone();
+                var replacement = mutateInPlace ? context.Principal! : context.Principal!.Clone();
                 ((ClaimsIdentity)replacement.Identity!).AddClaim(new Claim("generation", "current"));
-                context.ReplacePrincipal(replacement);
+                if (!mutateInPlace) context.ReplacePrincipal(replacement);
                 return Task.CompletedTask;
             };
         });
@@ -375,10 +377,12 @@ public class ConfirmedEmailAuthenticationTests
     }
 
     [Theory]
-    [DataInlineUnit(false, false)]
-    [DataInlineUnit(true, false)]
-    [DataInlineUnit(true, true)]
-    public async Task Host_Rejection_During_Sliding_Renewal_Should_Propagate_The_First_Ticket_Removal_Failure(bool hostSignsOut, bool forwardSignOut)
+    [DataInlineUnit(false, null)]
+    [DataInlineUnit(true, null)]
+    [DataInlineUnit(true, "signOut")]
+    [DataInlineUnit(false, "default")]
+    [DataInlineUnit(false, "selector")]
+    public async Task Host_Rejection_During_Sliding_Renewal_Should_Propagate_The_First_Ticket_Removal_Failure(bool hostSignsOut, string? forwarding)
     {
         const string sessionKey = "rejected-session";
         var scheme = IdentityConstants.ApplicationScheme;
@@ -399,7 +403,11 @@ public class ConfirmedEmailAuthenticationTests
         services.AddAuthentication().AddCookie(forwardedScheme);
         services.ConfigureApplicationCookie(options =>
         {
-            if (forwardSignOut) options.ForwardSignOut = forwardedScheme;
+            options.ForwardAuthenticate = scheme;
+            options.ForwardSignIn = scheme;
+            if (forwarding == "signOut") options.ForwardSignOut = forwardedScheme;
+            if (forwarding == "default") options.ForwardDefault = forwardedScheme;
+            if (forwarding == "selector") options.ForwardDefaultSelector = _ => forwardedScheme;
             options.SessionStore = ticketStore;
             options.SlidingExpiration = true;
             options.Events.OnValidatePrincipal = async cookie =>
@@ -433,14 +441,16 @@ public class ConfirmedEmailAuthenticationTests
     }
 
     [Theory]
-    [DataInlineUnit(false)]
-    [DataInlineUnit(true)]
-    public async Task Replacing_The_Account_Should_Require_Confirmation_Of_The_Issued_Account(bool registerValidator)
+    [DataInlineUnit(false, false)]
+    [DataInlineUnit(true, false)]
+    [DataInlineUnit(false, true)]
+    [DataInlineUnit(true, true)]
+    public async Task Replacing_The_Account_Should_Require_Confirmation_Of_The_Issued_Account(bool registerValidator, bool deleted)
     {
         var issued = new IdentityUser();
         var replacement = new IdentityUser();
         var store = Substitute.For<IUserEmailStore<IdentityUser>>();
-        store.FindByIdAsync(issued.Id, Arg.Any<CancellationToken>()).Returns(issued);
+        store.FindByIdAsync(issued.Id, Arg.Any<CancellationToken>()).Returns(deleted ? null : issued);
         store.FindByIdAsync(replacement.Id, Arg.Any<CancellationToken>()).Returns(replacement);
         store.GetEmailConfirmedAsync(replacement, Arg.Any<CancellationToken>()).Returns(true);
         var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<IdentityUser>>(store);
@@ -463,7 +473,7 @@ public class ConfirmedEmailAuthenticationTests
         var http = CreateCookieRequest(scope.ServiceProvider, issued.Id, TimeSpan.FromMinutes(1));
 
         (await http.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Succeeded.Should().BeFalse();
-        await store.Received(1).GetEmailConfirmedAsync(issued, Arg.Any<CancellationToken>());
+        await store.Received(deleted ? 0 : 1).GetEmailConfirmedAsync(issued, Arg.Any<CancellationToken>());
     }
 
     private static DefaultHttpContext CreateCookieRequest(IServiceProvider services, string userId, TimeSpan age)
