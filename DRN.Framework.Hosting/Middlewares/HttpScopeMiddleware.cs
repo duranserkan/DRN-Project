@@ -1,3 +1,4 @@
+using System.Text;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
 using DRN.Framework.SharedKernel;
@@ -8,6 +9,7 @@ using DRN.Framework.Utils.Scope;
 using Flurl.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Primitives;
 
 namespace DRN.Framework.Hosting.Middlewares;
 
@@ -135,19 +137,37 @@ public class HttpScopeMiddleware(RequestDelegate next)
 
     internal static Task CaptureRoutedQueryAsync(HttpContext context, RequestDelegate next)
     {
-        if (context.Request.QueryString.HasValue && context.GetEndpoint() is RouteEndpoint endpoint &&
-            endpoint.Metadata.GetMetadata<LogQueryParamsAttribute>() is { Names.Count: > 0 } policy)
+        if (context.Request.QueryString.HasValue)
         {
             var log = ScopeContext.Log;
             var sanitizer = (log as ScopedLog)?.Sanitizer ?? DiagnosticSanitizer.FromSettings(ScopeContext.Settings);
-            var selected = QueryString.Create(context.Request.Query.Where(pair => policy.Names.Contains(pair.Key)));
-            var safeUrl = sanitizer.SanitizeUrl(selected.Value);
-            var queryStart = safeUrl.IndexOf('?');
-            if (queryStart >= 0)
-                log.AddIfNotNullOrEmpty("Request_QueryString", safeUrl[(queryStart + 1)..]);
+            log.AddIfNotNullOrEmpty("Request_QueryString", GetScopedQuery(context, sanitizer));
         }
 
         return next(context);
+    }
+
+    private static string GetScopedQuery(HttpContext context, IDiagnosticSanitizer sanitizer)
+    {
+        // Check the raw input before Request.Query parses it, including on rate-limited requests.
+        var raw = context.Request.QueryString.Value!;
+        var limit = sanitizer.Options.MaxFieldBytes;
+        if (raw.Length > limit || Encoding.UTF8.GetByteCount(raw) > limit) return DiagnosticSanitizer.Limited;
+
+        var policy = (context.GetEndpoint() as RouteEndpoint)?.Metadata.GetMetadata<LogQueryParamsAttribute>();
+        var parameters = context.Request.Query;
+        var query = QueryString.Create(parameters.Select(pair => policy?.Names.Contains(pair.Key) == true
+            ? pair : KeyValuePair.Create(pair.Key, new StringValues(string.Empty))));
+        var safeUrl = sanitizer.SanitizeUrl(query.Value);
+        if (safeUrl == DiagnosticSanitizer.Invalid && policy is { Names.Count: > 0 })
+        {
+            var selected = QueryString.Create(parameters.Where(pair => policy.Names.Contains(pair.Key)));
+            if (selected.HasValue) safeUrl = sanitizer.SanitizeUrl(selected.Value);
+        }
+
+        var queryStart = safeUrl.IndexOf('?');
+        if (queryStart >= 0) return safeUrl[(queryStart + 1)..];
+        return safeUrl is DiagnosticSanitizer.Invalid or DiagnosticSanitizer.Limited ? safeUrl : string.Empty;
     }
 
     private static void PrepareScopeLog(HttpContext httpContext, IScopedLog scopedLog, IDiagnosticSanitizer sanitizer)

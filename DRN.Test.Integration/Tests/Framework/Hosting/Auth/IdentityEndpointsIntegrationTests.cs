@@ -212,7 +212,7 @@ public class IdentityEndpointsIntegrationTests
 
     [Theory]
     [DataInline]
-    public async Task Method_Rejection_On_Renamed_Confirmation_Route_Should_Omit_The_Query(DrnTestContext context)
+    public async Task Method_Rejection_On_Renamed_Confirmation_Route_Should_Omit_Query_Values(DrnTestContext context)
     {
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
             services.Configure<MvcOptions>(options => options.Conventions.Add(new RenameConfirmationRoute()))));
@@ -241,7 +241,7 @@ public class IdentityEndpointsIntegrationTests
         HttpScopeMiddleware.GetDiagnosticUrl(response.Request, DiagnosticSanitizer.FromSettings(settings)).Should().Be("/account/verify");
         var diagnostics = log.GetLogs();
         diagnostics["Request_Path"].Should().Be("/account/verify");
-        diagnostics.Should().NotContainKey("Request_QueryString");
+        diagnostics["Request_QueryString"].Should().Be("code=");
     }
 
     [Theory]

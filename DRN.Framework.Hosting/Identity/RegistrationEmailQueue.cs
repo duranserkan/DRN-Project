@@ -55,16 +55,15 @@ internal sealed class RegistrationEmailQueue
         Requests = new BoundedWorkQueue<RegistrationEmailRequest>(Capacity, Release);
     }
 
-    internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint? endpoint, bool passwordReset = false) where TUser : class
+    internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint? endpoint) where TUser : class
     {
-        if (!passwordReset) ArgumentNullException.ThrowIfNull(endpoint);
         var origin = context.Request;
         var tenant = _tenantRouteParameter == null ? GetRoutePartition(origin.RouteValues) :
             Convert.ToString(origin.RouteValues[_tenantRouteParameter], CultureInfo.InvariantCulture);
         var normalizer = context.RequestServices?.GetService<ILookupNormalizer>();
         var normalizedEmail = normalizer == null ? email.Normalize().ToUpperInvariant() : normalizer.NormalizeEmail(email) ?? email;
         var prefix = origin.PathBase.Value;
-        var key = new RegistrationEmailKey(typeof(TUser), origin.Host, _ignorePathBaseCase ? prefix?.ToUpperInvariant() : prefix, tenant, normalizedEmail, passwordReset);
+        var key = new RegistrationEmailKey(typeof(TUser), origin.Host, _ignorePathBaseCase ? prefix?.ToUpperInvariant() : prefix, tenant, normalizedEmail, IsRecovery: endpoint == null);
         var caller = RateLimitPartitionKeys.GetPreAuthPartitionKey(context);
         string suppression;
         lock (_gate)
@@ -140,10 +139,18 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
 {
     private const string TimeoutWarning = "Queued email delivery timed out.";
     private const string DeliveryFailureWarning = "The queued email could not be processed.";
+    private Task _timeoutWarning = Task.CompletedTask;
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
-        queue.Requests.RunWithIsolatedTimeoutsAsync(DeliverAsync, options.Value.ResendDeliveryTimeout,
-            (_, deadline) => LogWarningAsync(TimeoutWarning, deadline), stoppingToken);
+        queue.Requests.RunAsync(DeliverAsync, options.Value.ResendDeliveryTimeout, ReportTimeoutAsync, stoppingToken);
+
+    private Task ReportTimeoutAsync(RegistrationEmailRequest _, TimeoutException deadline)
+    {
+        // The single consumer keeps draining even if a log provider blocks synchronously.
+        if (_timeoutWarning.IsCompleted)
+            _timeoutWarning = Task.Run(() => LogWarningAsync(TimeoutWarning, deadline));
+        return Task.CompletedTask;
+    }
 
     private async Task LogWarningAsync(string warning, Exception? exception = null)
     {
@@ -236,8 +243,7 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
         }
         catch (SmtpDeliveryException ex)
         {
-            log?.Add("SmtpDeliveryStage", ex.Stage.ToString());
-            warning = $"Confirmation email resend failed during {ex.Stage}.";
+            warning = ex.GetDeliveryWarning(log, "Confirmation email resend");
         }
         if (warning != null)
         {

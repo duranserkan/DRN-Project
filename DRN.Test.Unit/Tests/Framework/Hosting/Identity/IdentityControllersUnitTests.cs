@@ -29,6 +29,28 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 
 public class IdentityControllersUnitTests
 {
+    [Theory]
+    [DataInlineUnit("Alias <user@example.test>")]
+    [DataInlineUnit("user @example.test")]
+    public async Task PostInfo_Should_Reject_Invalid_New_Email_Before_Changing_Account_Or_Sending(DrnTestContextUnit services, string address)
+    {
+        using var users = CreateUserManager();
+        var user = new SampleUser();
+        users.GetUserAsync(Arg.Any<ClaimsPrincipal>()).Returns(user);
+        services.ServiceCollection.AddSingleton(CreateSignInManager(users));
+        var confirmation = Substitute.For<IIdentityConfirmationService>();
+        services.ServiceCollection.AddSingleton(confirmation);
+        ScopeContext.InitializeForTest(services);
+        var controller = new SampleIdentityManagementController
+            { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } } };
+
+        var result = await controller.PostInfo(new InfoRequest { NewEmail = address, OldPassword = "old", NewPassword = "new" });
+
+        result.Should().BeOfType<ValidationProblem>().Which.ProblemDetails.Errors.Should().ContainKey("InvalidEmail");
+        await users.DidNotReceiveWithAnyArgs().ChangePasswordAsync(default!, default!, default!);
+        confirmation.ReceivedCalls().Should().BeEmpty();
+    }
+
     [Fact]
     public void Password_Recovery_Should_Allow_Anonymous_Access_Only_On_Recovery_Actions()
     {
@@ -209,7 +231,7 @@ public class IdentityControllersUnitTests
         IdentityEmailDelivery.RegisterResendQueue(services);
         await using var provider = services.BuildServiceProvider();
         var http = new DefaultHttpContext { RequestServices = provider };
-        IdentityEmailDelivery.TryQueuePasswordResetCode<SampleUser>(http, email).Should().BeTrue();
+        IdentityEmailDelivery.QueuePasswordResetCode<SampleUser>(http, email).Should().Be(IdentityEmailAdmission.Acknowledged);
         provider.GetRequiredService<RegistrationEmailQueue>().Requests.Complete();
 
         var worker = provider.GetServices<IHostedService>().OfType<RegistrationEmailWorker>().Single();

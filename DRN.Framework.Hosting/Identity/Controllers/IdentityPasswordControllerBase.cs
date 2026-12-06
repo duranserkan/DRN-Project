@@ -40,11 +40,7 @@ public abstract class IdentityPasswordControllerBase<TUser> : ControllerBase
         if (!ModelState.IsValid)
             return Task.FromResult<IResult>(TypedResults.ValidationProblem(new ValidationProblemDetails(ModelState).Errors));
 
-        return Task.FromResult<IResult>(IdentityEmailDelivery.QueuePasswordResetCode<TUser>(HttpContext, resetRequest.Email) switch
-        {
-            IdentityEmailAdmission.InvalidEmail => IdentityApiHelper.CreateValidationProblem("InvalidEmail", "Enter a valid email address."),
-            IdentityEmailAdmission.QueueUnavailable => TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable),
-            _ => TypedResults.Ok()
-        });
+        var admission = IdentityEmailDelivery.QueuePasswordResetCode<TUser>(HttpContext, resetRequest.Email);
+        return Task.FromResult(IdentityApiHelper.CreateEmailAdmissionResult(admission));
     }
 }

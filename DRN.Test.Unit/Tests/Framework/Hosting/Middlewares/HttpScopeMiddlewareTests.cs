@@ -4,6 +4,7 @@ using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Logging.Diagnostics;
+using DRN.Framework.Utils.Scope;
 using DRN.Test.Unit.Tests.Framework.Utils.Logging;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
@@ -47,10 +48,50 @@ public class HttpScopeMiddlewareTests
         log.ToString().Should().NotContain("query-probe");
         log.GetLogs()["Request_IpAddress"].Should().Be(ipAddress ?? string.Empty);
         (context.Connection.RemoteIpAddress?.ToString()).Should().Be(ipAddress);
-        log.GetLogs()["Request_QueryString"].Should().Be("id=42&id=a%26b");
+        log.GetLogs()["Request_QueryString"].Should().Be("code=&id=42&id=a%26b");
         log.GetLogs()["Request_l5d-client-id"].Should().Be("client-identity-probe");
         context.Request.Headers["l5d-client-id"].ToString().Should().Be("client-identity-probe");
         context.Request.QueryString.Value.Should().Contain("query-probe");
+    }
+
+    [Theory]
+    [DataInlineUnit("?flag&id=42&code=private", "flag=&id=42&code=")]
+    [DataInlineUnit("?bad%25GG=private&id=42&id=a%26b", "id=42&id=a%26b")]
+    [DataInlineUnit("?id=bad%25GG&code=private", DiagnosticSanitizer.Invalid)]
+    public async Task Scoped_Query_Should_Preserve_Selected_Values_When_An_Unselected_Key_Is_Malformed(
+        DrnTestContextUnit services, string rawQuery, string expected)
+    {
+        var http = new DefaultHttpContext();
+        http.Request.QueryString = new QueryString(rawQuery);
+        http.SetEndpoint(new RouteEndpoint(static _ => Task.CompletedTask, RoutePatternFactory.Parse("/reports"), 0,
+            new EndpointMetadataCollection(new LogQueryParamsAttribute("ID")), "reports"));
+        var log = new ScopedLog(services.GetRequiredService<IAppSettings>(), DiagnosticTestSupport.Sanitizer());
+        ScopeContext.InitializeForTest(services, scopedLog: log);
+
+        await HttpScopeMiddleware.CaptureRoutedQueryAsync(http, _ => Task.CompletedTask);
+
+        log.GetLogs()["Request_QueryString"].Should().Be(expected);
+        http.Request.QueryString.Value.Should().Be(rawQuery);
+    }
+
+    [Theory]
+    [DataInlineUnit('x', 1024)]
+    [DataInlineUnit('é', 512)]
+    public async Task Scoped_Query_Should_Limit_Oversized_Input_Before_Parsing(DrnTestContextUnit services, char character, int length)
+    {
+        const int limit = 1024;
+        var http = new DefaultHttpContext();
+        http.Request.QueryString = new QueryString("?q=" + new string(character, length));
+        var query = Substitute.For<IQueryFeature>();
+        http.Features.Set(query);
+        var sanitizer = DiagnosticTestSupport.Sanitizer(new DiagnosticLogOptions { MaxFieldBytes = limit });
+        var log = new ScopedLog(services.GetRequiredService<IAppSettings>(), sanitizer);
+        ScopeContext.InitializeForTest(services, scopedLog: log);
+
+        await HttpScopeMiddleware.CaptureRoutedQueryAsync(http, _ => Task.CompletedTask);
+
+        log.GetLogs()["Request_QueryString"].Should().Be(DiagnosticSanitizer.Limited);
+        _ = query.DidNotReceive().Query;
     }
 
     [Theory]
@@ -97,7 +138,7 @@ public class HttpScopeMiddlewareTests
             services, Substitute.For<ILogger<HttpScopeMiddleware>>(), settings, Substitute.For<IDrnExceptionHandler>());
 
         var logs = log.GetLogs();
-        logs.Should().NotContainKey("Request_QueryString");
+        logs["Request_QueryString"].Should().Be("userId=&code=&changedEmail=");
         var exceptionUrl = HttpScopeMiddleware.GetDiagnosticUrl(context.Request, DiagnosticTestSupport.Sanitizer());
         exceptionUrl.Should().Be("/gateway" + path + (expectQuery ? "?" + query : ""));
         logs["Request_Path"].Should().Be("/gateway" + path);

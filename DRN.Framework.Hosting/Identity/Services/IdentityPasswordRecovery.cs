@@ -47,9 +47,7 @@ public static class IdentityPasswordRecovery
         }
         catch (SmtpDeliveryException ex)
         {
-            try { GetLog(context)?.Add("SmtpDeliveryStage", ex.Stage.ToString()); }
-            catch (Exception) { /* The stage is optional. Still report the sanitized warning. */ }
-            return $"Password reset email delivery failed during {ex.Stage}.";
+            return ex.GetDeliveryWarning(GetLog(context), "Password reset email delivery");
         }
     }
 

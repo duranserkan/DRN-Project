@@ -17,6 +17,14 @@ public static class IdentityApiHelper
     public static bool IsValidEmail([NotNullWhen(true)] string? email) =>
         email is { Length: > 0 and <= MaxEmailLength } && IdentityEmailAddressAttribute.HasValidFormat(email);
 
+    internal static IResult CreateEmailAdmissionResult(IdentityEmailAdmission admission) => admission switch
+    {
+        IdentityEmailAdmission.Acknowledged => TypedResults.Ok(),
+        IdentityEmailAdmission.InvalidEmail => CreateValidationProblem("InvalidEmail", "Enter a valid email address."),
+        IdentityEmailAdmission.QueueUnavailable => TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable),
+        _ => throw new ArgumentOutOfRangeException(nameof(admission))
+    };
+
     public static ValidationProblem CreateValidationProblem(string errorCode, string errorDescription) =>
         TypedResults.ValidationProblem(new Dictionary<string, string[]> {
             { errorCode, [errorDescription] }

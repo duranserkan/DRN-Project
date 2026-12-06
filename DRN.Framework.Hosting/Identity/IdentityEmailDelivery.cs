@@ -18,31 +18,26 @@ public enum IdentityEmailAdmission { Acknowledged, InvalidEmail, QueueUnavailabl
 
 public static class IdentityEmailDelivery
 {
-    /// <summary>Queues account instructions under the shared resend limits. A reset code requires a confirmed account at delivery.</summary>
-    public static bool TryQueueRegistrationInstructions<TUser>(HttpContext context, string email, ApiEndpoint confirmationEndpoint, bool passwordReset = false)
-        where TUser : class => QueueRegistrationInstructions<TUser>(context, email, confirmationEndpoint, passwordReset) == IdentityEmailAdmission.Acknowledged;
-
-    public static IdentityEmailAdmission QueueRegistrationInstructions<TUser>(HttpContext context, string email, ApiEndpoint confirmationEndpoint, bool passwordReset = false)
+    /// <summary>Queues a confirmation link under the shared resend limits.</summary>
+    public static IdentityEmailAdmission QueueRegistrationInstructions<TUser>(HttpContext context, string email, ApiEndpoint confirmationEndpoint)
         where TUser : class
     {
-        ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(confirmationEndpoint);
-        return QueueInstructions<TUser>(context, email, confirmationEndpoint, passwordReset);
+        return QueueInstructions<TUser>(context, email, confirmationEndpoint);
     }
 
     /// <summary>Queues a password reset code under the shared resend limits. Delivery requires a confirmed account.</summary>
-    public static bool TryQueuePasswordResetCode<TUser>(HttpContext context, string email)
-        where TUser : class => QueuePasswordResetCode<TUser>(context, email) == IdentityEmailAdmission.Acknowledged;
-
     public static IdentityEmailAdmission QueuePasswordResetCode<TUser>(HttpContext context, string email)
-        where TUser : class => QueueInstructions<TUser>(context, email, null, true);
+        where TUser : class => QueueInstructions<TUser>(context, email, null);
 
-    private static IdentityEmailAdmission QueueInstructions<TUser>(HttpContext context, string email, ApiEndpoint? endpoint, bool passwordReset)
+    private static IdentityEmailAdmission QueueInstructions<TUser>(HttpContext context, string email, ApiEndpoint? endpoint,
+        RegistrationEmailQueue? queue = null)
         where TUser : class
     {
         ArgumentNullException.ThrowIfNull(context);
         if (!IdentityApiHelper.IsValidEmail(email)) return IdentityEmailAdmission.InvalidEmail;
-        return context.RequestServices.GetRequiredService<RegistrationEmailQueue>().TryEnqueue<TUser>(context, email, endpoint, passwordReset)
+        queue ??= context.RequestServices.GetRequiredService<RegistrationEmailQueue>();
+        return queue.TryEnqueue<TUser>(context, email, endpoint)
             ? IdentityEmailAdmission.Acknowledged : IdentityEmailAdmission.QueueUnavailable;
     }
 
@@ -57,10 +52,10 @@ public static class IdentityEmailDelivery
             var queue = provider.GetRequiredService<RegistrationEmailQueue>();
             return (context, email) =>
             {
-                if (!IdentityApiHelper.IsValidEmail(email))
-                    context.Response.StatusCode = StatusCodes.Status400BadRequest;
-                else if (!queue.TryEnqueue<TUser>(context, email, confirmationEndpoint))
-                    context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                var admission = QueueInstructions<TUser>(context, email, confirmationEndpoint, queue);
+                if (admission == IdentityEmailAdmission.InvalidEmail) context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                if (admission == IdentityEmailAdmission.QueueUnavailable)
+                    throw new BadHttpRequestException("Confirmation email requests are busy. Try again later.", StatusCodes.Status503ServiceUnavailable);
                 return Task.CompletedTask;
             };
         });

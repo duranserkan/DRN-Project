@@ -17,28 +17,6 @@ public class MailpitContainerSettings
     public ushort SmtpHostPort { get; init; }
     public ushort WebHostPort { get; init; }
 
-    public string GetImageTag()
-    {
-        var image = Image ?? DefaultImage;
-        var version = Version ?? DefaultVersion;
-        var imageTag = $"{image}:{version}";
-        var digest = Digest;
-
-        var matchesCurrentDefaults = string.Equals(image, DefaultImage, StringComparison.Ordinal) &&
-                                     string.Equals(version, DefaultVersion, StringComparison.Ordinal);
-
-        var matchesInitialDefaults = string.Equals(DefaultImage, InitialDefaultImage, StringComparison.Ordinal) &&
-                                     string.Equals(DefaultVersion, InitialDefaultVersion, StringComparison.Ordinal);
-
-        var hasCustomDefaultDigest = !string.Equals(DefaultDigest, InitialDefaultDigest, StringComparison.Ordinal);
-
-        var shouldApplyDefaultDigest = string.IsNullOrWhiteSpace(digest) &&
-                                       matchesCurrentDefaults &&
-                                       (hasCustomDefaultDigest || matchesInitialDefaults);
-
-        if (shouldApplyDefaultDigest)
-            digest = DefaultDigest;
-
-        return string.IsNullOrWhiteSpace(digest) ? imageTag : $"{imageTag}@{digest}";
-    }
+    public string GetImageTag() => ContainerImageTag.Resolve((Image, Version, Digest), (DefaultImage, DefaultVersion, DefaultDigest),
+        (InitialDefaultImage, InitialDefaultVersion, InitialDefaultDigest));
 }

@@ -22,18 +22,11 @@ public static class IdentityMfaPolicy
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(identityApiScheme);
         services.TryAddSingleton(AuthenticationClaimConfig.Default);
-        services.PostConfigure<CookieAuthenticationOptions>(IdentityConstants.ApplicationScheme, options =>
-        {
-            var validatePrincipal = options.Events.OnValidatePrincipal;
-            options.Events.OnValidatePrincipal = async context =>
-            {
-                var fixedMfaDeadline = context.Properties.AllowRefresh == false && MfaPrincipal.IsRestricted(context.Principal);
-                await validatePrincipal(context);
-                // Security-stamp validation can request renewal independently of sliding expiration.
-                if (fixedMfaDeadline)
-                    context.ShouldRenew = false;
-            };
-        });
+        services.AddOptions<CookieAuthenticationOptions>(IdentityConstants.ApplicationScheme)
+            .PostConfigure(options => IdentityApplicationCookieEvents.Wrap(options).EnforceFixedMfaDeadline = true)
+            .Validate(options => options.EventsType == null && options.Events is IdentityApplicationCookieEvents { EnforceFixedMfaDeadline: true },
+                "Fixed MFA expiry requires its application cookie events. Set host events with ConfigureApplicationCookie.")
+            .ValidateOnStart();
         services.AddAuthorization();
         services.AddOptions<AuthorizationOptions>().Configure<AuthenticationClaimConfig>((options, claims) =>
         {

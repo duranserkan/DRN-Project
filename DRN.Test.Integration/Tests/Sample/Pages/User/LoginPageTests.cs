@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;
@@ -22,10 +24,14 @@ public class LoginPageTests
         context.AddToConfiguration("Identity:RequireConfirmedPhoneNumber", "false");
         var sender = Substitute.For<IEmailSender<SampleUser>>();
         var firstAttempt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        string? deliveredLink = null;
-        sender.SendConfirmationLinkAsync(Arg.Any<SampleUser>(), Arg.Any<string>(), Arg.Do<string>(link => deliveredLink = link))
-            .Returns(_ => firstAttempt.TrySetResult() && failFirstDelivery
-                ? Task.FromException(new IOException("Delivery unavailable")) : Task.CompletedTask);
+        var retryLink = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        sender.SendConfirmationLinkAsync(Arg.Any<SampleUser>(), Arg.Any<string>(), Arg.Any<string>())
+            .Returns(call =>
+            {
+                if (!firstAttempt.TrySetResult()) retryLink.TrySetResult(call.ArgAt<string>(2));
+                else if (failFirstDelivery) return Task.FromException(new IOException("Delivery unavailable"));
+                return Task.CompletedTask;
+            });
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services => PageTestHelper.AddStubEmailSender(services, sender)));
         await context.ContainerContext.BindExternalDependenciesAsync();
@@ -33,6 +39,8 @@ public class LoginPageTests
         using var client = application.CreateClient(new() { AllowAutoRedirect = false });
         var credentials = CredentialsProvider.GenerateCredentials();
         var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Register);
+        var queue = application.Services.GetRequiredService<RegistrationEmailQueue>().Requests;
+        var initialSlots = queue.AvailableSlots;
         using var registration = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["Input.Email"] = credentials.EmailAddress,
@@ -44,6 +52,10 @@ public class LoginPageTests
         registered.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         registered.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Login);
         await firstAttempt.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var slotWait = Stopwatch.StartNew();
+        while (queue.AvailableSlots != initialSlots && slotWait.Elapsed < TimeSpan.FromSeconds(10))
+            await Task.Delay(25, TestContext.Current.CancellationToken);
+        queue.AvailableSlots.Should().Be(initialSlots, "login retries coalesce until the registration send releases its slot");
         await sender.Received(1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
 
         if (failFirstDelivery)
@@ -61,10 +73,9 @@ public class LoginPageTests
         using var blocked = await client.PostAsync(Get.Page.User.Login, login);
         blocked.StatusCode.Should().Be(HttpStatusCode.OK);
         (await blocked.Content.ReadAsStringAsync()).Should().Contain("Confirmation is required to log in. Please confirm your email.");
+        var deliveredLink = await retryLink.Task.WaitAsync(TimeSpan.FromSeconds(10));
         await sender.Received(2).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
-
-        deliveredLink.Should().NotBeNullOrEmpty();
-        var link = new Uri(WebUtility.HtmlDecode(deliveredLink!));
+        var link = new Uri(WebUtility.HtmlDecode(deliveredLink));
         using var confirmed = await client.GetAsync(link.PathAndQuery);
         confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
         confirmed.Content.Headers.ContentType!.MediaType.Should().Be("text/plain");

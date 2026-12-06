@@ -129,12 +129,7 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     public virtual Task<IResult> ResendConfirmationEmail([FromBody] ResendConfirmationEmailRequest resendRequest)
     {
-        if (!IdentityApiHelper.IsValidEmail(resendRequest.Email))
-            return Task.FromResult<IResult>(IdentityApiHelper.CreateValidationProblem("InvalidEmail", "Enter a valid email address."));
-
-        var queue = HttpContext.RequestServices.GetRequiredService<RegistrationEmailQueue>();
-        return Task.FromResult<IResult>(queue.TryEnqueue<TUser>(HttpContext, resendRequest.Email, EmailEndpoint)
-            ? TypedResults.Ok()
-            : TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable));
+        var admission = IdentityEmailDelivery.QueueRegistrationInstructions<TUser>(HttpContext, resendRequest.Email, EmailEndpoint);
+        return Task.FromResult(IdentityApiHelper.CreateEmailAdmissionResult(admission));
     }
 }

@@ -21,14 +21,15 @@ public class SmtpEmailDeliveryTests
     {
         const string email = "recipient@example.test";
         var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
-        Action missingContext = () => IdentityEmailDelivery.TryQueueRegistrationInstructions<IdentityUser>(null!, email, endpoint);
-        Action missingEndpoint = () => IdentityEmailDelivery.TryQueueRegistrationInstructions<IdentityUser>(new DefaultHttpContext(), email, null!);
-        Action missingResetContext = () => IdentityEmailDelivery.TryQueuePasswordResetCode<IdentityUser>(null!, email);
+        Action missingContext = () => IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(null!, email, endpoint);
+        Action missingEndpoint = () => IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(new DefaultHttpContext(), email, null!);
+        Action missingResetContext = () => IdentityEmailDelivery.QueuePasswordResetCode<IdentityUser>(null!, email);
 
         missingContext.Should().Throw<ArgumentNullException>().WithParameterName("context");
         missingEndpoint.Should().Throw<ArgumentNullException>().WithParameterName("confirmationEndpoint");
         missingResetContext.Should().Throw<ArgumentNullException>().WithParameterName("context");
-        IdentityEmailDelivery.TryQueuePasswordResetCode<IdentityUser>(new DefaultHttpContext(), "not-an-email").Should().BeFalse();
+        IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(new DefaultHttpContext(), "not-an-email", endpoint)
+            .Should().Be(IdentityEmailAdmission.InvalidEmail);
         IdentityEmailDelivery.QueuePasswordResetCode<IdentityUser>(new DefaultHttpContext(), "not-an-email").Should().Be(IdentityEmailAdmission.InvalidEmail);
     }
 
@@ -354,7 +355,7 @@ public class SmtpEmailDeliveryTests
         foreach (var prefix in new[] { "/Gateway", "/gateway" })
         {
             http.Request.PathBase = prefix;
-            queue.TryEnqueue<IdentityUser>(http, "user@example.test", null, passwordReset: true).Should().BeTrue();
+            queue.TryEnqueue<IdentityUser>(http, "user@example.test", null).Should().BeTrue();
         }
         queue.Requests.Complete();
         var prefixes = new List<string?>();
@@ -386,6 +387,7 @@ public class SmtpEmailDeliveryTests
         var workerLog = new DeliveryTestLogger();
         var disposalStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseDiagnostics = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timeoutWarningScopes = 0;
         var loggerFactory = Substitute.For<ILoggerFactory>();
         loggerFactory.CreateLogger(Arg.Any<string>()).Returns(workerLog);
         services.AddSingleton(loggerFactory);
@@ -407,6 +409,7 @@ public class SmtpEmailDeliveryTests
                 }
                 if (diagnosticFailure == "stalled-disposal")
                 {
+                    Interlocked.Increment(ref timeoutWarningScopes);
                     ((IAsyncDisposable)log).DisposeAsync().Returns(_ =>
                     {
                         disposalStarted.TrySetResult();
@@ -433,6 +436,7 @@ public class SmtpEmailDeliveryTests
         });
         var first = new TaskCompletionSource<HttpContext>(TaskCreationOptions.RunContinuationsAsynchronously);
         var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var afterTimeouts = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var sender = Substitute.For<IIdentityConfirmationService>();
         sender.SendConfirmationEmailAsync(Arg.Any<IdentityUser>(), Arg.Any<UserManager<IdentityUser>>(), Arg.Any<HttpContext>(), endpoint, email)
@@ -444,6 +448,9 @@ public class SmtpEmailDeliveryTests
                     first.TrySetResult(http);
                     return release.Task;
                 }
+                if (http.Request.Host.Host == "another-timeout.example.test")
+                    return Task.Delay(Timeout.Infinite, http.RequestAborted);
+                if (http.Request.Host.Host == "after-timeouts.example.test") afterTimeouts.TrySetResult();
                 second.TrySetResult();
                 return Task.CompletedTask;
             });
@@ -467,7 +474,13 @@ public class SmtpEmailDeliveryTests
                 if (diagnosticFailure == "stalled-disposal")
                 {
                     await disposalStarted.Task.WaitAsync(limit);
+                    http.Request.Host = new HostString("another-timeout.example.test");
+                    await resend(http, email);
+                    http.Request.Host = new HostString("after-timeouts.example.test");
+                    await resend(http, email);
+                    await afterTimeouts.Task.WaitAsync(limit);
                     await worker.StopAsync(CancellationToken.None).WaitAsync(limit);
+                    Volatile.Read(ref timeoutWarningScopes).Should().Be(1);
                     releaseDiagnostics.TrySetException(new InvalidOperationException("Diagnostic disposer failed."));
                 }
                 var warning = await workerLog.TimeoutWarning.Task.WaitAsync(limit);

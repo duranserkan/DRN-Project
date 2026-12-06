@@ -2,7 +2,7 @@ using System.Collections.Frozen;
 
 namespace DRN.Framework.Hosting.Middlewares;
 
-/// <summary>Selects the query parameter names captured in scoped request logs. An empty list excludes all names.</summary>
+/// <summary>Selects which query parameter values appear in scoped request logs. Other parameters appear by name only.</summary>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
 public sealed class LogQueryParamsAttribute(params string[] names) : Attribute
 {
