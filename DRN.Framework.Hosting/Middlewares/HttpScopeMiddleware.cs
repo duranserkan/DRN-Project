@@ -8,6 +8,7 @@ using DRN.Framework.Utils.Logging;
 using DRN.Framework.Utils.Logging.Diagnostics;
 using DRN.Framework.Utils.Scope;
 using Flurl.Http;
+using Microsoft.AspNetCore.HttpLogging;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
@@ -48,6 +49,7 @@ public class HttpScopeMiddleware(RequestDelegate next)
             RequestBufferingState.TryEnableBuffering(context, appSettings.Features);
             ResponseControls(context);
             PrepareScopeLog(context, scopedLog, sanitizer);
+            context.Features.Set(scopedLog);
             ScopeContext.Initialize(context.TraceIdentifier, scopedLog, scopedUser, appSettings, serviceProvider);
             if (ExceptionPageAccessor.IsExceptionPage(context.Request.Path.Value))
             {
@@ -139,6 +141,7 @@ public class HttpScopeMiddleware(RequestDelegate next)
         var lastSegment = requestPath[(requestPath.LastIndexOf('/') + 1)..];
         // Routing can select a synthetic rejection endpoint without the action's metadata.
         if (endpoint is not RouteEndpoint || endpoint.Metadata.GetMetadata<ConfirmationEmailQueryAttribute>() != null ||
+            (endpoint.Metadata.GetMetadata<HttpLoggingAttribute>() is { } logging && !logging.LoggingFields.HasFlag(HttpLoggingFields.RequestQuery)) ||
             lastSegment.Equals(nameof(IdentityRegisterControllerBase<IdentityUser>.ConfirmEmail), StringComparison.OrdinalIgnoreCase))
             return sanitizer.SanitizeUrl(path ?? "");
         return sanitizer.SanitizeUrl(path + request.QueryString.Value);

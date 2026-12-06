@@ -1,4 +1,5 @@
 using DRN.Framework.SharedKernel.Attributes;
+using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Utils.DependencyInjection.Attributes;
 using Microsoft.AspNetCore.Identity;
 
@@ -38,9 +39,19 @@ public class IdentityConfig
     [Sensitive(false, Justification = "Identity verification configuration flag.")]
     public bool RequireConfirmedPhoneNumber { get; init; }
 
-    [Personal] public string? InitialSystemAdminEmail { get; init; }
+    [Personal]
+    public string? InitialSystemAdminEmail
+    {
+        get;
+        init
+        {
+            field = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+            if (field != null && (!IdentityApiHelper.IsValidEmail(field) ||
+                                  field.Any(character => !IdentitySettings.AllowedUserNameCharacters.Contains(character))))
+                throw ExceptionFor.Configuration("Identity:InitialSystemAdminEmail must be a valid Sample account email address.");
+        }
+    }
 
     internal bool IsInitialAdminEmail(string? email) =>
-        !string.IsNullOrWhiteSpace(InitialSystemAdminEmail) &&
-        string.Equals(InitialSystemAdminEmail, email, StringComparison.OrdinalIgnoreCase);
+        InitialSystemAdminEmail != null && string.Equals(InitialSystemAdminEmail, email, StringComparison.OrdinalIgnoreCase);
 }

@@ -29,8 +29,7 @@ public static class SampleModule
             .AddSampleInfraServices()
             .AddSampleApplicationServices()
             .Configure<FormOptions>(options => options.MultipartBodyLengthLimit = 1000 * 1024) // size limit
-            .AddIdentityApiEndpoints<SampleUser>(IdentitySettings.ApplyDefaults)
-            .AddSignInManager<SampleSignInManager>();
+            .AddDrnIdentityApiEndpoints<SampleUser, SampleSignInManager>(IdentitySettings.ApplyDefaults);
         services.AddOptions<IdentityOptions>().Configure<IdentityConfig>((options, config) =>
         {
             options.SignIn.RequireConfirmedAccount = config.RequireConfirmedAccount;

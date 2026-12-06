@@ -9,6 +9,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### New Features
 
+*   **Bounded work queue**. `BoundedWorkQueue<T>` provides immediate admission and asynchronous FIFO processing. Per-item deadlines let the consumer continue while unfinished work still counts toward capacity.
 *   **Diagnostic classification and redaction**: Scoped logs redact explicitly classified `[Sensitive]`, `[Personal]`, derived, interface-inherited, and dictionary values within capture limits without runtime name inference. Added `AddDictionary`, `SanitizeDictionary`, `DiagnosticCapturePolicy`, optional `DiagnosticLogging:RuleFile` and `RuleAssemblyName` catalog validation, and the shared classification catalog. Large diagnostics split across correlated log records while `ScopedLog.ToString()` returns one sanitized snapshot. See the [diagnostic guide](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md).
 *   **Scoped public errors**: Added `ScopeContext.Problem` for public Problem Details defaults and `ExceptionFor`-matching throwing helpers.
 *   **HTTP diagnostics**: Flurl exception logs sanitize URLs and proxy headers. Error body capture has a byte limit and does not redact values by field name. Consumers must explicitly classify sensitive payloads or omit them from logs. Added `AddLinkerdProxyDiagnostics` for handled responses.

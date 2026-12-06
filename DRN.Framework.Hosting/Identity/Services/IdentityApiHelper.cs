@@ -10,7 +10,12 @@ namespace DRN.Framework.Hosting.Identity.Services;
 
 public static class IdentityApiHelper
 {
+    // Identity's EF store permits existing addresses up to its 256-character column limit.
+    public const int MaxEmailLength = 256;
     public static readonly EmailAddressAttribute EmailAddressAttribute = new();
+
+    public static bool IsValidEmail(string? email) =>
+        email is { Length: > 0 and <= MaxEmailLength } && IdentityEmailAddressAttribute.HasValidFormat(email);
 
     public static ValidationProblem CreateValidationProblem(string errorCode, string errorDescription) =>
         TypedResults.ValidationProblem(new Dictionary<string, string[]> {

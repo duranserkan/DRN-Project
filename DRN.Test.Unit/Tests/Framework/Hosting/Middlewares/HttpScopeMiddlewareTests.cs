@@ -35,6 +35,7 @@ public class HttpScopeMiddlewareTests
         }));
         var middleware = new HttpScopeMiddleware(http =>
         {
+            http.Features.Get<IScopedLog>().Should().BeSameAs(log);
             http.SetEndpoint(new RouteEndpoint(static _ => Task.CompletedTask, RoutePatternFactory.Parse("/reports"), 0,
                 EndpointMetadataCollection.Empty, "reports"));
             return HttpScopeMiddleware.CaptureRoutedQueryAsync(http, _ => Task.CompletedTask);

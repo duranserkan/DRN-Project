@@ -1,35 +1,25 @@
+using System.ComponentModel.DataAnnotations;
 using DRN.Framework.Hosting.Identity.Services;
+using DRN.Framework.SharedKernel.Attributes;
 using Microsoft.AspNetCore.Identity;
-using Sample.Domain.SampleIdentity.Users;
-using Sample.Hosted.Extensions;
-using Sample.Hosted.Pages.User;
-using Sample.Hosted.Settings;
+using Sample.Hosted.Identity;
 
 namespace Sample.Hosted.Pages.System;
 
 [AllowAnonymous]
-public class SetupModel(IdentityConfig config, IUserAdminRepository admins, UserManager<SampleUser> users,
-    IIdentityConfirmationService confirmation) : PageModel
+public class SetupModel(InitialAdminRegistration initialAdmin) : PageModel
 {
-    [BindProperty] public RegisterInput Input { get; set; } = new();
+    [BindProperty, Required, IdentityEmailAddress, StringLength(IdentityApiHelper.MaxEmailLength), Personal, PersonalData]
+    public string Email { get; set; } = string.Empty;
 
     public async Task<IActionResult> OnGetAsync() =>
-        await IsSetupOpenAsync() ? Page() : RedirectToPage(Get.Page.Root.Home);
+        await initialAdmin.IsOpenAsync() ? Page() : RedirectToPage(Get.Page.Root.Home);
 
     public async Task<IActionResult> OnPostAsync()
     {
-        if (!await IsSetupOpenAsync()) return RedirectToPage(Get.Page.Root.Home);
         if (!ModelState.IsValid) return Page();
-        if (!config.IsInitialAdminEmail(Input.Email))
-        {
-            ModelState.AddModelError($"{nameof(Input)}.{nameof(Input.Email)}", "Use the administrator email configured for this site.");
-            return Page();
-        }
-
-        if (await users.FindByEmailAsync(Input.Email) != null) return RedirectToPage(Get.Page.User.Login);
-        return await this.RegisterAndSendConfirmationAsync(Input, users, confirmation);
+        await initialAdmin.TrySendInstructionsAsync(HttpContext, Email);
+        TempData[Get.TempDataKeys.StatusMessage] = InitialAdminRegistration.Acknowledgement;
+        return RedirectToPage(Get.Page.User.Login);
     }
-
-    private async Task<bool> IsSetupOpenAsync() =>
-        !string.IsNullOrWhiteSpace(config.InitialSystemAdminEmail) && !await admins.IsInitialSetupCompleteAsync();
 }

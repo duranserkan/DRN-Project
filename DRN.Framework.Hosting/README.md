@@ -437,11 +437,10 @@ References: [MVC registration](https://github.com/dotnet/aspnetcore/blob/v11.0.0
 
 #### Renewal and assurance
 
-Register the Identity sign-in integration and MFA policies through the standard builder:
+Register DRN Identity API services and MFA policies in the host:
 
 ```csharp
-services.AddIdentityApiEndpoints<AppUser>()
-    .AddSignInManager<DrnSignInManager<AppUser>>();
+services.AddDrnIdentityApiEndpoints<AppUser>();
 services.AddDrnIdentityMfaPolicies();
 ```
 
@@ -449,15 +448,23 @@ services.AddDrnIdentityMfaPolicies();
 
 `IdentityManagementControllerBase` and `IdentityPasswordControllerBase` use API controller behavior and require attribute routes on derived controllers. Invalid password recovery requests return HTTP 400 validation Problem Details even when the host suppresses MVC's automatic model validation filter. Management endpoints return 401 or 403 on cookie authentication failures.
 
-`IdentityPasswordControllerBase.Forgot` and `Reset` allow anonymous requests. Additional actions on derived controllers follow their own authorization policies.
+`IdentityPasswordControllerBase.Forgot` and `Reset` allow anonymous requests. Custom browser forms can call `IdentityPasswordRecovery.SendCodeAsync` and `ResetAsync` with the same Identity managers and sender. The API actions and Sample recovery pages exclude query strings and request bodies from DRN diagnostics. Additional actions on derived controllers follow their own authorization policies.
 
-Registration, confirmation resends, and password recovery send to the stored address returned by `GetEmailAsync(user)`. `ResendConfirmationEmail` returns an empty HTTP 200 when the request is queued. It accepts email addresses up to 254 characters. Delivery runs only for unconfirmed accounts. `Forgot` sends only to confirmed accounts and returns the same empty HTTP 200 for ineligible, unknown or address-less accounts. Registration reports `MissingEmail` if the store creates a user without an address.
+Registration, confirmation resends, and password recovery send to the stored address returned by `GetEmailAsync(user)`. Registration and both resend entry points validate a single email address up to 256 characters, including existing 255- and 256-character store addresses. Resends deliver only to unconfirmed accounts. `Forgot` sends only to confirmed accounts and returns the same empty HTTP 200 for ineligible, unknown or address-less accounts. Registration reports `MissingEmail` if the store creates a user without an address.
 
-Sample and Nexus call `IdentityEmailDelivery.RegisterFallbackWithConfirmationViews<TUser>(services, Get.Endpoint.User.Identity.RegisterController.ConfirmEmail)` before `AddIdentityApiEndpoints` and await `IdentityEmailDelivery.ValidateAsync<TUser>(application.Services)` at startup. The fallback sender uses a Razor partial for confirmation emails. Explicit sender registrations retain precedence. The non-generic overload provides confirmation emails and result pages. `IdentityEmailDelivery.RegisterFallback(services)` provides the fallback transport. Both register the resend queue, as does `AddDrnHosting`. A standalone host that uses the DRN register controller with its own email services can register the queue with `IdentityEmailDelivery.RegisterResendQueue(services)`.
+Sample and Nexus call `IdentityEmailDelivery.RegisterFallbackWithConfirmationViews<TUser>(services, Get.Endpoint.User.Identity.RegisterController.ConfirmEmail)` before DRN Identity registration and await `IdentityEmailDelivery.ValidateAsync<TUser>(application.Services)` at startup. The fallback sender uses a Razor partial for confirmation emails. Explicit sender registrations retain precedence. The non-generic overload provides confirmation emails and result pages. `IdentityEmailDelivery.RegisterFallback(services)` provides the fallback transport. Both register the resend queue, as does `AddDrnHosting`. Standalone hosts using the DRN register controller must call `IdentityEmailDelivery.RegisterResendQueue(services)` when they supply their own email services and omit those registrations.
 
-When a browser opens an expired or invalid registration link, the result page offers **Resend confirmation email**. The default form and the resend API share an in-memory queue per host. Both acknowledge accepted requests before account lookup and SMTP delivery. They return HTTP 503 when 128 requests are outstanding.
+When a browser opens an expired or invalid registration link, the result page offers **Resend confirmation email**. The default form and resend API share one in-memory queue per host. The API's empty HTTP 200 and the form's acknowledgement precede account lookup and delivery. While capacity is available, duplicate pending requests and requests suppressed by the caller limit receive the same acknowledgement. When all 128 slots are occupied, both entry points return HTTP 503 for every valid submission, including a pending duplicate.
 
-The worker waits up to 30 seconds per resend, including account lookup. Set `IdentityConfirmationOptions.ResendDeliveryTimeout` to change the deadline. On timeout or shutdown the worker requests cancellation and stops waiting. An uncooperative sender can still deliver the message later and occupies a slot until its work ends. Retries are manual. Users can resubmit after a restart or delivery failure.
+Both entry points share a limit of five admissions per processed client IP per one-minute window. The host tracks up to 1,024 callers per window and suppresses additional callers until the next window. Configure trusted forwarding so the host sees the intended client IP. Pending resends coalesce by user type, processed host, deployment prefix, tenant and normalized email. For route-based tenants sharing a host and prefix, set `IdentityConfirmationOptions.ResendTenantRouteParameter` to the tenant route parameter used by both endpoints. A missing tenant value suppresses the request. Delivery restores the route values before resolving the user store.
+
+Hosts can queue registration, bootstrap or recovery mail with `IdentityEmailDelivery.TryQueueRegistrationInstructions<TUser>`. Pass the address and the confirmation endpoint. Set `passwordReset: true` to request a code for a confirmed account. The worker checks eligibility and sends to the stored address. Both kinds share the resend capacity and caller limit. Each kind coalesces its own pending requests. The method returns false for an invalid address or a full queue.
+
+Queued Razor email uses the submitting request's endpoint, route values, processed scheme, host, `PathBase`, and formatting and UI cultures. Delivery runs in its own service scope with its own cancellation token and can continue after the HTTP request ends.
+
+To find SMTP failures for password recovery and queued confirmation resends, filter scoped logs by `SmtpDeliveryStage`.
+
+The worker waits up to 30 seconds per resend, including account lookup. Set `IdentityConfirmationOptions.ResendDeliveryTimeout` to change the deadline. On timeout or shutdown the worker requests cancellation and stops waiting. An uncooperative sender can still deliver the message later and occupies a slot until its work ends. Timeout warnings run separately and coalesce while the previous warning is being reported. Retries are manual. Users can resubmit after a restart or delivery failure.
 
 Failed address changes direct users back to their account. A successful confirmation offers a sign-in link when the host has a local login URL configured. The default security policy sends `Referrer-Policy: no-referrer` on confirmation responses, including redirects, and on queries rejected by routing for an unsupported method. API clients confirming an address receive the existing plain-text success response and error statuses.
 
@@ -488,6 +495,8 @@ All settings are optional. By default the browser displays the result page after
 
 Sample and Nexus also register `AddConfirmedEmailAuthentication<TUser>()` after Identity in every environment. This requires confirmed email for sign-in and checks the current account when authenticating an Identity cookie or bearer access token. Startup fails if later configuration disables `RequireConfirmedEmail`. When the host rejects an application cookie for a missing account or unconfirmed email, it clears that cookie. The DRN refresh endpoint applies the same email, phone number and account confirmation rules as sign-in before issuing fresh tokens. Existing unconfirmed accounts can obtain a confirmation link through the resend endpoint or by signing in on the Sample login page.
 
+Hosts can register scoped `IConfirmedEmailTicketValidator<TUser>` implementations for account-specific checks. Cookie authentication, bearer authentication and bearer refresh require every registered validator to accept the issued credential. A rejection stops validation. Application cookies are checked after host validation, including during sliding expiration. If the host changes the principal, both the issued and replacement credentials must pass. A validator exception cancels pending cookie renewal and propagates to the host. Sample uses these checks when an administrator confirms an address previously associated with unverified credentials.
+
 | SMTP setting | Configuration |
 |---|---|
 | `Smtp:Enabled` | Set to `true` to deliver mail even when sign-in permits unconfirmed accounts. A configured SMTP host also activates the fallback when confirmation is required. |
@@ -502,13 +511,21 @@ To reuse DRN's SMTP transport from a custom `IEmailSender<TUser>`, inject the no
 
 The built-in SMTP sender accepts a single bare recipient address. Delivery has a 30-second deadline and observes request cancellation and host shutdown. Once the relay accepts the message, a disconnect failure does not change the delivery result.
 
-Password recovery and confirmation resend return an empty HTTP 200 response if the built-in or a custom email sender fails. Registration propagates a sanitized delivery error. Cancellation due to a disconnected request or host shutdown propagates to the caller. SMTP diagnostics identify the failed operation without including the server reply or message data. Scoped request logs and developer error pages omit the confirmation action's query string, including when the host renames its route. They also omit queries when routing finds no matching route or rejects the HTTP method.
+Password recovery preserves its empty HTTP 200 response on a built-in or custom sender failure. Resend delivery failures are logged by the worker after admission. Registration propagates a sanitized delivery error. Hosts that handle `SmtpDeliveryException` can record its `Stage` to identify the failed operation without capturing a server reply or message data. Cancellation due to a disconnected request or host shutdown propagates to the caller for request-bound delivery. Scoped request logs and developer error pages omit the confirmation action's query string, including when the host renames its route. They also omit queries when routing finds no matching route or rejects the HTTP method.
 
 Under global MFA, `DrnSignInManager` ignores existing remembered-client cookies and skips issuing new ones. Password sign-in for an enrolled account requires a usable second-factor provider before Identity can start a challenge. With `AddDrnIdentityMfaPolicies`, a non-refreshable setup or challenge cookie keeps its original expiry through security-stamp checks.
 
-Derive custom sign-in managers from `DrnSignInManager<TUser>` to retain DRN's renewal behavior. When customizing `ConfigureSecurityStampValidatorOptions`, set callbacks before calling base. Omit `ConfigureIdentityRenewal` wiring only when Identity cookie renewal is unused.
+`AddDrnIdentityApiEndpoints<TUser>()` selects `DrnSignInManager<TUser>`. Standalone hosts get the default authentication claim mapping unless they register their own `AuthenticationClaimConfig`. For a derived manager, use `AddDrnIdentityApiEndpoints<AppUser, AppSignInManager>()`. Its constructor can pass `DrnSignInManagerServices<AppUser>` and `ILogger<AppSignInManager>` to the base constructor and inject its own dependencies. Both overloads accept an Identity options callback.
 
-Override `OnTwoFactorSignInVerifiedAsync` to act on a fresh Identity MFA sign-in before the cookie or bearer principal is built. Role changes made here apply to that sign-in. Password-only sign-in, enrollment and session refresh skip this hook.
+When customizing `ConfigureSecurityStampValidatorOptions`, set callbacks before calling base. Omit `ConfigureIdentityRenewal` wiring only when Identity cookie renewal is unused.
+
+During requests handled by `HttpScopeMiddleware`, `DrnSignInManager<TUser>` appends enabled sign-in logger events to `IdentitySignInEvents` in the request log. Each entry contains the numeric `EventId`, optional `EventName`, and `Level`. The manager also forwards the original event to its configured logger.
+
+DRN Identity API registration also captures enabled events from the standard user and role managers in `IdentityUserEvents` and `IdentityRoleEvents`. Both use the same three fields and forward events to their original loggers. If appending a manager event fails, the manager logger attempts to record `IdentityEventCaptureUnavailable` in the request log. Hosts with custom manager registrations retain them.
+
+Register roles before the DRN call or chain `services.AddDrnIdentityApiEndpoints<AppUser>().AddRoles<AppRole>()`. Both forms support custom role types. Hosts using `DrnProgramBase` also pick up roles registered later through a separate Identity builder before the host builds. In a standalone service collection, use the returned builder for late roles or call `AddRoleManagerEventCapture<AppRole>()` after a separate builder registers them.
+
+Override `OnTwoFactorSignInVerifiedAsync` to act after Identity verifies an authenticator, another two-factor provider, or a recovery code and before it builds the cookie or bearer principal. Role changes made here apply to that sign-in. Password-only sign-in, enrollment, direct `SignInWithClaimsAsync`, principal reissuance and session refresh skip this hook.
 
 Refresh preserves the original authentication age; it does not count as fresh MFA. `MfaPrincipal.IsRecent` and `IsPhishingResistant` are opt-in checks requiring supporting evidence from the authentication provider.
 

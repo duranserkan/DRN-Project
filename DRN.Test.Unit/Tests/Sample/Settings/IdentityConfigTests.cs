@@ -5,6 +5,25 @@ namespace DRN.Test.Unit.Tests.Sample.Settings;
 
 public class IdentityConfigTests
 {
+    [Theory]
+    [DataInlineUnit("  Operator@example.test  ", "Operator@example.test")]
+    [DataInlineUnit("    ", null)]
+    public void Bootstrap_Address_Should_Trim_Once_And_Allow_Blank(string configured, string? expected)
+    {
+        var config = new IdentityConfig { InitialSystemAdminEmail = configured };
+        config.InitialSystemAdminEmail.Should().Be(expected);
+    }
+
+    [Theory]
+    [DataInlineUnit("invalid")]
+    [DataInlineUnit("operator@example.test\nother@example.test")]
+    [DataInlineUnit("Jane <operator@example.test>")]
+    public void Bootstrap_Configuration_Should_Reject_An_Unusable_Address(string configured)
+    {
+        var bind = () => new IdentityConfig { InitialSystemAdminEmail = configured };
+        bind.Should().Throw<ConfigurationException>().WithMessage("*Identity:InitialSystemAdminEmail*");
+    }
+
     [Fact]
     public void IdentityConfig_Should_Require_Confirmed_Accounts_And_Make_Phone_Confirmation_Optional_By_Default()
     {

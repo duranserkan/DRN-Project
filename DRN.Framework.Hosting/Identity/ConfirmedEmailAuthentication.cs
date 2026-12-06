@@ -1,8 +1,15 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;
 
 namespace DRN.Framework.Hosting.Identity;
+
+/// <summary>Checks a host's application cookies and bearer credentials, including the original principal during refresh.</summary>
+public interface IConfirmedEmailTicketValidator<TUser> where TUser : class
+{
+    Task<bool> IsCurrentAsync(TUser user, ClaimsPrincipal principal);
+}
 
 public static class ConfirmedEmailAuthentication
 {
@@ -13,11 +20,68 @@ public static class ConfirmedEmailAuthentication
             .Configure(options => options.SignIn.RequireConfirmedEmail = true)
             .Validate(options => options.SignIn.RequireConfirmedEmail, "A confirmed email is required for authentication.")
             .ValidateOnStart();
+        services.PostConfigure<CookieAuthenticationOptions>(IdentityConstants.ApplicationScheme, ProtectCookieValidation<TUser>);
         return services.PostConfigure<AuthenticationOptions>(options =>
         {
             WrapIdentityScheme<TUser>(options, IdentityConstants.ApplicationScheme);
             WrapIdentityScheme<TUser>(options, IdentityConstants.BearerScheme);
         });
+    }
+
+    internal static Task<bool> IsTicketCurrentAsync<TUser>(IServiceProvider services, TUser user, ClaimsPrincipal principal) where TUser : class =>
+        IsTicketCurrentAsync(services.GetServices<IConfirmedEmailTicketValidator<TUser>>(), user, principal);
+
+    internal static async Task<bool> IsTicketCurrentAsync<TUser>(IEnumerable<IConfirmedEmailTicketValidator<TUser>> validators,
+        TUser user, ClaimsPrincipal principal) where TUser : class
+    {
+        foreach (var validator in validators)
+            if (!await validator.IsCurrentAsync(user, principal)) return false;
+        return true;
+    }
+
+    private static void ProtectCookieValidation<TUser>(CookieAuthenticationOptions options) where TUser : class
+    {
+        var events = options.Events;
+        var eventsType = options.EventsType;
+        var eventsKey = new object();
+        CookieAuthenticationEvents HostEvents(HttpContext http)
+        {
+            if (eventsType == null) return events;
+            if (http.Items.TryGetValue(eventsKey, out var existing)) return (CookieAuthenticationEvents)existing!;
+            var resolved = (CookieAuthenticationEvents)http.RequestServices.GetRequiredService(eventsType);
+            http.Items[eventsKey] = resolved;
+            return resolved;
+        }
+
+        static void CaptureIssuedPrincipal(PrincipalContext<CookieAuthenticationOptions> context)
+        {
+            var http = context.HttpContext;
+            if (context.Principal is not { } principal || http.Features.Get<IssuedCookie<TUser>>() != null) return;
+            var validators = http.RequestServices.GetServices<IConfirmedEmailTicketValidator<TUser>>();
+            if (validators.Any()) http.Features.Set(new IssuedCookie<TUser>(principal, validators));
+        }
+
+        options.EventsType = null;
+        options.Events = new CookieAuthenticationEvents
+        {
+            OnCheckSlidingExpiration = context =>
+            {
+                CaptureIssuedPrincipal(context);
+                return HostEvents(context.HttpContext).CheckSlidingExpiration(context);
+            },
+            OnSigningIn = context => HostEvents(context.HttpContext).SigningIn(context),
+            OnSignedIn = context => HostEvents(context.HttpContext).SignedIn(context),
+            OnSigningOut = context => HostEvents(context.HttpContext).SigningOut(context),
+            OnRedirectToLogin = context => HostEvents(context.HttpContext).RedirectToLogin(context),
+            OnRedirectToLogout = context => HostEvents(context.HttpContext).RedirectToLogout(context),
+            OnRedirectToAccessDenied = context => HostEvents(context.HttpContext).RedirectToAccessDenied(context),
+            OnRedirectToReturnUrl = context => HostEvents(context.HttpContext).RedirectToReturnUrl(context),
+            OnValidatePrincipal = context =>
+            {
+                CaptureIssuedPrincipal(context);
+                return HostEvents(context.HttpContext).ValidatePrincipal(context);
+            }
+        };
     }
 
     private static void WrapIdentityScheme<TUser>(AuthenticationOptions options, string name) where TUser : class
@@ -29,6 +93,27 @@ public static class ConfirmedEmailAuthentication
         if (!handlerType.IsGenericType || handlerType.GetGenericTypeDefinition() != typeof(ConfirmedEmailHandler<,>))
             scheme.HandlerType = typeof(ConfirmedEmailHandler<,>).MakeGenericType(typeof(TUser), handlerType);
     }
+}
+
+internal sealed class IssuedCookie<TUser>(ClaimsPrincipal original, IEnumerable<IConfirmedEmailTicketValidator<TUser>> validators)
+    where TUser : class
+{
+    // Host events can replace identities or edit claims in place. Snapshot the persisted ticket data before either can happen.
+    private readonly byte[] _issued = SerializePrincipal(original);
+    internal async Task<bool> IsCurrentAsync(UserManager<TUser> users, TUser currentUser, ClaimsPrincipal principal)
+    {
+        if (!ReferenceEquals(original, principal) || !_issued.AsSpan().SequenceEqual(SerializePrincipal(principal)))
+        {
+            var issuedPrincipal = TicketSerializer.Default.Deserialize(_issued)!.Principal;
+            var issuedUser = await users.GetUserAsync(issuedPrincipal);
+            if (issuedUser == null || !await ConfirmedEmailAuthentication.IsTicketCurrentAsync(validators, issuedUser, issuedPrincipal))
+                return false;
+        }
+        return await ConfirmedEmailAuthentication.IsTicketCurrentAsync(validators, currentUser, principal);
+    }
+
+    private static byte[] SerializePrincipal(ClaimsPrincipal principal) =>
+        TicketSerializer.Default.Serialize(new AuthenticationTicket(principal, IdentityConstants.ApplicationScheme));
 }
 
 internal sealed class ConfirmedEmailHandler<TUser, THandler>(IServiceProvider services) : IAuthenticationSignInHandler
@@ -51,14 +136,28 @@ internal sealed class ConfirmedEmailHandler<TUser, THandler>(IServiceProvider se
 
     private async Task<AuthenticateResult> AuthenticateConfirmedUserAsync()
     {
-        var result = await _handler.AuthenticateAsync();
-        if (!result.Succeeded)
-            return result;
+        if (_applicationCookie) _context!.Features.Set<IssuedCookie<TUser>>(null);
+        try
+        {
+            var result = await _handler.AuthenticateAsync();
+            if (!result.Succeeded) return result;
 
-        var users = services.GetRequiredService<UserManager<TUser>>();
-        var user = await users.GetUserAsync(result.Principal);
-        if (user != null && await users.IsEmailConfirmedAsync(user))
-            return result;
+            var users = services.GetRequiredService<UserManager<TUser>>();
+            var user = await users.GetUserAsync(result.Principal);
+            if (user != null && await users.IsEmailConfirmedAsync(user))
+            {
+                var cookie = _applicationCookie ? _context!.Features.Get<IssuedCookie<TUser>>() : null;
+                var current = cookie != null ? await cookie.IsCurrentAsync(users, user, result.Principal) :
+                    await ConfirmedEmailAuthentication.IsTicketCurrentAsync(services, user, result.Principal);
+                if (current) return result;
+            }
+        }
+        catch (Exception) when (_applicationCookie && _context?.Response.HasStarted == false)
+        {
+            // A queued renewal would otherwise be written when the error response starts.
+            await _handler.SignOutAsync(null);
+            throw;
+        }
 
         // Cookie authentication may already have queued sliding or security-stamp renewal for OnStarting.
         // A started response can neither renew nor delete the cookie.

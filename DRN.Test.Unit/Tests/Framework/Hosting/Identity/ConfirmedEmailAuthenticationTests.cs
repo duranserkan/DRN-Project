@@ -1,6 +1,7 @@
 using DRN.Framework.Hosting.Identity;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.BearerToken;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
@@ -46,7 +47,7 @@ public class ConfirmedEmailAuthenticationTests
         store.FindByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
         store.GetEmailConfirmedAsync(user, Arg.Any<CancellationToken>()).Returns(true);
 
-        var results = await AuthenticateBearerTwiceAsync(store, user.Id);
+        var results = await AuthenticateTwiceAsync(store, user.Id);
 
         results.Should().AllSatisfy(result => result.Succeeded.Should().BeTrue());
         await store.Received(1).GetEmailConfirmedAsync(user, Arg.Any<CancellationToken>());
@@ -62,10 +63,35 @@ public class ConfirmedEmailAuthenticationTests
         store.FindByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(accountExists ? user : null);
         store.GetEmailConfirmedAsync(user, Arg.Any<CancellationToken>()).Returns(false);
 
-        var results = await AuthenticateBearerTwiceAsync(store, user.Id);
+        var results = await AuthenticateTwiceAsync(store, user.Id);
 
         results.Should().AllSatisfy(result => result.Succeeded.Should().BeFalse());
         await store.Received(accountExists ? 1 : 0).GetEmailConfirmedAsync(user, Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [DataInlineUnit(true, true, true)]
+    [DataInlineUnit(true, true, false)]
+    [DataInlineUnit(true, false, true)]
+    [DataInlineUnit(false, true, true)]
+    [DataInlineUnit(false, true, false)]
+    [DataInlineUnit(false, false, true)]
+    public async Task Unchanged_Credentials_Should_Run_Each_Validator_Once_Until_Rejection(bool cookie, bool firstAccepts, bool secondAccepts)
+    {
+        var user = new IdentityUser();
+        var store = Substitute.For<IUserEmailStore<IdentityUser>>();
+        store.FindByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        store.GetEmailConfirmedAsync(user, Arg.Any<CancellationToken>()).Returns(true);
+        var first = Substitute.For<IConfirmedEmailTicketValidator<IdentityUser>>();
+        var second = Substitute.For<IConfirmedEmailTicketValidator<IdentityUser>>();
+        first.IsCurrentAsync(user, Arg.Any<ClaimsPrincipal>()).Returns(firstAccepts);
+        second.IsCurrentAsync(user, Arg.Any<ClaimsPrincipal>()).Returns(secondAccepts);
+
+        var results = await AuthenticateTwiceAsync(store, user.Id, cookie, first, second);
+
+        results.Should().AllSatisfy(result => result.Succeeded.Should().Be(firstAccepts && secondAccepts));
+        await first.Received(1).IsCurrentAsync(user, Arg.Any<ClaimsPrincipal>());
+        await second.Received(firstAccepts ? 1 : 0).IsCurrentAsync(user, Arg.Any<ClaimsPrincipal>());
     }
 
     [Fact]
@@ -103,22 +129,32 @@ public class ConfirmedEmailAuthenticationTests
         public Task SignInAsync(ClaimsPrincipal user, AuthenticationProperties? properties) => Task.CompletedTask;
     }
 
-    private static async Task<AuthenticateResult[]> AuthenticateBearerTwiceAsync(IUserEmailStore<IdentityUser> store, string userId)
+    private static async Task<AuthenticateResult[]> AuthenticateTwiceAsync(IUserEmailStore<IdentityUser> store, string userId,
+        bool cookie = false, params IConfirmedEmailTicketValidator<IdentityUser>[] validators)
     {
         var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<IdentityUser>>(store);
         services.AddDataProtection().UseEphemeralDataProtectionProvider();
         services.AddIdentityApiEndpoints<IdentityUser>();
+        foreach (var validator in validators) services.AddSingleton(validator);
+        services.ConfigureApplicationCookie(options => options.Events.OnValidatePrincipal = _ => Task.CompletedTask);
         services.AddConfirmedEmailAuthentication<IdentityUser>();
         await using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
         var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
-        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId)], IdentityConstants.BearerScheme));
-        var options = provider.GetRequiredService<IOptionsMonitor<BearerTokenOptions>>().Get(IdentityConstants.BearerScheme);
-        var ticket = new AuthenticationTicket(principal, new AuthenticationProperties { ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(5) },
-            IdentityConstants.BearerScheme);
-        http.Request.Headers.Authorization = $"Bearer {options.BearerTokenProtector.Protect(ticket)}";
+        var scheme = cookie ? IdentityConstants.ApplicationScheme : IdentityConstants.BearerScheme;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId)], scheme));
+        var ticket = new AuthenticationTicket(principal, new AuthenticationProperties { ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(5) }, scheme);
+        if (cookie)
+        {
+            var options = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme);
+            http.Request.Headers.Cookie = $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}";
+        }
+        else
+        {
+            var options = provider.GetRequiredService<IOptionsMonitor<BearerTokenOptions>>().Get(scheme);
+            http.Request.Headers.Authorization = $"Bearer {options.BearerTokenProtector.Protect(ticket)}";
+        }
 
-        // The default composite scheme forwards to bearer, then the explicit call must reuse the request's result.
-        return [await http.AuthenticateAsync(), await http.AuthenticateAsync(IdentityConstants.BearerScheme)];
+        return [await http.AuthenticateAsync(), await http.AuthenticateAsync(scheme)];
     }
 }

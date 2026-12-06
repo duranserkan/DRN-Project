@@ -1,15 +1,10 @@
-using DRN.Framework.Hosting.Identity.Services;
-using Microsoft.AspNetCore.Identity;
 using Sample.Hosted.Extensions;
-using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
+using Sample.Hosted.Identity;
 
 namespace Sample.Hosted.Pages.User;
 
 [AllowAnonymous]
-public class RegisterModel(
-    UserManager<SampleUser> userManager,
-    IIdentityConfirmationService confirmationService)
-    : PageModel
+public class RegisterModel(InitialAdminRegistration initialAdmin) : PageModel
 {
     [BindProperty] public RegisterInput Input { get; set; } = new();
 
@@ -23,6 +18,10 @@ public class RegisterModel(
         if (!ModelState.IsValid)
             return Page();
 
-        return await this.RegisterAndSendConfirmationAsync(Input, userManager, confirmationService);
+        var result = await initialAdmin.RegisterAsync(HttpContext, Input.Email, Input.Password);
+        if (!result.Succeeded) return this.ReturnPageWithUserRegisterErrors(result);
+
+        TempData[Get.TempDataKeys.StatusMessage] = InitialAdminRegistration.RegistrationAcknowledgement;
+        return RedirectToPage(Get.Page.User.Login);
     }
 }

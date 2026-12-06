@@ -4,11 +4,13 @@ using MimeKit;
 
 namespace DRN.Framework.Hosting.Identity;
 
-internal enum SmtpDeliveryStage { Compose, Connect, Authenticate, Send }
+public enum SmtpDeliveryStage { Compose, Connect, Authenticate, Send }
 
-internal sealed class SmtpDeliveryException(SmtpDeliveryStage stage) : InvalidOperationException("Identity email delivery failed.")
+public sealed class SmtpDeliveryException : InvalidOperationException
 {
-    public SmtpDeliveryStage Stage { get; } = stage;
+    internal SmtpDeliveryException(SmtpDeliveryStage stage) : base("Identity email delivery failed.") => Stage = stage;
+
+    public SmtpDeliveryStage Stage { get; }
 }
 
 internal sealed class SmtpEmailSender(SmtpEmailSettings settings, IHttpContextAccessor? httpContext = null,
