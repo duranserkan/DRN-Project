@@ -23,6 +23,7 @@ internal abstract class RegistrationEmailRequest(HttpRequest origin, string emai
     internal RegistrationEmailKey Key { get; } = key;
     internal string Scheme { get; } = origin.Scheme;
     internal PathString Path { get; } = origin.Path;
+    internal PathString PathBase { get; } = origin.PathBase;
     internal Endpoint? Endpoint { get; } = origin.HttpContext.GetEndpoint();
     internal RouteValueDictionary RouteValues { get; } = [with(origin.RouteValues)];
     internal RequestCulture Culture { get; } = new(CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture);
@@ -38,6 +39,7 @@ internal sealed class RegistrationEmailQueue
     private static readonly HashSet<string> MvcRouteSelectors = [with(StringComparer.OrdinalIgnoreCase), "controller", "action", "area", "page", "handler"];
     private readonly TimeProvider _clock;
     private readonly string? _tenantRouteParameter;
+    private readonly bool _ignorePathBaseCase;
     private readonly Lock _gate = new();
     private readonly HashSet<RegistrationEmailKey> _pending = [];
     private readonly Dictionary<string, int> _callerAdmissions = [];
@@ -49,22 +51,25 @@ internal sealed class RegistrationEmailQueue
         _clock = clock ?? TimeProvider.System;
         _windowStart = _clock.GetTimestamp();
         _tenantRouteParameter = options?.Value.ResendTenantRouteParameter;
+        _ignorePathBaseCase = options?.Value.IgnoreResendPathBaseCase == true;
         Requests = new BoundedWorkQueue<RegistrationEmailRequest>(Capacity, Release);
     }
 
-    internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint endpoint, bool passwordReset = false) where TUser : class
+    internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint? endpoint, bool passwordReset = false) where TUser : class
     {
+        if (!passwordReset) ArgumentNullException.ThrowIfNull(endpoint);
         var origin = context.Request;
         var tenant = _tenantRouteParameter == null ? GetRoutePartition(origin.RouteValues) :
             Convert.ToString(origin.RouteValues[_tenantRouteParameter], CultureInfo.InvariantCulture);
         var normalizer = context.RequestServices?.GetService<ILookupNormalizer>();
         var normalizedEmail = normalizer == null ? email.Normalize().ToUpperInvariant() : normalizer.NormalizeEmail(email) ?? email;
-        var key = new RegistrationEmailKey(typeof(TUser), origin.Host, origin.PathBase.Value, tenant, normalizedEmail, passwordReset);
+        var prefix = origin.PathBase.Value;
+        var key = new RegistrationEmailKey(typeof(TUser), origin.Host, _ignorePathBaseCase ? prefix?.ToUpperInvariant() : prefix, tenant, normalizedEmail, passwordReset);
         var caller = RateLimitPartitionKeys.GetPreAuthPartitionKey(context);
+        string suppression;
         lock (_gate)
         {
             if (_pending.Count >= Capacity) return false;
-            if (_tenantRouteParameter != null && string.IsNullOrWhiteSpace(tenant)) return true;
             if (_pending.Contains(key)) return true;
             if (_clock.GetElapsedTime(_windowStart) >= TimeSpan.FromMinutes(1))
             {
@@ -72,15 +77,21 @@ internal sealed class RegistrationEmailQueue
                 _windowStart = _clock.GetTimestamp();
             }
             var knownCaller = _callerAdmissions.TryGetValue(caller, out var admitted);
-            if (admitted >= CallerLimit || (!knownCaller && _callerAdmissions.Count >= MaxCallersPerWindow)) return true;
-
-            // Snapshot the processed request only after the queue reserves capacity.
-            if (!Requests.TryEnqueue((origin, email, endpoint, key), static args => new Request<TUser>(args.origin, args.email, args.endpoint, args.key)))
-                return false;
-            _pending.Add(key);
-            _callerAdmissions[caller] = admitted + 1;
-            return true;
+            if (_tenantRouteParameter != null && string.IsNullOrWhiteSpace(tenant)) suppression = "MissingTenant";
+            else if (admitted >= CallerLimit) suppression = "CallerLimit";
+            else if (!knownCaller && _callerAdmissions.Count >= MaxCallersPerWindow) suppression = "CallerWindowFull";
+            else
+            {
+                if (!Requests.TryEnqueue((origin, email, endpoint, key), static args => new Request<TUser>(args.origin, args.email, args.endpoint, args.key)))
+                    return false;
+                _pending.Add(key);
+                _callerAdmissions[caller] = admitted + 1;
+                return true;
+            }
         }
+        try { context.Features.Get<IScopedLog>()?.Add("IdentityMailSuppressionReason", suppression); }
+        catch (Exception) { /* Diagnostics must preserve the public acknowledgement. */ }
+        return true;
     }
 
     private static string? GetRoutePartition(RouteValueDictionary values)
@@ -97,7 +108,7 @@ internal sealed class RegistrationEmailQueue
         lock (_gate) _pending.Remove(request.Key);
     }
 
-    private sealed class Request<TUser>(HttpRequest origin, string email, ApiEndpoint endpoint, RegistrationEmailKey key) : RegistrationEmailRequest(origin, email, key)
+    private sealed class Request<TUser>(HttpRequest origin, string email, ApiEndpoint? endpoint, RegistrationEmailKey key) : RegistrationEmailRequest(origin, email, key)
         where TUser : class
     {
         internal override async Task<string?> DeliverAsync(HttpContext context)
@@ -118,7 +129,7 @@ internal sealed class RegistrationEmailQueue
 
             context.RequestAborted.ThrowIfCancellationRequested();
             var confirmation = services.GetRequiredService<IIdentityConfirmationService>();
-            await confirmation.SendConfirmationEmailAsync(user, users, context, endpoint, storedEmail);
+            await confirmation.SendConfirmationEmailAsync(user, users, context, endpoint!, storedEmail);
             return null;
         }
     }
@@ -192,7 +203,7 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
             {
                 Scheme = request.Scheme,
                 Host = request.Key.Host,
-                PathBase = new PathString(request.Key.PathBase),
+                PathBase = request.PathBase,
                 Path = request.Path,
                 RouteValues = request.RouteValues
             }

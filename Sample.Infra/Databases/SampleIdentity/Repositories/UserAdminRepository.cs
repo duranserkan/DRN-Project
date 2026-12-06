@@ -30,6 +30,8 @@ public class UserAdminRepository(UserManager<SampleUser> userManager, RoleManage
 
     public async Task<SampleUser?> GetOrCreateInitialUserAsync(string email)
     {
+        if (await IsInitialSetupCompleteAsync()) return null;
+
         await using var transaction = await identityContext.Database.BeginTransactionAsync();
         await LockSetupAsync();
         if (await IsInitialSetupCompleteAsync()) return null;

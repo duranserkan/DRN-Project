@@ -2,14 +2,12 @@ using System.ComponentModel.DataAnnotations;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.SharedKernel.Attributes;
-using Microsoft.AspNetCore.HttpLogging;
 using Microsoft.AspNetCore.Identity;
 using Sample.Domain.SampleIdentity.Users;
 
 namespace Sample.Hosted.Pages.User;
 
 [AllowAnonymous]
-[HttpLogging(HttpLoggingFields.RequestProperties)]
 public class ForgotPasswordModel : PageModel
 {
     [BindProperty, FromForm, Required, Personal, PersonalData]
@@ -23,9 +21,13 @@ public class ForgotPasswordModel : PageModel
     {
         if (!ModelState.IsValid) return Page();
 
-        if (!IdentityEmailDelivery.TryQueueRegistrationInstructions<SampleUser>(HttpContext, Email,
-                Get.Endpoint.User.Identity.RegisterController.ConfirmEmail, passwordReset: true))
-            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        var admission = IdentityEmailDelivery.QueuePasswordResetCode<SampleUser>(HttpContext, Email);
+        if (admission == IdentityEmailAdmission.InvalidEmail)
+        {
+            ModelState.AddModelError(nameof(Email), "Enter a valid email address.");
+            return Page();
+        }
+        if (admission == IdentityEmailAdmission.QueueUnavailable) return StatusCode(StatusCodes.Status503ServiceUnavailable);
         Requested = true;
         return RedirectToPage(Get.Page.User.ForgotPassword);
     }

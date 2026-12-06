@@ -14,7 +14,7 @@ public static class IdentityApiHelper
     public const int MaxEmailLength = 256;
     public static readonly EmailAddressAttribute EmailAddressAttribute = new();
 
-    public static bool IsValidEmail(string? email) =>
+    public static bool IsValidEmail([NotNullWhen(true)] string? email) =>
         email is { Length: > 0 and <= MaxEmailLength } && IdentityEmailAddressAttribute.HasValidFormat(email);
 
     public static ValidationProblem CreateValidationProblem(string errorCode, string errorDescription) =>

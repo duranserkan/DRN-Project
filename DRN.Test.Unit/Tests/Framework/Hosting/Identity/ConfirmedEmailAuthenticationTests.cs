@@ -94,6 +94,180 @@ public class ConfirmedEmailAuthenticationTests
         await second.Received(firstAccepts ? 1 : 0).IsCurrentAsync(user, Arg.Any<ClaimsPrincipal>());
     }
 
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Duplicate_Registration_Should_Keep_Cookie_Validation_Idempotent_And_Handle_Null_Events(bool nullEvents)
+    {
+        var user = new IdentityUser();
+        var store = Substitute.For<IUserEmailStore<IdentityUser>>();
+        store.FindByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        store.GetEmailConfirmedAsync(user, Arg.Any<CancellationToken>()).Returns(true);
+        var validator = Substitute.For<IConfirmedEmailTicketValidator<IdentityUser>>();
+        validator.IsCurrentAsync(user, Arg.Any<ClaimsPrincipal>()).Returns(true);
+        var hostValidations = 0;
+
+        var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<IdentityUser>>(store).AddSingleton(validator);
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddIdentityApiEndpoints<IdentityUser>();
+        services.ConfigureApplicationCookie(options =>
+        {
+            if (nullEvents)
+                options.Events = null!;
+            else
+                options.Events.OnValidatePrincipal = _ =>
+                {
+                    hostValidations++;
+                    return Task.CompletedTask;
+                };
+        });
+        services.AddConfirmedEmailAuthentication<IdentityUser>();
+        services.AddConfirmedEmailAuthentication<IdentityUser>();
+        await using var provider = services.BuildServiceProvider();
+
+        var scheme = IdentityConstants.ApplicationScheme;
+        var postConfigures = provider.GetServices<IPostConfigureOptions<CookieAuthenticationOptions>>().ToArray();
+        var cookieOptions = new CookieAuthenticationOptions();
+        foreach (var postConfigure in postConfigures) postConfigure.PostConfigure(scheme, cookieOptions);
+        var wrappedEvents = cookieOptions.Events;
+        foreach (var postConfigure in postConfigures) postConfigure.PostConfigure(scheme, cookieOptions);
+        cookieOptions.Events.Should().BeSameAs(wrappedEvents);
+
+        using var scope = provider.CreateScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id)], scheme));
+        var options = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme);
+        var ticket = new AuthenticationTicket(principal, new AuthenticationProperties { ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(5) }, scheme);
+        http.Request.Headers.Cookie = $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}";
+
+        var result = await http.AuthenticateAsync(scheme);
+
+        result.Succeeded.Should().BeTrue();
+        hostValidations.Should().Be(nullEvents ? 0 : 1);
+        await validator.Received(1).IsCurrentAsync(user, Arg.Any<ClaimsPrincipal>());
+    }
+
+    [Fact]
+    public async Task Replacing_The_Validation_Callback_Between_Registrations_Should_Still_Check_The_Issued_Cookie()
+    {
+        var user = new IdentityUser();
+        var store = Substitute.For<IUserEmailStore<IdentityUser>>();
+        store.FindByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        store.GetEmailConfirmedAsync(user, Arg.Any<CancellationToken>()).Returns(true);
+        var validator = Substitute.For<IConfirmedEmailTicketValidator<IdentityUser>>();
+        validator.IsCurrentAsync(user, Arg.Any<ClaimsPrincipal>()).Returns(call => call.Arg<ClaimsPrincipal>().HasClaim("generation", "current"));
+        var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<IdentityUser>>(store).AddSingleton(validator);
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddIdentityApiEndpoints<IdentityUser>();
+        services.AddConfirmedEmailAuthentication<IdentityUser>();
+        services.PostConfigure<CookieAuthenticationOptions>(IdentityConstants.ApplicationScheme, options =>
+        {
+            options.SlidingExpiration = false;
+            options.Events.OnValidatePrincipal = context =>
+            {
+                var replacement = context.Principal!.Clone();
+                ((ClaimsIdentity)replacement.Identity!).AddClaim(new Claim("generation", "current"));
+                context.ReplacePrincipal(replacement);
+                return Task.CompletedTask;
+            };
+        });
+        services.AddConfirmedEmailAuthentication<IdentityUser>();
+        await using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var http = CreateCookieRequest(scope.ServiceProvider, user.Id, TimeSpan.FromMinutes(1));
+
+        var result = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
+
+        result.Succeeded.Should().BeFalse();
+        await validator.Received(1).IsCurrentAsync(user, Arg.Is<ClaimsPrincipal>(p => !p.HasClaim("generation", "current")));
+    }
+
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Account_Lookup_Failure_Should_Clear_Only_A_Cookie_With_Pending_Renewal(bool renewalDue)
+    {
+        var user = new IdentityUser();
+        var store = Substitute.For<IUserEmailStore<IdentityUser>>();
+        var failure = new InvalidOperationException("Account store unavailable.");
+        store.FindByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(Task.FromException<IdentityUser?>(failure));
+        var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<IdentityUser>>(store);
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddIdentityApiEndpoints<IdentityUser>();
+        services.ConfigureApplicationCookie(options =>
+        {
+            options.SlidingExpiration = true;
+            options.Events.OnValidatePrincipal = _ => Task.CompletedTask;
+        });
+        services.AddConfirmedEmailAuthentication<IdentityUser>();
+        await using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var http = CreateCookieRequest(scope.ServiceProvider, user.Id, TimeSpan.FromMinutes(renewalDue ? 9 : 1));
+
+        var authenticate = () => http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
+        (await authenticate.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
+        http.Response.Headers.SetCookie.Count.Should().Be(renewalDue ? 1 : 0);
+
+        if (renewalDue)
+        {
+            var fresh = CreateCookieRequest(scope.ServiceProvider, user.Id, TimeSpan.FromMinutes(1));
+            http.Request.Headers.Cookie = fresh.Request.Headers.Cookie;
+            http.Response.Headers.Remove("Set-Cookie");
+            var handler = new ConfirmedEmailHandler<IdentityUser, CookieAuthenticationHandler>(scope.ServiceProvider);
+            var scheme = new AuthenticationScheme(IdentityConstants.ApplicationScheme, null, typeof(ConfirmedEmailHandler<IdentityUser, CookieAuthenticationHandler>));
+            await handler.InitializeAsync(scheme, http);
+            var retry = () => handler.AuthenticateAsync();
+            (await retry.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
+            http.Response.Headers.SetCookie.Should().BeEmpty();
+        }
+    }
+
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Replacing_The_Account_Should_Require_Confirmation_Of_The_Issued_Account(bool registerValidator)
+    {
+        var issued = new IdentityUser();
+        var replacement = new IdentityUser();
+        var store = Substitute.For<IUserEmailStore<IdentityUser>>();
+        store.FindByIdAsync(issued.Id, Arg.Any<CancellationToken>()).Returns(issued);
+        store.FindByIdAsync(replacement.Id, Arg.Any<CancellationToken>()).Returns(replacement);
+        store.GetEmailConfirmedAsync(replacement, Arg.Any<CancellationToken>()).Returns(true);
+        var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<IdentityUser>>(store);
+        if (registerValidator)
+        {
+            var validator = Substitute.For<IConfirmedEmailTicketValidator<IdentityUser>>();
+            validator.IsCurrentAsync(Arg.Any<IdentityUser>(), Arg.Any<ClaimsPrincipal>()).Returns(true);
+            services.AddSingleton(validator);
+        }
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddIdentityApiEndpoints<IdentityUser>();
+        services.ConfigureApplicationCookie(options => options.Events.OnValidatePrincipal = context =>
+        {
+            context.ReplacePrincipal(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, replacement.Id)], context.Scheme.Name)));
+            return Task.CompletedTask;
+        });
+        services.AddConfirmedEmailAuthentication<IdentityUser>();
+        await using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var http = CreateCookieRequest(scope.ServiceProvider, issued.Id, TimeSpan.FromMinutes(1));
+
+        (await http.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Succeeded.Should().BeFalse();
+        await store.Received(1).GetEmailConfirmedAsync(issued, Arg.Any<CancellationToken>());
+    }
+
+    private static DefaultHttpContext CreateCookieRequest(IServiceProvider services, string userId, TimeSpan age)
+    {
+        var scheme = IdentityConstants.ApplicationScheme;
+        var options = services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme);
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId)], scheme));
+        var issued = DateTimeOffset.UtcNow - age;
+        var ticket = new AuthenticationTicket(principal, new AuthenticationProperties { IssuedUtc = issued, ExpiresUtc = issued.AddMinutes(10) }, scheme);
+        var http = new DefaultHttpContext { RequestServices = services };
+        http.Request.Headers.Cookie = $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}";
+        return http;
+    }
+
     [Fact]
     public async Task Reinitializing_Handler_Should_Clear_Cached_Authentication_Result()
     {

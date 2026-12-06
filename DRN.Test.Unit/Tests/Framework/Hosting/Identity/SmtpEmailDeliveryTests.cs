@@ -23,9 +23,13 @@ public class SmtpEmailDeliveryTests
         var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
         Action missingContext = () => IdentityEmailDelivery.TryQueueRegistrationInstructions<IdentityUser>(null!, email, endpoint);
         Action missingEndpoint = () => IdentityEmailDelivery.TryQueueRegistrationInstructions<IdentityUser>(new DefaultHttpContext(), email, null!);
+        Action missingResetContext = () => IdentityEmailDelivery.TryQueuePasswordResetCode<IdentityUser>(null!, email);
 
         missingContext.Should().Throw<ArgumentNullException>().WithParameterName("context");
         missingEndpoint.Should().Throw<ArgumentNullException>().WithParameterName("confirmationEndpoint");
+        missingResetContext.Should().Throw<ArgumentNullException>().WithParameterName("context");
+        IdentityEmailDelivery.TryQueuePasswordResetCode<IdentityUser>(new DefaultHttpContext(), "not-an-email").Should().BeFalse();
+        IdentityEmailDelivery.QueuePasswordResetCode<IdentityUser>(new DefaultHttpContext(), "not-an-email").Should().Be(IdentityEmailAdmission.InvalidEmail);
     }
 
     [Theory]
@@ -290,6 +294,8 @@ public class SmtpEmailDeliveryTests
         var queue = new RegistrationEmailQueue(Options.Create(new IdentityConfirmationOptions { ResendTenantRouteParameter = "tenant" }));
         var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
         var http = new DefaultHttpContext();
+        var log = Substitute.For<IScopedLog>();
+        http.Features.Set(log);
         http.Request.Host = new HostString("example.test");
         http.Request.PathBase = "/gateway";
         http.Request.RouteValues["tenant"] = "east";
@@ -301,6 +307,7 @@ public class SmtpEmailDeliveryTests
         queue.TryEnqueue<SampleUser>(http, email, endpoint).Should().BeTrue();
         foreach (var name in new[] { "four", "five", "suppressed" })
             queue.TryEnqueue<IdentityUser>(http, $"{name}@example.test", endpoint).Should().BeTrue();
+        log.Received(1).Add("IdentityMailSuppressionReason", "CallerLimit");
         http.Connection.RemoteIpAddress = System.Net.IPAddress.Loopback;
         queue.TryEnqueue<IdentityUser>(http, "other-caller@example.test", endpoint).Should().BeTrue();
 
@@ -321,8 +328,11 @@ public class SmtpEmailDeliveryTests
         var queue = new RegistrationEmailQueue(Options.Create(new IdentityConfirmationOptions { ResendTenantRouteParameter = "tenant" }));
         var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
         var http = new DefaultHttpContext();
+        var log = Substitute.For<IScopedLog>();
+        http.Features.Set(log);
         const string email = "pending@example.test";
         queue.TryEnqueue<IdentityUser>(http, email, endpoint).Should().BeTrue();
+        log.Received(1).Add("IdentityMailSuppressionReason", "MissingTenant");
         for (var i = 1; i <= 128; i++)
         {
             http.Connection.RemoteIpAddress = System.Net.IPAddress.Parse($"192.0.2.{i}");
@@ -332,6 +342,28 @@ public class SmtpEmailDeliveryTests
         queue.TryEnqueue<IdentityUser>(http, email, endpoint).Should().BeFalse();
         http.Request.RouteValues.Clear();
         queue.TryEnqueue<IdentityUser>(http, email, endpoint).Should().BeFalse();
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Prefix_Coalescing_Should_Respect_Deployment_Casing_And_Preserve_The_Original_Path(bool ignoreCase)
+    {
+        var queue = new RegistrationEmailQueue(Options.Create(new IdentityConfirmationOptions { IgnoreResendPathBaseCase = ignoreCase }));
+        var http = new DefaultHttpContext();
+        foreach (var prefix in new[] { "/Gateway", "/gateway" })
+        {
+            http.Request.PathBase = prefix;
+            queue.TryEnqueue<IdentityUser>(http, "user@example.test", null, passwordReset: true).Should().BeTrue();
+        }
+        queue.Requests.Complete();
+        var prefixes = new List<string?>();
+        await queue.Requests.RunAsync((request, _) =>
+        {
+            prefixes.Add(request.PathBase.Value);
+            return Task.CompletedTask;
+        }, Timeout.InfiniteTimeSpan);
+        prefixes.Should().Equal(ignoreCase ? new[] { "/Gateway" } : new[] { "/Gateway", "/gateway" });
     }
 
     [Theory]

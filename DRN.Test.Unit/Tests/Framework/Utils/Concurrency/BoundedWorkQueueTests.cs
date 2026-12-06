@@ -113,6 +113,66 @@ public class BoundedWorkQueueTests
     }
 
     [Fact]
+    public async Task Deadline_Should_Cancel_Registered_Callbacks_Even_If_Work_Finished_Before_Cleanup()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var callbacks = 0;
+        using var registration = cancellation.Token.Register(() => Interlocked.Increment(ref callbacks));
+
+        await BoundedWorkQueue<int>.FinishWorkAsync(Task.CompletedTask, cancellation, deadlineReached: true);
+
+        callbacks.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Deadline_Should_Wait_For_Cancellation_Callbacks_Before_Releasing_Its_Slot()
+    {
+        var queue = new BoundedWorkQueue<int>(1);
+        var callbackStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseCallback = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var onTimeoutObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timedOut = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handlerFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        queue.TryEnqueue(1).Should().BeTrue();
+
+        var consumer = queue.RunAsync(async (item, token) =>
+        {
+            if (item != 1) return;
+            token.Register(() =>
+            {
+                callbackStarted.TrySetResult();
+                releaseCallback.Task.Wait(TimeSpan.FromSeconds(5));
+            });
+            await timedOut.Task;
+            handlerFinished.TrySetResult();
+        }, TimeSpan.FromMilliseconds(50), (_, _) =>
+        {
+            onTimeoutObserved.TrySetResult();
+            return Task.CompletedTask;
+        });
+
+        try
+        {
+            await Task.WhenAll(callbackStarted.Task, onTimeoutObserved.Task).WaitAsync(TimeSpan.FromSeconds(5));
+            timedOut.TrySetResult();
+            await handlerFinished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            queue.TryEnqueue(2).Should().BeFalse();
+
+            releaseCallback.TrySetResult();
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while (!queue.TryEnqueue(2)) await Task.Delay(10, limit.Token);
+            queue.Complete();
+            await consumer.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            timedOut.TrySetResult();
+            releaseCallback.TrySetResult();
+            queue.Complete();
+        }
+    }
+
+    [Fact]
     public async Task Finished_Work_Should_Release_Its_Slot_While_Timeout_Diagnostics_Are_Pending()
     {
         var queue = new BoundedWorkQueue<int>(2);

@@ -1,8 +1,6 @@
 // This file is licensed to you under the MIT license.
 
 using DRN.Framework.Hosting.Identity.Services;
-using DRN.Framework.Utils.Scope;
-using Microsoft.AspNetCore.HttpLogging;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
@@ -14,18 +12,7 @@ namespace DRN.Framework.Hosting.Identity.Controllers;
 public abstract class IdentityPasswordControllerBase<TUser> : ControllerBase
     where TUser : IdentityUser, new()
 {
-    private readonly UserManager<TUser> _userManager;
-    private readonly IEmailSender<TUser> _emailSender;
-
-    protected IdentityPasswordControllerBase()
-    {
-        var sp = ScopeContext.Services;
-        _userManager = sp.GetRequiredService<UserManager<TUser>>();
-        _emailSender = sp.GetRequiredService<IEmailSender<TUser>>();
-    }
-
     [AllowAnonymous]
-    [HttpLogging(HttpLoggingFields.RequestProperties)]
     [HttpPost(nameof(Reset))]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
@@ -34,7 +21,8 @@ public abstract class IdentityPasswordControllerBase<TUser> : ControllerBase
         if (!ModelState.IsValid)
             return TypedResults.ValidationProblem(new ValidationProblemDetails(ModelState).Errors);
 
-        var result = await IdentityPasswordRecovery.ResetAsync(_userManager, resetRequest.Email, resetRequest.ResetCode, resetRequest.NewPassword);
+        var users = HttpContext.RequestServices.GetRequiredService<UserManager<TUser>>();
+        var result = await IdentityPasswordRecovery.ResetAsync(users, resetRequest.Email, resetRequest.ResetCode, resetRequest.NewPassword);
 
         if (!result.Succeeded)
             return IdentityApiHelper.CreateValidationProblem(result);
@@ -43,16 +31,20 @@ public abstract class IdentityPasswordControllerBase<TUser> : ControllerBase
     }
 
     [AllowAnonymous]
-    [HttpLogging(HttpLoggingFields.RequestProperties)]
     [HttpPost(nameof(Forgot))]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
-    public virtual async Task<IResult> Forgot([FromBody] ForgotPasswordRequest resetRequest)
+    public virtual Task<IResult> Forgot([FromBody] ForgotPasswordRequest resetRequest)
     {
         if (!ModelState.IsValid)
-            return TypedResults.ValidationProblem(new ValidationProblemDetails(ModelState).Errors);
+            return Task.FromResult<IResult>(TypedResults.ValidationProblem(new ValidationProblemDetails(ModelState).Errors));
 
-        await IdentityPasswordRecovery.SendCodeAsync(HttpContext, _userManager, _emailSender, resetRequest.Email);
-        return TypedResults.Ok();
+        return Task.FromResult<IResult>(IdentityEmailDelivery.QueuePasswordResetCode<TUser>(HttpContext, resetRequest.Email) switch
+        {
+            IdentityEmailAdmission.InvalidEmail => IdentityApiHelper.CreateValidationProblem("InvalidEmail", "Enter a valid email address."),
+            IdentityEmailAdmission.QueueUnavailable => TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable),
+            _ => TypedResults.Ok()
+        });
     }
 }

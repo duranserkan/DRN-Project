@@ -178,17 +178,21 @@ public partial class PasswordRecoveryPageTests
     }
 
     [Theory]
-    [DataInline]
-    public async Task Reset_Page_Should_Exclude_The_Request_Body_And_Query_From_Diagnostics(DrnTestContext context)
+    [DataInline("/User/ResetPassword")]
+    [DataInline("/User/ForgotPassword")]
+    [DataInline("/User/Register")]
+    [DataInline("/System/Setup")]
+    [DataInline("/ResendConfirmationEmail")]
+    public async Task Identity_Pages_Should_Use_Default_Request_Diagnostics(DrnTestContext context, string viewPath)
     {
         var application = await context.ApplicationContext.CreateApplicationAndBindDependenciesAsync<SampleProgram>();
         var accessor = application.Services.GetRequiredService<IEndpointAccessor>();
         var route = accessor.Endpoints.OfType<RouteEndpoint>().First(endpoint =>
-            endpoint.Metadata.GetMetadata<PageActionDescriptor>()?.ViewEnginePath == Get.Page.User.ResetPassword);
-        using var body = new MemoryStream("Input.ResetCode=fixture&Input.NewPassword=fixture"u8.ToArray());
+            endpoint.Metadata.GetMetadata<PageActionDescriptor>()?.ViewEnginePath == viewPath);
+        using var body = new MemoryStream("field=fixture"u8.ToArray());
         var http = new DefaultHttpContext();
-        http.Request.Path = Get.Page.User.ResetPassword;
-        http.Request.QueryString = new QueryString("?code=fixture");
+        http.Request.Path = "/" + route.RoutePattern.RawText!.TrimStart('/');
+        http.Request.QueryString = new QueryString("?page=1");
         http.Request.Method = HttpMethods.Post;
         http.Request.ContentType = "application/x-www-form-urlencoded";
         http.Request.ContentLength = body.Length;
@@ -198,8 +202,8 @@ public partial class PasswordRecoveryPageTests
         http.SetEndpoint(route);
 
         var diagnosticUrl = HttpScopeMiddleware.GetDiagnosticUrl(http.Request, DiagnosticSanitizer.FromSettings(settings));
-        diagnosticUrl.Should().Be(Get.Page.User.ResetPassword);
-        (await RequestBufferingState.ReadBodyAsync(http)).Should().Be("[Request body excluded by endpoint]");
+        diagnosticUrl.Should().Be(http.Request.Path.Value + "?page=1");
+        (await RequestBufferingState.ReadBodyAsync(http)).Should().Be("field=fixture");
     }
 
     private static string ReadLink(string html, string label) => WebUtility.HtmlDecode(

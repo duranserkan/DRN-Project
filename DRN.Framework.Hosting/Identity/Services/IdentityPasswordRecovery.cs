@@ -12,9 +12,13 @@ namespace DRN.Framework.Hosting.Identity.Services;
 /// <summary>Password recovery shared by Identity API actions and browser forms.</summary>
 public static class IdentityPasswordRecovery
 {
-    public static async Task SendCodeAsync<TUser>(HttpContext context, UserManager<TUser> users, IEmailSender<TUser> sender, string email)
+    public static async Task SendCodeAsync<TUser>(HttpContext context, UserManager<TUser> users, IEmailSender<TUser> sender, string? email)
         where TUser : class
     {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(users);
+        ArgumentNullException.ThrowIfNull(sender);
+        if (string.IsNullOrWhiteSpace(email)) return;
         var warning = await DeliverCodeAsync(context, users, sender, email);
         if (warning != null)
         {
@@ -49,9 +53,13 @@ public static class IdentityPasswordRecovery
         }
     }
 
-    public static async Task<IdentityResult> ResetAsync<TUser>(UserManager<TUser> users, string email, string resetCode, string newPassword)
+    public static async Task<IdentityResult> ResetAsync<TUser>(UserManager<TUser> users, string? email, string? resetCode, string newPassword)
         where TUser : class
     {
+        ArgumentNullException.ThrowIfNull(users);
+        ArgumentNullException.ThrowIfNull(newPassword);
+        if (!IdentityApiHelper.IsValidEmail(email) || string.IsNullOrWhiteSpace(resetCode))
+            return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
         var user = await FindConfirmedUserAsync(users, email);
         if (user == null) return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
 

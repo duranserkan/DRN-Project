@@ -13,6 +13,11 @@ public interface IConfirmedEmailTicketValidator<TUser> where TUser : class
 
 public static class ConfirmedEmailAuthentication
 {
+    private static readonly object CookieRenewalKey = new();
+
+    internal static bool HasPendingCookieRenewal(HttpContext context) => context.Items.ContainsKey(CookieRenewalKey);
+    internal static void ClearPendingCookieRenewal(HttpContext context) => context.Items.Remove(CookieRenewalKey);
+
     /// <summary>Require confirmed email for sign-in and previously issued Identity credentials.</summary>
     public static IServiceCollection AddConfirmedEmailAuthentication<TUser>(this IServiceCollection services) where TUser : class
     {
@@ -41,7 +46,10 @@ public static class ConfirmedEmailAuthentication
 
     private static void ProtectCookieValidation<TUser>(CookieAuthenticationOptions options) where TUser : class
     {
-        var events = options.Events;
+        if (options.Events is ConfirmedEmailCookieEvents<TUser> && options.EventsType == null)
+            return;
+
+        var events = options.Events ?? new CookieAuthenticationEvents();
         var eventsType = options.EventsType;
         var eventsKey = new object();
         CookieAuthenticationEvents HostEvents(HttpContext http)
@@ -53,22 +61,10 @@ public static class ConfirmedEmailAuthentication
             return resolved;
         }
 
-        static void CaptureIssuedPrincipal(PrincipalContext<CookieAuthenticationOptions> context)
-        {
-            var http = context.HttpContext;
-            if (context.Principal is not { } principal || http.Features.Get<IssuedCookie<TUser>>() != null) return;
-            var validators = http.RequestServices.GetServices<IConfirmedEmailTicketValidator<TUser>>();
-            if (validators.Any()) http.Features.Set(new IssuedCookie<TUser>(principal, validators));
-        }
-
         options.EventsType = null;
-        options.Events = new CookieAuthenticationEvents
+        options.Events = new ConfirmedEmailCookieEvents<TUser>
         {
-            OnCheckSlidingExpiration = context =>
-            {
-                CaptureIssuedPrincipal(context);
-                return HostEvents(context.HttpContext).CheckSlidingExpiration(context);
-            },
+            OnCheckSlidingExpiration = context => HostEvents(context.HttpContext).CheckSlidingExpiration(context),
             OnSigningIn = context => HostEvents(context.HttpContext).SigningIn(context),
             OnSignedIn = context => HostEvents(context.HttpContext).SignedIn(context),
             OnSigningOut = context => HostEvents(context.HttpContext).SigningOut(context),
@@ -76,12 +72,35 @@ public static class ConfirmedEmailAuthentication
             OnRedirectToLogout = context => HostEvents(context.HttpContext).RedirectToLogout(context),
             OnRedirectToAccessDenied = context => HostEvents(context.HttpContext).RedirectToAccessDenied(context),
             OnRedirectToReturnUrl = context => HostEvents(context.HttpContext).RedirectToReturnUrl(context),
-            OnValidatePrincipal = context =>
-            {
-                CaptureIssuedPrincipal(context);
-                return HostEvents(context.HttpContext).ValidatePrincipal(context);
-            }
+            OnValidatePrincipal = context => HostEvents(context.HttpContext).ValidatePrincipal(context)
         };
+    }
+
+    private sealed class ConfirmedEmailCookieEvents<TUser> : CookieAuthenticationEvents where TUser : class
+    {
+        public override async Task CheckSlidingExpiration(CookieSlidingExpirationContext context)
+        {
+            CaptureIssuedPrincipal(context);
+            await base.CheckSlidingExpiration(context);
+            if (context.ShouldRenew) context.HttpContext.Items[CookieRenewalKey] = true;
+        }
+
+        public override async Task ValidatePrincipal(CookieValidatePrincipalContext context)
+        {
+            CaptureIssuedPrincipal(context);
+            await base.ValidatePrincipal(context);
+            if (context.ShouldRenew && context.Principal != null && context.Properties is { IssuedUtc: not null, ExpiresUtc: not null })
+                context.HttpContext.Items[CookieRenewalKey] = true;
+        }
+
+        private static void CaptureIssuedPrincipal(PrincipalContext<CookieAuthenticationOptions> context)
+        {
+            var http = context.HttpContext;
+            if (context.Principal is not { } principal || http.Features.Get<IssuedCookie<TUser>>() != null) return;
+            var validators = http.RequestServices.GetServices<IConfirmedEmailTicketValidator<TUser>>();
+            var users = http.RequestServices.GetRequiredService<UserManager<TUser>>();
+            http.Features.Set(new IssuedCookie<TUser>(principal, users.GetUserId(principal), validators));
+        }
     }
 
     private static void WrapIdentityScheme<TUser>(AuthenticationOptions options, string name) where TUser : class
@@ -95,18 +114,25 @@ public static class ConfirmedEmailAuthentication
     }
 }
 
-internal sealed class IssuedCookie<TUser>(ClaimsPrincipal original, IEnumerable<IConfirmedEmailTicketValidator<TUser>> validators)
+internal sealed class IssuedCookie<TUser>(ClaimsPrincipal original, string? issuedUserId, IEnumerable<IConfirmedEmailTicketValidator<TUser>> validators)
     where TUser : class
 {
     // Host events can replace identities or edit claims in place. Snapshot the persisted ticket data before either can happen.
-    private readonly byte[] _issued = SerializePrincipal(original);
+    private readonly byte[]? _issued = validators.Any() ? SerializePrincipal(original) : null;
     internal async Task<bool> IsCurrentAsync(UserManager<TUser> users, TUser currentUser, ClaimsPrincipal principal)
     {
-        if (!ReferenceEquals(original, principal) || !_issued.AsSpan().SequenceEqual(SerializePrincipal(principal)))
+        if (issuedUserId == null) return false;
+        var issuedUser = currentUser;
+        if (!string.Equals(issuedUserId, users.GetUserId(principal), StringComparison.Ordinal))
+        {
+            var originalUser = await users.FindByIdAsync(issuedUserId);
+            if (originalUser == null || !await users.IsEmailConfirmedAsync(originalUser)) return false;
+            issuedUser = originalUser;
+        }
+        if (_issued != null && (!ReferenceEquals(original, principal) || !_issued.AsSpan().SequenceEqual(SerializePrincipal(principal))))
         {
             var issuedPrincipal = TicketSerializer.Default.Deserialize(_issued)!.Principal;
-            var issuedUser = await users.GetUserAsync(issuedPrincipal);
-            if (issuedUser == null || !await ConfirmedEmailAuthentication.IsTicketCurrentAsync(validators, issuedUser, issuedPrincipal))
+            if (!await ConfirmedEmailAuthentication.IsTicketCurrentAsync(validators, issuedUser, issuedPrincipal))
                 return false;
         }
         return await ConfirmedEmailAuthentication.IsTicketCurrentAsync(validators, currentUser, principal);
@@ -136,7 +162,11 @@ internal sealed class ConfirmedEmailHandler<TUser, THandler>(IServiceProvider se
 
     private async Task<AuthenticateResult> AuthenticateConfirmedUserAsync()
     {
-        if (_applicationCookie) _context!.Features.Set<IssuedCookie<TUser>>(null);
+        if (_applicationCookie)
+        {
+            _context!.Features.Set<IssuedCookie<TUser>>(null);
+            ConfirmedEmailAuthentication.ClearPendingCookieRenewal(_context);
+        }
         try
         {
             var result = await _handler.AuthenticateAsync();
@@ -152,7 +182,8 @@ internal sealed class ConfirmedEmailHandler<TUser, THandler>(IServiceProvider se
                 if (current) return result;
             }
         }
-        catch (Exception) when (_applicationCookie && _context?.Response.HasStarted == false)
+        catch (Exception) when (_applicationCookie && _context?.Response.HasStarted == false &&
+                                ConfirmedEmailAuthentication.HasPendingCookieRenewal(_context))
         {
             // A queued renewal would otherwise be written when the error response starts.
             await _handler.SignOutAsync(null);

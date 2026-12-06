@@ -1,3 +1,4 @@
+using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.SharedKernel.Domain;
 using DRN.Framework.SharedKernel.Domain.Pagination;
 using DRN.Framework.SharedKernel.Domain.Repository;
@@ -16,6 +17,9 @@ public abstract class SourceKnownReadOnlyController<TEntity, TResponse> : Contro
     where TEntity : AggregateRoot
     where TResponse : class
 {
+    private const string RequestedSize = nameof(PaginationRequest.PageSize) + "." + nameof(PageSize.Size);
+    private const string SortDirection = nameof(PaginationRequest.PageCursor) + "." + nameof(PageCursor.SortDirection);
+
     /// <summary>Initializes the read-only controller with its backing application service.</summary>
     protected SourceKnownReadOnlyController(ISourceKnownService<TEntity, TResponse> service) => Service = service;
 
@@ -83,12 +87,14 @@ public abstract class SourceKnownReadOnlyController<TEntity, TResponse> : Contro
 
     /// <summary>Fetches a bounded page using query-bound cursor metadata.</summary>
     [HttpGet]
+    [LogQueryParams(nameof(PaginationRequest.PageNumber), RequestedSize, SortDirection, nameof(PaginationRequest.UpdateTotalCount))]
     public virtual Task<PaginationResultModel<TResponse>> PaginateAsync(
         [FromQuery] PaginationRequest? request = null, CancellationToken cancellationToken = default)
         => ReadPageAsync(request ?? PaginationRequest.Default, cancellationToken);
 
     /// <summary>Fetches the first page using flat query options and the server's page ceiling.</summary>
     [HttpGet("Paginate")]
+    [LogQueryParams(nameof(PaginationOptions.PageSize), nameof(PaginationOptions.Direction), nameof(PaginationOptions.UpdateTotalCount))]
     public virtual Task<PaginationResultModel<TResponse>> PaginateWithOptionsAsync(
         [FromQuery] PaginationOptions? options = null, CancellationToken cancellationToken = default)
         => ReadPageAsync(PaginationRequest.DefaultWith(options ?? new PaginationOptions()), cancellationToken);

@@ -207,6 +207,9 @@ public class RegistrationResendTests
         using var forgotForm = new FormUrlEncodedContent(new Dictionary<string, string>
             { ["Email"] = "recover@example.test", ["__RequestVerificationToken"] = forgotToken });
         using var forgot = await client.PostAsync(forgotPath, forgotForm);
+        using var forgotApi = await client.PostAsJsonAsync(Get.Endpoint.User.Identity.PasswordController.Forgot.RoutePattern!,
+            new ForgotPasswordRequest { Email = "recover@example.test" });
+        forgotApi.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         api.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         page.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         forgot.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);

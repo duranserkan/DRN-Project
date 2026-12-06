@@ -3,6 +3,7 @@ using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.Hosting.Identity.Services;
+using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Scope;
 using Microsoft.AspNetCore.Authentication;
@@ -86,6 +87,24 @@ public class IdentityControllersUnitTests
             result.Should().BeOfType<Ok>();
             queued.Should().Equal(storedEmail);
         }
+
+        users.CreateAsync(Arg.Any<SampleUser>(), Arg.Any<string>()).Returns(IdentityResult.Success);
+        var baseController = new BaseRegisterProbeController
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
+        };
+        var baseResult = await baseController.Register(new RegisterRequest { Email = "input@example.com", Password = "Password!1" });
+        if (storedEmail == null)
+        {
+            baseResult.Should().BeOfType<ValidationProblem>();
+            await confirmation.DidNotReceiveWithAnyArgs().SendConfirmationEmailAsync<SampleUser>(default!, default!, default!, default!, default!);
+        }
+        else
+        {
+            baseResult.Should().BeOfType<Ok>();
+            await confirmation.Received(1).SendConfirmationEmailAsync(Arg.Any<SampleUser>(), users, baseController.HttpContext,
+                baseController.EmailEndpoint, storedEmail);
+        }
     }
 
     [Theory]
@@ -119,7 +138,29 @@ public class IdentityControllersUnitTests
     }
 
     [Theory]
-    [DataInlineUnit((string?)null, false)]
+    [DataInlineUnit(null, "code")]
+    [DataInlineUnit("", "code")]
+    [DataInlineUnit("not-an-email", "code")]
+    [DataInlineUnit("user@example.test", null)]
+    [DataInlineUnit("user@example.test", "")]
+    public async Task Missing_Recovery_Input_Should_Return_InvalidToken_Before_Account_Lookup(string? email, string? code)
+    {
+        var attribute = new IdentityEmailAddressAttribute();
+        attribute.FormatErrorMessage("Email").Should().Be("Enter a valid email address.");
+        var store = Substitute.For<IUserEmailStore<SampleUser>>();
+        var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<SampleUser>>(store);
+        services.AddIdentityCore<SampleUser>();
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+
+        var result = await IdentityPasswordRecovery.ResetAsync(users, email, code, "NewPassword!42");
+        result.Errors.Should().ContainSingle().Which.Code.Should().Be(nameof(IdentityErrorDescriber.InvalidToken));
+        await store.DidNotReceiveWithAnyArgs().FindByEmailAsync(default!, default);
+    }
+
+    [Theory]
+    [DataInlineUnit(null, false)]
     [DataInlineUnit("stored@example.com", false)]
     [DataInlineUnit("stored@example.com", true)]
     public async Task Password_Recovery_SendCode_Should_Not_Require_ScopeContext_On_Missing_Email_Or_Sender_Failure(
@@ -142,7 +183,7 @@ public class IdentityControllersUnitTests
         var send = () => IdentityPasswordRecovery.SendCodeAsync(http, users, sender, "caller@example.com");
 
         await send.Should().NotThrowAsync();
-        if (log != null) log.Received(1).AddWarning(Arg.Is<string>(message => message.Contains("delivery failed")));
+        log?.Received(1).AddWarning(Arg.Is<string>(message => message.Contains("delivery failed")));
     }
 
     [Theory]
@@ -168,8 +209,7 @@ public class IdentityControllersUnitTests
         IdentityEmailDelivery.RegisterResendQueue(services);
         await using var provider = services.BuildServiceProvider();
         var http = new DefaultHttpContext { RequestServices = provider };
-        var endpoint = new ApiEndpoint(typeof(SampleIdentityRegisterController), "ConfirmEmail");
-        IdentityEmailDelivery.TryQueueRegistrationInstructions<SampleUser>(http, email, endpoint, passwordReset: true).Should().BeTrue();
+        IdentityEmailDelivery.TryQueuePasswordResetCode<SampleUser>(http, email).Should().BeTrue();
         provider.GetRequiredService<RegistrationEmailQueue>().Requests.Complete();
 
         var worker = provider.GetServices<IHostedService>().OfType<RegistrationEmailWorker>().Single();
@@ -271,7 +311,7 @@ public class IdentityControllersUnitTests
         await queue.Requests.RunAsync(async (request, _) => { warning = await request.DeliverAsync(http); }, Timeout.InfiniteTimeSpan);
         warning.Should().Contain("no stored email address");
         await confirmationService.DidNotReceiveWithAnyArgs().SendConfirmationEmailAsync<SampleUser>(
-            default!, default!, default!, default!, default!, default);
+            null!, null!, null!, null!, null!, default);
     }
 
     [Theory]
@@ -279,7 +319,7 @@ public class IdentityControllersUnitTests
     [DataInlineUnit(true, null)]
     [DataInlineUnit(true, "stage")]
     [DataInlineUnit(true, "warning")]
-    public async Task Forgot_Should_Return_Ok_After_Attempting_Stored_Email_Delivery(DrnTestContextUnit services, bool deliveryFails, string? failingDiagnostic)
+    public async Task Direct_Recovery_Should_Attempt_Stored_Email_Delivery(DrnTestContextUnit services, bool deliveryFails, string? failingDiagnostic)
     {
         using var userManager = CreateUserManager();
         var emailSender = Substitute.For<IEmailSender<SampleUser>>();
@@ -294,10 +334,7 @@ public class IdentityControllersUnitTests
         userManager.GetEmailAsync(user).Returns("stored@example.com");
         userManager.GeneratePasswordResetTokenAsync(user).Returns("reset-token");
 
-        var controller = new SampleIdentityPasswordController
-        {
-            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
-        };
+        var http = new DefaultHttpContext { RequestServices = services };
 
         if (deliveryFails)
             emailSender.SendPasswordResetCodeAsync(user, "stored@example.com", Arg.Any<string>())
@@ -309,15 +346,13 @@ public class IdentityControllersUnitTests
                 sink.When(x => x.Add("SmtpDeliveryStage", nameof(SmtpDeliveryStage.Send))).Do(_ => throw new InvalidOperationException());
             else
                 sink.When(x => x.AddWarning(Arg.Any<string>(), null)).Do(_ => throw new InvalidOperationException());
-            controller.HttpContext.Features.Set(sink);
+            http.Features.Set(sink);
         }
 
-        var result = await controller.Forgot(new ForgotPasswordRequest { Email = "CALLER@EXAMPLE.COM" });
-        var unknown = await controller.Forgot(new ForgotPasswordRequest { Email = "unknown@example.com" });
+        await IdentityPasswordRecovery.SendCodeAsync(http, userManager, emailSender, "CALLER@EXAMPLE.COM");
+        await IdentityPasswordRecovery.SendCodeAsync(http, userManager, emailSender, "unknown@example.com");
 
-        result.Should().BeOfType<Ok>();
-        unknown.Should().BeOfType<Ok>();
-        if (controller.HttpContext.Features.Get<IScopedLog>() is { } requestLog)
+        if (http.Features.Get<IScopedLog>() is { } requestLog)
         {
             requestLog.Received(1).Add("SmtpDeliveryStage", nameof(SmtpDeliveryStage.Send));
             requestLog.Received(1).AddWarning("Password reset email delivery failed during Send.");
@@ -336,7 +371,7 @@ public class IdentityControllersUnitTests
     [Theory]
     [DataInlineUnit((string?)null)]
     [DataInlineUnit("")]
-    public async Task Forgot_Should_Return_Ok_When_Confirmed_User_Has_No_Stored_Email(
+    public async Task Direct_Recovery_Should_Warn_When_Confirmed_User_Has_No_Stored_Email(
         DrnTestContextUnit services, string? storedEmail)
     {
         using var userManager = CreateUserManager();
@@ -350,14 +385,7 @@ public class IdentityControllersUnitTests
         userManager.IsEmailConfirmedAsync(user).Returns(true);
         userManager.GetEmailAsync(user).Returns(storedEmail);
 
-        var controller = new SampleIdentityPasswordController
-        {
-            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
-        };
-
-        var result = await controller.Forgot(new ForgotPasswordRequest { Email = "caller@example.com" });
-
-        result.Should().BeOfType<Ok>();
+        await IdentityPasswordRecovery.SendCodeAsync(new DefaultHttpContext { RequestServices = services }, userManager, emailSender, "caller@example.com");
         ScopeContext.Log.HasWarning.Should().BeTrue();
         await emailSender.DidNotReceiveWithAnyArgs().SendPasswordResetCodeAsync(default!, default!, default!);
     }
@@ -481,4 +509,10 @@ public class IdentityControllersUnitTests
         users, Substitute.For<IHttpContextAccessor>(), Substitute.For<IUserClaimsPrincipalFactory<SampleUser>>(),
         Options.Create(new IdentityOptions()), NullLogger<SignInManager<SampleUser>>.Instance,
         Substitute.For<IAuthenticationSchemeProvider>(), Substitute.For<IUserConfirmation<SampleUser>>());
+
+    private sealed class BaseRegisterProbeController : IdentityRegisterControllerBase<SampleUser>
+    {
+        [Sensitive(false, Justification = "Email confirmation endpoint descriptor.")]
+        public override ApiEndpoint EmailEndpoint => global::Sample.Hosted.Helpers.Get.Endpoint.User.Identity.RegisterController.ConfirmEmail;
+    }
 }

@@ -100,8 +100,11 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
     public override Task<SignInResult> TwoFactorRecoveryCodeSignInAsync(string recoveryCode) =>
         CompleteTwoFactorSignInAsync(() => base.TwoFactorRecoveryCodeSignInAsync(recoveryCode));
 
-    private async Task<SignInResult> CompleteTwoFactorSignInAsync(Func<Task<SignInResult>> verify)
+    internal async Task<SignInResult> CompleteTwoFactorSignInAsync(Func<Task<SignInResult>> verify)
     {
+        if (_twoFactorAttempt.Value != null)
+            return await verify();
+
         // Identity asks for a ticket inside its verifier. Defer that one write until the verifier returns success.
         var attempt = new PendingTwoFactorSignIn();
         _twoFactorAttempt.Value = attempt;

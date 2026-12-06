@@ -1,6 +1,4 @@
 using DRN.Framework.Hosting.Endpoints;
-using DRN.Framework.Hosting.Identity;
-using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
 using DRN.Framework.SharedKernel;
 using DRN.Framework.Utils.Extensions;
@@ -8,8 +6,6 @@ using DRN.Framework.Utils.Logging;
 using DRN.Framework.Utils.Logging.Diagnostics;
 using DRN.Framework.Utils.Scope;
 using Flurl.Http;
-using Microsoft.AspNetCore.HttpLogging;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 
@@ -62,8 +58,6 @@ public class HttpScopeMiddleware(RequestDelegate next)
         }
         catch (Exception e)
         {
-            if (e is SmtpDeliveryException delivery)
-                scopedLog.Add("SmtpDeliveryStage", delivery.Stage.ToString());
             if (context.Response.HasStarted)
             {
                 scopedLog.AddException(e);
@@ -135,25 +129,19 @@ public class HttpScopeMiddleware(RequestDelegate next)
 
     internal static string GetDiagnosticUrl(HttpRequest request, IDiagnosticSanitizer sanitizer)
     {
-        var path = request.PathBase.Add(request.Path).Value;
-        var endpoint = request.HttpContext.GetEndpoint();
-        var requestPath = request.Path.Value.AsSpan().TrimEnd('/');
-        var lastSegment = requestPath[(requestPath.LastIndexOf('/') + 1)..];
-        // Routing can select a synthetic rejection endpoint without the action's metadata.
-        if (endpoint is not RouteEndpoint || endpoint.Metadata.GetMetadata<ConfirmationEmailQueryAttribute>() != null ||
-            (endpoint.Metadata.GetMetadata<HttpLoggingAttribute>() is { } logging && !logging.LoggingFields.HasFlag(HttpLoggingFields.RequestQuery)) ||
-            lastSegment.Equals(nameof(IdentityRegisterControllerBase<IdentityUser>.ConfirmEmail), StringComparison.OrdinalIgnoreCase))
-            return sanitizer.SanitizeUrl(path ?? "");
-        return sanitizer.SanitizeUrl(path + request.QueryString.Value);
+        var path = request.PathBase.Add(request.Path).Value ?? "";
+        return sanitizer.SanitizeUrl(request.HttpContext.GetEndpoint() is RouteEndpoint ? path + request.QueryString.Value : path);
     }
 
     internal static Task CaptureRoutedQueryAsync(HttpContext context, RequestDelegate next)
     {
-        if (context.Request.QueryString.HasValue)
+        if (context.Request.QueryString.HasValue && context.GetEndpoint() is RouteEndpoint endpoint &&
+            endpoint.Metadata.GetMetadata<LogQueryParamsAttribute>() is { Names.Count: > 0 } policy)
         {
             var log = ScopeContext.Log;
             var sanitizer = (log as ScopedLog)?.Sanitizer ?? DiagnosticSanitizer.FromSettings(ScopeContext.Settings);
-            var safeUrl = GetDiagnosticUrl(context.Request, sanitizer);
+            var selected = QueryString.Create(context.Request.Query.Where(pair => policy.Names.Contains(pair.Key)));
+            var safeUrl = sanitizer.SanitizeUrl(selected.Value);
             var queryStart = safeUrl.IndexOf('?');
             if (queryStart >= 0)
                 log.AddIfNotNullOrEmpty("Request_QueryString", safeUrl[(queryStart + 1)..]);

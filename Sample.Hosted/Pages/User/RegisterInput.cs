@@ -21,11 +21,11 @@ public class RegisterInput
     [DataType(DataType.Password)]
     [StringLength(100, ErrorMessage = PasswordErrorMessage, MinimumLength = IdentitySettings.MinPasswordLength)]
     [Sensitive]
-    public string Password { get; set; } = string.Empty;
+    public string Password { get; init; } = string.Empty;
 
     [DataType(DataType.Password)]
     [Display(Name = "Confirm password")]
     [Compare(nameof(Password), ErrorMessage = PasswordConfirmationErrorMessage)]
     [Sensitive]
-    public string ConfirmPassword { get; set; } = string.Empty;
+    public string ConfirmPassword { get; init; } = string.Empty;
 }

@@ -107,16 +107,7 @@ public sealed class BoundedWorkQueue<T>(int capacity)
                     }
                     finally
                     {
-                        if (work.IsCompleted)
-                        {
-                            _ = work.Exception;
-                            cancellation?.Dispose();
-                            ReleaseSlot(item);
-                        }
-                        else
-                        {
-                            _ = ReleaseWhenFinishedAsync(item, work, cancellation);
-                        }
+                        _ = ReleaseWhenFinishedAsync(item, work, cancellation, deadline != null);
                     }
                     if (deadline != null && onTimeout != null)
                         await onTimeout(item, deadline).ConfigureAwait(false);
@@ -136,20 +127,26 @@ public sealed class BoundedWorkQueue<T>(int capacity)
     private static async Task ReportTimeoutAsync(Func<T, TimeoutException, Task> report, T item, TimeoutException deadline) =>
         await Task.Run(() => report(item, deadline)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
-    private async Task ReleaseWhenFinishedAsync(T item, Task work, CancellationTokenSource? cancellation)
+    private async Task ReleaseWhenFinishedAsync(T item, Task work, CancellationTokenSource? cancellation, bool deadlineReached)
     {
         try
         {
-            using (cancellation)
-            {
-                if (!work.IsCompleted && cancellation != null)
-                    await cancellation.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-                await work.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            }
+            await FinishWorkAsync(work, cancellation, deadlineReached).ConfigureAwait(false);
         }
         finally
         {
             ReleaseSlot(item);
+        }
+    }
+
+    internal static async Task FinishWorkAsync(Task work, CancellationTokenSource? cancellation, bool deadlineReached)
+    {
+        using (cancellation)
+        {
+            // A handler can finish after WaitAsync times out but before cleanup starts.
+            if (cancellation != null && (deadlineReached || !work.IsCompleted))
+                await cancellation.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await work.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
 

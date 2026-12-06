@@ -13,16 +13,37 @@ namespace DRN.Framework.Hosting.Identity;
 /// <summary>Requests a new confirmation link for an unconfirmed registration.</summary>
 public delegate Task ResendRegistrationEmail(HttpContext context, string email);
 
+/// <summary>Acknowledged includes duplicate and rate-limited requests to keep account eligibility private.</summary>
+public enum IdentityEmailAdmission { Acknowledged, InvalidEmail, QueueUnavailable }
+
 public static class IdentityEmailDelivery
 {
     /// <summary>Queues account instructions under the shared resend limits. A reset code requires a confirmed account at delivery.</summary>
     public static bool TryQueueRegistrationInstructions<TUser>(HttpContext context, string email, ApiEndpoint confirmationEndpoint, bool passwordReset = false)
+        where TUser : class => QueueRegistrationInstructions<TUser>(context, email, confirmationEndpoint, passwordReset) == IdentityEmailAdmission.Acknowledged;
+
+    public static IdentityEmailAdmission QueueRegistrationInstructions<TUser>(HttpContext context, string email, ApiEndpoint confirmationEndpoint, bool passwordReset = false)
         where TUser : class
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(confirmationEndpoint);
-        return IdentityApiHelper.IsValidEmail(email) && context.RequestServices.GetRequiredService<RegistrationEmailQueue>()
-            .TryEnqueue<TUser>(context, email, confirmationEndpoint, passwordReset);
+        return QueueInstructions<TUser>(context, email, confirmationEndpoint, passwordReset);
+    }
+
+    /// <summary>Queues a password reset code under the shared resend limits. Delivery requires a confirmed account.</summary>
+    public static bool TryQueuePasswordResetCode<TUser>(HttpContext context, string email)
+        where TUser : class => QueuePasswordResetCode<TUser>(context, email) == IdentityEmailAdmission.Acknowledged;
+
+    public static IdentityEmailAdmission QueuePasswordResetCode<TUser>(HttpContext context, string email)
+        where TUser : class => QueueInstructions<TUser>(context, email, null, true);
+
+    private static IdentityEmailAdmission QueueInstructions<TUser>(HttpContext context, string email, ApiEndpoint? endpoint, bool passwordReset)
+        where TUser : class
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        if (!IdentityApiHelper.IsValidEmail(email)) return IdentityEmailAdmission.InvalidEmail;
+        return context.RequestServices.GetRequiredService<RegistrationEmailQueue>().TryEnqueue<TUser>(context, email, endpoint, passwordReset)
+            ? IdentityEmailAdmission.Acknowledged : IdentityEmailAdmission.QueueUnavailable;
     }
 
     /// <summary>Register before AddIdentityApiEndpoints to enable the Razor resend form using the host's user type and confirmation endpoint.</summary>
