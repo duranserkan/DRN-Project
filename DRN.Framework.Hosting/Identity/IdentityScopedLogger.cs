@@ -93,7 +93,10 @@ internal sealed class IdentityScopedLogger<TCategory>(ILogger inner, IHttpContex
         try
         {
             if (inner.IsEnabled(logLevel) && accessor.HttpContext?.Features.Get<IScopedLog>() is { } log)
-                log.AddToList(eventList, new IdentityEvent(eventId.Id, eventId.Name, FormatLogLevel(logLevel)));
+            {
+                try { log.AddToList(eventList, new IdentityEvent(eventId.Id, eventId.Name, FormatLogLevel(logLevel))); }
+                catch (Exception) { log.Add("IdentityEventCaptureUnavailable", true); }
+            }
         }
         catch (Exception)
         {

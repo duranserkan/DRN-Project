@@ -14,7 +14,8 @@ using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Identity;
 
-internal sealed record RegistrationEmailKey(Type UserType, HostString Host, string? PathBase, string? Tenant, [property: Personal] string NormalizedEmail);
+internal sealed record RegistrationEmailKey(Type UserType, HostString Host, string? PathBase, string? Tenant, [property: Personal] string NormalizedEmail,
+    bool IsRecovery);
 
 internal abstract class RegistrationEmailRequest(HttpRequest origin, string email, RegistrationEmailKey key)
 {
@@ -51,14 +52,14 @@ internal sealed class RegistrationEmailQueue
         Requests = new BoundedWorkQueue<RegistrationEmailRequest>(Capacity, Release);
     }
 
-    internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint endpoint) where TUser : class
+    internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint endpoint, bool passwordReset = false) where TUser : class
     {
         var origin = context.Request;
         var tenant = _tenantRouteParameter == null ? GetRoutePartition(origin.RouteValues) :
             Convert.ToString(origin.RouteValues[_tenantRouteParameter], CultureInfo.InvariantCulture);
         var normalizer = context.RequestServices?.GetService<ILookupNormalizer>();
         var normalizedEmail = normalizer == null ? email.Normalize().ToUpperInvariant() : normalizer.NormalizeEmail(email) ?? email;
-        var key = new RegistrationEmailKey(typeof(TUser), origin.Host, origin.PathBase.Value, tenant, normalizedEmail);
+        var key = new RegistrationEmailKey(typeof(TUser), origin.Host, origin.PathBase.Value, tenant, normalizedEmail, passwordReset);
         var caller = RateLimitPartitionKeys.GetPreAuthPartitionKey(context);
         lock (_gate)
         {
@@ -103,6 +104,11 @@ internal sealed class RegistrationEmailQueue
         {
             var services = context.RequestServices;
             var users = services.GetRequiredService<UserManager<TUser>>();
+            if (Key.IsRecovery)
+            {
+                var sender = services.GetRequiredService<IEmailSender<TUser>>();
+                return await IdentityPasswordRecovery.DeliverCodeAsync(context, users, sender, Email);
+            }
             var user = await users.FindByEmailAsync(Email);
             if (user == null || await users.IsEmailConfirmedAsync(user)) return null;
 
@@ -121,8 +127,8 @@ internal sealed class RegistrationEmailQueue
 internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, IServiceScopeFactory scopes,
     ILogger<RegistrationEmailWorker> logger, IHttpContextAccessor accessor, IOptions<IdentityConfirmationOptions> options) : BackgroundService
 {
-    private const string TimeoutWarning = "Queued confirmation email delivery timed out.";
-    private const string DeliveryFailureWarning = "The queued confirmation email could not be processed.";
+    private const string TimeoutWarning = "Queued email delivery timed out.";
+    private const string DeliveryFailureWarning = "The queued email could not be processed.";
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
         queue.Requests.RunWithIsolatedTimeoutsAsync(DeliverAsync, options.Value.ResendDeliveryTimeout,
@@ -164,8 +170,7 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            try { await DeliverInScopeAsync(request, cancellationToken); }
-            finally { accessor.HttpContext = null; }
+            await DeliverInScopeAsync(request, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -180,11 +185,9 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
 
     private async Task DeliverInScopeAsync(RegistrationEmailRequest request, CancellationToken cancellationToken)
     {
-        await using var scope = scopes.CreateAsyncScope();
-        var services = scope.ServiceProvider;
         var http = new DefaultHttpContext
         {
-            RequestServices = services, RequestAborted = cancellationToken,
+            RequestAborted = cancellationToken,
             Request =
             {
                 Scheme = request.Scheme,
@@ -199,7 +202,22 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
         CultureInfo.CurrentCulture = request.Culture.Culture;
         CultureInfo.CurrentUICulture = request.Culture.UICulture;
         accessor.HttpContext = http;
-        var log = services.GetService<IScopedLog>();
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            http.RequestServices = scope.ServiceProvider;
+            await DeliverAndLogAsync(request, http);
+        }
+        finally
+        {
+            accessor.HttpContext = null;
+        }
+    }
+
+    private async Task DeliverAndLogAsync(RegistrationEmailRequest request, HttpContext http)
+    {
+        var log = http.RequestServices.GetService<IScopedLog>();
+        if (log != null) http.Features.Set(log);
         string? warning;
         try
         {
@@ -207,6 +225,7 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
         }
         catch (SmtpDeliveryException ex)
         {
+            log?.Add("SmtpDeliveryStage", ex.Stage.ToString());
             warning = $"Confirmation email resend failed during {ex.Stage}.";
         }
         if (warning != null)

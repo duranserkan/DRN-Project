@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using DRN.Framework.Hosting.Endpoints;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Framework.Utils.Logging.Diagnostics;
@@ -9,6 +10,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Hosting;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace DRN.Test.Integration.Tests.Sample.Pages.User;
@@ -21,9 +23,13 @@ public partial class PasswordRecoveryPageTests
     {
         const string pathBase = "/gateway";
         var sender = Substitute.For<IEmailSender<SampleUser>>();
-        string? deliveredCode = null;
-        sender.SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), Arg.Any<string>(), Arg.Do<string>(code => deliveredCode = code))
-            .Returns(Task.CompletedTask);
+        var deliveredCode = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSender = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        sender.SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), Arg.Any<string>(), Arg.Any<string>()).Returns(call =>
+        {
+            deliveredCode.TrySetResult(call.ArgAt<string>(2));
+            return releaseSender.Task;
+        });
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
         {
             PageTestHelper.AddStubEmailSender(services, sender);
@@ -39,14 +45,19 @@ public partial class PasswordRecoveryPageTests
         var loginPath = pathBase + Get.Page.User.Login;
         var forgotPath = ReadLink(await client.GetStringAsync(loginPath), "Forgot password?");
         forgotPath.Should().Be(pathBase + Get.Page.User.ForgotPassword);
-        using var forgot = await SubmitRecoveryFormAsync(client, forgotPath, new() { ["Email"] = credentials.EmailAddress });
-        forgot.StatusCode.Should().Be(HttpStatusCode.SeeOther);
-        forgot.Headers.Location!.OriginalString.Should().Be(forgotPath);
-        var receipt = await client.GetStringAsync(forgot.Headers.Location);
+        string receipt;
+        try
+        {
+            using var forgot = await SubmitRecoveryFormAsync(client, forgotPath, new() { ["Email"] = credentials.EmailAddress })
+                .WaitAsync(TimeSpan.FromSeconds(10));
+            forgot.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+            forgot.Headers.Location!.OriginalString.Should().Be(forgotPath);
+            receipt = await client.GetStringAsync(forgot.Headers.Location);
+        }
+        finally { releaseSender.TrySetResult(); }
         var resetPath = ReadLink(receipt, "Enter the emailed code");
         resetPath.Should().Be(pathBase + Get.Page.User.ResetPassword);
-        deliveredCode.Should().NotBeNullOrEmpty();
-        var code = WebUtility.HtmlDecode(deliveredCode!);
+        var code = WebUtility.HtmlDecode(await deliveredCode.Task.WaitAsync(TimeSpan.FromSeconds(10)));
         var newPassword = CredentialsProvider.GenerateCredentials().Password;
         var fields = new Dictionary<string, string>
         {
@@ -57,15 +68,25 @@ public partial class PasswordRecoveryPageTests
         mismatch.StatusCode.Should().Be(HttpStatusCode.OK);
         var errorPage = WebUtility.HtmlDecode(await mismatch.Content.ReadAsStringAsync());
         errorPage.Should().Contain("The passwords do not match.");
+        errorPage.Should().MatchRegex("""<input\b(?=[^>]*\bname="Input\.ConfirmPassword")(?=[^>]*\baria-invalid="true")[^>]*>""");
+        errorPage.Should().NotMatchRegex("""<input\b(?=[^>]*\bname="Input\.(Email|ResetCode|NewPassword)")(?=[^>]*\baria-invalid="true")[^>]*>""");
         errorPage.Contains(code, StringComparison.Ordinal).Should().BeFalse();
         errorPage.Contains(newPassword, StringComparison.Ordinal).Should().BeFalse();
         errorPage.Contains(credentials.Password, StringComparison.Ordinal).Should().BeFalse();
 
-        fields["Input.ConfirmPassword"] = newPassword;
+        fields["Input.NewPassword"] = fields["Input.ConfirmPassword"] = "weak";
+        using var weak = await SubmitRecoveryFormAsync(client, resetPath, fields);
+        weak.StatusCode.Should().Be(HttpStatusCode.OK);
+        var policyErrorPage = await weak.Content.ReadAsStringAsync();
+        policyErrorPage.Should().MatchRegex("""<input\b(?=[^>]*\bname="Input\.NewPassword")(?=[^>]*\baria-invalid="true")[^>]*>""");
+        policyErrorPage.Should().NotMatchRegex("""<input\b(?=[^>]*\bname="Input\.(Email|ResetCode|ConfirmPassword)")(?=[^>]*\baria-invalid="true")[^>]*>""");
+        fields["Input.NewPassword"] = fields["Input.ConfirmPassword"] = newPassword;
         fields["Input.ResetCode"] = "invalid-code";
         using var invalid = await SubmitRecoveryFormAsync(client, resetPath, fields);
         invalid.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await invalid.Content.ReadAsStringAsync()).Should().Contain(users.ErrorDescriber.InvalidToken().Description);
+        var tokenErrorPage = await invalid.Content.ReadAsStringAsync();
+        tokenErrorPage.Should().Contain(users.ErrorDescriber.InvalidToken().Description);
+        tokenErrorPage.Should().MatchRegex("""<input\b(?=[^>]*\bname="Input\.ResetCode")(?=[^>]*\baria-invalid="true")[^>]*>""");
         fields["Input.ResetCode"] = code;
         using var reset = await SubmitRecoveryFormAsync(client, resetPath, fields);
         reset.StatusCode.Should().Be(HttpStatusCode.SeeOther);
@@ -136,6 +157,9 @@ public partial class PasswordRecoveryPageTests
                 .And.NotContain(address);
             ReadLink(receipt, "Enter the emailed code").Should().Be(Get.Page.User.ResetPassword);
         }
+        application.Services.GetRequiredService<RegistrationEmailQueue>().Requests.Complete();
+        var worker = application.Services.GetServices<IHostedService>().OfType<RegistrationEmailWorker>().Single();
+        await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
         await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), confirmed, Arg.Any<string>());
         await sender.DidNotReceive().SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), Arg.Is<string>(address => address != confirmed), Arg.Any<string>());
     }

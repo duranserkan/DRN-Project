@@ -1332,9 +1332,9 @@ await queue.RunAsync((message, token) => Console.Out.WriteLineAsync(message.AsMe
     TimeSpan.FromSeconds(5));
 ```
 
-In a hosted worker, pass the host stopping token to `RunAsync`. Return a task covering the full operation from the handler. At the per-item deadline the queue requests cancellation, awaits the optional `onTimeout` callback, and proceeds to the next item. Keep that callback brief. Use `Timeout.InfiniteTimeSpan` for an unlimited wait. A handler failure during the wait, including its own `TimeoutException`, propagates to the consumer. A subsequent run can process the remaining items.
+In a hosted worker, pass the host stopping token to `RunAsync`. Return a task covering the full operation from the handler. At the per-item deadline the queue requests cancellation and awaits the optional `onTimeout` callback. The consumer waits for that callback to finish even if its stopping token is canceled. Keep the callback brief. Use `Timeout.InfiniteTimeSpan` for an unlimited wait. A handler failure during the wait, including its own `TimeoutException`, propagates to the consumer. A subsequent run can process the remaining items.
 
-`Complete()` closes admission and lets the consumer drain the queue. Canceling the consumer stops its wait and requests cancellation of active work. A handler that outlives its deadline or the consumer retains its slot until its task and cancellation callbacks finish.
+`Complete()` closes admission and lets the consumer drain the queue. Canceling the consumer stops its wait for active work and requests cancellation of that work. A handler that outlives its deadline or the consumer retains its slot until its task and cancellation callbacks finish.
 
 ### Lock-Free Atomic Utilities (`LockUtils`)
 

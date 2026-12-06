@@ -16,6 +16,29 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Auth;
 
 public class DrnSignInManagerTests
 {
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public void Failed_Event_Capture_Should_Attempt_A_Marker_And_Preserve_The_Original_Log(bool markerFails)
+    {
+        var sink = Substitute.For<IScopedLog>();
+        sink.When(x => x.AddToList(Arg.Any<string>(), Arg.Any<object>())).Do(_ => throw new InvalidOperationException());
+        if (markerFails)
+            sink.When(x => x.Add("IdentityEventCaptureUnavailable", true)).Do(_ => throw new InvalidOperationException());
+        var http = new DefaultHttpContext();
+        http.Features.Set(sink);
+        var accessor = Substitute.For<IHttpContextAccessor>();
+        accessor.HttpContext.Returns(http);
+        var inner = Substitute.For<ILogger>();
+        inner.IsEnabled(LogLevel.Warning).Returns(true);
+        var logger = new IdentityScopedLogger<IdentityUser>(inner, accessor, "IdentityUserEvents");
+
+        logger.LogWarning("Identity event");
+
+        sink.Received(1).Add("IdentityEventCaptureUnavailable", true);
+        inner.ReceivedCalls().Count(call => call.GetMethodInfo().Name == nameof(ILogger.Log)).Should().Be(1);
+    }
+
     [Fact]
     public void Sample_SignIn_Events_Should_Use_The_Sample_Logger_Category()
     {

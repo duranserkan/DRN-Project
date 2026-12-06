@@ -8,6 +8,7 @@ public sealed class BoundedWorkQueue<T>(int capacity)
     private readonly Channel<T> _channel = Channel.CreateBounded<T>(new BoundedChannelOptions(capacity) { SingleReader = true });
     private int _available = capacity;
     private int _running;
+    private Task _timeoutReport = Task.CompletedTask;
     private bool _completed;
     private readonly Action<T>? _onReleased;
 
@@ -57,13 +58,14 @@ public sealed class BoundedWorkQueue<T>(int capacity)
     /// Processes items in FIFO order. A deadline requests cancellation and allows the next item to start.
     /// A timed-out or canceled handler retains its slot until its work and cancellation callbacks finish.
     /// Handler failures observed during the wait and exceptions from the timeout observer propagate to the caller.
+    /// The consumer waits for the timeout observer to return even if <paramref name="cancellationToken"/> is canceled.
     /// Buffered items remain available to a later consumer.
     /// </summary>
     public Task RunAsync(Func<T, CancellationToken, Task> handle, TimeSpan timeout,
         Func<T, TimeoutException, Task>? onTimeout = null, CancellationToken cancellationToken = default) =>
         RunCoreAsync(handle, timeout, onTimeout, null, cancellationToken);
 
-    // Hosting charges asynchronous deadline diagnostics to the item until both delivery and diagnostics finish.
+    // Hosting coalesces timeout warnings while its diagnostic sink is busy.
     internal Task RunWithIsolatedTimeoutsAsync(Func<T, CancellationToken, Task> handle, TimeSpan timeout,
         Func<T, TimeoutException, Task> reportTimeout, CancellationToken cancellationToken) =>
         RunCoreAsync(handle, timeout, null, reportTimeout, cancellationToken);
@@ -92,7 +94,6 @@ public sealed class BoundedWorkQueue<T>(int capacity)
                     var cancellation = canCancel ? new CancellationTokenSource() : null;
                     var work = StartItem(item, handle, cancellation?.Token ?? CancellationToken.None);
                     TimeoutException? deadline = null;
-                    Task? diagnostics = null;
                     try
                     {
                         await (canCancel ? work.WaitAsync(timeout, cancellationToken) : work).ConfigureAwait(false);
@@ -101,12 +102,12 @@ public sealed class BoundedWorkQueue<T>(int capacity)
                     {
                         // WaitAsync also propagates the handler's own exception.
                         deadline = ex;
-                        if (isolatedTimeout != null)
-                            diagnostics = Task.Run(() => isolatedTimeout(item, ex));
+                        if (isolatedTimeout != null && _timeoutReport.IsCompleted)
+                            _timeoutReport = ReportTimeoutAsync(isolatedTimeout, item, ex);
                     }
                     finally
                     {
-                        if (work.IsCompleted && diagnostics == null)
+                        if (work.IsCompleted)
                         {
                             _ = work.Exception;
                             cancellation?.Dispose();
@@ -114,7 +115,7 @@ public sealed class BoundedWorkQueue<T>(int capacity)
                         }
                         else
                         {
-                            _ = ReleaseWhenFinishedAsync(item, work, cancellation, diagnostics);
+                            _ = ReleaseWhenFinishedAsync(item, work, cancellation);
                         }
                     }
                     if (deadline != null && onTimeout != null)
@@ -132,7 +133,10 @@ public sealed class BoundedWorkQueue<T>(int capacity)
     private static Task StartItem(T item, Func<T, CancellationToken, Task> handle, CancellationToken token) =>
         Task.Run(() => handle(item, token), token);
 
-    private async Task ReleaseWhenFinishedAsync(T item, Task work, CancellationTokenSource? cancellation, Task? diagnostics)
+    private static async Task ReportTimeoutAsync(Func<T, TimeoutException, Task> report, T item, TimeoutException deadline) =>
+        await Task.Run(() => report(item, deadline)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
+    private async Task ReleaseWhenFinishedAsync(T item, Task work, CancellationTokenSource? cancellation)
     {
         try
         {
@@ -142,8 +146,6 @@ public sealed class BoundedWorkQueue<T>(int capacity)
                     await cancellation.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                 await work.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             }
-            if (diagnostics != null)
-                await diagnostics.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
         finally
         {

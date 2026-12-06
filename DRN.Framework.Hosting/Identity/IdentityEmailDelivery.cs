@@ -15,6 +15,16 @@ public delegate Task ResendRegistrationEmail(HttpContext context, string email);
 
 public static class IdentityEmailDelivery
 {
+    /// <summary>Queues account instructions under the shared resend limits. A reset code requires a confirmed account at delivery.</summary>
+    public static bool TryQueueRegistrationInstructions<TUser>(HttpContext context, string email, ApiEndpoint confirmationEndpoint, bool passwordReset = false)
+        where TUser : class
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(confirmationEndpoint);
+        return IdentityApiHelper.IsValidEmail(email) && context.RequestServices.GetRequiredService<RegistrationEmailQueue>()
+            .TryEnqueue<TUser>(context, email, confirmationEndpoint, passwordReset);
+    }
+
     /// <summary>Register before AddIdentityApiEndpoints to enable the Razor resend form using the host's user type and confirmation endpoint.</summary>
     public static void RegisterFallbackWithConfirmationViews<TUser>(IServiceCollection services, ApiEndpoint confirmationEndpoint)
         where TUser : class
@@ -79,6 +89,10 @@ public static class IdentityEmailDelivery
         services.AddOptions<IdentityConfirmationOptions>()
             .Validate(options => options.ResendDeliveryTimeout.TotalMilliseconds is >= 1 and <= uint.MaxValue - 1,
                 "The resend delivery timeout must be between 1 and 4294967294 milliseconds.")
+            .Validate(options => options.ResendTenantRouteParameter == null ||
+                                 (options.ResendTenantRouteParameter.Length > 0 &&
+                                  !options.ResendTenantRouteParameter.Any(character => char.IsWhiteSpace(character) || char.IsControl(character))),
+                "The resend tenant route parameter must be nonempty and contain no whitespace or control characters.")
             .ValidateOnStart();
         services.TryAddSingleton<RegistrationEmailQueue>();
         services.AddHostedService<RegistrationEmailWorker>();

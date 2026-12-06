@@ -1,4 +1,5 @@
 using DRN.Framework.SharedKernel;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Scope;
 using DRN.Framework.Utils.Settings;
@@ -9,12 +10,28 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
 using Sample.Domain.SampleIdentity.Users;
 using Sample.Hosted;
+using Sample.Hosted.Identity;
 using Sample.Infra.Databases.DrnDataProtection;
 
 namespace DRN.Test.Unit.Tests.Sample;
 
 public class SampleModuleTests
 {
+    [Fact]
+    public void Sample_Should_Keep_The_Bootstrap_Validator_When_A_Host_Validator_Is_Already_Registered()
+    {
+        var hostValidator = Substitute.For<IConfirmedEmailTicketValidator<SampleUser>>();
+        var services = new ServiceCollection().AddSingleton(hostValidator).AddSingleton(Substitute.For<IUserAdminRepository>());
+        services.AddServicesWithAttributes(typeof(InitialAdminTicketValidator).Assembly);
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+
+        var validators = scope.ServiceProvider.GetServices<IConfirmedEmailTicketValidator<SampleUser>>().ToArray();
+        validators.Should().HaveCount(2);
+        validators[0].Should().BeSameAs(hostValidator);
+        validators[1].Should().BeOfType<InitialAdminTicketValidator>();
+    }
+
     [Theory]
     [DataInlineUnit(false)]
     [DataInlineUnit(true)]

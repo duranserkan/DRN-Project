@@ -2,6 +2,7 @@
 
 using System.Text;
 using System.Text.Encodings.Web;
+using DRN.Framework.Utils.Logging;
 using DRN.Framework.Utils.Scope;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.WebUtilities;
@@ -14,25 +15,37 @@ public static class IdentityPasswordRecovery
     public static async Task SendCodeAsync<TUser>(HttpContext context, UserManager<TUser> users, IEmailSender<TUser> sender, string email)
         where TUser : class
     {
+        var warning = await DeliverCodeAsync(context, users, sender, email);
+        if (warning != null)
+        {
+            try { GetLog(context)?.AddWarning(warning); }
+            catch (Exception) { /* Recovery acknowledgements must survive a failing diagnostic sink. */ }
+        }
+    }
+
+    internal static async Task<string?> DeliverCodeAsync<TUser>(HttpContext context, UserManager<TUser> users, IEmailSender<TUser> sender, string email)
+        where TUser : class
+    {
         var user = await FindConfirmedUserAsync(users, email);
-        if (user == null) return;
+        if (user == null) return null;
 
         var recipient = await users.GetEmailAsync(user);
         if (string.IsNullOrEmpty(recipient))
-        {
-            ScopeContext.Log.AddWarning("Password reset email skipped because the account has no stored email address.");
-            return;
-        }
+            return "Password reset email skipped because the account has no stored email address.";
 
         var token = await users.GeneratePasswordResetTokenAsync(user);
         var code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token));
+        context.RequestAborted.ThrowIfCancellationRequested();
         try
         {
             await IdentityEmailDelivery.SendAsync(context, () => sender.SendPasswordResetCodeAsync(user, recipient, HtmlEncoder.Default.Encode(code)));
+            return null;
         }
         catch (SmtpDeliveryException ex)
         {
-            ScopeContext.Log.AddWarning($"Password reset email delivery failed during {ex.Stage}.");
+            try { GetLog(context)?.Add("SmtpDeliveryStage", ex.Stage.ToString()); }
+            catch (Exception) { /* The stage is optional. Still report the sanitized warning. */ }
+            return $"Password reset email delivery failed during {ex.Stage}.";
         }
     }
 
@@ -58,4 +71,6 @@ public static class IdentityPasswordRecovery
         var user = await users.FindByEmailAsync(email);
         return user != null && await users.IsEmailConfirmedAsync(user) ? user : null;
     }
+
+    private static IScopedLog? GetLog(HttpContext context) => context.Features.Get<IScopedLog>() ?? ScopeContext.Log;
 }

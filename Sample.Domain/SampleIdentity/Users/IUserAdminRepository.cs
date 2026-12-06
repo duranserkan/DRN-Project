@@ -6,6 +6,8 @@ public interface IUserAdminRepository
 {
     Task<bool> IsInitialSetupCompleteAsync();
 
+    Task<IdentityResult> CreateRegistrationAsync(SampleUser user, string password);
+
     Task<SampleUser?> GetOrCreateInitialUserAsync(string email);
 
     Task<IdentityResult> ConfirmInitialUserAsync(SampleUser user, string code);

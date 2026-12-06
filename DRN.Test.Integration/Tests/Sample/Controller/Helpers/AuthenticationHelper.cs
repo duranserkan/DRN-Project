@@ -108,13 +108,24 @@ public abstract class AuthenticationHelper
     {
         using var responseMessage = await client.PostAsJsonAsync(endpoints.RegisterUrl, registerRequest);
         responseMessage.StatusCode.Should().Be(HttpStatusCode.OK);
-        var messages = await endpoints.Inbox.GetMessagesAsync();
-        var summary = messages.Single(message => message.To.Any(recipient => recipient.Address == registerRequest.Email));
+        var summary = await WaitForRegistrationEmailAsync(endpoints.Inbox, registerRequest.Email);
         var mail = await endpoints.Inbox.GetMessageAsync(summary.Id);
         var body = XElement.Parse($"<body>{mail.Html}</body>");
         var link = new Uri(body.Descendants("a").Single().Attribute("href")!.Value);
         using var confirmed = await client.GetAsync(link.PathAndQuery);
         confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    internal static async Task<MailpitMessageSummary> WaitForRegistrationEmailAsync(MailpitInbox inbox, string email)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (true)
+        {
+            var messages = await inbox.GetMessagesAsync(cancellationToken: deadline.Token);
+            var message = messages.SingleOrDefault(item => item.To.Any(recipient => recipient.Address == email));
+            if (message != null) return message;
+            await Task.Delay(50, deadline.Token);
+        }
     }
 }
 

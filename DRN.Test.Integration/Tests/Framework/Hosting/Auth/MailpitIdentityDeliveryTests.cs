@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Xml.Linq;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Auth.MFA;
+using DRN.Test.Integration.Tests.Sample.Controller.Helpers;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
@@ -36,7 +37,7 @@ public class MailpitIdentityDeliveryTests
         using var unconfirmed = await client.PostAsJsonAsync(loginUrl, login);
         unconfirmed.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
-        var summary = (await inbox.GetMessagesAsync()).Single();
+        var summary = await AuthenticationHelper.WaitForRegistrationEmailAsync(inbox, credentials.EmailAddress);
         (summary.From?.Address).Should().Be("noreply@localhost");
         summary.Subject.Should().Be("Confirm your email address for Sample");
         summary.To.Single().Address.Should().Be(credentials.EmailAddress);

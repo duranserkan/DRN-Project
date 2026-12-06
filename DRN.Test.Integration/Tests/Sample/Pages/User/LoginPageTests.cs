@@ -21,9 +21,11 @@ public class LoginPageTests
         context.AddToConfiguration("Identity:RequireConfirmedAccount", "false");
         context.AddToConfiguration("Identity:RequireConfirmedPhoneNumber", "false");
         var sender = Substitute.For<IEmailSender<SampleUser>>();
+        var firstAttempt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         string? deliveredLink = null;
         sender.SendConfirmationLinkAsync(Arg.Any<SampleUser>(), Arg.Any<string>(), Arg.Do<string>(link => deliveredLink = link))
-            .Returns(failFirstDelivery ? Task.FromException(new IOException("Delivery unavailable")) : Task.CompletedTask, Task.CompletedTask);
+            .Returns(_ => firstAttempt.TrySetResult() && failFirstDelivery
+                ? Task.FromException(new IOException("Delivery unavailable")) : Task.CompletedTask);
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services => PageTestHelper.AddStubEmailSender(services, sender)));
         await context.ContainerContext.BindExternalDependenciesAsync();
@@ -41,12 +43,13 @@ public class LoginPageTests
         using var registered = await client.PostAsync(Get.Page.User.Register, registration);
         registered.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         registered.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Login);
+        await firstAttempt.Task.WaitAsync(TimeSpan.FromSeconds(10));
         await sender.Received(1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
 
         if (failFirstDelivery)
         {
             using var retryPage = await client.GetAsync(Get.Page.User.Login);
-            (await retryPage.Content.ReadAsStringAsync()).Should().Contain("Sign in to retry the confirmation email.");
+            (await retryPage.Content.ReadAsStringAsync()).Should().Contain("If you still need a confirmation link, you can request another.");
         }
         token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Login);
         using var login = new FormUrlEncodedContent(new Dictionary<string, string>
@@ -201,9 +204,11 @@ public class LoginPageTests
     {
         var credentials = CredentialsProvider.GenerateCredentials();
         context.AddToConfiguration("Identity:InitialSystemAdminEmail", credentials.EmailAddress);
-        using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>(
-            clientOptions: new() { AllowAutoRedirect = false });
-        using var scope = context.CreateScope();
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>();
+        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        application.Server.PreserveExecutionContext = true;
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
+        using var scope = application.Services.CreateScope();
         var manager = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
         var (user, _, authenticatorKey) = await PageTestHelper.CreateMfaUserAsync(manager, credentials);
         (await manager.SetUserNameAsync(user, $"renamed-{Guid.NewGuid():N}")).Succeeded.Should().BeTrue();

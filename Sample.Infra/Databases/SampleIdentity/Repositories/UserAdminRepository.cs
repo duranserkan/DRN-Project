@@ -1,5 +1,6 @@
 using DRN.Framework.Utils.DependencyInjection.Attributes;
 using Microsoft.AspNetCore.Identity;
+using Npgsql;
 using Sample.Domain.SampleIdentity.Users;
 
 namespace Sample.Infra.Databases.SampleIdentity.Repositories;
@@ -11,6 +12,21 @@ public class UserAdminRepository(UserManager<SampleUser> userManager, RoleManage
     private const long BootstrapLockId = 0x53414D504C454144L;
 
     public Task<bool> IsInitialSetupCompleteAsync() => identityContext.Set<InitialAdminSetup>().AnyAsync();
+
+    public async Task<IdentityResult> CreateRegistrationAsync(SampleUser user, string password)
+    {
+        try
+        {
+            return await userManager.CreateAsync(user, password);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+               { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "UserNameIndex", TableName: "users" })
+        {
+            // Another registration can commit after Identity has validated the normalized username.
+            identityContext.Entry(user).State = EntityState.Detached;
+            return IdentityResult.Failed(userManager.ErrorDescriber.DuplicateUserName(user.UserName!));
+        }
+    }
 
     public async Task<SampleUser?> GetOrCreateInitialUserAsync(string email)
     {

@@ -1,7 +1,7 @@
 ---
 name: drn-hosting
 description: "Configure DRN hosts, MFA, API errors, rate limits, Razor endpoints, CSP, static assets, and TagHelpers."
-last-updated: 2026-12-05
+last-updated: 2026-12-06
 difficulty: advanced
 ---
 
@@ -30,7 +30,7 @@ MFA is enforced globally (including role and named-policy endpoints). Use `[Allo
 
 - Register an effective default or policy-selected auth scheme (exemption allowlists do not select schemes).
 - Call `AddDrnIdentityApiEndpoints<TUser>()` and `AddDrnIdentityMfaPolicies()`. Chain `AddRoles<TRole>()` for late roles. Only custom providers override `ConfigureAuthenticationClaims()`.
-- Attribute-route management and password controllers. Allow anonymous `Forgot` and `Reset`. Use `IdentityPasswordRecovery` for browser recovery. Resends share caller limits and return 503 at capacity. The Hosting README covers tenant routing, standalone queue registration, Razor overrides, remembered-client cookies and partial MFA expiry.
+- Attribute-route management and password controllers. Allow anonymous `Forgot` and `Reset`. Queue browser recovery with `TryQueueRegistrationInstructions<TUser>` and `passwordReset: true`. Apply codes with `IdentityPasswordRecovery.ResetAsync`. See the Hosting README for resend limits, tenant routing, queue registration, Razor overrides and MFA cookies.
 - `ConfigureMFARedirection()` sets local setup and challenge pages (`null` disables redirects). Preserve base renewal callbacks. Use `OnTwoFactorSignInVerifiedAsync` for fresh MFA before ticket issuance.
 - Follow the [return URL checks](../basic-security-checklist/SKILL.md#redirect-destinations). External MFA claims must come from a validating authentication handler. The Hosting README's MFA section owns the mapping requirements.
 

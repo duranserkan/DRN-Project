@@ -22,7 +22,11 @@ public class ResetPasswordModel(UserManager<SampleUser> users) : PageModel
         if (result.Succeeded) return RedirectToPage(Get.Page.User.Login);
 
         foreach (var error in result.Errors)
-            ModelState.AddModelError(string.Empty, error.Description);
+        {
+            var field = error.Code.StartsWith("Password", StringComparison.Ordinal) ? nameof(Input.NewPassword) :
+                error.Code == nameof(IdentityErrorDescriber.InvalidToken) ? nameof(Input.ResetCode) : null;
+            ModelState.AddModelError(field == null ? string.Empty : $"{nameof(Input)}.{field}", error.Description);
+        }
         return Page();
     }
 }

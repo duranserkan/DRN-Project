@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Claims;
+using DRN.Framework.Hosting.Identity;
 using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Authentication;
@@ -11,12 +12,116 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
+using Sample.Domain.SampleIdentity.Users;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 
 public class MfaRevocationTests
 {
+    [Theory]
+    [DataInline(false, false, true)]
+    [DataInline(true, false, true)]
+    [DataInline(false, true, true)]
+    [DataInline(true, true, true)]
+    [DataInline(false, true, false)]
+    [DataInline(true, true, false)]
+    public async Task Cookie_Renewal_Should_Check_The_Issued_Generation_With_An_Unchanged_Stamp(
+        DrnTestContext context, bool scopedEvents, bool rotateDuringRenewal, bool rebuildPrincipal)
+    {
+        Func<Task>? rotate = null;
+        async Task ValidateAsync(CookieValidatePrincipalContext cookie)
+        {
+            if (Interlocked.Exchange(ref rotate, null) is { } rotateOnce) await rotateOnce();
+            if (rebuildPrincipal) await SecurityStampValidator.ValidatePrincipalAsync(cookie);
+        }
+
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
+        {
+            services.Configure<SecurityStampValidatorOptions>(options => options.ValidationInterval = TimeSpan.Zero);
+            if (scopedEvents)
+            {
+                services.AddScoped<CookieAuthenticationEvents>(_ => new CookieAuthenticationEvents
+                    { OnValidatePrincipal = ValidateAsync });
+                services.ConfigureApplicationCookie(options => options.EventsType = typeof(CookieAuthenticationEvents));
+            }
+            else
+                services.ConfigureApplicationCookie(options => options.Events.OnValidatePrincipal = ValidateAsync);
+        }));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false, HandleCookies = false });
+        using var scope = application.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var signIn = scope.ServiceProvider.GetRequiredService<SignInManager<SampleUser>>();
+        var (user, _, _) = await PageTestHelper.CreateMfaUserAsync(users);
+        var options = scope.ServiceProvider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(IdentityConstants.ApplicationScheme);
+        var now = DateTimeOffset.UtcNow;
+        var properties = new AuthenticationProperties { IssuedUtc = now.AddHours(-2), ExpiresUtc = now.AddHours(1) };
+
+        async Task<string> IssueCookieAsync()
+        {
+            var principal = await signIn.CreateUserPrincipalAsync(user);
+            ((ClaimsIdentity)principal.Identity!).AddClaim(new Claim("amr", "mfa"));
+            var ticket = new AuthenticationTicket(principal, properties, IdentityConstants.ApplicationScheme);
+            return $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}";
+        }
+
+        var original = await IssueCookieAsync();
+        var stamp = await users.GetSecurityStampAsync(user);
+        async Task RotateAsync()
+        {
+            (await users.AddClaimAsync(user, new Claim(UserClaims.InitialAdminCredentialGeneration, Guid.NewGuid().ToString("N")))).Succeeded.Should().BeTrue();
+            (await users.GetSecurityStampAsync(user)).Should().Be(stamp);
+        }
+        if (rotateDuringRenewal) rotate = RotateAsync;
+        else await RotateAsync();
+
+        await AssertSlidingCookieResponseAsync(client, original, options.Cookie.Name!, false);
+        await AssertSlidingCookieResponseAsync(client, await IssueCookieAsync(), options.Cookie.Name!, true);
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task A_Validator_Failure_On_The_Replacement_Principal_Should_Cancel_Cookie_Renewal(DrnTestContext context)
+    {
+        const string renewalClaim = "test-renewal";
+        var validator = Substitute.For<IConfirmedEmailTicketValidator<SampleUser>>();
+        validator.IsCurrentAsync(Arg.Any<SampleUser>(), Arg.Any<ClaimsPrincipal>()).Returns(call =>
+            call.Arg<ClaimsPrincipal>().HasClaim(renewalClaim, "true")
+                ? Task.FromException<bool>(new InvalidOperationException("Validation store unavailable."))
+                : Task.FromResult(true));
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
+        {
+            services.AddSingleton(validator);
+            services.ConfigureApplicationCookie(options => options.Events.OnValidatePrincipal = cookie =>
+            {
+                var renewed = new ClaimsIdentity(cookie.Principal!.Identity!);
+                renewed.AddClaim(new Claim(renewalClaim, "true"));
+                cookie.ReplacePrincipal(new ClaimsPrincipal(renewed));
+                cookie.ShouldRenew = true;
+                return Task.CompletedTask;
+            });
+        }));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false, HandleCookies = false });
+        using var scope = application.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var (user, _, _) = await PageTestHelper.CreateMfaUserAsync(users);
+        var signIn = scope.ServiceProvider.GetRequiredService<SignInManager<SampleUser>>();
+        var options = scope.ServiceProvider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(IdentityConstants.ApplicationScheme);
+        var properties = new AuthenticationProperties { IssuedUtc = DateTimeOffset.UtcNow, ExpiresUtc = DateTimeOffset.UtcNow.AddHours(1) };
+        var ticket = new AuthenticationTicket(await signIn.CreateUserPrincipalAsync(user), properties, IdentityConstants.ApplicationScheme);
+        using var request = new HttpRequestMessage(HttpMethod.Get, Get.Endpoint.User.Identity.ManagementController.GetInfo.RoutePattern);
+        request.Headers.Add(HeaderNames.Cookie, $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}");
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        var cookies = SetCookieHeaderValue.ParseList(response.Headers.GetValues(HeaderNames.SetCookie).ToArray());
+        cookies.Where(cookie => cookie.Name.Value == options.Cookie.Name).Should().ContainSingle().Which.Value.Value.Should().BeNullOrEmpty();
+        await validator.Received(1).IsCurrentAsync(Arg.Any<SampleUser>(), Arg.Is<ClaimsPrincipal>(p => p.HasClaim(renewalClaim, "true")));
+    }
+
     [Theory]
     [DataInline(false)]
     [DataInline(true)]

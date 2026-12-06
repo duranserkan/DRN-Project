@@ -28,6 +28,11 @@ public class InitialSetupTests
         var credentials = CredentialsProvider.GenerateCredentials();
         context.AddToConfiguration("Identity:InitialSystemAdminEmail", legacyGrant ? "" : credentials.EmailAddress);
         var sender = Substitute.For<IEmailSender<SampleUser>>();
+        var instructions = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        sender.SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>())
+            .Returns(_ => { instructions.TrySetResult(); return Task.CompletedTask; });
+        sender.SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>())
+            .Returns(_ => { instructions.TrySetResult(); return Task.CompletedTask; });
         var app = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services => PageTestHelper.AddStubEmailSender(services, sender)));
         await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
@@ -74,6 +79,7 @@ public class InitialSetupTests
                 (await acknowledgement.Content.ReadAsStringAsync()).Should().Contain(
                     "If setup instructions are available for this address, check your inbox. Enter any emailed reset code under Forgot password.");
             }
+            await instructions.Task.WaitAsync(TimeSpan.FromSeconds(10));
         }
         await sender.Received(alreadyConfirmed ? 1 : 0).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
         await sender.Received(alreadyConfirmed || legacyGrant ? 0 : 1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
@@ -127,9 +133,9 @@ public class InitialSetupTests
         context.AddToConfiguration("Identity:InitialSystemAdminEmail", configured ? $" {credentials.EmailAddress} " : "");
         var submittedEmail = configured ? credentials.EmailAddress.ToUpperInvariant() : credentials.EmailAddress;
         var sender = Substitute.For<IEmailSender<SampleUser>>();
-        string? confirmationLink = null;
-        sender.SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Do<string>(link => confirmationLink = link))
-            .Returns(Task.CompletedTask);
+        var confirmation = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        sender.SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>())
+            .Returns(call => { confirmation.TrySetResult(call.ArgAt<string>(2)); return Task.CompletedTask; });
         string? resetCode = null;
         sender.SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Do<string>(code => resetCode = code))
             .Returns(Task.CompletedTask);
@@ -182,8 +188,8 @@ public class InitialSetupTests
         var login = new LoginRequest { Email = credentials.EmailAddress, Password = credentials.Password };
         using var unconfirmed = await client.PostAsJsonAsync(loginUrl, login);
         unconfirmed.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-        confirmationLink.Should().NotBeNullOrEmpty();
-        using var confirmed = await client.GetAsync(new Uri(WebUtility.HtmlDecode(confirmationLink!)).PathAndQuery);
+        var confirmationLink = await confirmation.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        using var confirmed = await client.GetAsync(new Uri(WebUtility.HtmlDecode(confirmationLink)).PathAndQuery);
         confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
         if (configured)
         {

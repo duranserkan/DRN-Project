@@ -1,5 +1,7 @@
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Utils.DependencyInjection.Attributes;
+using DRN.Framework.Utils.Logging;
 using Microsoft.AspNetCore.Identity;
 using Sample.Domain.SampleIdentity.Users;
 using Sample.Hosted.Settings;
@@ -8,9 +10,10 @@ namespace Sample.Hosted.Identity;
 
 [Scoped<InitialAdminRegistration>]
 public sealed class InitialAdminRegistration(IdentityConfig config, IUserAdminRepository admins, UserManager<SampleUser> users,
-    IIdentityConfirmationService confirmation, IEmailSender<SampleUser> sender)
+    IEmailSender<SampleUser> sender)
 {
     internal const string Acknowledgement = "If setup instructions are available for this address, check your inbox. Enter any emailed reset code under Forgot password.";
+    internal const string RegistrationAcknowledgement = "Check your inbox for account instructions. If you still need a confirmation link, you can request another.";
 
     internal async Task<bool> IsOpenAsync() =>
         config.InitialSystemAdminEmail != null && !await admins.IsInitialSetupCompleteAsync();
@@ -18,27 +21,97 @@ public sealed class InitialAdminRegistration(IdentityConfig config, IUserAdminRe
     private async Task<bool> IsReservedAsync(string? email) =>
         config.IsInitialAdminEmail(email) && !await admins.IsInitialSetupCompleteAsync();
 
+    internal async Task<IdentityResult> RegisterAsync(HttpContext context, string email, string password)
+    {
+        if (!IdentityApiHelper.IsValidEmail(email))
+            return IdentityResult.Failed(users.ErrorDescriber.InvalidEmail(email));
+
+        var user = new SampleUser { UserName = email, Email = email };
+        if (await IsReservedAsync(email))
+        {
+            var validation = await ValidatePasswordAsync(user, password);
+            if (!validation.Succeeded) return validation;
+            if (await TrySendInstructionsAsync(context, email)) return IdentityResult.Success;
+        }
+
+        var created = await admins.CreateRegistrationAsync(user, password);
+        if (!created.Succeeded)
+        {
+            var duplicate = created.Errors.Any() && created.Errors.All(error =>
+                error.Code == nameof(IdentityErrorDescriber.DuplicateEmail) || error.Code == nameof(IdentityErrorDescriber.DuplicateUserName));
+            return duplicate ? IdentityResult.Success : created;
+        }
+
+        var recipient = await users.GetEmailAsync(user);
+        if (string.IsNullOrEmpty(recipient))
+            return IdentityResult.Failed(new IdentityError { Code = "MissingEmail", Description = "Users must have an email." });
+        QueueInstructions(context, recipient, passwordReset: false);
+        return IdentityResult.Success;
+    }
+
+    private async Task<IdentityResult> ValidatePasswordAsync(SampleUser candidate, string password)
+    {
+        List<IdentityError>? errors = null;
+        foreach (var validator in users.PasswordValidators)
+        {
+            var result = await validator.ValidateAsync(users, candidate, password);
+            if (result.Succeeded) continue;
+            errors ??= [];
+            errors.AddRange(result.Errors);
+        }
+        return errors == null ? IdentityResult.Success : IdentityResult.Failed([.. errors]);
+    }
+
     internal async Task<bool> TrySendInstructionsAsync(HttpContext context, string email)
     {
         if (config.InitialSystemAdminEmail is not { } configuredEmail || !config.IsInitialAdminEmail(email)) return false;
 
+        string? storedAddress;
+        bool confirmed;
         try
         {
             var user = await admins.GetOrCreateInitialUserAsync(configuredEmail);
             if (user == null) return false;
-            var storedAddress = await users.GetEmailAsync(user);
+            storedAddress = await users.GetEmailAsync(user);
             if (storedAddress == null || !config.IsInitialAdminEmail(storedAddress)) return true;
 
-            if (await users.IsEmailConfirmedAsync(user))
-                await IdentityPasswordRecovery.SendCodeAsync(context, users, sender, storedAddress);
-            else
-                await confirmation.SendConfirmationEmailAsync(user, users, context, Get.Endpoint.User.Identity.RegisterController.ConfirmEmail, storedAddress);
+            confirmed = await users.IsEmailConfirmedAsync(user);
         }
         catch (Exception) when (!context.RequestAborted.IsCancellationRequested)
         {
-            ScopeContext.Log.AddWarning("Initial administrator instructions could not be sent.");
+            RecordFailure(context, "AccountStore", "AccountAccessFailed");
+            return true;
         }
+        QueueInstructions(context, storedAddress, passwordReset: confirmed);
         return true;
+    }
+
+    private static void QueueInstructions(HttpContext context, string email, bool passwordReset)
+    {
+        try
+        {
+            if (IdentityEmailDelivery.TryQueueRegistrationInstructions<SampleUser>(context, email,
+                    Get.Endpoint.User.Identity.RegisterController.ConfirmEmail, passwordReset)) return;
+        }
+        catch (Exception) when (!context.RequestAborted.IsCancellationRequested)
+        {
+            RecordFailure(context, "QueueAdmission", "AdmissionFailed");
+            return;
+        }
+        RecordFailure(context, "QueueAdmission", "AdmissionRejected");
+    }
+
+    private static void RecordFailure(HttpContext context, string stage, string error)
+    {
+        try
+        {
+            var log = context.Features.Get<IScopedLog>() ?? ScopeContext.Log;
+            if (log == null) return;
+            log.Add("RegistrationStage", stage);
+            log.Add("RegistrationFailure", error);
+            log.AddWarning("Registration instructions could not be sent.");
+        }
+        catch (Exception) { /* A diagnostic failure must preserve the public acknowledgement. */ }
     }
 
     internal async Task<IdentityResult?> TryConfirmAsync(HttpContext context, SampleUser user, string code, string? changedEmail)

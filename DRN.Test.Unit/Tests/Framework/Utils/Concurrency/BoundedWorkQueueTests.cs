@@ -113,7 +113,7 @@ public class BoundedWorkQueueTests
     }
 
     [Fact]
-    public async Task Isolated_Timeout_Diagnostics_Should_Hold_Their_Slot_And_Allow_The_Next_Item_To_Run()
+    public async Task Finished_Work_Should_Release_Its_Slot_While_Timeout_Diagnostics_Are_Pending()
     {
         var queue = new BoundedWorkQueue<int>(2);
         var diagnosticStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -141,7 +141,9 @@ public class BoundedWorkQueueTests
         try
         {
             await Task.WhenAll(diagnosticStarted.Task, firstFinished.Task, secondStarted.Task).WaitAsync(TimeSpan.FromSeconds(5));
-            queue.TryEnqueue(3).Should().BeFalse();
+            // The first handler's finally runs before the queue can observe its completion and release the slot.
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while (!queue.TryEnqueue(3)) await Task.Delay(10, limit.Token);
             queue.Complete();
             releaseSecond.TrySetResult();
             await consumer.WaitAsync(TimeSpan.FromSeconds(5));
@@ -150,6 +152,37 @@ public class BoundedWorkQueueTests
         {
             releaseDiagnostic.TrySetResult();
             releaseSecond.TrySetResult();
+            queue.Complete();
+        }
+    }
+
+    [Fact]
+    public async Task Concurrent_Timeouts_Should_Share_One_Warning_While_The_Reporter_Is_Busy()
+    {
+        var queue = new BoundedWorkQueue<int>(2);
+        var warningStarted = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseWarning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reports = 0;
+        queue.TryEnqueue(1).Should().BeTrue();
+        var consumer = queue.RunWithIsolatedTimeoutsAsync((_, token) => Task.Delay(Timeout.Infinite, token),
+            TimeSpan.FromMilliseconds(100), (item, _) =>
+            {
+                Interlocked.Increment(ref reports);
+                warningStarted.TrySetResult(item);
+                return releaseWarning.Task;
+            }, CancellationToken.None);
+
+        try
+        {
+            (await warningStarted.Task.WaitAsync(TimeSpan.FromSeconds(5))).Should().Be(1);
+            queue.TryEnqueue(2).Should().BeTrue();
+            queue.Complete();
+            await consumer.WaitAsync(TimeSpan.FromSeconds(5));
+            Volatile.Read(ref reports).Should().Be(1);
+        }
+        finally
+        {
+            releaseWarning.TrySetResult();
             queue.Complete();
         }
     }

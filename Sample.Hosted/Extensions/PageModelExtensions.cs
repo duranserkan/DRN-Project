@@ -2,7 +2,6 @@ using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
-using Sample.Hosted.Pages.User;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace Sample.Hosted.Extensions;
@@ -38,20 +37,6 @@ public static class PageModelExtensions
     }
 
     public static IActionResult ReturnLogoutPage(this PageModel pageModel) => pageModel.RedirectToPage(Get.Page.User.Logout);
-
-    internal static async Task<IActionResult> RegisterAndSendConfirmationAsync(this PageModel page, RegisterInput input,
-        UserManager<SampleUser> users, IIdentityConfirmationService confirmation)
-    {
-        var user = new SampleUser { UserName = input.Email, Email = input.Email };
-        var result = await users.CreateAsync(user, input.Password);
-        if (!result.Succeeded) return page.ReturnPageWithUserRegisterErrors(result);
-
-        var sent = await page.TrySendConfirmationEmailAsync(user, users, confirmation);
-        page.TempData[Get.TempDataKeys.StatusMessage] = sent
-            ? "Check your inbox and follow the confirmation link, then sign in."
-            : "Your account was created. Sign in to retry the confirmation email.";
-        return page.RedirectToPage(Get.Page.User.Login);
-    }
 
     internal static async Task<bool> TrySendConfirmationEmailAsync(this PageModel page, SampleUser user,
         UserManager<SampleUser> users, IIdentityConfirmationService confirmation)

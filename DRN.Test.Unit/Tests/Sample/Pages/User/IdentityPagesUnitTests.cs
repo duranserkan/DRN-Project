@@ -1,4 +1,5 @@
 using DRN.Framework.Hosting.Auth.Policies;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
@@ -27,6 +28,9 @@ namespace DRN.Test.Unit.Tests.Sample.Pages.User;
 
 public class IdentityPagesUnitTests
 {
+    private const string RegistrationReceipt = "Check your inbox for account instructions. If you still need a confirmation link, you can request another.";
+    private const string SetupReceipt = "If setup instructions are available for this address, check your inbox. Enter any emailed reset code under Forgot password.";
+
     [Theory]
     [DataInlineUnit(true, false, false, null, false)]
     [DataInlineUnit(true, true, false, null, false)]
@@ -210,17 +214,19 @@ public class IdentityPagesUnitTests
     }
 
     [Fact]
-    public async Task Register_OnPost_Should_Send_Confirmation_And_Redirect_To_Login()
+    public async Task Register_OnPost_Should_Queue_Confirmation_And_Redirect_To_Login()
     {
         using var users = CreateUserManager();
-        var confirmation = Substitute.For<IIdentityConfirmationService>();
+        var queue = new RegistrationEmailQueue();
+        using var provider = new ServiceCollection().AddSingleton(queue).BuildServiceProvider();
         const string email = "newuser@example.com";
-        users.CreateAsync(Arg.Any<SampleUser>(), "Password!1").Returns(IdentityResult.Success);
+        var admins = Substitute.For<IUserAdminRepository>();
+        admins.CreateRegistrationAsync(Arg.Any<SampleUser>(), "Password!1").Returns(IdentityResult.Success);
         users.GetEmailAsync(Arg.Any<SampleUser>()).Returns(email);
-        var http = new DefaultHttpContext();
-        var initialAdmin = new InitialAdminRegistration(new IdentityConfig(), Substitute.For<IUserAdminRepository>(), users, confirmation,
+        var http = new DefaultHttpContext { RequestServices = provider };
+        var initialAdmin = new InitialAdminRegistration(new IdentityConfig(), admins, users,
             Substitute.For<IEmailSender<SampleUser>>());
-        var model = new RegisterModel(users, confirmation, initialAdmin)
+        var model = new RegisterModel(initialAdmin)
         {
             Input = new RegisterInput { Email = email, Password = "Password!1", ConfirmPassword = "Password!1" },
             PageContext = new PageContext { HttpContext = http },
@@ -230,8 +236,62 @@ public class IdentityPagesUnitTests
         var result = await model.OnPostAsync();
 
         result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.User.Login);
-        model.TempData[Get.TempDataKeys.StatusMessage].Should().Be("Check your inbox and follow the confirmation link, then sign in.");
-        await confirmation.Received(1).SendConfirmationEmailAsync(Arg.Any<SampleUser>(), users, http,
+        model.TempData[Get.TempDataKeys.StatusMessage].Should().Be(RegistrationReceipt);
+        var recipients = new List<string>();
+        queue.Requests.Complete();
+        await queue.Requests.RunAsync((request, _) =>
+        {
+            recipients.Add(request.Email);
+            return Task.CompletedTask;
+        }, Timeout.InfiniteTimeSpan);
+        recipients.Should().Equal(email);
+    }
+
+    [Fact]
+    public async Task Register_OnPost_Should_Validate_Password_And_Match_Status_Message_For_Reserved_Initial_Admin()
+    {
+        var identityOptions = new IdentityOptions();
+        IdentitySettings.ApplyDefaults(identityOptions);
+        using var users = CreateUserManager(identityOptions, new PasswordValidator<SampleUser>());
+        const string email = "operator@example.test";
+        var reservedUser = new SampleUser { Id = "admin-1", Email = email, UserName = email };
+        var admins = Substitute.For<IUserAdminRepository>();
+        admins.IsInitialSetupCompleteAsync().Returns(false);
+        admins.GetOrCreateInitialUserAsync(email).Returns(reservedUser);
+        users.GetEmailAsync(reservedUser).Returns(email);
+        users.FindByEmailAsync(email).Returns(reservedUser);
+        var confirmation = Substitute.For<IIdentityConfirmationService>();
+        using var provider = new ServiceCollection().AddSingleton<RegistrationEmailQueue>().AddSingleton(users)
+            .AddSingleton(confirmation).BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = provider };
+        var initialAdmin = new InitialAdminRegistration(new IdentityConfig { InitialSystemAdminEmail = email }, admins, users,
+            Substitute.For<IEmailSender<SampleUser>>());
+        var model = new RegisterModel(initialAdmin)
+        {
+            Input = new RegisterInput { Email = email, Password = "aaaaaaaa", ConfirmPassword = "aaaaaaaa" },
+            PageContext = new PageContext { HttpContext = http },
+            TempData = new TempDataDictionary(http, Substitute.For<ITempDataProvider>())
+        };
+
+        var weakResult = await model.OnPostAsync();
+
+        weakResult.Should().BeOfType<PageResult>();
+        model.ModelState.IsValid.Should().BeFalse();
+        await admins.DidNotReceiveWithAnyArgs().GetOrCreateInitialUserAsync(default!);
+
+        model.ModelState.Clear();
+        model.Input = new RegisterInput { Email = email, Password = "Password!1", ConfirmPassword = "Password!1" };
+        var validResult = await model.OnPostAsync();
+
+        validResult.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.User.Login);
+        model.TempData[Get.TempDataKeys.StatusMessage].Should().Be(RegistrationReceipt);
+        await admins.Received(1).GetOrCreateInitialUserAsync(email);
+        await admins.DidNotReceiveWithAnyArgs().CreateRegistrationAsync(default!, default!);
+        await confirmation.DidNotReceiveWithAnyArgs().SendConfirmationEmailAsync<SampleUser>(default!, default!, default!, default!, default!);
+        var requests = provider.GetRequiredService<RegistrationEmailQueue>().Requests;
+        requests.Complete();
+        await requests.RunAsync((request, _) => request.DeliverAsync(http), Timeout.InfiniteTimeSpan);
+        await confirmation.Received(1).SendConfirmationEmailAsync(reservedUser, users, http,
             Get.Endpoint.User.Identity.RegisterController.ConfirmEmail, email);
     }
 
@@ -246,7 +306,7 @@ public class IdentityPagesUnitTests
         var admins = Substitute.For<IUserAdminRepository>();
         admins.IsInitialSetupCompleteAsync().Returns(completed);
         var initialAdmin = new InitialAdminRegistration(new IdentityConfig { InitialSystemAdminEmail = configuredEmail }, admins,
-            users, Substitute.For<IIdentityConfirmationService>(), Substitute.For<IEmailSender<SampleUser>>());
+            users, Substitute.For<IEmailSender<SampleUser>>());
         var http = new DefaultHttpContext();
         var model = new SetupModel(initialAdmin)
         {
@@ -260,11 +320,58 @@ public class IdentityPagesUnitTests
         else
             (await model.OnGetAsync()).Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.Root.Home);
         (await model.OnPostAsync()).Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.User.Login);
-        model.TempData[Get.TempDataKeys.StatusMessage].Should().Be(
-            "If setup instructions are available for this address, check your inbox. Enter any emailed reset code under Forgot password.");
+        model.TempData[Get.TempDataKeys.StatusMessage].Should().Be(SetupReceipt);
         await admins.Received(completed ? 1 : 0).GetOrCreateInitialUserAsync("operator@example.test");
-        await users.DidNotReceiveWithAnyArgs().CreateAsync(default!, default!);
+        await admins.DidNotReceiveWithAnyArgs().CreateRegistrationAsync(default!, default!);
         await admins.DidNotReceiveWithAnyArgs().GrantInitialSystemAdminAsync(default!);
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Instruction_Failures_Should_Preserve_The_Acknowledgement_And_Record_Safe_Diagnostics(bool storeFailure)
+    {
+        const string email = "operator@example.test";
+        using var users = CreateUserManager();
+        var admins = Substitute.For<IUserAdminRepository>();
+        var config = new IdentityConfig { InitialSystemAdminEmail = storeFailure ? email : null };
+        var initialAdmin = new InitialAdminRegistration(config, admins, users, Substitute.For<IEmailSender<SampleUser>>());
+        var queue = new RegistrationEmailQueue();
+        queue.Requests.Complete();
+        using var provider = new ServiceCollection().AddSingleton(queue).BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = provider };
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        http.Features.Set<IScopedLog>(log);
+        var pageContext = new PageContext { HttpContext = http };
+        var tempData = new TempDataDictionary(http, Substitute.For<ITempDataProvider>());
+        IActionResult result;
+        if (storeFailure)
+        {
+            admins.GetOrCreateInitialUserAsync(email).Returns(Task.FromException<SampleUser?>(new InvalidOperationException(email)));
+            var model = new SetupModel(initialAdmin) { Email = email, PageContext = pageContext, TempData = tempData };
+            result = await model.OnPostAsync();
+        }
+        else
+        {
+            admins.CreateRegistrationAsync(Arg.Any<SampleUser>(), Arg.Any<string>()).Returns(IdentityResult.Success);
+            users.GetEmailAsync(Arg.Any<SampleUser>()).Returns(email);
+            var model = new RegisterModel(initialAdmin)
+            {
+                Input = new RegisterInput { Email = email, Password = "Password!1", ConfirmPassword = "Password!1" },
+                PageContext = pageContext,
+                TempData = tempData
+            };
+            result = await model.OnPostAsync();
+        }
+
+        result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.User.Login);
+        tempData[Get.TempDataKeys.StatusMessage].Should().Be(storeFailure ? SetupReceipt : RegistrationReceipt);
+        var logs = log.GetLogs();
+        logs["RegistrationStage"].Should().Be(storeFailure ? "AccountStore" : "QueueAdmission");
+        logs["RegistrationFailure"].Should().Be(storeFailure ? "AccountAccessFailed" : "AdmissionRejected");
+        logs.Should().NotContainKey("SmtpDeliveryStage");
+        System.Text.Json.JsonSerializer.Serialize(logs).Should().NotContain(email);
     }
 
     [Fact]
@@ -307,7 +414,7 @@ public class IdentityPagesUnitTests
     [Fact]
     public void Sample_Identity_PageModels_Should_Initialize_Bound_Inputs_NonNull()
     {
-        var register = new RegisterModel(null!, null!, null!);
+        var register = new RegisterModel(null!);
         var authenticator = new EnableAuthenticator(null!, null!);
         var profileEdit = new ProfileEditModel(Substitute.For<IUserProfileService>(), null!);
         var profilePicture = new ProfilePictureModel(Substitute.For<IProfilePictureService>(), null!, null!);
@@ -341,9 +448,10 @@ public class IdentityPagesUnitTests
 
     private static UrlHelper CreateUrlHelper() => new(new ActionContext { RouteData = new() });
 
-    private static UserManager<SampleUser> CreateUserManager() => Substitute.For<UserManager<SampleUser>>(
-        Substitute.For<IUserStore<SampleUser>>(), Options.Create(new IdentityOptions()), new PasswordHasher<SampleUser>(),
-        Array.Empty<IUserValidator<SampleUser>>(), Array.Empty<IPasswordValidator<SampleUser>>(),
+    private static UserManager<SampleUser> CreateUserManager(IdentityOptions? options = null,
+        params IPasswordValidator<SampleUser>[] passwordValidators) => Substitute.For<UserManager<SampleUser>>(
+        Substitute.For<IUserStore<SampleUser>>(), Options.Create(options ?? new IdentityOptions()), new PasswordHasher<SampleUser>(),
+        Array.Empty<IUserValidator<SampleUser>>(), passwordValidators,
         new UpperInvariantLookupNormalizer(), new IdentityErrorDescriber(), Substitute.For<IServiceProvider>(),
         NullLogger<UserManager<SampleUser>>.Instance);
 
