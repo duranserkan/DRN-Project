@@ -4,6 +4,7 @@ using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Logging.Diagnostics;
+using DRN.Framework.Utils.Scope;
 using DRN.Test.Unit.Tests.Framework.Utils.Logging;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
@@ -25,7 +26,7 @@ public class HttpScopeMiddlewareTests
     {
         var context = new DefaultHttpContext();
         context.Request.Path = "/reports";
-        context.Request.QueryString = new QueryString("?code=query-probe&id=42");
+        context.Request.QueryString = new QueryString("?code=query-probe&id=42&id=a%26b");
         context.Request.Headers["l5d-client-id"] = "client-identity-probe";
         context.Connection.RemoteIpAddress = ipAddress == null ? null : System.Net.IPAddress.Parse(ipAddress);
         var settings = services.GetRequiredService<IAppSettings>();
@@ -37,35 +38,78 @@ public class HttpScopeMiddlewareTests
         {
             http.Features.Get<IScopedLog>().Should().BeSameAs(log);
             http.SetEndpoint(new RouteEndpoint(static _ => Task.CompletedTask, RoutePatternFactory.Parse("/reports"), 0,
-                EndpointMetadataCollection.Empty, "reports"));
+                new EndpointMetadataCollection(new LogQueryParamsAttribute("code"), new LogQueryParamsAttribute("ID")), "reports"));
             return HttpScopeMiddleware.CaptureRoutedQueryAsync(http, _ => Task.CompletedTask);
         });
 
         await middleware.InvokeAsync(context, log, Substitute.For<IScopedUser>(), services,
             Substitute.For<ILogger<HttpScopeMiddleware>>(), settings, Substitute.For<IDrnExceptionHandler>());
 
-        log.ToString().Should().Contain("query-probe");
+        log.ToString().Should().NotContain("query-probe");
         log.GetLogs()["Request_IpAddress"].Should().Be(ipAddress ?? string.Empty);
         (context.Connection.RemoteIpAddress?.ToString()).Should().Be(ipAddress);
-        log.GetLogs()["Request_QueryString"].ToString().Should().Contain("id=42");
+        log.GetLogs()["Request_QueryString"].Should().Be("code=&id=42&id=a%26b");
         log.GetLogs()["Request_l5d-client-id"].Should().Be("client-identity-probe");
         context.Request.Headers["l5d-client-id"].ToString().Should().Be("client-identity-probe");
         context.Request.QueryString.Value.Should().Contain("query-probe");
     }
 
     [Theory]
-    [DataInlineUnit("/Api/User/SampleIdentityRegister/ConfirmEmail", "confirmation-route")]
-    [DataInlineUnit("/account/verify", "confirmation-route")]
-    [DataInlineUnit("/Api/User/NexusIdentityRegister/confirmemail/", "plain-route")]
-    [DataInlineUnit("/account/verify", "unmatched")]
-    [DataInlineUnit("/account/verify", "method-rejected")]
-    public async Task Confirmation_And_Non_Route_Queries_Should_Stay_Out_Of_Scoped_Diagnostics(
-        DrnTestContextUnit services, string path, string endpointKind)
+    [DataInlineUnit("?flag&id=42&code=private", "flag=&id=42&code=")]
+    [DataInlineUnit("?bad%25GG=private&id=42&id=a%26b", "id=42&id=a%26b")]
+    [DataInlineUnit("?id=bad%25GG&code=private", DiagnosticSanitizer.Invalid)]
+    public async Task Scoped_Query_Should_Preserve_Selected_Values_When_An_Unselected_Key_Is_Malformed(
+        DrnTestContextUnit services, string rawQuery, string expected)
     {
+        var http = new DefaultHttpContext();
+        http.Request.QueryString = new QueryString(rawQuery);
+        http.SetEndpoint(new RouteEndpoint(static _ => Task.CompletedTask, RoutePatternFactory.Parse("/reports"), 0,
+            new EndpointMetadataCollection(new LogQueryParamsAttribute("ID")), "reports"));
+        var log = new ScopedLog(services.GetRequiredService<IAppSettings>(), DiagnosticTestSupport.Sanitizer());
+        ScopeContext.InitializeForTest(services, scopedLog: log);
+
+        await HttpScopeMiddleware.CaptureRoutedQueryAsync(http, _ => Task.CompletedTask);
+
+        log.GetLogs()["Request_QueryString"].Should().Be(expected);
+        http.Request.QueryString.Value.Should().Be(rawQuery);
+    }
+
+    [Theory]
+    [DataInlineUnit('x', 1024)]
+    [DataInlineUnit('é', 512)]
+    public async Task Scoped_Query_Should_Limit_Oversized_Input_Before_Parsing(DrnTestContextUnit services, char character, int length)
+    {
+        const int limit = 1024;
+        var http = new DefaultHttpContext();
+        http.Request.QueryString = new QueryString("?q=" + new string(character, length));
+        var query = Substitute.For<IQueryFeature>();
+        http.Features.Set(query);
+        var sanitizer = DiagnosticTestSupport.Sanitizer(new DiagnosticLogOptions { MaxFieldBytes = limit });
+        var log = new ScopedLog(services.GetRequiredService<IAppSettings>(), sanitizer);
+        ScopeContext.InitializeForTest(services, scopedLog: log);
+
+        await HttpScopeMiddleware.CaptureRoutedQueryAsync(http, _ => Task.CompletedTask);
+
+        log.GetLogs()["Request_QueryString"].Should().Be(DiagnosticSanitizer.Limited);
+        _ = query.DidNotReceive().Query;
+    }
+
+    [Theory]
+    [DataInlineUnit("/Api/User/SampleIdentityRegister/ConfirmEmail", "confirmation-route", true)]
+    [DataInlineUnit("/Api/User/SampleIdentityRegister/ConfirmEmail", "plain-route", true)]
+    [DataInlineUnit("/account/verify", "confirmation-route", true)]
+    [DataInlineUnit("/account/verify", "cleared", true)]
+    [DataInlineUnit("/account/verify", "no-selected-keys", true)]
+    [DataInlineUnit("/account/verify", "unmatched", false)]
+    [DataInlineUnit("/account/verify", "method-rejected", false)]
+    public async Task Scoped_Query_Capture_Should_Follow_The_Selected_Endpoint(
+        DrnTestContextUnit services, string path, string endpointKind, bool expectQuery)
+    {
+        const string query = "userId=test&code=synthetic-proof&changedEmail=fixture%40example.org";
         var context = new DefaultHttpContext();
         context.Request.PathBase = "/gateway";
         context.Request.Path = path;
-        context.Request.QueryString = new QueryString("?userId=test&code=synthetic-proof&changedEmail=fixture%40example.org");
+        context.Request.QueryString = new QueryString("?" + query);
         var settings = services.GetRequiredService<IAppSettings>();
         var log = new ScopedLog(settings, DiagnosticTestSupport.Sanitizer());
         var middleware = new HttpScopeMiddleware(http =>
@@ -77,7 +121,11 @@ public class HttpScopeMiddlewareTests
                         .GetMethod(nameof(IdentityRegisterControllerBase<IdentityUser>.ConfirmEmail))!.GetCustomAttributes(true)),
                     "email confirmation"),
                 "plain-route" => new RouteEndpoint(static _ => Task.CompletedTask, RoutePatternFactory.Parse(path), 0,
-                    EndpointMetadataCollection.Empty, "confirmation fallback"),
+                    EndpointMetadataCollection.Empty, "ordinary route"),
+                "cleared" => new RouteEndpoint(static _ => Task.CompletedTask, RoutePatternFactory.Parse(path), 0,
+                    new EndpointMetadataCollection(new LogQueryParamsAttribute("code"), new LogQueryParamsAttribute()), "cleared allowlist"),
+                "no-selected-keys" => new RouteEndpoint(static _ => Task.CompletedTask, RoutePatternFactory.Parse(path), 0,
+                    new EndpointMetadataCollection(new LogQueryParamsAttribute("page")), "pagination"),
                 "method-rejected" => new Endpoint(static _ => Task.CompletedTask, EndpointMetadataCollection.Empty, "405 HTTP Method Not Supported"),
                 "unmatched" => null,
                 _ => throw new ArgumentOutOfRangeException(nameof(endpointKind), endpointKind, null)
@@ -89,16 +137,17 @@ public class HttpScopeMiddlewareTests
         await middleware.InvokeAsync(context, log, Substitute.For<IScopedUser>(),
             services, Substitute.For<ILogger<HttpScopeMiddleware>>(), settings, Substitute.For<IDrnExceptionHandler>());
 
-        log.GetLogs().Should().NotContainKey("Request_QueryString");
-        log.GetLogs()["Request_Path"].Should().Be("/gateway" + path);
+        var logs = log.GetLogs();
+        logs["Request_QueryString"].Should().Be("userId=&code=&changedEmail=");
+        var exceptionUrl = HttpScopeMiddleware.GetDiagnosticUrl(context.Request, DiagnosticTestSupport.Sanitizer());
+        exceptionUrl.Should().Be("/gateway" + path + (expectQuery ? "?" + query : ""));
+        logs["Request_Path"].Should().Be("/gateway" + path);
         context.Request.Query["code"].ToString().Should().Be("synthetic-proof");
     }
 
     [Theory]
-    [DataInlineUnit("Connect")]
-    [DataInlineUnit("Send")]
-    public async Task Unhandled_Smtp_Delivery_Failure_Should_Record_Stage_In_Scoped_Diagnostics(
-        DrnTestContextUnit services, string stageName)
+    [DataInlineUnit]
+    public async Task Unhandled_Smtp_Delivery_Failure_Should_Use_Standard_Exception_Diagnostics(DrnTestContextUnit services)
     {
         var context = new DefaultHttpContext();
         context.Request.Protocol = "HTTP/1.1";
@@ -106,15 +155,15 @@ public class HttpScopeMiddlewareTests
         var settings = services.GetRequiredService<IAppSettings>();
         var log = new ScopedLog(settings, DiagnosticTestSupport.Sanitizer());
         var exceptionHandler = Substitute.For<IDrnExceptionHandler>();
-        var stage = Enum.Parse<SmtpDeliveryStage>(stageName);
-        var failure = new SmtpDeliveryException(stage);
+        var failure = new SmtpDeliveryException(SmtpDeliveryStage.Send);
         var middleware = new HttpScopeMiddleware(_ => Task.FromException(failure));
 
         await middleware.InvokeAsync(context, log, Substitute.For<IScopedUser>(), services,
             Substitute.For<ILogger<HttpScopeMiddleware>>(), settings, exceptionHandler);
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status500InternalServerError);
-        log.GetLogs()["SmtpDeliveryStage"].Should().Be(stageName);
+        log.HasException.Should().BeTrue();
+        log.GetLogs().Should().NotContainKey("SmtpDeliveryStage");
         await exceptionHandler.Received(1).HandleExceptionAsync(context, failure);
     }
 

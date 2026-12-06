@@ -1,5 +1,4 @@
 using System.Buffers;
-using Microsoft.AspNetCore.HttpLogging;
 
 namespace DRN.Framework.Hosting.Middlewares;
 
@@ -100,11 +99,6 @@ public class RequestBufferingState
     /// <param name="cancellationToken">The token that cancels the buffered body read.</param>
     public static async Task<string> ReadBodyAsync(HttpContext context, CancellationToken cancellationToken)
     {
-        // The body was buffered before routing. Apply the selected endpoint's policy before reading it.
-        if (context.GetEndpoint()?.Metadata.GetMetadata<HttpLoggingAttribute>() is { } logging &&
-            !logging.LoggingFields.HasFlag(HttpLoggingFields.RequestBody))
-            return "[Request body excluded by endpoint]";
-
         if (!context.Items.TryGetValue(Key, out var obj) || obj is not RequestBufferingState state)
             return "[Request body not captured: buffering state not initialized]";
 

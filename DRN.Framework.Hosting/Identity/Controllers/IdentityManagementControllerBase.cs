@@ -145,7 +145,7 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
             return TypedResults.NotFound();
         }
 
-        if (!string.IsNullOrEmpty(infoRequest.NewEmail) && !IdentityApiHelper.EmailAddressAttribute.IsValid(infoRequest.NewEmail))
+        if (!string.IsNullOrEmpty(infoRequest.NewEmail) && !IdentityApiHelper.IsValidEmail(infoRequest.NewEmail))
         {
             return IdentityApiHelper.CreateValidationProblem(IdentityResult.Failed(userManager.ErrorDescriber.InvalidEmail(infoRequest.NewEmail)));
         }

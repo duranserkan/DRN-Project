@@ -21,11 +21,16 @@ public class SmtpEmailDeliveryTests
     {
         const string email = "recipient@example.test";
         var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
-        Action missingContext = () => IdentityEmailDelivery.TryQueueRegistrationInstructions<IdentityUser>(null!, email, endpoint);
-        Action missingEndpoint = () => IdentityEmailDelivery.TryQueueRegistrationInstructions<IdentityUser>(new DefaultHttpContext(), email, null!);
+        Action missingContext = () => IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(null!, email, endpoint);
+        Action missingEndpoint = () => IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(new DefaultHttpContext(), email, null!);
+        Action missingResetContext = () => IdentityEmailDelivery.QueuePasswordResetCode<IdentityUser>(null!, email);
 
         missingContext.Should().Throw<ArgumentNullException>().WithParameterName("context");
         missingEndpoint.Should().Throw<ArgumentNullException>().WithParameterName("confirmationEndpoint");
+        missingResetContext.Should().Throw<ArgumentNullException>().WithParameterName("context");
+        IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(new DefaultHttpContext(), "not-an-email", endpoint)
+            .Should().Be(IdentityEmailAdmission.InvalidEmail);
+        IdentityEmailDelivery.QueuePasswordResetCode<IdentityUser>(new DefaultHttpContext(), "not-an-email").Should().Be(IdentityEmailAdmission.InvalidEmail);
     }
 
     [Theory]
@@ -290,6 +295,8 @@ public class SmtpEmailDeliveryTests
         var queue = new RegistrationEmailQueue(Options.Create(new IdentityConfirmationOptions { ResendTenantRouteParameter = "tenant" }));
         var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
         var http = new DefaultHttpContext();
+        var log = Substitute.For<IScopedLog>();
+        http.Features.Set(log);
         http.Request.Host = new HostString("example.test");
         http.Request.PathBase = "/gateway";
         http.Request.RouteValues["tenant"] = "east";
@@ -301,6 +308,7 @@ public class SmtpEmailDeliveryTests
         queue.TryEnqueue<SampleUser>(http, email, endpoint).Should().BeTrue();
         foreach (var name in new[] { "four", "five", "suppressed" })
             queue.TryEnqueue<IdentityUser>(http, $"{name}@example.test", endpoint).Should().BeTrue();
+        log.Received(1).Add("IdentityMailSuppressionReason", "CallerLimit");
         http.Connection.RemoteIpAddress = System.Net.IPAddress.Loopback;
         queue.TryEnqueue<IdentityUser>(http, "other-caller@example.test", endpoint).Should().BeTrue();
 
@@ -321,8 +329,11 @@ public class SmtpEmailDeliveryTests
         var queue = new RegistrationEmailQueue(Options.Create(new IdentityConfirmationOptions { ResendTenantRouteParameter = "tenant" }));
         var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
         var http = new DefaultHttpContext();
+        var log = Substitute.For<IScopedLog>();
+        http.Features.Set(log);
         const string email = "pending@example.test";
         queue.TryEnqueue<IdentityUser>(http, email, endpoint).Should().BeTrue();
+        log.Received(1).Add("IdentityMailSuppressionReason", "MissingTenant");
         for (var i = 1; i <= 128; i++)
         {
             http.Connection.RemoteIpAddress = System.Net.IPAddress.Parse($"192.0.2.{i}");
@@ -332,6 +343,28 @@ public class SmtpEmailDeliveryTests
         queue.TryEnqueue<IdentityUser>(http, email, endpoint).Should().BeFalse();
         http.Request.RouteValues.Clear();
         queue.TryEnqueue<IdentityUser>(http, email, endpoint).Should().BeFalse();
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Prefix_Coalescing_Should_Respect_Deployment_Casing_And_Preserve_The_Original_Path(bool ignoreCase)
+    {
+        var queue = new RegistrationEmailQueue(Options.Create(new IdentityConfirmationOptions { IgnoreResendPathBaseCase = ignoreCase }));
+        var http = new DefaultHttpContext();
+        foreach (var prefix in new[] { "/Gateway", "/gateway" })
+        {
+            http.Request.PathBase = prefix;
+            queue.TryEnqueue<IdentityUser>(http, "user@example.test", null).Should().BeTrue();
+        }
+        queue.Requests.Complete();
+        var prefixes = new List<string?>();
+        await queue.Requests.RunAsync((request, _) =>
+        {
+            prefixes.Add(request.PathBase.Value);
+            return Task.CompletedTask;
+        }, Timeout.InfiniteTimeSpan);
+        prefixes.Should().Equal(ignoreCase ? new[] { "/Gateway" } : new[] { "/Gateway", "/gateway" });
     }
 
     [Theory]
@@ -354,6 +387,7 @@ public class SmtpEmailDeliveryTests
         var workerLog = new DeliveryTestLogger();
         var disposalStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseDiagnostics = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timeoutWarningScopes = 0;
         var loggerFactory = Substitute.For<ILoggerFactory>();
         loggerFactory.CreateLogger(Arg.Any<string>()).Returns(workerLog);
         services.AddSingleton(loggerFactory);
@@ -375,6 +409,7 @@ public class SmtpEmailDeliveryTests
                 }
                 if (diagnosticFailure == "stalled-disposal")
                 {
+                    Interlocked.Increment(ref timeoutWarningScopes);
                     ((IAsyncDisposable)log).DisposeAsync().Returns(_ =>
                     {
                         disposalStarted.TrySetResult();
@@ -401,6 +436,7 @@ public class SmtpEmailDeliveryTests
         });
         var first = new TaskCompletionSource<HttpContext>(TaskCreationOptions.RunContinuationsAsynchronously);
         var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var afterTimeouts = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var sender = Substitute.For<IIdentityConfirmationService>();
         sender.SendConfirmationEmailAsync(Arg.Any<IdentityUser>(), Arg.Any<UserManager<IdentityUser>>(), Arg.Any<HttpContext>(), endpoint, email)
@@ -412,6 +448,9 @@ public class SmtpEmailDeliveryTests
                     first.TrySetResult(http);
                     return release.Task;
                 }
+                if (http.Request.Host.Host == "another-timeout.example.test")
+                    return Task.Delay(Timeout.Infinite, http.RequestAborted);
+                if (http.Request.Host.Host == "after-timeouts.example.test") afterTimeouts.TrySetResult();
                 second.TrySetResult();
                 return Task.CompletedTask;
             });
@@ -435,7 +474,13 @@ public class SmtpEmailDeliveryTests
                 if (diagnosticFailure == "stalled-disposal")
                 {
                     await disposalStarted.Task.WaitAsync(limit);
+                    http.Request.Host = new HostString("another-timeout.example.test");
+                    await resend(http, email);
+                    http.Request.Host = new HostString("after-timeouts.example.test");
+                    await resend(http, email);
+                    await afterTimeouts.Task.WaitAsync(limit);
                     await worker.StopAsync(CancellationToken.None).WaitAsync(limit);
+                    Volatile.Read(ref timeoutWarningScopes).Should().Be(1);
                     releaseDiagnostics.TrySetException(new InvalidOperationException("Diagnostic disposer failed."));
                 }
                 var warning = await workerLog.TimeoutWarning.Task.WaitAsync(limit);

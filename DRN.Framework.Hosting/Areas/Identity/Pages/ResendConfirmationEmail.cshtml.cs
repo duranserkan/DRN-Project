@@ -43,13 +43,12 @@ public class ResendConfirmationEmailModel(ResendRegistrationEmail? resend = null
         if (!ModelState.IsValid) return Page();
 
         try { await resend(HttpContext, Email); }
-        catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status503ServiceUnavailable)
+        catch (BadHttpRequestException ex) when (!Response.HasStarted && ex.StatusCode == StatusCodes.Status503ServiceUnavailable)
         {
-            // A host-provided delegate may still use the original queue-full signal.
-            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+            return StatusCode(ex.StatusCode);
         }
-        if (Response.StatusCode == StatusCodes.Status503ServiceUnavailable)
-            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (Response.HasStarted) return new EmptyResult();
+        if (Response.StatusCode >= StatusCodes.Status400BadRequest) return StatusCode(Response.StatusCode);
         ResendRequested = true;
         return RedirectToPage();
     }

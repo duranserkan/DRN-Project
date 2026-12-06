@@ -13,16 +13,47 @@ namespace DRN.Framework.Hosting.Identity;
 /// <summary>Requests a new confirmation link for an unconfirmed registration.</summary>
 public delegate Task ResendRegistrationEmail(HttpContext context, string email);
 
+/// <summary>Acknowledged includes duplicate and rate-limited requests to keep account eligibility private.</summary>
+public enum IdentityEmailAdmission { Acknowledged, InvalidEmail, QueueUnavailable }
+
+internal readonly record struct IdentityEmailDeliveryWarning(SmtpDeliveryStage? FailedStage)
+{
+    internal static IdentityEmailDeliveryWarning MissingStoredEmail => new(null);
+
+    internal string GetMessage(bool isRecovery)
+    {
+        if (FailedStage is { } stage)
+            return isRecovery ? $"Password reset email delivery failed during {stage}."
+                : $"Confirmation email resend failed during {stage}.";
+
+        return isRecovery ? "Password reset email skipped because the account has no stored email address."
+            : "Confirmation email resend skipped because the account has no stored email address.";
+    }
+}
+
 public static class IdentityEmailDelivery
 {
-    /// <summary>Queues account instructions under the shared resend limits. A reset code requires a confirmed account at delivery.</summary>
-    public static bool TryQueueRegistrationInstructions<TUser>(HttpContext context, string email, ApiEndpoint confirmationEndpoint, bool passwordReset = false)
+    /// <summary>Queues a confirmation link under the shared resend limits.</summary>
+    public static IdentityEmailAdmission QueueRegistrationInstructions<TUser>(HttpContext context, string email, ApiEndpoint confirmationEndpoint)
+        where TUser : class
+    {
+        ArgumentNullException.ThrowIfNull(confirmationEndpoint);
+        return QueueInstructions<TUser>(context, email, confirmationEndpoint);
+    }
+
+    /// <summary>Queues a password reset code under the shared resend limits. Delivery requires a confirmed account.</summary>
+    public static IdentityEmailAdmission QueuePasswordResetCode<TUser>(HttpContext context, string email)
+        where TUser : class => QueueInstructions<TUser>(context, email, null);
+
+    private static IdentityEmailAdmission QueueInstructions<TUser>(HttpContext context, string email, ApiEndpoint? endpoint,
+        RegistrationEmailQueue? queue = null)
         where TUser : class
     {
         ArgumentNullException.ThrowIfNull(context);
-        ArgumentNullException.ThrowIfNull(confirmationEndpoint);
-        return IdentityApiHelper.IsValidEmail(email) && context.RequestServices.GetRequiredService<RegistrationEmailQueue>()
-            .TryEnqueue<TUser>(context, email, confirmationEndpoint, passwordReset);
+        if (!IdentityApiHelper.IsValidEmail(email)) return IdentityEmailAdmission.InvalidEmail;
+        queue ??= context.RequestServices.GetRequiredService<RegistrationEmailQueue>();
+        return queue.TryEnqueue<TUser>(context, email, endpoint)
+            ? IdentityEmailAdmission.Acknowledged : IdentityEmailAdmission.QueueUnavailable;
     }
 
     /// <summary>Register before AddIdentityApiEndpoints to enable the Razor resend form using the host's user type and confirmation endpoint.</summary>
@@ -36,10 +67,10 @@ public static class IdentityEmailDelivery
             var queue = provider.GetRequiredService<RegistrationEmailQueue>();
             return (context, email) =>
             {
-                if (!IdentityApiHelper.IsValidEmail(email))
-                    context.Response.StatusCode = StatusCodes.Status400BadRequest;
-                else if (!queue.TryEnqueue<TUser>(context, email, confirmationEndpoint))
-                    context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                var admission = QueueInstructions<TUser>(context, email, confirmationEndpoint, queue);
+                if (admission == IdentityEmailAdmission.InvalidEmail) context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                if (admission == IdentityEmailAdmission.QueueUnavailable)
+                    throw new BadHttpRequestException("Confirmation email requests are busy. Try again later.", StatusCodes.Status503ServiceUnavailable);
                 return Task.CompletedTask;
             };
         });

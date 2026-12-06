@@ -1,14 +1,12 @@
 using System.ComponentModel.DataAnnotations;
 using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.SharedKernel.Attributes;
-using Microsoft.AspNetCore.HttpLogging;
 using Microsoft.AspNetCore.Identity;
 using Sample.Domain.SampleIdentity.Users;
 
 namespace Sample.Hosted.Pages.User;
 
 [AllowAnonymous]
-[HttpLogging(HttpLoggingFields.RequestProperties)]
 public class ResetPasswordModel(UserManager<SampleUser> users) : PageModel
 {
     [BindProperty, FromForm]

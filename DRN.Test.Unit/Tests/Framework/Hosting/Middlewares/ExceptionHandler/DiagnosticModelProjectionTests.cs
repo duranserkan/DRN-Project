@@ -75,8 +75,9 @@ public class DiagnosticModelProjectionTests
 
         model.Endpoint!.MetadataCollection.HasOmittedEntries.Should().BeTrue();
         model.RequestPath.Should().Be("/account/verify");
-        model.Query.QueryString.Should().BeEmpty();
-        model.Query.Queries.Should().BeEmpty();
+        model.Query.QueryString.Should().Be(context.Request.QueryString.Value);
+        model.Query.Queries["code"].Should().Equal("confirmation-proof");
+        model.Query.Queries["userId"].Should().Equal("fixture");
         model.RequestProtocol.Should().Be("HTTP/2");
         model.RequestScheme.Should().Be("https");
         model.RequestMethod.Should().Be("PATCH");

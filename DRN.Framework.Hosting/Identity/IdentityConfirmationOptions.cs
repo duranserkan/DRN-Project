@@ -8,6 +8,9 @@ public sealed class IdentityConfirmationOptions
     /// <summary>Shared route value identifying a tenant when one user type serves multiple stores on the same host and PathBase.</summary>
     public string? ResendTenantRouteParameter { get; set; }
 
+    /// <summary>Coalesce deployment prefixes that differ only by case when the host routes them to the same store.</summary>
+    public bool IgnoreResendPathBaseCase { get; set; }
+
     /// <summary>Subject of confirmation messages sent by the Razor email sender.</summary>
     public string Subject { get; set; } = "Confirm your email";
 

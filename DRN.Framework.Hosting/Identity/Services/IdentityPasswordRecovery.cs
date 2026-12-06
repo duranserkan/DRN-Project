@@ -12,18 +12,23 @@ namespace DRN.Framework.Hosting.Identity.Services;
 /// <summary>Password recovery shared by Identity API actions and browser forms.</summary>
 public static class IdentityPasswordRecovery
 {
-    public static async Task SendCodeAsync<TUser>(HttpContext context, UserManager<TUser> users, IEmailSender<TUser> sender, string email)
+    public static async Task SendCodeAsync<TUser>(HttpContext context, UserManager<TUser> users, IEmailSender<TUser> sender, string? email)
         where TUser : class
     {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(users);
+        ArgumentNullException.ThrowIfNull(sender);
+        if (string.IsNullOrWhiteSpace(email)) return;
         var warning = await DeliverCodeAsync(context, users, sender, email);
-        if (warning != null)
+        if (warning is { } deliveryWarning)
         {
-            try { GetLog(context)?.AddWarning(warning); }
+            try { GetLog(context)?.AddWarning(deliveryWarning.GetMessage(isRecovery: true)); }
             catch (Exception) { /* Recovery acknowledgements must survive a failing diagnostic sink. */ }
         }
     }
 
-    internal static async Task<string?> DeliverCodeAsync<TUser>(HttpContext context, UserManager<TUser> users, IEmailSender<TUser> sender, string email)
+    internal static async Task<IdentityEmailDeliveryWarning?> DeliverCodeAsync<TUser>(
+        HttpContext context, UserManager<TUser> users, IEmailSender<TUser> sender, string email)
         where TUser : class
     {
         var user = await FindConfirmedUserAsync(users, email);
@@ -31,7 +36,7 @@ public static class IdentityPasswordRecovery
 
         var recipient = await users.GetEmailAsync(user);
         if (string.IsNullOrEmpty(recipient))
-            return "Password reset email skipped because the account has no stored email address.";
+            return IdentityEmailDeliveryWarning.MissingStoredEmail;
 
         var token = await users.GeneratePasswordResetTokenAsync(user);
         var code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token));
@@ -43,15 +48,17 @@ public static class IdentityPasswordRecovery
         }
         catch (SmtpDeliveryException ex)
         {
-            try { GetLog(context)?.Add("SmtpDeliveryStage", ex.Stage.ToString()); }
-            catch (Exception) { /* The stage is optional. Still report the sanitized warning. */ }
-            return $"Password reset email delivery failed during {ex.Stage}.";
+            return ex.GetDeliveryWarning(GetLog(context));
         }
     }
 
-    public static async Task<IdentityResult> ResetAsync<TUser>(UserManager<TUser> users, string email, string resetCode, string newPassword)
+    public static async Task<IdentityResult> ResetAsync<TUser>(UserManager<TUser> users, string? email, string? resetCode, string newPassword)
         where TUser : class
     {
+        ArgumentNullException.ThrowIfNull(users);
+        ArgumentNullException.ThrowIfNull(newPassword);
+        if (!IdentityApiHelper.IsValidEmail(email) || string.IsNullOrWhiteSpace(resetCode))
+            return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
         var user = await FindConfirmedUserAsync(users, email);
         if (user == null) return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
 

@@ -3,6 +3,7 @@ using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
+using DRN.Framework.Utils.Scope;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
@@ -43,7 +44,7 @@ public class IdentityPagesUnitTests
     {
         using var userManager = CreateUserManager();
         var signInManager = CreateSignInManager(userManager);
-        var model = new LoginModel(signInManager, userManager, CreateAuthorizationOptions(mfaEnforced), TimeProvider.System, AuthenticationClaimConfig.Default, Substitute.For<IIdentityConfirmationService>())
+        var model = new LoginModel(signInManager, userManager, CreateAuthorizationOptions(mfaEnforced), TimeProvider.System, AuthenticationClaimConfig.Default)
         {
             PageContext = new PageContext { HttpContext = new DefaultHttpContext { User = CreatePrincipal(authenticated, mfaCompleted, mfaState) } },
             Url = CreateUrlHelper()
@@ -77,7 +78,7 @@ public class IdentityPagesUnitTests
         signInManager.SignInAsync(user, Arg.Do<AuthenticationProperties>(props => issuedProperties = props), MfaClaimValues.MfaInProgress)
             .Returns(Task.CompletedTask);
 
-        var model = new LoginModel(signInManager, userManager, CreateAuthorizationOptions(true), clock, AuthenticationClaimConfig.Default, Substitute.For<IIdentityConfirmationService>())
+        var model = new LoginModel(signInManager, userManager, CreateAuthorizationOptions(true), clock, AuthenticationClaimConfig.Default)
         {
             Input = new LoginInput { Email = "user@example.com", Password = "Password!1", RememberMe = true, ReturnUrl = "/User/Profile/Details" },
             PageContext = new PageContext { HttpContext = new DefaultHttpContext() },
@@ -98,10 +99,13 @@ public class IdentityPagesUnitTests
     }
 
     [Theory]
-    [DataInlineUnit(false, "Invalid login attempt.")]
-    [DataInlineUnit(true, "Confirmation is required to log in. Please confirm your email.")]
+    [DataInlineUnit(false, IdentityEmailAdmission.Acknowledged, "stored@example.com", "Invalid login attempt.")]
+    [DataInlineUnit(true, IdentityEmailAdmission.Acknowledged, "stored@example.com", "Confirmation is required to log in. Please confirm your email.")]
+    [DataInlineUnit(true, IdentityEmailAdmission.QueueUnavailable, "stored@example.com", "We couldn't queue the confirmation email. Try signing in again later.")]
+    [DataInlineUnit(true, IdentityEmailAdmission.InvalidEmail, null, "We couldn't send a confirmation email for this account.")]
+    [DataInlineUnit(true, IdentityEmailAdmission.InvalidEmail, "invalid", "We couldn't send a confirmation email for this account.")]
     public async Task Login_OnPost_When_CanSignIn_Is_False_Should_Check_Password_Once_Before_Confirmation_Errors(
-        bool passwordValid, string expectedMessage)
+        DrnTestContextUnit services, bool passwordValid, IdentityEmailAdmission admission, string? storedEmail, string expectedMessage)
     {
         using var userManager = CreateUserManager();
         var signInManager = CreateSignInManager(userManager);
@@ -117,12 +121,17 @@ public class IdentityPagesUnitTests
         userManager.IsPhoneNumberConfirmedAsync(user).Returns(true);
 
         signInManager.Options.SignIn.RequireConfirmedEmail = true;
-        userManager.GetEmailAsync(user).Returns(user.Email);
-        var confirmation = Substitute.For<IIdentityConfirmationService>();
-        var model = new LoginModel(signInManager, userManager, CreateAuthorizationOptions(true), TimeProvider.System, AuthenticationClaimConfig.Default, confirmation)
+        userManager.GetEmailAsync(user).Returns(storedEmail);
+        var queue = new RegistrationEmailQueue();
+        var queueUnavailable = admission == IdentityEmailAdmission.QueueUnavailable;
+        if (queueUnavailable) queue.Requests.Complete();
+        services.ServiceCollection.AddSingleton(queue);
+        var log = Substitute.For<IScopedLog>();
+        ScopeContext.InitializeForTest(services, scopedLog: log);
+        var model = new LoginModel(signInManager, userManager, CreateAuthorizationOptions(true), TimeProvider.System, AuthenticationClaimConfig.Default)
         {
             Input = new LoginInput { Email = "user@example.com", Password = "Password!1" },
-            PageContext = new PageContext { HttpContext = new DefaultHttpContext() }
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
         };
 
         var result = await model.OnPostAsync();
@@ -131,8 +140,19 @@ public class IdentityPagesUnitTests
         model.ModelState[string.Empty]!.Errors.Should().ContainSingle().Which.ErrorMessage.Should().Be(expectedMessage);
         await userManager.Received(1).CheckPasswordAsync(user, "Password!1");
         await signInManager.DidNotReceive().PasswordSignInAsync(Arg.Any<SampleUser>(), Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<bool>());
-        await confirmation.Received(passwordValid ? 1 : 0).SendConfirmationEmailAsync(user, userManager, model.HttpContext,
-            Get.Endpoint.User.Identity.RegisterController.ConfirmEmail, user.Email!);
+        model.Response.StatusCode.Should().Be(queueUnavailable ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status200OK);
+        var recipients = new List<string>();
+        queue.Requests.Complete();
+        await queue.Requests.RunAsync((request, _) =>
+        {
+            request.Key.IsRecovery.Should().BeFalse();
+            recipients.Add(request.Email);
+            return Task.CompletedTask;
+        }, Timeout.InfiniteTimeSpan);
+        if (passwordValid && admission == IdentityEmailAdmission.Acknowledged) recipients.Should().Equal(storedEmail!);
+        else recipients.Should().BeEmpty();
+        log.Received(admission == IdentityEmailAdmission.InvalidEmail ? 1 : 0)
+            .AddWarning("Confirmation email skipped because the stored address is missing or invalid.");
         if (passwordValid)
             await userManager.DidNotReceive().AccessFailedAsync(user);
         else
@@ -156,7 +176,7 @@ public class IdentityPagesUnitTests
         signInManager.SignInAsync(user, Arg.Do<AuthenticationProperties>(props => issuedProperties = props), MfaClaimValues.MfaSetupRequired)
             .Returns(Task.CompletedTask);
 
-        var model = new LoginModel(signInManager, userManager, CreateAuthorizationOptions(true), clock, AuthenticationClaimConfig.Default, Substitute.For<IIdentityConfirmationService>())
+        var model = new LoginModel(signInManager, userManager, CreateAuthorizationOptions(true), clock, AuthenticationClaimConfig.Default)
         {
             Input = new LoginInput { Email = "user@example.com", Password = "Password!1" },
             PageContext = new PageContext { HttpContext = new DefaultHttpContext() }
@@ -188,7 +208,7 @@ public class IdentityPagesUnitTests
         users.GetTwoFactorEnabledAsync(user).Returns(true);
         signIn.PasswordSignInAsync(user, "Password!1", false, true).Returns(IdentitySignInResult.Success);
         var page = new LoginModel(signIn, users, CreateAuthorizationOptions(enforceMfa), TimeProvider.System,
-            AuthenticationClaimConfig.Default, Substitute.For<IIdentityConfirmationService>())
+            AuthenticationClaimConfig.Default)
         {
             Input = new LoginInput { Email = email, Password = "Password!1", ReturnUrl = returnUrl },
             PageContext = new PageContext { HttpContext = new DefaultHttpContext() },

@@ -1,3 +1,4 @@
+using DRN.Framework.Utils.Logging;
 using MailKit.Net.Smtp;
 using Microsoft.AspNetCore.Identity.UI.Services;
 using MimeKit;
@@ -11,6 +12,13 @@ public sealed class SmtpDeliveryException : InvalidOperationException
     internal SmtpDeliveryException(SmtpDeliveryStage stage) : base("Identity email delivery failed.") => Stage = stage;
 
     public SmtpDeliveryStage Stage { get; }
+
+    internal IdentityEmailDeliveryWarning GetDeliveryWarning(IScopedLog? log)
+    {
+        try { log?.Add("SmtpDeliveryStage", Stage.ToString()); }
+        catch (Exception) { /* The sanitized warning is still available if the diagnostic sink fails. */ }
+        return new(Stage);
+    }
 }
 
 internal sealed class SmtpEmailSender(SmtpEmailSettings settings, IHttpContextAccessor? httpContext = null,

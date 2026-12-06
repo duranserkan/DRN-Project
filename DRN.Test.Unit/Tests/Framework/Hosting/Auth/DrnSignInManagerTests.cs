@@ -407,6 +407,50 @@ public class DrnSignInManagerTests
     }
 
     [Theory]
+    [DataInlineUnit("authenticator", true)]
+    [DataInlineUnit("authenticator", false)]
+    [DataInlineUnit("nested-authenticator", true)]
+    [DataInlineUnit("nested-authenticator", false)]
+    [DataInlineUnit("provider", true)]
+    [DataInlineUnit("provider", false)]
+    [DataInlineUnit("recovery", true)]
+    [DataInlineUnit("recovery", false)]
+    public async Task TwoFactor_SignIn_Overloads_Should_Verify_Before_Building_The_Ticket_And_Support_Nested_Delegation(
+        string mode, bool validFactor)
+    {
+        var config = new AuthenticationClaimConfig { Subject = new("uid"), Mfa = new("completed", "yes") };
+        using var fixture = new SignInFixture(config);
+        fixture.Manager.OnVerified = _ => fixture.FactoryIdentity.AddClaim(new Claim(config.Roles.Type, "SystemAdmin"));
+        var pending = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, fixture.User.Id)], IdentityConstants.TwoFactorUserIdScheme));
+        fixture.Authentication.AuthenticateAsync(fixture.Http, IdentityConstants.TwoFactorUserIdScheme)
+            .Returns(AuthenticateResult.Success(new AuthenticationTicket(pending, IdentityConstants.TwoFactorUserIdScheme)));
+
+        var result = mode switch
+        {
+            "nested-authenticator" => await fixture.Manager.CompleteTwoFactorSignInAsync(
+                () => fixture.Manager.TwoFactorAuthenticatorSignInAsync(validFactor ? "123456" : "000000", isPersistent: true, rememberClient: false)),
+            "provider" => await fixture.Manager.TwoFactorSignInAsync("Email", validFactor ? "123456" : "000000", isPersistent: true, rememberClient: false),
+            "recovery" => await fixture.Manager.TwoFactorRecoveryCodeSignInAsync(validFactor ? "valid-recovery" : "invalid-recovery"),
+            _ => await fixture.Manager.TwoFactorAuthenticatorSignInAsync(validFactor ? "123456" : "000000", isPersistent: true, rememberClient: false)
+        };
+
+        result.Succeeded.Should().Be(validFactor);
+        fixture.Manager.VerifiedSignIns.Should().Be(validFactor ? 1 : 0);
+        if (!validFactor)
+        {
+            (fixture.Http.User.Identity?.IsAuthenticated ?? false).Should().BeFalse();
+            await fixture.Authentication.DidNotReceiveWithAnyArgs().SignInAsync(default!, default, default!, default);
+            return;
+        }
+
+        MfaPrincipal.IsCompleted(fixture.Http.User, config).Should().BeTrue();
+        fixture.Http.User.HasClaim(config.Roles.Type, "SystemAdmin").Should().BeTrue();
+        await fixture.Authentication.Received(1).SignInAsync(fixture.Http, IdentityConstants.ApplicationScheme,
+            Arg.Is<ClaimsPrincipal>(principal => principal.HasClaim(config.Roles.Type, "SystemAdmin") && principal.HasClaim("completed", "yes")),
+            Arg.Any<AuthenticationProperties>());
+    }
+
+    [Theory]
     [DataInlineUnit("matching", true)]
     [DataInlineUnit("different-marker", true)]
     [DataInlineUnit("other-account", false)]
@@ -470,10 +514,12 @@ public class DrnSignInManagerTests
         : DrnSignInManager<IdentityUser>(users, accessor, factory, options, logger, schemes, confirmation, config)
     {
         public int VerifiedSignIns { get; private set; }
+        public Action<IdentityUser>? OnVerified { get; set; }
 
         protected override Task OnTwoFactorSignInVerifiedAsync(IdentityUser user)
         {
             VerifiedSignIns++;
+            OnVerified?.Invoke(user);
             return Task.CompletedTask;
         }
     }
@@ -492,11 +538,20 @@ public class DrnSignInManagerTests
         public SignInFixture(AuthenticationClaimConfig config, ILogger<DrnSignInManager<IdentityUser>>? logger = null)
         {
             var services = new ServiceCollection().AddLogging().AddSingleton(Authentication);
-            var store = Substitute.For<IUserStore<IdentityUser>>();
+            var store = Substitute.For<IUserStore<IdentityUser>, IUserTwoFactorRecoveryCodeStore<IdentityUser>>();
             store.GetUserIdAsync(Arg.Any<IdentityUser>(), Arg.Any<CancellationToken>()).Returns(call => ((IdentityUser)call[0]).Id);
+            store.FindByIdAsync(User.Id, Arg.Any<CancellationToken>()).Returns(User);
+            store.GetUserNameAsync(User, Arg.Any<CancellationToken>()).Returns(User.UserName);
+            store.FindByNameAsync("USER", Arg.Any<CancellationToken>()).Returns(User);
+            store.UpdateAsync(Arg.Any<IdentityUser>(), Arg.Any<CancellationToken>()).Returns(IdentityResult.Success);
+            ((IUserTwoFactorRecoveryCodeStore<IdentityUser>)store).RedeemCodeAsync(User, "valid-recovery", Arg.Any<CancellationToken>()).Returns(true);
             services.AddSingleton(store).AddIdentityCore<IdentityUser>(options => options.ClaimsIdentity.UserIdClaimType = config.Subject.Type);
             _services = services.BuildServiceProvider();
             _users = _services.GetRequiredService<UserManager<IdentityUser>>();
+            var factorProvider = Substitute.For<IUserTwoFactorTokenProvider<IdentityUser>>();
+            factorProvider.ValidateAsync("TwoFactor", "123456", _users, User).Returns(true);
+            _users.RegisterTokenProvider(_users.Options.Tokens.AuthenticatorTokenProvider, factorProvider);
+            _users.RegisterTokenProvider("Email", factorProvider);
             Http = new DefaultHttpContext { RequestServices = _services };
             FactoryIdentity = new ClaimsIdentity([new Claim(config.Subject.Type, "user"), new Claim(ClaimTypes.Name, "User")],
                 IdentityConstants.ApplicationScheme);
@@ -504,9 +559,11 @@ public class DrnSignInManagerTests
             factory.CreateAsync(Arg.Any<IdentityUser>()).Returns(_ => new ClaimsPrincipal(FactoryIdentity.Clone()));
             var accessor = Substitute.For<IHttpContextAccessor>();
             accessor.HttpContext.Returns(Http);
+            var schemes = Substitute.For<IAuthenticationSchemeProvider>();
+            schemes.GetSchemeAsync(Arg.Any<string>()).Returns((AuthenticationScheme?)null);
             Manager = new TestSignInManager(_users, accessor, factory,
                 _services.GetRequiredService<IOptions<IdentityOptions>>(), logger ?? _services.GetRequiredService<ILogger<DrnSignInManager<IdentityUser>>>(),
-                Substitute.For<IAuthenticationSchemeProvider>(), Substitute.For<IUserConfirmation<IdentityUser>>(), config);
+                schemes, Substitute.For<IUserConfirmation<IdentityUser>>(), config);
         }
 
         public void Dispose() => _services.Dispose();

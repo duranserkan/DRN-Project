@@ -81,10 +81,14 @@ public class MfaRevocationTests
     }
 
     [Theory]
-    [DataInline]
-    public async Task A_Validator_Failure_On_The_Replacement_Principal_Should_Cancel_Cookie_Renewal(DrnTestContext context)
+    [DataInline(false, false)]
+    [DataInline(true, false)]
+    [DataInline(true, true)]
+    public async Task A_Validator_Failure_On_The_Replacement_Principal_Should_Cancel_Cookie_Renewal(
+        DrnTestContext context, bool forwardSignIn, bool forwardSignOut)
     {
         const string renewalClaim = "test-renewal";
+        const string forwardedScheme = "test-forwarded-cookie";
         var validator = Substitute.For<IConfirmedEmailTicketValidator<SampleUser>>();
         validator.IsCurrentAsync(Arg.Any<SampleUser>(), Arg.Any<ClaimsPrincipal>()).Returns(call =>
             call.Arg<ClaimsPrincipal>().HasClaim(renewalClaim, "true")
@@ -93,13 +97,20 @@ public class MfaRevocationTests
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
         {
             services.AddSingleton(validator);
-            services.ConfigureApplicationCookie(options => options.Events.OnValidatePrincipal = cookie =>
+            services.AddAuthentication().AddCookie(forwardedScheme, options => options.Cookie.Name = forwardedScheme);
+            services.ConfigureApplicationCookie(options =>
             {
-                var renewed = new ClaimsIdentity(cookie.Principal!.Identity!);
-                renewed.AddClaim(new Claim(renewalClaim, "true"));
-                cookie.ReplacePrincipal(new ClaimsPrincipal(renewed));
-                cookie.ShouldRenew = true;
-                return Task.CompletedTask;
+                if (forwardSignIn) options.ForwardSignIn = forwardedScheme;
+                if (forwardSignOut) options.ForwardSignOut = forwardedScheme;
+                options.Events.OnValidatePrincipal = async cookie =>
+                {
+                    if (forwardSignIn)
+                        await cookie.HttpContext.SignInAsync(cookie.Scheme.Name, new ClaimsPrincipal(new ClaimsIdentity(forwardedScheme)));
+                    var renewed = new ClaimsIdentity(cookie.Principal!.Identity!);
+                    renewed.AddClaim(new Claim(renewalClaim, "true"));
+                    cookie.ReplacePrincipal(new ClaimsPrincipal(renewed));
+                    cookie.ShouldRenew = true;
+                };
             });
         }));
         await context.ContainerContext.BindExternalDependenciesAsync();
@@ -109,7 +120,8 @@ public class MfaRevocationTests
         var (user, _, _) = await PageTestHelper.CreateMfaUserAsync(users);
         var signIn = scope.ServiceProvider.GetRequiredService<SignInManager<SampleUser>>();
         var options = scope.ServiceProvider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(IdentityConstants.ApplicationScheme);
-        var properties = new AuthenticationProperties { IssuedUtc = DateTimeOffset.UtcNow, ExpiresUtc = DateTimeOffset.UtcNow.AddHours(1) };
+        var now = DateTimeOffset.UtcNow;
+        var properties = new AuthenticationProperties { IssuedUtc = forwardSignIn ? now.AddHours(-2) : now, ExpiresUtc = now.AddHours(1) };
         var ticket = new AuthenticationTicket(await signIn.CreateUserPrincipalAsync(user), properties, IdentityConstants.ApplicationScheme);
         using var request = new HttpRequestMessage(HttpMethod.Get, Get.Endpoint.User.Identity.ManagementController.GetInfo.RoutePattern);
         request.Headers.Add(HeaderNames.Cookie, $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}");
@@ -119,6 +131,8 @@ public class MfaRevocationTests
         response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
         var cookies = SetCookieHeaderValue.ParseList(response.Headers.GetValues(HeaderNames.SetCookie).ToArray());
         cookies.Where(cookie => cookie.Name.Value == options.Cookie.Name).Should().ContainSingle().Which.Value.Value.Should().BeNullOrEmpty();
+        if (forwardSignIn)
+            cookies.Where(cookie => cookie.Name.Value == forwardedScheme).Should().ContainSingle().Which.Value.Value.Should().NotBeNullOrEmpty();
         await validator.Received(1).IsCurrentAsync(Arg.Any<SampleUser>(), Arg.Is<ClaimsPrincipal>(p => p.HasClaim(renewalClaim, "true")));
     }
 

@@ -90,8 +90,10 @@ public sealed class InitialAdminRegistration(IdentityConfig config, IUserAdminRe
     {
         try
         {
-            if (IdentityEmailDelivery.TryQueueRegistrationInstructions<SampleUser>(context, email,
-                    Get.Endpoint.User.Identity.RegisterController.ConfirmEmail, passwordReset)) return;
+            var admission = passwordReset
+                ? IdentityEmailDelivery.QueuePasswordResetCode<SampleUser>(context, email)
+                : IdentityEmailDelivery.QueueRegistrationInstructions<SampleUser>(context, email, Get.Endpoint.User.Identity.RegisterController.ConfirmEmail);
+            if (admission == IdentityEmailAdmission.Acknowledged) return;
         }
         catch (Exception) when (!context.RequestAborted.IsCancellationRequested)
         {

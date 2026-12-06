@@ -1,6 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
-using DRN.Framework.Hosting.Identity.Services;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
@@ -17,8 +17,7 @@ public class LoginModel(
     UserManager<SampleUser> userManager,
     IOptions<AuthorizationOptions> authorizationOptions,
     TimeProvider timeProvider,
-    AuthenticationClaimConfig claimConfig,
-    IIdentityConfirmationService confirmationService) : PageModel
+    AuthenticationClaimConfig claimConfig) : PageModel
 {
     [BindProperty]
     public LoginInput Input { get; set; } = new();
@@ -110,9 +109,21 @@ public class LoginModel(
         List<string> missingConfirmations = [];
         if (!await userManager.IsEmailConfirmedAsync(user))
         {
-            if (!await this.TrySendConfirmationEmailAsync(user, userManager, confirmationService))
+            var address = await userManager.GetEmailAsync(user);
+            var admission = IdentityEmailDelivery.QueueRegistrationInstructions<SampleUser>(HttpContext, address ?? string.Empty,
+                Get.Endpoint.User.Identity.RegisterController.ConfirmEmail);
+            if (admission != IdentityEmailAdmission.Acknowledged)
             {
-                ModelState.AddModelError(string.Empty, "We couldn't send the confirmation email. Try signing in again to retry delivery.");
+                if (admission == IdentityEmailAdmission.QueueUnavailable)
+                {
+                    Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                    ModelState.AddModelError(string.Empty, "We couldn't queue the confirmation email. Try signing in again later.");
+                }
+                else
+                {
+                    ScopeContext.Log?.AddWarning("Confirmation email skipped because the stored address is missing or invalid.");
+                    ModelState.AddModelError(string.Empty, "We couldn't send a confirmation email for this account.");
+                }
                 return Page();
             }
             missingConfirmations.Add("email");

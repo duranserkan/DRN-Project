@@ -4,6 +4,7 @@ using System.Xml.Linq;
 using DRN.Framework.Hosting.Identity;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using DRN.Test.Utils.Testing;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -18,6 +19,35 @@ namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 
 public class RegistrationResendTests
 {
+    [Theory]
+    [DataInline(StatusCodes.Status400BadRequest, false, null)]
+    [DataInline(StatusCodes.Status429TooManyRequests, false, null)]
+    [DataInline(StatusCodes.Status429TooManyRequests, false, "Please retry later.")]
+    [DataInline(StatusCodes.Status503ServiceUnavailable, false, null)]
+    [DataInline(StatusCodes.Status503ServiceUnavailable, true, null)]
+    public async Task Resend_Form_Should_Preserve_A_Custom_Delegate_Rejection(DrnTestContext context, int status, bool throws, string? body)
+    {
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
+            services.AddSingleton<ResendRegistrationEmail>((http, _) =>
+            {
+                if (throws) throw new BadHttpRequestException("Queue unavailable.", status);
+                http.Response.StatusCode = status;
+                return body == null ? Task.CompletedTask : http.Response.WriteAsync(body);
+            })));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
+        const string page = "/Identity/ResendConfirmationEmail";
+        var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, page);
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+            { ["Email"] = "recipient@example.test", ["__RequestVerificationToken"] = token });
+
+        using var response = await client.PostAsync(page, form);
+
+        ((int)response.StatusCode).Should().Be(status);
+        response.Headers.Location.Should().BeNull();
+        if (body != null) (await response.Content.ReadAsStringAsync()).Should().Be(body);
+    }
+
     [Theory]
     [DataInline]
     public async Task Concurrent_Registrations_Should_Acknowledge_Both_And_Send_One_Confirmation(DrnTestContext context)
@@ -198,8 +228,8 @@ public class RegistrationResendTests
             await resend(http, $"pending-{i}@example.test");
             http.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
         }
-        await resend(http, "direct@example.test");
-        http.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        Func<Task> directResend = () => resend(http, "direct@example.test");
+        (await directResend.Should().ThrowAsync<BadHttpRequestException>()).Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
         using var api = await client.PostAsJsonAsync(apiPath, new ResendConfirmationEmailRequest { Email = "api@example.test" });
         using var page = await SubmitFormAsync("form@example.test");
         var forgotPath = Get.Page.User.ForgotPassword;
@@ -207,6 +237,9 @@ public class RegistrationResendTests
         using var forgotForm = new FormUrlEncodedContent(new Dictionary<string, string>
             { ["Email"] = "recover@example.test", ["__RequestVerificationToken"] = forgotToken });
         using var forgot = await client.PostAsync(forgotPath, forgotForm);
+        using var forgotApi = await client.PostAsJsonAsync(Get.Endpoint.User.Identity.PasswordController.Forgot.RoutePattern!,
+            new ForgotPasswordRequest { Email = "recover@example.test" });
+        forgotApi.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         api.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         page.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         forgot.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
@@ -247,8 +280,13 @@ public class RegistrationResendTests
             delivered.TrySetResult(call.ArgAt<string>(2));
             return Task.CompletedTask;
         });
+        context.AddToConfiguration(new
+        {
+            DrnLocalizationSettings = new { Enabled = true, DefaultCulture = "en", SupportedCultures = new[] { "en", "de-CH", "tr" } }
+        });
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
         {
+            services.Configure<RequestLocalizationOptions>(options => options.ApplyCurrentCultureToResponseHeaders = true);
             services.AddSingleton<IStartupFilter>(new PathBaseStartupFilter(pathBase));
             services.AddSingleton(new SmtpEmailSettings
                 { FromAddress = "noreply@example.test", Host = "smtp.example.test", Port = 587 });
@@ -268,6 +306,7 @@ public class RegistrationResendTests
             { ["Email"] = email, ["__RequestVerificationToken"] = token });
         using var response = await client.PostAsync(formPath + "?culture=de-CH&ui-culture=tr", form);
         response.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        response.Content.Headers.ContentLanguage.Should().Equal("tr");
         var message = XElement.Parse(await delivered.Task.WaitAsync(TimeSpan.FromSeconds(10)));
         message.Attribute("lang")!.Value.Should().Be("tr");
         message.Attribute("data-culture")!.Value.Should().Be("de-CH");

@@ -14,6 +14,9 @@ public sealed class IdentityEmailAddressAttribute() : DataTypeAttribute(DataType
 
     public override bool IsValid(object? value) => value == null || value is string email && HasValidFormat(email);
 
+    public override string FormatErrorMessage(string name) =>
+        ErrorMessage == null && ErrorMessageResourceName == null ? "Enter a valid email address." : base.FormatErrorMessage(name);
+
     public void AddValidation(ClientModelValidationContext context)
     {
         context.Attributes.TryAdd("data-val", "true");

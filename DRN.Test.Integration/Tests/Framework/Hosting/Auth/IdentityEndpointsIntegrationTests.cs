@@ -21,6 +21,7 @@ using Microsoft.AspNetCore.Mvc.ApplicationModels;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Hosting;
 using Sample.Hosted.Controllers.User;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
@@ -211,7 +212,7 @@ public class IdentityEndpointsIntegrationTests
 
     [Theory]
     [DataInline]
-    public async Task Method_Rejection_On_Renamed_Confirmation_Route_Should_Omit_The_Query(DrnTestContext context)
+    public async Task Method_Rejection_On_Renamed_Confirmation_Route_Should_Omit_Query_Values(DrnTestContext context)
     {
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
             services.Configure<MvcOptions>(options => options.Conventions.Add(new RenameConfirmationRoute()))));
@@ -240,7 +241,7 @@ public class IdentityEndpointsIntegrationTests
         HttpScopeMiddleware.GetDiagnosticUrl(response.Request, DiagnosticSanitizer.FromSettings(settings)).Should().Be("/account/verify");
         var diagnostics = log.GetLogs();
         diagnostics["Request_Path"].Should().Be("/account/verify");
-        diagnostics.Should().NotContainKey("Request_QueryString");
+        diagnostics["Request_QueryString"].Should().Be("code=");
     }
 
     [Theory]
@@ -273,7 +274,7 @@ public class IdentityEndpointsIntegrationTests
         var identity = Get.Endpoint.User.Identity;
         try
         {
-            foreach (var recipient in new[] { confirmedEmail, $"missing-{Guid.NewGuid():N}@example.com", unconfirmedEmail })
+            foreach (var recipient in new[] { confirmedEmail, unconfirmedEmail, $"missing-{Guid.NewGuid():N}@example.com" })
             {
                 using var forgot = await client.PostAsJsonAsync(identity.PasswordController.Forgot.RoutePattern!, new ForgotPasswordRequest { Email = recipient });
                 using var resend = await client.PostAsJsonAsync(identity.RegisterController.ResendConfirmationEmail.RoutePattern!,
@@ -289,6 +290,9 @@ public class IdentityEndpointsIntegrationTests
         {
             releaseDelivery.TrySetException(new System.Net.Mail.SmtpException("Relay unavailable"));
         }
+        application.Services.GetRequiredService<RegistrationEmailQueue>().Requests.Complete();
+        var worker = application.Services.GetServices<IHostedService>().OfType<RegistrationEmailWorker>().Single();
+        await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
         await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), confirmedEmail, Arg.Any<string>());
         await sender.DidNotReceive().SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), Arg.Is<string>(address => address != confirmedEmail), Arg.Any<string>());
         await sender.Received(1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), unconfirmedEmail, Arg.Any<string>());
