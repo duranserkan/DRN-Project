@@ -24,12 +24,12 @@ For `DRNHOSTING001`/`002`, `DRNAUTHORIZATION001`, and contract diagnostics, see 
 
 ### MFA By Default
 
-SMTP or required confirmation needs `Smtp:FromAddress=noreply@<domain>`. Only Development Mailpit and explicit test inboxes supply `noreply@localhost`. Register `AddConfirmedEmailAuthentication<TUser>()` after Identity for new and existing sessions.
+SMTP or required confirmation needs `Smtp:FromAddress=noreply@<domain>`. Only Development Mailpit and explicit test inboxes supply `noreply@localhost`. Use `AddConfirmedIdentityApiEndpoints<TUser>(confirmationEndpoint)` (or `AddConfirmedEmailAuthentication<TUser>()` after Identity).
 
 MFA is enforced globally (including role and named-policy endpoints). Use `[AllowAnonymous]` for public routes and `AuthPolicy.MfaExempt` for authenticated access without MFA.
 
 - Register an effective default or policy-selected auth scheme (exemption allowlists do not select schemes).
-- Call `AddDrnIdentityApiEndpoints<TUser>()` and `AddDrnIdentityMfaPolicies()`. Chain `AddRoles<TRole>()` for late roles. Only custom providers override `ConfigureAuthenticationClaims()`.
+- For custom wiring, call `AddDrnIdentityApiEndpoints<TUser>()` and `AddDrnIdentityMfaPolicies()`. Chain `AddRoles<TRole>()` for late roles. Only custom providers override `ConfigureAuthenticationClaims()`.
 - Attribute-route management and password controllers. Allow anonymous `Forgot` and `Reset`. Share recovery admission with `QueuePasswordResetCode<TUser>` and apply codes with `IdentityPasswordRecovery.ResetAsync`. See the Hosting README for queue responses, tenant routing, diagnostics and MFA cookies.
 - `ConfigureMFARedirection()` sets local setup and challenge pages (`null` disables redirects). Preserve base renewal callbacks. Use `OnTwoFactorSignInVerifiedAsync` for fresh MFA before ticket issuance.
 - Follow the [return URL checks](../basic-security-checklist/SKILL.md#redirect-destinations). External MFA claims must come from a validating authentication handler. The Hosting README's MFA section owns the mapping requirements.

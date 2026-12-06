@@ -82,7 +82,9 @@ public static class IdentityEmailDelivery
         services.AddOptions<IdentityConfirmationOptions>()
             .Validate(options => !string.IsNullOrWhiteSpace(options.Subject) && !options.Subject.Any(char.IsControl),
                 "The confirmation subject must be nonempty and on one line.")
-            .Validate(options => IsLocalDestination(options.SignInUrl) && IsLocalDestination(options.ResendUrl) &&
+            .Validate(options => (options.SignInUrl == null ||
+                                  IdentityConfirmationTemplate.ResolveLocalSignInUrl(new DefaultHttpContext().Request, options.SignInUrl) != null) &&
+                                 IsLocalDestination(options.ResendUrl) &&
                                  IsLocalDestination(options.SuccessRedirectUrl), "Confirmation destinations must be local application URLs.")
             .ValidateOnStart();
         services.TryAddTransient<IdentityConfirmationViews>();

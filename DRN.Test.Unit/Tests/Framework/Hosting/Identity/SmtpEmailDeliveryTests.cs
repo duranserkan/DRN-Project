@@ -76,6 +76,7 @@ public class SmtpEmailDeliveryTests
     [DataInlineUnit(" ", null, null, null, false)]
     [DataInlineUnit("Confirm\r\nmessage", null, null, null, false)]
     [DataInlineUnit("Confirm", "//example.com", null, null, false)]
+    [DataInlineUnit("Confirm", "~//example.com", null, null, false)]
     [DataInlineUnit("Confirm", null, "https://example.com/resend", null, false)]
     [DataInlineUnit("Confirm", null, null, "https://example.com/welcome", false)]
     public void Confirmation_Options_Should_Require_A_Subject_And_Local_Destinations(
@@ -96,6 +97,22 @@ public class SmtpEmailDeliveryTests
             validate.Should().NotThrow();
         else
             validate.Should().Throw<OptionsValidationException>();
+    }
+
+    [Theory]
+    [DataInlineUnit("", "/")]
+    [DataInlineUnit("/gateway", "/gateway/")]
+    [DataInlineUnit("//example.com", null)]
+    public void Confirmation_SignIn_Link_Should_Resolve_The_Application_Root_And_Check_Locality(string pathBase, string? expected)
+    {
+        var services = new ServiceCollection();
+        IdentityEmailDelivery.RegisterFallbackWithConfirmationViews(services);
+        services.Configure<IdentityConfirmationOptions>(options => options.SignInUrl = "~");
+        using var provider = services.BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = provider };
+        context.Request.PathBase = pathBase;
+
+        IdentityConfirmationTemplate.GetSignInUrl(context).Should().Be(expected);
     }
 
     [Theory]

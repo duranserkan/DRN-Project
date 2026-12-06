@@ -230,7 +230,7 @@ message.Subject.Should().Be(expectedSubject);
 await inbox.ClearAsync();
 ```
 
-`GetMessagesAsync(start, limit)` pages through newest-first summaries. Full messages expose `Html` and `Text`. `ClearAsync()` removes every message in that inbox. The default image is `axllent/mailpit:v1.34.1`, pinned by multi-platform digest. Supply a matching `Digest` when overriding the image or tag.
+`GetMessagesAsync(start, limit)` pages through newest-first summaries. `WaitForMessageAsync(matches, timeout, cancellationToken)` polls across summary pages until a message matches or the deadline expires. Full messages expose `Html` and `Text`. `ClearAsync()` removes every message in that inbox. The default image is `axllent/mailpit:v1.34.1`, pinned by multi-platform digest. Supply a matching `Digest` when overriding the image or tag.
 
 ### Advanced Container Configuration
 

@@ -24,6 +24,12 @@ public static class IdentityConfirmationTemplate
         var services = context.RequestServices;
         var options = services.GetRequiredService<IOptions<IdentityConfirmationOptions>>();
         var login = options.Value.SignInUrl ?? services.GetService<MfaRedirectionOptions>()?.LoginUrl;
-        return login != null && RedirectHttpResult.IsLocalUrl(login) ? context.Request.ApplicationUrl(login) : null;
+        return login == null ? null : ResolveLocalSignInUrl(context.Request, login);
+    }
+
+    internal static string? ResolveLocalSignInUrl(HttpRequest request, string login)
+    {
+        var resolved = request.ApplicationUrl(login);
+        return RedirectHttpResult.IsLocalUrl(resolved) ? resolved : null;
     }
 }

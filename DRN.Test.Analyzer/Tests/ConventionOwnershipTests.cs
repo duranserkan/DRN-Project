@@ -1,4 +1,6 @@
+extern alias SharedKernelAnalyzers;
 using DRN.Framework.SharedKernel.Analyzers.Conventions;
+using ConventionNames = SharedKernelAnalyzers::DRN.Framework.SharedKernel.Analyzers.Conventions.ConventionNames;
 using static DRN.Test.Analyzer.Tests.ClassificationTestFixture;
 
 namespace DRN.Test.Analyzer.Tests;

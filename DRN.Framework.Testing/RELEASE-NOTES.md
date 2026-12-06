@@ -9,7 +9,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### New Features
 
-*   **Mailpit** provides an opt-in isolated SMTP inbox with typed sender and recipient addresses, message bodies and deletion. Development hosts can launch a reusable loopback inbox. The Development launcher defaults a blank sender to `noreply@localhost`, and explicit test inboxes supply the same address.
+*   **Mailpit** provides an opt-in isolated SMTP inbox with typed sender and recipient addresses, `WaitForMessageAsync` polling, message bodies and deletion. Development hosts can launch a reusable loopback inbox. The Development launcher defaults a blank sender to `noreply@localhost`, and explicit test inboxes supply the same address.
 
 ### Changed
 
