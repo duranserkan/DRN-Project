@@ -31,7 +31,16 @@ public static class WebApplicationBuilderExtensions
             try { await container.StartAsync(); }
             catch
             {
-                await container.DisposeAsync();
+                try { await container.DisposeAsync(); }
+                catch (Exception cleanupFailure)
+                {
+                    try
+                    {
+                        scopedLog?.Add("MailpitCleanupFailure.Type", cleanupFailure.GetType().FullName ?? cleanupFailure.GetType().Name);
+                        scopedLog?.Add("MailpitCleanupFailure.Stack", cleanupFailure.StackTrace ?? string.Empty);
+                    }
+                    catch (Exception) { /* Preserve the startup failure if the diagnostic sink also fails. */ }
+                }
                 throw;
             }
             var inbox = new MailpitInbox(container);

@@ -51,6 +51,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 *   **Started responses and redirects**: `HttpScopeMiddleware` logs and rethrows the original exception when `context.Response.HasStarted`, converts 302 redirects to 303 before headers lock, and logs the final status code.
 *   **Request buffering**: `RequestBufferingState.ReadBodyAsync` reads buffered request bodies across short reads up to the configured limit.
 *   **Page rendering**: `IPageUtils.RenderPageAsync` supports `_ViewStart`, layouts, and endpoint links for unmatched requests and awaits scoped disposal on success or failure.
+*   **Tag helpers**: `NonceTagHelper` omits the `Nonce` attribute when the request nonce is empty.
 *   **Deployment prefixes**: Swagger URLs, developer error-page assets, active navigation, login and MFA redirects, and Vite assets preserve deployment prefixes.
 *   **Identity email dispatch and MFA persistence**: Registration, confirmation resends, and password recovery now use the stored recipient (CVE-2026-70175). Anonymous recovery returns the same HTTP 200 for unknown accounts and missing stored addresses. Global MFA ignores existing remembered-client cookies, prevents new ones, and rejects password-only sign-in for enrolled accounts without a usable second factor. Non-refreshable MFA setup and challenge cookies retain their original expiry during security-stamp validation, including with scoped cookie events.
 

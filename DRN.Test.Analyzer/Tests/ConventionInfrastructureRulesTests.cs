@@ -478,7 +478,7 @@ public sealed class ConventionInfrastructureRulesTests
         var localPath = "Databases/" + migrationArea.Replace('.', '/') + "/Migrations/Initial.cs";
         var local = Compilation($$"""
             namespace Sample.Infra.Databases.{{migrationArea}}.Migrations;
-            [Microsoft.EntityFrameworkCore.Infrastructure.DbContext(typeof({{externalProject}}.Databases.{{externalArea}}.QAContext))]
+            [Microsoft.EntityFrameworkCore.Infrastructure.DbContext(typeof(global::{{externalProject}}.Databases.{{externalArea}}.QAContext))]
             public class Initial : Microsoft.EntityFrameworkCore.Migrations.Migration
             {
                 protected override void Up(Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder builder) { }
