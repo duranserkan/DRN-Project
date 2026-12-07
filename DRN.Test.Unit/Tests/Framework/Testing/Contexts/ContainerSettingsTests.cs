@@ -46,6 +46,28 @@ public class ContainerSettingsTests
         settings.GetImageTag().Should().Be(new MailpitContainerSettings().GetImageTag());
     }
 
+    [Fact]
+    public void Whitespace_Padded_Defaults_Should_Be_Trimmed_Consistently()
+    {
+        var originalImage = MailpitContainerSettings.DefaultImage;
+        var originalVersion = MailpitContainerSettings.DefaultVersion;
+        var originalDigest = MailpitContainerSettings.DefaultDigest;
+        const string customDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        try
+        {
+            MailpitContainerSettings.DefaultImage = " registry.example.com/mailpit ";
+            MailpitContainerSettings.DefaultVersion = " custom ";
+            MailpitContainerSettings.DefaultDigest = $" {customDigest} ";
+            new MailpitContainerSettings().GetImageTag().Should().Be($"registry.example.com/mailpit:custom@{customDigest}");
+        }
+        finally
+        {
+            MailpitContainerSettings.DefaultImage = originalImage;
+            MailpitContainerSettings.DefaultVersion = originalVersion;
+            MailpitContainerSettings.DefaultDigest = originalDigest;
+        }
+    }
+
     [Theory]
     [DataInlineUnit("sha256:1234")]
     [DataInlineUnit("sha256:")]

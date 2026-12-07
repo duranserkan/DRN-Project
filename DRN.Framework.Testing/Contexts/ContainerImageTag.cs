@@ -7,15 +7,19 @@ internal static partial class ContainerImageTag
     internal static string Resolve((string? Image, string? Version, string? Digest) configured,
         (string Image, string Version, string Digest) defaults, (string Image, string Version, string Digest) initial)
     {
-        var image = string.IsNullOrWhiteSpace(configured.Image) ? defaults.Image : configured.Image.Trim();
-        var version = string.IsNullOrWhiteSpace(configured.Version) ? defaults.Version : configured.Version.Trim();
+        var defaultImage = defaults.Image?.Trim();
+        var defaultVersion = defaults.Version?.Trim();
+        var defaultDigest = defaults.Digest?.Trim();
+        var image = string.IsNullOrWhiteSpace(configured.Image) ? defaultImage : configured.Image.Trim();
+        var version = string.IsNullOrWhiteSpace(configured.Version) ? defaultVersion : configured.Version.Trim();
         ArgumentException.ThrowIfNullOrWhiteSpace(image);
         ArgumentException.ThrowIfNullOrWhiteSpace(version);
         var digest = configured.Digest?.Trim();
         // A replacement image or version needs its own digest.
-        if (string.IsNullOrWhiteSpace(digest) && image == defaults.Image && version == defaults.Version &&
-            (defaults == initial || defaults.Digest != initial.Digest))
-            digest = defaults.Digest?.Trim();
+        var matchesInitial = defaultImage == initial.Image && defaultVersion == initial.Version && defaultDigest == initial.Digest;
+        if (string.IsNullOrWhiteSpace(digest) && image == defaultImage && version == defaultVersion &&
+            (matchesInitial || defaultDigest != initial.Digest))
+            digest = defaultDigest;
 
         var tag = $"{image}:{version}";
         if (string.IsNullOrWhiteSpace(digest)) return tag;

@@ -155,7 +155,7 @@ internal static class ConventionInfrastructureAnalysis
         var owner = facts.Owner(ownerType);
         if (owner is null && !facts.IsLocal(ownerType)) return;
         var folderDomain = facts.Project.DomainLayout == ConventionProject.FoldersLayout;
-        ownerPrefix ??= owner?.NamespacePrefix ?? ConventionNames.OwnerNamespacePrefix("<Domain>", "<Subdomain>", folderDomain);
+        ownerPrefix ??= ConventionNames.OwnerNamespacePrefix(owner?.Domain ?? "<Domain>", owner?.Subdomain ?? "<Subdomain>", folderDomain);
         var area = ConventionNames.Databases + "." + ownerPrefix + (child is null ? "" : "." + child);
         var expectedNamespace = role.Namespace + "." + area;
         var directoryName = area.Replace('.', '/');

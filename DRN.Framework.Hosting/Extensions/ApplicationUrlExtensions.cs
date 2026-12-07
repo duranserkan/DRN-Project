@@ -8,14 +8,13 @@ public static class ApplicationUrlExtensions
     /// </summary>
     public static string ApplicationUrl(this HttpRequest request, string path)
     {
-        if (path == "~")
-            path = "/";
-        else if (path.StartsWith("~/", StringComparison.Ordinal))
-            path = path[1..];
+        var resolved = path == "~"
+            ? "/"
+            : path.StartsWith("~/", StringComparison.Ordinal) ? path[1..] : path;
 
-        if (!path.StartsWith('/') || path.StartsWith("//", StringComparison.Ordinal) || path.StartsWith("/\\", StringComparison.Ordinal))
+        if (!resolved.StartsWith('/') || resolved.StartsWith("//", StringComparison.Ordinal) || resolved.StartsWith("/\\", StringComparison.Ordinal))
             return path;
 
-        return request.PathBase.ToUriComponent().TrimEnd('/') + path;
+        return request.PathBase.ToUriComponent().TrimEnd('/') + resolved;
     }
 }

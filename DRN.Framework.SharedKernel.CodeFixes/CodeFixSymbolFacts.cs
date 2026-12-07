@@ -112,10 +112,11 @@ internal static class CodeFixSymbolFacts
         var comparer = StringComparer.FromComparison(ConventionGenerationPreflight.RootComparison);
         var sourcePaths = new HashSet<string>(comparer);
         var needsPhysicalHome = new HashSet<string>(comparer);
-        foreach (var reference in type.DeclaringSyntaxReferences)
+        var references = type.DeclaringSyntaxReferences;
+        for (var index = 0; index < references.Length; index++)
         {
             token.ThrowIfCancellationRequested();
-            var tree = reference.SyntaxTree;
+            var tree = references[index].SyntaxTree;
             if (handwrittenOnly && GeneratedSource.IsGenerated(tree, project.CompilationOptions,
                     project.AnalyzerOptions.AnalyzerConfigOptionsProvider, token)) continue;
             var document = project.GetDocument(tree);
@@ -246,12 +247,16 @@ internal static class CodeFixSymbolFacts
     }
 
     internal static OwnerIdentity? ResolveSourceOwner(Project project, INamedTypeSymbol type,
-        ConventionGenerationPreflight.ProjectMetadata projectInfo, CompilationUnitSyntax inputs, CancellationToken token)
+        ConventionGenerationPreflight.ProjectMetadata projectInfo, CompilationUnitSyntax inputs, CancellationToken token,
+        string? fallbackSuffix = null)
     {
-        var owner = ResolveNamespaceOwnerKey(type, projectInfo.Namespace, projectInfo.Layout);
+        var ns = type.ContainingNamespace.ToDisplayString();
+        var suffix = ns.StartsWith(projectInfo.Namespace + ".", StringComparison.Ordinal)
+            ? ns[(projectInfo.Namespace.Length + 1)..] : fallbackSuffix;
+        if (suffix is null) return null;
+        var owner = ResolveSuffixOwnerKey(type, suffix, projectInfo.Layout);
         if (owner is null || UsesSubdomainAlias(inputs, owner.Subdomain, token)) return null;
-        var directory = type.ContainingNamespace.ToDisplayString()[(projectInfo.Namespace.Length + 1)..].Replace('.', '/');
-        return HasLogicalHome(project, type, directory, inputs, token, handwrittenOnly: true) ? owner : null;
+        return HasLogicalHome(project, type, suffix.Replace('.', '/'), inputs, token, handwrittenOnly: true) ? owner : null;
     }
 
     internal static OwnerIdentity? ResolveDatabaseOwner(INamedTypeSymbol context, string rootNamespace,

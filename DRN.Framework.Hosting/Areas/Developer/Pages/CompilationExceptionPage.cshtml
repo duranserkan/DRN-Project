@@ -62,7 +62,7 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
         if (i < errorModel.CompiledContent.Count && !string.IsNullOrEmpty(errorModel.CompiledContent[i]))
         {
             <div class="rawExceptionBlock">
-                <button type="button" class="showRawException" data-exceptionDetailId="@exceptionDetailId" aria-expanded="false" aria-controls="@exceptionDetailId">Show compilation source</button>
+                <button type="button" class="showRawException" aria-expanded="false" aria-controls="@exceptionDetailId">Show compilation source</button>
                 <div id="@exceptionDetailId" class="rawExceptionDetails" hidden>
                     <pre class="rawExceptionStackTrace">@errorModel.CompiledContent[i]</pre>
                 </div>

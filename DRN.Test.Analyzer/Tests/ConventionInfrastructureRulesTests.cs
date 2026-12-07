@@ -458,6 +458,60 @@ public sealed class ConventionInfrastructureRulesTests
         facts.Diagnostics.Count(item => item.Id == "DRNSTRUCTURE006").Should().Be(valid ? 0 : 2);
     }
 
+    [Theory]
+    [DataInlineUnit("Folders", "Project", "Billing.Infra", "QA", "Billing.QA", false)]
+    [DataInlineUnit("Folders", "Project", "Billing.Infra", "QA", "QA", true)]
+    [DataInlineUnit("Project", "Folders", "Platform.Infra", "Billing.QA", "QA", false)]
+    [DataInlineUnit("Project", "Folders", "Platform.Infra", "Billing.QA", "Billing.QA", true)]
+    public void Cross_Project_Migration_Should_Follow_The_Local_Projects_Domain_Layout(
+        string localLayout, string externalLayout, string externalProject, string externalArea, string migrationArea, bool invalid)
+    {
+        var external = Compilation($$"""
+            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.ProjectName", "{{externalProject}}")]
+            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.RootNamespace", "{{externalProject}}")]
+            [assembly: System.Reflection.AssemblyMetadata("DRN.Conventions.DomainLayout", "{{externalLayout}}")]
+            namespace {{externalProject}}.Databases.{{externalArea}};
+            public class QAContext() : DRN.Framework.EntityFramework.Context.DrnContext<QAContext>(null);
+            """).WithAssemblyName(externalProject).AddReferences(Framework, Utils);
+        external.AssertNoCompilerErrors();
+
+        var localPath = "Databases/" + migrationArea.Replace('.', '/') + "/Migrations/Initial.cs";
+        var local = Compilation($$"""
+            namespace Sample.Infra.Databases.{{migrationArea}}.Migrations;
+            [Microsoft.EntityFrameworkCore.Infrastructure.DbContext(typeof({{externalProject}}.Databases.{{externalArea}}.QAContext))]
+            public class Initial : Microsoft.EntityFrameworkCore.Migrations.Migration
+            {
+                protected override void Up(Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder builder) { }
+                protected override void Down(Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder builder) { }
+            }
+            """, "Initial.cs").WithAssemblyName("Sample.Infra").AddReferences(Framework, Utils, external.ToMetadataReference());
+        local.AssertNoCompilerErrors();
+        var project = new ConventionProject(true, "Sample.Infra", "Infra", "Sample.Infra", "Sample.Infra", [])
+            { DomainLayout = localLayout };
+        var facts = new ConventionFacts(local, project, new([PathInput("Initial.cs", localPath)], []),
+            AnalyzerTestCompilation.EmptyOptionsProvider, CancellationToken.None);
+
+        ConventionInfrastructureAnalysis.Analyze(facts);
+
+        AssertFolder(facts, invalid);
+    }
+
+    [Fact]
+    public void FeatureOwnerPrefix_Should_Return_Null_When_Local_Layout_Is_Malformed()
+    {
+        var domain = Compilation("namespace Sample.Domain.QA; public class OrderEntity;")
+            .WithAssemblyName("Sample.Domain");
+        domain.AssertNoCompilerErrors();
+        var local = Compilation("namespace Sample.Infra; public class Marker;")
+            .WithAssemblyName("Sample.Infra").AddReferences(domain.ToMetadataReference());
+        local.AssertNoCompilerErrors();
+        var project = ConventionProject.Create("Sample.Infra", "Sample.Infra", "Sample.Infra", "Invalid");
+        var facts = new ConventionFacts(local, project, new([], []), AnalyzerTestCompilation.EmptyOptionsProvider, CancellationToken.None);
+        var entity = local.GetTypeByMetadataName("Sample.Domain.QA.OrderEntity")!;
+
+        facts.FeatureOwnerPrefix(null, entity).Should().BeNull();
+    }
+
     private static ConventionFacts Facts(CSharpCompilation compilation, ImmutableArray<ConventionInput> paths)
     {
         compilation = compilation.WithAssemblyName("Sample.Infra").AddReferences(Framework, Utils);

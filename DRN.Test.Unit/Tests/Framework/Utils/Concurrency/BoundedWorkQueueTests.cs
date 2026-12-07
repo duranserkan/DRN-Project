@@ -113,15 +113,28 @@ public class BoundedWorkQueueTests
     }
 
     [Fact]
-    public async Task Deadline_Should_Cancel_Registered_Callbacks_Even_If_Work_Finished_Before_Cleanup()
+    public async Task Deadline_Cleanup_Should_Wait_For_Registered_Callbacks_Even_When_Work_Has_Finished()
     {
         using var cancellation = new CancellationTokenSource();
-        var callbacks = 0;
-        using var registration = cancellation.Token.Register(() => Interlocked.Increment(ref callbacks));
+        var callbackStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var releaseCallback = new ManualResetEventSlim();
+        using var registration = cancellation.Token.Register(() =>
+        {
+            callbackStarted.SetResult();
+            releaseCallback.Wait();
+        });
 
-        await BoundedWorkQueue<int>.FinishWorkAsync(Task.CompletedTask, cancellation, deadlineReached: true);
-
-        callbacks.Should().Be(1);
+        var cleanup = Task.Run(() => BoundedWorkQueue<int>.FinishWorkAsync(Task.CompletedTask, cancellation, deadlineReached: true));
+        try
+        {
+            await callbackStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            cleanup.IsCompleted.Should().BeFalse();
+        }
+        finally
+        {
+            releaseCallback.Set();
+            await cleanup.WaitAsync(TimeSpan.FromSeconds(5));
+        }
     }
 
     [Fact]
@@ -131,6 +144,7 @@ public class BoundedWorkQueueTests
         using var stop = new CancellationTokenSource();
         var registered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var callbackStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var callbackFinished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var releaseCallback = new ManualResetEventSlim();
         var finishWork = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         queue.TryEnqueue(1).Should().BeTrue();
@@ -140,7 +154,7 @@ public class BoundedWorkQueueTests
             token.Register(() =>
             {
                 callbackStarted.TrySetResult();
-                releaseCallback.Wait();
+                callbackFinished.TrySetResult(releaseCallback.Wait(TimeSpan.FromSeconds(5)));
             });
             registered.SetResult();
             return finishWork.Task;
@@ -157,6 +171,7 @@ public class BoundedWorkQueueTests
             queue.TryEnqueue(2).Should().BeFalse();
 
             releaseCallback.Set();
+            (await callbackFinished.Task.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeTrue();
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             while (!queue.TryEnqueue(2)) await Task.Delay(10, limit.Token);
         }

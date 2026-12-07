@@ -28,10 +28,12 @@ public class SmtpEmailDeliveryTests
         Action missingContext = () => IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(null!, email, endpoint);
         Action missingEndpoint = () => IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(new DefaultHttpContext(), email, null!);
         Action missingResetContext = () => IdentityEmailDelivery.QueuePasswordResetCode<IdentityUser>(null!, email);
+        Action missingReserveContext = () => IdentityEmailDelivery.ReserveCallerAdmission(null!);
 
         missingContext.Should().Throw<ArgumentNullException>().WithParameterName("context");
         missingEndpoint.Should().Throw<ArgumentNullException>().WithParameterName("confirmationEndpoint");
         missingResetContext.Should().Throw<ArgumentNullException>().WithParameterName("context");
+        missingReserveContext.Should().Throw<ArgumentNullException>().WithParameterName("context");
         IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(new DefaultHttpContext(), "not-an-email", endpoint)
             .Should().Be(IdentityEmailAdmission.InvalidEmail);
         IdentityEmailDelivery.QueuePasswordResetCode<IdentityUser>(new DefaultHttpContext(), "not-an-email").Should().Be(IdentityEmailAdmission.InvalidEmail);
@@ -364,6 +366,22 @@ public class SmtpEmailDeliveryTests
         queue.TryEnqueue<IdentityUser>(http, email, endpoint).Should().BeFalse();
         http.Request.RouteValues.Clear();
         queue.TryEnqueue<IdentityUser>(http, email, endpoint).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Rejected_Direct_Enqueue_Should_Not_Consume_Caller_Quota()
+    {
+        var queue = new RegistrationEmailQueue();
+        var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
+        var http = new DefaultHttpContext();
+        var log = Substitute.For<IScopedLog>();
+        http.Features.Set(log);
+        queue.Requests.Complete();
+
+        for (var i = 0; i < 6; i++)
+            queue.TryEnqueue<IdentityUser>(http, $"rejected-{i}@example.test", endpoint).Should().BeFalse();
+
+        log.DidNotReceive().Add("IdentityMailSuppressionReason", "CallerLimit");
     }
 
     [Fact]

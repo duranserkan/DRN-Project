@@ -7,7 +7,13 @@ namespace DRN.Framework.Testing.Contexts.Mailpit;
 
 public sealed class MailpitInbox
 {
-    private static readonly HttpClient Client = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
+    private static readonly HttpClient Client = new(new SocketsHttpHandler
+    {
+        UseProxy = false,
+        AllowAutoRedirect = false,
+        PooledConnectionIdleTimeout = TimeSpan.FromMinutes(1),
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+    })
     {
         Timeout = TimeSpan.FromSeconds(10)
     };
@@ -41,7 +47,7 @@ public sealed class MailpitInbox
     {
         ArgumentOutOfRangeException.ThrowIfNegative(start);
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
-        var url = new Uri(WebAddress, $"api/v1/messages?start={start}&limit={limit}");
+        var url = new Uri(WebAddress, string.Create(CultureInfo.InvariantCulture, $"api/v1/messages?start={start}&limit={limit}"));
         var page = await Client.GetFromJsonAsync<MessagePage>(url, cancellationToken);
         return page?.Messages ?? throw new InvalidDataException("Mailpit returned an invalid message list.");
     }

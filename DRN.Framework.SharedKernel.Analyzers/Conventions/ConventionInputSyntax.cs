@@ -261,7 +261,11 @@ internal static class ConventionInputSyntax
         if (string.IsNullOrWhiteSpace(value)) return false;
         var path = value.Replace('\\', '/');
         return !path.StartsWith('/') && !path.Contains(':') && !path.Contains('\0') && !path.Contains('\r') && !path.Contains('\n') &&
-            path.Split('/').All(segment => !string.IsNullOrWhiteSpace(segment) && segment is not "." and not "..");
+            path.Split('/').All(segment =>
+            {
+                var trimmed = segment.Trim();
+                return trimmed.Length > 0 && trimmed is not "." and not "..";
+            });
     }
 
     internal static string? String(ExpressionSyntax expression, CancellationToken token)

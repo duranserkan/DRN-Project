@@ -43,7 +43,7 @@ test('keyboard activation switches panels and toggles raw exception details', as
             <li><button type="button" aria-controls="logpage" aria-pressed="false">Logs</button></li>
         </ul>
         <div id="stackpage" class="page">
-            <button type="button" class="showRawException" data-exceptionDetailId="exceptionDetail0"
+            <button type="button" class="showRawException"
                     aria-controls="exceptionDetail0" aria-expanded="false">Show exception details</button>
             <div id="exceptionDetail0" class="rawExceptionDetails" hidden><pre>Raw stack trace</pre></div>
         </div>

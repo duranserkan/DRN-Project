@@ -31,11 +31,12 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
     }
 
     document.addEventListener("click", event => {
+        if (!(event.target instanceof Element)) return;
         const button = event.target.closest("button");
         if (!button) return;
         if (button.matches(".expandCollapseButton")) {
             const expanded = button.getAttribute("aria-expanded") !== "true";
-            for (const part of button.closest(".frame").querySelectorAll(".collapsible")) part.hidden = !expanded;
+            for (const part of button.closest(".frame")?.querySelectorAll(".collapsible") ?? []) part.hidden = !expanded;
             button.textContent = expanded ? "-" : "+";
             button.setAttribute("aria-expanded", String(expanded));
             return;

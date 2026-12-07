@@ -20,6 +20,9 @@ internal sealed partial class ConventionFacts
     private HashSet<string>? _logicalPaths;
     private ConventionInput[]? _referenceInputs;
     internal ConventionInput[] ReferenceInputs => _referenceInputs ??= Records.Where(record => record.Kind == ConventionInputSyntax.ReferenceKind).ToArray();
+    private Dictionary<string, PortableExecutableReference>? _portableExecutableReferences;
+    internal IReadOnlyDictionary<string, PortableExecutableReference> PortableExecutableReferences =>
+        _portableExecutableReferences ??= BuildPortableExecutableReferences();
     private readonly Dictionary<INamespaceSymbol, string> _namespaceNames = [with(SymbolEqualityComparer.Default)];
     private readonly Dictionary<ISymbol, Location> _locations = [with(SymbolEqualityComparer.Default)];
     private readonly Dictionary<IAssemblySymbol, (string Role, string Namespace)> _assemblyRoles = [with(SymbolEqualityComparer.Default)];
@@ -380,7 +383,10 @@ internal sealed partial class ConventionFacts
     internal string? FeatureOwnerPrefix(ConventionOwner? local, INamedTypeSymbol entity)
     {
         if (Role(entity).Role != ConventionArchitecture.Domain || Owner(entity) is not { } source) return local?.NamespacePrefix;
-        if (local is null) return ConventionNames.OwnerNamespacePrefix(source.Domain, source.Subdomain, Project.DomainLayout == ConventionProject.FoldersLayout);
+        if (local is null)
+            return Project.DomainLayout.Length == 0
+                ? null
+                : ConventionNames.OwnerNamespacePrefix(source.Domain, source.Subdomain, Project.DomainLayout == ConventionProject.FoldersLayout);
         if (local.MatchesAcrossLayers(source)) return local.NamespacePrefix;
         var projected = local with { Domain = local.HasFolderDomain ? source.Domain : local.Domain, Subdomain = source.Subdomain };
         return projected.MatchesAcrossLayers(source) ? projected.NamespacePrefix : local.NamespacePrefix;
@@ -429,10 +435,11 @@ internal sealed partial class ConventionFacts
     {
         if (!IsLocal(type)) return null;
         string? agreed = null;
-        foreach (var reference in type.DeclaringSyntaxReferences)
+        var references = type.DeclaringSyntaxReferences;
+        for (var index = 0; index < references.Length; index++)
         {
             Cancellation.ThrowIfCancellationRequested();
-            var tree = reference.SyntaxTree;
+            var tree = references[index].SyntaxTree;
             if (IsGenerated(tree)) continue;
             if (LogicalDirectory(tree) is not { } directory) return null;
             if (directory.Length == 0) return null;
@@ -457,10 +464,11 @@ internal sealed partial class ConventionFacts
         INamedTypeSymbol type, string role, ConventionProject project)
     {
         (string Domain, string Subdomain, bool HasFolderDomain)? owner = null;
-        foreach (var reference in type.DeclaringSyntaxReferences)
+        var references = type.DeclaringSyntaxReferences;
+        for (var index = 0; index < references.Length; index++)
         {
             Cancellation.ThrowIfCancellationRequested();
-            var tree = reference.SyntaxTree;
+            var tree = references[index].SyntaxTree;
             if (IsGenerated(tree)) continue;
             if (LogicalDirectory(tree) is not { } directory) return null;
             if (directory.Length == 0) return null;
@@ -538,6 +546,19 @@ internal sealed partial class ConventionFacts
         Cancellation.ThrowIfCancellationRequested();
         _assemblyMetadata.Add(assembly, result);
         return result;
+    }
+
+    private Dictionary<string, PortableExecutableReference> BuildPortableExecutableReferences()
+    {
+        Cancellation.ThrowIfCancellationRequested();
+        var metadata = new Dictionary<string, PortableExecutableReference>(StringComparer.Ordinal);
+        foreach (var reference in Compilation.References)
+        {
+            Cancellation.ThrowIfCancellationRequested();
+            if (reference is PortableExecutableReference { FilePath: { } filePath } pe)
+                metadata.TryAdd(ConventionProject.NormalizeSeparators(filePath), pe);
+        }
+        return metadata;
     }
 
     internal Location AttributeLocation(AttributeData attribute, INamedTypeSymbol fallback) =>

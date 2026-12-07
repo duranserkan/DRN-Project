@@ -34,8 +34,11 @@ internal readonly record struct IdentityEmailDeliveryWarning(SmtpDeliveryStage? 
 public static class IdentityEmailDelivery
 {
     /// <summary>Charge this submission before account checks. The next queued message on this request uses that admission.</summary>
-    public static IdentityEmailAdmission ReserveCallerAdmission(HttpContext context) =>
-        context.RequestServices.GetRequiredService<RegistrationEmailQueue>().ReserveCaller(context);
+    public static IdentityEmailAdmission ReserveCallerAdmission(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.RequestServices.GetRequiredService<RegistrationEmailQueue>().ReserveCaller(context);
+    }
 
     /// <summary>Queues a confirmation link under the shared resend limits.</summary>
     public static IdentityEmailAdmission QueueRegistrationInstructions<TUser>(HttpContext context, string email, ApiEndpoint confirmationEndpoint)

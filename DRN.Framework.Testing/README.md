@@ -613,16 +613,18 @@ RabbitMQ defaults used when a test explicitly calls `RabbitMQContext.StartAsync(
 | `Username` | unset |
 | `Password` | unset |
 
-The default image/tag pair is resolved with `DefaultDigest`. Set `Digest` when a custom RabbitMQ image must also be immutable.
+The default image/tag pair is resolved with `DefaultDigest`. Set `Digest` when a custom RabbitMQ image must also be immutable. RabbitMQ is explicit: it is not started by `CreateClientAsync`, `BindExternalDependenciesAsync`, or PostgreSQL binding.
 
-| Mailpit property | Default |
-|------------------|---------|
-| `DefaultImage` | `axllent/mailpit` |
-| `DefaultVersion` | `v1.34.1` |
-| `DefaultDigest` | `sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d` |
+Mailpit defaults used when a test explicitly calls `ContainerContext.Mailpit.StartAsync()`:
+
+| Property | Default |
+|----------|---------|
+| `DefaultImage` | `"axllent/mailpit"` |
+| `DefaultVersion` | `"v1.34.1"` |
+| `DefaultDigest` | `"sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d"` |
 | `SmtpHostPort`, `WebHostPort` | `0` (dynamic loopback port) |
 
-RabbitMQ is explicit: it is not started by `CreateClientAsync`, `BindExternalDependenciesAsync`, or PostgreSQL binding.
+The default image/tag pair is resolved with `DefaultDigest`. Set `Digest` when a custom Mailpit image must also be immutable.
 
 ### Test Isolation Settings
 

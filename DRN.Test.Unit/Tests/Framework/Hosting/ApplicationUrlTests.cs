@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.Razor.TagHelpers;
 using Microsoft.AspNetCore.Routing;
+using NetEscapades.AspNetCore.SecurityHeaders;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting;
 
@@ -22,6 +23,8 @@ public class ApplicationUrlTests
     [DataInlineUnit("/api", "https://example.com/path", "https://example.com/path")]
     [DataInlineUnit("/api", "//example.com/path", "//example.com/path")]
     [DataInlineUnit("/api", "/\\example.com/path", "/\\example.com/path")]
+    [DataInlineUnit("/api", "~//example.com/path", "~//example.com/path")]
+    [DataInlineUnit("/api", "~/\\example.com/path", "~/\\example.com/path")]
     [DataInlineUnit("/api", "#section", "#section")]
     [DataInlineUnit("/api", "relative/path", "relative/path")]
     public void Application_Routes_Should_Preserve_Controller_Prefixes(string pathBase, string path, string expected)
@@ -122,6 +125,26 @@ public class ApplicationUrlTests
         new PageAnchorAspPageTagHelper { ViewContext = view }.Process(context, output);
 
         output.Attributes["aria-current"].Value.Should().Be("page");
+    }
+
+    [Theory]
+    [DataInlineUnit(null, true)]
+    [DataInlineUnit("", false)]
+    [DataInlineUnit("request-nonce", true)]
+    public void Nonce_TagHelper_Should_Omit_Empty_Nonces(string? nonce, bool expected)
+    {
+        var view = CreateViewContext("");
+        if (nonce != null) view.HttpContext.Items["NETESCAPADES_NONCE"] = nonce;
+        var output = new TagHelperOutput("script", [], (_, _) => Task.FromResult<TagHelperContent>(new DefaultTagHelperContent()));
+
+        new NonceTagHelper { ViewContext = view }.Process(new TagHelperContext([], new Dictionary<object, object>(), "nonce"), output);
+
+        output.Attributes.ContainsName("Nonce").Should().Be(expected);
+        if (expected)
+        {
+            var emitted = output.Attributes["Nonce"].Value.Should().BeOfType<string>().Which;
+            emitted.Should().NotBeEmpty().And.Be(nonce ?? view.HttpContext.GetNonce());
+        }
     }
 
     private static ViewContext CreateViewContext(string pathBase)

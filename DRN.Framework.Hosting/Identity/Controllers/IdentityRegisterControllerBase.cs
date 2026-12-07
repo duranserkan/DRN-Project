@@ -99,6 +99,9 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
 
     private async Task<bool> TryConfirmEmailAsync(string userId, string code, string? changedEmail)
     {
+        if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(code))
+            return false;
+
         var userManager = _signInManager.UserManager;
         if (await userManager.FindByIdAsync(userId) is not { } user)
             return false;

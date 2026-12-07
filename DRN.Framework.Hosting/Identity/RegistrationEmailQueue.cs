@@ -77,7 +77,7 @@ internal sealed class RegistrationEmailQueue
         return reservation;
     }
 
-    private string? AdmitCaller(string caller)
+    private string? CheckCallerAdmission(string caller)
     {
         if (_clock.GetElapsedTime(_windowStart) >= TimeSpan.FromMinutes(1))
         {
@@ -87,8 +87,17 @@ internal sealed class RegistrationEmailQueue
         var known = _callerAdmissions.TryGetValue(caller, out var count);
         if (count >= CallerLimit) return "CallerLimit";
         if (!known && _callerAdmissions.Count >= MaxCallersPerWindow) return "CallerWindowFull";
-        _callerAdmissions[caller] = count + 1;
         return null;
+    }
+
+    private void RecordCallerAdmission(string caller) =>
+        _callerAdmissions[caller] = _callerAdmissions.GetValueOrDefault(caller) + 1;
+
+    private string? AdmitCaller(string caller)
+    {
+        var suppression = CheckCallerAdmission(caller);
+        if (suppression == null) RecordCallerAdmission(caller);
+        return suppression;
     }
 
     internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint? endpoint) where TUser : class
@@ -106,12 +115,19 @@ internal sealed class RegistrationEmailQueue
             var reservation = TakeReservation(context);
             if (_pending.Count >= Capacity || reservation?.Admission == IdentityEmailAdmission.QueueUnavailable) return false;
             if (_pending.Contains(key)) return true;
+            string? caller = null;
             if (_tenantRouteParameter != null && string.IsNullOrWhiteSpace(tenant)) suppression = "MissingTenant";
-            else suppression = reservation == null ? AdmitCaller(RateLimitPartitionKeys.GetPreAuthPartitionKey(context)) : reservation.Suppression;
+            else if (reservation == null)
+            {
+                caller = RateLimitPartitionKeys.GetPreAuthPartitionKey(context);
+                suppression = CheckCallerAdmission(caller);
+            }
+            else suppression = reservation.Suppression;
             if (suppression == null)
             {
                 if (!Requests.TryEnqueue((origin, email, endpoint, key), static args => new Request<TUser>(args.origin, args.email, args.endpoint, args.key)))
                     return false;
+                if (caller != null) RecordCallerAdmission(caller);
                 _pending.Add(key);
                 return true;
             }
