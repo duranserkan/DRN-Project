@@ -230,7 +230,7 @@ message.Subject.Should().Be(expectedSubject);
 await inbox.ClearAsync();
 ```
 
-`GetMessagesAsync(start, limit)` pages through newest-first summaries. Full messages expose `Html` and `Text`. `ClearAsync()` removes every message in that inbox. The default image is `axllent/mailpit:v1.34.1`, pinned by multi-platform digest. Supply a matching `Digest` when overriding the image or tag.
+`GetMessagesAsync(start, limit)` pages through newest-first summaries. `WaitForMessageAsync(matches, timeout, cancellationToken)` polls across summary pages until a message matches or the deadline expires. Full messages expose `Html` and `Text`. `ClearAsync()` removes every message in that inbox. The default image is `axllent/mailpit:v1.34.1`, pinned by multi-platform digest. Supply a matching `Digest` when overriding the image or tag.
 
 ### Advanced Container Configuration
 
@@ -586,6 +586,8 @@ Usually set by `appsettings.Development.json`, environment variables, or config 
 
 #### Container Defaults
 
+Each settings instance captures the process image defaults at construction. Cloning PostgreSQL settings preserves that snapshot, including its image pin. Explicit digests use the OCI `algorithm:encoded` format. SHA-256 requires 64 lowercase hexadecimal characters and SHA-512 requires 128.
+
 PostgreSQL and RabbitMQ container usernames, and generated test usernames, carry personal-data classification for diagnostics. Container `HasUsername` flags remain visible as configuration-presence metadata.
 
 PostgreSQL defaults used by `ContainerContext.Postgres` and `LaunchExternalDependencies`:
@@ -611,9 +613,18 @@ RabbitMQ defaults used when a test explicitly calls `RabbitMQContext.StartAsync(
 | `Username` | unset |
 | `Password` | unset |
 
-The default image/tag pair is resolved with `DefaultDigest`. Set `Digest` when a custom RabbitMQ image must also be immutable.
+The default image/tag pair is resolved with `DefaultDigest`. Set `Digest` when a custom RabbitMQ image must also be immutable. RabbitMQ is explicit: it is not started by `CreateClientAsync`, `BindExternalDependenciesAsync`, or PostgreSQL binding.
 
-RabbitMQ is explicit: it is not started by `CreateClientAsync`, `BindExternalDependenciesAsync`, or PostgreSQL binding.
+Mailpit defaults used when a test explicitly calls `ContainerContext.Mailpit.StartAsync()`:
+
+| Property | Default |
+|----------|---------|
+| `DefaultImage` | `"axllent/mailpit"` |
+| `DefaultVersion` | `"v1.34.1"` |
+| `DefaultDigest` | `"sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d"` |
+| `SmtpHostPort`, `WebHostPort` | `0` (dynamic loopback port) |
+
+The default image/tag pair is resolved with `DefaultDigest`. Set `Digest` when a custom Mailpit image must also be immutable.
 
 ### Test Isolation Settings
 

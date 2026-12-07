@@ -777,6 +777,76 @@ public sealed class EntityConfigurationRefactoringTests
         (await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!)).Should().HaveCount(offered ? 1 : 0);
     }
 
+    [Theory]
+    [DataInlineUnit("Billing", "QA", null, true)]
+    [DataInlineUnit("QA", "QA", null, false)]
+    [DataInlineUnit("Billing", "Other", null, false)]
+    [DataInlineUnit("Billing", "Other", "QA", true)]
+    [DataInlineUnit("Billing", "QA", "Other", false)]
+    public async Task Modular_Domain_Namespace_Should_Require_A_Matching_Logical_Home_And_Canonical_Subdomain(
+        string alias, string physicalSubdomain, string? linkedSubdomain, bool offered)
+    {
+        using var workspace = new AdhocWorkspace();
+        var shared = AddDomainProject(workspace, "Sample.SharedKernel.Billing");
+        var sourcePath = $"Sample.SharedKernel.Billing/{physicalSubdomain}/Order/OrderEntity.cs";
+        var entity = shared.AddDocument("OrderEntity.cs", """
+            namespace Sample.Domain.Billing.QA.Order;
+            public class OrderEntity : DRN.Framework.SharedKernel.Domain.SourceKnownEntity { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
+            """, filePath: SourcePath(sourcePath));
+        var pathInput = linkedSubdomain is null ? "" : $"""
+            [assembly: DRN.Conventions.Path({SourcePathLiteral(sourcePath)}, LogicalPath = "{linkedSubdomain}/Order/OrderEntity.cs")]
+            """;
+        var inputs = entity.Project.AddAdditionalDocument("DrnConventionInputs.g.cs", $"""
+            [assembly: DRN.Conventions.Version("1")]
+            [assembly: DRN.Conventions.SubdomainAlias("{alias}", Subdomain = "Shipping")]
+            {pathInput}
+            """);
+        workspace.TryApplyChanges(inputs.Project.Solution).Should().BeTrue();
+
+        var infra = AddInfraProject(workspace, "Sample.Infra.Billing", shared.Id)
+            .AddDocument("QAContext.cs", """
+                namespace Sample.Infra.Billing.Databases.QA;
+                public class QAContext : DRN.Framework.EntityFramework.Context.DrnContext<QAContext>
+                {
+                    public QAContext() : base(null) { }
+                    public Microsoft.EntityFrameworkCore.DbSet<Sample.Domain.Billing.QA.Order.OrderEntity> Orders { get; set; }
+                }
+                """, filePath: SourcePath("Sample.Infra.Billing", "Databases", "QA", "QAContext.cs")).Project;
+        workspace.TryApplyChanges(infra.Solution).Should().BeTrue();
+
+        (await workspace.CurrentSolution.GetProject(shared.Id)!.GetCompilationAsync())!.AssertNoCompilerErrors();
+        (await workspace.CurrentSolution.GetProject(infra.Id)!.GetCompilationAsync())!.AssertNoCompilerErrors();
+        var actions = await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!, "OrderEntity");
+        if (offered)
+            actions.Should().ContainSingle().Which.Title.Should().Contain("Databases/QA/Configurations/OrderConfig.cs");
+        else
+            actions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Modular_Infra_Local_Entity_Should_Strip_Module_From_Domain_Namespace()
+    {
+        using var workspace = new AdhocWorkspace();
+        var infra = AddInfraProject(workspace, "Sample.Infra.Billing");
+        var entity = infra.AddDocument("User.cs", """
+            namespace Sample.Domain.Billing.QA;
+            public class User : DRN.Framework.SharedKernel.Domain.SourceKnownEntity { public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this); }
+            """, filePath: SourcePath("Sample.Infra.Billing", "Databases", "QA", "User.cs"));
+        var context = entity.Project.AddDocument("QAContext.cs", """
+            namespace Sample.Infra.Billing.Databases.QA;
+            public class QAContext : DRN.Framework.EntityFramework.Context.DrnContext<QAContext>
+            {
+                public QAContext() : base(null) { }
+                public Microsoft.EntityFrameworkCore.DbSet<Sample.Domain.Billing.QA.User> Users { get; set; }
+            }
+            """, filePath: SourcePath("Sample.Infra.Billing", "Databases", "QA", "QAContext.cs"));
+        workspace.TryApplyChanges(context.Project.Solution).Should().BeTrue();
+
+        (await workspace.CurrentSolution.GetProject(infra.Id)!.GetCompilationAsync())!.AssertNoCompilerErrors();
+        (await Actions(workspace.CurrentSolution.GetDocument(entity.Id)!))
+            .Should().ContainSingle().Which.Title.Should().Contain("Databases/QA/Configurations/UserConfig.cs");
+    }
+
     private static Project AddDomainProject(AdhocWorkspace workspace, string name = "Sample.Domain") =>
         workspace.AddProject(ProjectInfo.Create(ProjectId.CreateNewId(), VersionStamp.Create(),
                 name, name, LanguageNames.CSharp, filePath: SourcePath(name, name + ".csproj")))

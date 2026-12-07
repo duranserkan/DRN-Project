@@ -6,6 +6,7 @@ using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Scope;
+using static DRN.Test.Unit.Tests.Framework.Hosting.Identity.IdentityUnitTestSupport;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.BearerToken;
 using Microsoft.AspNetCore.Authorization;
@@ -16,7 +17,6 @@ using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Sample.Hosted.Controllers.User;
 using Sample.Hosted.Identity;
@@ -140,6 +140,7 @@ public class IdentityControllersUnitTests
         var confirmation = Substitute.For<IIdentityConfirmationService>();
         var admins = Substitute.For<IUserAdminRepository>();
         admins.IsInitialSetupCompleteAsync().Returns(false);
+        services.ServiceCollection.AddSingleton<RegistrationEmailQueue>();
         services.ServiceCollection.AddSingleton(CreateSignInManager(users));
         services.ServiceCollection.AddSingleton<IUserStore<SampleUser>>(store);
         services.ServiceCollection.AddSingleton(confirmation);
@@ -523,6 +524,32 @@ public class IdentityControllersUnitTests
         await signInManager.DidNotReceive().CreateUserPrincipalAsync(Arg.Any<SampleUser>());
     }
 
+    [Theory]
+    [DataInlineUnit(null, "valid")]
+    [DataInlineUnit("", "valid")]
+    [DataInlineUnit(" ", "valid")]
+    [DataInlineUnit("user-1", null)]
+    [DataInlineUnit("user-1", "")]
+    [DataInlineUnit("user-1", " ")]
+    public async Task ConfirmEmail_Should_Reject_Missing_Or_Blank_Query_Values_Without_Looking_Up_User(
+        DrnTestContextUnit services, string? userId, string? code)
+    {
+        using var users = CreateUserManager();
+        services.ServiceCollection.AddSingleton(CreateSignInManager(users));
+        services.ServiceCollection.AddSingleton(Substitute.For<IUserStore<SampleUser>>());
+        services.ServiceCollection.AddSingleton(Substitute.For<IIdentityConfirmationService>());
+        ScopeContext.InitializeForTest(services);
+        var controller = new BaseRegisterProbeController
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
+        };
+
+        var result = await controller.ConfirmEmail(userId!, code!, null);
+
+        result.Should().BeOfType<UnauthorizedHttpResult>();
+        await users.DidNotReceive().FindByIdAsync(Arg.Any<string>());
+    }
+
     private static void AssertValidationProblem400Metadata(Type controllerType, string methodName)
     {
         var method = controllerType.GetMethod(methodName);
@@ -531,17 +558,6 @@ public class IdentityControllersUnitTests
             attr.StatusCode == StatusCodes.Status400BadRequest && attr.Type == typeof(ValidationProblemDetails));
     }
 
-    private static UserManager<SampleUser> CreateUserManager(IdentityOptions? options = null,
-        params IPasswordValidator<SampleUser>[] passwordValidators) => Substitute.For<UserManager<SampleUser>>(
-        Substitute.For<IUserStore<SampleUser>>(), Options.Create(options ?? new IdentityOptions()), new PasswordHasher<SampleUser>(),
-        Array.Empty<IUserValidator<SampleUser>>(), passwordValidators,
-        new UpperInvariantLookupNormalizer(), new IdentityErrorDescriber(), Substitute.For<IServiceProvider>(),
-        NullLogger<UserManager<SampleUser>>.Instance);
-
-    private static SignInManager<SampleUser> CreateSignInManager(UserManager<SampleUser> users) => Substitute.For<SignInManager<SampleUser>>(
-        users, Substitute.For<IHttpContextAccessor>(), Substitute.For<IUserClaimsPrincipalFactory<SampleUser>>(),
-        Options.Create(new IdentityOptions()), NullLogger<SignInManager<SampleUser>>.Instance,
-        Substitute.For<IAuthenticationSchemeProvider>(), Substitute.For<IUserConfirmation<SampleUser>>());
 
     private sealed class BaseRegisterProbeController : IdentityRegisterControllerBase<SampleUser>
     {

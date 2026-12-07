@@ -12,6 +12,9 @@ namespace DRN.Framework.Hosting.Identity.Services;
 /// <summary>Password recovery shared by Identity API actions and browser forms.</summary>
 public static class IdentityPasswordRecovery
 {
+    public const int MaxResetCodeLength = 8192;
+    public const int MaxNewPasswordLength = 1024;
+
     public static async Task SendCodeAsync<TUser>(HttpContext context, UserManager<TUser> users, IEmailSender<TUser> sender, string? email)
         where TUser : class
     {
@@ -57,8 +60,10 @@ public static class IdentityPasswordRecovery
     {
         ArgumentNullException.ThrowIfNull(users);
         ArgumentNullException.ThrowIfNull(newPassword);
-        if (!IdentityApiHelper.IsValidEmail(email) || string.IsNullOrWhiteSpace(resetCode))
+        if (!IdentityApiHelper.IsValidEmail(email) || string.IsNullOrWhiteSpace(resetCode) || resetCode.Length > MaxResetCodeLength)
             return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
+        if (newPassword.Length > MaxNewPasswordLength)
+            return IdentityResult.Failed(new IdentityError { Code = "PasswordTooLong", Description = $"Passwords must be at most {MaxNewPasswordLength} characters." });
         var user = await FindConfirmedUserAsync(users, email);
         if (user == null) return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
 

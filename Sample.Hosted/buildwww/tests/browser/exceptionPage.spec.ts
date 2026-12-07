@@ -9,14 +9,21 @@ const stylesheet = fileURLToPath(
 test('Enter and Space toggle one frame once and preserve the other frame', async ({ page }) => {
     await page.setContent(`
         <div id="stackpage" class="page">
-            <div id="frame1"><button type="button" class="expandCollapseButton" data-frameId="frame1" aria-expanded="false">+</button>
-                <div class="source"><div class="collapsible">First context</div></div></div>
-            <div id="frame2"><button type="button" class="expandCollapseButton" data-frameId="frame2" aria-expanded="false">+</button>
-                <div class="source"><div class="collapsible">Second context</div></div></div>
+            <ul>
+                <li id="frame1" class="frame">
+                    <button type="button" class="expandCollapseButton" aria-expanded="false" aria-label="Toggle source code context">+</button>
+                    <div class="source"><ol class="collapsible" hidden><li><span>First context</span></li></ol></div>
+                </li>
+                <li id="frame2" class="frame">
+                    <button type="button" class="expandCollapseButton" aria-expanded="false" aria-label="Toggle source code context">+</button>
+                    <div class="source"><ol class="collapsible" hidden><li><span>Second context</span></li></ol></div>
+                </li>
+            </ul>
         </div>`);
     await page.addStyleTag({ path: stylesheet });
     await page.addScriptTag({ path: script });
     const toggle = page.locator('#frame2 button');
+    await expect(page.getByText('Second context')).toBeHidden();
     await toggle.focus();
     await page.keyboard.press('Enter');
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
@@ -36,11 +43,11 @@ test('keyboard activation switches panels and toggles raw exception details', as
             <li><button type="button" aria-controls="logpage" aria-pressed="false">Logs</button></li>
         </ul>
         <div id="stackpage" class="page">
-            <button type="button" class="showRawException" data-exceptionDetailId="exceptionDetail0"
+            <button type="button" class="showRawException"
                     aria-controls="exceptionDetail0" aria-expanded="false">Show exception details</button>
-            <div id="exceptionDetail0" class="rawExceptionDetails"><pre>Raw stack trace</pre></div>
+            <div id="exceptionDetail0" class="rawExceptionDetails" hidden><pre>Raw stack trace</pre></div>
         </div>
-        <div id="logpage" class="page">Request logs</div>`);
+        <div id="logpage" class="page" hidden>Request logs</div>`);
     await page.addStyleTag({ path: stylesheet });
     await page.addScriptTag({ path: script });
 

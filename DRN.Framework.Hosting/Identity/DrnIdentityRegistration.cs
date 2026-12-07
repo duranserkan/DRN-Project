@@ -1,3 +1,4 @@
+using DRN.Framework.Hosting.Endpoints;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -7,6 +8,20 @@ namespace DRN.Framework.Hosting.Identity;
 
 public static class DrnIdentityRegistration
 {
+    public static IdentityBuilder AddConfirmedIdentityApiEndpoints<TUser>(this IServiceCollection services, ApiEndpoint confirmationEndpoint)
+        where TUser : class, new() => services.AddConfirmedIdentityApiEndpoints<TUser, DrnSignInManager<TUser>>(confirmationEndpoint);
+
+    public static IdentityBuilder AddConfirmedIdentityApiEndpoints<TUser, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TSignInManager>(
+        this IServiceCollection services, ApiEndpoint confirmationEndpoint)
+        where TUser : class, new() where TSignInManager : DrnSignInManager<TUser>
+    {
+        IdentityEmailDelivery.RegisterFallbackWithConfirmationViews<TUser>(services, confirmationEndpoint);
+        var identity = services.AddDrnIdentityApiEndpoints<TUser, TSignInManager>(DrnIdentityDefaults.ApplyDefaults);
+        services.AddConfirmedEmailAuthentication<TUser>();
+        services.AddDrnIdentityMfaPolicies();
+        return identity;
+    }
+
     /// <summary>Register Identity API services with DRN sign-in behavior and request diagnostics.</summary>
     public static IdentityBuilder AddDrnIdentityApiEndpoints<TUser>(this IServiceCollection services, Action<IdentityOptions>? configure = null)
         where TUser : class, new() => services.AddDrnIdentityApiEndpoints<TUser, DrnSignInManager<TUser>>(configure);

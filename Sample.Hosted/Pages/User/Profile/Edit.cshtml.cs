@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Identity;
 using Sample.Application.Services.SampleIdentity;
+using Sample.Hosted.Extensions;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace Sample.Hosted.Pages.User.Profile;
@@ -27,9 +28,7 @@ public class ProfileEditModel(IUserProfileService service, SignInManager<SampleU
 
         if (!result.IdentityResult.Succeeded)
         {
-            foreach (var error in result.IdentityResult.Errors)
-                ModelState.AddModelError(string.Empty, error.Description);
-
+            this.AddIdentityErrors(result.IdentityResult);
             return Page();
         }
 

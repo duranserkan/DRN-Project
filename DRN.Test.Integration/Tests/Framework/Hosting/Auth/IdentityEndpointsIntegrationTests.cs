@@ -245,8 +245,9 @@ public class IdentityEndpointsIntegrationTests
     }
 
     [Theory]
-    [DataInline]
-    public async Task Anonymous_Recovery_Should_Return_Empty_Ok_When_A_Custom_Sender_Fails(DrnTestContext context)
+    [DataInline(true)]
+    [DataInline(false)]
+    public async Task Anonymous_Recovery_Should_Return_Empty_Ok_When_A_Custom_Sender_Fails(DrnTestContext context, bool missingAccountResend)
     {
         var deliveryStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseDelivery = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -276,13 +277,20 @@ public class IdentityEndpointsIntegrationTests
         {
             foreach (var recipient in new[] { confirmedEmail, unconfirmedEmail, $"missing-{Guid.NewGuid():N}@example.com" })
             {
-                using var forgot = await client.PostAsJsonAsync(identity.PasswordController.Forgot.RoutePattern!, new ForgotPasswordRequest { Email = recipient });
-                using var resend = await client.PostAsJsonAsync(identity.RegisterController.ResendConfirmationEmail.RoutePattern!,
-                    new ResendConfirmationEmailRequest { Email = recipient }).WaitAsync(TimeSpan.FromSeconds(10));
-                forgot.StatusCode.Should().Be(HttpStatusCode.OK);
-                resend.StatusCode.Should().Be(HttpStatusCode.OK);
-                (await forgot.Content.ReadAsStringAsync()).Should().BeEmpty();
-                (await resend.Content.ReadAsStringAsync()).Should().BeEmpty();
+                var known = recipient == confirmedEmail || recipient == unconfirmedEmail;
+                if (known || !missingAccountResend)
+                {
+                    using var forgot = await client.PostAsJsonAsync(identity.PasswordController.Forgot.RoutePattern!, new ForgotPasswordRequest { Email = recipient });
+                    forgot.StatusCode.Should().Be(HttpStatusCode.OK);
+                    (await forgot.Content.ReadAsStringAsync()).Should().BeEmpty();
+                }
+                if (known || missingAccountResend)
+                {
+                    using var resend = await client.PostAsJsonAsync(identity.RegisterController.ResendConfirmationEmail.RoutePattern!,
+                        new ResendConfirmationEmailRequest { Email = recipient }).WaitAsync(TimeSpan.FromSeconds(10));
+                    resend.StatusCode.Should().Be(HttpStatusCode.OK);
+                    (await resend.Content.ReadAsStringAsync()).Should().BeEmpty();
+                }
             }
             await deliveryStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
         }
@@ -290,9 +298,7 @@ public class IdentityEndpointsIntegrationTests
         {
             releaseDelivery.TrySetException(new System.Net.Mail.SmtpException("Relay unavailable"));
         }
-        application.Services.GetRequiredService<RegistrationEmailQueue>().Requests.Complete();
-        var worker = application.Services.GetServices<IHostedService>().OfType<RegistrationEmailWorker>().Single();
-        await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+        await PageTestHelper.DrainRegistrationEmailWorkerAsync(application.Services);
         await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), confirmedEmail, Arg.Any<string>());
         await sender.DidNotReceive().SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), Arg.Is<string>(address => address != confirmedEmail), Arg.Any<string>());
         await sender.Received(1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), unconfirmedEmail, Arg.Any<string>());

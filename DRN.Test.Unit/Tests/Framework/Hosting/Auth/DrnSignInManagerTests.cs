@@ -79,7 +79,7 @@ public class DrnSignInManagerTests
 
         services.Where(service => service.ServiceType == users.ServiceType).Should().Equal(originalUsers, users);
         services.Where(service => service.ServiceType == roles.ServiceType).Should().Equal(originalRoles, roles);
-        services.Last(service => service.ServiceType == typeof(SignInManager<IdentityUser>)).ImplementationType.Should().Be(typeof(TestSignInManager));
+        services.Last(service => service.ServiceType == typeof(SignInManager<IdentityUser>)).ImplementationType.Should().Be<TestSignInManager>();
     }
 
     [Fact]

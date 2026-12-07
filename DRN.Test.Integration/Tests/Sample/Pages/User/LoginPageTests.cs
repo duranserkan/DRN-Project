@@ -8,7 +8,6 @@ using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using Sample.Domain.SampleIdentity.Users;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
-using DRN.Test.Integration.Tests.Sample.Controller.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 
 namespace DRN.Test.Integration.Tests.Sample.Pages.User;
@@ -89,16 +88,15 @@ public class LoginPageTests
     [DataInline]
     public async Task Login_Page_Should_Record_Failed_Password_Attempts_For_Lockout(DrnTestContext context)
     {
-        var inbox = await context.ContainerContext.Mailpit.StartAsync();
-        var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
-        var identity = Get.Endpoint.User.Identity;
-        var endpoints = new AuthenticationEndpoints(inbox, identity.LoginController.Login.RoutePattern!, identity.RegisterController.Register.RoutePattern!);
+        using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
         var registerRequest = new RegisterRequest
         {
             Email = $"lockout-{Guid.NewGuid():N}@example.com",
             Password = CredentialsProvider.Credentials.Password
         };
-        await AuthenticationHelper.RegisterUserAsync(client, registerRequest, endpoints);
+        using (var seed = context.ApplicationContext.GetCreatedApplication<SampleProgram>()!.Services.CreateScope())
+            await PageTestHelper.CreateConfirmedUserAsync(seed.ServiceProvider.GetRequiredService<UserManager<SampleUser>>(),
+                registerRequest.Email, registerRequest.Password);
 
         var antiforgeryToken = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Login);
         for (var i = 0; i < 3; i++)

@@ -14,7 +14,7 @@ public sealed class IdentityConfirmationOptions
     /// <summary>Subject of confirmation messages sent by the Razor email sender.</summary>
     public string Subject { get; set; } = "Confirm your email";
 
-    /// <summary>Local sign-in destination. Defaults to the host's MFA login URL when available.</summary>
+    /// <summary>Local sign-in destination. Use ~ for the application root. Defaults to the host's MFA login URL when available.</summary>
     public string? SignInUrl { get; set; }
 
     /// <summary>Local registration recovery destination. Defaults to the built-in resend form when enabled.</summary>

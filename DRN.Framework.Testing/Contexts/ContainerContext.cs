@@ -10,6 +10,8 @@ namespace DRN.Framework.Testing.Contexts;
 public sealed class ContainerContext(DrnTestContext testContext) : IDisposable
 {
     private readonly List<DockerContainer> _isolatedContainers = [];
+    private readonly Lock _gate = new();
+    private bool _disposed;
 
     /// <summary>
     /// Intentionally made public to allow extension methods to support more containers
@@ -22,12 +24,30 @@ public sealed class ContainerContext(DrnTestContext testContext) : IDisposable
     /// <summary>
     /// Intentionally made public to allow extension methods to support more containers
     /// </summary>
-    public void AddContainer(DockerContainer container) => _isolatedContainers.Add(container);
+    public void AddContainer(DockerContainer container)
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _isolatedContainers.Add(container);
+        }
+    }
 
     public async Task BindExternalDependenciesAsync()
     {
         await TestContext.ContainerContext.Postgres.ApplyMigrationsAsync();
     }
 
-    public void Dispose() => Task.WaitAll(_isolatedContainers.Select(c => c.DisposeAsync().AsTask()).ToArray());
+    public void Dispose()
+    {
+        DockerContainer[] containers;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            containers = [.. _isolatedContainers];
+            _isolatedContainers.Clear();
+        }
+        Task.WaitAll(containers.Select(container => container.DisposeAsync().AsTask()).ToArray());
+    }
 }

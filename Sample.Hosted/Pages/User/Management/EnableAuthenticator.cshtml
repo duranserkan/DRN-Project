@@ -6,19 +6,27 @@
     ViewData[Get.ViewDataKeys.MainContentLayoutOptions] = options;
 }
 
-@if (Model.HasRecoveryCodes)
+@if (Model.SetupCompleted)
 {
-    <p>Save these recovery codes in a safe place:</p>
-
-    <ul class="list-group list-group-flush lh-1">
-        @foreach (var recoveryCode in Model.RecoveryCodes)
-        {
-            <li class="list-group-item">@recoveryCode</li>
-        }
-    </ul>
+    var returnUrl = Model.HasRecoveryCodes ? null : Url.Page(Get.Page.User.Management.EnableAuthenticator);
+    if (Model.HasRecoveryCodes)
+    {
+        <p>Save these recovery codes in a safe place:</p>
+        <ul class="list-group list-group-flush lh-1">
+            @foreach (var recoveryCode in Model.RecoveryCodes)
+            {
+                <li class="list-group-item">@recoveryCode</li>
+            }
+        </ul>
+    }
+    else
+    {
+        <p>Your authenticator is enabled. To get recovery codes, sign in with your authenticator.
+            On the Enable Authenticator page, enter a fresh code and select <strong>Verify</strong>.</p>
+    }
 
     <div class="col-auto mt-3">
-        <a asp-page="@Get.Page.User.Login" class="btn btn-secondary">Login</a>
+        <a asp-page="@Get.Page.User.Login" asp-route-returnUrl="@returnUrl" class="btn btn-secondary">Sign in</a>
     </div>
 }
 else

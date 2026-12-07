@@ -28,7 +28,21 @@ public static class WebApplicationBuilderExtensions
         if (options.MailpitContainerSettings is { } settings)
         {
             var container = MailpitContext.BuildContainer(settings, reuse: true);
-            await container.StartAsync();
+            try { await container.StartAsync(); }
+            catch
+            {
+                try { await container.DisposeAsync(); }
+                catch (Exception cleanupFailure)
+                {
+                    try
+                    {
+                        scopedLog?.Add("MailpitCleanupFailure.Type", cleanupFailure.GetType().FullName ?? cleanupFailure.GetType().Name);
+                        scopedLog?.Add("MailpitCleanupFailure.Stack", cleanupFailure.StackTrace ?? string.Empty);
+                    }
+                    catch (Exception) { /* Preserve the startup failure if the diagnostic sink also fails. */ }
+                }
+                throw;
+            }
             var inbox = new MailpitInbox(container);
             var sender = builder.Configuration[$"{SmtpEmailSettings.Section}:FromAddress"];
             builder.Configuration.AddInMemoryCollection(inbox.SmtpConfiguration(sender));

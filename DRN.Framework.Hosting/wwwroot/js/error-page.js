@@ -2,82 +2,52 @@
 This file is licensed to you under the MIT license.
 Source code in this file is derived from https://github.com/dotnet/aspnetcore/blob/v11.0.0/src/Middleware/Diagnostics/src/DeveloperExceptionPage/
 
-http://localhost:5998/_content/DRN.Framework.Hosting/js/error-page.js
 */
 
 (function (document) {
     "use strict";
 
-    function setHidden(elements, hidden) {
-        for (const el of elements) {
-            el.hidden = hidden;
-        }
+    function showLogs(page) {
+        const data = document.getElementById("exception-log-data");
+        if (!data) return;
+        JSONEditor.ace.config.setDefaultValue("session", "useWorker", false);
+        const editor = new JSONEditor(page, { mode: "code", onEditable: () => false });
+        editor.set(JSON.parse(data.textContent));
+        page.querySelector("button.jsoneditor-repair")?.remove();
+        data.remove();
     }
 
-    function toggleHidden(elements) {
-        let visible = false;
-        for (const el of elements) {
-            el.hidden = !el.hidden;
-            visible = visible || !el.hidden;
+    function selectPage(button, page) {
+        const previous = document.querySelector('#header button[aria-pressed="true"]');
+        if (previous === button) return;
+        if (previous) {
+            const previousPage = document.getElementById(previous.getAttribute("aria-controls"));
+            if (previousPage) previousPage.hidden = true;
+            previous.setAttribute("aria-pressed", "false");
         }
-        return visible;
+        page.hidden = false;
+        button.setAttribute("aria-pressed", "true");
+        if (page.id === "logpage") showLogs(page);
     }
 
-    function toggleFrame(button) {
-        const frameId = button.getAttribute("data-frameId");
-        const frameEl = frameId ? document.getElementById(frameId) : null;
-        if (!frameEl) {
+    document.addEventListener("click", event => {
+        if (!(event.target instanceof Element)) return;
+        const button = event.target.closest("button");
+        if (!button) return;
+        if (button.matches(".expandCollapseButton")) {
+            const expanded = button.getAttribute("aria-expanded") !== "true";
+            for (const part of button.closest(".frame")?.querySelectorAll(".collapsible") ?? []) part.hidden = !expanded;
+            button.textContent = expanded ? "-" : "+";
+            button.setAttribute("aria-expanded", String(expanded));
             return;
         }
-
-        const expanded = toggleHidden(frameEl.querySelectorAll(".source .collapsible"));
-        button.textContent = expanded ? "-" : "+";
-        button.setAttribute("aria-expanded", String(expanded));
-    }
-
-    setHidden(document.querySelectorAll(".rawExceptionDetails"), true);
-    setHidden(document.querySelectorAll(".collapsible"), true);
-    setHidden(document.querySelectorAll(".page"), true);
-    setHidden(document.querySelectorAll("#stackpage"), false);
-
-    for (const button of document.querySelectorAll(".expandCollapseButton")) {
-        button.addEventListener("click", function () {
-            toggleFrame(this);
-        });
-    }
-
-    for (const button of document.querySelectorAll("#header button")) {
-        button.addEventListener("click", function () {
-            const previous = document.querySelector('#header button[aria-pressed="true"]');
-            if (previous === this) {
-                return;
-            }
-            if (previous) {
-                const previousPage = document.getElementById(previous.getAttribute("aria-controls") || "");
-                if (previousPage) {
-                    previousPage.hidden = true;
-                }
-                previous.setAttribute("aria-pressed", "false");
-            }
-
-            const nextPage = document.getElementById(this.getAttribute("aria-controls") || "");
-            if (nextPage) {
-                nextPage.hidden = false;
-            }
-            this.setAttribute("aria-pressed", "true");
-        });
-    }
-
-    for (const button of document.querySelectorAll(".showRawException")) {
-        button.addEventListener("click", function () {
-            const detailId = this.getAttribute("data-exceptionDetailId");
-            const detailEl = detailId ? document.getElementById(detailId) : null;
-            if (!detailEl) {
-                return;
-            }
-
-            const expanded = toggleHidden([detailEl]);
-            this.setAttribute("aria-expanded", String(expanded));
-        });
-    }
+        const id = button.getAttribute("aria-controls");
+        const target = id && document.getElementById(id);
+        if (!target) return;
+        if (button.matches("#header button")) selectPage(button, target);
+        else if (button.matches(".showRawException")) {
+            target.hidden = !target.hidden;
+            button.setAttribute("aria-expanded", String(!target.hidden));
+        }
+    });
 })(window.document);

@@ -222,10 +222,6 @@ public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoring
         return new(repository, constructed, ns, domain.ServiceName, relative, path);
     }
 
-    private static bool HasGlobalReference(Project project, ProjectId targetId) =>
-        project.ProjectReferences.Any(reference => reference.ProjectId == targetId &&
-            (reference.Aliases.IsEmpty || reference.Aliases.Contains("global", StringComparer.Ordinal)));
-
     private static bool HasNestedForwarder(Compilation compilation, string ownerNamespace, string name,
         INamedTypeSymbol serviceBase, IMethodSymbol operation, CancellationToken token)
     {
@@ -320,7 +316,7 @@ public sealed class RepositoryMethodServiceRefactoringProvider : CodeRefactoring
                    assembly.Identity.Equals(available.ContainingAssembly.Identity));
     }
 
-    private sealed record DomainServicePreflight(Project Project, INamedTypeSymbol SourceService, OwnerKey Owner,
+    private sealed record DomainServicePreflight(Project Project, INamedTypeSymbol SourceService, OwnerIdentity Owner,
         string EntityName, string RepositoryName, string ServiceName);
     private sealed record TargetPlanBase(INamedTypeSymbol Repository, INamedTypeSymbol Constructed,
         string Namespace, string Name, string RelativePath, string FullPath);

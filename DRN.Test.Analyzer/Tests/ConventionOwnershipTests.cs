@@ -1,10 +1,37 @@
+extern alias SharedKernelAnalyzers;
 using DRN.Framework.SharedKernel.Analyzers.Conventions;
+using ConventionNames = SharedKernelAnalyzers::DRN.Framework.SharedKernel.Analyzers.Conventions.ConventionNames;
 using static DRN.Test.Analyzer.Tests.ClassificationTestFixture;
 
 namespace DRN.Test.Analyzer.Tests;
 
 public sealed class ConventionOwnershipTests
 {
+    [Fact]
+    public void Malformed_Layout_Should_Identify_The_Property_Without_Inferring_Ownership()
+    {
+        var compilation = Compilation("""
+            namespace Sample.Domain.QA;
+            public class Category : DRN.Framework.SharedKernel.Domain.AggregateRoot
+            {
+                public override DRN.Framework.SharedKernel.Domain.Dto ToDto() => new(this);
+            }
+            """, "Category.cs").WithAssemblyName("Sample.Domain");
+        var project = ConventionProject.Create("Sample.Domain", "Sample.Domain", "Sample.Domain", "Folder");
+        var facts = new ConventionFacts(compilation, project, new([], []), AnalyzerTestCompilation.EmptyOptionsProvider, CancellationToken.None);
+        var type = compilation.GetTypeByMetadataName("Sample.Domain.QA.Category")!;
+        facts.Owner(type).Should().BeNull();
+        ConventionOwnershipAnalysis.Analyze(facts);
+        ConventionAggregateRepositoryAnalysis.Analyze(facts);
+        facts.Diagnostics.Should().ContainSingle(diagnostic => diagnostic.Id == "DRNCONVENTIONINPUT001" &&
+            diagnostic.GetMessage().Contains("DrnDomainLayout"));
+        facts.Diagnostics.Should().NotContain(diagnostic => diagnostic.Id.StartsWith("DRNOWNERSHIP") || diagnostic.Id.StartsWith("DRNREPOSITORY"));
+        var metadata = ConventionNames.ParseReferenceMetadata("Sample.Domain",
+            [KeyValuePair.Create(ConventionNames.DomainLayoutMetadataKey, "Folder")]);
+        metadata.ErrorProperty.Should().Be("DrnDomainLayout");
+        metadata.ErrorProblem.Should().Be("malformed");
+    }
+
     [Theory]
     [DataInlineUnit("Application", "QA", "Services.QA", "Services/QA", null)]
     [DataInlineUnit("Hosted", "QA", "Controllers.QA", "Controllers/QA", null)]

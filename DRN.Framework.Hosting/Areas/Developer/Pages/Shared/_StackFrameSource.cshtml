@@ -1,0 +1,39 @@
+@model DRN.Framework.Hosting.Middlewares.ExceptionHandler.Utils.Models.StackFrameSourceCodeInfo
+@{
+    var context = Model.ContextCode as IReadOnlyCollection<string> ?? Model.ContextCode.ToArray();
+    var before = Model.PreContextCode as IReadOnlyCollection<string> ?? Model.PreContextCode.ToArray();
+    var after = Model.PostContextCode as IReadOnlyCollection<string> ?? Model.PostContextCode.ToArray();
+}
+@if (Model.Line != 0 && context.Count > 0)
+{
+    if (before.Count > 0 || after.Count > 0)
+    {
+        <button type="button" class="expandCollapseButton" aria-expanded="false" aria-label="Toggle source code context">+</button>
+    }
+    <div class="source">
+        @if (before.Count > 0)
+        {
+            <ol start="@Model.PreContextLine" class="collapsible" hidden>
+                @foreach (var line in before)
+                {
+                    <li><span>@line</span></li>
+                }
+            </ol>
+        }
+        <ol start="@Model.Line" class="highlight">
+            @foreach (var line in context)
+            {
+                <li><span>@line</span></li>
+            }
+        </ol>
+        @if (after.Count > 0)
+        {
+            <ol start="@(Model.Line + context.Count)" class="collapsible" hidden>
+                @foreach (var line in after)
+                {
+                    <li><span>@line</span></li>
+                }
+            </ol>
+        }
+    </div>
+}

@@ -4,6 +4,7 @@ internal static class ConventionOwnershipAnalysis
 {
     internal static void Analyze(ConventionFacts facts)
     {
+        if (facts.Project.DomainLayout.Length == 0) return;
         foreach (var type in facts.Types)
         {
             facts.Cancellation.ThrowIfCancellationRequested();
@@ -157,7 +158,7 @@ internal static class ConventionOwnershipAnalysis
                 missingPlacement = true;
                 continue;
             }
-            var directoryConflict = expectedDirectory is not null && placement.Value.Directory != expectedDirectory;
+            var directoryConflict = expectedDirectory is not null && placement != expectedDirectory;
             if (!directoryConflict && !namespaceConflict) continue;
             (conflicts ??= []).Add(ConventionBoundaryAnalysis.PartLocation(type, reference, facts.Cancellation));
         }

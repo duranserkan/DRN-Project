@@ -4,6 +4,7 @@ internal static class ConventionAggregateRepositoryAnalysis
 {
     internal static void Analyze(ConventionFacts facts)
     {
+        if (facts.Project.DomainLayout.Length == 0) return;
         var contracts = new ContractIndex(facts);
         AnalyzeDomainAggregateContracts(facts, contracts);
         AnalyzeContextRepositories(facts, contracts);
@@ -261,7 +262,7 @@ internal static class ConventionAggregateRepositoryAnalysis
                 if (facts.IsGenerated(tree) || facts.HasInvalidPath(tree)) continue;
                 var placement = facts.LogicalDirectory(tree);
                 if (placement is null) continue; // Ownership analysis reports missing logical paths.
-                var current = placement.Value.Directory;
+                var current = placement;
                 if (directory is not null && !string.Equals(directory, current, StringComparison.Ordinal)) return false;
                 directory = current;
             }

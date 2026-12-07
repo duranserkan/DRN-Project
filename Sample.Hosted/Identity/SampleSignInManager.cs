@@ -12,6 +12,6 @@ public sealed class SampleSignInManager(DrnSignInManagerServices<SampleUser> ser
         if (config.InitialSystemAdminEmail != null && config.IsInitialAdminEmail(await UserManager.GetEmailAsync(user)) &&
             await UserManager.IsEmailConfirmedAsync(user) &&
             await CanSignInAsync(user) && !await UserManager.IsLockedOutAsync(user))
-            await admins.GrantInitialSystemAdminAsync(user);
+            await admins.GrantInitialSystemAdminAsync(user, Context.RequestAborted);
     }
 }

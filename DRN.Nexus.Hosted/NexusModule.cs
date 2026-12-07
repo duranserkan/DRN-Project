@@ -7,6 +7,7 @@ using DRN.Nexus.Hosted.Settings;
 using DRN.Nexus.Infra;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace DRN.Nexus.Hosted;
 
@@ -14,30 +15,23 @@ public static class NexusModule
 {
     public static IServiceCollection AddNexusHostedServices(this IServiceCollection services, IAppSettings settings)
     {
-        IdentityEmailDelivery.RegisterFallbackWithConfirmationViews<NexusUser>(services, Get.Endpoint.User.Identity.RegisterController.ConfirmEmail);
+        services.TryAddSingleton(settings);
         services
             .AddNexusInfraServices()
             .AddNexusApplicationServices()
             .Configure<FormOptions>(options => options.MultipartBodyLengthLimit = 1000 * 1024) // size limit
             //.ConfigureCookieAuthenticationOptions(settings) //todo: update with nexus implementation
-            .AddDrnIdentityApiEndpoints<NexusUser>(ConfigureIdentity(settings));
+            .AddConfirmedIdentityApiEndpoints<NexusUser>(Get.Endpoint.User.Identity.RegisterController.ConfirmEmail);
         //.AddPersonalDataProtection<>() //todo: enable personal data protection
 
-        services.AddConfirmedEmailAuthentication<NexusUser>();
-        services.AddDrnIdentityMfaPolicies();
+        services.AddOptions<IdentityOptions>().Configure<NexusIdentityConfig>((options, config) =>
+        {
+            options.SignIn.RequireConfirmedAccount = config.RequireConfirmedAccount;
+            options.SignIn.RequireConfirmedPhoneNumber = config.RequireConfirmedPhoneNumber;
+        });
         services.Configure<DrnApiErrorOptions>(options => options.PathPrefixes = ["/Api"]);
         services.AddServicesWithAttributes();
 
         return services;
     }
-
-
-    private static Action<IdentityOptions> ConfigureIdentity(IAppSettings settings) => options =>
-    {
-        IdentitySettings.ApplyDefaults(options);
-
-        var config = settings.Get<NexusIdentityConfig>("Identity") ?? new NexusIdentityConfig();
-        options.SignIn.RequireConfirmedAccount = config.RequireConfirmedAccount;
-        options.SignIn.RequireConfirmedPhoneNumber = config.RequireConfirmedPhoneNumber;
-    };
 }

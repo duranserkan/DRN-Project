@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Utils.Auth;
 using Microsoft.AspNetCore.Authentication;
@@ -64,7 +65,7 @@ public class CookieMfaRenewalTests
         ClaimsPrincipal renewed;
         if (explicitRefresh)
         {
-            httpContext.Request.Headers.Cookie = $"{cookieOptions.Cookie.Name}={cookieOptions.TicketDataFormat.Protect(ticket)}";
+            httpContext.Request.Headers.Cookie = PageTestHelper.CookieHeader(cookieOptions, ticket);
             signInManager.Context = httpContext;
             await signInManager.RefreshSignInAsync(user);
             httpContext.Response.Headers.SetCookie.ToString().Should().NotBeNullOrEmpty();

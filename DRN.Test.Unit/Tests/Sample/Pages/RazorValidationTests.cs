@@ -2,13 +2,13 @@ using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Framework.Utils.Scope;
+using static DRN.Test.Unit.Tests.Framework.Hosting.Identity.IdentityUnitTestSupport;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.WebUtilities;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Sample.Application.Services.SampleIdentity;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
@@ -131,7 +131,7 @@ public class RazorValidationTests
                 new Claim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaSetupRequired)
             ], IdentityConstants.ApplicationScheme))
         };
-        var page = new EnableAuthenticator(signIn, users)
+        var page = new EnableAuthenticator(signIn, users, services.GetRequiredService<IOptions<AuthorizationOptions>>(), claims)
         {
             QrCodeVerify = new QrCodeVerifyModel { Code = "123-456" },
             PageContext = new PageContext { HttpContext = http }
@@ -177,7 +177,8 @@ public class RazorValidationTests
                 new Claim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaSetupRequired)
             ], IdentityConstants.ApplicationScheme))
         };
-        var page = new EnableAuthenticator(signIn, users) { PageContext = new PageContext { HttpContext = http } };
+        var page = new EnableAuthenticator(signIn, users, services.GetRequiredService<IOptions<AuthorizationOptions>>(), claims)
+            { PageContext = new PageContext { HttpContext = http } };
 
         var result = await page.OnGetAsync();
         if (!persisted)
@@ -230,7 +231,7 @@ public class RazorValidationTests
                 new Claim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaSetupRequired)
             ], IdentityConstants.ApplicationScheme))
         };
-        var page = new EnableAuthenticator(signIn, users)
+        var page = new EnableAuthenticator(signIn, users, services.GetRequiredService<IOptions<AuthorizationOptions>>(), claims)
         {
             QrCodeVerify = new QrCodeVerifyModel { Code = "123 456" },
             PageContext = new PageContext { HttpContext = http }
@@ -244,16 +245,6 @@ public class RazorValidationTests
         await signIn.DidNotReceive().SignOutAsync();
     }
 
-    private static UserManager<SampleUser> CreateUserManager() => Substitute.For<UserManager<SampleUser>>(
-        Substitute.For<IUserStore<SampleUser>>(), Options.Create(new IdentityOptions()), new PasswordHasher<SampleUser>(),
-        Array.Empty<IUserValidator<SampleUser>>(), Array.Empty<IPasswordValidator<SampleUser>>(),
-        new UpperInvariantLookupNormalizer(), new IdentityErrorDescriber(), Substitute.For<IServiceProvider>(),
-        NullLogger<UserManager<SampleUser>>.Instance);
-
-    private static SignInManager<SampleUser> CreateSignInManager(UserManager<SampleUser> users) => Substitute.For<SignInManager<SampleUser>>(
-        users, Substitute.For<IHttpContextAccessor>(), Substitute.For<IUserClaimsPrincipalFactory<SampleUser>>(),
-        Options.Create(new IdentityOptions()), NullLogger<SignInManager<SampleUser>>.Instance,
-        Substitute.For<IAuthenticationSchemeProvider>(), Substitute.For<IUserConfirmation<SampleUser>>());
 
     private sealed class ValidationPageModel : PageModel;
 }

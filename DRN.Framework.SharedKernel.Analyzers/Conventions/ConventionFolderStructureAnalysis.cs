@@ -7,7 +7,7 @@ internal static class ConventionFolderStructureAnalysis
     internal static void Analyze(ConventionFacts facts)
     {
         if (facts.Project.DomainLayout.Length == 0) return;
-        if (facts.Project.Role != ConventionArchitecture.Domain) return;
+        if (facts.Project.Role != ConventionArchitecture.Domain || !ConventionProject.IsNamespace(facts.Project.RootNamespace)) return;
 
         var foldersLayout = facts.Project.DomainLayout == ConventionProject.FoldersLayout;
         var rootIdentityEnums = CollectRootIdentityEnums(facts);
@@ -16,8 +16,7 @@ internal static class ConventionFolderStructureAnalysis
         foreach (var type in facts.Types)
         {
             facts.Cancellation.ThrowIfCancellationRequested();
-            var isDomainRole = facts.Role(type).Role == ConventionArchitecture.Domain;
-            InspectType(scan, type, isDomainRole);
+            InspectType(scan, type);
         }
 
         InspectGroupingFolderFilesWithoutTypes(facts, scan.MinTypeDepth);
@@ -46,16 +45,16 @@ internal static class ConventionFolderStructureAnalysis
         internal bool HasFallbackPopulatedSubdomain { get; set; }
     }
 
-    private static void InspectType(DomainFolderScan scan, INamedTypeSymbol type, bool isDomainRole)
+    private static void InspectType(DomainFolderScan scan, INamedTypeSymbol type)
     {
         foreach (var reference in type.DeclaringSyntaxReferences)
         {
             scan.Facts.Cancellation.ThrowIfCancellationRequested();
-            InspectTypePart(scan, type, reference, isDomainRole);
+            InspectTypePart(scan, type, reference);
         }
     }
 
-    private static void InspectTypePart(DomainFolderScan scan, INamedTypeSymbol type, SyntaxReference reference, bool isDomainRole)
+    private static void InspectTypePart(DomainFolderScan scan, INamedTypeSymbol type, SyntaxReference reference)
     {
         var facts = scan.Facts;
         var tree = reference.SyntaxTree;
@@ -63,20 +62,19 @@ internal static class ConventionFolderStructureAnalysis
         var placement = facts.LogicalDirectory(tree);
         if (placement is null)
         {
-            if (isDomainRole && !scan.HasFallbackPopulatedSubdomain &&
+            if (!scan.HasFallbackPopulatedSubdomain &&
                 !IsAllowedRootIdentityType(facts, type, scan.RootIdentityEnums) &&
                 facts.Owner(type) is not null)
                 scan.HasFallbackPopulatedSubdomain = true;
             return;
         }
-        var relativeDirectory = placement.Value.Directory;
+        var relativeDirectory = placement;
         var segments = relativeDirectory.Length == 0
             ? Array.Empty<string>()
             : relativeDirectory.Split('/', StringSplitOptions.RemoveEmptyEntries);
         var partLocation = ConventionBoundaryAnalysis.PartLocation(type, reference, facts.Cancellation);
-        if (ValidateDomainTypeDepth(scan, type, relativeDirectory, segments, partLocation, isDomainRole)) return;
+        if (ValidateDomainTypeDepth(scan, type, relativeDirectory, segments, partLocation)) return;
         if (ValidateSharedPlacement(facts, type, segments, scan.FoldersLayout, partLocation)) return;
-        if (!isDomainRole) return;
 
         var domain = scan.FoldersLayout ? segments[0] : facts.Project.DefaultDomain;
         var subdomain = scan.FoldersLayout ? segments[1] : segments[0];
@@ -84,11 +82,11 @@ internal static class ConventionFolderStructureAnalysis
     }
 
     private static bool ValidateDomainTypeDepth(DomainFolderScan scan, INamedTypeSymbol type, string relativeDirectory,
-        string[] segments, Location partLocation, bool isDomainRole)
+        string[] segments, Location partLocation)
     {
         if (segments.Length == 0)
         {
-            if (!isDomainRole || !IsAllowedRootIdentityType(scan.Facts, type, scan.RootIdentityEnums))
+            if (!IsAllowedRootIdentityType(scan.Facts, type, scan.RootIdentityEnums))
                 ConventionBoundaryAnalysis.Report(scan.Facts, ConventionDiagnosticDescriptors.DomainFolderStructure,
                     type, partLocation, type.Name, RootPlacementMessage(scan.FoldersLayout));
             return true;
@@ -153,7 +151,7 @@ internal static class ConventionFolderStructureAnalysis
             if (facts.IsGenerated(tree) || facts.HasInvalidPath(tree)) continue;
             var placement = facts.LogicalDirectory(tree);
             if (placement is null) continue;
-            var relativeDirectory = placement.Value.Directory;
+            var relativeDirectory = placement;
             if (relativeDirectory.Length == 0 ||
                 DirectoryDepth(relativeDirectory.AsSpan()) >= minTypeDepth) continue;
             if (tree.GetRoot(facts.Cancellation) is not CompilationUnitSyntax root) continue;
@@ -163,7 +161,7 @@ internal static class ConventionFolderStructureAnalysis
                 Location.Create(tree, root.Span),
                 ImmutableDictionary<string, string?>.Empty.Add(ConventionInputSyntax.TargetField, fileName),
                 fileName,
-                $"grouping folder '{placement.Value.Directory}' may contain only folders; keep zero-type files such as Usings.cs at the project root"));
+                $"grouping folder '{placement}' may contain only folders; keep zero-type files such as Usings.cs at the project root"));
         }
     }
 

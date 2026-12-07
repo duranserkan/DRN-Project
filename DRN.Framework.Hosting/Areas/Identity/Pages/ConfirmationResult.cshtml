@@ -1,16 +1,13 @@
 @page
 @using DRN.Framework.Hosting.Identity
-@using DRN.Framework.Hosting.Middlewares
-@using DRN.Framework.Hosting.Extensions
-@inject MfaRedirectionOptions Redirection
-@inject Microsoft.Extensions.Options.IOptions<IdentityConfirmationOptions> Confirmation
 @model DRN.Framework.Hosting.Areas.Identity.Pages.ConfirmationResultModel
 @{
     Layout = "/Areas/Identity/Pages/Shared/_ConfirmationLayout.cshtml";
     var title = Model.Confirmed ? "Email confirmed" : "This link couldn’t confirm your email";
     ViewData["Title"] = title;
-    var login = Confirmation.Value.SignInUrl ?? Redirection.LoginUrl;
-    var hasLogin = Url.IsLocalUrl(login);
+    var login = IdentityConfirmationTemplate.GetSignInUrl(HttpContext);
+    var hasLogin = login != null;
+    var resend = Url.IsLocalUrl(Model.ResendUrl) ? Model.ResendUrl : null;
 }
 <h1 id="error-title" class="h2 mb-0">@title</h1>
 <p class="my-4 text-body-secondary">
@@ -25,22 +22,22 @@
     else
     {
         <text>The link may be incomplete or expired.</text>
-        if (Model.ResendUrl == null)
+        if (resend == null)
         {
             <text> @(hasLogin ? "Sign in to request a fresh confirmation email." : "Request a fresh confirmation email from the application.")</text>
         }
     }
 </p>
-@if (Model.ResendUrl != null || hasLogin)
+@if (resend != null || hasLogin)
 {
     <div class="d-flex flex-wrap gap-2">
-        @if (Model.ResendUrl != null)
+        @if (resend != null)
         {
-            <a class="btn btn-primary px-3 py-2" href="@Model.ResendUrl">Resend confirmation email</a>
+            <a class="btn btn-primary px-3 py-2" href="@resend">Resend confirmation email</a>
         }
         @if (hasLogin)
         {
-            <a class="btn @(Model.ResendUrl == null ? "btn-primary" : "btn-outline-secondary") px-3 py-2" href="@HttpContext.Request.ApplicationUrl(login)">Continue to sign in</a>
+            <a class="btn @(resend == null ? "btn-primary" : "btn-outline-secondary") px-3 py-2" href="@login">Continue to sign in</a>
         }
     </div>
 }

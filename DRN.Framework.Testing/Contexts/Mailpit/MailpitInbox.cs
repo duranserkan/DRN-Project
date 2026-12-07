@@ -7,7 +7,16 @@ namespace DRN.Framework.Testing.Contexts.Mailpit;
 
 public sealed class MailpitInbox
 {
-    private static readonly HttpClient Client = new();
+    private static readonly HttpClient Client = new(new SocketsHttpHandler
+    {
+        UseProxy = false,
+        AllowAutoRedirect = false,
+        PooledConnectionIdleTimeout = TimeSpan.FromMinutes(1),
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(10)
+    };
 
     internal MailpitInbox(MailpitContainer container)
     {
@@ -38,7 +47,7 @@ public sealed class MailpitInbox
     {
         ArgumentOutOfRangeException.ThrowIfNegative(start);
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
-        var url = new Uri(WebAddress, $"api/v1/messages?start={start}&limit={limit}");
+        var url = new Uri(WebAddress, string.Create(CultureInfo.InvariantCulture, $"api/v1/messages?start={start}&limit={limit}"));
         var page = await Client.GetFromJsonAsync<MessagePage>(url, cancellationToken);
         return page?.Messages ?? throw new InvalidDataException("Mailpit returned an invalid message list.");
     }
@@ -46,9 +55,29 @@ public sealed class MailpitInbox
     public async Task<MailpitMessage> GetMessageAsync(string id, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        if (id is "." or "..") throw new ArgumentException("Expected a Mailpit message ID.", nameof(id));
         var url = new Uri(WebAddress, $"api/v1/message/{Uri.EscapeDataString(id)}");
         return await Client.GetFromJsonAsync<MailpitMessage>(url, cancellationToken)
                ?? throw new InvalidDataException("Mailpit returned an invalid message.");
+    }
+
+    public async Task<MailpitMessageSummary> WaitForMessageAsync(Func<MailpitMessageSummary, bool> matches,
+        TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(matches);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(timeout);
+        while (true)
+        {
+            const int pageSize = 50;
+            for (var start = 0; ; start += pageSize)
+            {
+                var page = await GetMessagesAsync(start, pageSize, deadline.Token);
+                if (page.FirstOrDefault(matches) is { } message) return message;
+                if (page.Count < pageSize) break;
+            }
+            await Task.Delay(50, deadline.Token);
+        }
     }
 
     public async Task ClearAsync(CancellationToken cancellationToken = default)
@@ -69,7 +98,7 @@ public class MailpitMessageSummary
     [Personal]
     public MailpitAddress? From { get; init; }
     [Personal]
-    public required MailpitAddress[] To { get; init; }
+    public MailpitAddress[] To { get => field; init => field = value ?? []; } = [];
     [Sensitive]
     public required string Subject { get; init; }
 }

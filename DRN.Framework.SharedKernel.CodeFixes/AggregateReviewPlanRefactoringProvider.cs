@@ -115,8 +115,7 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
         var infraInfo = ConventionGenerationPreflight.ReadProject(infra);
         if (infraInfo.Role != "Infra" || !ValidNamespace(infraInfo.Namespace) ||
             !infraInfo.Layout.TryResolveTargetOwner(target.Owner, out var infraOwner) ||
-            !infra.ProjectReferences.Any(reference => reference.ProjectId == target.Domain.Id &&
-                (reference.Aliases.IsEmpty || reference.Aliases.Contains("global", StringComparer.Ordinal))) ||
+            !HasGlobalReference(infra, target.Domain.Id) ||
             infra.FilePath is null || !TryFullPath(infra.FilePath, out var infraPath)) return;
         var infraInputs = await ReadProjectInputs(infra, token);
         if (infraInputs is null || UsesSubdomainAlias(infraInputs.Root, infraOwner.Subdomain, token)) return;
@@ -131,7 +130,7 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
             type.AllInterfaces.Any(item => Same(item, contract)) &&
             IsContextNamespace(type.ContainingNamespace.ToDisplayString(), ownerPrefix, legacyPrefix)).ToArray();
         var selections = contexts.Length == 0 ? new INamedTypeSymbol?[] { null } : contexts.Cast<INamedTypeSymbol?>();
-        var project = new InfraPlanProject(infra, infraPath, infraInfo.Namespace, infraOwner, compilation, types, infraInputs);
+        var project = new InfraPlanProject(infra, infraPath, infraInfo.Namespace, infraOwner, compilation, infraInputs);
         foreach (var selected in selections)
         {
             var plan = await TryCreatePlanForContextAsync(target, project, evidence, selected, token);
@@ -152,33 +151,30 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
         if (selected is not null && contextNamespace != infra.Namespace + "." + ConventionNames.Databases + "." + infra.Owner.NamespacePrefix)
             return null;
         var contextSymbol = selected?.ToDisplayString() ?? contextNamespace + "." + contextName;
-        if (!IsContextSelectionCompatible(infra, target.Owner, selected, contextNamespace, contextName, token))
+        if (!IsContextSelectionCompatible(infra, selected, contextNamespace, contextName, token))
             return null;
-        var contextDocument = await ResolveEditableContextHomeAsync(infra.Project, selected, token);
-        if (selected is not null && contextDocument is null) return null;
-        var contextEvidence = await TryCollectContextEvidenceAsync(infra.Project, infra.Directory, selected, token);
-        if (contextEvidence is null) return null;
-        var contextPath = ResolveContextPlanSourcePath(infra, selected, contextDocument,
-            contextName, contextSymbol, token);
+        var source = await TryCollectContextEvidenceAsync(infra.Project, infra.Directory, selected, token);
+        if (source is null) return null;
+        var contextPath = ResolveContextPlanSourcePath(infra, selected, source.Value.Home, contextName, token);
         if (contextPath is null) return null;
         var planName = target.Entity.Name + "." + contextName + ".aggregate-review.md";
         var planPath = Path.Combine(Path.GetDirectoryName(contextPath)!, planName);
         if (!SafeDestination(infra.Directory, planPath) ||
             WorkspaceDestinationConflict(target.Domain.Solution, planPath, infra.Project.Id, token)) return null;
-        return BuildAggregatePlan(target, infra, (contextSymbol, selected is null, contextPath), planPath, evidence, contextEvidence);
+        return BuildAggregatePlan(target, infra, (contextSymbol, selected is null, contextPath), planPath, evidence, source.Value.Evidence);
     }
 
-    private static bool IsContextSelectionCompatible(InfraPlanProject infra, OwnerKey targetOwner,
-        INamedTypeSymbol? selected, string contextNamespace, string contextName, CancellationToken token)
+    private static bool IsContextSelectionCompatible(InfraPlanProject infra, INamedTypeSymbol? selected,
+        string contextNamespace, string contextName, CancellationToken token)
     {
         if (selected is null)
             return !ConventionGenerationPreflight.SymbolCollision(infra.Compilation, contextNamespace, contextName, token);
-        return IsSelectedContextCompatible(infra, targetOwner, selected);
+        var owner = infra.Owner;
+        return ConventionNames.IsConventionalContextName(selected.Name, owner.Domain, owner.Subdomain, owner.HasFolderDomain);
     }
 
     private static string? ResolveContextPlanSourcePath(InfraPlanProject infra,
-        INamedTypeSymbol? selected, Document? contextDocument, string contextName,
-        string contextSymbol, CancellationToken token)
+        INamedTypeSymbol? selected, Document? contextDocument, string contextName, CancellationToken token)
     {
         var ownerPath = infra.Owner.NamespacePrefix.Replace('.', Path.DirectorySeparatorChar);
         var contextPath = contextDocument?.FilePath ?? Path.Combine(infra.Directory, ConventionNames.Databases, ownerPath, contextName + ".cs");
@@ -187,43 +183,28 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
         var expectedDirectory = ConventionNames.Databases + "/" + infra.Owner.NamespacePrefix.Replace('.', '/');
         if (Path.GetRelativePath(infra.Directory, Path.GetDirectoryName(contextPath)!).Replace('\\', '/') != expectedDirectory) return null;
         if (selected is not null && !HasLogicalHome(infra.Project, selected, expectedDirectory, infra.Inputs.Root, token)) return null;
-        if (selected is null && (infra.Types.Any(type => string.Equals(CodeFixSymbolFacts.MetadataName(type), contextSymbol, StringComparison.OrdinalIgnoreCase)) ||
-                !SafeDocumentDestination(infra.Project, infra.Directory, contextPath, token))) return null;
+        if (selected is null && !SafeDocumentDestination(infra.Project, infra.Directory, contextPath, token)) return null;
         return contextPath;
     }
 
-    private static bool IsSelectedContextCompatible(InfraPlanProject infra, OwnerKey targetOwner, INamedTypeSymbol selected)
-    {
-        var owner = infra.Owner;
-        return owner.MatchesAcrossLayers(targetOwner) &&
-            ConventionNames.IsConventionalContextName(selected.Name, owner.Domain, owner.Subdomain, owner.HasFolderDomain);
-    }
-
-    private static async Task<Document?> ResolveEditableContextHomeAsync(Project infra, INamedTypeSymbol? selected,
-        CancellationToken token)
-    {
-        var contextTree = selected?.DeclaringSyntaxReferences.FirstOrDefault()?.SyntaxTree;
-        var contextDocument = contextTree is null ? null : infra.GetDocument(contextTree);
-        if (selected is null) return null;
-        if (contextDocument?.FilePath is null || contextDocument.GetLinkedDocumentIds().Length != 0) return null;
-        return await ClassificationEdit.FindEditableRoot(contextDocument,
-            selected.DeclaringSyntaxReferences[0].Span.Start, token) is null ? null : contextDocument;
-    }
-
-    private static async Task<string?> TryCollectContextEvidenceAsync(Project infra, string infraDirectory,
+    private static async Task<(Document? Home, string Evidence)?> TryCollectContextEvidenceAsync(Project infra, string infraDirectory,
         INamedTypeSymbol? selected, CancellationToken token)
     {
+        if (selected is null) return (null, string.Empty);
+        if (selected.DeclaringSyntaxReferences.IsDefaultOrEmpty) return null;
         var contextEvidence = new StringBuilder();
-        if (selected is null) return contextEvidence.ToString();
+        Document? home = null;
         string? contextDirectory = null;
         foreach (var reference in selected.DeclaringSyntaxReferences)
         {
+            token.ThrowIfCancellationRequested();
             var part = infra.GetDocument(reference.SyntaxTree);
             if (part?.FilePath is null || part.GetLinkedDocumentIds().Length != 0 ||
                 !TryFullPath(part.FilePath, out var partPath) ||
                 !ConventionGenerationPreflight.IsUnderDirectory(partPath, infraDirectory) ||
                 await ClassificationEdit.FindEditableRoot(part, reference.Span.Start, token) is null)
                 return null;
+            home ??= part;
             var partDirectory = Path.GetDirectoryName(partPath);
             if (contextDirectory is null) contextDirectory = partDirectory;
             else if (!string.Equals(contextDirectory, partDirectory, ConventionGenerationPreflight.RootComparison))
@@ -231,7 +212,7 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
             contextEvidence.AppendLine("Context source SHA-256: " + Fingerprint(await part.GetTextAsync(token)) + "; " + EscapeMarkdown(partPath));
         }
         contextEvidence.AppendLine("Context declared attributes: " + string.Join("; ", selected.GetAttributes().Select(attribute => EscapeMarkdown(attribute.ToString()))));
-        return contextEvidence.ToString();
+        return (home, contextEvidence.ToString());
     }
 
     private static Plan? BuildAggregatePlan(AggregateTarget target, InfraPlanProject infra,
@@ -265,14 +246,14 @@ public sealed class AggregateReviewPlanRefactoringProvider : CodeRefactoringProv
         return new(root, evidence);
     }
 
-    private sealed record InfraPlanProject(Project Project, string ProjectPath, string Namespace, OwnerKey Owner, Compilation Compilation,
-        INamedTypeSymbol[] Types, ParsedInputs Inputs)
+    private sealed record InfraPlanProject(Project Project, string ProjectPath, string Namespace, OwnerIdentity Owner, Compilation Compilation,
+        ParsedInputs Inputs)
     {
         internal string Directory { get; } = Path.GetDirectoryName(ProjectPath)!;
     }
 
     private sealed record AggregateTarget(Project Domain, Compilation DomainCompilation, string DomainPath,
-        ParsedInputs DomainInputs, INamedTypeSymbol Entity, string EntityName, OwnerKey Owner);
+        ParsedInputs DomainInputs, INamedTypeSymbol Entity, string EntityName, OwnerIdentity Owner);
 
     private sealed record ParsedInputs(CompilationUnitSyntax Root, string Evidence);
 

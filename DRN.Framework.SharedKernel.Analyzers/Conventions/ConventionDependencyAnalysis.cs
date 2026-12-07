@@ -5,7 +5,7 @@ internal static class ConventionDependencyAnalysis
     internal static void Analyze(ConventionFacts facts)
     {
         if (facts.Diagnostics.Any(diagnostic => diagnostic.Descriptor == ConventionDiagnosticDescriptors.InvalidInput)) return;
-        var references = facts.Records.Where(record => record.Kind == ConventionInputSyntax.ReferenceKind).ToArray();
+        var references = facts.ReferenceInputs;
         var inventories = references.Where(record =>
             record.Identity == ConventionInputSyntax.InventoryIdentity &&
             record.Get(ConventionInputSyntax.StageField) == ConventionInputSyntax.CompleteStage).ToArray();
@@ -28,13 +28,7 @@ internal static class ConventionDependencyAnalysis
         ConventionFacts facts, ConventionInput[] references)
     {
         var result = new List<(IAssemblySymbol, ConventionProject)>();
-        var metadata = new Dictionary<string, PortableExecutableReference>(StringComparer.Ordinal);
-        foreach (var reference in facts.Compilation.References)
-        {
-            facts.Cancellation.ThrowIfCancellationRequested();
-            if (reference is PortableExecutableReference { FilePath: { } filePath } pe)
-                metadata.TryAdd(ConventionProject.NormalizeSeparators(filePath), pe);
-        }
+        var metadata = facts.PortableExecutableReferences;
         var (byProject, byOriginalProject) = IndexResolvedReferences(facts, references);
         var matched = new List<(int Index, ConventionInput Record)>();
         foreach (var declared in references.Where(record =>
@@ -79,7 +73,7 @@ internal static class ConventionDependencyAnalysis
     private static bool TryAppendMatchedAssemblies(ConventionFacts facts, ConventionInput declared,
         Dictionary<string, List<(int Index, ConventionInput Record)>> byProject,
         Dictionary<string, List<(int Index, ConventionInput Record)>> byOriginalProject,
-        Dictionary<string, PortableExecutableReference> metadata,
+        IReadOnlyDictionary<string, PortableExecutableReference> metadata,
         List<(int Index, ConventionInput Record)> matched,
         List<(IAssemblySymbol Assembly, ConventionProject Project)> result)
     {

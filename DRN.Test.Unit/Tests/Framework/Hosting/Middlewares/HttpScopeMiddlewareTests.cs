@@ -75,6 +75,26 @@ public class HttpScopeMiddlewareTests
     }
 
     [Theory]
+    [DataInlineUnit]
+    public async Task LogQueryParams_Should_Ignore_Null_And_Blank_Names(DrnTestContextUnit services)
+    {
+        new LogQueryParamsAttribute(null!).Names.Should().BeEmpty();
+        var attribute = new LogQueryParamsAttribute("", " ", null!, "ID");
+        attribute.Names.Should().Equal("ID");
+
+        var http = new DefaultHttpContext();
+        http.Request.QueryString = new QueryString("?=secret&id=42&code=private");
+        http.SetEndpoint(new RouteEndpoint(static _ => Task.CompletedTask, RoutePatternFactory.Parse("/reports"), 0,
+            new EndpointMetadataCollection(attribute), "reports"));
+        var log = new ScopedLog(services.GetRequiredService<IAppSettings>(), DiagnosticTestSupport.Sanitizer());
+        ScopeContext.InitializeForTest(services, scopedLog: log);
+
+        await HttpScopeMiddleware.CaptureRoutedQueryAsync(http, _ => Task.CompletedTask);
+
+        log.GetLogs()["Request_QueryString"].Should().Be("=&id=42&code=");
+    }
+
+    [Theory]
     [DataInlineUnit('x', 1024)]
     [DataInlineUnit('é', 512)]
     public async Task Scoped_Query_Should_Limit_Oversized_Input_Before_Parsing(DrnTestContextUnit services, char character, int length)

@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Claims;
+using DRN.Test.Utils.Testing;
 using DRN.Framework.Hosting.Identity;
 using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
@@ -63,7 +64,7 @@ public class MfaRevocationTests
             var principal = await signIn.CreateUserPrincipalAsync(user);
             ((ClaimsIdentity)principal.Identity!).AddClaim(new Claim("amr", "mfa"));
             var ticket = new AuthenticationTicket(principal, properties, IdentityConstants.ApplicationScheme);
-            return $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}";
+            return PageTestHelper.CookieHeader(options, ticket);
         }
 
         var original = await IssueCookieAsync();
@@ -124,7 +125,7 @@ public class MfaRevocationTests
         var properties = new AuthenticationProperties { IssuedUtc = forwardSignIn ? now.AddHours(-2) : now, ExpiresUtc = now.AddHours(1) };
         var ticket = new AuthenticationTicket(await signIn.CreateUserPrincipalAsync(user), properties, IdentityConstants.ApplicationScheme);
         using var request = new HttpRequestMessage(HttpMethod.Get, Get.Endpoint.User.Identity.ManagementController.GetInfo.RoutePattern);
-        request.Headers.Add(HeaderNames.Cookie, $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}");
+        request.Headers.Add(HeaderNames.Cookie, PageTestHelper.CookieHeader(options, ticket));
 
         using var response = await client.SendAsync(request);
 
@@ -143,7 +144,7 @@ public class MfaRevocationTests
         DrnTestContext context, bool enrolled)
     {
         var issuedAt = DateTimeOffset.UtcNow;
-        var clock = new ControlledTimeProvider(issuedAt);
+        var clock = new TestTimeProvider(issuedAt);
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services =>
             {
@@ -197,7 +198,7 @@ public class MfaRevocationTests
         DrnTestContext context, string operation, bool rotatesStamp)
     {
         var issuedAt = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-        var clock = new ControlledTimeProvider(issuedAt);
+        var clock = new TestTimeProvider(issuedAt);
         var interval = TimeSpan.FromMinutes(5);
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services =>
@@ -250,7 +251,7 @@ public class MfaRevocationTests
                 {
                     IssuedUtc = issuedAt.AddMinutes(-31), ExpiresUtc = issuedAt.AddMinutes(29)
                 }, IdentityConstants.ApplicationScheme);
-                var cookieHeader = $"{cookie.Cookie.Name}={cookie.TicketDataFormat.Protect(slidingTicket)}";
+                var cookieHeader = PageTestHelper.CookieHeader(cookie, slidingTicket);
                 await AssertSlidingCookieResponseAsync(client, cookieHeader, cookie.Cookie.Name!, confirmed: true);
                 user.EmailConfirmed = false;
                 (await manager.UpdateAsync(user)).Succeeded.Should().BeTrue();
@@ -356,7 +357,7 @@ public class MfaRevocationTests
             {
                 IssuedUtc = issuedAt, ExpiresUtc = issuedAt.AddHours(1)
             }, IdentityConstants.ApplicationScheme);
-            http.Request.Headers.Cookie = $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}";
+            http.Request.Headers.Cookie = PageTestHelper.CookieHeader(options, ticket);
             var result = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
             return result.Succeeded;
         }
@@ -366,9 +367,4 @@ public class MfaRevocationTests
         }
     }
 
-    private sealed class ControlledTimeProvider(DateTimeOffset utcNow) : TimeProvider
-    {
-        public DateTimeOffset UtcNow { get; set; } = utcNow;
-        public override DateTimeOffset GetUtcNow() => UtcNow;
-    }
 }

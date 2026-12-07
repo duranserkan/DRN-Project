@@ -5,18 +5,9 @@ namespace DRN.Framework.SharedKernel.Analyzers.Conventions;
 
 // Represents resolved ownership identity by (AssemblyName, Domain, Subdomain) and project layout metadata.
 internal sealed record ConventionOwner(string AssemblyName, string Domain, string Subdomain, string Role, string RoleNamespace,
-    bool HasFolderDomain = false, string Module = "")
+    bool HasFolderDomain = false, string Module = "") : ConventionNames.OwnerIdentity(Domain, Subdomain, HasFolderDomain, Module)
 {
-    internal string NamespacePrefix => ConventionNames.OwnerNamespacePrefix(Domain, Subdomain, HasFolderDomain);
     internal string DisplayName => HasFolderDomain ? Domain + "/" + Subdomain : Subdomain;
-
-    internal bool SameOwner(ConventionOwner other) =>
-        ConventionNames.SameOwner(Domain, Subdomain, other.Domain, other.Subdomain);
-
-    internal bool MatchesAcrossLayers(ConventionOwner other) =>
-        ConventionNames.MatchesOwnerAcrossLayers(
-            new(Domain, Subdomain, HasFolderDomain, Module),
-            new(other.Domain, other.Subdomain, other.HasFolderDomain, other.Module));
 }
 
 internal sealed partial class ConventionFacts
@@ -25,7 +16,13 @@ internal sealed partial class ConventionFacts
     private readonly Dictionary<SyntaxTree, bool> _generatedTrees = [];
     private readonly Dictionary<IAssemblySymbol, ImmutableArray<KeyValuePair<string, string>>> _assemblyMetadata = [with(SymbolEqualityComparer.Default)];
     private readonly Dictionary<INamedTypeSymbol, bool> _subdomainBoundaries = [with(SymbolEqualityComparer.Default)];
-    private readonly Dictionary<SyntaxTree, (string Directory, string Name)?> _directories = [];
+    private readonly Dictionary<SyntaxTree, string?> _directories = [];
+    private HashSet<string>? _logicalPaths;
+    private ConventionInput[]? _referenceInputs;
+    internal ConventionInput[] ReferenceInputs => _referenceInputs ??= Records.Where(record => record.Kind == ConventionInputSyntax.ReferenceKind).ToArray();
+    private Dictionary<string, PortableExecutableReference>? _portableExecutableReferences;
+    internal IReadOnlyDictionary<string, PortableExecutableReference> PortableExecutableReferences =>
+        _portableExecutableReferences ??= BuildPortableExecutableReferences();
     private readonly Dictionary<INamespaceSymbol, string> _namespaceNames = [with(SymbolEqualityComparer.Default)];
     private readonly Dictionary<ISymbol, Location> _locations = [with(SymbolEqualityComparer.Default)];
     private readonly Dictionary<IAssemblySymbol, (string Role, string Namespace)> _assemblyRoles = [with(SymbolEqualityComparer.Default)];
@@ -275,23 +272,29 @@ internal sealed partial class ConventionFacts
 
     internal bool HasLogicalPath(string logicalPath)
     {
-        var normalized = ConventionProject.NormalizeSeparators(logicalPath);
-        return _paths.Values.Any(input => string.Equals(
-            ConventionProject.NormalizeSeparators(input.Get(ConventionInputSyntax.LogicalPathField)),
-            normalized, StringComparison.Ordinal));
+        if (_logicalPaths is null)
+        {
+            var paths = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var input in _paths.Values)
+            {
+                Cancellation.ThrowIfCancellationRequested();
+                paths.Add(ConventionProject.NormalizeSeparators(input.Get(ConventionInputSyntax.LogicalPathField)));
+            }
+            _logicalPaths = paths;
+        }
+        return _logicalPaths.Contains(ConventionProject.NormalizeSeparators(logicalPath));
     }
 
-    internal (string Directory, string Name)? LogicalDirectory(SyntaxTree tree)
+    internal string? LogicalDirectory(SyntaxTree tree)
     {
         Cancellation.ThrowIfCancellationRequested();
         if (_directories.TryGetValue(tree, out var cached)) return cached;
-        (string Directory, string Name)? result = null;
+        string? result = null;
         if (LogicalPath(tree) is { } path)
         {
             path = ConventionProject.NormalizeSeparators(path);
             var separator = path.LastIndexOf('/');
-            var directory = separator < 0 ? "" : path[..separator];
-            result = (directory, directory[(directory.LastIndexOf('/') + 1)..]);
+            result = separator < 0 ? "" : path[..separator];
         }
         Cancellation.ThrowIfCancellationRequested();
         _directories.Add(tree, result);
@@ -380,7 +383,10 @@ internal sealed partial class ConventionFacts
     internal string? FeatureOwnerPrefix(ConventionOwner? local, INamedTypeSymbol entity)
     {
         if (Role(entity).Role != ConventionArchitecture.Domain || Owner(entity) is not { } source) return local?.NamespacePrefix;
-        if (local is null) return ConventionNames.OwnerNamespacePrefix(source.Domain, source.Subdomain, Project.DomainLayout == ConventionProject.FoldersLayout);
+        if (local is null)
+            return Project.DomainLayout.Length == 0
+                ? null
+                : ConventionNames.OwnerNamespacePrefix(source.Domain, source.Subdomain, Project.DomainLayout == ConventionProject.FoldersLayout);
         if (local.MatchesAcrossLayers(source)) return local.NamespacePrefix;
         var projected = local with { Domain = local.HasFolderDomain ? source.Domain : local.Domain, Subdomain = source.Subdomain };
         return projected.MatchesAcrossLayers(source) ? projected.NamespacePrefix : local.NamespacePrefix;
@@ -429,12 +435,13 @@ internal sealed partial class ConventionFacts
     {
         if (!IsLocal(type)) return null;
         string? agreed = null;
-        foreach (var tree in type.DeclaringSyntaxReferences.Select(reference => reference.SyntaxTree))
+        var references = type.DeclaringSyntaxReferences;
+        for (var index = 0; index < references.Length; index++)
         {
             Cancellation.ThrowIfCancellationRequested();
+            var tree = references[index].SyntaxTree;
             if (IsGenerated(tree)) continue;
-            if (LogicalDirectory(tree) is not { } home) return null;
-            var directory = home.Directory;
+            if (LogicalDirectory(tree) is not { } directory) return null;
             if (directory.Length == 0) return null;
             if (agreed is not null && agreed != directory) return null;
             agreed = directory;
@@ -457,11 +464,13 @@ internal sealed partial class ConventionFacts
         INamedTypeSymbol type, string role, ConventionProject project)
     {
         (string Domain, string Subdomain, bool HasFolderDomain)? owner = null;
-        foreach (var tree in type.DeclaringSyntaxReferences.Select(reference => reference.SyntaxTree))
+        var references = type.DeclaringSyntaxReferences;
+        for (var index = 0; index < references.Length; index++)
         {
+            Cancellation.ThrowIfCancellationRequested();
+            var tree = references[index].SyntaxTree;
             if (IsGenerated(tree)) continue;
-            if (LogicalDirectory(tree) is not { } home) return null;
-            var directory = home.Directory;
+            if (LogicalDirectory(tree) is not { } directory) return null;
             if (directory.Length == 0) return null;
             var placement = InferPlacement(type, role, directory.Split('/'), project);
             // Conflicting partial homes are checked individually against their common namespace.
@@ -484,6 +493,7 @@ internal sealed partial class ConventionFacts
     private (string Domain, string Subdomain, bool HasFolderDomain)? InferPlacement(
         INamedTypeSymbol type, string role, string[] parts, ConventionProject project)
     {
+        if (project.DomainLayout.Length == 0) return null;
         var index = OwnerSegmentOffset(role, parts);
         var isFoldersLayout = project.DomainLayout == ConventionProject.FoldersLayout;
         if (ConventionNames.InferNamespaceOwner(parts, index, isFoldersLayout, project.DefaultDomain) is not { } inferred)
@@ -508,13 +518,7 @@ internal sealed partial class ConventionFacts
             _referenceProjects.Add(assembly, null);
             return null;
         }
-        var values = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["build_property.MSBuildProjectName"] = parsed.ProjectName,
-            ["build_property.RootNamespace"] = parsed.RootNamespace
-        };
-        if (parsed.DomainLayout.Length > 0) values["build_property.DrnDomainLayout"] = parsed.DomainLayout;
-        ConventionProject? project = ConventionProject.Read(Compilation, new MetadataOptions(values)) with { AssemblyName = assembly.Name };
+        ConventionProject? project = ConventionProject.Create(assembly.Name, parsed.ProjectName, parsed.RootNamespace, parsed.DomainLayout);
         if (project.Diagnostics.IsEmpty && !project.Enabled) project = null;
         else if (!project.Diagnostics.IsEmpty)
         {
@@ -544,14 +548,22 @@ internal sealed partial class ConventionFacts
         return result;
     }
 
+    private Dictionary<string, PortableExecutableReference> BuildPortableExecutableReferences()
+    {
+        Cancellation.ThrowIfCancellationRequested();
+        var metadata = new Dictionary<string, PortableExecutableReference>(StringComparer.Ordinal);
+        foreach (var reference in Compilation.References)
+        {
+            Cancellation.ThrowIfCancellationRequested();
+            if (reference is PortableExecutableReference { FilePath: { } filePath } pe)
+                metadata.TryAdd(ConventionProject.NormalizeSeparators(filePath), pe);
+        }
+        return metadata;
+    }
+
     internal Location AttributeLocation(AttributeData attribute, INamedTypeSymbol fallback) =>
         attribute.ApplicationSyntaxReference is { } reference && Compilation.ContainsSyntaxTree(reference.SyntaxTree)
             ? reference.GetSyntax(Cancellation).GetLocation() : Location(fallback);
-
-    private sealed class MetadataOptions(Dictionary<string, string> values) : AnalyzerConfigOptions
-    {
-        public override bool TryGetValue(string key, out string value) => values.TryGetValue(key, out value!);
-    }
 
     private sealed class SymbolPairComparer : IEqualityComparer<(INamedTypeSymbol Owner, IMethodSymbol Method)>
     {

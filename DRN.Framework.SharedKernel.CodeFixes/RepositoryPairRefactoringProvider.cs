@@ -101,8 +101,7 @@ public sealed class RepositoryPairRefactoringProvider : CodeRefactoringProvider
         var domainAggregate = await ResolveDomainAggregateAsync(domain, entityName, token);
         if (domainAggregate is null) return result;
         foreach (var infra in domain.Solution.Projects.Where(project => project.Language == LanguageNames.CSharp &&
-                     project.ProjectReferences.Any(reference => reference.ProjectId == domain.Id &&
-                         (reference.Aliases.IsEmpty || reference.Aliases.Contains("global", StringComparer.Ordinal)))))
+                     HasGlobalReference(project, domain.Id)))
         {
             token.ThrowIfCancellationRequested();
             await CollectInfraProjectCandidatesAsync(domainAggregate, infra, result, token);
@@ -232,7 +231,7 @@ public sealed class RepositoryPairRefactoringProvider : CodeRefactoringProvider
     private sealed record InfraProject(Project Project, string Namespace, string Directory,
         ConventionGenerationPreflight.ProjectLayout Layout, CompilationUnitSyntax Inputs);
 
-    private sealed record DomainAggregateInfo(INamedTypeSymbol Entity, string EntityName, OwnerKey Owner,
+    private sealed record DomainAggregateInfo(INamedTypeSymbol Entity, string EntityName, OwnerIdentity Owner,
         string DomainNamespace, string DomainRoot, string DomainDestination, string InterfaceName, string ClassName);
 
     private sealed record InfraSymbols(INamedTypeSymbol ContextContract, INamedTypeSymbol Repository,

@@ -6,7 +6,7 @@ using DRN.Framework.Utils.Auth.MFA;
 using DRN.Framework.Utils.Scope;
 using Microsoft.AspNetCore.Http;
 using Sample.Hosted.Controllers.User;
-using DRN.Test.Integration.Tests.Sample.Controller.Helpers;
+using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using DRN.Test.Utils.Hosting.Auth;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.BearerToken;
@@ -36,7 +36,6 @@ public class BearerMfaEnforcementTests
                 Roles = new("app-role"), Mfa = new("completed", "yes")
             }
             : AuthenticationClaimConfig.Default;
-        var inbox = await context.ContainerContext.Mailpit.StartAsync();
         var app = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services =>
             {
@@ -46,33 +45,23 @@ public class BearerMfaEnforcementTests
             }));
         await context.ContainerContext.BindExternalDependenciesAsync();
         using var client = app.CreateClient();
-        var identity = Get.Endpoint.User.Identity;
-        var endpoints = new AuthenticationEndpoints(inbox,
-            identity.LoginController.Login.RoutePattern!,
-            identity.RegisterController.Register.RoutePattern!,
-            identity.ManagementController.TwoFactorAuth.RoutePattern!);
-        var credentials = CredentialsProvider.GenerateCredentials();
-        var email = $"{credentials.Username}@example.com";
-        _ = await AuthenticationHelper.GetAccessTokenAsync(client,
-            new RegisterRequest { Email = email, Password = credentials.Password }, endpoints);
-
-        var application = context.ApplicationContext.GetCreatedApplication<SampleProgram>()!;
-        using var scope = application.Services.CreateScope();
+        var loginUrl = Get.Endpoint.User.Identity.LoginController.Login.RoutePattern!;
+        using var scope = app.Services.CreateScope();
         var manager = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
-        var user = await manager.FindByEmailAsync(email);
-        user.Should().NotBeNull();
+        var (user, credentials, _) = await PageTestHelper.CreateMfaUserAsync(manager);
+        var email = credentials.EmailAddress;
         (await manager.SetUserNameAsync(user!, $"renamed-{Guid.NewGuid():N}")).Succeeded.Should().BeTrue();
         var key = await manager.GetAuthenticatorKeyAsync(user!);
         key.Should().NotBeNullOrEmpty();
         var recoveryCode = recovery ? (await manager.GenerateNewTwoFactorRecoveryCodesAsync(user!, 1))!.Single() : null;
         if (customClaims) manager.Options.ClaimsIdentity.SecurityStampClaimType.Should().Be("account-stamp");
 
-        var missingMfa = await GetLoginFailureAsync(client, endpoints.LoginUrl, email, credentials.Password);
+        var missingMfa = await GetLoginFailureAsync(client, loginUrl, email, credentials.Password);
         missingMfa.Should().Be("Invalid email or password.");
-        var invalidPassword = await GetLoginFailureAsync(client, endpoints.LoginUrl, email, $"{credentials.Password}-invalid");
+        var invalidPassword = await GetLoginFailureAsync(client, loginUrl, email, $"{credentials.Password}-invalid");
         invalidPassword.Should().Be(missingMfa);
 
-        using var response = await client.PostAsJsonAsync(endpoints.LoginUrl, new LoginRequest
+        using var response = await client.PostAsJsonAsync(loginUrl, new LoginRequest
         {
             Email = email, Password = credentials.Password,
             TwoFactorCode = recovery ? null : TotpUtils.GenerateTotpCode(key!), TwoFactorRecoveryCode = recoveryCode
@@ -130,7 +119,8 @@ public class BearerMfaEnforcementTests
             (await manager.CountRecoveryCodesAsync(account)).Should().Be(0);
         }
 
-        var page = new EnableAuthenticator(signIn, manager)
+        var page = new EnableAuthenticator(signIn, manager, scope.ServiceProvider.GetRequiredService<IOptions<AuthorizationOptions>>(),
+            scope.ServiceProvider.GetRequiredService<AuthenticationClaimConfig>())
         {
             PageContext = new Microsoft.AspNetCore.Mvc.RazorPages.PageContext
             {
@@ -192,32 +182,19 @@ public class BearerMfaEnforcementTests
     [DataInline]
     public async Task Enforced_Mfa_Login_Should_Not_Disclose_User_Or_Enrollment_State(DrnTestContext context)
     {
-        var inbox = await context.ContainerContext.Mailpit.StartAsync();
         using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
-        var identity = Get.Endpoint.User.Identity;
-        var endpoints = new AuthenticationEndpoints(inbox,
-            identity.LoginController.Login.RoutePattern!,
-            identity.RegisterController.Register.RoutePattern!,
-            identity.ManagementController.TwoFactorAuth.RoutePattern!);
+        var loginUrl = Get.Endpoint.User.Identity.LoginController.Login.RoutePattern!;
+        using var scope = context.ApplicationContext.GetCreatedApplication<SampleProgram>()!.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
         var credentials = CredentialsProvider.GenerateCredentials();
         var registeredEmail = $"{credentials.Username}@example.com";
-        await AuthenticationHelper.RegisterUserAsync(client, new RegisterRequest
-        {
-            Email = registeredEmail,
-            Password = credentials.Password
-        }, endpoints);
+        await PageTestHelper.CreateConfirmedUserAsync(users, registeredEmail, credentials.Password);
+        var (_, enrolledCredentials, _) = await PageTestHelper.CreateMfaUserAsync(users);
+        var enrolledEmail = enrolledCredentials.EmailAddress;
 
-        var enrolledCredentials = CredentialsProvider.GenerateCredentials();
-        var enrolledEmail = $"{enrolledCredentials.Username}@example.com";
-        _ = await AuthenticationHelper.GetAccessTokenAsync(client, new RegisterRequest
-        {
-            Email = enrolledEmail,
-            Password = enrolledCredentials.Password
-        }, endpoints);
-
-        var missingUserFailure = await GetLoginFailureAsync(client, endpoints.LoginUrl, $"missing-{registeredEmail}", credentials.Password);
-        var registeredUserFailure = await GetLoginFailureAsync(client, endpoints.LoginUrl, registeredEmail, $"{credentials.Password}-invalid");
-        var incompleteMfaFailure = await GetLoginFailureAsync(client, endpoints.LoginUrl, enrolledEmail, enrolledCredentials.Password);
+        var missingUserFailure = await GetLoginFailureAsync(client, loginUrl, $"missing-{registeredEmail}", credentials.Password);
+        var registeredUserFailure = await GetLoginFailureAsync(client, loginUrl, registeredEmail, $"{credentials.Password}-invalid");
+        var incompleteMfaFailure = await GetLoginFailureAsync(client, loginUrl, enrolledEmail, enrolledCredentials.Password);
 
         missingUserFailure.Should().Be("Invalid email or password.");
         registeredUserFailure.Should().Be(missingUserFailure);
@@ -276,14 +253,10 @@ public class BearerMfaEnforcementTests
     [DataInline]
     public async Task Bearer_Mfa_Flow_Should_Reject_Setup_Token_And_Preserve_Mfa_After_Refresh(DrnTestContext context)
     {
-        var inbox = await context.ContainerContext.Mailpit.StartAsync();
         using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
         var identity = Get.Endpoint.User.Identity;
-        var endpoints = new AuthenticationEndpoints(inbox,
-            identity.LoginController.Login.RoutePattern!,
-            identity.RegisterController.Register.RoutePattern!,
-            identity.ManagementController.TwoFactorAuth.RoutePattern!);
-        var twoFactorUrl = endpoints.TwoFactorAuthUrl!;
+        var loginUrl = identity.LoginController.Login.RoutePattern!;
+        var twoFactorUrl = identity.ManagementController.TwoFactorAuth.RoutePattern!;
         var refreshUrl = identity.LoginController.Refresh.RoutePattern!;
         var protectedUrl = identity.ManagementController.GetInfo.RoutePattern!;
         var credentials = CredentialsProvider.GenerateCredentials();
@@ -292,9 +265,11 @@ public class BearerMfaEnforcementTests
             Email = $"{credentials.Username}@example.com",
             Password = credentials.Password
         };
-        await AuthenticationHelper.RegisterUserAsync(client, registerRequest, endpoints);
+        using (var scope = context.ApplicationContext.GetCreatedApplication<SampleProgram>()!.Services.CreateScope())
+            await PageTestHelper.CreateConfirmedUserAsync(scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>(),
+                registerRequest.Email, registerRequest.Password);
 
-        using var setupLoginResponse = await client.PostAsJsonAsync(endpoints.LoginUrl, new LoginRequest
+        using var setupLoginResponse = await client.PostAsJsonAsync(loginUrl, new LoginRequest
         {
             Email = registerRequest.Email,
             Password = registerRequest.Password
@@ -324,7 +299,7 @@ public class BearerMfaEnforcementTests
         enableResponse.StatusCode.Should().Be(HttpStatusCode.OK);
 
         client.DefaultRequestHeaders.Authorization = null;
-        using var mfaLoginResponse = await client.PostAsJsonAsync(endpoints.LoginUrl, new LoginRequest
+        using var mfaLoginResponse = await client.PostAsJsonAsync(loginUrl, new LoginRequest
         {
             Email = registerRequest.Email,
             Password = registerRequest.Password,
@@ -359,23 +334,21 @@ public class BearerMfaEnforcementTests
     [DataInline]
     public async Task Optional_Mfa_Should_Allow_Authenticated_User_To_Start_Enrollment(DrnTestContext context)
     {
-        var inbox = await context.ContainerContext.Mailpit.StartAsync();
         using var client = await CreateOptionalMfaClientAsync(context);
         var identity = Get.Endpoint.User.Identity;
-        var endpoints = new AuthenticationEndpoints(inbox,
-            identity.LoginController.Login.RoutePattern!,
-            identity.RegisterController.Register.RoutePattern!,
-            identity.ManagementController.TwoFactorAuth.RoutePattern!);
-        var twoFactorUrl = endpoints.TwoFactorAuthUrl!;
+        var loginUrl = identity.LoginController.Login.RoutePattern!;
+        var twoFactorUrl = identity.ManagementController.TwoFactorAuth.RoutePattern!;
         var credentials = CredentialsProvider.GenerateCredentials();
         var registerRequest = new RegisterRequest
         {
             Email = $"{credentials.Username}@example.com",
             Password = credentials.Password
         };
-        await AuthenticationHelper.RegisterUserAsync(client, registerRequest, endpoints);
+        using (var scope = context.ApplicationContext.GetCreatedApplication<SampleProgram>()!.Services.CreateScope())
+            await PageTestHelper.CreateConfirmedUserAsync(scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>(),
+                registerRequest.Email, registerRequest.Password);
 
-        using var loginResponse = await client.PostAsJsonAsync(endpoints.LoginUrl, new LoginRequest
+        using var loginResponse = await client.PostAsJsonAsync(loginUrl, new LoginRequest
         {
             Email = registerRequest.Email,
             Password = registerRequest.Password,
@@ -406,7 +379,6 @@ public class BearerMfaEnforcementTests
         const string mfaClaimValue = "mfa";
         const string unrelatedClaimValue = "admin";
 
-        var inbox = await context.ContainerContext.Mailpit.StartAsync();
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services =>
             {
@@ -421,12 +393,8 @@ public class BearerMfaEnforcementTests
         using var client = application.CreateClient();
 
         var identity = Get.Endpoint.User.Identity;
-        var endpoints = new AuthenticationEndpoints(inbox,
-            identity.LoginController.Login.RoutePattern!,
-            identity.RegisterController.Register.RoutePattern!,
-            identity.ManagementController.TwoFactorAuth.RoutePattern!);
         var refreshUrl = identity.LoginController.Refresh.RoutePattern!;
-        var principal = await RegisterPrincipalAsync(client, application.Services, endpoints);
+        var principal = await RegisterPrincipalAsync(application.Services);
         var bearerOptions = application.Services.GetRequiredService<IOptionsMonitor<BearerTokenOptions>>()
             .Get(IdentityConstants.BearerScheme);
         const string unauthenticatedAmr = "unauthenticated_amr";
@@ -498,20 +466,15 @@ public class BearerMfaEnforcementTests
     [DataInline]
     public async Task Refresh_Should_Not_Promote_Unauthenticated_Mfa_Claim_To_Mfa_Complete(DrnTestContext context)
     {
-        var inbox = await context.ContainerContext.Mailpit.StartAsync();
         var application = context.ApplicationContext.CreateApplication<SampleProgram>();
         await context.ContainerContext.BindExternalDependenciesAsync();
         application.Server.PreserveExecutionContext = true;
         using var client = application.CreateClient();
 
         var identity = Get.Endpoint.User.Identity;
-        var endpoints = new AuthenticationEndpoints(inbox,
-            identity.LoginController.Login.RoutePattern!,
-            identity.RegisterController.Register.RoutePattern!,
-            identity.ManagementController.TwoFactorAuth.RoutePattern!);
         var refreshUrl = identity.LoginController.Refresh.RoutePattern!;
         var protectedUrl = identity.ManagementController.GetInfo.RoutePattern!;
-        var principal = await RegisterPrincipalAsync(client, application.Services, endpoints);
+        var principal = await RegisterPrincipalAsync(application.Services);
         var bearerOptions = application.Services.GetRequiredService<IOptionsMonitor<BearerTokenOptions>>()
             .Get(IdentityConstants.BearerScheme);
         principal.AddIdentity(new ClaimsIdentity([
@@ -543,21 +506,13 @@ public class BearerMfaEnforcementTests
         protectedResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
-    private static async Task<ClaimsPrincipal> RegisterPrincipalAsync(
-        HttpClient client, IServiceProvider services, AuthenticationEndpoints endpoints)
+    private static async Task<ClaimsPrincipal> RegisterPrincipalAsync(IServiceProvider services)
     {
         var credentials = CredentialsProvider.GenerateCredentials();
-        var registration = new RegisterRequest
-        {
-            Email = $"{credentials.Username}@example.com",
-            Password = credentials.Password
-        };
-        await AuthenticationHelper.RegisterUserAsync(client, registration, endpoints);
-
-        var userManager = services.GetRequiredService<UserManager<SampleUser>>();
-        var user = await userManager.FindByEmailAsync(registration.Email);
-        user.Should().NotBeNull();
-        return await services.GetRequiredService<SignInManager<SampleUser>>().CreateUserPrincipalAsync(user);
+        using var scope = services.CreateScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var user = await PageTestHelper.CreateConfirmedUserAsync(userManager, credentials.EmailAddress, credentials.Password);
+        return await scope.ServiceProvider.GetRequiredService<SignInManager<SampleUser>>().CreateUserPrincipalAsync(user);
     }
 
     private static string CreateRefreshToken(ClaimsPrincipal principal, BearerTokenOptions options)

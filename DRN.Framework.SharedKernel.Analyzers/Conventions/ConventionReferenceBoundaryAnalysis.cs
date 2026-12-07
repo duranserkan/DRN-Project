@@ -95,10 +95,10 @@ internal static class ConventionReferenceBoundaryAnalysis
         private readonly Dictionary<string, int> _projects = [with(StringComparer.Ordinal)];
         private readonly Dictionary<string, int> _projectItems = [with(StringComparer.Ordinal)];
         internal HashSet<string> Packages { get; }
-        internal Dictionary<string, PortableExecutableReference> Metadata { get; }
+        internal IReadOnlyDictionary<string, PortableExecutableReference> Metadata { get; }
 
         private ReferenceInventory(ConventionInput[] references, HashSet<string> packages,
-            Dictionary<string, PortableExecutableReference> metadata)
+            IReadOnlyDictionary<string, PortableExecutableReference> metadata)
         {
             References = references;
             for (var index = 0; index < references.Length; index++)
@@ -124,14 +124,10 @@ internal static class ConventionReferenceBoundaryAnalysis
 
         internal static ReferenceInventory Create(ConventionFacts facts)
         {
-            var references = facts.Records.Where(record => record.Kind == ConventionInputSyntax.ReferenceKind).ToArray();
+            var references = facts.ReferenceInputs;
             var packages = references.Where(record => record.Get(ConventionInputSyntax.StageField) == ConventionInputSyntax.PackageField)
                 .Select(record => record.Identity).Where(value => value.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var metadata = facts.Compilation.References.OfType<PortableExecutableReference>()
-                .Where(reference => reference.FilePath is not null)
-                .GroupBy(reference => ConventionProject.NormalizeSeparators(reference.FilePath!), StringComparer.Ordinal)
-                .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
-            return new(references, packages, metadata);
+            return new(references, packages, facts.PortableExecutableReferences);
         }
     }
 }

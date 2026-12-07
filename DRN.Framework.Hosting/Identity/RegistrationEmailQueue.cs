@@ -55,6 +55,51 @@ internal sealed class RegistrationEmailQueue
         Requests = new BoundedWorkQueue<RegistrationEmailRequest>(Capacity, Release);
     }
 
+    internal IdentityEmailAdmission ReserveCaller(HttpContext context)
+    {
+        lock (_gate)
+        {
+            var reservation = _pending.Count >= Capacity
+                ? new CallerReservation(this, IdentityEmailAdmission.QueueUnavailable, null)
+                : new CallerReservation(this, IdentityEmailAdmission.Acknowledged, AdmitCaller(RateLimitPartitionKeys.GetPreAuthPartitionKey(context)));
+            context.Features.Set(reservation);
+            return reservation.Admission;
+        }
+    }
+
+    private sealed record CallerReservation(RegistrationEmailQueue Queue, IdentityEmailAdmission Admission, string? Suppression);
+
+    private CallerReservation? TakeReservation(HttpContext context)
+    {
+        var reservation = context.Features.Get<CallerReservation>();
+        if (reservation?.Queue != this) return null;
+        context.Features.Set<CallerReservation>(null);
+        return reservation;
+    }
+
+    private string? CheckCallerAdmission(string caller)
+    {
+        if (_clock.GetElapsedTime(_windowStart) >= TimeSpan.FromMinutes(1))
+        {
+            _callerAdmissions.Clear();
+            _windowStart = _clock.GetTimestamp();
+        }
+        var known = _callerAdmissions.TryGetValue(caller, out var count);
+        if (count >= CallerLimit) return "CallerLimit";
+        if (!known && _callerAdmissions.Count >= MaxCallersPerWindow) return "CallerWindowFull";
+        return null;
+    }
+
+    private void RecordCallerAdmission(string caller) =>
+        _callerAdmissions[caller] = _callerAdmissions.GetValueOrDefault(caller) + 1;
+
+    private string? AdmitCaller(string caller)
+    {
+        var suppression = CheckCallerAdmission(caller);
+        if (suppression == null) RecordCallerAdmission(caller);
+        return suppression;
+    }
+
     internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint? endpoint) where TUser : class
     {
         var origin = context.Request;
@@ -64,27 +109,26 @@ internal sealed class RegistrationEmailQueue
         var normalizedEmail = normalizer == null ? email.Normalize().ToUpperInvariant() : normalizer.NormalizeEmail(email) ?? email;
         var prefix = origin.PathBase.Value;
         var key = new RegistrationEmailKey(typeof(TUser), origin.Host, _ignorePathBaseCase ? prefix?.ToUpperInvariant() : prefix, tenant, normalizedEmail, IsRecovery: endpoint == null);
-        var caller = RateLimitPartitionKeys.GetPreAuthPartitionKey(context);
-        string suppression;
+        string? suppression;
         lock (_gate)
         {
-            if (_pending.Count >= Capacity) return false;
+            var reservation = TakeReservation(context);
+            if (_pending.Count >= Capacity || reservation?.Admission == IdentityEmailAdmission.QueueUnavailable) return false;
             if (_pending.Contains(key)) return true;
-            if (_clock.GetElapsedTime(_windowStart) >= TimeSpan.FromMinutes(1))
-            {
-                _callerAdmissions.Clear();
-                _windowStart = _clock.GetTimestamp();
-            }
-            var knownCaller = _callerAdmissions.TryGetValue(caller, out var admitted);
+            string? caller = null;
             if (_tenantRouteParameter != null && string.IsNullOrWhiteSpace(tenant)) suppression = "MissingTenant";
-            else if (admitted >= CallerLimit) suppression = "CallerLimit";
-            else if (!knownCaller && _callerAdmissions.Count >= MaxCallersPerWindow) suppression = "CallerWindowFull";
-            else
+            else if (reservation == null)
+            {
+                caller = RateLimitPartitionKeys.GetPreAuthPartitionKey(context);
+                suppression = CheckCallerAdmission(caller);
+            }
+            else suppression = reservation.Suppression;
+            if (suppression == null)
             {
                 if (!Requests.TryEnqueue((origin, email, endpoint, key), static args => new Request<TUser>(args.origin, args.email, args.endpoint, args.key)))
                     return false;
+                if (caller != null) RecordCallerAdmission(caller);
                 _pending.Add(key);
-                _callerAdmissions[caller] = admitted + 1;
                 return true;
             }
         }

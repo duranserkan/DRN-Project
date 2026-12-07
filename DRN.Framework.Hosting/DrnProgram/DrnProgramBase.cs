@@ -219,6 +219,7 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
 
         program.ValidateEndpoints(application, appSettings);
         await program.ValidateServicesAsync(application, scopeLog);
+        await IdentityEmailStartupValidation.ValidateAsync(application.Services.GetServices<IdentityEmailStartupCheck>());
         await (actions?.ApplicationValidatedAsync(program, application, appSettings, scopeLog) ?? Task.CompletedTask);
 
         return application;

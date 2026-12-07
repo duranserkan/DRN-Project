@@ -13,7 +13,7 @@ internal static class ConventionDtoAnalysis
             facts.Cancellation.ThrowIfCancellationRequested();
             AnalyzeType(facts, type, classifications, messages);
         }
-        messages.CheckPlacements();
+        if (facts.Project.DomainLayout.Length > 0) messages.CheckPlacements();
     }
 
     private static void AnalyzeType(
@@ -64,7 +64,7 @@ internal static class ConventionDtoAnalysis
             type.Name.Length > 3 &&
             type.Name.EndsWith("Dto", StringComparison.Ordinal) &&
             facts.Symbols.IsKnown(type, facts.Symbols.Dto, facts.Cancellation);
-        if (isNamedContractDto)
+        if (isNamedContractDto && facts.Project.DomainLayout.Length > 0)
             ConventionDtoPlacementAnalysis.CheckDtoPlacement(facts, type, messages);
     }
 

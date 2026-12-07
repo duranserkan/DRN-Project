@@ -26,7 +26,6 @@ public class LoginWith2Fa(SignInManager<SampleUser> signInManager) : PageModel
         var safeReturnUrl = Url.IsLocalUrl(returnUrl) ? returnUrl : string.Empty;
         Login2FaModel.RememberMe = rememberMe;
         Login2FaModel.ReturnUrl = safeReturnUrl;
-        ViewData[Get.ViewDataKeys.ReturnUrl] = safeReturnUrl;
 
         return Page();
     }
@@ -50,7 +49,7 @@ public class LoginWith2Fa(SignInManager<SampleUser> signInManager) : PageModel
         if (!ModelState.IsValid)
             return Page();
 
-        var authenticatorCode = Login2FaModel.TwoFactorCode.Replace(" ", string.Empty).Replace("-", string.Empty);
+        var authenticatorCode = PageModelExtensions.NormalizeAuthenticatorCode(Login2FaModel.TwoFactorCode);
         var result = await signInManager.TwoFactorAuthenticatorSignInAsync(authenticatorCode, Login2FaModel.RememberMe, rememberClient: false);
         if (result.Succeeded)
         {

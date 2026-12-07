@@ -30,10 +30,12 @@ public class NonceTagHelper : TagHelper
         {
             output.Attributes.Add("nonce-generation", "disabled");
             output.Attributes.RemoveAll("disable-nonce");
-            
+
             return;
         }
 
-        output.Attributes.Add("Nonce", ViewContext.HttpContext.GetNonce());
+        var nonce = ViewContext.HttpContext.GetNonce();
+        if (!string.IsNullOrEmpty(nonce))
+            output.Attributes.Add("Nonce", nonce);
     }
 }
