@@ -214,21 +214,14 @@ internal static partial class ConventionPersistenceAnalysis
         Dictionary<INamedTypeSymbol, HashSet<INamedTypeSymbol>> contextsByEntity)
     {
         // Recognize configuration folders, including old entity folders being moved into the context's scan.
-        var configurationFolder = false;
-        for (var ns = configuration.ContainingNamespace; !ns.IsGlobalNamespace; ns = ns.ContainingNamespace)
-        {
-            facts.Cancellation.ThrowIfCancellationRequested();
-            if (ns.Name != ConventionNames.Configurations) continue;
-            configurationFolder = true;
-            break;
-        }
+        var configurationFolder = IsInConfigurationFolder(configuration, facts.Cancellation);
         var owner = facts.Owner(configuration);
         if (owner is null) return null;
         var candidates = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         foreach (var binding in facts.Symbols.Bindings(configuration, facts.Symbols.Configuration, facts.Cancellation))
         {
             if (binding.TypeArguments is not [INamedTypeSymbol entity] ||
-                !configurationFolder && configuration.ContainingNamespace.Name != ConventionNames.EntityStem(entity.Name) ||
+                !MatchesConfigurationFolder(configuration, entity, configurationFolder) ||
                 !contextsByEntity.TryGetValue(entity, out var contexts)) continue;
             foreach (var context in contexts)
             {
@@ -238,6 +231,19 @@ internal static partial class ConventionPersistenceAnalysis
         }
         return candidates.Count == 1 ? candidates.Single() : null;
     }
+
+    private static bool IsInConfigurationFolder(INamedTypeSymbol configuration, CancellationToken cancellation)
+    {
+        for (var ns = configuration.ContainingNamespace; !ns.IsGlobalNamespace; ns = ns.ContainingNamespace)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (ns.Name == ConventionNames.Configurations) return true;
+        }
+        return false;
+    }
+
+    private static bool MatchesConfigurationFolder(INamedTypeSymbol configuration, INamedTypeSymbol entity, bool configurationFolder) =>
+        configurationFolder || configuration.ContainingNamespace.Name == ConventionNames.EntityStem(entity.Name);
 
     private static void CheckConfiguration(ConventionFacts facts, INamedTypeSymbol configuration, INamedTypeSymbol context,
         ContextModel evidence, Lazy<ConfigurationUses> uses)

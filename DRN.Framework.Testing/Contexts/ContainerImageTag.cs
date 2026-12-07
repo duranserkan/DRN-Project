@@ -1,9 +1,11 @@
+using System.Buffers;
 using System.Text.RegularExpressions;
 
 namespace DRN.Framework.Testing.Contexts;
 
 internal static partial class ContainerImageTag
 {
+    private static readonly SearchValues<char> LowercaseHexChars = SearchValues.Create("0123456789abcdef");
     internal static string Resolve((string? Image, string? Version, string? Digest) configured,
         (string Image, string Version, string Digest) defaults, (string Image, string Version, string Digest) initial)
     {
@@ -34,7 +36,7 @@ internal static partial class ContainerImageTag
             _ => 0
         };
         var checksum = match.Groups["checksum"].ValueSpan;
-        if (hexLength > 0 && (checksum.Length != hexLength || checksum.ContainsAnyExcept("0123456789abcdef")))
+        if (hexLength > 0 && (checksum.Length != hexLength || checksum.ContainsAnyExcept(LowercaseHexChars)))
             throw new ArgumentException($"Expected {hexLength} lowercase hexadecimal characters in the image checksum.", nameof(configured));
         return $"{tag}@{digest}";
     }

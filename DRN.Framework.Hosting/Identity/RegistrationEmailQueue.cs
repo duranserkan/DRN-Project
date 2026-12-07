@@ -103,26 +103,14 @@ internal sealed class RegistrationEmailQueue
     internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint? endpoint) where TUser : class
     {
         var origin = context.Request;
-        var tenant = _tenantRouteParameter == null ? GetRoutePartition(origin.RouteValues) :
-            Convert.ToString(origin.RouteValues[_tenantRouteParameter], CultureInfo.InvariantCulture);
-        var normalizer = context.RequestServices?.GetService<ILookupNormalizer>();
-        var normalizedEmail = normalizer == null ? email.Normalize().ToUpperInvariant() : normalizer.NormalizeEmail(email) ?? email;
-        var prefix = origin.PathBase.Value;
-        var key = new RegistrationEmailKey(typeof(TUser), origin.Host, _ignorePathBaseCase ? prefix?.ToUpperInvariant() : prefix, tenant, normalizedEmail, IsRecovery: endpoint == null);
+        var key = CreateKey(typeof(TUser), context, email, isRecovery: endpoint == null);
         string? suppression;
         lock (_gate)
         {
             var reservation = TakeReservation(context);
             if (_pending.Count >= Capacity || reservation?.Admission == IdentityEmailAdmission.QueueUnavailable) return false;
             if (_pending.Contains(key)) return true;
-            string? caller = null;
-            if (_tenantRouteParameter != null && string.IsNullOrWhiteSpace(tenant)) suppression = "MissingTenant";
-            else if (reservation == null)
-            {
-                caller = RateLimitPartitionKeys.GetPreAuthPartitionKey(context);
-                suppression = CheckCallerAdmission(caller);
-            }
-            else suppression = reservation.Suppression;
+            suppression = ResolveSuppression(context, key.Tenant, reservation, out var caller);
             if (suppression == null)
             {
                 if (!Requests.TryEnqueue((origin, email, endpoint, key), static args => new Request<TUser>(args.origin, args.email, args.endpoint, args.key)))
@@ -135,6 +123,26 @@ internal sealed class RegistrationEmailQueue
         try { context.Features.Get<IScopedLog>()?.Add("IdentityMailSuppressionReason", suppression); }
         catch (Exception) { /* Diagnostics must preserve the public acknowledgement. */ }
         return true;
+    }
+
+    private RegistrationEmailKey CreateKey(Type userType, HttpContext context, string email, bool isRecovery)
+    {
+        var origin = context.Request;
+        var tenant = _tenantRouteParameter == null ? GetRoutePartition(origin.RouteValues) :
+            Convert.ToString(origin.RouteValues[_tenantRouteParameter], CultureInfo.InvariantCulture);
+        var normalizer = context.RequestServices?.GetService<ILookupNormalizer>();
+        var normalizedEmail = normalizer == null ? email.Normalize().ToUpperInvariant() : normalizer.NormalizeEmail(email) ?? email;
+        var prefix = origin.PathBase.Value;
+        return new RegistrationEmailKey(userType, origin.Host, _ignorePathBaseCase ? prefix?.ToUpperInvariant() : prefix, tenant, normalizedEmail, isRecovery);
+    }
+
+    private string? ResolveSuppression(HttpContext context, string? tenant, CallerReservation? reservation, out string? caller)
+    {
+        caller = null;
+        if (_tenantRouteParameter != null && string.IsNullOrWhiteSpace(tenant)) return "MissingTenant";
+        if (reservation != null) return reservation.Suppression;
+        caller = RateLimitPartitionKeys.GetPreAuthPartitionKey(context);
+        return CheckCallerAdmission(caller);
     }
 
     private static string? GetRoutePartition(RouteValueDictionary values)

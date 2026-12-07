@@ -69,7 +69,7 @@ public static class IdentityEmailDelivery
     {
         ArgumentNullException.ThrowIfNull(confirmationEndpoint);
         RegisterFallbackWithConfirmationViews(services);
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IdentityEmailStartupCheck, IdentityEmailStartupCheck<TUser>>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIdentityEmailStartupCheck, IdentityEmailStartupCheck<TUser>>());
         services.AddHostedService<IdentityEmailStartupValidation>();
         services.TryAddSingleton<ResendRegistrationEmail>(provider =>
         {
@@ -180,23 +180,23 @@ public static class IdentityEmailDelivery
     }
 }
 
-internal abstract class IdentityEmailStartupCheck
+internal interface IIdentityEmailStartupCheck
 {
-    internal abstract Task ValidateAsync();
+    Task ValidateAsync();
 }
 
-internal sealed class IdentityEmailStartupCheck<TUser>(IServiceProvider services) : IdentityEmailStartupCheck where TUser : class
+internal sealed class IdentityEmailStartupCheck<TUser>(IServiceProvider services) : IIdentityEmailStartupCheck where TUser : class
 {
     private readonly Lazy<Task> _validation = new(() => IdentityEmailDelivery.ValidateAsync<TUser>(services));
-    internal override Task ValidateAsync() => _validation.Value;
+    public Task ValidateAsync() => _validation.Value;
 }
 
-internal sealed class IdentityEmailStartupValidation(IEnumerable<IdentityEmailStartupCheck> checks) : IHostedService
+internal sealed class IdentityEmailStartupValidation(IEnumerable<IIdentityEmailStartupCheck> checks) : IHostedService
 {
     public Task StartAsync(CancellationToken cancellationToken) => ValidateAsync(checks);
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    internal static async Task ValidateAsync(IEnumerable<IdentityEmailStartupCheck> checks)
+    internal static async Task ValidateAsync(IEnumerable<IIdentityEmailStartupCheck> checks)
     {
         foreach (var check in checks) await check.ValidateAsync();
     }

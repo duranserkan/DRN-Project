@@ -67,15 +67,17 @@ public sealed class MailpitInbox
         ArgumentNullException.ThrowIfNull(matches);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(timeout);
+        const int pageSize = 50;
         while (true)
         {
-            const int pageSize = 50;
-            for (var start = 0; ; start += pageSize)
+            var start = 0;
+            IReadOnlyList<MailpitMessageSummary> page;
+            do
             {
-                var page = await GetMessagesAsync(start, pageSize, deadline.Token);
+                page = await GetMessagesAsync(start, pageSize, deadline.Token);
                 if (page.FirstOrDefault(matches) is { } message) return message;
-                if (page.Count < pageSize) break;
-            }
+                start += pageSize;
+            } while (page.Count >= pageSize);
             await Task.Delay(50, deadline.Token);
         }
     }

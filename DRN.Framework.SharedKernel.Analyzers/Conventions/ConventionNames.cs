@@ -32,7 +32,9 @@ internal static class ConventionNames
     internal record OwnerIdentity(string Domain, string Subdomain, bool HasFolderDomain, string Module = "")
     {
         internal string NamespacePrefix => OwnerNamespacePrefix(Domain, Subdomain, HasFolderDomain);
-        internal bool SameOwner(OwnerIdentity other) => ConventionNames.SameOwner(Domain, Subdomain, other.Domain, other.Subdomain);
+        internal bool SameOwner(OwnerIdentity other) =>
+            string.Equals(Domain, other.Domain, StringComparison.Ordinal) &&
+            string.Equals(Subdomain, other.Subdomain, StringComparison.Ordinal);
         internal bool MatchesAcrossLayers(OwnerIdentity other) => MatchesOwnerAcrossLayers(this, other);
     }
 
@@ -181,15 +183,11 @@ internal static class ConventionNames
         }
     }
 
-    internal static bool SameOwner(string leftDomain, string leftSubdomain, string rightDomain, string rightSubdomain) =>
-        string.Equals(leftDomain, rightDomain, StringComparison.Ordinal) &&
-        string.Equals(leftSubdomain, rightSubdomain, StringComparison.Ordinal);
-
     internal static bool MatchesOwnerAcrossLayers(OwnerIdentity left, OwnerIdentity right)
     {
         if (left.Module.Length != 0 && right.Module.Length != 0 && left.Module != right.Module) return false;
         return left.HasFolderDomain || right.HasFolderDomain || left.Module.Length > 0 || right.Module.Length > 0
-            ? SameOwner(left.Domain, left.Subdomain, right.Domain, right.Subdomain)
+            ? left.SameOwner(right)
             : string.Equals(left.Subdomain, right.Subdomain, StringComparison.Ordinal);
     }
 

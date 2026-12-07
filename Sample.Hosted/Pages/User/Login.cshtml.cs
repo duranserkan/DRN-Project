@@ -114,25 +114,7 @@ public class LoginModel(
             var admission = IdentityEmailDelivery.QueueRegistrationInstructions<SampleUser>(HttpContext, address ?? string.Empty,
                 Get.Endpoint.User.Identity.RegisterController.ConfirmEmail);
             if (admission != IdentityEmailAdmission.Acknowledged)
-            {
-                if (admission == IdentityEmailAdmission.QueueUnavailable)
-                {
-                    const string detail = "We couldn't queue the confirmation email. Try signing in again later.";
-                    if (Request.Headers["HX-Request"] is ["true"])
-                    {
-                        ScopeContext.Problem.Detail = detail;
-                        return StatusCode(StatusCodes.Status503ServiceUnavailable);
-                    }
-                    Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-                    ModelState.AddModelError(string.Empty, detail);
-                }
-                else
-                {
-                    ScopeContext.Log?.AddWarning("Confirmation email skipped because the stored address is missing or invalid.");
-                    ModelState.AddModelError(string.Empty, "We couldn't send a confirmation email for this account.");
-                }
-                return Page();
-            }
+                return HandleUnacknowledgedConfirmationEmail(admission);
             missingConfirmations.Add("email");
         }
         if (signIn.RequireConfirmedPhoneNumber && !await userManager.IsPhoneNumberConfirmedAsync(user))
@@ -142,6 +124,26 @@ public class LoginModel(
             ? $"Confirmation is required to log in. Please confirm your {string.Join(" and ", missingConfirmations)}."
             : "Sign-in is not allowed for this account.";
         ModelState.AddModelError(string.Empty, errorMessage);
+        return Page();
+    }
+
+    private IActionResult HandleUnacknowledgedConfirmationEmail(IdentityEmailAdmission admission)
+    {
+        if (admission == IdentityEmailAdmission.QueueUnavailable)
+        {
+            const string detail = "We couldn't queue the confirmation email. Try signing in again later.";
+            if (Request.Headers["HX-Request"] is ["true"])
+            {
+                ScopeContext.Problem.Detail = detail;
+                return StatusCode(StatusCodes.Status503ServiceUnavailable);
+            }
+            Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            ModelState.AddModelError(string.Empty, detail);
+            return Page();
+        }
+
+        ScopeContext.Log?.AddWarning("Confirmation email skipped because the stored address is missing or invalid.");
+        ModelState.AddModelError(string.Empty, "We couldn't send a confirmation email for this account.");
         return Page();
     }
 

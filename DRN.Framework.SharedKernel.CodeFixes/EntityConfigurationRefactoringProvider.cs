@@ -335,10 +335,15 @@ public sealed class EntityConfigurationRefactoringProvider : CodeRefactoringProv
     private static string? DomainNamespaceSuffix(string ns, string module)
     {
         var marker = ns.IndexOf(".Domain.", StringComparison.Ordinal);
-        var suffix = marker >= 0
-            ? ns[(marker + ".Domain.".Length)..]
-            : ns.StartsWith("Domain.", StringComparison.Ordinal) ? ns["Domain.".Length..] : null;
-        if (suffix is null || module.Length == 0) return suffix;
+        string suffix;
+        if (marker >= 0)
+            suffix = ns[(marker + ".Domain.".Length)..];
+        else if (ns.StartsWith("Domain.", StringComparison.Ordinal))
+            suffix = ns["Domain.".Length..];
+        else
+            return null;
+
+        if (module.Length == 0) return suffix;
         if (suffix == module) return null;
         return suffix.StartsWith(module + ".", StringComparison.Ordinal) ? suffix[(module.Length + 1)..] : suffix;
     }
