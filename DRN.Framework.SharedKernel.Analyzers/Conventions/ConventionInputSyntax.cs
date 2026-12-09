@@ -1,8 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
 
 namespace DRN.Framework.SharedKernel.Analyzers.Conventions;
@@ -188,11 +186,10 @@ internal static class ConventionInputSyntax
             token.ThrowIfCancellationRequested();
             if (!TryReadAttributeRecord(attribute, token, out var kind, out var identity, out var fields) ||
                 !SupportsAttributeRecord(kind, identity, fields)) return false;
-            if (kind == SubdomainAliasKind)
-            {
-                aliases ??= [with(StringComparer.Ordinal)];
-                aliases[identity] = fields[SubdomainField];
-            }
+            if (kind != SubdomainAliasKind) continue;
+
+            aliases ??= [with(StringComparer.Ordinal)];
+            aliases[identity] = fields[SubdomainField];
         }
         return aliases is null || !aliases.Values.Any(aliases.ContainsKey);
     }

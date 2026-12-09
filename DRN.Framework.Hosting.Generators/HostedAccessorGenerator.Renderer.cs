@@ -101,7 +101,7 @@ public sealed partial class HostedAccessorGenerator
 
     private sealed class FrameworkTypeNames(CompilationFacts facts, Node node, string ns)
     {
-        private readonly Dictionary<string, string> _resolved = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _resolved = [with(StringComparer.Ordinal)];
         public bool UsesFrameworkImport { get; private set; }
 
         public string Resolve(string typeName)

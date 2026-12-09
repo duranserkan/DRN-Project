@@ -15,10 +15,10 @@ public sealed partial class HostedAccessorGenerator
             ["ApiEndpoint", "EndpointAction", EndpointActionAttributeName, "ControllerForBase", "EndpointCollectionBase", "PageCollectionBase", "PageForBase"];
         private readonly Compilation _compilation;
         private readonly CancellationToken _cancellation;
-        private readonly HashSet<string> _nameConflicts = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, HashSet<string>> _namespaceConflicts = new(StringComparer.Ordinal);
-        private readonly Dictionary<ISymbol, Dictionary<string, List<AttributeData>>> _programAttributes = new(SymbolEqualityComparer.Default);
-        private readonly Dictionary<ITypeSymbol, List<string>> _endpointCollections = new(SymbolEqualityComparer.Default);
+        private readonly HashSet<string> _nameConflicts = [with(StringComparer.Ordinal)];
+        private readonly Dictionary<string, HashSet<string>> _namespaceConflicts = [with(StringComparer.Ordinal)];
+        private readonly Dictionary<ISymbol, Dictionary<string, List<AttributeData>>> _programAttributes = [with(SymbolEqualityComparer.Default)];
+        private readonly Dictionary<ITypeSymbol, List<string>> _endpointCollections = [with(SymbolEqualityComparer.Default)];
         private readonly SymbolFactCache<INamedTypeSymbol, ImmutableArray<IMethodSymbol>>? _actions;
 
         public CompilationFacts(Compilation compilation, bool reuseActions, CancellationToken cancellation)
@@ -125,7 +125,7 @@ public sealed partial class HostedAccessorGenerator
         {
             if (!_programAttributes.TryGetValue(program, out var attributes))
             {
-                attributes = new(StringComparer.Ordinal);
+                attributes = [with(StringComparer.Ordinal)];
                 _programAttributes.Add(program, attributes);
             }
             if (!attributes.TryGetValue(name, out var declarations))
