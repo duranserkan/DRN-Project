@@ -11,8 +11,8 @@ public class PostgresContainerSettings : ContainerSettings
     private PostgresContainerSettings(PostgresContainerSettings source) : base(source) { }
 
     private const string InitialDefaultImage = "postgres";
-    private const string InitialDefaultVersion = "19.0-alpine3.24";
-    private const string InitialDefaultDigest = "sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f";
+    private const string InitialDefaultVersion = "19.0-alpine3.25";
+    private const string InitialDefaultDigest = "sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54";
 
     public static string DefaultImage { get; set; } = InitialDefaultImage;
     public static string DefaultVersion { get; set; } = InitialDefaultVersion;

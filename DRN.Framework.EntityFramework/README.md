@@ -996,7 +996,7 @@ services:
         condition: service_healthy
       
   postgres:
-    image: postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
+    image: postgres:19.0-alpine3.25@sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54
     environment:
       POSTGRES_USER: drn
       POSTGRES_PASSWORD: dev-password
@@ -1098,8 +1098,8 @@ When using `LaunchExternalDependencies` or `ContainerContext`, these PostgreSQL 
 |----------|---------|-------|
 | `DefaultPassword` | `"drn"` | Container password |
 | `DefaultImage` | `"postgres"` | Docker image |
-| `DefaultVersion` | `"19.0-alpine3.24"` | Image tag |
-| `DefaultDigest` | `"sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f"` | Immutable image index digest |
+| `DefaultVersion` | `"19.0-alpine3.25"` | Image tag |
+| `DefaultDigest` | `"sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54"` | Immutable image index digest |
 | `Database` | `"drn"` | Container database |
 | `Username` | `"drn"` | Container user |
 

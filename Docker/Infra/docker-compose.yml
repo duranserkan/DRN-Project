@@ -2,7 +2,7 @@ name: drn-infra
 services:
   # https://hub.docker.com/_/postgres
   postgres:
-    image: postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
+    image: postgres:19.0-alpine3.25@sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54
     container_name: drn-infra-postgres
     restart: unless-stopped
     volumes:
@@ -22,7 +22,7 @@ services:
       retries: 5
   # https://hub.docker.com/_/rabbitmq
   rabbit:
-    image: rabbitmq:4.4.1-management-alpine@sha256:2b47b1aa05ec7e373950ad2e9200e9f95a9da7039c8d22c19dbf5a59101362c4
+    image: rabbitmq:4.4.1-management-alpine@sha256:74a59d9520d8b80f11871ba942e8a63645050b6500b5b74c22475c91ac4ad089
     container_name: drn-infra-rabbit
     hostname: ${RABBITMQ_HOSTNAME:?set a stable hostname for a new broker or preserve the existing hostname; see ../Rabbitmq/README.md}
     restart: unless-stopped
@@ -77,7 +77,7 @@ services:
   # Please take a look at the README at the top of this repo or the regular docs for more info.
   # Graylog Data Node: https://hub.docker.com/r/graylog/graylog-datanode
   datanode:
-    image: "${DATANODE_IMAGE:-graylog/graylog-datanode:7.2.2@sha256:8aef39788a1ce22cb2c221ceaaedc65721ae41cab38464d7c17815f55943b7a6}"
+    image: "${DATANODE_IMAGE:-graylog/graylog-datanode:7.2.3@sha256:3604330012548047bef81044415e6cf2ed52985d953e83a457089fd74c976468}"
     container_name: drn-infra-graylog-datanode
     hostname: "datanode"
     environment:
@@ -123,7 +123,7 @@ services:
   # drn-infra-graylog     | Try clicking on http://admin:vwtxJbPxqM@0.0.0.0:9000
 
   graylog:
-    image: "${GRAYLOG_IMAGE:-graylog/graylog:7.2.2@sha256:ab6bff1cb38d3aeee5273d71af76a453fcd2884035d417c0b2012551818f21dc}"
+    image: "${GRAYLOG_IMAGE:-graylog/graylog:7.2.3@sha256:6aa8a8f968b1599118c8d0a11cff39ed0863b93b228ff27811466a46d56ad77a}"
     container_name: drn-infra-graylog
     hostname: "server"
     depends_on:

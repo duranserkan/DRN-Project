@@ -14,7 +14,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 ### Changed
 
 *   **Container settings**: Container settings capture process defaults at construction. Blank instance image names and versions use those defaults, and PostgreSQL clones preserve the original image pin. Invalid OCI image digests fail before launch.
-*   **Container defaults**: Updated digest-pinned default images to PostgreSQL `19.0-alpine3.24` and RabbitMQ `4.4.1-management-alpine`.
+*   **Container defaults**: Updated digest-pinned default images to PostgreSQL `19.0-alpine3.25` and RabbitMQ `4.4.1-management-alpine`.
     Recreate disposable PostgreSQL 18 development containers when using `Reuse = true`. To keep data, migrate the PostgreSQL 18 cluster before attaching storage to PostgreSQL 19. See the [container upgrade instructions](https://github.com/duranserkan/DRN-Project/blob/master/Docker/README.md#existing-data-and-migration).
 
 ## Version 0.10.0

@@ -67,5 +67,5 @@ GRAYLOG_PASSWORD_SECRET=LocalOnlyGraylogSecret7mQ2pR9tV4wX6yZ8kN3sH5jL1bF0dG2uC9
 # Public local login: admin / drn. Replace this hash for any shared deployment.
 GRAYLOG_ROOT_PASSWORD_SHA2=0b0f409cd36ec892ddd8db5dcd95453d0c1c7f7667894d3e4adcd138549a222c
 
-GRAYLOG_IMAGE=graylog/graylog:7.2.2@sha256:ab6bff1cb38d3aeee5273d71af76a453fcd2884035d417c0b2012551818f21dc
-DATANODE_IMAGE=graylog/graylog-datanode:7.2.2@sha256:8aef39788a1ce22cb2c221ceaaedc65721ae41cab38464d7c17815f55943b7a6
+GRAYLOG_IMAGE=graylog/graylog:7.2.3@sha256:6aa8a8f968b1599118c8d0a11cff39ed0863b93b228ff27811466a46d56ad77a
+DATANODE_IMAGE=graylog/graylog-datanode:7.2.3@sha256:3604330012548047bef81044415e6cf2ed52985d953e83a457089fd74c976468

@@ -3,11 +3,11 @@
 #https://www.jetbrains.com/help/rider/Docker_fast_mode.html
 #from solution root: docker build -f DRN.Nexus.Hosted/Dockerfile -t drn/nexus.hosted:localbuild .
 ARG PROJECT=DRN.Nexus.Hosted
-ARG DOTNET_RUNTIME_VERSION=11.0.0
-ARG DOTNET_SDK_VERSION=11.0.100
+ARG DOTNET_RUNTIME_VERSION=11.0.1
+ARG DOTNET_SDK_VERSION=11.0.101
 ARG DOTNET_DISTRO=resolute
-ARG DOTNET_RUNTIME_DIGEST=sha256:cea9d5494f358fe43082300c24d1cd9f651066b6b7de1e5735bca8d3ade68649
-ARG DOTNET_SDK_DIGEST=sha256:65f3c7c6a25a239ab3e6719f2896147e7b68242ff2d8818dd70498bde6ef8bea
+ARG DOTNET_RUNTIME_DIGEST=sha256:d593c0a912867bbc887bc558ac2dce9bee7d78a37d9be693bec77e45a8a00d33
+ARG DOTNET_SDK_DIGEST=sha256:6a14ece77c00a311b43289dd63ba7ae5aec70242374648fb9c32e629a1434f7d
 ARG APP_VERSION=0.0.1
 
 #https://www.mytechramblings.com/posts/testing-chiseled-ubuntu-containers-with-dotnet/

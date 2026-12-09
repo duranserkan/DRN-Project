@@ -2,8 +2,8 @@
 
 The standalone, Infra, and root Compose stacks use the official `rabbitmq:4.4.1-management-alpine` image directly, without a custom build.
 The Compose image and Testing package default use the multi-platform digest
-`sha256:2b47b1aa05ec7e373950ad2e9200e9f95a9da7039c8d22c19dbf5a59101362c4`.
-This digest was verified against [Docker Hub tag metadata](https://hub.docker.com/v2/repositories/library/rabbitmq/tags/4.4.1-management-alpine) on 2026-11-18, including Linux AMD64 and ARM64 entries.
+`sha256:74a59d9520d8b80f11871ba942e8a63645050b6500b5b74c22475c91ac4ad089`.
+This digest was verified against [Docker Hub tag metadata](https://hub.docker.com/v2/repositories/library/rabbitmq/tags/4.4.1-management-alpine) on 2026-12-09, including Linux AMD64 and ARM64 entries.
 
 ## Credentials and access
 

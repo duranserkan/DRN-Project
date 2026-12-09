@@ -9,7 +9,7 @@ public class RabbitMQContainerSettings : ContainerSettings
 
     private const string InitialDefaultImage = "rabbitmq";
     private const string InitialDefaultVersion = "4.4.1-management-alpine";
-    private const string InitialDefaultDigest = "sha256:2b47b1aa05ec7e373950ad2e9200e9f95a9da7039c8d22c19dbf5a59101362c4";
+    private const string InitialDefaultDigest = "sha256:74a59d9520d8b80f11871ba942e8a63645050b6500b5b74c22475c91ac4ad089";
 
     public static string DefaultImage { get; set; } = InitialDefaultImage;
     public static string DefaultVersion { get; set; } = InitialDefaultVersion;

@@ -2,7 +2,7 @@ name: drn-postgres
 services:
   # https://hub.docker.com/_/postgres
   postgres:
-    image: postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
+    image: postgres:19.0-alpine3.25@sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54
     container_name: drn-postgres
     restart: unless-stopped
     volumes:
