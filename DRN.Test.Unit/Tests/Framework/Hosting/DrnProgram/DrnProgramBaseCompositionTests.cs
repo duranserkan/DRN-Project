@@ -1,11 +1,25 @@
 using System.Security;
 using System.Text.Json;
+using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.DrnProgram;
+using DRN.Framework.Hosting.DrnProgram.Configurators;
+using DRN.Framework.Hosting.Endpoints;
+using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
+using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth;
+using DRN.Test.Utils.Hosting;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Localization;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.Options;
 using NetEscapades.AspNetCore.SecurityHeaders.Infrastructure;
 using NLog.Web;
@@ -51,23 +65,181 @@ public class DrnProgramBaseCompositionTests
         inheritedSection.Should().Be(baseSection);
     }
 
-    [Fact]
-    public void IdentityRenewal_Should_Defer_And_Invoke_The_Virtual_Options_Hook()
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public void IdentityRenewal_Should_Defer_And_Honor_DrnIdentityOptions_Renewal_Hook(bool renewalEnabled)
     {
-        var program = new DefaultsProgram();
+        var program = new DefaultsProgram { RenewalEnabled = renewalEnabled };
         var claims = new AuthenticationClaimConfig { Subject = new("uid") };
         var services = new ServiceCollection();
         services.AddSingleton(claims);
-        program.RegisterRenewal(services);
+        program.RegisterIdentity(services);
         using var provider = services.BuildServiceProvider();
 
         program.RenewalCalls.Should().Be(0);
         var options = provider.GetRequiredService<IOptions<SecurityStampValidatorOptions>>().Value;
 
-        program.RenewalCalls.Should().Be(1);
-        program.RenewalClaims.Should().BeSameAs(claims);
-        options.ValidationInterval.Should().Be(TimeSpan.FromMinutes(7));
-        options.OnRefreshingPrincipal.Should().NotBeNull();
+        if (renewalEnabled)
+        {
+            program.RenewalCalls.Should().Be(1);
+            program.RenewalClaims.Should().BeSameAs(claims);
+            options.ValidationInterval.Should().Be(TimeSpan.FromMinutes(7));
+            options.OnRefreshingPrincipal.Should().NotBeNull();
+        }
+        else
+        {
+            program.RenewalCalls.Should().Be(0);
+            options.OnRefreshingPrincipal.Should().BeNull();
+        }
+    }
+
+    [Theory]
+    [DataInlineUnit(false, false, "Custom.DisabledScheme")]
+    [DataInlineUnit(true, false, "Custom.ConfirmedOnlyScheme")]
+    [DataInlineUnit(false, true, "Custom.MfaOnlyScheme")]
+    [DataInlineUnit(true, true, "Custom.ApiScheme")]
+    public void ConfigureIdentityOptions_Should_Honor_Registration_Flags_In_AddDrnIdentity(
+        bool requireConfirmedEmail, bool enableMfaPolicies, string identityApiScheme)
+    {
+        var program = new DefaultsProgram
+        {
+            RequireConfirmedEmail = requireConfirmedEmail,
+            EnableMfaPolicies = enableMfaPolicies,
+            IdentityApiScheme = identityApiScheme
+        };
+        var services = new ServiceCollection();
+        program.RegisterDrnIdentity(services);
+        using var provider = services.BuildServiceProvider();
+
+        var drnOptions = provider.GetRequiredService<IOptions<DrnIdentityOptions>>().Value;
+        drnOptions.RequireConfirmedEmail.Should().Be(requireConfirmedEmail);
+        drnOptions.EnableMfaPolicies.Should().Be(enableMfaPolicies);
+        drnOptions.IdentityApiScheme.Should().Be(identityApiScheme);
+
+        var identityOptions = provider.GetRequiredService<IOptions<IdentityOptions>>().Value;
+        identityOptions.SignIn.RequireConfirmedEmail.Should().Be(requireConfirmedEmail);
+
+        var enrollmentPolicy = provider.GetRequiredService<IOptions<AuthorizationOptions>>().Value
+            .GetPolicy(IdentityMfaPolicy.Enrollment);
+        var cookieEvents = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>()
+            .Get(IdentityConstants.ApplicationScheme).Events;
+
+        if (enableMfaPolicies)
+        {
+            enrollmentPolicy.Should().NotBeNull();
+            enrollmentPolicy!.AuthenticationSchemes.Should().Equal(identityApiScheme);
+        }
+        else
+            enrollmentPolicy.Should().BeNull();
+
+        var requiresCookieEvents = requireConfirmedEmail || enableMfaPolicies;
+        if (requiresCookieEvents)
+            cookieEvents.Should().BeOfType<IdentityApplicationCookieEvents>();
+        else
+            cookieEvents.Should().NotBeOfType<IdentityApplicationCookieEvents>();
+    }
+
+    [Theory]
+    [DataInlineUnit(nameof(DrnIdentityOptions.RequireConfirmedEmail))]
+    [DataInlineUnit(nameof(DrnIdentityOptions.EnableMfaPolicies))]
+    [DataInlineUnit(nameof(DrnIdentityOptions.IdentityApiScheme))]
+    public void Late_Conflicting_PostConfigure_Of_DrnIdentityOptions_Should_Fail_Validation(string mutatedProperty)
+    {
+        var program = new DefaultsProgram();
+        var services = new ServiceCollection();
+        program.RegisterDrnIdentity(services);
+        services.PostConfigure<DrnIdentityOptions>(options =>
+        {
+            switch (mutatedProperty)
+            {
+                case nameof(DrnIdentityOptions.RequireConfirmedEmail):
+                    options.RequireConfirmedEmail = !options.RequireConfirmedEmail;
+                    break;
+                case nameof(DrnIdentityOptions.EnableMfaPolicies):
+                    options.EnableMfaPolicies = !options.EnableMfaPolicies;
+                    break;
+                case nameof(DrnIdentityOptions.IdentityApiScheme):
+                    options.IdentityApiScheme = "Late.Conflicting.Scheme";
+                    break;
+            }
+        });
+        using var provider = services.BuildServiceProvider();
+
+        Action resolve = () => _ = provider.GetRequiredService<IOptions<DrnIdentityOptions>>().Value;
+        resolve.Should().Throw<OptionsValidationException>()
+            .WithMessage($"*{mutatedProperty}*cannot be changed after AddDrnIdentity*");
+    }
+
+    [Fact]
+    public void AddDrnIdentity_Should_Reject_DI_Activated_Identity_Options_Configurators()
+    {
+        var diActivatedServices = new ServiceCollection();
+        diActivatedServices.AddSingleton<IConfigureOptions<DrnIdentityOptions>, CustomIdentityOptionsConfigurator>();
+        Action diActivated = () => diActivatedServices.AddDrnIdentity<IdentityUser>();
+        diActivated.Should().Throw<InvalidOperationException>().WithMessage("*DI-activated IConfigureOptions<DrnIdentityOptions>*");
+    }
+
+    [Fact]
+    public async Task ValidateEndpoints_Should_Reject_Missing_Configured_Pages_And_Incompatible_Models_And_Accept_Valid_Pages()
+    {
+        Func<Task> missingErrorPage = () => RunValidateEndpointsAsync<MissingErrorPageProgram>();
+        await missingErrorPage.Should().ThrowAsync<ConfigurationException>()
+            .WithMessage($"*{nameof(DrnPageOptions.ServerErrorPage)}*'/Missing/Error'*could not be found*");
+
+        var nonIdentityConfirmPage = () => RunValidateEndpointsAsync<MissingConfirmationPageProgram>(registerIdentityQueue: false);
+        await nonIdentityConfirmPage.Should().NotThrowAsync();
+
+        Func<Task> missingConfirmPage = () => RunValidateEndpointsAsync<MissingConfirmationPageProgram>(registerIdentityQueue: true);
+        await missingConfirmPage.Should().ThrowAsync<ConfigurationException>()
+            .WithMessage($"*{nameof(DrnIdentityOptions.EmailConfirmation)}.{nameof(IdentityConfirmationOptions.ResultPage)}*'/Missing/Confirm'*could not be found*");
+
+        var wrongModelEndpoint = new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/WrongModel"), 0,
+            new EndpointMetadataCollection(new CompiledPageActionDescriptor
+            {
+                RelativePath = "/Pages/WrongModel.cshtml",
+                ModelTypeInfo = typeof(BadRequestPageModel).GetTypeInfo()
+            }), "WrongModel");
+        Func<Task> incompatibleModel = () => RunValidateEndpointsAsync<IncompatiblePageModelProgram>(false, wrongModelEndpoint);
+        await incompatibleModel.Should().ThrowAsync<ConfigurationException>()
+            .WithMessage($"*{nameof(DrnPageOptions.NotFoundPage)}*{nameof(BadRequestPageModel)}*{nameof(NotFoundPageModel)}*");
+
+        var validEndpoint = new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/GoodNotFound"), 0,
+            new EndpointMetadataCollection(new CompiledPageActionDescriptor
+            {
+                RelativePath = "/Pages/GoodNotFound.cshtml",
+                ModelTypeInfo = typeof(NotFoundPageModel).GetTypeInfo()
+            }), "GoodNotFound");
+        Func<Task> validPage = () => RunValidateEndpointsAsync<ValidPageModelProgram>(false, validEndpoint);
+        await validPage.Should().NotThrowAsync();
+    }
+
+    [Fact]
+    public async Task Failing_Custom_DrnStartupCheck_Should_Abort_Startup_Validation()
+    {
+        using var settings = SettingsProvider.Development(new
+        {
+            DrnDevelopmentSettings = new { TemporaryApplication = true }
+        });
+        var probe = new ProgramActionsProbe();
+        probe.ReleaseAll();
+        try
+        {
+            Func<Task> run = () => ProgramActionsTestProgram.CreateApplicationAsync(
+                ["--Environment=Development"], settings, Substitute.For<IScopedLog>(), builder =>
+                {
+                    probe.ConfigureBuilder(builder);
+                    builder.Services.AddSingleton<IDrnStartupCheck, FailingStartupCheck>();
+                });
+
+            await run.Should().ThrowAsync<ConfigurationException>().WithMessage("Custom startup check failed.");
+            probe.Events.Should().Contain("services:end").And.NotContain("hook:2:start");
+        }
+        finally
+        {
+            if (probe.Application != null)
+                await probe.Application.DisposeAsync();
+        }
     }
 
     [Theory]
@@ -265,30 +437,117 @@ public class DrnProgramBaseCompositionTests
         program.Policies.Should().OnlyContain(policy => policy.ContainsKey("X-Program-Customization"));
     }
 
+    private static async Task RunValidateEndpointsAsync<TProgram>(bool registerIdentityQueue = false, params Endpoint[] endpoints)
+        where TProgram : PageValidationBaseProgram<TProgram>, IDrnProgram, new()
+    {
+        using var appSettings = SettingsProvider.Development();
+        var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
+        using var configuration = builder.Configuration;
+        var program = new TProgram();
+        builder.Services.AddLogging();
+        builder.Services.AddRouting();
+        var server = Substitute.For<IServer>();
+        server.Features.Returns(new FeatureCollection());
+        builder.Services.AddSingleton(server);
+        var helper = Substitute.For<IEndpointHelper>();
+        helper.EndpointDataSource.Returns(new DefaultEndpointDataSource(endpoints));
+        builder.Services.AddSingleton(helper);
+        builder.Services.Configure<DrnPageOptions>(program.ApplyPages);
+        builder.Services.Configure<DrnIdentityOptions>(program.ApplyIdentity);
+        if (registerIdentityQueue)
+            IdentityEmailDelivery.RegisterResendQueue(builder.Services);
+        await using var app = builder.Build();
+        app.UseRouting();
+        program.RunValidateEndpoints(app, appSettings);
+    }
+
+    private sealed class CustomIdentityOptionsConfigurator : IConfigureOptions<DrnIdentityOptions>
+    {
+        public void Configure(DrnIdentityOptions options) { }
+    }
+
+    private sealed class FailingStartupCheck : IDrnStartupCheck
+    {
+        public Task ValidateAsync(CancellationToken cancellationToken = default) =>
+            throw ExceptionFor.Configuration("Custom startup check failed.");
+    }
+
     // These programs expose isolated options hooks; neither starts an application or serves as a test host.
     private sealed class DefaultsProgram : DrnProgramBase<DefaultsProgram>, IDrnProgram
     {
         public static NLogAspNetCoreOptions LoggingOptions => NLogOptions;
         private readonly IAppSettings _settings = Substitute.For<IAppSettings>();
+        public bool RenewalEnabled { get; init; } = true;
+        [Sensitive(false, Justification = "Email confirmation requirement flag, not a user's email address.")]
+        public bool RequireConfirmedEmail { get; init; } = true;
+        public bool EnableMfaPolicies { get; init; } = true;
+        public string IdentityApiScheme { get; init; } = DrnIdentityOptions.DefaultIdentityApiScheme;
         public int RenewalCalls { get; private set; }
         public AuthenticationClaimConfig? RenewalClaims { get; private set; }
         public static Task Main(string[] args) => Task.CompletedTask;
-        public void RegisterRenewal(IServiceCollection services) => ConfigureIdentityRenewal(services, _settings);
+        public void RegisterIdentity(IServiceCollection services)
+        {
+            services.Configure<DrnIdentityOptions>(ConfigureIdentityOptions);
+            services.AddDrnIdentityApiEndpoints<IdentityUser>();
+        }
+        public void RegisterDrnIdentity(IServiceCollection services)
+        {
+            services.Configure<DrnIdentityOptions>(ConfigureIdentityOptions);
+            services.AddDrnIdentity<IdentityUser>();
+        }
         public void ConfigureRenewal(SecurityStampValidatorOptions options) =>
-            ConfigureSecurityStampValidatorOptions(options, _settings, AuthenticationClaimConfig.Default);
+            DrnSecurityConfigurator.ConfigureSecurityStampValidatorOptions(options, AuthenticationClaimConfig.Default);
         public void ConfigureMvc(IMvcBuilder builder) => ConfigureMvcBuilder(builder, _settings);
         public void ConfigureLocalization(RequestLocalizationOptions options, IAppSettings settings) =>
             ConfigureRequestLocalizationOptions(settings)(options);
-        protected override void ConfigureSecurityStampValidatorOptions(SecurityStampValidatorOptions options,
-            IAppSettings appSettings, AuthenticationClaimConfig claims)
+        protected override void ConfigureIdentityOptions(DrnIdentityOptions options)
         {
-            RenewalCalls++;
-            RenewalClaims = claims;
-            base.ConfigureSecurityStampValidatorOptions(options, appSettings, claims);
-            options.ValidationInterval = TimeSpan.FromMinutes(7);
+            options.RequireConfirmedEmail = RequireConfirmedEmail;
+            options.EnableMfaPolicies = EnableMfaPolicies;
+            options.IdentityApiScheme = IdentityApiScheme;
+            options.Renewal.Enabled = RenewalEnabled;
+            options.Renewal.ConfigureSecurityStampValidator = (validator, claims) =>
+            {
+                RenewalCalls++;
+                RenewalClaims = claims;
+                validator.ValidationInterval = TimeSpan.FromMinutes(7);
+            };
         }
         protected override Task AddServicesAsync(WebApplicationBuilder builder, IAppSettings appSettings, IScopedLog scopedLog) =>
             Task.CompletedTask;
+    }
+
+    private abstract class PageValidationBaseProgram<TProgram> : DrnProgramBase<TProgram>
+        where TProgram : PageValidationBaseProgram<TProgram>, IDrnProgram, new()
+    {
+        public void ApplyPages(DrnPageOptions options) => ConfigurePages(options);
+        public void ApplyIdentity(DrnIdentityOptions options) => ConfigureIdentityOptions(options);
+        public void RunValidateEndpoints(WebApplication application, IAppSettings appSettings) => ValidateEndpoints(application, appSettings);
+        protected override Task AddServicesAsync(WebApplicationBuilder builder, IAppSettings appSettings, IScopedLog scopedLog) => Task.CompletedTask;
+    }
+
+    private sealed class MissingErrorPageProgram : PageValidationBaseProgram<MissingErrorPageProgram>, IDrnProgram
+    {
+        public static Task Main(string[] args) => Task.CompletedTask;
+        protected override void ConfigurePages(DrnPageOptions options) => options.ServerErrorPage = "/Missing/Error";
+    }
+
+    private sealed class MissingConfirmationPageProgram : PageValidationBaseProgram<MissingConfirmationPageProgram>, IDrnProgram
+    {
+        public static Task Main(string[] args) => Task.CompletedTask;
+        protected override void ConfigureIdentityOptions(DrnIdentityOptions options) => options.EmailConfirmation.ResultPage = "/Missing/Confirm";
+    }
+
+    private sealed class IncompatiblePageModelProgram : PageValidationBaseProgram<IncompatiblePageModelProgram>, IDrnProgram
+    {
+        public static Task Main(string[] args) => Task.CompletedTask;
+        protected override void ConfigurePages(DrnPageOptions options) => options.NotFoundPage = "/WrongModel";
+    }
+
+    private sealed class ValidPageModelProgram : PageValidationBaseProgram<ValidPageModelProgram>, IDrnProgram
+    {
+        public static Task Main(string[] args) => Task.CompletedTask;
+        protected override void ConfigurePages(DrnPageOptions options) => options.NotFoundPage = "/GoodNotFound";
     }
 
     private sealed class SecurityProgram : DrnProgramBase<SecurityProgram>, IDrnProgram

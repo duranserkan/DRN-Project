@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.Text.Json;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Authentication;
@@ -31,7 +33,12 @@ public class DrnSignInManagerTests
         accessor.HttpContext.Returns(http);
         var inner = Substitute.For<ILogger>();
         inner.IsEnabled(LogLevel.Warning).Returns(true);
-        var logger = new IdentityScopedLogger<IdentityUser>(inner, accessor, "IdentityUserEvents");
+        var services = new ServiceCollection();
+        services.AddSingleton(accessor);
+        services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Warning).AddProvider(new SingleLoggerProvider(inner)));
+        services.AddIdentityEventCapture();
+        using var provider = services.BuildServiceProvider();
+        var logger = provider.GetRequiredService<ILogger<UserManager<IdentityUser>>>();
 
         logger.LogWarning("Identity event");
 
@@ -61,7 +68,7 @@ public class DrnSignInManagerTests
     }
 
     [Fact]
-    public void Drn_Identity_Registration_Should_Keep_Host_Manager_Factories()
+    public void Drn_Identity_Registration_Should_Keep_Host_Manager_Factories_And_Register_Event_Capture_Idempotently()
     {
         var services = new ServiceCollection();
         services.AddIdentityCore<IdentityUser>().AddRoles<IdentityRole>();
@@ -73,71 +80,39 @@ public class DrnSignInManagerTests
         services.Add(roles);
 
         services.AddDrnIdentityApiEndpoints<IdentityUser, TestSignInManager>();
-        services.AddUserManagerEventCapture<IdentityUser>();
-        services.AddRoleManagerEventCapture<IdentityRole>();
-        DrnIdentityRegistration.CompleteRoleEventCapture(services);
+        services.AddIdentityEventCapture();
+        services.AddIdentityEventCapture();
 
         services.Where(service => service.ServiceType == users.ServiceType).Should().Equal(originalUsers, users);
         services.Where(service => service.ServiceType == roles.ServiceType).Should().Equal(originalRoles, roles);
         services.Last(service => service.ServiceType == typeof(SignInManager<IdentityUser>)).ImplementationType.Should().Be<TestSignInManager>();
+        services.Where(service => service.ServiceType == typeof(ILoggerProvider) &&
+                                  service.ImplementationType == typeof(IdentityScopedLoggerProvider))
+            .Should().ContainSingle();
     }
 
-    [Fact]
-    public void Explicit_Event_Capture_Should_Replace_Only_The_Effective_Standard_Manager()
+    [Theory]
+    [DataInlineUnit("Microsoft.AspNetCore.Identity.UserManager<SampleUser>", "IdentityUserEvents")]
+    [DataInlineUnit("Microsoft.AspNetCore.Identity.RoleManager`1", "IdentityRoleEvents")]
+    [DataInlineUnit("DRN.Framework.Hosting.Identity.DrnSignInManager<IdentityUser>", "IdentitySignInEvents")]
+    [DataInlineUnit("Sample.Hosted.Identity.SampleSignInManager", "IdentitySignInEvents")]
+    [DataInlineUnit("Sample.Hosted.Controllers.HomeController", null)]
+    [DataInlineUnit("", null)]
+    public void IdentityScopedLoggerProvider_Should_Route_Only_Identity_Manager_Categories(string category, string? expectedList)
     {
-        IServiceCollection services = new ServiceCollection();
-        var customUsers = ServiceDescriptor.Scoped<UserManager<IdentityUser>>(_ => throw new NotSupportedException());
-        var customRoles = ServiceDescriptor.Scoped<RoleManager<IdentityRole>>(_ => throw new NotSupportedException());
-        services.Add(customUsers);
-        services.AddScoped<UserManager<IdentityUser>>();
-        services.Add(customRoles);
-        services.AddScoped<RoleManager<IdentityRole>>();
-
-        services.AddUserManagerEventCapture<IdentityUser>().AddRoleManagerEventCapture<IdentityRole>();
-
-        services[0].Should().BeSameAs(customUsers);
-        services[1].ServiceType.Should().Be(customUsers.ServiceType);
-        services[1].ImplementationFactory.Should().NotBeNull();
-        services[2].Should().BeSameAs(customRoles);
-        services[3].ServiceType.Should().Be(customRoles.ServiceType);
-        services[3].ImplementationFactory.Should().NotBeNull();
-    }
-
-    [Fact]
-    public void CaptureRegisteredRoleManagers_Should_Ensure_HttpContextAccessor_And_Null_Configure_Should_Not_Add_NoOp_Options()
-    {
-        var roleServices = new ServiceCollection().AddLogging();
-        roleServices.AddSingleton(Substitute.For<IRoleStore<ProjectRole>>());
-        roleServices.AddIdentityCore<IdentityUser>().AddRoles<ProjectRole>();
-        roleServices.Should().NotContain(service => service.ServiceType == typeof(IHttpContextAccessor));
-
-        IdentityManagerLogging.CaptureRegisteredRoleManagers(roleServices);
-
-        roleServices.Should().Contain(service => service.ServiceType == typeof(IHttpContextAccessor));
-        using var provider = roleServices.BuildServiceProvider();
-        using var scope = provider.CreateScope();
-        scope.ServiceProvider.GetRequiredService<RoleManager<ProjectRole>>().Should().NotBeNull();
-
-        var baseline = new ServiceCollection();
-        baseline.AddIdentityApiEndpoints<IdentityUser>();
-        var drn = new ServiceCollection();
-        drn.AddDrnIdentityApiEndpoints<IdentityUser>();
-
-        drn.Count(service => service.ServiceType == typeof(IConfigureOptions<IdentityOptions>))
-            .Should().Be(baseline.Count(service => service.ServiceType == typeof(IConfigureOptions<IdentityOptions>)));
+        IdentityScopedLoggerProvider.ResolveEventList(category).Should().Be(expectedList);
     }
 
     [Theory]
     [DataInlineUnit(true, true, "before")]
     [DataInlineUnit(true, true, "chained")]
     [DataInlineUnit(true, true, "late-module")]
-    [DataInlineUnit(true, true, "explicit")]
     [DataInlineUnit(false, true, "chained")]
     [DataInlineUnit(true, false, "chained")]
     public void RoleManager_Should_Forward_Original_Event_And_Capture_Enabled_Request_Metadata(bool enabled, bool hasRequest, string registration)
     {
-        var logger = Substitute.For<ILogger<RoleManager<ProjectRole>>>();
-        logger.IsEnabled(LogLevel.Warning).Returns(enabled);
+        var inner = Substitute.For<ILogger>();
+        inner.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
         var accessor = Substitute.For<IHttpContextAccessor>();
         using var settings = SettingsProvider.Development();
         var log = new ScopedLog(settings);
@@ -146,23 +121,15 @@ public class DrnSignInManagerTests
         accessor.HttpContext.Returns(hasRequest ? http : null);
 
         var services = new ServiceCollection();
-        services.AddSingleton(accessor).AddSingleton(logger);
+        services.AddSingleton(accessor);
+        services.AddLogging(logging => logging.SetMinimumLevel(enabled ? LogLevel.Warning : LogLevel.Error)
+            .AddProvider(new SingleLoggerProvider(inner)));
         services.AddSingleton(Substitute.For<IRoleStore<ProjectRole>>());
         var core = services.AddIdentityCore<IdentityUser>();
         if (registration == "before") core.AddRoles<ProjectRole>();
         var api = services.AddDrnIdentityApiEndpoints<IdentityUser>();
         if (registration == "chained") api.AddRoles<ProjectRole>();
-        if (registration == "explicit")
-        {
-            core.AddRoles<ProjectRole>();
-            services.AddRoleManagerEventCapture<ProjectRole>();
-        }
-        if (registration == "late-module")
-        {
-            core.AddRoles<ProjectRole>();
-            DrnIdentityRegistration.CompleteRoleEventCapture(services);
-            DrnIdentityRegistration.CompleteRoleEventCapture(services);
-        }
+        if (registration == "late-module") core.AddRoles<ProjectRole>();
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
         var manager = scope.ServiceProvider.GetRequiredService<RoleManager<ProjectRole>>();
@@ -173,7 +140,7 @@ public class DrnSignInManagerTests
         accessor.ClearReceivedCalls();
         manager.Logger.Log(LogLevel.Warning, eventId, "state-probe", exception, formatter);
 
-        logger.Received(1).Log(LogLevel.Warning, eventId, "state-probe", exception, formatter);
+        inner.Received(enabled ? 1 : 0).Log(LogLevel.Warning, eventId, "state-probe", exception, formatter);
         if (!enabled) _ = accessor.DidNotReceive().HttpContext;
         var logs = log.GetLogs();
         logs.Should().NotContainKey("IdentityUserEvents");
@@ -195,8 +162,8 @@ public class DrnSignInManagerTests
     [DataInlineUnit(true, false)]
     public async Task UserManager_Should_Forward_Password_Check_Event_And_Capture_Enabled_Metadata(bool enabled, bool hasRequest)
     {
-        var logger = Substitute.For<ILogger<UserManager<IdentityUser>>>();
-        logger.IsEnabled(LogLevel.Debug).Returns(enabled);
+        var inner = Substitute.For<ILogger>();
+        inner.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
         var accessor = Substitute.For<IHttpContextAccessor>();
         using var settings = SettingsProvider.Development();
         var log = new ScopedLog(settings);
@@ -209,13 +176,15 @@ public class DrnSignInManagerTests
         else accessor.HttpContext.Returns((HttpContext?)null);
 
         var services = new ServiceCollection();
-        services.AddSingleton(accessor).AddSingleton(logger);
+        services.AddSingleton(accessor);
+        services.AddLogging(logging => logging.SetMinimumLevel(enabled ? LogLevel.Debug : LogLevel.Information)
+            .AddProvider(new SingleLoggerProvider(inner,
+                category => IdentityScopedLoggerProvider.ResolveEventList(category) == "IdentityUserEvents")));
         var store = Substitute.For<IUserPasswordStore<IdentityUser>>();
         store.GetPasswordHashAsync(Arg.Any<IdentityUser>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult<string?>(null));
         services.AddSingleton<IUserStore<IdentityUser>>(store);
         services.AddDataProtection().UseEphemeralDataProtectionProvider();
         services.AddDrnIdentityApiEndpoints<IdentityUser>();
-        DrnIdentityRegistration.CompleteRoleEventCapture(services);
         services.Should().NotContain(service => service.ServiceType == typeof(RoleManager<IdentityRole>));
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
@@ -223,12 +192,19 @@ public class DrnSignInManagerTests
 
         (await manager.CheckPasswordAsync(new IdentityUser(), "fixture-probe")).Should().BeFalse();
 
-        var forwarded = logger.ReceivedCalls().Single(call => call.GetMethodInfo().Name == nameof(ILogger.Log));
-        var arguments = forwarded.GetArguments();
+        var loggedCalls = inner.ReceivedCalls().Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log)).ToArray();
+        log.GetLogs().Should().NotContainKey("IdentitySignInEvents");
+        if (!enabled)
+        {
+            loggedCalls.Should().BeEmpty();
+            log.GetLogs().Should().NotContainKey("IdentityUserEvents");
+            return;
+        }
+
+        var arguments = loggedCalls.Single().GetArguments();
         var eventId = (EventId)arguments[1]!;
         arguments[0].Should().Be(LogLevel.Debug);
-        log.GetLogs().Should().NotContainKey("IdentitySignInEvents");
-        if (enabled && hasRequest)
+        if (hasRequest)
         {
             var entry = JsonSerializer.SerializeToElement(log.GetLogs()["IdentityUserEvents"]).EnumerateArray().Single();
             entry.EnumerateObject().Select(property => property.Name).Should().BeEquivalentTo("EventId", "EventName", "Level");
@@ -245,25 +221,30 @@ public class DrnSignInManagerTests
     [DataInlineUnit(true, false)]
     public void SignIn_Logger_Should_Forward_Original_Event_And_Capture_Enabled_Request_Metadata(bool enabled, bool hasRequestLog)
     {
-        var logger = Substitute.For<ILogger<DrnSignInManager<IdentityUser>>>();
-        logger.IsEnabled(LogLevel.Debug).Returns(enabled);
-        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, logger);
+        var inner = Substitute.For<ILogger>();
+        inner.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        var accessor = Substitute.For<IHttpContextAccessor>();
         using var settings = SettingsProvider.Development();
         var log = new ScopedLog(settings);
-        if (hasRequestLog) fixture.Http.Features.Set<IScopedLog>(log);
-        var adapter = fixture.Manager.Logger;
+        var http = new DefaultHttpContext();
+        if (hasRequestLog) http.Features.Set<IScopedLog>(log);
+        accessor.HttpContext.Returns(http);
+        var services = new ServiceCollection();
+        services.AddSingleton(accessor);
+        services.AddLogging(logging => logging.SetMinimumLevel(enabled ? LogLevel.Debug : LogLevel.Information)
+            .AddProvider(new SingleLoggerProvider(inner,
+                category => IdentityScopedLoggerProvider.ResolveEventList(category) == "IdentitySignInEvents")));
+        services.AddIdentityEventCapture();
+        using var provider = services.BuildServiceProvider();
+        var adapter = provider.GetRequiredService<ILogger<DrnSignInManager<IdentityUser>>>();
         var eventId = new EventId(17, "SignInProbe");
         var exception = new InvalidOperationException("exception-probe");
         Func<string, Exception?, string> formatter = (state, error) => $"{state} {error?.Message}";
 
         adapter.IsEnabled(LogLevel.Debug).Should().Be(enabled);
-        var scope = Substitute.For<IDisposable>();
-        logger.BeginScope("scope-probe").Returns(scope);
-        using var forwardedScope = adapter.BeginScope("scope-probe");
-        forwardedScope.Should().BeSameAs(scope);
         adapter.Log(LogLevel.Debug, eventId, "state-probe", exception, formatter);
 
-        logger.Received(1).Log(LogLevel.Debug, eventId, "state-probe", exception, formatter);
+        inner.Received(enabled ? 1 : 0).Log(LogLevel.Debug, eventId, "state-probe", exception, formatter);
         if (enabled && hasRequestLog)
         {
             var events = JsonSerializer.SerializeToElement(log.GetLogs()["IdentitySignInEvents"]);
@@ -385,6 +366,27 @@ public class DrnSignInManagerTests
         identity.HasClaim(config.Roles.Type, "reader").Should().BeFalse();
     }
 
+    [Fact]
+    public async Task CreateUserPrincipalAsync_Should_Strip_Stored_Ceremony_Claims_Including_AuthTime_And_Amr()
+    {
+        var config = new AuthenticationClaimConfig { Subject = new("uid"), Mfa = new("completed", "yes") };
+        using var fixture = new SignInFixture(config);
+        fixture.FactoryIdentity.AddClaim(new Claim(AuthClaimTypes.AuthenticationTime, "1700000000"));
+        fixture.FactoryIdentity.AddClaim(new Claim(AuthClaimTypes.AuthenticationMethods, "hwk"));
+        fixture.FactoryIdentity.AddClaim(new Claim(AuthClaimTypes.AuthenticationMethods, MfaClaimValues.Amr));
+        fixture.FactoryIdentity.AddClaim(new Claim(ClaimTypes.AuthenticationMethod, "pwd"));
+        fixture.FactoryIdentity.AddClaim(new Claim("completed", "yes"));
+        fixture.FactoryIdentity.AddClaim(new Claim("department", "engineering"));
+
+        var principal = await fixture.Manager.CreateUserPrincipalAsync(fixture.User);
+
+        principal.FindAll(AuthClaimTypes.AuthenticationTime).Should().BeEmpty();
+        principal.FindAll(AuthClaimTypes.AuthenticationMethods).Should().BeEmpty();
+        principal.FindAll(ClaimTypes.AuthenticationMethod).Should().BeEmpty();
+        principal.FindAll("completed").Should().BeEmpty();
+        principal.HasClaim("department", "engineering").Should().BeTrue();
+    }
+
     [Theory]
     [DataInlineUnit("amr", "mfa", true)]
     [DataInlineUnit("completed", "yes", true)]
@@ -421,9 +423,7 @@ public class DrnSignInManagerTests
         var config = new AuthenticationClaimConfig { Subject = new("uid"), Mfa = new("completed", "yes") };
         using var fixture = new SignInFixture(config);
         fixture.Manager.OnVerified = _ => fixture.FactoryIdentity.AddClaim(new Claim(config.Roles.Type, "SystemAdmin"));
-        var pending = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, fixture.User.Id)], IdentityConstants.TwoFactorUserIdScheme));
-        fixture.Authentication.AuthenticateAsync(fixture.Http, IdentityConstants.TwoFactorUserIdScheme)
-            .Returns(AuthenticateResult.Success(new AuthenticationTicket(pending, IdentityConstants.TwoFactorUserIdScheme)));
+        fixture.SetPendingTwoFactorUser();
 
         var result = mode switch
         {
@@ -448,6 +448,505 @@ public class DrnSignInManagerTests
         await fixture.Authentication.Received(1).SignInAsync(fixture.Http, IdentityConstants.ApplicationScheme,
             Arg.Is<ClaimsPrincipal>(principal => principal.HasClaim(config.Roles.Type, "SystemAdmin") && principal.HasClaim("completed", "yes")),
             Arg.Any<AuthenticationProperties>());
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Recovery_Code_SignIn_Should_Track_Lockout_And_Block_Locked_Out_Accounts(bool lockoutEnabled)
+    {
+        var config = AuthenticationClaimConfig.Default;
+        var logger = new RecordingLogger<DrnSignInManager<IdentityUser>>(LogLevel.Debug);
+        using var fixture = new SignInFixture(config, logger, enableLockout: true,
+            configureOptions: options => options.Lockout.MaxFailedAccessAttempts = 2);
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        fixture.Http.Features.Set<IScopedLog>(log);
+        fixture.User.LockoutEnabled = lockoutEnabled;
+        fixture.SetPendingTwoFactorUser();
+
+        var first = await fixture.Manager.TwoFactorRecoveryCodeSignInAsync("invalid-recovery");
+        first.Succeeded.Should().BeFalse();
+        first.IsLockedOut.Should().BeFalse();
+        fixture.User.AccessFailedCount.Should().Be(lockoutEnabled ? 1 : 0);
+
+        var second = await fixture.Manager.TwoFactorRecoveryCodeSignInAsync("invalid-recovery");
+        second.Succeeded.Should().BeFalse();
+        second.IsLockedOut.Should().Be(lockoutEnabled);
+        (fixture.User.LockoutEnd != null).Should().Be(lockoutEnabled);
+
+        var third = await fixture.Manager.TwoFactorRecoveryCodeSignInAsync("valid-recovery");
+        third.Succeeded.Should().Be(!lockoutEnabled);
+        third.IsLockedOut.Should().Be(lockoutEnabled);
+        var expectedRedemptions = lockoutEnabled ? 0 : 1;
+        fixture.Manager.VerifiedSignIns.Should().Be(expectedRedemptions);
+        await fixture.RecoveryStore.Received(expectedRedemptions)
+            .RedeemCodeAsync(fixture.User, "valid-recovery", Arg.Any<CancellationToken>());
+
+        var lockoutEntries = logger.ByEvent(HostingLogEvents.IdentityAccountLockedOut);
+        var signInFailedEntries = logger.ByEvent(HostingLogEvents.IdentitySignInFailed);
+        var recoveryEntries = logger.ByEvent(HostingLogEvents.IdentityRecovery);
+        var logs = log.GetLogs();
+        log.HasWarning.Should().BeFalse();
+        log.EventId.Should().Be(HostingLogEvents.IdentitySignInFailed.Id);
+        log.EventOutcome.Should().Be("failed");
+        log.EventReason.Should().Be("invalid_credentials");
+        logs["IdentityAuditUserId"].Should().Be(fixture.User.Id);
+        logs["IdentitySignInFailureStage"].Should().Be("RecoveryCode");
+        signInFailedEntries.Should().HaveCount(2);
+        signInFailedEntries[0].Property("SignInStage").Should().Be("RecoveryCode");
+        signInFailedEntries[0].Property("AccessFailedCount").Should().Be(lockoutEnabled ? 1 : 0);
+        signInFailedEntries[1].Property("AccessFailedCount").Should().Be(lockoutEnabled ? 2 : 0);
+        if (lockoutEnabled)
+        {
+            logs["IdentityAccessFailedCount"].Should().Be(1);
+            lockoutEntries.Should().HaveCount(2);
+            foreach (var entry in lockoutEntries)
+            {
+                entry.Level.Should().Be(LogLevel.Warning);
+                entry.Property("UserId").Should().Be(fixture.User.Id);
+                entry.Property("EventOutcome").Should().Be("locked_out");
+                entry.Property("EventReason").Should().Be("account_locked_out");
+                entry.Property("CorrelationId").Should().Be(log.CorrelationId);
+            }
+            int[] auditEventIds =
+            [
+                HostingLogEvents.IdentityAccountLockedOut.Id,
+                HostingLogEvents.IdentitySignInFailed.Id,
+                HostingLogEvents.IdentityRecovery.Id
+            ];
+            var lockoutDiagnostics = logger.Entries.Where(entry =>
+                entry.Level == LogLevel.Debug &&
+                !auditEventIds.Contains(entry.EventId.Id) &&
+                entry.Message.Contains("locked out", StringComparison.OrdinalIgnoreCase));
+            lockoutDiagnostics.Should().HaveCount(2);
+            recoveryEntries.Should().HaveCount(2);
+            foreach (var failed in recoveryEntries)
+            {
+                failed.Level.Should().Be(LogLevel.Warning);
+                failed.Property("UserId").Should().Be(fixture.User.Id);
+                failed.Property("EventOutcome").Should().Be("failed");
+                failed.Property("EventReason").Should().Be("recovery_code_failed");
+                failed.Property("CorrelationId").Should().Be(log.CorrelationId);
+            }
+            ((List<object>)logs["AdditionalEvents"]).Should().Equal(
+                new ScopeEvent(HostingLogEvents.IdentityRecovery, "failed", "recovery_code_failed"),
+                new ScopeEvent(HostingLogEvents.IdentitySignInFailed, "failed", "invalid_credentials"),
+                new ScopeEvent(HostingLogEvents.IdentityRecovery, "failed", "recovery_code_failed"),
+                new ScopeEvent(HostingLogEvents.IdentityAccountLockedOut, "locked_out", "account_locked_out"),
+                new ScopeEvent(HostingLogEvents.IdentityAccountLockedOut, "locked_out", "account_locked_out"));
+            JsonSerializer.SerializeToElement(logs["IdentitySignInEvents"]).EnumerateArray()
+                .Count(entry => entry.GetProperty("EventName").GetString() == nameof(HostingLogEvents.IdentityAccountLockedOut)).Should().Be(2);
+        }
+        else
+        {
+            logs.Should().NotContainKey("IdentityAccessFailedCount");
+            lockoutEntries.Should().BeEmpty();
+            recoveryEntries.Should().HaveCount(3);
+            foreach (var failed in recoveryEntries.Take(2))
+            {
+                failed.Level.Should().Be(LogLevel.Warning);
+                failed.Property("UserId").Should().Be(fixture.User.Id);
+                failed.Property("EventOutcome").Should().Be("failed");
+                failed.Property("EventReason").Should().Be("recovery_code_failed");
+                failed.Property("CorrelationId").Should().Be(log.CorrelationId);
+            }
+            var redeemed = recoveryEntries[2];
+            redeemed.Level.Should().Be(LogLevel.Warning);
+            redeemed.Property("UserId").Should().Be(fixture.User.Id);
+            redeemed.Property("EventOutcome").Should().Be("redeemed");
+            redeemed.Property("EventReason").Should().Be("recovery_code_redeemed");
+            redeemed.Property("CorrelationId").Should().Be(log.CorrelationId);
+            ((List<object>)logs["AdditionalEvents"]).Should().Equal(
+                new ScopeEvent(HostingLogEvents.IdentityRecovery, "failed", "recovery_code_failed"),
+                new ScopeEvent(HostingLogEvents.IdentitySignInFailed, "failed", "invalid_credentials"),
+                new ScopeEvent(HostingLogEvents.IdentityRecovery, "failed", "recovery_code_failed"),
+                new ScopeEvent(HostingLogEvents.IdentityRecovery, "redeemed", "recovery_code_redeemed"));
+        }
+    }
+
+    [Fact]
+    public async Task Recovery_Code_SignIn_Should_Reset_AccessFailedCount_After_Prior_Failure_On_Valid_Code()
+    {
+        var logger = new RecordingLogger<DrnSignInManager<IdentityUser>>(LogLevel.Warning);
+        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, logger, enableLockout: true,
+            configureOptions: options => options.Lockout.MaxFailedAccessAttempts = 2);
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        fixture.Http.Features.Set<IScopedLog>(log);
+        fixture.User.LockoutEnabled = true;
+        fixture.SetPendingTwoFactorUser();
+
+        var failed = await fixture.Manager.TwoFactorRecoveryCodeSignInAsync("invalid-recovery");
+        failed.Succeeded.Should().BeFalse();
+        fixture.User.AccessFailedCount.Should().Be(1);
+
+        var succeeded = await fixture.Manager.TwoFactorRecoveryCodeSignInAsync("valid-recovery");
+        succeeded.Succeeded.Should().BeTrue();
+        fixture.User.AccessFailedCount.Should().Be(0);
+        fixture.Manager.VerifiedSignIns.Should().Be(1);
+        logger.ByEvent(HostingLogEvents.IdentityRecovery).Should().HaveCount(2);
+        logger.ByEvent(HostingLogEvents.IdentityRecovery)[1].Property("EventOutcome").Should().Be("redeemed");
+        logger.ByEvent(HostingLogEvents.IdentityAccountLockedOut).Should().BeEmpty();
+    }
+
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Recovery_Code_SignIn_Should_Use_SameRequest_Cached_TwoFactor_User_Without_Incoming_Cookie(bool reachLockout)
+    {
+        var logger = new RecordingLogger<DrnSignInManager<IdentityUser>>(LogLevel.Warning);
+        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, logger, enableLockout: true,
+            configureOptions: options => options.Lockout.MaxFailedAccessAttempts = 2,
+            enablePasswordTwoFactor: true);
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        fixture.Http.Features.Set<IScopedLog>(log);
+        fixture.User.LockoutEnabled = true;
+        fixture.Authentication.AuthenticateAsync(fixture.Http, Arg.Any<string>()).Returns(AuthenticateResult.NoResult());
+
+        var passwordResult = await fixture.Manager.PasswordSignInAsync(fixture.User, "Password!1", isPersistent: false, lockoutOnFailure: true);
+        passwordResult.RequiresTwoFactor.Should().BeTrue();
+
+        var firstFailure = await fixture.Manager.TwoFactorRecoveryCodeSignInAsync("invalid-recovery");
+        firstFailure.Succeeded.Should().BeFalse();
+        firstFailure.IsLockedOut.Should().BeFalse();
+        fixture.User.AccessFailedCount.Should().Be(1);
+
+        if (reachLockout)
+        {
+            var secondFailure = await fixture.Manager.TwoFactorRecoveryCodeSignInAsync("invalid-recovery");
+            secondFailure.IsLockedOut.Should().BeTrue();
+            fixture.User.LockoutEnd.Should().NotBeNull();
+            fixture.Manager.VerifiedSignIns.Should().Be(0);
+            logger.ByEvent(HostingLogEvents.IdentityAccountLockedOut).Should().ContainSingle();
+            logger.ByEvent(HostingLogEvents.IdentitySignInFailed).Should().HaveCount(2)
+                .And.AllSatisfy(entry => entry.Property("EventReason").Should().Be("invalid_credentials"));
+            return;
+        }
+
+        var succeeded = await fixture.Manager.TwoFactorRecoveryCodeSignInAsync("valid-recovery");
+        succeeded.Succeeded.Should().BeTrue();
+        fixture.User.AccessFailedCount.Should().Be(0);
+        fixture.Manager.VerifiedSignIns.Should().Be(1);
+        logger.ByEvent(HostingLogEvents.IdentitySignInFailed).Should().ContainSingle()
+            .Which.Property("EventReason").Should().Be("invalid_credentials");
+        logger.ByEvent(HostingLogEvents.IdentityRecovery).Should().HaveCount(2);
+        logger.ByEvent(HostingLogEvents.IdentityRecovery)[1].Property("EventOutcome").Should().Be("redeemed");
+        await fixture.Authentication.Received(1).SignInAsync(fixture.Http, IdentityConstants.ApplicationScheme,
+            Arg.Is<ClaimsPrincipal>(principal => principal.HasClaim(AuthClaimTypes.AuthenticationMethods, MfaClaimValues.Amr)),
+            Arg.Any<AuthenticationProperties?>());
+    }
+
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Recovery_Code_SignIn_Should_Reject_Missing_Pending_User_And_Disallowed_Account(bool hasPendingUser)
+    {
+        var config = AuthenticationClaimConfig.Default;
+        using var fixture = new SignInFixture(config, enableLockout: true,
+            configureOptions: options => options.SignIn.RequireConfirmedAccount = true);
+        fixture.User.LockoutEnabled = true;
+        fixture.Confirmation.IsConfirmedAsync(Arg.Any<UserManager<IdentityUser>>(), fixture.User).Returns(false);
+        if (hasPendingUser)
+            fixture.SetPendingTwoFactorUser();
+        else
+            fixture.Authentication.AuthenticateAsync(fixture.Http, IdentityConstants.TwoFactorUserIdScheme)
+                .Returns(AuthenticateResult.NoResult());
+
+        var result = await fixture.Manager.TwoFactorRecoveryCodeSignInAsync("valid-recovery");
+
+        result.Succeeded.Should().BeFalse();
+        result.IsNotAllowed.Should().Be(hasPendingUser);
+        fixture.User.AccessFailedCount.Should().Be(0);
+        fixture.Manager.VerifiedSignIns.Should().Be(0);
+        await fixture.RecoveryStore.DidNotReceiveWithAnyArgs().RedeemCodeAsync(default!, default!, default);
+        await fixture.Authentication.DidNotReceiveWithAnyArgs().SignInAsync(default!, default, default!, default);
+    }
+
+    [Fact]
+    public async Task SignOutAsync_Should_Reset_HttpContext_User_And_ScopedUser_To_Anonymous()
+    {
+        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default);
+        var authenticated = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.NameIdentifier, fixture.User.Id),
+            new Claim(ClaimTypes.Name, fixture.User.UserName!)
+        ], IdentityConstants.ApplicationScheme));
+        fixture.Http.User = authenticated;
+        fixture.ScopedUser.SetUser(authenticated);
+        fixture.ScopedUser.Authenticated.Should().BeTrue();
+        fixture.ScopedUser.Id.Should().Be(fixture.User.Id);
+
+        await fixture.Manager.SignOutAsync();
+
+        await fixture.Authentication.Received(1).SignOutAsync(fixture.Http, IdentityConstants.ApplicationScheme, Arg.Any<AuthenticationProperties?>());
+        fixture.Http.User.Identity.Should().NotBeNull();
+        fixture.Http.User.Identity!.IsAuthenticated.Should().BeFalse();
+        fixture.ScopedUser.Authenticated.Should().BeFalse();
+        fixture.ScopedUser.Id.Should().BeNull();
+        fixture.ScopedUser.Principal.Should().BeSameAs(fixture.Http.User);
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task LogSignInFailureAsync_Should_Log_Stage_Reason_UserId_And_Attempts_Into_Logger_And_ScopedLog(bool knownUser)
+    {
+        var logger = new RecordingLogger<DrnSignInManager<IdentityUser>>(LogLevel.Warning);
+        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, logger, enableLockout: true);
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        fixture.Http.Features.Set<IScopedLog>(log);
+        fixture.User.AccessFailedCount = 2;
+
+        var reason = knownUser ? "invalid_credentials" : "unknown_account";
+        await fixture.Manager.LogSignInFailureAsync(knownUser ? fixture.User : null, "Password", reason, fixture.Http);
+
+        var entry = logger.ByEvent(HostingLogEvents.IdentitySignInFailed).Should().ContainSingle().Which;
+        entry.Level.Should().Be(LogLevel.Warning);
+        entry.Property("UserId").Should().Be(knownUser ? fixture.User.Id : "unknown");
+        entry.Property("EventOutcome").Should().Be("failed");
+        entry.Property("EventReason").Should().Be(reason);
+        entry.Property("SignInStage").Should().Be("Password");
+        entry.Property("AccessFailedCount").Should().Be(knownUser ? 2 : 0);
+        entry.Property("CorrelationId").Should().Be(log.CorrelationId);
+
+        var logs = log.GetLogs();
+        log.HasWarning.Should().BeFalse();
+        log.EventId.Should().Be(HostingLogEvents.IdentitySignInFailed.Id);
+        log.EventOutcome.Should().Be("failed");
+        log.EventReason.Should().Be(reason);
+        logs["IdentitySignInFailureStage"].Should().Be("Password");
+        JsonSerializer.SerializeToElement(logs["IdentitySignInEvents"]).EnumerateArray()
+            .Count(item => item.GetProperty("EventName").GetString() == nameof(HostingLogEvents.IdentitySignInFailed)).Should().Be(1);
+        if (knownUser)
+        {
+            logs["IdentityAuditUserId"].Should().Be(fixture.User.Id);
+            logs["IdentityAccessFailedCount"].Should().Be(2);
+        }
+        else
+        {
+            logs.Should().NotContainKey("IdentityAuditUserId");
+            logs.Should().NotContainKey("IdentityAccessFailedCount");
+        }
+    }
+
+    [Fact]
+    public async Task IdentityManagerLogging_Should_Isolate_Failing_Diagnostic_Sinks()
+    {
+        var logger = new RecordingLogger<DrnSignInManager<IdentityUser>>();
+        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, logger, enableLockout: true);
+        var failingLog = Substitute.For<IScopedLog>();
+        failingLog.TraceId.Returns(_ => throw new InvalidOperationException("sink failure"));
+        failingLog.When(log => log.WithEvent(Arg.Any<ScopeEvent>())).Do(_ => throw new InvalidOperationException("sink failure"));
+        fixture.Http.Features.Set(failingLog);
+
+        var act = async () =>
+        {
+            await fixture.Manager.LogIdentityEventAsync(fixture.User, HostingLogEvents.IdentityFactorChanged,
+                "disabled", "authenticator_disabled", LogLevel.Warning, fixture.Http);
+            await fixture.Manager.LogIdentityEventAsync(fixture.User, HostingLogEvents.IdentityRevocation,
+                "completed", "password_changed", LogLevel.Information, fixture.Http);
+        };
+
+        await act.Should().NotThrowAsync();
+        logger.ByEvent(HostingLogEvents.IdentityFactorChanged).Should().ContainSingle();
+        logger.ByEvent(HostingLogEvents.IdentityRevocation).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task IdentityAuditLogging_Should_Use_W3C_TraceId_Only_And_Never_Emit_Zero_TraceId()
+    {
+        var logger = new RecordingLogger<DrnSignInManager<IdentityUser>>();
+        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, logger);
+        var previous = Activity.Current;
+        Activity.Current = null;
+        try
+        {
+            using (var hierarchical = new Activity("non-w3c-audit"))
+            {
+                hierarchical.SetIdFormat(ActivityIdFormat.Hierarchical);
+                hierarchical.Start();
+                await fixture.Manager.LogIdentityEventAsync(fixture.User, HostingLogEvents.IdentityRecovery,
+                    "failed", "recovery_code_failed", LogLevel.Warning, fixture.Http);
+            }
+
+            logger.Entries[0].Property("TraceId").Should().BeNull();
+
+            string expectedW3CTraceId;
+            using (var w3c = new Activity("w3c-audit"))
+            {
+                w3c.SetIdFormat(ActivityIdFormat.W3C);
+                w3c.Start();
+                expectedW3CTraceId = w3c.TraceId.ToString();
+                await fixture.Manager.LogIdentityEventAsync(fixture.User, HostingLogEvents.IdentityRecovery,
+                    "redeemed", "recovery_code_redeemed", LogLevel.Warning, fixture.Http);
+            }
+
+            logger.Entries[1].Property("TraceId").Should().Be(expectedW3CTraceId);
+
+            using var settings = SettingsProvider.Development();
+            var scopedLogWithoutTrace = new ScopedLog(settings);
+            scopedLogWithoutTrace.TraceId.Should().BeNull();
+            fixture.Http.Features.Set<IScopedLog>(scopedLogWithoutTrace);
+            using (var laterW3C = new Activity("later-w3c-audit"))
+            {
+                laterW3C.SetIdFormat(ActivityIdFormat.W3C);
+                laterW3C.Start();
+                await fixture.Manager.LogIdentityEventAsync(fixture.User, HostingLogEvents.IdentityRevocation,
+                    "completed", "sign_out", LogLevel.Information, fixture.Http);
+            }
+
+            logger.Entries[2].Property("TraceId").Should().BeNull();
+            logger.Entries[2].Property("CorrelationId").Should().Be(scopedLogWithoutTrace.CorrelationId);
+        }
+        finally
+        {
+            Activity.Current = previous;
+        }
+    }
+
+    [Fact]
+    public async Task IdentityAuditLogging_Should_Record_First_NonEmpty_IdentityAuditUserId_Without_Overwriting()
+    {
+        var logger = new RecordingLogger<DrnSignInManager<IdentityUser>>();
+        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, logger);
+        using var settings = SettingsProvider.Development();
+
+        var anonymousOnlyLog = new ScopedLog(settings);
+        fixture.Http.Features.Set<IScopedLog>(anonymousOnlyLog);
+        await fixture.Manager.LogSignInFailureAsync(user: null, "TwoFactor", "missing_two_factor_session", fixture.Http);
+        anonymousOnlyLog.GetLogs().Should().NotContainKey("IdentityAuditUserId");
+
+        var anonymousPrimaryLog = new ScopedLog(settings);
+        fixture.Http.Features.Set<IScopedLog>(anonymousPrimaryLog);
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, "user-2")], IdentityConstants.ApplicationScheme));
+
+        await fixture.Manager.LogSignInFailureAsync(user: null, "TwoFactor", "missing_two_factor_session", fixture.Http);
+        fixture.Manager.LogIdentityEvent(principal, HostingLogEvents.IdentityRevocation,
+            "forced", "expired_two_factor_sign_out", LogLevel.Warning, fixture.Http);
+        await fixture.Manager.LogIdentityEventAsync(new IdentityUser { Id = "other-user" }, HostingLogEvents.IdentityRecovery,
+            "completed", "later_event", LogLevel.Information, fixture.Http);
+
+        anonymousPrimaryLog.EventId.Should().Be(HostingLogEvents.IdentitySignInFailed.Id);
+        var anonymousLogs = anonymousPrimaryLog.GetLogs();
+        anonymousLogs["IdentityAuditUserId"].Should().Be("user-2");
+        ((List<object>)anonymousLogs["AdditionalEvents"]).Should().Equal(
+            new ScopeEvent(HostingLogEvents.IdentityRevocation, "forced", "expired_two_factor_sign_out"),
+            new ScopeEvent(HostingLogEvents.IdentityRecovery, "completed", "later_event"));
+        logger.ByEvent(HostingLogEvents.IdentityRevocation).Should().ContainSingle()
+            .Which.Property("UserId").Should().Be("user-2");
+
+        var identifiedPrimaryLog = new ScopedLog(settings);
+        fixture.Http.Features.Set<IScopedLog>(identifiedPrimaryLog);
+        await fixture.Manager.LogIdentityEventAsync(fixture.User, HostingLogEvents.IdentityFactorChanged,
+            "enabled", "authenticator_enabled", LogLevel.Information, fixture.Http);
+        await fixture.Manager.LogIdentityEventAsync(new IdentityUser { Id = "other-user" }, HostingLogEvents.IdentityRevocation,
+            "completed", "password_changed", LogLevel.Information, fixture.Http);
+
+        var identifiedLogs = identifiedPrimaryLog.GetLogs();
+        identifiedLogs["IdentityAuditUserId"].Should().Be(fixture.User.Id);
+        ((List<object>)identifiedLogs["AdditionalEvents"]).Should().Equal(
+            new ScopeEvent(HostingLogEvents.IdentityRevocation, "completed", "password_changed"));
+        logger.ByEvent(HostingLogEvents.IdentityRevocation).Last().Property("UserId").Should().Be("other-user");
+
+        var prePopulatedAnonymousLog = new ScopedLog(settings);
+        prePopulatedAnonymousLog.WithEvent(new ScopeEvent(
+            HostingLogEvents.MfaAuthorizationExemption, "exemption", "mfa_exempt_requirement"));
+        fixture.Http.Features.Set<IScopedLog>(prePopulatedAnonymousLog);
+        await fixture.Manager.LogSignInFailureAsync(user: null, "TwoFactor", "missing_two_factor_session", fixture.Http);
+        fixture.Manager.LogIdentityEvent(principal, HostingLogEvents.IdentityRevocation,
+            "forced", "expired_two_factor_sign_out", LogLevel.Warning, fixture.Http);
+
+        prePopulatedAnonymousLog.EventId.Should().Be(HostingLogEvents.MfaAuthorizationExemption.Id);
+        prePopulatedAnonymousLog.GetLogs()["IdentityAuditUserId"].Should().Be("user-2");
+
+        var prePopulatedIdentifiedLog = new ScopedLog(settings);
+        prePopulatedIdentifiedLog.WithEvent(new ScopeEvent(
+            HostingLogEvents.MfaAuthorizationExemption, "exemption", "mfa_exempt_requirement"));
+        fixture.Http.Features.Set<IScopedLog>(prePopulatedIdentifiedLog);
+        await fixture.Manager.LogIdentityEventAsync(fixture.User, HostingLogEvents.IdentityFactorChanged,
+            "enabled", "authenticator_enabled", LogLevel.Information, fixture.Http);
+        await fixture.Manager.LogIdentityEventAsync(new IdentityUser { Id = "other-user" }, HostingLogEvents.IdentityRevocation,
+            "completed", "password_changed", LogLevel.Information, fixture.Http);
+
+        prePopulatedIdentifiedLog.EventId.Should().Be(HostingLogEvents.MfaAuthorizationExemption.Id);
+        prePopulatedIdentifiedLog.GetLogs()["IdentityAuditUserId"].Should().Be(fixture.User.Id);
+    }
+
+    [Theory]
+    [DataInlineUnit("succeeded", true, "Password", null)]
+    [DataInlineUnit("locked-out", true, "Password", null)]
+    [DataInlineUnit("two-factor", true, "TwoFactor", "missing_second_factor")]
+    [DataInlineUnit("failed", false, "Password", "unknown_account")]
+    [DataInlineUnit("failed", false, "TwoFactor", "missing_two_factor_session")]
+    [DataInlineUnit("not-allowed", true, "Password", "not_allowed")]
+    [DataInlineUnit("failed", true, "Authenticator", "invalid_credentials")]
+    public async Task LogSignInResultFailureAsync_Should_Map_Reasons_And_Skip_Succeeded_And_LockedOut(
+        string outcome, bool knownUser, string stage, string? expectedReason)
+    {
+        var logger = new RecordingLogger<DrnSignInManager<IdentityUser>>(LogLevel.Warning);
+        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, logger);
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        fixture.Http.Features.Set<IScopedLog>(log);
+        var result = outcome switch
+        {
+            "succeeded" => SignInResult.Success,
+            "locked-out" => SignInResult.LockedOut,
+            "two-factor" => SignInResult.TwoFactorRequired,
+            "not-allowed" => SignInResult.NotAllowed,
+            _ => SignInResult.Failed
+        };
+
+        await fixture.Manager.LogSignInResultFailureAsync(knownUser ? fixture.User : null, stage, result, fixture.Http);
+
+        if (expectedReason == null)
+        {
+            log.Event.Should().BeNull();
+            logger.Entries.Should().BeEmpty();
+            return;
+        }
+
+        log.EventId.Should().Be(HostingLogEvents.IdentitySignInFailed.Id);
+        log.EventOutcome.Should().Be("failed");
+        log.EventReason.Should().Be(expectedReason);
+        var entry = logger.ByEvent(HostingLogEvents.IdentitySignInFailed).Should().ContainSingle().Which;
+        entry.Level.Should().Be(LogLevel.Warning);
+        entry.Property("SignInStage").Should().Be(stage);
+        entry.Property("EventReason").Should().Be(expectedReason);
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task IdentityAuditLogging_Should_Propagate_OperationCanceledException_Only_When_Request_Is_Aborted(bool requestAborted)
+    {
+        var store = Substitute.For<IUserStore<IdentityUser>>();
+        store.GetUserIdAsync(Arg.Any<IdentityUser>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<string>(new OperationCanceledException()));
+        var logger = new RecordingLogger<UserManager<IdentityUser>>();
+        using var users = new UserManager<IdentityUser>(store, Options.Create(new IdentityOptions()),
+            new PasswordHasher<IdentityUser>(), [], [], new UpperInvariantLookupNormalizer(),
+            new IdentityErrorDescriber(), Substitute.For<IServiceProvider>(), logger);
+        using var cts = new CancellationTokenSource();
+        if (requestAborted) await cts.CancelAsync();
+        var http = new DefaultHttpContext { RequestAborted = cts.Token };
+
+        var act = () => users.LogIdentityEventAsync(new IdentityUser { Id = "u1" }, HostingLogEvents.IdentityRecovery,
+            "failed", "password_reset_failed", LogLevel.Warning, http);
+
+        if (requestAborted)
+        {
+            await act.Should().ThrowAsync<OperationCanceledException>();
+            return;
+        }
+
+        await act.Should().NotThrowAsync();
+        logger.ByEvent(HostingLogEvents.IdentityRecovery).Should().ContainSingle()
+            .Which.Property("UserId").Should().Be("unknown");
     }
 
     [Theory]
@@ -506,7 +1005,107 @@ public class DrnSignInManagerTests
         source.FindFirst("auth_time")!.Value.Should().Be("1700000000");
     }
 
+    [Theory]
+    [DataInlineUnit(false, false, null)]
+    [DataInlineUnit(true, false, null)]
+    [DataInlineUnit(true, true, "urn:mfa")]
+    public async Task SignInWithClaimsAsync_Should_Not_Issue_Unearned_MultiValue_Or_Untrusted_Mfa_Claims(
+        bool hasIssuedValue, bool trustLocalIssuer, string? expectedAcr)
+    {
+        var mfaConfig = (hasIssuedValue, trustLocalIssuer) switch
+        {
+            (false, _) => new MfaClaimConfig("amr", ["hwk", "otp", "mfa"]),
+            (true, true) => new MfaClaimConfig("acr", ["urn:mfa", "urn:hwk"], issuedClaimValue: "urn:mfa"),
+            (true, false) => new MfaClaimConfig("acr", ["urn:mfa", "urn:hwk"], ["https://external.idp"], "urn:mfa")
+        };
+        var config = new AuthenticationClaimConfig { Mfa = mfaConfig };
+        using var fixture = new SignInFixture(config);
+
+        await fixture.Manager.SignInWithClaimsAsync(fixture.User, null, [new Claim(AuthClaimTypes.AuthenticationMethods, MfaClaimValues.Amr)]);
+
+        var signedIn = fixture.Http.User;
+        signedIn.FindAll(AuthClaimTypes.AuthenticationMethods).Select(c => c.Value).Should().Equal(MfaClaimValues.Amr);
+        if (expectedAcr == null)
+            signedIn.FindAll("acr").Should().BeEmpty();
+        else
+            signedIn.FindAll("acr").Select(c => c.Value).Should().Equal(expectedAcr);
+    }
+
+    [Fact]
+    public async Task SameRequest_Password_And_Recovery_Login_Should_Not_Copy_Incoming_Cookie_External_Provider()
+    {
+        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, enablePasswordTwoFactor: true);
+        var otherUserPending = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.Name, "other-user"),
+            new Claim(ClaimTypes.AuthenticationMethod, "ExternalIdP")
+        ], IdentityConstants.TwoFactorUserIdScheme));
+        fixture.Authentication.AuthenticateAsync(fixture.Http, IdentityConstants.TwoFactorUserIdScheme)
+            .Returns(AuthenticateResult.Success(new AuthenticationTicket(otherUserPending, IdentityConstants.TwoFactorUserIdScheme)));
+
+        var passwordResult = await fixture.Manager.PasswordSignInAsync(fixture.User, "Password!1", isPersistent: false, lockoutOnFailure: true);
+        passwordResult.RequiresTwoFactor.Should().BeTrue();
+
+        var recoveryResult = await fixture.Manager.TwoFactorRecoveryCodeSignInAsync("valid-recovery");
+        recoveryResult.Succeeded.Should().BeTrue();
+        await fixture.Authentication.DidNotReceive().SignOutAsync(fixture.Http, IdentityConstants.ExternalScheme, Arg.Any<AuthenticationProperties?>());
+        await fixture.Authentication.Received(1).SignInAsync(fixture.Http, IdentityConstants.ApplicationScheme,
+            Arg.Is<ClaimsPrincipal>(principal =>
+                principal.HasClaim(AuthClaimTypes.AuthenticationMethods, MfaClaimValues.Amr) &&
+                !principal.HasClaim(ClaimTypes.AuthenticationMethod, "ExternalIdP")),
+            Arg.Any<AuthenticationProperties?>());
+    }
+
+    [Fact]
+    public async Task Recovery_Code_SignIn_When_Lockout_Reset_Fails_Should_Audit_Failure()
+    {
+        var logger = new RecordingLogger<DrnSignInManager<IdentityUser>>(LogLevel.Warning);
+        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, logger, enableLockout: true);
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        fixture.Http.Features.Set<IScopedLog>(log);
+        fixture.User.AccessFailedCount = 1;
+        fixture.SetPendingTwoFactorUser();
+
+        var store = fixture.Http.RequestServices.GetRequiredService<IUserStore<IdentityUser>>();
+        store.UpdateAsync(fixture.User, Arg.Any<CancellationToken>()).Returns(
+            IdentityResult.Success,
+            IdentityResult.Failed(new IdentityError { Code = "ConcurrencyFailure", Description = "Conflict" }));
+
+        var result = await fixture.Manager.TwoFactorRecoveryCodeSignInAsync("valid-recovery");
+
+        result.Succeeded.Should().BeFalse();
+        var entry = logger.ByEvent(HostingLogEvents.IdentityRecovery).Should().ContainSingle().Which;
+        entry.Property("EventOutcome").Should().Be("failed");
+        entry.Property("EventReason").Should().Be("recovery_lockout_reset_failed");
+        log.EventReason.Should().Be("recovery_lockout_reset_failed");
+    }
+
     public sealed class ProjectRole : IdentityRole;
+
+    private sealed record RecordedLogEntry(LogLevel Level, EventId EventId, IReadOnlyList<KeyValuePair<string, object?>> Properties, string Message)
+    {
+        public object? Property(string key) => Properties.Single(pair => pair.Key == key).Value;
+    }
+
+    private sealed class RecordingLogger<TCategory>(LogLevel minLevel = LogLevel.Trace) : ILogger<TCategory>
+    {
+        public List<RecordedLogEntry> Entries { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= minLevel;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (!IsEnabled(logLevel)) return;
+            IReadOnlyList<KeyValuePair<string, object?>> properties = state is IEnumerable<KeyValuePair<string, object?>> pairs
+                ? pairs.ToArray()
+                : [];
+            Entries.Add(new RecordedLogEntry(logLevel, eventId, properties, formatter(state, exception)));
+        }
+
+        public IReadOnlyList<RecordedLogEntry> ByEvent(EventId eventId) =>
+            Entries.Where(entry => entry.EventId.Id == eventId.Id && entry.EventId.Name == eventId.Name).ToArray();
+    }
 
     private sealed class TestSignInManager(UserManager<IdentityUser> users, IHttpContextAccessor accessor,
         IUserClaimsPrincipalFactory<IdentityUser> factory, IOptions<IdentityOptions> options, ILogger<DrnSignInManager<IdentityUser>> logger,
@@ -524,6 +1123,16 @@ public class DrnSignInManagerTests
         }
     }
 
+    private sealed class SingleLoggerProvider(ILogger logger, Func<string, bool>? categoryFilter = null) : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName) =>
+            categoryFilter == null || categoryFilter(categoryName)
+                ? logger
+                : Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+
+        public void Dispose() { }
+    }
+
     private sealed class SignInFixture : IDisposable
     {
         private readonly ServiceProvider _services;
@@ -532,38 +1141,103 @@ public class DrnSignInManagerTests
         public ClaimsIdentity FactoryIdentity { get; set; }
         [IgnoreLog, Sensitive(false, Justification = "Mock authentication service, not credentials.")]
         public IAuthenticationService Authentication { get; } = Substitute.For<IAuthenticationService>();
+        internal IUserTwoFactorRecoveryCodeStore<IdentityUser> RecoveryStore { get; }
+        internal IUserConfirmation<IdentityUser> Confirmation { get; } = Substitute.For<IUserConfirmation<IdentityUser>>();
+        public ScopedUser ScopedUser { get; }
         public DefaultHttpContext Http { get; }
         public TestSignInManager Manager { get; }
 
-        public SignInFixture(AuthenticationClaimConfig config, ILogger<DrnSignInManager<IdentityUser>>? logger = null)
+        public SignInFixture(AuthenticationClaimConfig config, ILogger<DrnSignInManager<IdentityUser>>? logger = null,
+            bool enableLockout = false, Action<IdentityOptions>? configureOptions = null, bool enablePasswordTwoFactor = false)
         {
-            var services = new ServiceCollection().AddLogging().AddSingleton(Authentication);
-            var store = Substitute.For<IUserStore<IdentityUser>, IUserTwoFactorRecoveryCodeStore<IdentityUser>>();
+            Http = new DefaultHttpContext();
+            ScopedUser = new ScopedUser(config);
+            var accessor = Substitute.For<IHttpContextAccessor>();
+            accessor.HttpContext.Returns(Http);
+            var services = new ServiceCollection().AddSingleton(Authentication).AddSingleton(accessor).AddSingleton<IScopedUser>(ScopedUser);
+            services.AddLogging(logging =>
+            {
+                logging.SetMinimumLevel(LogLevel.Trace);
+                if (logger != null)
+                    logging.AddProvider(new SingleLoggerProvider(logger,
+                        category => IdentityScopedLoggerProvider.ResolveEventList(category) == "IdentitySignInEvents"));
+            });
+            services.AddIdentityEventCapture();
+            var store = CreateUserStore(enableLockout, enablePasswordTwoFactor);
             store.GetUserIdAsync(Arg.Any<IdentityUser>(), Arg.Any<CancellationToken>()).Returns(call => ((IdentityUser)call[0]).Id);
             store.FindByIdAsync(User.Id, Arg.Any<CancellationToken>()).Returns(User);
             store.GetUserNameAsync(User, Arg.Any<CancellationToken>()).Returns(User.UserName);
             store.FindByNameAsync("USER", Arg.Any<CancellationToken>()).Returns(User);
             store.UpdateAsync(Arg.Any<IdentityUser>(), Arg.Any<CancellationToken>()).Returns(IdentityResult.Success);
-            ((IUserTwoFactorRecoveryCodeStore<IdentityUser>)store).RedeemCodeAsync(User, "valid-recovery", Arg.Any<CancellationToken>()).Returns(true);
-            services.AddSingleton(store).AddIdentityCore<IdentityUser>(options => options.ClaimsIdentity.UserIdClaimType = config.Subject.Type);
+            RecoveryStore = (IUserTwoFactorRecoveryCodeStore<IdentityUser>)store;
+            RecoveryStore.RedeemCodeAsync(User, "valid-recovery", Arg.Any<CancellationToken>()).Returns(true);
+            if (store is IUserLockoutStore<IdentityUser> lockout)
+            {
+                lockout.GetLockoutEnabledAsync(User, Arg.Any<CancellationToken>()).Returns(_ => User.LockoutEnabled);
+                lockout.GetLockoutEndDateAsync(User, Arg.Any<CancellationToken>()).Returns(_ => User.LockoutEnd);
+                lockout.GetAccessFailedCountAsync(User, Arg.Any<CancellationToken>()).Returns(_ => User.AccessFailedCount);
+                lockout.IncrementAccessFailedCountAsync(User, Arg.Any<CancellationToken>()).Returns(_ => ++User.AccessFailedCount);
+                lockout.When(x => x.ResetAccessFailedCountAsync(User, Arg.Any<CancellationToken>())).Do(_ => User.AccessFailedCount = 0);
+                lockout.When(x => x.SetLockoutEndDateAsync(User, Arg.Any<DateTimeOffset?>(), Arg.Any<CancellationToken>()))
+                    .Do(call => User.LockoutEnd = call.ArgAt<DateTimeOffset?>(1));
+            }
+            if (enablePasswordTwoFactor)
+            {
+                var passwordHash = new PasswordHasher<IdentityUser>().HashPassword(User, "Password!1");
+                var passwordStore = (IUserPasswordStore<IdentityUser>)store;
+                passwordStore.GetPasswordHashAsync(User, Arg.Any<CancellationToken>()).Returns(passwordHash);
+                passwordStore.HasPasswordAsync(User, Arg.Any<CancellationToken>()).Returns(true);
+                var twoFactorStore = (IUserTwoFactorStore<IdentityUser>)store;
+                twoFactorStore.GetTwoFactorEnabledAsync(User, Arg.Any<CancellationToken>()).Returns(true);
+            }
+            services.AddSingleton(store).AddIdentityCore<IdentityUser>(options =>
+            {
+                options.ClaimsIdentity.UserIdClaimType = config.Subject.Type;
+                configureOptions?.Invoke(options);
+            });
             _services = services.BuildServiceProvider();
+            Http.RequestServices = _services;
             _users = _services.GetRequiredService<UserManager<IdentityUser>>();
             var factorProvider = Substitute.For<IUserTwoFactorTokenProvider<IdentityUser>>();
             factorProvider.ValidateAsync("TwoFactor", "123456", _users, User).Returns(true);
+            if (enablePasswordTwoFactor)
+                factorProvider.CanGenerateTwoFactorTokenAsync(_users, User).Returns(true);
             _users.RegisterTokenProvider(_users.Options.Tokens.AuthenticatorTokenProvider, factorProvider);
             _users.RegisterTokenProvider("Email", factorProvider);
-            Http = new DefaultHttpContext { RequestServices = _services };
             FactoryIdentity = new ClaimsIdentity([new Claim(config.Subject.Type, "user"), new Claim(ClaimTypes.Name, "User")],
                 IdentityConstants.ApplicationScheme);
             var factory = Substitute.For<IUserClaimsPrincipalFactory<IdentityUser>>();
             factory.CreateAsync(Arg.Any<IdentityUser>()).Returns(_ => new ClaimsPrincipal(FactoryIdentity.Clone()));
-            var accessor = Substitute.For<IHttpContextAccessor>();
-            accessor.HttpContext.Returns(Http);
             var schemes = Substitute.For<IAuthenticationSchemeProvider>();
             schemes.GetSchemeAsync(Arg.Any<string>()).Returns((AuthenticationScheme?)null);
             Manager = new TestSignInManager(_users, accessor, factory,
-                _services.GetRequiredService<IOptions<IdentityOptions>>(), logger ?? _services.GetRequiredService<ILogger<DrnSignInManager<IdentityUser>>>(),
-                schemes, Substitute.For<IUserConfirmation<IdentityUser>>(), config);
+                _services.GetRequiredService<IOptions<IdentityOptions>>(),
+                _services.GetRequiredService<ILogger<DrnSignInManager<IdentityUser>>>(),
+                schemes, Confirmation, config);
+        }
+
+        private static IUserStore<IdentityUser> CreateUserStore(bool enableLockout, bool enablePasswordTwoFactor)
+        {
+            if (enablePasswordTwoFactor)
+                return (IUserStore<IdentityUser>)Substitute.For(
+                [
+                    typeof(IUserTwoFactorRecoveryCodeStore<IdentityUser>),
+                    typeof(IUserLockoutStore<IdentityUser>),
+                    typeof(IUserPasswordStore<IdentityUser>),
+                    typeof(IUserTwoFactorStore<IdentityUser>)
+                ], []);
+
+            return enableLockout
+                ? Substitute.For<IUserTwoFactorRecoveryCodeStore<IdentityUser>, IUserLockoutStore<IdentityUser>>()
+                : Substitute.For<IUserStore<IdentityUser>, IUserTwoFactorRecoveryCodeStore<IdentityUser>>();
+        }
+
+        public void SetPendingTwoFactorUser()
+        {
+            var scheme = IdentityConstants.TwoFactorUserIdScheme;
+            var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, User.Id)], scheme);
+            var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), scheme);
+            Authentication.AuthenticateAsync(Http, scheme).Returns(AuthenticateResult.Success(ticket));
         }
 
         public void Dispose() => _services.Dispose();
