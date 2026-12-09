@@ -34,6 +34,7 @@ internal static class DrnRequestConfigurator
         options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedPrefix;
         options.ForwardLimit = 1;
 
+        options.KnownProxies.Clear();
         options.KnownIPNetworks.Clear();
         options.KnownIPNetworks.Add(new IPNetwork(new IPAddress([127, 0, 0, 0]), 8));
         options.KnownIPNetworks.Add(new IPNetwork(IPAddress.IPv6Loopback, 128));

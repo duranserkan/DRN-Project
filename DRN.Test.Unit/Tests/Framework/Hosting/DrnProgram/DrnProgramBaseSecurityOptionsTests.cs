@@ -251,6 +251,7 @@ public class DrnProgramBaseSecurityOptionsTests
 
         options.ForwardedHeaders.Should().Be(ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedPrefix);
         options.ForwardLimit.Should().Be(1);
+        options.KnownProxies.Should().BeEmpty();
         options.KnownIPNetworks.Should().HaveCount(2);
         options.KnownIPNetworks.Should().Contain(n => n.BaseAddress.ToString() == "127.0.0.0" && n.PrefixLength == 8);
         options.KnownIPNetworks.Should().Contain(n => n.BaseAddress.ToString() == "::1" && n.PrefixLength == 128);
@@ -270,6 +271,7 @@ public class DrnProgramBaseSecurityOptionsTests
 
         options.ForwardedHeaders.Should().Be(ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedPrefix);
         options.ForwardLimit.Should().Be(3);
+        options.KnownProxies.Should().BeEmpty();
         options.KnownIPNetworks.Should().HaveCount(2);
         options.KnownIPNetworks.Should().NotContain(n => n.BaseAddress.ToString() == "10.0.0.0");
     }
@@ -318,6 +320,7 @@ public class DrnProgramBaseSecurityOptionsTests
 
         configure(options);
 
+        options.KnownProxies.Should().BeEmpty();
         options.KnownIPNetworks.Should().HaveCount(1);
         options.KnownIPNetworks.Should().ContainSingle(n => n.BaseAddress.ToString() == "198.51.100.0" && n.PrefixLength == 24);
     }
@@ -364,6 +367,7 @@ public class DrnProgramBaseSecurityOptionsTests
 
         configure(options);
 
+        options.KnownProxies.Should().HaveCount(1);
         options.KnownProxies.Should().ContainSingle(ip => ip.ToString() == "198.51.100.50");
     }
 

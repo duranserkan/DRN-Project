@@ -45,7 +45,11 @@ public class RequireMfaHandlerTests
         await new RequireMfaHandler(exemptionOptions: Exemptions("Bearer")).HandleAsync(authorization);
 
         authorization.HasSucceeded.Should().Be(expected);
-        authorization.HasFailed.Should().Be(!expected);
+        authorization.HasFailed.Should().BeFalse();
+        var evaluated = new DefaultAuthorizationEvaluator().Evaluate(authorization);
+        evaluated.Succeeded.Should().Be(expected);
+        if (!expected)
+            evaluated.Failure!.FailedRequirements.Should().ContainSingle(requirement => requirement is MfaRequirement);
     }
 
     [Theory]
@@ -61,7 +65,7 @@ public class RequireMfaHandlerTests
 
         await new RequireMfaHandler().HandleAsync(authorization);
 
-        authorization.HasFailed.Should().BeTrue();
+        AssertUnmetMfa(authorization);
     }
 
     [Fact]
@@ -97,7 +101,7 @@ public class RequireMfaHandlerTests
 
         await new RequireMfaHandler(exemptionOptions: Exemptions("CustomApiKey")).HandleAsync(authorization);
 
-        authorization.HasFailed.Should().BeTrue();
+        AssertUnmetMfa(authorization);
     }
 
     [Theory]
@@ -126,7 +130,7 @@ public class RequireMfaHandlerTests
         var authorization = new AuthorizationHandlerContext([new MfaRequirement()], target, http);
         await new RequireMfaHandler(exemptionOptions: exemptions).HandleAsync(authorization);
 
-        authorization.HasFailed.Should().BeTrue();
+        AssertUnmetMfa(authorization);
         MfaPolicyProof.Get(http).Should().BeEmpty();
         await auth.Received(1).AuthenticateAsync(http, selectedScheme);
         await auth.DidNotReceive().AuthenticateAsync(Arg.Any<HttpContext>(), exemptScheme);
@@ -161,5 +165,15 @@ public class RequireMfaHandlerTests
         if (proof != null)
             MfaPolicyProof.Set(http, [proof]);
         return new AuthorizationHandlerContext([new MfaRequirement()], principal, http);
+    }
+
+    private static void AssertUnmetMfa(AuthorizationHandlerContext authorization)
+    {
+        authorization.HasSucceeded.Should().BeFalse();
+        authorization.HasFailed.Should().BeFalse();
+        authorization.PendingRequirements.Should().ContainSingle(requirement => requirement is MfaRequirement);
+        var evaluated = new DefaultAuthorizationEvaluator().Evaluate(authorization);
+        evaluated.Succeeded.Should().BeFalse();
+        evaluated.Failure!.FailedRequirements.Should().ContainSingle(requirement => requirement is MfaRequirement);
     }
 }

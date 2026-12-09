@@ -18,8 +18,6 @@ public class RequireMfaHandler(AuthenticationClaimConfig? claimConfig = null, Mf
     {
         if (MfaPolicyProof.IsSatisfied(context.Resource as HttpContext, context.User, _claimConfig, _exemptionOptions))
             context.Succeed(requirement);
-        else
-            context.Fail(new AuthorizationFailureReason(this, "mfa_required"));
         return Task.CompletedTask;
     }
 }

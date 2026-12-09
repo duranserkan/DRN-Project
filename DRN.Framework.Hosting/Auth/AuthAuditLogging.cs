@@ -12,8 +12,16 @@ namespace DRN.Framework.Hosting.Auth;
 /// <summary>Provider-neutral correlated authentication and MFA audit logging for ASP.NET Identity and external IdPs.</summary>
 public static class AuthAuditLogging
 {
-    private static readonly object PrimaryAuditEventMarker = new();
-    private static readonly ConditionalWeakTable<IScopedLog, object> PrimaryAuditEvents = [];
+    private static readonly ConditionalWeakTable<IScopedLog, AuditScopeState> ScopeStates = [];
+
+    private sealed class AuditScopeState
+    {
+        private int _primaryRecorded;
+        private int _userIdRecorded;
+
+        internal bool TryClaimPrimary() => Interlocked.CompareExchange(ref _primaryRecorded, 1, 0) == 0;
+        internal bool TryClaimUserId() => Interlocked.CompareExchange(ref _userIdRecorded, 1, 0) == 0;
+    }
 
     /// <summary>Logs a correlated auth audit event for a principal using <see cref="AuthenticationClaimConfig"/> without credentials or PII.</summary>
     public static void LogEvent(ILogger? logger, ClaimsPrincipal? principal, AuthenticationClaimConfig? claimConfig,
@@ -59,23 +67,22 @@ public static class AuthAuditLogging
 
             try
             {
-                var isPrimary = PrimaryAuditEvents.TryAdd(scopedLog, PrimaryAuditEventMarker);
+                var state = ScopeStates.GetValue(scopedLog, static _ => new AuditScopeState());
+                var isPrimary = state.TryClaimPrimary();
                 scopedLog.WithEvent(new ScopeEvent(eventId, outcome, reason));
-                if (isPrimary)
+                if (!string.IsNullOrEmpty(userId) && state.TryClaimUserId())
+                    scopedLog.Add("IdentityAuditUserId", userId);
+                if (isPrimary && stage != null)
                 {
-                    if (!string.IsNullOrEmpty(userId))
-                        scopedLog.Add("IdentityAuditUserId", userId);
-                    if (stage != null)
-                    {
-                        scopedLog.Add("IdentitySignInFailureStage", stage);
-                        if (failedAttempts > 0)
-                            scopedLog.Add("IdentityAccessFailedCount", failedAttempts);
-                    }
+                    scopedLog.Add("IdentitySignInFailureStage", stage);
+                    if (failedAttempts > 0)
+                        scopedLog.Add("IdentityAccessFailedCount", failedAttempts);
                 }
             }
             catch (Exception)
             {
                 // An optional diagnostic sink must not interrupt authentication, recovery, or revocation handling.
+                TryMarkCaptureUnavailable(scopedLog);
             }
         }
 
@@ -130,4 +137,13 @@ public static class AuthAuditLogging
         Activity.Current is { IdFormat: ActivityIdFormat.W3C, TraceId: var traceId } && traceId != default
             ? traceId.ToString()
             : null;
+
+    private static void TryMarkCaptureUnavailable(IScopedLog scopedLog)
+    {
+        try { scopedLog.Add("IdentityAuditCaptureUnavailable", true); }
+        catch (Exception) { /* Best-effort diagnostic marker; ignore sink failures. */ }
+
+        try { scopedLog.AddWarning("Authentication audit capture on the request scope failed."); }
+        catch (Exception) { /* Best-effort diagnostic warning; ignore sink failures. */ }
+    }
 }

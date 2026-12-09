@@ -44,14 +44,15 @@ public class PageUtils(
         where TModel : PageModel
     {
         ArgumentNullException.ThrowIfNull(model);
-        return RenderPageCoreAsync(pagePath, (_, metadata) => ValidateSuppliedModel(pagePath, model, metadata), null, parentContext);
+        return RenderPageCoreAsync(pagePath, (_, metadata) => ValidateSuppliedModel(pagePath, model, metadata), null, parentContext,
+            disposeModel: false);
     }
 
     public Task<string> RenderPageAsync<TModel>(string pagePath, Action<TModel> configureModel, HttpContext? parentContext = null)
         where TModel : PageModel
     {
         ArgumentNullException.ThrowIfNull(configureModel);
-        return RenderPageCoreAsync(pagePath, CreateDeclaredModel<TModel>, configureModel, parentContext);
+        return RenderPageCoreAsync(pagePath, CreateDeclaredModel<TModel>, configureModel, parentContext, disposeModel: true);
     }
 
     internal static Type? GetDeclaredModelType(Page razorPage) => GetPageMetadata(razorPage.GetType()).DeclaredModelType;
@@ -60,7 +61,8 @@ public class PageUtils(
         string pagePath,
         Func<IServiceProvider, PageModelMetadata, TModel> modelFactory,
         Action<TModel>? configureModel,
-        HttpContext? parentContext)
+        HttpContext? parentContext,
+        bool disposeModel)
         where TModel : PageModel
     {
         var viewResult = viewEngine.GetView(null, pagePath, true);
@@ -79,6 +81,7 @@ public class PageUtils(
             context.Request.PathBase = parentContext.Request.PathBase;
             context.Items["NETESCAPADES_NONCE"] = parentContext.GetNonce();
         }
+        TModel? ownedModel = null;
         try
         {
             var razorView = (RazorView)viewResult.View;
@@ -91,6 +94,8 @@ public class PageUtils(
             var metadata = GetPageMetadata(razorPage.GetType());
             var declaredModelType = metadata.DeclaredModelType ?? typeof(TModel);
             var model = modelFactory(scope.ServiceProvider, metadata);
+            if (disposeModel)
+                ownedModel = model;
             var actionContext = new ActionContext(context, context.GetRouteData(), pageEndpoint.ActionDescriptor);
             model.PageContext = new PageContext(actionContext);
             var viewDataModelType = declaredModelType.IsInstanceOfType(model) ? declaredModelType : typeof(TModel);
@@ -113,7 +118,17 @@ public class PageUtils(
         }
         finally
         {
-            context.Uninitialize();
+            try
+            {
+                if (ownedModel is IAsyncDisposable asyncDisposable)
+                    await asyncDisposable.DisposeAsync();
+                else if (ownedModel is IDisposable disposable)
+                    disposable.Dispose();
+            }
+            finally
+            {
+                context.Uninitialize();
+            }
         }
     }
 

@@ -160,7 +160,10 @@ public class MfaPolicyBoundaryTests
         var options = new MfaExemptionOptions();
         options.MapFromConfig(new MfaExemptionConfig { ExemptAuthSchemes = ["key"] });
         await new RequireMfaHandler(exemptionOptions: options).HandleAsync(evaluation);
-        evaluation.HasFailed.Should().BeTrue();
+        evaluation.HasSucceeded.Should().BeFalse();
+        evaluation.HasFailed.Should().BeFalse();
+        evaluation.PendingRequirements.Should().ContainSingle(requirement => requirement is MfaRequirement);
+        new DefaultAuthorizationEvaluator().Evaluate(evaluation).Succeeded.Should().BeFalse();
     }
 
     [Theory]
@@ -211,7 +214,10 @@ public class MfaPolicyBoundaryTests
         await new RequireMfaHandler(external).HandleAsync(externalContext);
         await new RequireMfaHandler().HandleAsync(identityContext);
         externalContext.HasSucceeded.Should().BeTrue();
-        identityContext.HasFailed.Should().BeTrue();
+        identityContext.HasSucceeded.Should().BeFalse();
+        identityContext.HasFailed.Should().BeFalse();
+        identityContext.PendingRequirements.Should().ContainSingle(requirement => requirement is MfaRequirement);
+        new DefaultAuthorizationEvaluator().Evaluate(identityContext).Succeeded.Should().BeFalse();
     }
 
     [Fact]

@@ -257,6 +257,151 @@ public class PageUtilsTests
         rendered.Should().Be("supplied");
     }
 
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Rendering_With_Configure_Should_Dispose_Framework_Created_Sync_And_Async_Models(bool configureThrows)
+    {
+        const string syncPath = "/Pages/SyncDisposableProbe.cshtml";
+        const string asyncPath = "/Pages/AsyncDisposableProbe.cshtml";
+        var syncEndpoint = new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/SyncDisposableProbe"), 0,
+            new EndpointMetadataCollection(new PageActionDescriptor { RelativePath = syncPath }), "SyncDisposableProbe");
+        var asyncEndpoint = new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/AsyncDisposableProbe"), 0,
+            new EndpointMetadataCollection(new PageActionDescriptor { RelativePath = asyncPath }), "AsyncDisposableProbe");
+        var services = new ServiceCollection();
+        services.AddLogging().AddMvc();
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+
+        var syncPage = new SyncDisposableProbePage { Path = syncPath };
+        var asyncPage = new AsyncDisposableProbePage { Path = asyncPath };
+        var viewEngine = Substitute.For<IRazorViewEngine>();
+        using var diagnostics = new DiagnosticListener(nameof(PageUtilsTests));
+        viewEngine.GetView(null, syncPath, true).Returns(ViewEngineResult.Found(syncPath,
+            new RazorView(viewEngine, Substitute.For<IRazorPageActivator>(), [], syncPage, HtmlEncoder.Default, diagnostics)));
+        viewEngine.GetView(null, asyncPath, true).Returns(ViewEngineResult.Found(asyncPath,
+            new RazorView(viewEngine, Substitute.For<IRazorPageActivator>(), [], asyncPage, HtmlEncoder.Default, diagnostics)));
+        var accessor = Substitute.For<IEndpointAccessor>();
+        accessor.PageEndpointByPaths.Returns(new Dictionary<string, PageEndpoint>
+        {
+            [syncPath] = new([syncEndpoint]),
+            [asyncPath] = new([asyncEndpoint])
+        });
+        var pageUtils = new PageUtils(Substitute.For<ITempDataProvider>(), viewEngine, accessor,
+            new EmptyModelMetadataProvider(), Options.Create(new FormOptions()), provider.GetRequiredService<IServiceScopeFactory>());
+
+        var failure = new InvalidOperationException("Configure failed.");
+        SyncDisposablePageModel? createdSync = null;
+        var syncRender = () => pageUtils.RenderPageAsync<SyncDisposablePageModel>(syncPath, model =>
+        {
+            createdSync = model;
+            if (configureThrows)
+                throw failure;
+            model.Tag = "sync";
+        });
+
+        if (configureThrows)
+            (await syncRender.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
+        else
+            (await syncRender()).Should().Be("sync");
+
+        createdSync.Should().NotBeNull();
+        createdSync!.DisposeCount.Should().Be(1);
+
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        AsyncDisposablePageModel? createdAsync = null;
+        var asyncTask = pageUtils.RenderPageAsync<AsyncDisposablePageModel>(asyncPath, model =>
+        {
+            createdAsync = model;
+            model.DisposalGate = release.Task;
+            if (configureThrows)
+                throw failure;
+            model.Tag = "async";
+        });
+
+        bool completedBeforeCleanup;
+        try
+        {
+            createdAsync.Should().NotBeNull();
+            await Task.WhenAny(asyncTask, createdAsync!.DisposalStarted.Task).WaitAsync(TimeSpan.FromSeconds(5));
+            completedBeforeCleanup = asyncTask.IsCompleted;
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        if (configureThrows)
+        {
+            Func<Task> awaitAsyncRender = () => asyncTask.WaitAsync(TimeSpan.FromSeconds(5));
+            (await awaitAsyncRender.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
+        }
+        else
+            (await asyncTask.WaitAsync(TimeSpan.FromSeconds(5))).Should().Be("async");
+
+        completedBeforeCleanup.Should().BeFalse("rendering must await async disposal of framework-created page models");
+        createdAsync!.AsyncDisposeCount.Should().Be(1);
+        createdAsync.SyncDisposeCount.Should().Be(0);
+        createdAsync.Disposed.Should().BeTrue();
+    }
+
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Rendering_With_Supplied_Model_Should_Not_Dispose_Caller_Owned_Disposable_Models(bool renderingFails)
+    {
+        const string syncPath = "/Pages/CallerSyncProbe.cshtml";
+        const string asyncPath = "/Pages/CallerAsyncProbe.cshtml";
+        var syncEndpoint = new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/CallerSyncProbe"), 0,
+            new EndpointMetadataCollection(new PageActionDescriptor { RelativePath = syncPath }), "CallerSyncProbe");
+        var asyncEndpoint = new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/CallerAsyncProbe"), 0,
+            new EndpointMetadataCollection(new PageActionDescriptor { RelativePath = asyncPath }), "CallerAsyncProbe");
+        var services = new ServiceCollection();
+        services.AddLogging().AddMvc();
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+
+        var failure = new InvalidOperationException("Render failed.");
+        var syncPage = new ProbePage(razorPage => renderingFails ? Task.FromException(failure) : razorPage.Output.WriteAsync("caller-sync"))
+            { Path = syncPath };
+        var asyncPage = new ProbePage(razorPage => renderingFails ? Task.FromException(failure) : razorPage.Output.WriteAsync("caller-async"))
+            { Path = asyncPath };
+        var viewEngine = Substitute.For<IRazorViewEngine>();
+        using var diagnostics = new DiagnosticListener(nameof(PageUtilsTests));
+        viewEngine.GetView(null, syncPath, true).Returns(ViewEngineResult.Found(syncPath,
+            new RazorView(viewEngine, Substitute.For<IRazorPageActivator>(), [], syncPage, HtmlEncoder.Default, diagnostics)));
+        viewEngine.GetView(null, asyncPath, true).Returns(ViewEngineResult.Found(asyncPath,
+            new RazorView(viewEngine, Substitute.For<IRazorPageActivator>(), [], asyncPage, HtmlEncoder.Default, diagnostics)));
+        var accessor = Substitute.For<IEndpointAccessor>();
+        accessor.PageEndpointByPaths.Returns(new Dictionary<string, PageEndpoint>
+        {
+            [syncPath] = new([syncEndpoint]),
+            [asyncPath] = new([asyncEndpoint])
+        });
+        var pageUtils = new PageUtils(Substitute.For<ITempDataProvider>(), viewEngine, accessor,
+            new EmptyModelMetadataProvider(), Options.Create(new FormOptions()), provider.GetRequiredService<IServiceScopeFactory>());
+
+        var suppliedSync = new SyncDisposablePageModel();
+        var suppliedAsync = new AsyncDisposablePageModel();
+
+        if (renderingFails)
+        {
+            Func<Task> renderSync = () => pageUtils.RenderPageAsync(syncPath, suppliedSync);
+            (await renderSync.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
+
+            Func<Task> renderAsync = () => pageUtils.RenderPageAsync(asyncPath, suppliedAsync);
+            (await renderAsync.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
+        }
+        else
+        {
+            (await pageUtils.RenderPageAsync(syncPath, suppliedSync)).Should().Be("caller-sync");
+            (await pageUtils.RenderPageAsync(asyncPath, suppliedAsync)).Should().Be("caller-async");
+        }
+
+        suppliedSync.DisposeCount.Should().Be(0);
+        suppliedAsync.AsyncDisposeCount.Should().Be(0);
+        suppliedAsync.SyncDisposeCount.Should().Be(0);
+        suppliedAsync.Disposed.Should().BeFalse();
+    }
+
     private sealed class ProbePage(Func<ProbePage, Task> render) : Page
     {
         public override Task ExecuteAsync() => render(this);
@@ -349,5 +494,44 @@ public class PageUtilsTests
             await DisposalGate;
             Disposed = true;
         }
+    }
+
+    private sealed class SyncDisposableProbePage : Page
+    {
+        public ViewDataDictionary<SyncDisposablePageModel> ViewData => (ViewDataDictionary<SyncDisposablePageModel>)PageContext.ViewData!;
+        public SyncDisposablePageModel Model => ViewData.Model;
+        public override Task ExecuteAsync() => Output.WriteAsync(Model.Tag);
+    }
+
+    private sealed class AsyncDisposableProbePage : Page
+    {
+        public ViewDataDictionary<AsyncDisposablePageModel> ViewData => (ViewDataDictionary<AsyncDisposablePageModel>)PageContext.ViewData!;
+        public AsyncDisposablePageModel Model => ViewData.Model;
+        public override Task ExecuteAsync() => Output.WriteAsync(Model.Tag);
+    }
+
+    private sealed class SyncDisposablePageModel : ProbePageModel, IDisposable
+    {
+        public int DisposeCount { get; private set; }
+        public void Dispose() => DisposeCount++;
+    }
+
+    private sealed class AsyncDisposablePageModel : ProbePageModel, IAsyncDisposable, IDisposable
+    {
+        public TaskCompletionSource DisposalStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task DisposalGate { get; set; } = Task.CompletedTask;
+        public int AsyncDisposeCount { get; private set; }
+        public int SyncDisposeCount { get; private set; }
+        public bool Disposed { get; private set; }
+
+        public async ValueTask DisposeAsync()
+        {
+            AsyncDisposeCount++;
+            DisposalStarted.TrySetResult();
+            await DisposalGate;
+            Disposed = true;
+        }
+
+        public void Dispose() => SyncDisposeCount++;
     }
 }
