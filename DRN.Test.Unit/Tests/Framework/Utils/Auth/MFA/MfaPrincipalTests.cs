@@ -81,6 +81,65 @@ public class MfaPrincipalTests
         var customConfig = new AuthenticationClaimConfig { Mfa = new("acr", "urn:drn:test:mfa") };
         var customIdentity = new ClaimsIdentity([new Claim(customConfig.Mfa.ClaimType, customConfig.Mfa.ClaimValue)], "Federated");
         yield return ["configured MFA claim", new ClaimsPrincipal(customIdentity), customConfig, true];
+
+        var multiValueConfig = new AuthenticationClaimConfig
+        {
+            Mfa = new("acr", ["urn:keycloak:loa:2", "urn:keycloak:loa:3"], ["https://idp.example.test/realms/drn"])
+        };
+        var trustedLoa = new ClaimsIdentity([
+            new Claim("sub", "user", ClaimValueTypes.String, "https://idp.example.test/realms/drn"),
+            new Claim("acr", "urn:keycloak:loa:3", ClaimValueTypes.String, "https://idp.example.test/realms/drn")
+        ], "oidc");
+        yield return ["multi-value trusted issuer", new ClaimsPrincipal(trustedLoa), multiValueConfig, true];
+
+        var untrustedLoa = new ClaimsIdentity([
+            new Claim("sub", "user", ClaimValueTypes.String, "https://untrusted.example.test"),
+            new Claim("acr", "urn:keycloak:loa:3", ClaimValueTypes.String, "https://untrusted.example.test")
+        ], "oidc");
+        yield return ["multi-value untrusted issuer", new ClaimsPrincipal(untrustedLoa), multiValueConfig, false];
+
+        var unacceptedLoa = new ClaimsIdentity([
+            new Claim("sub", "user", ClaimValueTypes.String, "https://idp.example.test/realms/drn"),
+            new Claim("acr", "urn:keycloak:loa:1", ClaimValueTypes.String, "https://idp.example.test/realms/drn")
+        ], "oidc");
+        yield return ["multi-value unaccepted value", new ClaimsPrincipal(unacceptedLoa), multiValueConfig, false];
+    }
+
+    [Fact]
+    public void MfaClaimConfig_Should_Support_MultiValue_TrustedIssuers_And_ValueEquality()
+    {
+        var first = new MfaClaimConfig("amr", ["mfa", "hwk", "mfa"], ["https://idp.example", "https://idp.example"]);
+        var equivalent = new MfaClaimConfig("amr", ["mfa", "hwk"], ["https://idp.example"]);
+        var differentOrder = new MfaClaimConfig("amr", ["hwk", "mfa"], ["https://idp.example"]);
+        var differentIssuer = new MfaClaimConfig("amr", ["mfa", "hwk"], ["https://other.example"]);
+
+        first.ClaimValue.Should().Be("mfa");
+        first.IssuedClaimValue.Should().BeNull();
+        first.AcceptedValues.Should().Equal("mfa", "hwk");
+        first.TrustedIssuers.Should().Equal("https://idp.example");
+        first.Should().Be(equivalent);
+        first.GetHashCode().Should().Be(equivalent.GetHashCode());
+        first.Should().NotBe(differentOrder);
+        first.Should().NotBe(differentIssuer);
+        first.Matches(new Claim("amr", "hwk", ClaimValueTypes.String, "https://idp.example")).Should().BeTrue();
+        first.Matches(new Claim("amr", "hwk", ClaimValueTypes.String, "https://other.example")).Should().BeFalse();
+        first.Matches(new Claim("amr", "pwd", ClaimValueTypes.String, "https://idp.example")).Should().BeFalse();
+
+        var explicitIssued = new MfaClaimConfig("amr", ["mfa", "hwk"], ["https://idp.example"], "mfa");
+        explicitIssued.IssuedClaimValue.Should().Be("mfa");
+        explicitIssued.Should().NotBe(first);
+        new MfaClaimConfig("amr", "mfa").IssuedClaimValue.Should().Be("mfa");
+
+        var emptyValues = () => new MfaClaimConfig("amr", []);
+        emptyValues.Should().Throw<ArgumentException>();
+        var emptyIssuers = () => new MfaClaimConfig("amr", ["mfa"], []);
+        emptyIssuers.Should().Throw<ArgumentException>();
+        var unacceptedIssued = () => new MfaClaimConfig("amr", ["mfa", "hwk"], issuedClaimValue: "otp");
+        unacceptedIssued.Should().Throw<ArgumentException>();
+        var blankValue = () => new MfaClaimConfig("amr", ["mfa", " "]);
+        blankValue.Should().Throw<ArgumentException>();
+        var blankIssuer = () => new MfaClaimConfig("amr", ["mfa"], [" "]);
+        blankIssuer.Should().Throw<ArgumentException>();
     }
 
     private static ClaimsIdentity Identity(string? authenticationType, params string[] methods) =>

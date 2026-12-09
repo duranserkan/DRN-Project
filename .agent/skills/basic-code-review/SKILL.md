@@ -45,7 +45,7 @@ Resolve contradictions with TRIZ first. Then evaluate every change in order:
 - Follow the repository profile's runtime-access conventions.
 - Apply the [deprecated-code rule](../basic-agentic-development/SKILL.md#anti-patterns).
 - Prefer pit of success.
-- Verify third-party API accessibility independently of XML documentation, which may include internal members. Prefer documented public factories and registration APIs over constructing implementation types.
+- Verify third-party API accessibility independently of XML documentation, which may include internal members. Prefer documented public factories and registration APIs over constructing implementation types. When builds are not executed, verify external and BCL overload signatures directly instead of assuming `Span` and array overloads share optional parameter defaults.
 
 ## Diagnostic Suppressions
 

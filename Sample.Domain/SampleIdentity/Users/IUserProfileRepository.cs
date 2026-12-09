@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using DRN.Framework.SharedKernel.Attributes;
 using Microsoft.AspNetCore.Identity;
 
@@ -6,13 +5,14 @@ namespace Sample.Domain.SampleIdentity.Users;
 
 public interface IUserProfileRepository
 {
-    Task<UserProfileEditResult> UpdateUserProfileAsync(UserProfileModel model, SampleUser user, ClaimsPrincipal principal);
+    Task<UserProfileEditResult> UpdateUserProfileAsync(UserProfileModel model, SampleUser user, CancellationToken cancellationToken = default);
 }
 
 public class UserProfileModel
 {
+    //todo: evaluate [Personal] and [PersonalData] usage together.
     [Personal, PersonalData]
-    public string PhoneNumber { get; init; } = string.Empty;
+    public string? PhoneNumber { get; init; } = string.Empty;
 
     public bool SlimUI { get; init; }
 }

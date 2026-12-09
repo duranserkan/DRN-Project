@@ -2,7 +2,7 @@
   <PropertyGroup>
     <!-- Match the IDE compiler-host runtime without lowering application targets. -->
     <TargetFramework>net10.0</TargetFramework>
-    <LangVersion>latest</LangVersion>
+    <LangVersion>15.0</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>

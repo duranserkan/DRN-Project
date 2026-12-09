@@ -9,4 +9,9 @@ public static class HostingLogEvents
     public static readonly EventId MfaAuthorizationChallenge = new(7401, nameof(MfaAuthorizationChallenge));
     public static readonly EventId MfaAuthorizationForbid = new(7402, nameof(MfaAuthorizationForbid));
     public static readonly EventId MfaAuthorizationExemption = new(7403, nameof(MfaAuthorizationExemption));
+    public static readonly EventId IdentitySignInFailed = new(7404, nameof(IdentitySignInFailed));
+    public static readonly EventId IdentityAccountLockedOut = new(7405, nameof(IdentityAccountLockedOut));
+    public static readonly EventId IdentityFactorChanged = new(7406, nameof(IdentityFactorChanged));
+    public static readonly EventId IdentityRecovery = new(7407, nameof(IdentityRecovery));
+    public static readonly EventId IdentityRevocation = new(7408, nameof(IdentityRevocation));
 }

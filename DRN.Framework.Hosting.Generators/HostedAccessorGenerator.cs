@@ -158,8 +158,8 @@ public sealed partial class HostedAccessorGenerator : IIncrementalGenerator
     {
         public string Path { get; } = path;
         public string Name { get; } = name;
-        public SortedDictionary<string, Node> Children { get; } = new(StringComparer.Ordinal);
-        public SortedDictionary<string, string> Members { get; } = new(StringComparer.Ordinal);
+        public SortedDictionary<string, Node> Children { get; } = [with(StringComparer.Ordinal)];
+        public SortedDictionary<string, string> Members { get; } = [with(StringComparer.Ordinal)];
         public INamedTypeSymbol? Controller { get; set; }
         public string Route { get; set; } = "";
         public string? Area { get; set; }
@@ -168,10 +168,10 @@ public sealed partial class HostedAccessorGenerator : IIncrementalGenerator
     private sealed class AccessorModelBuilder(Compilation compilation, CompilationFacts facts, INamedTypeSymbol program,
         ImmutableArray<PageInput> pages, Dictionary<string, AccessorModel> generatedSources, CancellationToken cancellation)
     {
-        private readonly Dictionary<string, AttributeData> _members = new(StringComparer.Ordinal);
-        private readonly HashSet<string> _usedMembers = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, string> _groups = new(StringComparer.Ordinal);
-        private readonly HashSet<string> _usedGroups = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, AttributeData> _members = [with(StringComparer.Ordinal)];
+        private readonly HashSet<string> _usedMembers = [with(StringComparer.Ordinal)];
+        private readonly Dictionary<string, string> _groups = [with(StringComparer.Ordinal)];
+        private readonly HashSet<string> _usedGroups = [with(StringComparer.Ordinal)];
 
         public void Prepare()
         {

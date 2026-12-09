@@ -1,3 +1,4 @@
+using DRN.Framework.EntityFramework.Context.Identity;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
@@ -15,7 +16,7 @@ public static class InfraModule
 
         sc.AddIdentityCore<SampleUser>()
             .AddRoles<IdentityRole>()
-            .AddEntityFrameworkStores<SampleIdentityContext>();
+            .AddDrnEntityFrameworkStores<SampleIdentityContext>();
 
         return sc;
     }

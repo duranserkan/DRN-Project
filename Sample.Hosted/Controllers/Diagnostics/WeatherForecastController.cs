@@ -1,4 +1,4 @@
-﻿using DRN.Framework.Hosting.HealthCheck;
+using DRN.Framework.Hosting.HealthCheck;
 using DRN.Framework.Hosting.Nexus;
 using DRN.Framework.Utils.Models.Sample;
 

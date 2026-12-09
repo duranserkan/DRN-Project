@@ -23,19 +23,19 @@ public class DrnPageOptions
 
     /// <summary>
     /// Razor page name under Pages, without the .cshtml extension.
-    /// The page must use BadRequestPageModel. Null disables custom bad-request pages.
+    /// The page must use BadRequestPageModel or a subclass. Null disables custom bad-request pages.
     /// </summary>
     public string? BadRequestPage { get; set; }
 
     /// <summary>
     /// Razor page name under Pages, without the .cshtml extension.
-    /// The page must use ServerErrorPageModel. Null disables custom server-error pages.
+    /// The page must use ServerErrorPageModel or a subclass. Null disables custom server-error pages.
     /// </summary>
     public string? ServerErrorPage { get; set; }
 
     /// <summary>
     /// Razor page name under Pages, without the .cshtml extension.
-    /// The page must use NotFoundPageModel. Null disables custom not-found pages.
+    /// The page must use NotFoundPageModel or a subclass. Null disables custom not-found pages.
     /// </summary>
     public string? NotFoundPage { get; set; }
 

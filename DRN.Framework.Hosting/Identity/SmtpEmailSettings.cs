@@ -24,17 +24,33 @@ public sealed class SmtpEmailSettings
 
     internal void ValidateFromAddress(bool development)
     {
-        if (string.IsNullOrWhiteSpace(FromAddress) || FromAddress.Any(char.IsControl) ||
-            !MailboxAddress.TryParse(FromAddress, out var mailbox) || FromAddress != $"noreply@{mailbox.Domain}")
-            throw ExceptionFor.Configuration("Set Smtp:FromAddress to a single noreply@<domain> address.");
+        const string invalidMailbox = "Set Smtp:FromAddress to a single valid mailbox address.";
+        if (string.IsNullOrWhiteSpace(FromAddress))
+            throw ExceptionFor.Configuration(invalidMailbox);
+
+        var hasForbiddenCharacters = FromAddress.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c is '"' or '\\');
+        if (hasForbiddenCharacters || !MailboxAddress.TryParse(FromAddress, out var mailbox))
+            throw ExceptionFor.Configuration(invalidMailbox);
+
+        var isBareMailbox = string.IsNullOrEmpty(mailbox.Name) && mailbox.Route.Count == 0 && mailbox.Address == FromAddress;
+        var atIndex = mailbox.Address.IndexOf('@');
+        var hasSingleSeparator = atIndex > 0 && atIndex == mailbox.Address.LastIndexOf('@');
+        if (!isBareMailbox || !hasSingleSeparator)
+            throw ExceptionFor.Configuration(invalidMailbox);
 
         var domain = mailbox.Domain;
-        if (string.IsNullOrEmpty(domain) || Uri.CheckHostName(domain) != UriHostNameType.Dns || domain.EndsWith('.'))
-            throw ExceptionFor.Configuration("Set Smtp:FromAddress to a noreply address with a valid DNS domain.");
-        if (!development && (!domain.Contains('.') || domain.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
-                             domain.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) ||
-                             domain.Equals("localhost.localdomain", StringComparison.OrdinalIgnoreCase)))
-            throw ExceptionFor.Configuration("Set Smtp:FromAddress to a noreply address on a non-local domain.");
+        var isDnsDomain = !string.IsNullOrEmpty(domain) && Uri.CheckHostName(domain) == UriHostNameType.Dns && !domain.EndsWith('.');
+        if (!isDnsDomain)
+            throw ExceptionFor.Configuration("Set Smtp:FromAddress to a mailbox address with a valid DNS domain.");
+
+        if (development) return;
+
+        var isLocalDomain = !domain.Contains('.') ||
+                            domain.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
+                            domain.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) ||
+                            domain.Equals("localhost.localdomain", StringComparison.OrdinalIgnoreCase);
+        if (isLocalDomain)
+            throw ExceptionFor.Configuration("Set Smtp:FromAddress to a mailbox address on a non-local domain.");
     }
 
     internal void Validate(bool development)
@@ -43,9 +59,9 @@ public sealed class SmtpEmailSettings
         if (Uri.CheckHostName(Host) == UriHostNameType.Unknown || Port is < 1 or > 65535)
             throw ExceptionFor.Configuration("Set Smtp:Host and Smtp:Port to a valid SMTP endpoint.");
 
-        var localPlaintext = development && Security == SecureSocketOptions.None &&
-                             (string.Equals(Host, "localhost", StringComparison.OrdinalIgnoreCase) ||
-                              (IPAddress.TryParse(Host, out var ip) && IPAddress.IsLoopback(ip)));
+        var isLoopbackHost = string.Equals(Host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+                             (IPAddress.TryParse(Host, out var ip) && IPAddress.IsLoopback(ip));
+        var localPlaintext = development && Security == SecureSocketOptions.None && isLoopbackHost;
         if (!localPlaintext && Security is not (SecureSocketOptions.StartTls or SecureSocketOptions.SslOnConnect))
             throw ExceptionFor.Configuration("SMTP requires StartTls or SslOnConnect. Plaintext is limited to local development.");
 

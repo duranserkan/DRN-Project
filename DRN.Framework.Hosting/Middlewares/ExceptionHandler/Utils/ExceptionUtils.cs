@@ -180,7 +180,7 @@ public class ExceptionUtils(
         var title = "ErrorPage";
         if (ex is not BadHttpRequestException badHttpRequestException) return title;
 
-        var badRequestReasonPhrase = Microsoft.AspNetCore.WebUtilities.ReasonPhrases.GetReasonPhrase(badHttpRequestException.StatusCode);
+        var badRequestReasonPhrase = ReasonPhrases.GetReasonPhrase(badHttpRequestException.StatusCode);
         if (!string.IsNullOrEmpty(badRequestReasonPhrase))
             title = badRequestReasonPhrase;
 

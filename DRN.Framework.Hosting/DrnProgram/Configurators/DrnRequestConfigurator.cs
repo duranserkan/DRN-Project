@@ -15,49 +15,37 @@ internal static class DrnRequestConfigurator
     {
         return options =>
         {
-            ApplyDefaultForwardedHeaders(options);
-
             if (!appSettings.TryGetSection("ForwardedHeaders", out var section))
+            {
+                ApplyDefaultForwardedHeaders(options, trustPrivateNetworks: false);
                 return;
+            }
 
+            ApplyDefaultForwardedHeaders(options, trustPrivateNetworks: section.GetValue<bool?>("TrustPrivateNetworks") is true);
             section.Bind(options);
-            ApplyTrustPrivateNetworksSetting(options, section);
             ApplyCustomKnownIpNetworks(options, section);
             ApplyCustomKnownProxies(options, section);
         };
     }
 
-    [SuppressMessage("SonarQube", "S1313", Justification = "Standard RFC 1918 private network ranges and loopback for default forwarded headers in cloud/k8s environments.")]
-    private static void ApplyDefaultForwardedHeaders(ForwardedHeadersOptions options)
+    [SuppressMessage("SonarQube", "S1313", Justification = "Standard loopback and opt-in RFC 1918 private network ranges for forwarded headers.")]
+    private static void ApplyDefaultForwardedHeaders(ForwardedHeadersOptions options, bool trustPrivateNetworks)
     {
-        options.ForwardedHeaders = ForwardedHeaders.All;
-        options.ForwardLimit = 2;
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedPrefix;
+        options.ForwardLimit = 1;
 
+        options.KnownProxies.Clear();
         options.KnownIPNetworks.Clear();
         options.KnownIPNetworks.Add(new IPNetwork(new IPAddress([127, 0, 0, 0]), 8));
         options.KnownIPNetworks.Add(new IPNetwork(IPAddress.IPv6Loopback, 128));
+
+        if (!trustPrivateNetworks)
+            return;
+
         options.KnownIPNetworks.Add(new IPNetwork(new IPAddress([10, 0, 0, 0]), 8));
         options.KnownIPNetworks.Add(new IPNetwork(new IPAddress([172, 16, 0, 0]), 12));
         options.KnownIPNetworks.Add(new IPNetwork(new IPAddress([192, 168, 0, 0]), 16));
     }
-
-    private static void ApplyTrustPrivateNetworksSetting(ForwardedHeadersOptions options, IConfigurationSection section)
-    {
-        if (section.GetValue<bool?>("TrustPrivateNetworks") is false)
-        {
-            for (var i = options.KnownIPNetworks.Count - 1; i >= 0; i--)
-            {
-                var net = options.KnownIPNetworks[i];
-                if (IsRfc1918PrivateNetwork(net))
-                    options.KnownIPNetworks.RemoveAt(i);
-            }
-        }
-    }
-
-    private static bool IsRfc1918PrivateNetwork(IPNetwork net) =>
-        (net.BaseAddress.Equals(new IPAddress([10, 0, 0, 0])) && net.PrefixLength == 8) ||
-        (net.BaseAddress.Equals(new IPAddress([172, 16, 0, 0])) && net.PrefixLength == 12) ||
-        (net.BaseAddress.Equals(new IPAddress([192, 168, 0, 0])) && net.PrefixLength == 16);
 
     private static void ApplyCustomKnownIpNetworks(ForwardedHeadersOptions options, IConfigurationSection section)
     {

@@ -1,6 +1,5 @@
 using DRN.Framework.Hosting.Controllers;
 using DRN.Framework.Hosting.DrnProgram;
-using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Middlewares.ApiErrors;
 using DRN.Framework.SharedKernel.Json;
 using DRN.Framework.Utils.DependencyInjection;
@@ -37,8 +36,8 @@ public static class HostingModule
             mvcOptions.Filters.AddService<DrnApiProblemDetailsFilter>(int.MaxValue);
             mvcOptions.Conventions.Add(new ClientErrorRequestSizeConvention(features.ClientErrorMaxRequestBodyBytes));
         });
+        sc.AddLogging();
         sc.AddEndpointsApiExplorer();
-        IdentityEmailDelivery.RegisterResendQueue(sc);
 
         sc.AddServicesWithAttributes();
         sc.AddProblemDetails();

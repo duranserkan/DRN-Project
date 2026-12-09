@@ -7,8 +7,10 @@ using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Scope;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization.Infrastructure;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.Auth;
@@ -18,10 +20,11 @@ public class MfaAuthorizationResultHandlerTests
     [Theory]
     [DataInlineUnit("challenge", 7401, "authorization", 401)]
     [DataInlineUnit("forbid", 7402, "authorization", 403)]
-    [DataInlineUnit("failed-mfa", 7402, "mfa_requirement", 403)]
+    [DataInlineUnit("failed-mfa", 7402, "mfa_required", 403)]
     [DataInlineUnit("missing-mfa", 7402, "mfa_required", 403)]
     [DataInlineUnit("anonymous", 7401, "mfa_required", 401)]
     [DataInlineUnit("policy", 7403, "policy_exemption", 200)]
+    [DataInlineUnit("policy-completed", 0, "", 200)]
     [DataInlineUnit("scheme", 7403, "scheme_exemption", 200)]
     [DataInlineUnit("unselected", 7402, "mfa_required", 403)]
     [DataInlineUnit("policy-denial", 7402, "authorization", 403)]
@@ -40,7 +43,7 @@ public class MfaAuthorizationResultHandlerTests
             .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("Test", _ => { });
         var user = scenario == "anonymous" ? new ClaimsPrincipal(new ClaimsIdentity()) : Principal("Test", "secret-user");
         ((ClaimsIdentity)user.Identity!).AddClaim(new Claim("token", "secret-token"));
-        if (scenario == "completed")
+        if (scenario is "completed" or "policy-completed")
             ((ClaimsIdentity)user.Identity!).AddClaim(new Claim("amr", "mfa"));
         var http = new DefaultHttpContext
         {
@@ -50,7 +53,7 @@ public class MfaAuthorizationResultHandlerTests
                 QueryString = new QueryString("?code=secret-code")
             }
         };
-        var policy = scenario is "policy" or "policy-denial"
+        var policy = scenario is "policy" or "policy-denial" or "policy-completed"
             ? new AuthorizationPolicyBuilder("Test").AddRequirements(new MfaExemptRequirement()).Build()
             : new AuthorizationPolicyBuilder("Test").RequireAuthenticatedUser().Build();
         if (scenario == "scheme")
@@ -69,8 +72,9 @@ public class MfaAuthorizationResultHandlerTests
         {
             var evaluation = new AuthorizationHandlerContext([new MfaRequirement()], user, http);
             await new RequireMfaHandler().HandleAsync(evaluation);
-            evaluation.HasFailed.Should().BeTrue();
-            result = PolicyAuthorizationResult.Forbid(AuthorizationFailure.Failed(evaluation.FailureReasons));
+            var evaluated = new DefaultAuthorizationEvaluator().Evaluate(evaluation);
+            evaluated.Succeeded.Should().BeFalse();
+            result = PolicyAuthorizationResult.Forbid(evaluated.Failure);
         }
         var nextCalled = false;
 
@@ -210,6 +214,175 @@ public class MfaAuthorizationResultHandlerTests
             PolicyAuthorizationResult.Success());
 
         nextInvoked.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Standalone_Host_Without_ScopedLog_Or_Logger_Should_Handle_Mfa_Forbid()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        services.AddAuthentication("Test")
+            .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("Test", _ => { });
+        await using var provider = services.BuildServiceProvider();
+        provider.GetService<IScopedLog>().Should().BeNull();
+        provider.GetService<ILogger<MfaEnforcingAuthorizationMiddlewareResultHandler>>().Should().BeNull();
+        var http = new DefaultHttpContext { RequestServices = provider, User = Principal("Test", "user-1") };
+        var policy = new AuthorizationPolicyBuilder("Test").RequireAuthenticatedUser().Build();
+        var handler = new MfaEnforcingAuthorizationMiddlewareResultHandler(Options.Create(EnforcedOptions()));
+        var nextInvoked = false;
+
+        await handler.HandleAsync(_ => { nextInvoked = true; return Task.CompletedTask; }, http, policy,
+            PolicyAuthorizationResult.Success());
+
+        nextInvoked.Should().BeFalse();
+        http.Response.StatusCode.Should().Be((int)HttpStatusCode.Forbidden);
+    }
+
+    [Theory]
+    [DataInlineUnit("failed-mfa", true)]
+    [DataInlineUnit("failed-mfa", false)]
+    [DataInlineUnit("missing-mfa", true)]
+    [DataInlineUnit("missing-mfa", false)]
+    public async Task MfaChallengeHandler_Should_Intercept_Mfa_Forbid_When_Handled(
+        string scenario, bool handledByChallengeHandler)
+    {
+        PolicyAuthorizationResult? intercepted = null;
+        var challengeHandler = Substitute.For<IMfaChallengeHandler>();
+        challengeHandler.TryHandleChallengeAsync(Arg.Any<HttpContext>(), Arg.Any<AuthorizationPolicy>(), Arg.Any<PolicyAuthorizationResult>())
+            .Returns(call =>
+            {
+                intercepted = call.Arg<PolicyAuthorizationResult>();
+                if (handledByChallengeHandler)
+                    call.Arg<HttpContext>().Response.StatusCode = StatusCodes.Status302Found;
+                return Task.FromResult(handledByChallengeHandler);
+            });
+        var services = new ServiceCollection();
+        services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        services.AddSingleton(challengeHandler);
+        services.AddAuthentication("Test")
+            .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("Test", _ => { });
+        await using var provider = services.BuildServiceProvider();
+        var user = Principal("Test", "user-1");
+        var http = new DefaultHttpContext { RequestServices = provider, User = user };
+        var policy = new AuthorizationPolicyBuilder("Test").RequireAuthenticatedUser().Build();
+        var handler = new MfaEnforcingAuthorizationMiddlewareResultHandler(Options.Create(EnforcedOptions()));
+
+        var result = PolicyAuthorizationResult.Success();
+        if (scenario == "failed-mfa")
+        {
+            var evaluation = new AuthorizationHandlerContext([new MfaRequirement()], user, http);
+            await new RequireMfaHandler().HandleAsync(evaluation);
+            var evaluated = new DefaultAuthorizationEvaluator().Evaluate(evaluation);
+            evaluated.Succeeded.Should().BeFalse();
+            result = PolicyAuthorizationResult.Forbid(evaluated.Failure);
+        }
+
+        var nextInvoked = false;
+        await handler.HandleAsync(_ => { nextInvoked = true; return Task.CompletedTask; }, http, policy, result);
+
+        nextInvoked.Should().BeFalse();
+        await challengeHandler.Received(1).TryHandleChallengeAsync(http, policy, Arg.Any<PolicyAuthorizationResult>());
+        intercepted!.Forbidden.Should().BeTrue();
+        if (scenario == "failed-mfa")
+        {
+            intercepted.Should().BeSameAs(result);
+            intercepted.AuthorizationFailure!.FailedRequirements.Should().ContainSingle().Which.Should().BeOfType<MfaRequirement>();
+        }
+        else
+        {
+            intercepted.Should().NotBeSameAs(result);
+            intercepted.AuthorizationFailure.Should().BeNull();
+        }
+        http.Response.StatusCode.Should().Be(handledByChallengeHandler ? StatusCodes.Status302Found : StatusCodes.Status403Forbidden);
+    }
+
+    [Fact]
+    public async Task MfaChallengeHandler_Should_Not_Intercept_Combined_Authorization_And_Mfa_Failure()
+    {
+        var challengeHandler = Substitute.For<IMfaChallengeHandler>();
+        var logger = new AuditLogger();
+        using var appSettings = SettingsProvider.Development();
+        var scopedLog = new ScopedLog(appSettings);
+        var services = new ServiceCollection();
+        services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        services.AddSingleton(challengeHandler);
+        services.AddSingleton<IScopedLog>(scopedLog);
+        services.AddSingleton<ILogger<MfaEnforcingAuthorizationMiddlewareResultHandler>>(logger);
+        services.AddAuthentication("Test")
+            .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("Test", _ => { });
+        await using var provider = services.BuildServiceProvider();
+        var user = Principal("Test", "user-1");
+        var http = new DefaultHttpContext { RequestServices = provider, User = user };
+        var policy = new AuthorizationPolicyBuilder("Test").RequireRole("Admin").AddRequirements(new MfaRequirement()).Build();
+        var handler = new MfaEnforcingAuthorizationMiddlewareResultHandler(Options.Create(EnforcedOptions()));
+
+        var roleRequirement = new RolesAuthorizationRequirement(["Admin"]);
+        var mfaRequirement = new MfaRequirement();
+        var evaluation = new AuthorizationHandlerContext([roleRequirement, mfaRequirement], user, http);
+        await roleRequirement.HandleAsync(evaluation);
+        await new RequireMfaHandler().HandleAsync(evaluation);
+        var evaluated = new DefaultAuthorizationEvaluator().Evaluate(evaluation);
+        evaluated.Succeeded.Should().BeFalse();
+        evaluated.Failure!.FailedRequirements.Should().Contain(roleRequirement).And.Contain(mfaRequirement);
+        var result = PolicyAuthorizationResult.Forbid(evaluated.Failure);
+
+        await handler.HandleAsync(_ => Task.CompletedTask, http, policy, result);
+
+        http.Response.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+        await challengeHandler.DidNotReceiveWithAnyArgs().TryHandleChallengeAsync(default!, default!, default!);
+        scopedLog.EventReason.Should().Be("authorization");
+        logger.Events.Should().ContainSingle().Which.Fields["EventReason"].Should().Be("authorization");
+    }
+
+    [Theory]
+    [DataInlineUnit(true, false, true, StatusCodes.Status302Found, "mfa_required")]
+    [DataInlineUnit(false, true, false, StatusCodes.Status403Forbidden, "authorization")]
+    public async Task Combined_Role_And_Mfa_Policy_Should_Step_Up_Only_When_Role_Passes_And_Preserve_Role_Denial_After_Mfa(
+        bool hasAdminRole, bool hasMfa, bool expectChallengeHandler, int expectedStatus, string expectedReason)
+    {
+        var challengeHandler = Substitute.For<IMfaChallengeHandler>();
+        challengeHandler.TryHandleChallengeAsync(Arg.Any<HttpContext>(), Arg.Any<AuthorizationPolicy>(), Arg.Any<PolicyAuthorizationResult>())
+            .Returns(call =>
+            {
+                call.Arg<HttpContext>().Response.StatusCode = StatusCodes.Status302Found;
+                return Task.FromResult(true);
+            });
+        var logger = new AuditLogger();
+        using var appSettings = SettingsProvider.Development();
+        var scopedLog = new ScopedLog(appSettings);
+        var services = new ServiceCollection();
+        services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        services.AddSingleton(challengeHandler);
+        services.AddSingleton<IScopedLog>(scopedLog);
+        services.AddSingleton<ILogger<MfaEnforcingAuthorizationMiddlewareResultHandler>>(logger);
+        services.AddAuthentication("Test")
+            .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("Test", _ => { });
+        await using var provider = services.BuildServiceProvider();
+        var user = Principal("Test", "user-1");
+        if (hasAdminRole)
+            ((ClaimsIdentity)user.Identity!).AddClaim(new Claim(ClaimTypes.Role, "Admin"));
+        if (hasMfa)
+            ((ClaimsIdentity)user.Identity!).AddClaim(new Claim("amr", "mfa"));
+        var http = new DefaultHttpContext { RequestServices = provider, User = user };
+        var roleRequirement = new RolesAuthorizationRequirement(["Admin"]);
+        var mfaRequirement = new MfaRequirement();
+        var policy = new AuthorizationPolicyBuilder("Test").AddRequirements(roleRequirement, mfaRequirement).Build();
+        var handler = new MfaEnforcingAuthorizationMiddlewareResultHandler(Options.Create(EnforcedOptions()));
+
+        var evaluation = new AuthorizationHandlerContext([roleRequirement, mfaRequirement], user, http);
+        await roleRequirement.HandleAsync(evaluation);
+        await new RequireMfaHandler().HandleAsync(evaluation);
+        var evaluated = new DefaultAuthorizationEvaluator().Evaluate(evaluation);
+        evaluated.Succeeded.Should().BeFalse();
+        var result = PolicyAuthorizationResult.Forbid(evaluated.Failure);
+
+        await handler.HandleAsync(_ => Task.CompletedTask, http, policy, result);
+
+        http.Response.StatusCode.Should().Be(expectedStatus);
+        await challengeHandler.Received(expectChallengeHandler ? 1 : 0)
+            .TryHandleChallengeAsync(http, policy, Arg.Any<PolicyAuthorizationResult>());
+        scopedLog.EventReason.Should().Be(expectedReason);
+        logger.Events.Should().ContainSingle().Which.Fields["EventReason"].Should().Be(expectedReason);
     }
 
     private static ClaimsPrincipal Principal(string scheme, string subject) =>

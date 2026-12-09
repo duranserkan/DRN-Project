@@ -427,7 +427,7 @@ protected override MfaExemptionConfig ConfigureMFAExemption()
 
 For example, register `ApiKey`, add it to the exemption list, and select it in an API policy that requires an API scope. Listing `ApiKey` alone does not let it access default endpoints using `Identity.BearerAndApplication`. Programmatic MFA checks without an HTTP policy context require completed MFA.
 
-Shared MFA authorization does not require ASP.NET Core Identity or its database. External providers need trusted authentication handlers and claim mapping. Local browser redirection is opt-in; return `null` from `ConfigureMFARedirection` to omit it.
+Shared MFA authorization works without ASP.NET Core Identity or its database. `AddDrnHosting` alone does not register the Identity resend worker or email delivery checks. Every host can register `IDrnStartupCheck` implementations. DRN awaits them after service validation and propagates failures before returning the application. External providers can configure `MfaClaimConfig` with multiple values and `TrustedIssuers`, apply `[NoReferrer]` on callbacks and emit correlated events through `AuthAuditLogging`. Return `null` from `ConfigureMFARedirection` to omit local browser redirection.
 
 #### Absent or incomplete authentication configuration
 
@@ -449,6 +449,8 @@ services.AddDrnIdentityMfaPolicies();
 Use `ConfigureApplicationCookie` to set host callbacks or a scoped `EventsType`. Startup validation rejects a later `PostConfigure` that replaces the events required by MFA or confirmed-email authentication.
 
 `IdentityManagementControllerBase` and `IdentityPasswordControllerBase` use API controller behavior and require attribute routes on derived controllers. Invalid password recovery requests return HTTP 400 validation Problem Details even when the host suppresses MVC's automatic model validation filter. Management endpoints return 401 or 403 on cookie authentication failures. Override `IdentityManagementControllerBase<TUser>.CanSendEmailChangeAsync(address)` to suppress change-email delivery for reserved addresses while keeping the normal `InfoResponse`.
+
+Disabling or resetting an enrolled factor signs out a matching application cookie only if bearer authentication did not succeed. An explicit recovery-code reset that produces no codes returns the `RecoveryCodeGenerationFailed` validation error. Initial enrollment can succeed without new codes.
 
 `IdentityPasswordControllerBase.Forgot` and `Reset` allow anonymous requests. Additional actions on derived controllers follow their own authorization policies. Scoped request logs omit the body. Detailed exception models can include buffered form values such as reset codes and new passwords under the [request diagnostics policy](#request-body-buffering).
 
@@ -505,13 +507,15 @@ Sample and Nexus require confirmed email for sign-in in every environment. Nexus
 
 `AddConfirmedEmailAuthentication<TUser>()` checks the current account when authenticating an Identity cookie or bearer access token. Startup fails if later configuration disables `RequireConfirmedEmail`. When the host rejects an application cookie for a missing account or unconfirmed email, it clears that cookie. The DRN refresh endpoint applies the same email, phone number and account confirmation rules as sign-in before issuing fresh tokens. Existing unconfirmed accounts can obtain a confirmation link through the resend endpoint or by signing in on the Sample login page.
 
-Hosts can register scoped `IConfirmedEmailTicketValidator<TUser>` implementations for account-specific checks. Cookie authentication, bearer authentication and bearer refresh require every registered validator to accept the issued credential. A rejection stops validation. Application cookies are checked after host validation, including during sliding expiration. If the host changes the principal, both the issued and replacement credentials must pass. An account lookup or validator exception propagates to the host. A pending renewal causes the application cookie to be cleared, even if the host forwarded a sign-in to another scheme. With no pending renewal the client keeps its cookie and can retry. An explicit application-cookie sign-in or sign-out supersedes automatic renewal. Sample uses these checks when an administrator confirms an address previously associated with unverified credentials.
+Hosts can register scoped `IConfirmedEmailTicketValidator<TUser>` implementations for account-specific checks. Cookie authentication, bearer authentication and bearer refresh require every registered validator to accept the issued credential. A rejection stops validation. Application cookies are checked after host validation. If the host replaces or edits the principal, both the issued and current credentials must pass, including actor chains and serialized `BootstrapContext` strings.
+
+Sliding renewal waits for validation and uses the issued principal, persistence setting and ticket lifetime. Set `ShouldRenew = true` during host validation to renew with the validated replacement and edited properties. If confirmed-email lookup or validation throws, the exception propagates and the client retains the existing application cookie without renewal or deletion. Explicit host cookie writes are preserved.
 
 | SMTP setting | Configuration |
 |---|---|
 | `Smtp:Enabled` | Set to `true` to deliver mail even when sign-in permits unconfirmed accounts. A configured SMTP host also activates the fallback when confirmation is required. |
 | `Smtp:Host`, `Smtp:Port` | Supply the server name and port explicitly. Valid ports are 1 through 65535. |
-| `Smtp:FromAddress` | Use exactly `noreply` as the lowercase local part, for example `noreply@example.org`. Every environment requires this setting when SMTP is enabled or Identity requires a confirmed email or account. Custom transports must use the configured sender too. |
+| `Smtp:FromAddress` | One bare mailbox such as `accounts@example.org`, without a display name, quotes or whitespace. Required when `Smtp:Enabled` is `true` or DRN's fallback `SmtpEmailSender` handles confirmation delivery. |
 | `Smtp:Security` | Defaults to `StartTls`, which requires a successful upgrade. Use `SslOnConnect` for implicit TLS. `None` is accepted only for unauthenticated loopback SMTP in Development. |
 | `Smtp:Username`, `Smtp:Password` | Supply both through secret configuration when the relay requires authentication. |
 
@@ -527,7 +531,9 @@ Scoped request logs record query parameter names with empty values by default. A
 
 The exception model captures the full matched-route query within diagnostic limits. On confirmation requests it can include the user ID, confirmation code and new email address. Unmatched and method-rejected requests omit the query.
 
-Under global MFA, `DrnSignInManager` ignores existing remembered-client cookies and skips issuing new ones. Password sign-in for an enrolled account requires a usable second-factor provider before Identity can start a challenge. With `AddDrnIdentityMfaPolicies`, a non-refreshable setup or challenge cookie keeps its original expiry through security-stamp checks.
+Under global MFA, `DrnSignInManager` ignores existing remembered-client cookies and skips issuing new ones. Password sign-in for an enrolled account requires a usable second-factor provider before Identity can start a challenge. The login API rejects recovery codes longer than 64 characters before redemption. Recovery-code sign-in checks account eligibility and counts failed attempts toward lockout when enabled. With `AddDrnIdentityMfaPolicies`, a non-refreshable setup or challenge cookie keeps its original expiry through security-stamp checks.
+
+`DrnSignInManager` strips ceremony evidence from stored profile claims. Local two-factor sign-in retains the native `amr=mfa` claim. To issue a mapped claim with a multi-value `MfaClaimConfig`, set `issuedClaimValue` to an accepted value. If you restrict `TrustedIssuers`, the native marker's issuer must also be trusted.
 
 `AddDrnIdentityApiEndpoints<TUser>()` selects `DrnSignInManager<TUser>`. Standalone hosts get the default authentication claim mapping unless they register their own `AuthenticationClaimConfig`. For a derived manager, use `AddDrnIdentityApiEndpoints<AppUser, AppSignInManager>()`. Its constructor can pass `DrnSignInManagerServices<AppUser>` and `ILogger<AppSignInManager>` to the base constructor and inject its own dependencies. Both overloads accept an Identity options callback.
 

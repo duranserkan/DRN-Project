@@ -5,7 +5,7 @@ using DRN.Framework.Utils.Auth.MFA;
 
 namespace DRN.Framework.Hosting.Auth.Policies;
 
-public class MfaRequirement : IAuthorizationRequirement;
+public sealed record MfaRequirement : IAuthorizationRequirement;
 
 [Singleton<IAuthorizationHandler>(tryAdd: false)]
 public class RequireMfaHandler(AuthenticationClaimConfig? claimConfig = null, MfaExemptionOptions? exemptionOptions = null)
@@ -18,8 +18,6 @@ public class RequireMfaHandler(AuthenticationClaimConfig? claimConfig = null, Mf
     {
         if (MfaPolicyProof.IsSatisfied(context.Resource as HttpContext, context.User, _claimConfig, _exemptionOptions))
             context.Succeed(requirement);
-        else
-            context.Fail(new AuthorizationFailureReason(this, "mfa_required"));
         return Task.CompletedTask;
     }
 }
@@ -49,12 +47,14 @@ public class MfaExemptionOptions
 /// Phase 2:
 /// - ADDRESSED MFA-02: revocation contract documented with controlled-clock coverage in MfaRevocationTests.
 /// - ADDRESSED MFA-04 assurance: opt-in MfaPrincipal.IsRecent/IsPhishingResistant; existing Mfa policy unchanged.
+/// - MFA-06: HostingLogEvents (7404-7408) and ScopeEvent helpers support identity audits.
+///   Sign-in, lockout, factor, recovery and revocation operations emit audits only where they call the hooks.
+///   IdentityScopedLoggerProvider captures manager event metadata separately.
 /// Remaining work:
-/// - TODO(MFA-01): Atomic replay prevention, attempt limits and client-compatible factor-management step-up.
-/// - TODO(MFA-03): Lost-factor/admin recovery controls, single-use recovery credentials and notifications.
-/// - TODO(MFA-05): Passkey enrollment/authentication, verified user verification and downgrade-resistant recovery.
+/// - TODO(MFA-01): Atomic replay prevention, attempt limits and client-compatible factor-management step-up (hook into HostingLogEvents).
+/// - TODO(MFA-03): Lost-factor/admin recovery controls, single-use recovery credentials and notifications (hook into HostingLogEvents).
+/// - TODO(MFA-05): Passkey enrollment/authentication, verified user verification and downgrade-resistant recovery (hook into HostingLogEvents).
 /// - TODO(MFA-07): Provider-specific trusted OIDC mappings, evidence issuance and interoperability tests.
-/// - TODO(MFA-06): Factor, recovery and revocation audit events at their owning operations.
 /// </remarks>
 public static class MfaAuthorization
 {

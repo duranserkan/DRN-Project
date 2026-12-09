@@ -127,9 +127,9 @@ public sealed class SourceKnownNormalizationModelTests
     }
 
     [Theory]
-    [DataInlineUnit("SampleIdentity", typeof(SampleUser), "Sample.Domain.Users.SampleUser")]
-    [DataInlineUnit("NexusIdentity", typeof(NexusUser), "DRN.Nexus.Domain.User.NexusUser")]
-    public void Authentication_Models_Should_Preserve_String_Keys_And_Identity_Tables(string selection, Type userType, string historicalName)
+    [DataInlineUnit("SampleIdentity", typeof(SampleUser), "Sample.Domain.SampleIdentity.Users.SampleUser")]
+    [DataInlineUnit("NexusIdentity", typeof(NexusUser), "DRN.Nexus.Domain.NexusIdentity.Users.NexusUser")]
+    public void Authentication_Models_Should_Preserve_String_Keys_And_Identity_Tables(string selection, Type userType, string snapshotEntityName)
     {
         using var context = CreateContext(selection);
         var model = context.GetService<IDesignTimeModel>().Model;
@@ -139,8 +139,8 @@ public sealed class SourceKnownNormalizationModelTests
         model.FindEntityType(typeof(User)).Should().BeNull();
         model.FindEntityType(typeof(Author)).Should().BeNull();
         model.GetRelationalModel().Tables.Select(table => table.Name).Should().Contain(
-            ["users", "user_tokens", "user_logins", "user_claims", "roles", "user_roles", "role_claims"]);
-        context.GetService<IMigrationsAssembly>().ModelSnapshot!.Model.FindEntityType(historicalName).Should().NotBeNull();
+            ["users", "user_tokens", "user_logins", "user_claims", "roles", "user_roles", "role_claims", "user_passkeys"]);
+        context.GetService<IMigrationsAssembly>().ModelSnapshot!.Model.FindEntityType(snapshotEntityName).Should().NotBeNull();
     }
 
     [Fact]
@@ -157,7 +157,7 @@ public sealed class SourceKnownNormalizationModelTests
         picture.FindProperty(nameof(ProfilePicture.ImageData))!.ClrType.Should().Be<byte[]>();
         picture.FindProperty(nameof(ProfilePicture.Version))!.ClrType.Should().Be<byte>();
         context.GetService<IMigrationsAssembly>().ModelSnapshot!.Model
-            .FindEntityType("Sample.Domain.Identity.ProfilePictures.ProfilePicture").Should().NotBeNull();
+            .FindEntityType("Sample.Domain.SampleIdentity.ProfilePictures.ProfilePicture").Should().NotBeNull();
     }
 
     [Fact]

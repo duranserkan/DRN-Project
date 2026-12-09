@@ -328,8 +328,30 @@ See [EF Core Data Seeding Guidance](https://learn.microsoft.com/en-us/ef/core/mo
 | `AspNetUserRoles` | `user_roles` |
 | `AspNetRoleClaims` | `role_claims` |
 | `AspNetUserTokens` | `user_tokens` |
+| `AspNetUserPasskeys` | `user_passkeys` |
 
-It requires the same two constructors as `DrnContext`. Unlike `DrnContext`, it does not inherit `DrnContextPerformanceDefaults`.
+`DrnContextIdentity<TContext, TUser>` implements `IDrnContextIdentity` (which extends `IDrnContext`) and requires the current ASP.NET Core Identity schema (`IdentitySchemaVersions.Version3` or newer). It requires the same two constructors as `DrnContext`. Unlike `DrnContext`, it does not inherit `DrnContextPerformanceDefaults`.
+
+Upgrading to `IdentitySchemaVersions.Version3` adds `user_passkeys` and narrows `users.phone_number` to `varchar(256)` and four columns to `varchar(128)` (`user_tokens.name`, `user_tokens.login_provider`, `user_logins.provider_key`, and `user_logins.login_provider`). The Sample and Nexus `AddUserPasskeys` migrations check all five columns before changing the schema. SQLSTATE `22001` reports counts of oversized values by column.
+
+If the check fails, back up the database. Keep each affected property mapped to PostgreSQL `text` with no maximum length in the application model. Regenerate the unapplied migration and snapshot from the previous schema. Verify that the migration retains the data, checks any remaining width changes, and creates `user_passkeys` before retrying. Never truncate external login keys or provider names. They identify linked accounts. Rolling back after the upgrade drops `user_passkeys` and any stored passkey credentials.
+
+### Protected Identity Stores (`AddDrnEntityFrameworkStores`)
+
+Call `AddDrnEntityFrameworkStores<TContext>()` from `DRN.Framework.EntityFramework.Context.Identity` in place of `AddEntityFrameworkStores<TContext>()`. The `DbContext` must implement `IDrnContextIdentity` and derive from `IdentityUserContext` or, when roles are enabled, `IdentityDbContext`. The builder's user and optional role types must match the context. Use the default Identity claim, login, token, passkey, user-role and role-claim entity types for the context key. `DrnContextIdentity<TContext, TUser>` supplies these defaults.
+
+```csharp
+using DRN.Framework.EntityFramework.Context.Identity;
+
+services.AddIdentityCore<AppUser>()
+    .AddRoles<IdentityRole>()
+    .AddDrnEntityFrameworkStores<AppIdentityContext>();
+```
+
+- Registers `DrnProtectedUserStore<TUser, TRole, TContext, TKey>` (when roles are added) or `DrnProtectedUserOnlyStore<TUser, TContext, TKey>` (for role-less setups) via `TryAddScoped<IUserStore<TUser>>` before delegating to `AddEntityFrameworkStores<TContext>()`, and registers `DrnIdentityMfaSecretProtector` via `TryAddSingleton<IIdentityMfaSecretProtector>`. Any previously registered default EF `UserStore` or `UserOnlyStore` for the context is replaced, while custom `IUserStore<TUser>` registrations are preserved.
+- Encrypts stored authenticator keys (`ae1:`, AES-256-GCM bound to `userId`) and hashes stored recovery codes (`mac1:`, length-framed per-user BLAKE3 keyed hashes) using `IAppSecuritySettings` derived from `DrnAppFeatures:SeedKey`. Web hosts, background workers, and CLI tools share the same protection without Data Protection key-ring coupling. Keep `DrnAppFeatures:SeedKey` stable and identical across all processes accessing the Identity database. Changing `DrnAppFeatures:SeedKey` prevents decrypting stored authenticator keys and matching stored recovery codes.
+- `GetAuthenticatorKeyAsync` reads protected and legacy plaintext keys without writing to the database. The base store's `FindAsync` can attach a previously untracked token as `Unchanged`.
+- `RedeemCodeAsync` uses fixed-time comparisons for recovery MACs and equal-length legacy code bytes. Successful redemption removes every matching entry across both formats, protects remaining legacy codes of up to 64 characters, and leaves oversized legacy entries intact. Total redemption time varies with the stored entries.
 
 ## SourceKnownRepository
 
@@ -657,7 +679,7 @@ Registers discovered contexts when their assembly is scanned and participates in
 | Query splitting | `SplitQuery` |
 | Migrations assembly | Context's assembly |
 | Migration history | `__entity_migrations.{context_name}_history`, with the context name in `snake_case` |
-| PostgreSQL compatibility version | 19.0 |
+| PostgreSQL compatibility version | 19.0 by default (`DrnContextDefaultsAttribute.DefaultCompatibilityMajorVersion`). Set `PostgreSql:CompatibilityMajorVersion` for DI-configured contexts, or `PostgreSql__CompatibilityMajorVersion` in the environment when `IAppSettings` is unavailable (such as `dotnet ef` design-time execution). |
 | Parameter logging | Disabled |
 | JSON options | `JsonConventions.DefaultOptions` |
 | Application name | Preserves an existing value; otherwise `{ApplicationName}_{ContextName}` with DI or `{ContextName}` without it |

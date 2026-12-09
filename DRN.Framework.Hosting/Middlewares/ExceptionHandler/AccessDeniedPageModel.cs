@@ -9,9 +9,9 @@ public class AccessDeniedPageModel : PageModel
 {
     internal const string RequestIdTempDataKey = "DRN.AccessDeniedRequestId";
 
-    public string RequestId { get; private set; } = string.Empty;
+    public string RequestId { get; protected set; } = string.Empty;
 
-    public void OnGet()
+    public virtual void OnGet()
     {
         Response.StatusCode = StatusCodes.Status403Forbidden;
         RequestId = TempData[RequestIdTempDataKey] as string ?? HttpContext.TraceIdentifier;

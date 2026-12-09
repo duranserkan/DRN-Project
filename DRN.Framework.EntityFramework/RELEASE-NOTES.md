@@ -7,14 +7,16 @@ Not every version includes changes, features or bug fixes. This project can incr
 *   **Target framework**: Requires .NET 11.
 *   **Context options attributes**: `DrnContextDefaultsAttribute` and `DrnContextPerformanceDefaultsAttribute` are now sealed (derive custom attributes from `NpgsqlDbContextOptionsAttribute` or `NpgsqlPerformanceSettingsAttribute`). All four options attributes use `AllowMultiple = false`, so derived declarations replace inherited ones of the same type and duplicate instances throw `ConfigurationException`.
 *   **Transitive analyzers**: SharedKernel classification errors (`DRNCLASSIFICATION*`) and persistence convention warnings (`DRNPERSISTENCE*`, `DRNREPOSITORY*`, `DRNSTRUCTURE*`, `DRNOWNERSHIP*`) apply transitively to EF projects. See SharedKernel `CONVENTIONS.md` and `CONVENTION-DIAGNOSTICS.md`.
+*   **Identity schema version 3 or newer** is required by `DrnContextIdentity` and `AddDrnEntityFrameworkStores<TContext>()`. Migrate existing databases to add `user_passkeys`. Check `users.phone_number` (256 characters) and the `user_tokens` and `user_logins` key columns (128 characters) before narrowing them. If the Sample or Nexus preflight reports SQLSTATE `22001`, keep affected columns as unrestricted `text` in the model and regenerate the unapplied migration and snapshot. Never truncate external login keys. Rolling back drops `user_passkeys` and any stored passkey credentials.
 
 ### New Features
 
+*   **Protected Identity user stores** are available through `IdentityBuilder.AddDrnEntityFrameworkStores<TContext>()` in `DRN.Framework.EntityFramework.Context.Identity`. It registers `DrnProtectedUserStore` or `DrnProtectedUserOnlyStore` for a `DbContext` implementing `IDrnContextIdentity`, replacing default EF stores and preserving custom stores. `IIdentityMfaSecretProtector` encrypts authenticator keys (`ae1:`, AES-256-GCM) and hashes recovery codes (`mac1:`, keyed BLAKE3). Keep `DrnAppFeatures:SeedKey` stable and identical across all processes accessing the Identity database. Changing it prevents decrypting stored keys and matching recovery codes. Redemption uses fixed-time comparisons for MACs and equal-length legacy code bytes. It removes all matching duplicates, upgrades valid remaining codes and preserves oversized legacy entries.
 *   **Convention persistence metadata**: Added `SourceKnownPersistenceAttribute` to declare context entity inclusion or exclusion for convention analysis without changing the EF model.
 
 ### Changed
 
-*   **PostgreSQL defaults**: Updated Npgsql context defaults to PostgreSQL 19.0. Override `SetPostgresVersion` in a custom `NpgsqlDbContextOptionsAttribute` when targeting older PostgreSQL servers.
+*   **PostgreSQL defaults**: Updated Npgsql context defaults to PostgreSQL 19.0. Set `PostgreSql:CompatibilityMajorVersion` for DI-configured contexts, set `PostgreSql__CompatibilityMajorVersion` in the environment for design-time `dotnet ef` parity, or override `SetPostgresVersion` in a custom `NpgsqlDbContextOptionsAttribute` when targeting older PostgreSQL servers.
 
 ### Bug Fixes
 
