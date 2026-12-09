@@ -130,10 +130,14 @@ public class MfaRevocationTests
         using var response = await client.SendAsync(request);
 
         response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
-        var cookies = SetCookieHeaderValue.ParseList(response.Headers.GetValues(HeaderNames.SetCookie).ToArray());
-        cookies.Where(cookie => cookie.Name.Value == options.Cookie.Name).Should().ContainSingle().Which.Value.Value.Should().BeNullOrEmpty();
+        IList<SetCookieHeaderValue> cookies = response.Headers.TryGetValues(HeaderNames.SetCookie, out var rawSetCookies)
+            ? SetCookieHeaderValue.ParseList(rawSetCookies.ToArray())
+            : [];
+        cookies.Should().NotContain(cookie => cookie.Name.Value == options.Cookie.Name);
         if (forwardSignIn)
             cookies.Where(cookie => cookie.Name.Value == forwardedScheme).Should().ContainSingle().Which.Value.Value.Should().NotBeNullOrEmpty();
+        else
+            cookies.Should().BeEmpty();
         await validator.Received(1).IsCurrentAsync(Arg.Any<SampleUser>(), Arg.Is<ClaimsPrincipal>(p => p.HasClaim(renewalClaim, "true")));
     }
 

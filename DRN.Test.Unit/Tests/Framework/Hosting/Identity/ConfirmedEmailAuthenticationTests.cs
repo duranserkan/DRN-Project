@@ -21,7 +21,14 @@ public class ConfirmedEmailAuthenticationTests
     public async Task Scoped_Cookie_Events_Should_Respect_Fixed_Mfa_Expiry(string confirmedEmailRegistration, bool interleaveHostEvents)
     {
         var services = new ServiceCollection().AddLogging();
-        services.AddSingleton<IUserStore<IdentityUser>>(Substitute.For<IUserEmailStore<IdentityUser>>());
+        var store = Substitute.For<IUserEmailStore<IdentityUser>>();
+        if (confirmedEmailRegistration != "mfa-only")
+        {
+            var confirmedUser = new IdentityUser { Id = "user" };
+            store.FindByIdAsync("user", Arg.Any<CancellationToken>()).Returns(confirmedUser);
+            store.GetEmailConfirmedAsync(confirmedUser, Arg.Any<CancellationToken>()).Returns(true);
+        }
+        services.AddSingleton<IUserStore<IdentityUser>>(store);
         services.AddDataProtection().UseEphemeralDataProtectionProvider();
         services.AddIdentityApiEndpoints<IdentityUser>();
         var hostValidations = 0;
@@ -265,9 +272,95 @@ public class ConfirmedEmailAuthenticationTests
     }
 
     [Theory]
+    [DataInlineUnit("ForwardAuthenticate", false)]
+    [DataInlineUnit("ForwardDefault", false)]
+    [DataInlineUnit("ForwardDefaultSelector", false)]
+    [DataInlineUnit("ForwardSignIn", true)]
+    [DataInlineUnit("ForwardSignOut", true)]
+    public async Task Startup_Should_Reject_Application_Authenticate_Forwarding_While_Allowing_SignIn_And_SignOut_Forwarding(
+        string forwardingMode, bool valid)
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddIdentityApiEndpoints<IdentityUser>();
+        services.AddConfirmedEmailAuthentication<IdentityUser>();
+        services.ConfigureApplicationCookie(options =>
+        {
+            switch (forwardingMode)
+            {
+                case "ForwardAuthenticate":
+                    options.ForwardAuthenticate = "External";
+                    break;
+                case "ForwardDefault":
+                    options.ForwardDefault = "External";
+                    break;
+                case "ForwardDefaultSelector":
+                    options.ForwardDefaultSelector = _ => "External";
+                    break;
+                case "ForwardSignIn":
+                    options.ForwardSignIn = "External";
+                    break;
+                case "ForwardSignOut":
+                    options.ForwardSignOut = "External";
+                    break;
+            }
+        });
+        await using var provider = services.BuildServiceProvider();
+
+        Func<Task> validate = () => provider.GetRequiredService<IAsyncStartupValidator>().ValidateAsync(CancellationToken.None);
+        if (valid)
+            await validate.Should().NotThrowAsync();
+        else
+            await validate.Should().ThrowAsync<OptionsValidationException>()
+                .WithMessage("*ForwardAuthenticate*ForwardDefault*ForwardDefaultSelector*");
+    }
+
+    [Fact]
+    public async Task InPlace_Claim_Property_Mutation_Should_Still_Validate_Original_Issued_Properties()
+    {
+        var user = new IdentityUser();
+        var store = Substitute.For<IUserEmailStore<IdentityUser>>();
+        store.FindByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        store.GetEmailConfirmedAsync(user, Arg.Any<CancellationToken>()).Returns(true);
+        var validator = Substitute.For<IConfirmedEmailTicketValidator<IdentityUser>>();
+        validator.IsCurrentAsync(user, Arg.Any<ClaimsPrincipal>()).Returns(call =>
+            call.Arg<ClaimsPrincipal>().FindFirst(ClaimTypes.NameIdentifier)?.Properties.TryGetValue("state", out var state) == true &&
+            state == "current");
+        var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<IdentityUser>>(store).AddSingleton(validator);
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddIdentityApiEndpoints<IdentityUser>();
+        services.ConfigureApplicationCookie(options =>
+        {
+            options.SlidingExpiration = false;
+            options.Events.OnValidatePrincipal = context =>
+            {
+                context.Principal!.FindFirst(ClaimTypes.NameIdentifier)!.Properties["state"] = "current";
+                return Task.CompletedTask;
+            };
+        });
+        services.AddConfirmedEmailAuthentication<IdentityUser>();
+        await using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var options = scope.ServiceProvider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(IdentityConstants.ApplicationScheme);
+        var subject = new Claim(ClaimTypes.NameIdentifier, user.Id);
+        subject.Properties["state"] = "revoked";
+        var ticket = new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity([subject], IdentityConstants.ApplicationScheme)),
+            new AuthenticationProperties { IssuedUtc = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(9) },
+            IdentityConstants.ApplicationScheme);
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        http.Request.Headers.Cookie = $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}";
+
+        var result = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
+
+        result.Succeeded.Should().BeFalse();
+        await validator.Received(1).IsCurrentAsync(user, Arg.Is<ClaimsPrincipal>(p =>
+            p.FindFirst(ClaimTypes.NameIdentifier)!.Properties["state"] == "revoked"));
+    }
+
+    [Theory]
     [DataInlineUnit(false)]
     [DataInlineUnit(true)]
-    public async Task Account_Lookup_Failure_Should_Clear_Only_A_Cookie_With_Pending_Renewal(bool renewalDue)
+    public async Task Account_Lookup_Failure_Should_Preserve_Cookie_Without_Premature_Renewal(bool renewalDue)
     {
         var user = new IdentityUser();
         var store = Substitute.For<IUserEmailStore<IdentityUser>>();
@@ -288,22 +381,6 @@ public class ConfirmedEmailAuthenticationTests
 
         var authenticate = () => http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
         (await authenticate.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
-        if (!renewalDue)
-        {
-            http.Response.Headers.SetCookie.Should().BeEmpty();
-            return;
-        }
-
-        AssertApplicationCookieDeleted(http);
-
-        var fresh = CreateCookieRequest(scope.ServiceProvider, user.Id, TimeSpan.FromMinutes(1));
-        http.Request.Headers.Cookie = fresh.Request.Headers.Cookie;
-        http.Response.Headers.Remove("Set-Cookie");
-        var handler = new ConfirmedEmailHandler<IdentityUser, CookieAuthenticationHandler>(scope.ServiceProvider);
-        var scheme = new AuthenticationScheme(IdentityConstants.ApplicationScheme, null, typeof(ConfirmedEmailHandler<IdentityUser, CookieAuthenticationHandler>));
-        await handler.InitializeAsync(scheme, http);
-        var retry = () => handler.AuthenticateAsync();
-        (await retry.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
         http.Response.Headers.SetCookie.Should().BeEmpty();
     }
 
@@ -345,7 +422,7 @@ public class ConfirmedEmailAuthenticationTests
     [Theory]
     [DataInlineUnit(false)]
     [DataInlineUnit(true)]
-    public async Task Host_Rejection_During_Sliding_Renewal_Should_Delete_The_Cookie_Once(bool hostSignsOut)
+    public async Task Host_Rejection_During_Sliding_Renewal_Should_Avoid_Premature_Renewal_And_Respect_Host_SignOut(bool hostSignsOut)
     {
         var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<IdentityUser>>(Substitute.For<IUserEmailStore<IdentityUser>>());
         services.AddDataProtection().UseEphemeralDataProtectionProvider();
@@ -372,17 +449,15 @@ public class ConfirmedEmailAuthenticationTests
 
         (await http.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Succeeded.Should().BeFalse();
 
-        signOuts.Should().Be(1);
-        AssertApplicationCookieDeleted(http);
+        signOuts.Should().Be(hostSignsOut ? 1 : 0);
+        if (hostSignsOut) AssertApplicationCookieDeleted(http);
+        else http.Response.Headers.SetCookie.Should().BeEmpty();
     }
 
     [Theory]
-    [DataInlineUnit(false, null)]
-    [DataInlineUnit(true, null)]
-    [DataInlineUnit(true, "signOut")]
-    [DataInlineUnit(false, "default")]
-    [DataInlineUnit(false, "selector")]
-    public async Task Host_Rejection_During_Sliding_Renewal_Should_Propagate_The_First_Ticket_Removal_Failure(bool hostSignsOut, string? forwarding)
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Sliding_Renewal_Should_Skip_Ticket_Removal_Without_SignOut_And_Propagate_Single_Removal_Failure(bool hostSignsOut)
     {
         const string sessionKey = "rejected-session";
         var scheme = IdentityConstants.ApplicationScheme;
@@ -399,15 +474,8 @@ public class ConfirmedEmailAuthenticationTests
         var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<IdentityUser>>(Substitute.For<IUserEmailStore<IdentityUser>>());
         services.AddDataProtection().UseEphemeralDataProtectionProvider();
         services.AddIdentityApiEndpoints<IdentityUser>();
-        const string forwardedScheme = "forwarded-cookie";
-        services.AddAuthentication().AddCookie(forwardedScheme);
         services.ConfigureApplicationCookie(options =>
         {
-            options.ForwardAuthenticate = scheme;
-            options.ForwardSignIn = scheme;
-            if (forwarding == "signOut") options.ForwardSignOut = forwardedScheme;
-            if (forwarding == "default") options.ForwardDefault = forwardedScheme;
-            if (forwarding == "selector") options.ForwardDefaultSelector = _ => forwardedScheme;
             options.SessionStore = ticketStore;
             options.SlidingExpiration = true;
             options.Events.OnValidatePrincipal = async cookie =>
@@ -426,10 +494,45 @@ public class ConfirmedEmailAuthenticationTests
         var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
         http.Request.Headers.Cookie = $"{sessionCookie.Name}={sessionCookie.Value}";
 
+        if (!hostSignsOut)
+        {
+            (await http.AuthenticateAsync(scheme)).Succeeded.Should().BeFalse();
+            http.Response.Headers.SetCookie.Should().BeEmpty();
+            await ticketStore.DidNotReceiveWithAnyArgs().RemoveAsync(default!, default!, default);
+            return;
+        }
+
         var authenticate = () => http.AuthenticateAsync(scheme);
 
         (await authenticate.Should().ThrowAsync<IOException>()).Which.Should().BeSameAs(failure);
         await ticketStore.Received(1).RemoveAsync(sessionKey, http, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Unconfirmed_Account_During_Sliding_Renewal_Should_Reject_And_Delete_Cookie_Once()
+    {
+        var user = new IdentityUser();
+        var store = Substitute.For<IUserEmailStore<IdentityUser>>();
+        store.FindByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        store.GetEmailConfirmedAsync(user, Arg.Any<CancellationToken>()).Returns(false);
+        var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<IdentityUser>>(store);
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddIdentityApiEndpoints<IdentityUser>();
+        var signOuts = 0;
+        services.ConfigureApplicationCookie(options =>
+        {
+            options.SlidingExpiration = true;
+            options.Events.OnSigningOut = _ => { signOuts++; return Task.CompletedTask; };
+        });
+        services.AddConfirmedEmailAuthentication<IdentityUser>();
+        await using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var http = CreateCookieRequest(scope.ServiceProvider, user.Id, TimeSpan.FromMinutes(9));
+
+        (await http.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Succeeded.Should().BeFalse();
+
+        signOuts.Should().Be(1);
+        AssertApplicationCookieDeleted(http);
     }
 
     private static void AssertApplicationCookieDeleted(HttpContext http)
