@@ -25,9 +25,14 @@ public class UserClaimRepository(UserManager<SampleUser> userManager) : IUserCla
 
     private async Task<IdentityResult> UpdateClaimAsync(SampleUser user, string claimType, string claimValue, IList<Claim> claims)
     {
-        var existingVersionClaim = claims.FirstOrDefault(c => c.Type == claimType);
-        if (existingVersionClaim != null)
-            return await userManager.ReplaceClaimAsync(user, existingVersionClaim, new Claim(claimType, claimValue));
+        var existingClaim = claims.FirstOrDefault(c => c.Type == claimType);
+        if (existingClaim != null)
+        {
+            if (string.Equals(existingClaim.Value, claimValue, StringComparison.Ordinal))
+                return IdentityResult.Success;
+
+            return await userManager.ReplaceClaimAsync(user, existingClaim, new Claim(claimType, claimValue));
+        }
 
         return await userManager.AddClaimAsync(user, new Claim(claimType, claimValue));
     }

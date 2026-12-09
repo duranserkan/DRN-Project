@@ -38,7 +38,7 @@ public class UserProfileService(UserManager<SampleUser> userManager, IUserProfil
             throw ExceptionFor.NotFound($"Unable to load user with ID '{userManager.GetUserId(principal)}'.");
 
         var profileModel = editModel.ToUserProfileModel();
-        var result = await repository.UpdateUserProfileAsync(profileModel, user, principal);
+        var result = await repository.UpdateUserProfileAsync(profileModel, user);
 
         return result;
     }
