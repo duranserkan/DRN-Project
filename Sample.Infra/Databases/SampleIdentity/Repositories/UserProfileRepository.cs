@@ -1,3 +1,4 @@
+using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.DependencyInjection.Attributes;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -11,13 +12,28 @@ public class UserProfileRepository(UserManager<SampleUser> userManager, IUserCla
 {
     public async Task<UserProfileEditResult> UpdateUserProfileAsync(UserProfileModel model, SampleUser user, CancellationToken cancellationToken = default)
     {
+        var normalizedPhone = string.IsNullOrEmpty(model.PhoneNumber) ? null : model.PhoneNumber;
+
         await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
         try
         {
-            var phoneUnchanged = string.Equals(user.PhoneNumber ?? string.Empty, model.PhoneNumber ?? string.Empty, StringComparison.Ordinal);
+            // Lock the user row inside the transaction so concurrent phone updates cannot bypass the unchanged-phone check.
+            await context.Database.ExecuteSqlRawAsync(
+                "SELECT 1 FROM sample_identity_context.users WHERE id = {0} FOR NO KEY UPDATE",
+                [user.Id],
+                cancellationToken);
+
+            var persisted = await context.Users.AsNoTracking()
+                .Where(candidate => candidate.Id == user.Id)
+                .Select(candidate => new PersistedPhoneState(candidate.PhoneNumber, candidate.ConcurrencyStamp))
+                .SingleOrDefaultAsync(cancellationToken);
+
+            var phoneUnchanged = persisted != null &&
+                                 string.Equals(persisted.PhoneNumber, normalizedPhone, StringComparison.Ordinal) &&
+                                 string.Equals(persisted.ConcurrencyStamp, user.ConcurrencyStamp, StringComparison.Ordinal);
             var identityResult = phoneUnchanged
                 ? IdentityResult.Success
-                : await userManager.SetPhoneNumberAsync(user, model.PhoneNumber);
+                : await userManager.SetPhoneNumberAsync(user, normalizedPhone);
             if (!identityResult.Succeeded)
             {
                 await RollbackAndResetStateAsync(transaction, user, reloadUser: true);
@@ -78,4 +94,6 @@ public class UserProfileRepository(UserManager<SampleUser> userManager, IUserCla
 
         userEntry.State = EntityState.Detached;
     }
+
+    private sealed record PersistedPhoneState([property: Personal] string? PhoneNumber, string? ConcurrencyStamp);
 }

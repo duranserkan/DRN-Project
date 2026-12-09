@@ -68,15 +68,20 @@ public class UserProfileRepositoryTests
             (await users.GetClaimsAsync(persisted)).Should()
                 .ContainSingle(claim => claim.Type == UserClaims.SlimUI && claim.Value == bool.FalseString);
 
-            var cleared = await repository.UpdateUserProfileAsync(
-                new UserProfileModel { PhoneNumber = null, SlimUI = false }, persisted);
-            cleared.IdentityResult.Succeeded.Should().BeTrue();
-            cleared.IdentityUser.PhoneNumber.Should().BeNull();
+            persisted.PhoneNumberConfirmed = true;
+            (await users.UpdateAsync(persisted)).Succeeded.Should().BeTrue();
 
-            var emptyMatchesNull = await repository.UpdateUserProfileAsync(
+            var clearedWithEmpty = await repository.UpdateUserProfileAsync(
                 new UserProfileModel { PhoneNumber = string.Empty, SlimUI = false }, persisted);
-            emptyMatchesNull.IdentityResult.Succeeded.Should().BeTrue();
-            emptyMatchesNull.IdentityUser.PhoneNumber.Should().BeNull();
+            clearedWithEmpty.IdentityResult.Succeeded.Should().BeTrue();
+            clearedWithEmpty.IdentityUser.PhoneNumber.Should().BeNull();
+            clearedWithEmpty.IdentityUser.PhoneNumberConfirmed.Should().BeFalse();
+
+            var nullMatchesEmpty = await repository.UpdateUserProfileAsync(
+                new UserProfileModel { PhoneNumber = null, SlimUI = false }, persisted);
+            nullMatchesEmpty.IdentityResult.Succeeded.Should().BeTrue();
+            nullMatchesEmpty.IdentityUser.PhoneNumber.Should().BeNull();
+            nullMatchesEmpty.IdentityUser.PhoneNumberConfirmed.Should().BeFalse();
         }
 
         using var finalVerifyScope = context.CreateScope();
@@ -133,5 +138,75 @@ public class UserProfileRepositoryTests
         var persisted = (await verifyUsers.FindByIdAsync(userId))!;
         persisted.PhoneNumber.Should().Be(initialPhone);
         persisted.PhoneNumberConfirmed.Should().BeTrue();
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task UpdateUserProfileAsync_Should_Fail_When_Phone_Was_Updated_Concurrently(
+        DrnTestContext context)
+    {
+        context.ServiceCollection.AddSampleInfraServices();
+        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+
+        const string initialPhone = "+15551234567";
+        const string concurrentPhone = "+15559876543";
+        string userId;
+
+        using (var seedScope = context.CreateScope())
+        {
+            var users = seedScope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var repository = seedScope.ServiceProvider.GetRequiredService<IUserProfileRepository>();
+            var email = CredentialsProvider.GenerateCredentials().EmailAddress;
+            var user = new SampleUser
+            {
+                UserName = email,
+                Email = email,
+                EmailConfirmed = true,
+                PhoneNumber = initialPhone,
+                PhoneNumberConfirmed = true
+            };
+            (await users.CreateAsync(user)).Succeeded.Should().BeTrue();
+            userId = user.Id;
+
+            var initialized = await repository.UpdateUserProfileAsync(
+                new UserProfileModel { PhoneNumber = initialPhone, SlimUI = false }, user);
+            initialized.IdentityResult.Succeeded.Should().BeTrue();
+            initialized.IdentityUser.PhoneNumberConfirmed.Should().BeTrue();
+        }
+
+        using (var staleScope = context.CreateScope())
+        {
+            var staleUsers = staleScope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var staleRepository = staleScope.ServiceProvider.GetRequiredService<IUserProfileRepository>();
+            var staleUser = (await staleUsers.FindByIdAsync(userId))!;
+            staleUser.PhoneNumber.Should().Be(initialPhone);
+
+            using (var concurrentScope = context.CreateScope())
+            {
+                var concurrentUsers = concurrentScope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+                var concurrentRepository = concurrentScope.ServiceProvider.GetRequiredService<IUserProfileRepository>();
+                var concurrentUser = (await concurrentUsers.FindByIdAsync(userId))!;
+
+                var concurrentUpdate = await concurrentRepository.UpdateUserProfileAsync(
+                    new UserProfileModel { PhoneNumber = concurrentPhone, SlimUI = false }, concurrentUser);
+                concurrentUpdate.IdentityResult.Succeeded.Should().BeTrue();
+                concurrentUpdate.IdentityUser.PhoneNumber.Should().Be(concurrentPhone);
+                concurrentUpdate.IdentityUser.PhoneNumberConfirmed.Should().BeFalse();
+            }
+
+            var staleUpdate = await staleRepository.UpdateUserProfileAsync(
+                new UserProfileModel { PhoneNumber = initialPhone, SlimUI = false }, staleUser);
+            staleUpdate.IdentityResult.Succeeded.Should().BeFalse();
+            staleUpdate.IdentityResult.Errors.Should().ContainSingle().Which.Code
+                .Should().Be(nameof(IdentityErrorDescriber.ConcurrencyFailure));
+            staleUpdate.IdentityUser.PhoneNumber.Should().Be(concurrentPhone);
+            staleUpdate.IdentityUser.PhoneNumberConfirmed.Should().BeFalse();
+        }
+
+        using var verifyScope = context.CreateScope();
+        var verifyUsers = verifyScope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var persisted = (await verifyUsers.FindByIdAsync(userId))!;
+        persisted.PhoneNumber.Should().Be(concurrentPhone);
+        persisted.PhoneNumberConfirmed.Should().BeFalse();
     }
 }
