@@ -16,11 +16,26 @@ public static class AuthAuditLogging
 
     private sealed class AuditScopeState
     {
-        private int _primaryRecorded;
         private int _userIdRecorded;
 
-        internal bool TryClaimPrimary() => Interlocked.CompareExchange(ref _primaryRecorded, 1, 0) == 0;
-        internal bool TryClaimUserId() => Interlocked.CompareExchange(ref _userIdRecorded, 1, 0) == 0;
+        internal void RecordUserId(IScopedLog scopedLog, string userId)
+        {
+            const string key = "IdentityAuditUserId";
+            if (Interlocked.CompareExchange(ref _userIdRecorded, 1, 0) != 0)
+                return;
+
+            try
+            {
+                scopedLog.Add(key, userId);
+            }
+            catch (Exception)
+            {
+                // A sink can throw after storing the first subject. Retry only a confirmed missing write.
+                if (!scopedLog.GetLogs().ContainsKey(key))
+                    Volatile.Write(ref _userIdRecorded, 0);
+                throw;
+            }
+        }
     }
 
     /// <summary>Logs a correlated auth audit event for a principal using <see cref="AuthenticationClaimConfig"/> without credentials or PII.</summary>
@@ -67,12 +82,11 @@ public static class AuthAuditLogging
 
             try
             {
-                var state = ScopeStates.GetValue(scopedLog, static _ => new AuditScopeState());
-                var isPrimary = state.TryClaimPrimary();
-                scopedLog.WithEvent(new ScopeEvent(eventId, outcome, reason));
-                if (!string.IsNullOrEmpty(userId) && state.TryClaimUserId())
-                    scopedLog.Add("IdentityAuditUserId", userId);
-                if (isPrimary && stage != null)
+                var scopeEvent = new ScopeEvent(eventId, outcome, reason);
+                scopedLog.WithEvent(scopeEvent);
+                if (!string.IsNullOrEmpty(userId))
+                    ScopeStates.GetValue(scopedLog, static _ => new AuditScopeState()).RecordUserId(scopedLog, userId);
+                if (stage != null && ReferenceEquals(scopedLog.Event, scopeEvent))
                 {
                     scopedLog.Add("IdentitySignInFailureStage", stage);
                     if (failedAttempts > 0)

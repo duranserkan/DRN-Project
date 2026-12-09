@@ -51,7 +51,7 @@ public partial class _20261209164258_AddUserPasskeys : Migration
                         oversized_login_keys,
                         oversized_login_providers
                         USING ERRCODE = '22001',
-                              HINT = 'Inspect and shorten or remove the oversized values before re-running this migration. Existing data was not modified or truncated.';
+                              HINT = 'Keep oversized columns as text in the EF model and regenerate the unapplied migration before retrying. Never truncate external login keys. See the EntityFramework README for upgrade steps.';
                 END IF;
             END $$;
             """);

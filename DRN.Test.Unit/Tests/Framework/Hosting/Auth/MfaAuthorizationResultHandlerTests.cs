@@ -246,10 +246,12 @@ public class MfaAuthorizationResultHandlerTests
     public async Task MfaChallengeHandler_Should_Intercept_Mfa_Forbid_When_Handled(
         string scenario, bool handledByChallengeHandler)
     {
+        PolicyAuthorizationResult? intercepted = null;
         var challengeHandler = Substitute.For<IMfaChallengeHandler>();
         challengeHandler.TryHandleChallengeAsync(Arg.Any<HttpContext>(), Arg.Any<AuthorizationPolicy>(), Arg.Any<PolicyAuthorizationResult>())
             .Returns(call =>
             {
+                intercepted = call.Arg<PolicyAuthorizationResult>();
                 if (handledByChallengeHandler)
                     call.Arg<HttpContext>().Response.StatusCode = StatusCodes.Status302Found;
                 return Task.FromResult(handledByChallengeHandler);
@@ -280,6 +282,17 @@ public class MfaAuthorizationResultHandlerTests
 
         nextInvoked.Should().BeFalse();
         await challengeHandler.Received(1).TryHandleChallengeAsync(http, policy, Arg.Any<PolicyAuthorizationResult>());
+        intercepted!.Forbidden.Should().BeTrue();
+        if (scenario == "failed-mfa")
+        {
+            intercepted.Should().BeSameAs(result);
+            intercepted.AuthorizationFailure!.FailedRequirements.Should().ContainSingle().Which.Should().BeOfType<MfaRequirement>();
+        }
+        else
+        {
+            intercepted.Should().NotBeSameAs(result);
+            intercepted.AuthorizationFailure.Should().BeNull();
+        }
         http.Response.StatusCode.Should().Be(handledByChallengeHandler ? StatusCodes.Status302Found : StatusCodes.Status403Forbidden);
     }
 

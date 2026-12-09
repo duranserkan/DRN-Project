@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth.MFA;
@@ -65,7 +66,6 @@ public static class ConfirmedEmailAuthentication
 
 internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEvents
 {
-    private const string SessionIdClaim = "Microsoft.AspNetCore.Authentication.Cookies-SessionId";
     private static readonly object DeferredSlidingRenewalKey = new();
     private static readonly object ExplicitCookieWriteKey = new();
     private static readonly object SlidingCheckRanKey = new();
@@ -155,11 +155,12 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
         http.Items.Remove(ExplicitCookieWriteKey);
         http.Items[SlidingCheckRanKey] = true;
         CaptureIssuedPrincipal?.Invoke(context);
+        var issuedProperties = ValidateConfirmedEmailAsync != null ? context.Properties.Clone() : null;
         await base.CheckSlidingExpiration(context);
         // Defer sliding renewal until ValidatePrincipal succeeds so rejected or failing validations never schedule a premature cookie write.
-        if (context.ShouldRenew && ValidateConfirmedEmailAsync != null)
+        if (context.ShouldRenew && issuedProperties != null)
         {
-            http.Items[DeferredSlidingRenewalKey] = true;
+            http.Items[DeferredSlidingRenewalKey] = issuedProperties;
             context.ShouldRenew = false;
         }
     }
@@ -177,7 +178,7 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
             if (fixedDeadline)
                 context.ShouldRenew = false;
 
-            var deferredSlidingRenewal = http.Items.Remove(DeferredSlidingRenewalKey);
+            http.Items.Remove(DeferredSlidingRenewalKey, out var deferredProperties);
 
             if (context.Principal == null)
             {
@@ -196,12 +197,24 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
                 context.RejectPrincipal();
                 context.ShouldRenew = false;
                 if (!http.Response.HasStarted && !hasExplicitWrite)
-                    await ClearRejectedCookieAsync(context);
+                    await SignOutLocallyAsync(await GetCookieHandlerAsync(context), null);
                 return;
             }
 
-            if (deferredSlidingRenewal && !fixedDeadline && !hasExplicitWrite && context.Properties.AllowRefresh != false)
-                ApplyDeferredSlidingRenewal(context);
+            if (http.Response.HasStarted)
+            {
+                context.ShouldRenew = false;
+                return;
+            }
+
+            // Explicit renewal uses the validated ticket. Automatic renewal must exclude request-only edits.
+            if (!context.ShouldRenew && !fixedDeadline && !hasExplicitWrite && context.Properties.AllowRefresh != false &&
+                deferredProperties is AuthenticationProperties issuedProperties)
+            {
+                var principal = GetOriginalPrincipalForSlidingRenewal?.Invoke(context) ?? context.Principal;
+                var ticket = new AuthenticationTicket(principal, issuedProperties, context.Scheme.Name);
+                RequestRefresh(await GetCookieHandlerAsync(context), ticket, null);
+            }
         }
         finally
         {
@@ -212,93 +225,21 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
         }
     }
 
-    private void ApplyDeferredSlidingRenewal(CookieValidatePrincipalContext context)
-    {
-        // Preserve explicit host-requested renewal with the validated replacement principal.
-        if (context.ShouldRenew)
-            return;
-
-        // Sliding expiration alone must renew from the originally issued ticket, not a request-only replacement.
-        if (GetOriginalPrincipalForSlidingRenewal?.Invoke(context) is { } originalPrincipal)
-        {
-            ScheduleOriginalSlidingRenewal(context, originalPrincipal);
-            return;
-        }
-
-        context.ShouldRenew = true;
-    }
-
-    private static void ScheduleOriginalSlidingRenewal(CookieValidatePrincipalContext context, ClaimsPrincipal originalPrincipal)
+    private static async Task<CookieAuthenticationHandler> GetCookieHandlerAsync(CookieValidatePrincipalContext context)
     {
         var http = context.HttpContext;
-        var options = context.Options;
-        var schemeName = context.Scheme.Name;
-        var currentUtc = options.TimeProvider?.GetUtcNow() ?? TimeProvider.System.GetUtcNow();
-        var renewedProperties = context.Properties.Clone();
-        var issuedUtc = renewedProperties.IssuedUtc;
-        var expiresUtc = renewedProperties.ExpiresUtc;
-        renewedProperties.IssuedUtc = currentUtc;
-        renewedProperties.ExpiresUtc = issuedUtc.HasValue && expiresUtc.HasValue
-            ? currentUtc.Add(expiresUtc.Value - issuedUtc.Value)
-            : currentUtc.Add(options.ExpireTimeSpan);
-        var sessionKey = options.SessionStore != null ? TryGetSessionKey(http, options) : null;
-
-        http.Response.OnStarting(async () =>
-        {
-            if (http.Items.ContainsKey(ExplicitCookieWriteKey))
-                return;
-
-            var renewedTicket = new AuthenticationTicket(originalPrincipal, renewedProperties, schemeName);
-            if (options.SessionStore != null && sessionKey != null)
-            {
-                await options.SessionStore.RenewAsync(sessionKey, renewedTicket, http, http.RequestAborted);
-                var sessionPrincipal = new ClaimsPrincipal(
-                    new ClaimsIdentity(
-                        [new Claim(SessionIdClaim, sessionKey, ClaimValueTypes.String, options.ClaimsIssuer)],
-                        schemeName));
-                renewedTicket = new AuthenticationTicket(sessionPrincipal, null, schemeName);
-            }
-
-            var cookieOptions = options.Cookie.Build(http);
-            cookieOptions.Expires = renewedProperties.IsPersistent ? renewedProperties.ExpiresUtc : null;
-            if (options.Cookie.Name is { Length: > 0 } cookieName)
-            {
-                var cookieValue = options.TicketDataFormat.Protect(renewedTicket);
-                options.CookieManager.AppendResponseCookie(http, cookieName, cookieValue, cookieOptions);
-            }
-        });
+        var handlers = http.RequestServices.GetRequiredService<IAuthenticationHandlerProvider>();
+        return await handlers.GetHandlerAsync(http, context.Scheme.Name) as CookieAuthenticationHandler
+            ?? throw new InvalidOperationException("Confirmed email requires an application cookie handler.");
     }
 
-    private static async Task ClearRejectedCookieAsync(CookieValidatePrincipalContext context)
-    {
-        var http = context.HttpContext;
-        var options = context.Options;
-        if (options.SessionStore != null && TryGetSessionKey(http, options) is { } sessionKey)
-            await options.SessionStore.RemoveAsync(sessionKey, http, http.RequestAborted);
+    // Keep ticket protection, session state, write suppression and cache headers on the request's own handler.
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "RequestRefresh")]
+    private static extern void RequestRefresh(CookieAuthenticationHandler handler, AuthenticationTicket ticket, ClaimsPrincipal? replacedPrincipal);
 
-        var cookieOptions = options.Cookie.Build(http);
-        cookieOptions.Expires = null;
-        var signingOutContext = new CookieSigningOutContext(
-            http, context.Scheme, options, new AuthenticationProperties(), cookieOptions);
-        await options.Events.SigningOut(signingOutContext);
-        if (options.Cookie.Name is { Length: > 0 } cookieName)
-            options.CookieManager.DeleteCookie(http, cookieName, signingOutContext.CookieOptions);
-    }
-
-    private static string? TryGetSessionKey(HttpContext http, CookieAuthenticationOptions options)
-    {
-        if (options.Cookie.Name is not { Length: > 0 } cookieName)
-            return null;
-
-        var cookieValue = options.CookieManager.GetRequestCookie(http, cookieName);
-        if (string.IsNullOrEmpty(cookieValue))
-            return null;
-
-        var cookieTicket = options.TicketDataFormat.Unprotect(cookieValue);
-        var sessionKey = cookieTicket?.Principal.Claims
-            .FirstOrDefault(claim => string.Equals(claim.Type, SessionIdClaim, StringComparison.Ordinal))?.Value;
-        return string.IsNullOrEmpty(sessionKey) ? null : sessionKey;
-    }
+    // Bypass scheme forwarding only for rejection of this local ticket.
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "HandleSignOutAsync")]
+    private static extern Task SignOutLocallyAsync(CookieAuthenticationHandler handler, AuthenticationProperties? properties);
 }
 
 internal sealed class IssuedCookie<TUser> where TUser : class
@@ -307,7 +248,8 @@ internal sealed class IssuedCookie<TUser> where TUser : class
         KeyValuePair<string, string>[]? Properties);
     private sealed record IdentitySnapshot(
         [property: Sensitive(false, Justification = "ClaimsIdentity authentication scheme name, not credential material.")] string? AuthenticationType,
-        string NameClaimType, string RoleClaimType, ClaimSnapshot[] Claims, IdentitySnapshot? Actor);
+        string NameClaimType, string RoleClaimType, [property: Sensitive] string? BootstrapContext,
+        [property: Sensitive] ClaimSnapshot[] Claims, IdentitySnapshot? Actor);
 
     private readonly ClaimsPrincipal _original;
     private readonly string? _issuedUserId;
@@ -406,6 +348,7 @@ internal sealed class IssuedCookie<TUser> where TUser : class
             identity.AuthenticationType,
             identity.NameClaimType,
             identity.RoleClaimType,
+            identity.BootstrapContext as string,
             identity.Claims.Select(claim => new ClaimSnapshot(
                 claim.Type, claim.Value, claim.ValueType, claim.Issuer, claim.OriginalIssuer,
                 claim.Properties.Count == 0 ? null : claim.Properties.ToArray())).ToArray(),
@@ -428,7 +371,8 @@ internal sealed class IssuedCookie<TUser> where TUser : class
     {
         if (!string.Equals(snapshot.AuthenticationType, identity.AuthenticationType, StringComparison.Ordinal) ||
             !string.Equals(snapshot.NameClaimType, identity.NameClaimType, StringComparison.Ordinal) ||
-            !string.Equals(snapshot.RoleClaimType, identity.RoleClaimType, StringComparison.Ordinal))
+            !string.Equals(snapshot.RoleClaimType, identity.RoleClaimType, StringComparison.Ordinal) ||
+            !string.Equals(snapshot.BootstrapContext, identity.BootstrapContext as string, StringComparison.Ordinal))
             return false;
 
         var claimIndex = 0;
@@ -483,7 +427,7 @@ internal sealed class IssuedCookie<TUser> where TUser : class
             snapshot.Claims.Select(MaterializeClaim),
             snapshot.AuthenticationType,
             snapshot.NameClaimType,
-            snapshot.RoleClaimType);
+            snapshot.RoleClaimType) { BootstrapContext = snapshot.BootstrapContext };
         if (snapshot.Actor != null)
             identity.Actor = MaterializeIdentity(snapshot.Actor);
         return identity;

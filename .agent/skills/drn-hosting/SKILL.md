@@ -24,7 +24,7 @@ For `DRNHOSTING001`/`002`, `DRNAUTHORIZATION001`, and contract diagnostics, see 
 
 ### MFA By Default
 
-SMTP or required confirmation needs `Smtp:FromAddress=noreply@<domain>`. Only Development Mailpit and explicit test inboxes supply `noreply@localhost`. Use `AddConfirmedIdentityApiEndpoints<TUser>(confirmationEndpoint)` (or `AddConfirmedEmailAuthentication<TUser>()` after Identity).
+Use a bare `Smtp:FromAddress` such as `accounts@example.org`. Staging and Production require a non-local DNS domain and encrypted relay for SMTP. Use `AddConfirmedIdentityApiEndpoints<TUser>(confirmationEndpoint)` (or `AddConfirmedEmailAuthentication<TUser>()` after Identity).
 
 MFA is enforced globally (including role and named-policy endpoints). Use `[AllowAnonymous]` for public routes and `AuthPolicy.MfaExempt` for authenticated access without MFA.
 

@@ -634,7 +634,8 @@ public class DrnSignInManagerTests
         logger.ByEvent(HostingLogEvents.IdentityRecovery).Should().HaveCount(2);
         logger.ByEvent(HostingLogEvents.IdentityRecovery)[1].Property("EventOutcome").Should().Be("redeemed");
         await fixture.Authentication.Received(1).SignInAsync(fixture.Http, IdentityConstants.ApplicationScheme,
-            Arg.Is<ClaimsPrincipal>(principal => principal.HasClaim(AuthClaimTypes.AuthenticationMethods, MfaClaimValues.Amr)),
+            Arg.Is<ClaimsPrincipal>(principal => principal.FindFirstValue(ClaimTypes.NameIdentifier) == fixture.User.Id &&
+                                                principal.HasClaim(AuthClaimTypes.AuthenticationMethods, MfaClaimValues.Amr)),
             Arg.Any<AuthenticationProperties?>());
     }
 
@@ -1051,6 +1052,7 @@ public class DrnSignInManagerTests
         await fixture.Authentication.DidNotReceive().SignOutAsync(fixture.Http, IdentityConstants.ExternalScheme, Arg.Any<AuthenticationProperties?>());
         await fixture.Authentication.Received(1).SignInAsync(fixture.Http, IdentityConstants.ApplicationScheme,
             Arg.Is<ClaimsPrincipal>(principal =>
+                principal.FindFirstValue(ClaimTypes.NameIdentifier) == fixture.User.Id &&
                 principal.HasClaim(AuthClaimTypes.AuthenticationMethods, MfaClaimValues.Amr) &&
                 !principal.HasClaim(ClaimTypes.AuthenticationMethod, "ExternalIdP")),
             Arg.Any<AuthenticationProperties?>());
@@ -1204,10 +1206,10 @@ public class DrnSignInManagerTests
                 factorProvider.CanGenerateTwoFactorTokenAsync(_users, User).Returns(true);
             _users.RegisterTokenProvider(_users.Options.Tokens.AuthenticatorTokenProvider, factorProvider);
             _users.RegisterTokenProvider("Email", factorProvider);
-            FactoryIdentity = new ClaimsIdentity([new Claim(config.Subject.Type, "user"), new Claim(ClaimTypes.Name, "User")],
+            FactoryIdentity = new ClaimsIdentity([new Claim(config.Subject.Type, User.Id), new Claim(ClaimTypes.Name, "User")],
                 IdentityConstants.ApplicationScheme);
             var factory = Substitute.For<IUserClaimsPrincipalFactory<IdentityUser>>();
-            factory.CreateAsync(Arg.Any<IdentityUser>()).Returns(_ => new ClaimsPrincipal(FactoryIdentity.Clone()));
+            factory.CreateAsync(User).Returns(_ => new ClaimsPrincipal(FactoryIdentity.Clone()));
             var schemes = Substitute.For<IAuthenticationSchemeProvider>();
             schemes.GetSchemeAsync(Arg.Any<string>()).Returns((AuthenticationScheme?)null);
             Manager = new TestSignInManager(_users, accessor, factory,
