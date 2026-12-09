@@ -149,12 +149,162 @@ public class PageUtilsTests
         parent.RequestServices.GetRequiredService<SyncDisposable>().Should().BeSameAs(parentSync);
     }
 
+    [Fact]
+    public async Task Rendering_With_Configure_Should_Activate_Declared_PageModel_Subclass_And_Reject_Incompatible_Models()
+    {
+        const string derivedPath = "/Pages/DerivedProbe.cshtml";
+        const string incompatiblePath = "/Pages/IncompatibleProbe.cshtml";
+        var derivedEndpoint = new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/DerivedProbe"), 0,
+            new EndpointMetadataCollection(new PageActionDescriptor { RelativePath = derivedPath }), "DerivedProbe");
+        var incompatibleEndpoint = new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/IncompatibleProbe"), 0,
+            new EndpointMetadataCollection(new PageActionDescriptor { RelativePath = incompatiblePath }), "IncompatibleProbe");
+        var services = new ServiceCollection();
+        services.AddLogging().AddMvc();
+        services.AddScoped(_ => new ProbeDependency("from-di"));
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        var parent = new DefaultHttpContext { TraceIdentifier = "parent-trace-id" };
+
+        var derivedPage = new DerivedProbePage { Path = derivedPath };
+        var incompatiblePage = new IncompatibleProbePage { Path = incompatiblePath };
+        var viewEngine = Substitute.For<IRazorViewEngine>();
+        using var diagnostics = new DiagnosticListener(nameof(PageUtilsTests));
+        viewEngine.GetView(null, derivedPath, true).Returns(ViewEngineResult.Found(derivedPath,
+            new RazorView(viewEngine, Substitute.For<IRazorPageActivator>(), [], derivedPage, HtmlEncoder.Default, diagnostics)));
+        viewEngine.GetView(null, incompatiblePath, true).Returns(ViewEngineResult.Found(incompatiblePath,
+            new RazorView(viewEngine, Substitute.For<IRazorPageActivator>(), [], incompatiblePage, HtmlEncoder.Default, diagnostics)));
+        var accessor = Substitute.For<IEndpointAccessor>();
+        accessor.PageEndpointByPaths.Returns(new Dictionary<string, PageEndpoint>
+        {
+            [derivedPath] = new([derivedEndpoint]),
+            [incompatiblePath] = new([incompatibleEndpoint])
+        });
+        var pageUtils = new PageUtils(Substitute.For<ITempDataProvider>(), viewEngine, accessor,
+            new EmptyModelMetadataProvider(), Options.Create(new FormOptions()), provider.GetRequiredService<IServiceScopeFactory>());
+
+        var rendered = await pageUtils.RenderPageAsync<ProbePageModel>(derivedPath, model =>
+        {
+            model.PageContext.Should().NotBeNull();
+            model.ViewData.Should().NotBeNull();
+            model.ViewData["Title"] = "Configured Title";
+            model.Tag = "configured";
+        }, parent);
+        rendered.Should().Be("from-di|configured|Configured Title|parent-trace-id");
+
+        Func<Task> renderIncompatible = () => pageUtils.RenderPageAsync<ProbePageModel>(incompatiblePath, _ => { }, parent);
+        await renderIncompatible.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage($"*{nameof(UnrelatedPageModel)}*{nameof(ProbePageModel)}*");
+    }
+
+    [Fact]
+    public async Task Rendering_Should_Throw_InvalidOperationException_For_Missing_View_Missing_Endpoint_Or_Incompatible_Supplied_Model()
+    {
+        const string derivedPath = "/Pages/DerivedProbe.cshtml";
+        const string missingViewPath = "/Pages/MissingView.cshtml";
+        const string missingEndpointPath = "/Pages/MissingEndpoint.cshtml";
+        var derivedEndpoint = new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/DerivedProbe"), 0,
+            new EndpointMetadataCollection(new PageActionDescriptor { RelativePath = derivedPath }), "DerivedProbe");
+        var services = new ServiceCollection();
+        services.AddLogging().AddMvc();
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+
+        var derivedPage = new DerivedProbePage { Path = derivedPath };
+        var orphanPage = new ProbePage(_ => Task.CompletedTask) { Path = missingEndpointPath };
+        var viewEngine = Substitute.For<IRazorViewEngine>();
+        using var diagnostics = new DiagnosticListener(nameof(PageUtilsTests));
+        viewEngine.GetView(null, derivedPath, true).Returns(ViewEngineResult.Found(derivedPath,
+            new RazorView(viewEngine, Substitute.For<IRazorPageActivator>(), [], derivedPage, HtmlEncoder.Default, diagnostics)));
+        viewEngine.GetView(null, missingViewPath, true).Returns(ViewEngineResult.NotFound(missingViewPath, []));
+        viewEngine.GetView(null, missingEndpointPath, true).Returns(ViewEngineResult.Found(missingEndpointPath,
+            new RazorView(viewEngine, Substitute.For<IRazorPageActivator>(), [], orphanPage, HtmlEncoder.Default, diagnostics)));
+        var accessor = Substitute.For<IEndpointAccessor>();
+        accessor.PageEndpointByPaths.Returns(new Dictionary<string, PageEndpoint> { [derivedPath] = new([derivedEndpoint]) });
+        var pageUtils = new PageUtils(Substitute.For<ITempDataProvider>(), viewEngine, accessor,
+            new EmptyModelMetadataProvider(), Options.Create(new FormOptions()), provider.GetRequiredService<IServiceScopeFactory>());
+
+        Func<Task> missingView = () => pageUtils.RenderPageAsync(missingViewPath, new ProbePageModel());
+        await missingView.Should().ThrowAsync<InvalidOperationException>().WithMessage($"*{missingViewPath}*could not be found*");
+
+        Func<Task> missingEndpoint = () => pageUtils.RenderPageAsync(missingEndpointPath, new ProbePageModel());
+        await missingEndpoint.Should().ThrowAsync<InvalidOperationException>().WithMessage($"*{missingEndpointPath}*not registered*");
+
+        Func<Task> incompatibleModel = () => pageUtils.RenderPageAsync(derivedPath, new UnrelatedPageModel());
+        await incompatibleModel.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage($"*{nameof(UnrelatedPageModel)}*{nameof(DerivedProbePageModel)}*");
+    }
+
+    [Fact]
+    public async Task Rendering_With_Supplied_Model_Should_Succeed_When_PageModel_Has_Multiple_Public_Constructors()
+    {
+        const string multiCtorPath = "/Pages/MultiCtorProbe.cshtml";
+        var endpoint = new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/MultiCtorProbe"), 0,
+            new EndpointMetadataCollection(new PageActionDescriptor { RelativePath = multiCtorPath }), "MultiCtorProbe");
+        var services = new ServiceCollection();
+        services.AddLogging().AddMvc();
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+
+        var page = new MultiCtorProbePage { Path = multiCtorPath };
+        var viewEngine = Substitute.For<IRazorViewEngine>();
+        using var diagnostics = new DiagnosticListener(nameof(PageUtilsTests));
+        viewEngine.GetView(null, multiCtorPath, true).Returns(ViewEngineResult.Found(multiCtorPath,
+            new RazorView(viewEngine, Substitute.For<IRazorPageActivator>(), [], page, HtmlEncoder.Default, diagnostics)));
+        var accessor = Substitute.For<IEndpointAccessor>();
+        accessor.PageEndpointByPaths.Returns(new Dictionary<string, PageEndpoint> { [multiCtorPath] = new([endpoint]) });
+        var pageUtils = new PageUtils(Substitute.For<ITempDataProvider>(), viewEngine, accessor,
+            new EmptyModelMetadataProvider(), Options.Create(new FormOptions()), provider.GetRequiredService<IServiceScopeFactory>());
+
+        PageUtils.GetDeclaredModelType(page).Should().Be(typeof(MultiCtorProbePageModel));
+        var rendered = await pageUtils.RenderPageAsync(multiCtorPath, new MultiCtorProbePageModel("supplied"));
+        rendered.Should().Be("supplied");
+    }
+
     private sealed class ProbePage(Func<ProbePage, Task> render) : Page
     {
         public override Task ExecuteAsync() => render(this);
     }
 
-    private sealed class ProbePageModel : PageModel { }
+    private sealed class DerivedProbePage : Page
+    {
+        public ViewDataDictionary<DerivedProbePageModel> ViewData => (ViewDataDictionary<DerivedProbePageModel>)PageContext.ViewData!;
+        public DerivedProbePageModel Model => ViewData.Model;
+
+        public override Task ExecuteAsync() =>
+            Output.WriteAsync($"{Model.Dependency.Value}|{Model.Tag}|{ViewData["Title"]}|{ViewContext.HttpContext.TraceIdentifier}");
+    }
+
+    private sealed class IncompatibleProbePage : Page
+    {
+        public ViewDataDictionary<UnrelatedPageModel> ViewData => (ViewDataDictionary<UnrelatedPageModel>)PageContext.ViewData!;
+        public UnrelatedPageModel Model => ViewData.Model;
+        public override Task ExecuteAsync() => Task.CompletedTask;
+    }
+
+    private sealed record ProbeDependency(string Value);
+
+    private class ProbePageModel : PageModel
+    {
+        public string Tag { get; set; } = string.Empty;
+    }
+
+    private sealed class DerivedProbePageModel(ProbeDependency dependency) : ProbePageModel
+    {
+        public ProbeDependency Dependency { get; } = dependency;
+    }
+
+    private sealed class UnrelatedPageModel : PageModel { }
+
+    private sealed class MultiCtorProbePage : Page
+    {
+        public ViewDataDictionary<MultiCtorProbePageModel> ViewData => (ViewDataDictionary<MultiCtorProbePageModel>)PageContext.ViewData!;
+        public MultiCtorProbePageModel Model => ViewData.Model;
+        public override Task ExecuteAsync() => Output.WriteAsync(Model.Label);
+    }
+
+    private sealed class MultiCtorProbePageModel : PageModel
+    {
+        public MultiCtorProbePageModel(string label) => Label = label;
+        public MultiCtorProbePageModel(ProbeDependency dependency) => Label = dependency.Value;
+        public string Label { get; }
+    }
 
     private sealed class ProbeViewStart(string layoutPath) : RazorPage
     {

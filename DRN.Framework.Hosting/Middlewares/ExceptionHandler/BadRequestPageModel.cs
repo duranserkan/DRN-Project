@@ -9,9 +9,12 @@ public class BadRequestPageModel : PageModel
 {
     public string RequestId { get; set; } = string.Empty;
 
-    public void OnGet()
+    public virtual void OnGet()
     {
         Response.StatusCode = StatusCodes.Status400BadRequest;
         RequestId = HttpContext.TraceIdentifier;
+        OnInitialize();
     }
+
+    protected internal virtual void OnInitialize() { }
 }
