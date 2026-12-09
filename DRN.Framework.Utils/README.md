@@ -469,7 +469,7 @@ Invalid `DrnRateLimit` values fail startup validation.
 | `AppKey` | 8 characters | Public application discriminator |
 | `AppSeed` | Signed 64-bit value | Seed-dependent operations |
 
-Changing `SeedKey` changes app-specific names, rate-limit keyed hashes, Development default Nexus key material, and seed-dependent operations. `AppSettings` enforces these constraints at startup:
+Changing `SeedKey` changes app-specific names, rate-limit keyed hashes, MFA secret protection keys, Development default Nexus key material, and seed-dependent operations. `AppSettings` enforces these constraints at startup:
 - The built-in default `SeedKey` (`DrnAppFeatures.DefaultSeedKey`) is only permitted in the `Development` environment and is rejected in `Staging`, `Production`, or `NotDefined`.
 - The sample `SeedKey` (`DrnAppFeatures.SampleSeedKey`) is only permitted during test execution (`TestEnvironment.DrnTestContextEnabled == true`) and is rejected in all non-test application runs.
 
@@ -771,7 +771,7 @@ With DRN API error handling enabled, both approaches return 409 Conflict with th
 
 ### Claim configuration and identity boundaries
 
-`AuthenticationClaimConfig` is the shared claim contract. Hosting registers the result of `DrnProgramBase.ConfigureAuthenticationClaims()` once; ordinary Identity applications need no override. Standalone helpers use `AuthenticationClaimConfig.Default`. `Subject`, `Name`, `Email`, and `Roles` each expose a canonical `Type` and immutable `Aliases`. `Mfa` (`MfaClaimConfig`) defines the claim type, one or more exact `AcceptedValues` (with `ClaimValue` as the primary value), and optional ordinal `TrustedIssuers` (empty accepts any issuer). Use multi-value `MfaClaimConfig` with `TrustedIssuers` for OIDC providers such as Keycloak (`acr` LoA values or RFC 8176 `amr` methods like `["mfa", "otp", "hwk", "webauthn"]`).
+`AuthenticationClaimConfig` is the shared claim contract. Hosting registers the result of `DrnProgramBase.ConfigureAuthenticationClaims()` once. Ordinary Identity applications need no override. Standalone helpers use `AuthenticationClaimConfig.Default`. `Subject`, `Name`, `Email`, and `Roles` each expose a canonical `Type` and immutable `Aliases`. `Mfa` (`MfaClaimConfig`) defines the claim type, one or more exact `AcceptedValues` (with `ClaimValue` as the primary value), optional ordinal `TrustedIssuers` (empty accepts any issuer), and `IssuedClaimValue`. The single-value constructor sets `IssuedClaimValue` to `claimValue`. The multi-value constructor leaves `IssuedClaimValue` null by default so local sign-in does not emit an unearned assurance claim unless you configure one explicitly from `AcceptedValues`. Use multi-value `MfaClaimConfig` with `TrustedIssuers` for OIDC providers such as Keycloak (`acr` LoA values or RFC 8176 `amr` methods like `["mfa", "otp", "hwk", "webauthn"]`).
 
 | Mapping | Default canonical type | Explicit aliases |
 | --- | --- | --- |
@@ -806,9 +806,9 @@ The implementation is in [MfaPrincipal.cs](https://github.com/duranserkan/DRN-Pr
 `DrnIdentityMfaSecretProtector` (auto-registered as `[Singleton<IIdentityMfaSecretProtector>]` by `AddDrnUtils()`) protects stored Identity MFA secrets using `IAppSecuritySettings` without requiring ASP.NET Core Data Protection:
 
 - **Authenticator keys (`ae1:`)**: `ProtectAuthenticatorKey(userId, key)` encrypts with context-separated AES-256-GCM (`IAppSecuritySettings.CreateAesGcm`) and binds UTF-8 `userId` as associated data. `UnprotectAuthenticatorKey(userId, storedValue)` passes legacy plaintext values through unchanged and throws `CryptographicException` on malformed payloads or cross-user ciphertext.
-- **Recovery codes (`mac1:`)**: `ProtectRecoveryCodes(userId, recoveryCodes)` derives a dedicated 32-byte key from `AppHashKey` with BLAKE3 (returning an empty list when `recoveryCodes` is empty) and computes length-framed per-user HMAC-SHA256 digests. `FindMatchingRecoveryCodeIndex` scans all stored hashes in constant time (`CryptographicOperations.FixedTimeEquals`) and rejects empty or >64-character inputs.
+- **Recovery codes (`mac1:`)**: `ProtectRecoveryCodes(userId, recoveryCodes)` derives a dedicated 32-byte key from `AppHashKey` with BLAKE3 (returning an empty list when `recoveryCodes` is empty) and computes length-framed per-user BLAKE3 keyed hashes (`Blake3.Hasher.NewKeyed`, 32-byte Base64Url digests). `FindMatchingRecoveryCodeIndex` scans all stored hashes in constant time (`CryptographicOperations.FixedTimeEquals`), ignores malformed `mac1:` entries without throwing, and rejects empty or >64-character inputs.
 
-See [IdentityMfaSecretProtector.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Auth/MFA/IdentityMfaSecretProtector.cs). Keep `DrnAppFeatures:SeedKey` stable for existing encrypted authenticator keys and hashed recovery codes.
+See [IdentityMfaSecretProtector.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Auth/MFA/IdentityMfaSecretProtector.cs). Keep `DrnAppFeatures:SeedKey` stable and identical across all processes accessing the Identity database. Changing `SeedKey` prevents decrypting existing authenticator keys and matching existing recovery codes.
 
 ### Ambient application data
 

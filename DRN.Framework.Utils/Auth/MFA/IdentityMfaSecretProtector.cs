@@ -1,7 +1,9 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
+using Blake3;
 using DRN.Framework.Utils.Data.Encryption;
 using DRN.Framework.Utils.Data.Hashing;
 
@@ -24,6 +26,7 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
     private const string RecoveryHashPrefix = "mac1:";
     private const int NonceSize = 12;
     private const int TagSize = 16;
+    private const int RecoveryMacSize = SecretKey32.KeyLength;
     private const int MaxRecoveryCodeLength = 64;
     private const string AuthenticatorKeyContext = "DRN.Framework.Utils IdentityMfaSecretProtector AuthenticatorKey v1";
     private const string RecoveryCodeKeyContext = "DRN.Framework.Utils IdentityMfaSecretProtector RecoveryCode v1";
@@ -62,7 +65,12 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
             var ciphertext = payload.AsSpan(NonceSize + TagSize);
 
             RandomNumberGenerator.Fill(nonce);
-            _authenticatorCipher.Value.Encrypt(nonce, plaintext.AsSpan(), ciphertext, tag, associatedData.AsSpan());
+            lock (_disposeLock)
+            {
+                ThrowIfDisposed();
+                _authenticatorCipher.Value.Encrypt(nonce, plaintext.AsSpan(), ciphertext, tag, associatedData.AsSpan());
+            }
+
             return ProtectedKeyPrefix + Base64Url.EncodeToString(payload);
         }
         finally
@@ -103,7 +111,12 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
         var associatedData = Encoding.UTF8.GetBytes(userId);
         try
         {
-            _authenticatorCipher.Value.Decrypt(nonce, ciphertext, tag, plaintext.AsSpan(), associatedData.AsSpan());
+            lock (_disposeLock)
+            {
+                ThrowIfDisposed();
+                _authenticatorCipher.Value.Decrypt(nonce, ciphertext, tag, plaintext.AsSpan(), associatedData.AsSpan());
+            }
+
             return Encoding.UTF8.GetString(plaintext);
         }
         finally
@@ -126,7 +139,7 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
 
         Span<byte> key = stackalloc byte[SecretKey32.KeyLength];
         var userIdBytes = Encoding.UTF8.GetBytes(userId);
-        Span<byte> mac = stackalloc byte[HMACSHA256.HashSizeInBytes];
+        Span<byte> mac = stackalloc byte[RecoveryMacSize];
         try
         {
             CopyRecoveryCodeKey(key);
@@ -162,8 +175,8 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
 
         Span<byte> key = stackalloc byte[SecretKey32.KeyLength];
         var userIdBytes = Encoding.UTF8.GetBytes(userId);
-        Span<byte> expected = stackalloc byte[HMACSHA256.HashSizeInBytes];
-        Span<byte> actual = stackalloc byte[HMACSHA256.HashSizeInBytes];
+        Span<byte> expected = stackalloc byte[RecoveryMacSize];
+        Span<byte> actual = stackalloc byte[RecoveryMacSize];
         try
         {
             CopyRecoveryCodeKey(key);
@@ -236,7 +249,9 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
             BinaryPrimitives.WriteInt32BigEndian(framedPayload, userIdBytes.Length);
             userIdBytes.CopyTo(framedPayload.AsSpan(sizeof(int)));
             Encoding.UTF8.GetBytes(code, framedPayload.AsSpan(sizeof(int) + userIdBytes.Length));
-            HMACSHA256.HashData(key, framedPayload, destination);
+            using var hasher = Hasher.NewKeyed(key);
+            hasher.Update(framedPayload.AsSpan());
+            hasher.Finalize(destination);
         }
         finally
         {
@@ -247,7 +262,7 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
     private static bool IsMatchingRecoveryMac(string? storedHash, ReadOnlySpan<byte> expected, Span<byte> actual) =>
         storedHash != null &&
         storedHash.StartsWith(RecoveryHashPrefix, StringComparison.Ordinal) &&
-        Base64Url.TryDecodeFromChars(storedHash.AsSpan(RecoveryHashPrefix.Length), actual, out var bytesWritten) &&
+        Base64Url.DecodeFromChars(storedHash.AsSpan(RecoveryHashPrefix.Length), actual, out _, out var bytesWritten) == OperationStatus.Done &&
         bytesWritten == expected.Length &&
         CryptographicOperations.FixedTimeEquals(actual, expected);
 }

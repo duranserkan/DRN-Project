@@ -1,5 +1,10 @@
+using System.Buffers.Binary;
+using System.Buffers.Text;
 using System.Security.Cryptography;
+using System.Text;
+using Blake3;
 using DRN.Framework.Utils.Auth.MFA;
+using DRN.Framework.Utils.Data.Hashing;
 
 namespace DRN.Test.Unit.Tests.Framework.Utils.Auth.MFA;
 
@@ -75,9 +80,45 @@ public class IdentityMfaSecretProtectorTests
         protector.FindMatchingRecoveryCodeIndex("user-1", stored, new string('a', 65)).Should().Be(-1);
         protector.FindMatchingRecoveryCodeIndex("user-1", [], "aaaaa-bbbbb").Should().Be(-1);
 
-        string[] mixedAndMalformed = ["legacy-plain", "mac1:not!base64", "mac1:AAAA", stored[1]];
+        string[] mixedAndMalformed = ["legacy-plain", "mac1:", "mac1:A", "mac1:not!base64", "mac1:AAAA", "mac1:" + new string('A', 64), stored[1]];
         protector.FindMatchingRecoveryCodeIndex("user-1", mixedAndMalformed, "legacy-plain").Should().Be(-1);
-        protector.FindMatchingRecoveryCodeIndex("user-1", mixedAndMalformed, "ccccc-ddddd").Should().Be(3);
+        protector.FindMatchingRecoveryCodeIndex("user-1", mixedAndMalformed, "ccccc-ddddd").Should().Be(6);
+    }
+
+    [Fact]
+    public void RecoveryCodes_Should_Compute_LengthFramed_Blake3_Keyed_Mac_And_Prevent_Boundary_Ambiguity()
+    {
+        var settings = CreateSecuritySettings();
+        using var protector = new DrnIdentityMfaSecretProtector(settings);
+        const string userId = "user-1";
+        const string code = "aaaaa-bbbbb";
+
+        var protectedCode = protector.ProtectRecoveryCodes(userId, [code]).Single();
+
+        using var derivedKey = Blake3KeyDerivation.Derive32ByteKey(
+            Encoding.UTF8.GetBytes(settings.AppHashKey),
+            "DRN.Framework.Utils IdentityMfaSecretProtector RecoveryCode v1");
+        var userIdBytes = Encoding.UTF8.GetBytes(userId);
+        var codeBytes = Encoding.UTF8.GetBytes(code);
+        var framedPayload = new byte[sizeof(int) + userIdBytes.Length + codeBytes.Length];
+        BinaryPrimitives.WriteInt32BigEndian(framedPayload, userIdBytes.Length);
+        userIdBytes.CopyTo(framedPayload, sizeof(int));
+        codeBytes.CopyTo(framedPayload, sizeof(int) + userIdBytes.Length);
+
+        Span<byte> expectedBlake3 = stackalloc byte[32];
+        using (var hasher = Hasher.NewKeyed(derivedKey.Span))
+        {
+            hasher.Update(framedPayload);
+            hasher.Finalize(expectedBlake3);
+        }
+
+        var expectedMac = "mac1:" + Base64Url.EncodeToString(expectedBlake3);
+        var hmacSha256Mac = "mac1:" + Base64Url.EncodeToString(HMACSHA256.HashData(derivedKey.Span, framedPayload));
+
+        protectedCode.Should().Be(expectedMac);
+        protectedCode.Should().NotBe(hmacSha256Mac);
+        protector.ProtectRecoveryCodes("ab", ["cd"]).Single()
+            .Should().NotBe(protector.ProtectRecoveryCodes("a", ["bcd"]).Single());
     }
 
     [Fact]
