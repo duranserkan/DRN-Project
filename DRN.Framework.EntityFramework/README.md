@@ -328,8 +328,25 @@ See [EF Core Data Seeding Guidance](https://learn.microsoft.com/en-us/ef/core/mo
 | `AspNetUserRoles` | `user_roles` |
 | `AspNetRoleClaims` | `role_claims` |
 | `AspNetUserTokens` | `user_tokens` |
+| `AspNetUserPasskeys` | `user_passkeys` |
 
-It requires the same two constructors as `DrnContext`. Unlike `DrnContext`, it does not inherit `DrnContextPerformanceDefaults`.
+`DrnContextIdentity` and `AddDrnEntityFrameworkStores<TContext>()` require the current ASP.NET Core Identity schema (`IdentitySchemaVersions.Version3` or newer). It requires the same two constructors as `DrnContext`. Unlike `DrnContext`, it does not inherit `DrnContextPerformanceDefaults`.
+
+### Protected Identity Stores (`AddDrnEntityFrameworkStores`)
+
+Call `AddDrnEntityFrameworkStores<TContext>()` from `DRN.Framework.EntityFramework.Context.Identity` in place of `AddEntityFrameworkStores<TContext>()` to register protected Identity user stores with zero custom store boilerplate:
+
+```csharp
+using DRN.Framework.EntityFramework.Context.Identity;
+
+services.AddIdentityCore<AppUser>()
+    .AddRoles<IdentityRole>()
+    .AddDrnEntityFrameworkStores<AppIdentityContext>();
+```
+
+- Registers `DrnProtectedUserStore<TUser, TRole, TContext, TKey>` (when roles are added) or `DrnProtectedUserOnlyStore<TUser, TContext, TKey>` (for role-less setups) via `TryAddScoped<IUserStore<TUser>>` before delegating to `AddEntityFrameworkStores<TContext>()`, and registers `DrnIdentityMfaSecretProtector` via `TryAddSingleton<IIdentityMfaSecretProtector>`.
+- Encrypts stored authenticator keys (`ae1:`, AES-256-GCM bound to `userId`) and hashes stored recovery codes (`mac1:`, per-user keyed HMAC-SHA256) using `IAppSecuritySettings`, so web hosts, background workers, and CLI tools share the same protection without Data Protection key-ring coupling.
+- `GetAuthenticatorKeyAsync` is a pure read (no database updates or change-tracker mutations) that still reads legacy plaintext keys. `RedeemCodeAsync` supports pure legacy, pure `mac1:`, and mixed legacy/`mac1:` entries, protecting remaining legacy codes on redemption.
 
 ## SourceKnownRepository
 
@@ -657,7 +674,7 @@ Registers discovered contexts when their assembly is scanned and participates in
 | Query splitting | `SplitQuery` |
 | Migrations assembly | Context's assembly |
 | Migration history | `__entity_migrations.{context_name}_history`, with the context name in `snake_case` |
-| PostgreSQL compatibility version | 19.0 |
+| PostgreSQL compatibility version | 19.0 by default (`DrnContextDefaultsAttribute.DefaultCompatibilityMajorVersion`). Set `PostgreSql:CompatibilityMajorVersion` for DI-configured contexts, or `PostgreSql__CompatibilityMajorVersion` in the environment when `IAppSettings` is unavailable (such as `dotnet ef` design-time execution). |
 | Parameter logging | Disabled |
 | JSON options | `JsonConventions.DefaultOptions` |
 | Application name | Preserves an existing value; otherwise `{ApplicationName}_{ContextName}` with DI or `{ContextName}` without it |

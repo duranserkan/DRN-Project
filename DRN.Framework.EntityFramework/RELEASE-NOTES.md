@@ -7,14 +7,16 @@ Not every version includes changes, features or bug fixes. This project can incr
 *   **Target framework**: Requires .NET 11.
 *   **Context options attributes**: `DrnContextDefaultsAttribute` and `DrnContextPerformanceDefaultsAttribute` are now sealed (derive custom attributes from `NpgsqlDbContextOptionsAttribute` or `NpgsqlPerformanceSettingsAttribute`). All four options attributes use `AllowMultiple = false`, so derived declarations replace inherited ones of the same type and duplicate instances throw `ConfigurationException`.
 *   **Transitive analyzers**: SharedKernel classification errors (`DRNCLASSIFICATION*`) and persistence convention warnings (`DRNPERSISTENCE*`, `DRNREPOSITORY*`, `DRNSTRUCTURE*`, `DRNOWNERSHIP*`) apply transitively to EF projects. See SharedKernel `CONVENTIONS.md` and `CONVENTION-DIAGNOSTICS.md`.
+*   **Identity schema version**: `DrnContextIdentity` and `AddDrnEntityFrameworkStores<TContext>()` require the current ASP.NET Core Identity schema (`IdentitySchemaVersions.Version3` or newer) and map `AspNetUserPasskeys` to `user_passkeys`. Add an EF migration for `user_passkeys` on existing Identity databases.
 
 ### New Features
 
+*   **Protected Identity user stores**: Added `IdentityBuilder.AddDrnEntityFrameworkStores<TContext>()` (in `DRN.Framework.EntityFramework.Context.Identity`), `DrnProtectedUserStore<TUser, TRole, TContext, TKey>`, and `DrnProtectedUserOnlyStore<TUser, TContext, TKey>`. Authenticator keys (`ae1:`) and recovery codes (`mac1:`) are protected at rest via `IIdentityMfaSecretProtector` with pure-read legacy compatibility and mixed-entry recovery-code redemption.
 *   **Convention persistence metadata**: Added `SourceKnownPersistenceAttribute` to declare context entity inclusion or exclusion for convention analysis without changing the EF model.
 
 ### Changed
 
-*   **PostgreSQL defaults**: Updated Npgsql context defaults to PostgreSQL 19.0. Override `SetPostgresVersion` in a custom `NpgsqlDbContextOptionsAttribute` when targeting older PostgreSQL servers.
+*   **PostgreSQL defaults**: Updated Npgsql context defaults to PostgreSQL 19.0. Set `PostgreSql:CompatibilityMajorVersion` for DI-configured contexts, set `PostgreSql__CompatibilityMajorVersion` in the environment for design-time `dotnet ef` parity, or override `SetPostgresVersion` in a custom `NpgsqlDbContextOptionsAttribute` when targeting older PostgreSQL servers.
 
 ### Bug Fixes
 

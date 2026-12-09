@@ -85,6 +85,64 @@ public class DbContextExtensionsTests
         typeAct.Should().Throw<ConfigurationException>().WithMessage($"*{nameof(RepeatableOptionsAttribute)}*");
         inheritedAct.Should().Throw<ConfigurationException>().WithMessage($"*{nameof(RepeatableOptionsAttribute)}*");
     }
+
+    [Theory]
+    [DataInlineUnit(null, 19)]
+    [DataInlineUnit("", 19)]
+    [DataInlineUnit("   ", 19)]
+    [DataInlineUnit("17", 17)]
+    public void DrnContextDefaults_GetCompatibilityMajorVersion_Should_Use_Configured_Or_Default_Version(
+        string? configuredMajor, int expectedMajor)
+    {
+        var settings = Substitute.For<IAppSettings>();
+        settings.GetValue<string>(DrnContextDefaultsAttribute.CompatibilityMajorVersionKey).Returns(configuredMajor);
+        using var provider = new ServiceCollection().AddSingleton(settings).BuildServiceProvider();
+
+        DrnContextDefaultsAttribute.GetCompatibilityMajorVersion(provider, _ => "15").Should().Be(expectedMajor);
+    }
+
+    [Theory]
+    [DataInlineUnit(false, null, 19)]
+    [DataInlineUnit(false, "16", 16)]
+    [DataInlineUnit(true, null, 19)]
+    [DataInlineUnit(true, "17", 17)]
+    public void DrnContextDefaults_GetCompatibilityMajorVersion_Should_Fall_Back_To_Environment_Variable_Without_AppSettings(
+        bool hasProviderWithoutSettings, string? envMajor, int expectedMajor)
+    {
+        using var provider = hasProviderWithoutSettings ? new ServiceCollection().BuildServiceProvider() : null;
+        string? requestedKey = null;
+
+        var major = DrnContextDefaultsAttribute.GetCompatibilityMajorVersion(provider, key =>
+        {
+            requestedKey = key;
+            return envMajor;
+        });
+
+        requestedKey.Should().Be(DrnContextDefaultsAttribute.CompatibilityMajorVersionEnvironmentVariable);
+        major.Should().Be(expectedMajor);
+    }
+
+    [Theory]
+    [DataInlineUnit("0")]
+    [DataInlineUnit("-1")]
+    [DataInlineUnit("abc")]
+    [DataInlineUnit("17.5")]
+    public void DrnContextDefaults_ConfigureNpgsqlOptions_Should_Reject_Invalid_CompatibilityMajorVersion(string invalidMajor)
+    {
+        var settings = Substitute.For<IAppSettings>();
+        settings.GetValue<string>(DrnContextDefaultsAttribute.CompatibilityMajorVersionKey).Returns(invalidMajor);
+        using var provider = new ServiceCollection().AddSingleton(settings).BuildServiceProvider();
+        var optionsBuilder = new DbContextOptionsBuilder<TestContextWithDefaults>();
+        var defaults = new DrnContextDefaultsAttribute();
+
+        var act = () => optionsBuilder.UseNpgsql("Host=localhost;Database=test",
+            npgsql => defaults.ConfigureNpgsqlOptions<TestContextWithDefaults>(npgsql, provider));
+
+        act.Should().Throw<ConfigurationException>().WithMessage("*PostgreSql:CompatibilityMajorVersion*");
+
+        var envAct = () => DrnContextDefaultsAttribute.GetCompatibilityMajorVersion(null, _ => invalidMajor);
+        envAct.Should().Throw<ConfigurationException>().WithMessage("*PostgreSql:CompatibilityMajorVersion*");
+    }
 }
 
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = false)]

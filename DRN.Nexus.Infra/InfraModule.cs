@@ -1,3 +1,4 @@
+using DRN.Framework.EntityFramework.Context.Identity;
 using DRN.Nexus.Domain.NexusIdentity.Users;
 using DRN.Nexus.Infra.Databases.NexusIdentity;
 using DRN.Nexus.Utils;
@@ -15,7 +16,7 @@ public static class InfraModule
 
         sc.AddIdentityCore<NexusUser>()
             .AddRoles<IdentityRole>()
-            .AddEntityFrameworkStores<NexusIdentityContext>();
+            .AddDrnEntityFrameworkStores<NexusIdentityContext>();
 
         return sc;
     }

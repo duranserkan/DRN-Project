@@ -139,7 +139,7 @@ public sealed class SourceKnownNormalizationModelTests
         model.FindEntityType(typeof(User)).Should().BeNull();
         model.FindEntityType(typeof(Author)).Should().BeNull();
         model.GetRelationalModel().Tables.Select(table => table.Name).Should().Contain(
-            ["users", "user_tokens", "user_logins", "user_claims", "roles", "user_roles", "role_claims"]);
+            ["users", "user_tokens", "user_logins", "user_claims", "roles", "user_roles", "role_claims", "user_passkeys"]);
         context.GetService<IMigrationsAssembly>().ModelSnapshot!.Model.FindEntityType(historicalName).Should().NotBeNull();
     }
 

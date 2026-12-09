@@ -1,3 +1,5 @@
+using System.Globalization;
+using DRN.Framework.SharedKernel;
 using DRN.Framework.SharedKernel.Extensions;
 using DRN.Framework.SharedKernel.Json;
 using DRN.Framework.Utils.Logging;
@@ -11,13 +13,32 @@ namespace DRN.Framework.EntityFramework.Attributes;
 [AttributeUsage(AttributeTargets.Class, Inherited = true, AllowMultiple = false)]
 public sealed class DrnContextDefaultsAttribute : NpgsqlDbContextOptionsAttribute
 {
+    public const int DefaultCompatibilityMajorVersion = 19;
+    public const string CompatibilityMajorVersionKey = "PostgreSql:CompatibilityMajorVersion";
+    public const string CompatibilityMajorVersionEnvironmentVariable = "PostgreSql__CompatibilityMajorVersion";
+
     public DrnContextDefaultsAttribute() => FrameworkDefined = true;
 
     public override void ConfigureNpgsqlOptions<TContext>(NpgsqlDbContextOptionsBuilder builder, IServiceProvider? serviceProvider) => builder
         .UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery)
         .MigrationsAssembly(typeof(TContext).Assembly.FullName)
         .MigrationsHistoryTable($"{typeof(TContext).Name.ToSnakeCase()}_history", "__entity_migrations")
-        .SetPostgresVersion(19, 0);
+        .SetPostgresVersion(GetCompatibilityMajorVersion(serviceProvider), 0);
+
+    internal static int GetCompatibilityMajorVersion(IServiceProvider? serviceProvider) =>
+        GetCompatibilityMajorVersion(serviceProvider, Environment.GetEnvironmentVariable);
+
+    internal static int GetCompatibilityMajorVersion(IServiceProvider? serviceProvider, Func<string, string?> getEnvironmentVariable)
+    {
+        var appSettings = serviceProvider?.GetService<IAppSettings>();
+        var raw = appSettings != null
+            ? appSettings.GetValue<string>(CompatibilityMajorVersionKey)
+            : getEnvironmentVariable(CompatibilityMajorVersionEnvironmentVariable);
+        if (string.IsNullOrWhiteSpace(raw)) return DefaultCompatibilityMajorVersion;
+        if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var major) || major < 1)
+            throw ExceptionFor.Configuration($"{CompatibilityMajorVersionKey} must be a positive integer (got '{raw}').");
+        return major;
+    }
 
     public override void ConfigureNpgsqlDataSource<TContext>(NpgsqlDataSourceBuilder builder, IServiceProvider? serviceProvider)
     {

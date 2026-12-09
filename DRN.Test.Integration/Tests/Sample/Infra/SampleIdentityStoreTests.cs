@@ -1,0 +1,128 @@
+using System.Security.Cryptography;
+using DRN.Framework.EntityFramework.Context.Identity;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Sample.Domain.SampleIdentity.Users;
+using Sample.Infra;
+using Sample.Infra.Databases.SampleIdentity;
+
+namespace DRN.Test.Integration.Tests.Sample.Infra;
+
+public class SampleIdentityStoreTests
+{
+    [Theory]
+    [DataInline(false)]
+    [DataInline(true)]
+    public async Task Factors_Should_Remain_Usable_After_Protecting_Their_Stored_Values(DrnTestContext context, bool legacy)
+    {
+        context.ServiceCollection.AddSampleInfraServices();
+        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        using var scope = context.CreateScope();
+        scope.ServiceProvider.GetRequiredService<IUserStore<SampleUser>>()
+            .Should().BeOfType<DrnProtectedUserStore<SampleUser, IdentityRole, SampleIdentityContext, string>>();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var db = scope.ServiceProvider.GetRequiredService<SampleIdentityContext>();
+        var email = CredentialsProvider.GenerateCredentials().EmailAddress;
+        var user = new SampleUser { UserName = email, Email = email };
+        (await users.CreateAsync(user)).Succeeded.Should().BeTrue();
+        (await users.ResetAuthenticatorKeyAsync(user)).Succeeded.Should().BeTrue();
+        var key = (await users.GetAuthenticatorKeyAsync(user))!;
+        var codes = (await users.GenerateNewTwoFactorRecoveryCodesAsync(user, 2))!.ToArray();
+        if (legacy)
+        {
+            (await users.SetAuthenticationTokenAsync(user, "[AspNetUserStore]", "AuthenticatorKey", key)).Succeeded.Should().BeTrue();
+            (await users.SetAuthenticationTokenAsync(user, "[AspNetUserStore]", "RecoveryCodes", string.Join(';', codes))).Succeeded.Should().BeTrue();
+        }
+        (await users.GetAuthenticatorKeyAsync(user)).Should().Be(key);
+        (await users.GetAuthenticatorKeyAsync(user)).Should().Be(key);
+        var trackedKey = db.ChangeTracker.Entries<IdentityUserToken<string>>()
+            .Single(entry => entry.Entity.Name == "AuthenticatorKey");
+        trackedKey.State.Should().Be(EntityState.Unchanged);
+        if (legacy)
+            trackedKey.Entity.Value.Should().Be(key);
+        else
+            trackedKey.Entity.Value.Should().StartWith("ae1:").And.NotBe(key);
+
+        (await users.RedeemTwoFactorRecoveryCodeAsync(user, new string('a', 65))).Succeeded.Should().BeFalse();
+        (await users.CountRecoveryCodesAsync(user)).Should().Be(2);
+        (await users.RedeemTwoFactorRecoveryCodeAsync(user, codes[0])).Succeeded.Should().BeTrue();
+        (await users.RedeemTwoFactorRecoveryCodeAsync(user, codes[0])).Succeeded.Should().BeFalse();
+        var tokens = await db.UserTokens.AsNoTracking().Where(t => t.UserId == user.Id).ToDictionaryAsync(t => t.Name);
+        if (legacy)
+            tokens["AuthenticatorKey"].Value.Should().Be(key);
+        else
+            tokens["AuthenticatorKey"].Value.Should().StartWith("ae1:").And.NotBe(key);
+        tokens["RecoveryCodes"].Value.Should().StartWith("mac1:").And.NotContain(codes[1]);
+
+        var otherEmail = CredentialsProvider.GenerateCredentials().EmailAddress;
+        var otherUser = new SampleUser { UserName = otherEmail, Email = otherEmail };
+        (await users.CreateAsync(otherUser)).Succeeded.Should().BeTrue();
+        (await users.SetAuthenticationTokenAsync(otherUser, "[AspNetUserStore]", "RecoveryCodes", tokens["RecoveryCodes"].Value!)).Succeeded.Should().BeTrue();
+        (await users.RedeemTwoFactorRecoveryCodeAsync(otherUser, codes[1])).Succeeded.Should().BeFalse();
+        if (!legacy)
+        {
+            (await users.SetAuthenticationTokenAsync(otherUser, "[AspNetUserStore]", "AuthenticatorKey", tokens["AuthenticatorKey"].Value!)).Succeeded.Should().BeTrue();
+            Func<Task> crossUserRead = () => users.GetAuthenticatorKeyAsync(otherUser);
+            await crossUserRead.Should().ThrowAsync<CryptographicException>();
+        }
+
+        (await users.CountRecoveryCodesAsync(user)).Should().Be(1);
+        (await users.RedeemTwoFactorRecoveryCodeAsync(user, codes[1])).Succeeded.Should().BeTrue();
+        (await users.CountRecoveryCodesAsync(user)).Should().Be(0);
+        (await users.RedeemTwoFactorRecoveryCodeAsync(user, codes[1])).Succeeded.Should().BeFalse();
+
+        (await users.SetAuthenticationTokenAsync(user, "[AspNetUserStore]", "RecoveryCodes", "mac1:not!base64;mac1:not-base64;short")).Succeeded.Should().BeTrue();
+        (await users.RedeemTwoFactorRecoveryCodeAsync(user, "any-code")).Succeeded.Should().BeFalse();
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task GetAuthenticatorKeyAsync_Should_Be_A_Pure_Read_And_Reset_Should_Persist_Protected_Key(DrnTestContext context)
+    {
+        context.ServiceCollection.AddSampleInfraServices();
+        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        string userId;
+        const string legacyKey = "LEGACYPLAINTEXTKEY1234567890ABCD";
+
+        using (var seedScope = context.CreateScope())
+        {
+            var seedUsers = seedScope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var email = CredentialsProvider.GenerateCredentials().EmailAddress;
+            var user = new SampleUser { UserName = email, Email = email };
+            (await seedUsers.CreateAsync(user)).Succeeded.Should().BeTrue();
+            (await seedUsers.SetAuthenticationTokenAsync(user, "[AspNetUserStore]", "AuthenticatorKey", legacyKey)).Succeeded.Should().BeTrue();
+            userId = user.Id;
+        }
+
+        using (var readScope = context.CreateScope())
+        {
+            var readUsers = readScope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var readDb = readScope.ServiceProvider.GetRequiredService<SampleIdentityContext>();
+            var user = (await readUsers.FindByIdAsync(userId))!;
+            (await readUsers.GetAuthenticatorKeyAsync(user)).Should().Be(legacyKey);
+            readDb.ChangeTracker.HasChanges().Should().BeFalse();
+            var stored = await readDb.UserTokens.AsNoTracking()
+                .SingleAsync(token => token.UserId == userId && token.Name == "AuthenticatorKey");
+            stored.Value.Should().Be(legacyKey);
+        }
+
+        string resetKey;
+        using (var resetScope = context.CreateScope())
+        {
+            var resetUsers = resetScope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var user = (await resetUsers.FindByIdAsync(userId))!;
+            (await resetUsers.ResetAuthenticatorKeyAsync(user)).Succeeded.Should().BeTrue();
+            resetKey = (await resetUsers.GetAuthenticatorKeyAsync(user))!;
+            resetKey.Should().NotBe(legacyKey);
+        }
+
+        using var verifyScope = context.CreateScope();
+        var verifyUsers = verifyScope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<SampleIdentityContext>();
+        var verifiedUser = (await verifyUsers.FindByIdAsync(userId))!;
+        (await verifyUsers.GetAuthenticatorKeyAsync(verifiedUser)).Should().Be(resetKey);
+        var protectedRow = await verifyDb.UserTokens.AsNoTracking()
+            .SingleAsync(token => token.UserId == userId && token.Name == "AuthenticatorKey");
+        protectedRow.Value.Should().StartWith("ae1:").And.NotBe(resetKey).And.NotBe(legacyKey);
+    }
+}

@@ -1,7 +1,7 @@
 ---
 name: drn-entityframework
 description: "Configure DRN PostgreSQL contexts, identity tracking, migrations, prototype safety, repositories, and cancellation."
-last-updated: 2026-12-04
+last-updated: 2026-12-09
 difficulty: advanced
 ---
 
@@ -18,6 +18,7 @@ For EF convention diagnostics (`DRNPERSISTENCE*`, `DRNSTRUCTURE002`/`003`/`006`/
 - Match context names to their inferred owner using `Context` or `DbContext` (`<Subdomain>Context`, `<Subdomain>DbContext`, or in `Folders` layout `<Domain><Subdomain>Context` / `<Domain><Subdomain>DbContext`).
 - Expose only `AggregateRoot` descendants via instance `DbSet<TEntity>` properties on `DrnContext<TContext>` (excludes `DrnContextIdentity`). Keep child entities behind aggregate boundaries.
 - Provide both `public OrdersContext(DbContextOptions<OrdersContext> options) : base(options)` and parameterless `public OrdersContext() : base(null)` for DRN design-time factories.
+- For DI-configured contexts, match `PostgreSql:CompatibilityMajorVersion` to the deployed server's major version when it differs from the framework default (`19`). Set `PostgreSql__CompatibilityMajorVersion` in the environment for design-time `dotnet ef` parity when `IAppSettings` is unavailable.
 - **Unique, sealed attributes (v0.11.0)**:
   - `DrnContextDefaultsAttribute` and `DrnContextPerformanceDefaultsAttribute` are `sealed`. Derive custom attributes from `NpgsqlDbContextOptionsAttribute` or `NpgsqlPerformanceSettingsAttribute`.
   - All four options/defaults attributes set `AllowMultiple = false`. Derived-context declarations replace inherited ones of the same type, and multiple instances of the same attribute type throw `ConfigurationException`.
@@ -49,7 +50,8 @@ public class OrdersContext : DrnContext<OrdersContext>
 | Identity and lifecycle | Tracking assigns missing internal IDs. Saving initializes external identity, conversion operations, timestamps, and lifecycle hooks. Queried entities support ID operations. An assigned ID does not prove persistence. |
 | ID conversion | Entity and repository `ToSecure` / `ToPlain` are idempotent. |
 | JSON models | `IEntityWithModel<T>.Model` maps to `jsonb`. |
-| Identity naming | ASP.NET Core Identity tables and columns use `snake_case`. |
+| Identity naming | ASP.NET Core Identity tables and columns use `snake_case`, including `user_passkeys` (`IdentitySchemaVersions.Version3+` required). |
+| Protected Identity stores | Call `AddDrnEntityFrameworkStores<TContext>()` (`DRN.Framework.EntityFramework.Context.Identity`) instead of `AddEntityFrameworkStores<TContext>()` to register `DrnProtectedUserStore` / `DrnProtectedUserOnlyStore` and `IIdentityMfaSecretProtector` (AES-256-GCM `ae1:` authenticator keys + `mac1:` recovery codes, pure reads, mixed legacy/protected redemption). |
 | Inheritance | TPH/TPT/TPC mappings share root keys and properties. Each concrete entity retains its own entity-type metadata. |
 | Validation | Concrete non-private entities need unique `(EntityType, AppId)` pairs. Startup rejects multiple production partitions in one `DbContext`. |
 

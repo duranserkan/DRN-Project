@@ -1,9 +1,12 @@
 using DRN.Framework.EntityFramework.Attributes;
 using DRN.Framework.EntityFramework.Extensions;
+using DRN.Framework.SharedKernel;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations.Design;
+using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.EntityFramework.Context.Identity;
 
@@ -66,9 +69,20 @@ public abstract class DrnContextIdentity<TContext, TUser> : IdentityDbContext<TU
     {
     }
 
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    {
+        base.OnConfiguring(optionsBuilder);
+        if (optionsBuilder.Options.FindExtension<CoreOptionsExtension>()?.ApplicationServiceProvider == null)
+            optionsBuilder.UseApplicationServiceProvider(IdentitySchemaV3ServiceProvider.Instance);
+    }
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        if (builder.Model.FindEntityType(typeof(IdentityUserPasskey<string>)) == null)
+            throw ExceptionFor.Configuration(
+                $"'{GetType().Name}' requires IdentityOptions.Stores.SchemaVersion >= IdentitySchemaVersions.Version3.");
+
         this.ModelCreatingDefaults(builder);
         builder.Entity<TUser>().ToTable("users");
         builder.Entity<IdentityUserToken<string>>().ToTable("user_tokens");
@@ -77,6 +91,7 @@ public abstract class DrnContextIdentity<TContext, TUser> : IdentityDbContext<TU
         builder.Entity<IdentityRole>().ToTable("roles");
         builder.Entity<IdentityUserRole<string>>().ToTable("user_roles");
         builder.Entity<IdentityRoleClaim<string>>().ToTable("role_claims");
+        builder.Entity<IdentityUserPasskey<string>>().ToTable("user_passkeys");
     }
     
     public DbSet<TEntity> GetEntities<TEntity>() where TEntity : SourceKnownEntity => Set<TEntity>();
@@ -85,4 +100,16 @@ public abstract class DrnContextIdentity<TContext, TUser> : IdentityDbContext<TU
 
     public void ConfigureDesignTimeServices(IServiceCollection serviceCollection) =>
         serviceCollection.AddSingleton<IMigrationsScaffolder, DrnMigrationsScaffolder>();
+}
+
+file sealed class IdentitySchemaV3ServiceProvider : IServiceProvider
+{
+    internal static readonly IdentitySchemaV3ServiceProvider Instance = new();
+    private static readonly IOptions<IdentityOptions> IdentityOptions = Options.Create(new IdentityOptions
+    {
+        Stores = { SchemaVersion = IdentitySchemaVersions.Version3 }
+    });
+
+    public object? GetService(Type serviceType) =>
+        serviceType == typeof(IOptions<IdentityOptions>) ? IdentityOptions : null;
 }
