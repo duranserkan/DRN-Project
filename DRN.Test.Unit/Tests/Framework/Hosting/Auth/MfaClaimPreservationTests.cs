@@ -373,4 +373,40 @@ public class MfaClaimPreservationTests
         target.HasClaim("permission", "admin").Should().BeFalse();
         target.HasClaim("amr", "pwd").Should().Be(authenticated);
     }
+
+    [Fact]
+    public void Preserve_Should_Gate_MultiValue_And_Amr_Markers_By_TrustedIssuers_And_Clean_Ceremony_Claims()
+    {
+        var config = new AuthenticationClaimConfig
+        {
+            Mfa = new("amr", ["mfa", "hwk"], ["https://trusted.idp"])
+        };
+        var source = new ClaimsPrincipal([
+            new ClaimsIdentity([
+                new Claim(ClaimTypes.NameIdentifier, "user", ClaimValueTypes.String, "https://trusted.idp"),
+                new Claim("amr", "pwd", ClaimValueTypes.String, "https://other.idp"),
+                new Claim("amr", "mfa", ClaimValueTypes.String, "https://other.idp"),
+                new Claim("amr", "hwk", ClaimValueTypes.String, "https://trusted.idp")
+            ], "oidc")
+        ]);
+        var target = Account("user", "https://trusted.idp");
+        target.AddClaim(new Claim("amr", "hwk"));
+        target.AddClaim(new Claim("auth_time", "1800000000"));
+        target.AddClaim(new Claim(ClaimTypes.AuthenticationMethod, "legacy"));
+
+        MfaClaimPreservation.Preserve(source, target, config).Should().BeTrue();
+
+        target.FindAll("amr").Select(c => (c.Value, c.Issuer)).Should().BeEquivalentTo(
+            [("pwd", "https://other.idp"), ("hwk", "https://trusted.idp")]);
+        target.FindAll("auth_time").Should().BeEmpty();
+        target.FindAll(ClaimTypes.AuthenticationMethod).Should().BeEmpty();
+
+        MfaClaimPreservation.RemoveCeremonyClaims(target, config.Mfa);
+        target.FindAll("amr").Should().BeEmpty();
+
+        var nullSource = () => MfaClaimPreservation.Preserve((ClaimsPrincipal)null!, target, config);
+        nullSource.Should().Throw<ArgumentNullException>().WithParameterName("source");
+        var nullTarget = () => MfaClaimPreservation.RemoveCeremonyClaims(null!, config.Mfa);
+        nullTarget.Should().Throw<ArgumentNullException>().WithParameterName("target");
+    }
 }

@@ -4,15 +4,23 @@ using DRN.Framework.Utils.Auth.MFA;
 
 namespace DRN.Framework.Hosting.Auth;
 
-internal static class MfaClaimPreservation
+public static class MfaClaimPreservation
 {
     private const string AuthenticationTime = AuthClaimTypes.AuthenticationTime;
 
-    internal static bool Preserve(ClaimsPrincipal source, ClaimsPrincipal target, AuthenticationClaimConfig config) =>
-        target.Identities.Any() && target.Identities.All(identity => Preserve(source, identity, config));
-
-    internal static bool Preserve(ClaimsPrincipal source, ClaimsIdentity target, AuthenticationClaimConfig config)
+    public static bool Preserve(ClaimsPrincipal source, ClaimsPrincipal target, AuthenticationClaimConfig config)
     {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(config);
+        return target.Identities.Any() && target.Identities.All(identity => Preserve(source, identity, config));
+    }
+
+    public static bool Preserve(ClaimsPrincipal source, ClaimsIdentity target, AuthenticationClaimConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(config);
         var identities = source.Identities.Where(identity => identity.IsAuthenticated).ToArray();
 
         // A factory describes the account, not the original authentication ceremony.
@@ -28,8 +36,10 @@ internal static class MfaClaimPreservation
         return true;
     }
 
-    private static void RemoveCeremonyClaims(ClaimsIdentity target, MfaClaimConfig config)
+    public static void RemoveCeremonyClaims(ClaimsIdentity target, MfaClaimConfig config)
     {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(config);
         foreach (var claim in target.Claims.Where(claim => IsCeremonyClaim(claim, config)).ToArray())
             target.RemoveClaim(claim);
     }
@@ -38,7 +48,7 @@ internal static class MfaClaimPreservation
         string.Equals(claim.Type, AuthenticationTime, StringComparison.OrdinalIgnoreCase) ||
         string.Equals(claim.Type, AuthClaimTypes.AuthenticationMethods, StringComparison.OrdinalIgnoreCase) ||
         claim.Type == ClaimTypes.AuthenticationMethod ||
-        claim.Type == config.ClaimType && claim.Value == config.ClaimValue;
+        config.MatchesValue(claim.Type, claim.Value);
 
     private static bool HasMatchingSubject(ClaimsIdentity target, ClaimsIdentity[] identities, AuthenticationClaimConfig config)
     {
@@ -68,10 +78,11 @@ internal static class MfaClaimPreservation
         if (string.Equals(claim.Type, AuthenticationTime, StringComparison.OrdinalIgnoreCase))
             return false;
 
-        var isAmr = string.Equals(claim.Type, ClaimConventions.AuthenticationMethodReference, StringComparison.OrdinalIgnoreCase);
-        var isConfiguredMfa = claim.Type == config.ClaimType && claim.Value == config.ClaimValue;
+        if (config.MatchesValue(claim.Type, claim.Value))
+            return config.MatchesIssuer(claim.Issuer);
 
-        return isAmr || isConfiguredMfa || claim.Type == ClaimTypes.AuthenticationMethod;
+        return string.Equals(claim.Type, ClaimConventions.AuthenticationMethodReference, StringComparison.OrdinalIgnoreCase) ||
+               claim.Type == ClaimTypes.AuthenticationMethod;
     }
 
     private static bool HasEquivalentClaim(ClaimsIdentity target, Claim claim) =>
@@ -122,5 +133,5 @@ internal static class MfaClaimPreservation
             HasMfaFromIssuer(identity, config, timestamp.Issuer));
 
     private static bool HasMfaFromIssuer(ClaimsIdentity identity, MfaClaimConfig config, string issuer) =>
-        identity.Claims.Any(claim => claim.Type == config.ClaimType && claim.Value == config.ClaimValue && claim.Issuer == issuer);
+        identity.Claims.Any(claim => config.Matches(claim) && claim.Issuer == issuer);
 }
