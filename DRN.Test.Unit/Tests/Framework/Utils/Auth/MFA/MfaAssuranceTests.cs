@@ -135,6 +135,22 @@ public class MfaAssuranceTests
         missingIssuer.Should().Throw<ArgumentException>();
     }
 
+    [Fact]
+    public void PhishingResistance_Should_Accept_Strictly_Narrower_MultiValue_Assurance_And_Reject_Supersets()
+    {
+        var config = new AuthenticationClaimConfig { Mfa = new("amr", ["mfa", "otp", "hwk", "webauthn"], [Issuer]) };
+        var narrowerAssurance = new MfaClaimConfig("amr", ["hwk", "webauthn"], [Issuer]);
+        var supersetAssurance = new MfaClaimConfig("amr", ["mfa", "otp", "hwk", "webauthn", "fido"], [Issuer]);
+
+        var otpIdentity = new ClaimsIdentity([Claim("sub", "user"), Claim("amr", "otp")], "provider");
+        MfaPrincipal.IsCompleted(new ClaimsPrincipal(otpIdentity), config).Should().BeTrue();
+        MfaPrincipal.IsPhishingResistant(new ClaimsPrincipal(otpIdentity), config, Issuer, narrowerAssurance).Should().BeFalse();
+
+        var hwkIdentity = new ClaimsIdentity([Claim("sub", "user"), Claim("amr", "hwk")], "provider");
+        MfaPrincipal.IsPhishingResistant(new ClaimsPrincipal(hwkIdentity), config, Issuer, narrowerAssurance).Should().BeTrue();
+        MfaPrincipal.IsPhishingResistant(new ClaimsPrincipal(hwkIdentity), config, Issuer, supersetAssurance).Should().BeFalse();
+    }
+
     private static ClaimsIdentity Identity() => new([Claim("sub", "user"), Claim("amr", "mfa")], "provider");
     private static Claim Claim(string type, string value, string issuer = Issuer) => new(type, value, ClaimValueTypes.String, issuer);
 }

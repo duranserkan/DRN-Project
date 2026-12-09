@@ -1,0 +1,147 @@
+using System.Security.Cryptography;
+using DRN.Framework.Utils.Auth.MFA;
+
+namespace DRN.Test.Unit.Tests.Framework.Utils.Auth.MFA;
+
+public class IdentityMfaSecretProtectorTests
+{
+    private static AppSecuritySettings CreateSecuritySettings(string seed = "UnitTestMfaSecretProtectorSeed_1234567890!Aa") =>
+        new(new DrnAppFeatures { SeedKey = seed });
+
+    [Fact]
+    public void AuthenticatorKey_Should_RoundTrip_With_Ae1_Prefix_And_Random_Nonces()
+    {
+        using var protector = new DrnIdentityMfaSecretProtector(CreateSecuritySettings());
+        const string userId = "user-1";
+        const string rawKey = "JBSWY3DPEHPK3PXP";
+
+        var first = protector.ProtectAuthenticatorKey(userId, rawKey);
+        var second = protector.ProtectAuthenticatorKey(userId, rawKey);
+
+        first.Should().StartWith("ae1:").And.NotBe(rawKey);
+        second.Should().StartWith("ae1:").And.NotBe(first);
+        protector.IsProtectedAuthenticatorKey(first).Should().BeTrue();
+        protector.IsProtectedAuthenticatorKey(rawKey).Should().BeFalse();
+        protector.IsProtectedAuthenticatorKey(null).Should().BeFalse();
+
+        protector.UnprotectAuthenticatorKey(userId, first).Should().Be(rawKey);
+        protector.UnprotectAuthenticatorKey(userId, second).Should().Be(rawKey);
+        protector.UnprotectAuthenticatorKey(userId, rawKey).Should().Be(rawKey);
+    }
+
+    [Fact]
+    public void AuthenticatorKey_Should_Reject_CrossUser_And_Malformed_Payloads()
+    {
+        using var protector = new DrnIdentityMfaSecretProtector(CreateSecuritySettings());
+        var protectedKey = protector.ProtectAuthenticatorKey("user-1", "JBSWY3DPEHPK3PXP");
+
+        var wrongUser = () => protector.UnprotectAuthenticatorKey("user-2", protectedKey);
+        wrongUser.Should().Throw<CryptographicException>();
+
+        var badBase64 = () => protector.UnprotectAuthenticatorKey("user-1", "ae1:not!valid!base64");
+        badBase64.Should().Throw<CryptographicException>();
+
+        var truncated = () => protector.UnprotectAuthenticatorKey("user-1", "ae1:AAAA");
+        truncated.Should().Throw<CryptographicException>();
+
+        var tampered = protectedKey[..10] + (protectedKey[10] == 'A' ? 'B' : 'A') + protectedKey[11..];
+        var tamperedAct = () => protector.UnprotectAuthenticatorKey("user-1", tampered);
+        tamperedAct.Should().Throw<CryptographicException>();
+    }
+
+    [Fact]
+    public void RecoveryCodes_Should_Use_Keyed_PerUser_Mac1_And_Reject_Invalid_Or_CrossUser_Codes()
+    {
+        using var protector = new DrnIdentityMfaSecretProtector(CreateSecuritySettings());
+        string[] codes = ["aaaaa-bbbbb", "ccccc-ddddd"];
+
+        var protectedCodes = protector.ProtectRecoveryCodes("user-1", codes);
+
+        protectedCodes.Should().HaveCount(2);
+        protectedCodes.Should().AllSatisfy(entry =>
+        {
+            entry.Should().StartWith("mac1:");
+            protector.IsProtectedRecoveryCode(entry).Should().BeTrue();
+        });
+        protector.IsProtectedRecoveryCode("aaaaa-bbbbb").Should().BeFalse();
+        protector.IsProtectedRecoveryCode(null).Should().BeFalse();
+
+        string[] stored = [.. protectedCodes];
+        protector.FindMatchingRecoveryCodeIndex("user-1", stored, "aaaaa-bbbbb").Should().Be(0);
+        protector.FindMatchingRecoveryCodeIndex("user-1", stored, "ccccc-ddddd").Should().Be(1);
+        protector.FindMatchingRecoveryCodeIndex("user-1", stored, "wrong-code").Should().Be(-1);
+        protector.FindMatchingRecoveryCodeIndex("user-2", stored, "aaaaa-bbbbb").Should().Be(-1);
+        protector.FindMatchingRecoveryCodeIndex("user-1", stored, "").Should().Be(-1);
+        protector.FindMatchingRecoveryCodeIndex("user-1", stored, new string('a', 65)).Should().Be(-1);
+        protector.FindMatchingRecoveryCodeIndex("user-1", [], "aaaaa-bbbbb").Should().Be(-1);
+
+        string[] mixedAndMalformed = ["legacy-plain", "mac1:not!base64", "mac1:AAAA", stored[1]];
+        protector.FindMatchingRecoveryCodeIndex("user-1", mixedAndMalformed, "legacy-plain").Should().Be(-1);
+        protector.FindMatchingRecoveryCodeIndex("user-1", mixedAndMalformed, "ccccc-ddddd").Should().Be(3);
+    }
+
+    [Fact]
+    public void ProtectRecoveryCodes_Should_Skip_Key_Derivation_When_Collection_Is_Empty()
+    {
+        var settings = Substitute.For<IAppSecuritySettings>();
+        settings.AppHashKey.Returns(_ => throw new InvalidOperationException("Key derivation must not run for empty codes."));
+        using var protector = new DrnIdentityMfaSecretProtector(settings);
+
+        var result = protector.ProtectRecoveryCodes("user-1", []);
+
+        result.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Protector_Should_Validate_Arguments_Cancellation_And_Disposal()
+    {
+        var nullSettings = () => new DrnIdentityMfaSecretProtector(null!);
+        nullSettings.Should().Throw<ArgumentNullException>().WithParameterName("securitySettings");
+
+        using var protector = new DrnIdentityMfaSecretProtector(CreateSecuritySettings());
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var blankUser = () => protector.ProtectAuthenticatorKey(" ", "SECRET");
+        blankUser.Should().Throw<ArgumentException>().WithParameterName("userId");
+
+        var nullKey = () => protector.ProtectAuthenticatorKey("user-1", null!);
+        nullKey.Should().Throw<ArgumentNullException>().WithParameterName("key");
+
+        var nullStored = () => protector.UnprotectAuthenticatorKey("user-1", null!);
+        nullStored.Should().Throw<ArgumentNullException>().WithParameterName("storedValue");
+
+        var nullCodes = () => protector.ProtectRecoveryCodes("user-1", null!);
+        nullCodes.Should().Throw<ArgumentNullException>().WithParameterName("recoveryCodes");
+
+        var nullCodeItem = () => protector.ProtectRecoveryCodes("user-1", [null!]);
+        nullCodeItem.Should().Throw<ArgumentNullException>();
+
+        var emptyCodeItem = () => protector.ProtectRecoveryCodes("user-1", [""]);
+        emptyCodeItem.Should().Throw<ArgumentException>();
+
+        var oversizedCodeItem = () => protector.ProtectRecoveryCodes("user-1", [new string('a', 65)]);
+        oversizedCodeItem.Should().Throw<ArgumentException>();
+
+        var canceledProtect = () => protector.ProtectRecoveryCodes("user-1", ["code-1"], cts.Token);
+        canceledProtect.Should().Throw<OperationCanceledException>();
+
+        var canceledFind = () => protector.FindMatchingRecoveryCodeIndex("user-1", ["mac1:AAAA"], "code-1", cts.Token);
+        canceledFind.Should().Throw<OperationCanceledException>();
+
+        protector.Dispose();
+        protector.Dispose();
+
+        var disposedProtect = () => protector.ProtectAuthenticatorKey("user-1", "SECRET");
+        disposedProtect.Should().Throw<ObjectDisposedException>();
+
+        var disposedUnprotect = () => protector.UnprotectAuthenticatorKey("user-1", "SECRET");
+        disposedUnprotect.Should().Throw<ObjectDisposedException>();
+
+        var disposedCodes = () => protector.ProtectRecoveryCodes("user-1", []);
+        disposedCodes.Should().Throw<ObjectDisposedException>();
+
+        var disposedFind = () => protector.FindMatchingRecoveryCodeIndex("user-1", [], "code-1");
+        disposedFind.Should().Throw<ObjectDisposedException>();
+    }
+}

@@ -14,6 +14,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 *   **Scoped public errors**: Added `ScopeContext.Problem` for public Problem Details defaults and `ExceptionFor`-matching throwing helpers.
 *   **HTTP diagnostics**: Flurl exception logs sanitize URLs and proxy headers. Error body capture has a byte limit and does not redact values by field name. Consumers must explicitly classify sensitive payloads or omit them from logs. Added `AddLinkerdProxyDiagnostics` for handled responses.
 *   **Browser error report settings**: Added `DrnAppFeatures.ClientErrorMaxRequestBodyBytes` (default 3,600 bytes) and `DrnRateLimitOptions` `ClientErrorPermitLimit` / `ClientErrorWindowSeconds` (default 5 requests per 60 seconds).
+*   **MFA secret protection and multi-value MFA claims**: Added `IIdentityMfaSecretProtector` and `[Singleton]` `DrnIdentityMfaSecretProtector` for per-user AES-256-GCM authenticator key encryption (`ae1:`) and constant-time keyed recovery-code MACs (`mac1:`) derived from `IAppSecuritySettings`. Extended `MfaClaimConfig` with multi-value `AcceptedValues`, optional `TrustedIssuers`, and `Matches`/`MatchesValue`/`MatchesIssuer` helpers for OIDC/Keycloak `acr` and `amr` claims while preserving value equality and single-value compatibility.
 *   **Property discovery**: Added `GetPropertiesOfType<T>` to find properties with an exact declared type.
 
 ### Changed

@@ -771,7 +771,7 @@ With DRN API error handling enabled, both approaches return 409 Conflict with th
 
 ### Claim configuration and identity boundaries
 
-`AuthenticationClaimConfig` is the shared claim contract. Hosting registers the result of `DrnProgramBase.ConfigureAuthenticationClaims()` once; ordinary Identity applications need no override. Standalone helpers use `AuthenticationClaimConfig.Default`. `Subject`, `Name`, `Email`, and `Roles` each expose a canonical `Type` and immutable `Aliases`; `Mfa` identifies one exact completed-MFA type/value.
+`AuthenticationClaimConfig` is the shared claim contract. Hosting registers the result of `DrnProgramBase.ConfigureAuthenticationClaims()` once; ordinary Identity applications need no override. Standalone helpers use `AuthenticationClaimConfig.Default`. `Subject`, `Name`, `Email`, and `Roles` each expose a canonical `Type` and immutable `Aliases`. `Mfa` (`MfaClaimConfig`) defines the claim type, one or more exact `AcceptedValues` (with `ClaimValue` as the primary value), and optional ordinal `TrustedIssuers` (empty accepts any issuer). Use multi-value `MfaClaimConfig` with `TrustedIssuers` for OIDC providers such as Keycloak (`acr` LoA values or RFC 8176 `amr` methods like `["mfa", "otp", "hwk", "webauthn"]`).
 
 | Mapping | Default canonical type | Explicit aliases |
 | --- | --- | --- |
@@ -779,7 +779,7 @@ With DRN API error handling enabled, both approaches return 409 Conflict with th
 | Name | `ClaimTypes.Name` | `name` |
 | Email | `ClaimTypes.Email` | `email` |
 | Roles | `ClaimTypes.Role` | `roles` |
-| Mfa | `amr=mfa` | None |
+| Mfa | `amr=mfa` (`AcceptedValues`, optional `TrustedIssuers`) | None |
 
 `Subject = new("uid")` replaces the entire mapping, accepting only `uid`. Add aliases explicitly, for example `new("uid", "external_id")`. Scalar aliases must agree; roles combine only selected types. Subject agreement checks include case variants of configured types and aliases; unconfigured standard subject claims are ignored. `ScopedUser.Id` is null for missing or conflicting primary account evidence. Generic claim lookup remains case-insensitive; mapped security decisions use exact types.
 
@@ -797,9 +797,18 @@ For stronger opt-in checks, `MfaPrincipal.IsRecent(principal, config, trustedIss
 
 `IsRecent` defaults to `auth_time`, accepts integer Unix seconds, rejects future/malformed/conflicting timestamps, and includes the exact maximum-age boundary. Pass the current time from `TimeProvider.GetUtcNow()`; a negative maximum age is invalid configuration. Authentication recency is not necessarily MFA recency: use a provider-guaranteed verified-MFA timestamp claim when that is the requirement. Renewal preserves existing `auth_time`; these helpers do not issue claims.
 
-`IsPhishingResistant` requires an explicit `MfaClaimConfig` for an assurance marker distinct from the completed marker. Configure it only for an issuer/value that guarantees phishing-resistant authentication; generic `amr=mfa` and passkey labels do not automatically establish this. Provider validation/mapping and preservation of additional assurance claims remain application responsibilities. Missing assurance after renewal returns false.
+`IsPhishingResistant` requires an explicit `MfaClaimConfig` for an assurance marker distinct from the completed marker (and not a superset of its accepted values on the same claim type). Configure it only for an issuer/value that guarantees phishing-resistant authentication; generic `amr=mfa` and passkey labels do not automatically establish this. Provider validation/mapping and preservation of additional assurance claims remain application responsibilities. Missing assurance after renewal returns false.
 
-The implementation is in [MfaPrincipal.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Auth/MFA/MfaPrincipal.cs). Claim mappings are defined in [AuthenticationClaimConfig.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Auth/AuthenticationClaimConfig.cs).
+The implementation is in [MfaPrincipal.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Auth/MFA/MfaPrincipal.cs) and [MfaClaimConfig.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Auth/MFA/MfaClaimConfig.cs). Claim mappings are defined in [AuthenticationClaimConfig.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Auth/AuthenticationClaimConfig.cs).
+
+### MFA Secret Protection (`IIdentityMfaSecretProtector`)
+
+`DrnIdentityMfaSecretProtector` (auto-registered as `[Singleton<IIdentityMfaSecretProtector>]` by `AddDrnUtils()`) protects stored Identity MFA secrets using `IAppSecuritySettings` without requiring ASP.NET Core Data Protection:
+
+- **Authenticator keys (`ae1:`)**: `ProtectAuthenticatorKey(userId, key)` encrypts with context-separated AES-256-GCM (`IAppSecuritySettings.CreateAesGcm`) and binds UTF-8 `userId` as associated data. `UnprotectAuthenticatorKey(userId, storedValue)` passes legacy plaintext values through unchanged and throws `CryptographicException` on malformed payloads or cross-user ciphertext.
+- **Recovery codes (`mac1:`)**: `ProtectRecoveryCodes(userId, recoveryCodes)` derives a dedicated 32-byte key from `AppHashKey` with BLAKE3 (returning an empty list when `recoveryCodes` is empty) and computes length-framed per-user HMAC-SHA256 digests. `FindMatchingRecoveryCodeIndex` scans all stored hashes in constant time (`CryptographicOperations.FixedTimeEquals`) and rejects empty or >64-character inputs.
+
+See [IdentityMfaSecretProtector.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Auth/MFA/IdentityMfaSecretProtector.cs). Keep `DrnAppFeatures:SeedKey` stable for existing encrypted authenticator keys and hashed recovery codes.
 
 ### Ambient application data
 

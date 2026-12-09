@@ -13,10 +13,12 @@ public static class MfaPrincipal
     public static bool IsRestricted(ClaimsPrincipal? principal) =>
         HasState(principal, MfaClaimValues.MfaSetupRequired) || HasState(principal, MfaClaimValues.MfaInProgress);
 
-    public static bool IsCompleted(ClaimsPrincipal? principal, AuthenticationClaimConfig config) =>
-        principal != null && !IsRestricted(principal) && HasSingleAccount(principal, config) &&
-        principal.Identities.Any(identity => identity.IsAuthenticated && identity.Claims.Any(claim =>
-            claim.Type == config.Mfa.ClaimType && claim.Value == config.Mfa.ClaimValue));
+    public static bool IsCompleted(ClaimsPrincipal? principal, AuthenticationClaimConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        return principal != null && !IsRestricted(principal) && HasSingleAccount(principal, config) &&
+               principal.Identities.Any(identity => identity.IsAuthenticated && identity.Claims.Any(config.Mfa.Matches));
+    }
 
     /// <summary>Checks completed MFA and recent authentication evidence from an explicitly trusted issuer.</summary>
     /// <remarks>
@@ -60,11 +62,13 @@ public static class MfaPrincipal
     {
         ArgumentNullException.ThrowIfNull(assuranceClaim);
         var identities = AssuranceIdentities(principal, config, trustedIssuer);
-        if (config.Mfa == assuranceClaim)
+        if (config.Mfa == assuranceClaim ||
+            (assuranceClaim.ClaimType == config.Mfa.ClaimType &&
+             config.Mfa.AcceptedValues.All(value => assuranceClaim.AcceptedValues.Contains(value, StringComparer.Ordinal))))
             return false;
 
-        return identities.Any(identity => identity.Claims.Any(claim => claim.Type == assuranceClaim.ClaimType &&
-            claim.Value == assuranceClaim.ClaimValue && claim.Issuer == trustedIssuer));
+        return identities.Any(identity => identity.Claims.Any(claim =>
+            assuranceClaim.Matches(claim) && claim.Issuer == trustedIssuer));
     }
 
     private static ClaimsIdentity[] AssuranceIdentities(ClaimsPrincipal? principal, AuthenticationClaimConfig config, string trustedIssuer)
@@ -80,8 +84,8 @@ public static class MfaPrincipal
             identities.Skip(1).Any(identity => !SameSubject(subject, SubjectClaims.Find(identity, config))))
             return [];
 
-        return identities.Where(identity => identity.Claims.Any(claim => claim.Type == config.Mfa.ClaimType &&
-            claim.Value == config.Mfa.ClaimValue && claim.Issuer == trustedIssuer)).ToArray();
+        return identities.Where(identity => identity.Claims.Any(claim =>
+            config.Mfa.Matches(claim) && claim.Issuer == trustedIssuer)).ToArray();
     }
 
     /// <summary>Multiple authenticated identities must identify the same subject and issuer.</summary>
