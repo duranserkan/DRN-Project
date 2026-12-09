@@ -13,7 +13,7 @@ For EF convention diagnostics (`DRNPERSISTENCE*`, `DRNSTRUCTURE002`/`003`/`006`/
 
 ## DrnContext Pattern
 
-- Concrete application EF contexts implement `IDrnContext` (directly or through `DrnContext<TContext>` / `DrnContextIdentity`).
+- Concrete application EF contexts implement `IDrnContext` (directly or through `DrnContext<TContext>` / `DrnContextIdentity`). `DrnContextIdentity<TContext, TUser>` also implements `IDrnContextIdentity : IDrnContext`.
 - Place contexts and their custom options attributes directly in `Databases/<owner>/`. Use flat `Configurations/` (`*Config`), `Repositories/` (`*Repository`), and `Migrations/` directories underneath. Keep migrations and snapshots in the associated context assembly. Use model-building code or `[SourceKnownPersistence]` for entity membership evidence.
 - Match context names to their inferred owner using `Context` or `DbContext` (`<Subdomain>Context`, `<Subdomain>DbContext`, or in `Folders` layout `<Domain><Subdomain>Context` / `<Domain><Subdomain>DbContext`).
 - Expose only `AggregateRoot` descendants via instance `DbSet<TEntity>` properties on `DrnContext<TContext>` (excludes `DrnContextIdentity`). Keep child entities behind aggregate boundaries.
@@ -51,7 +51,7 @@ public class OrdersContext : DrnContext<OrdersContext>
 | ID conversion | Entity and repository `ToSecure` / `ToPlain` are idempotent. |
 | JSON models | `IEntityWithModel<T>.Model` maps to `jsonb`. |
 | Identity naming | ASP.NET Core Identity tables and columns use `snake_case`, including `user_passkeys` (`IdentitySchemaVersions.Version3+` required). |
-| Protected Identity stores | Call `AddDrnEntityFrameworkStores<TContext>()` (`DRN.Framework.EntityFramework.Context.Identity`) instead of `AddEntityFrameworkStores<TContext>()` to register `DrnProtectedUserStore` / `DrnProtectedUserOnlyStore` and `IIdentityMfaSecretProtector` (AES-256-GCM `ae1:` authenticator keys + `mac1:` recovery codes, pure reads, mixed legacy/protected redemption). |
+| Protected Identity stores | Call `AddDrnEntityFrameworkStores<TContext>()` (`where TContext : DbContext, IDrnContextIdentity` in `DRN.Framework.EntityFramework.Context.Identity`) instead of `AddEntityFrameworkStores<TContext>()` to register `DrnProtectedUserStore` / `DrnProtectedUserOnlyStore` and `IIdentityMfaSecretProtector` (AES-256-GCM `ae1:` authenticator keys + BLAKE3 keyed `mac1:` recovery codes, pure reads, and mixed legacy/protected redemption). Keep `DrnAppFeatures:SeedKey` stable and identical across processes accessing the Identity database. |
 | Inheritance | TPH/TPT/TPC mappings share root keys and properties. Each concrete entity retains its own entity-type metadata. |
 | Validation | Concrete non-private entities need unique `(EntityType, AppId)` pairs. Startup rejects multiple production partitions in one `DbContext`. |
 

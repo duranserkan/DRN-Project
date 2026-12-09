@@ -8,7 +8,7 @@ namespace DRN.Framework.EntityFramework.Context.Identity;
 public static class DrnIdentityEntityFrameworkBuilderExtensions
 {
     public static IdentityBuilder AddDrnEntityFrameworkStores<TContext>(this IdentityBuilder builder)
-        where TContext : DbContext
+        where TContext : DbContext, IDrnContextIdentity
     {
         ArgumentNullException.ThrowIfNull(builder);
 
@@ -32,7 +32,6 @@ public static class DrnIdentityEntityFrameworkBuilderExtensions
 
         var userStoreServiceType = typeof(IUserStore<>).MakeGenericType(userType);
         Type protectedStoreType;
-        Type defaultEfStoreType;
         if (builder.RoleType is { } roleType)
         {
             var identityDbContext = FindRootGenericBaseType(contextType, "IdentityDbContext`")
@@ -47,12 +46,10 @@ public static class DrnIdentityEntityFrameworkBuilderExtensions
 
             ValidateDefaultRoleContextEntityTypes(contextType, keyType, dbContextArgs);
             protectedStoreType = typeof(DrnProtectedUserStore<,,,>).MakeGenericType(userType, roleType, contextType, keyType);
-            defaultEfStoreType = typeof(UserStore<,,,>).MakeGenericType(userType, roleType, contextType, keyType);
         }
         else
         {
             protectedStoreType = typeof(DrnProtectedUserOnlyStore<,,>).MakeGenericType(userType, contextType, keyType);
-            defaultEfStoreType = typeof(UserOnlyStore<,,>).MakeGenericType(userType, contextType, keyType);
         }
 
         builder.Services.AddOptions<IdentityOptions>()
@@ -69,7 +66,7 @@ public static class DrnIdentityEntityFrameworkBuilderExtensions
             var descriptor = builder.Services[i];
             if (!descriptor.IsKeyedService &&
                 descriptor.ServiceType == userStoreServiceType &&
-                descriptor.ImplementationType == defaultEfStoreType)
+                IsDefaultEntityFrameworkUserStore(descriptor.ImplementationType, userType, builder.RoleType, contextType))
             {
                 builder.Services[i] = ServiceDescriptor.Scoped(userStoreServiceType, protectedStoreType);
             }
@@ -77,6 +74,39 @@ public static class DrnIdentityEntityFrameworkBuilderExtensions
 
         builder.Services.TryAddScoped(userStoreServiceType, protectedStoreType);
         return builder.AddEntityFrameworkStores<TContext>();
+    }
+
+    private static bool IsDefaultEntityFrameworkUserStore(Type? implementationType, Type userType, Type? roleType, Type contextType)
+    {
+        if (implementationType is null || !implementationType.IsGenericType)
+            return false;
+
+        var definition = implementationType.GetGenericTypeDefinition();
+        if (definition.Assembly != typeof(UserStore<,,,>).Assembly ||
+            definition.Namespace != typeof(UserStore<,,,>).Namespace)
+            return false;
+
+        var args = implementationType.GenericTypeArguments;
+        if (args.Length == 0 || args[0] != userType)
+            return false;
+
+        if (definition.Name.StartsWith("UserStore`", StringComparison.Ordinal))
+        {
+            if (args.Length == 1)
+                return true;
+
+            return args.Length >= 3 &&
+                   (roleType == null || args[1] == roleType) &&
+                   args[2] == contextType;
+        }
+
+        if (definition.Name.StartsWith("UserOnlyStore`", StringComparison.Ordinal))
+        {
+            return args.Length == 1 ||
+                   (args.Length >= 2 && args[1] == contextType);
+        }
+
+        return false;
     }
 
     private static Type? FindRootGenericBaseType(Type contextType, string genericTypeNamePrefix)

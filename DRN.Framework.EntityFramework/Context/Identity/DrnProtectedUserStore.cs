@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
@@ -11,7 +13,7 @@ public class DrnProtectedUserStore<TUser, TRole, TContext, TKey>(
     : UserStore<TUser, TRole, TContext, TKey>(context, describer)
     where TUser : IdentityUser<TKey>
     where TRole : IdentityRole<TKey>
-    where TContext : DbContext
+    where TContext : DbContext, IDrnContextIdentity
     where TKey : IEquatable<TKey>
 {
     private readonly IIdentityMfaSecretProtector _protector = protector ?? throw new ArgumentNullException(nameof(protector));
@@ -72,7 +74,7 @@ public class DrnProtectedUserOnlyStore<TUser, TContext, TKey>(
     IdentityErrorDescriber? describer = null)
     : UserOnlyStore<TUser, TContext, TKey>(context, describer)
     where TUser : IdentityUser<TKey>
-    where TContext : DbContext
+    where TContext : DbContext, IDrnContextIdentity
     where TKey : IEquatable<TKey>
 {
     private readonly IIdentityMfaSecretProtector _protector = protector ?? throw new ArgumentNullException(nameof(protector));
@@ -132,6 +134,7 @@ internal static class DrnProtectedUserStoreHelper
     internal const string InternalLoginProvider = "[AspNetUserStore]";
     internal const string RecoveryCodesTokenName = "RecoveryCodes";
     private const int MaxRecoveryCodeLength = 64;
+    private const int MaxRecoveryCodeUtf8Bytes = (MaxRecoveryCodeLength + 1) * 3;
 
     internal static string RequireUserId(string? userId)
     {
@@ -155,46 +158,61 @@ internal static class DrnProtectedUserStoreHelper
             return false;
 
         var entries = stored.Split(';');
+        var isProtected = new bool[entries.Length];
         var hasProtected = false;
         var hasLegacy = false;
-        foreach (var entry in entries)
+        for (var i = 0; i < entries.Length; i++)
         {
+            var entry = entries[i];
             if (protector.IsProtectedRecoveryCode(entry))
-                hasProtected = true;
-            else if (entry.Length > 0)
-                hasLegacy = true;
-        }
-
-        var userId = RequireUserId(rawUserId);
-        var match = hasProtected
-            ? protector.FindMatchingRecoveryCodeIndex(userId, entries, code, cancellationToken)
-            : -1;
-        if (match < 0 && hasLegacy)
-        {
-            for (var i = 0; i < entries.Length; i++)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!protector.IsProtectedRecoveryCode(entries[i]) &&
-                    string.Equals(entries[i], code, StringComparison.Ordinal))
-                {
-                    match = i;
-                    break;
-                }
+                isProtected[i] = true;
+                hasProtected = true;
+            }
+            else if (entry.Length > 0)
+            {
+                hasLegacy = true;
             }
         }
 
-        if (match < 0)
+        var userId = RequireUserId(rawUserId);
+        var matched = new bool[entries.Length];
+        var anyMatch = false;
+        if (hasProtected)
+        {
+            var offset = 0;
+            while (offset < entries.Length)
+            {
+                var relativeMatch = protector.FindMatchingRecoveryCodeIndex(
+                    userId,
+                    entries.AsSpan(offset),
+                    code,
+                    cancellationToken);
+                if (relativeMatch < 0)
+                    break;
+
+                var index = offset + relativeMatch;
+                matched[index] = true;
+                anyMatch = true;
+                offset = index + 1;
+            }
+        }
+
+        if (hasLegacy)
+            anyMatch |= MarkMatchingLegacyEntries(entries, isProtected, matched, code, cancellationToken);
+
+        if (!anyMatch)
             return false;
 
         List<string> updated = [with(entries.Length - 1)];
         List<string>? legacyRemaining = null;
         for (var i = 0; i < entries.Length; i++)
         {
-            if (i == match)
+            if (matched[i])
                 continue;
 
             var entry = entries[i];
-            if (protector.IsProtectedRecoveryCode(entry))
+            if (isProtected[i] || entry.Length > MaxRecoveryCodeLength)
                 updated.Add(entry);
             else if (entry.Length > 0)
             {
@@ -208,5 +226,42 @@ internal static class DrnProtectedUserStoreHelper
 
         await replaceRawCodesAsync(updated).ConfigureAwait(false);
         return true;
+    }
+
+    private static bool MarkMatchingLegacyEntries(
+        string[] entries,
+        bool[] isProtected,
+        bool[] matched,
+        string code,
+        CancellationToken cancellationToken)
+    {
+        Span<byte> codeUtf8 = stackalloc byte[Encoding.UTF8.GetByteCount(code)];
+        Span<byte> entryUtf8 = stackalloc byte[MaxRecoveryCodeUtf8Bytes];
+        try
+        {
+            Encoding.UTF8.GetBytes(code, codeUtf8);
+            var matchedAny = false;
+            for (var i = 0; i < entries.Length; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var entry = entries[i];
+                if (isProtected[i] || entry.Length == 0 || entry.Length > MaxRecoveryCodeLength)
+                    continue;
+
+                var entryByteCount = Encoding.UTF8.GetBytes(entry, entryUtf8);
+                if (CryptographicOperations.FixedTimeEquals(entryUtf8[..entryByteCount], codeUtf8))
+                {
+                    matched[i] = true;
+                    matchedAny = true;
+                }
+            }
+
+            return matchedAny;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(entryUtf8);
+            CryptographicOperations.ZeroMemory(codeUtf8);
+        }
     }
 }

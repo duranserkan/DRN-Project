@@ -330,11 +330,13 @@ See [EF Core Data Seeding Guidance](https://learn.microsoft.com/en-us/ef/core/mo
 | `AspNetUserTokens` | `user_tokens` |
 | `AspNetUserPasskeys` | `user_passkeys` |
 
-`DrnContextIdentity` and `AddDrnEntityFrameworkStores<TContext>()` require the current ASP.NET Core Identity schema (`IdentitySchemaVersions.Version3` or newer). It requires the same two constructors as `DrnContext`. Unlike `DrnContext`, it does not inherit `DrnContextPerformanceDefaults`.
+`DrnContextIdentity<TContext, TUser>` implements `IDrnContextIdentity` (which extends `IDrnContext`) and requires the current ASP.NET Core Identity schema (`IdentitySchemaVersions.Version3` or newer). It requires the same two constructors as `DrnContext`. Unlike `DrnContext`, it does not inherit `DrnContextPerformanceDefaults`.
+
+Upgrading an existing Identity database to `IdentitySchemaVersions.Version3` adds `user_passkeys` and narrows `users.phone_number` to `varchar(256)` plus `user_tokens` (`name`, `login_provider`) and `user_logins` (`provider_key`, `login_provider`) to `varchar(128)`. Before applying those `AlterColumn` steps, run a non-destructive PostgreSQL preflight check (as in the Sample and Nexus `AddUserPasskeys` migrations) that fails with SQLSTATE `22001` and per-column counts if oversized values exist. Inspect and shorten or remove any reported oversized values before re-running the migration. Rolling back the migration drops `user_passkeys` and any stored passkey credentials.
 
 ### Protected Identity Stores (`AddDrnEntityFrameworkStores`)
 
-Call `AddDrnEntityFrameworkStores<TContext>()` from `DRN.Framework.EntityFramework.Context.Identity` in place of `AddEntityFrameworkStores<TContext>()` to register protected Identity user stores with zero custom store boilerplate:
+Call `AddDrnEntityFrameworkStores<TContext>()` from `DRN.Framework.EntityFramework.Context.Identity` in place of `AddEntityFrameworkStores<TContext>()` to register protected Identity user stores with zero custom store boilerplate. `TContext` must derive from `DbContext` and implement `IDrnContextIdentity` (satisfied automatically by `DrnContextIdentity<TContext, TUser>`):
 
 ```csharp
 using DRN.Framework.EntityFramework.Context.Identity;
@@ -344,9 +346,9 @@ services.AddIdentityCore<AppUser>()
     .AddDrnEntityFrameworkStores<AppIdentityContext>();
 ```
 
-- Registers `DrnProtectedUserStore<TUser, TRole, TContext, TKey>` (when roles are added) or `DrnProtectedUserOnlyStore<TUser, TContext, TKey>` (for role-less setups) via `TryAddScoped<IUserStore<TUser>>` before delegating to `AddEntityFrameworkStores<TContext>()`, and registers `DrnIdentityMfaSecretProtector` via `TryAddSingleton<IIdentityMfaSecretProtector>`.
-- Encrypts stored authenticator keys (`ae1:`, AES-256-GCM bound to `userId`) and hashes stored recovery codes (`mac1:`, per-user keyed HMAC-SHA256) using `IAppSecuritySettings`, so web hosts, background workers, and CLI tools share the same protection without Data Protection key-ring coupling.
-- `GetAuthenticatorKeyAsync` is a pure read (no database updates or change-tracker mutations) that still reads legacy plaintext keys. `RedeemCodeAsync` supports pure legacy, pure `mac1:`, and mixed legacy/`mac1:` entries, protecting remaining legacy codes on redemption.
+- Registers `DrnProtectedUserStore<TUser, TRole, TContext, TKey>` (when roles are added) or `DrnProtectedUserOnlyStore<TUser, TContext, TKey>` (for role-less setups) via `TryAddScoped<IUserStore<TUser>>` before delegating to `AddEntityFrameworkStores<TContext>()`, and registers `DrnIdentityMfaSecretProtector` via `TryAddSingleton<IIdentityMfaSecretProtector>`. Any previously registered default EF `UserStore` or `UserOnlyStore` for the context is replaced, while custom `IUserStore<TUser>` registrations are preserved.
+- Encrypts stored authenticator keys (`ae1:`, AES-256-GCM bound to `userId`) and hashes stored recovery codes (`mac1:`, length-framed per-user BLAKE3 keyed hashes) using `IAppSecuritySettings` derived from `DrnAppFeatures:SeedKey`. Web hosts, background workers, and CLI tools share the same protection without Data Protection key-ring coupling. Keep `DrnAppFeatures:SeedKey` stable and identical across all processes accessing the Identity database. Changing `DrnAppFeatures:SeedKey` prevents decrypting stored authenticator keys and matching stored recovery codes.
+- `GetAuthenticatorKeyAsync` is a pure read (no database updates or change-tracker mutations) that still reads legacy plaintext keys. `RedeemCodeAsync` supports pure legacy, pure `mac1:`, and mixed legacy/`mac1:` entries, removes all matching protected and legacy entries (including duplicates across formats) in constant time, protects remaining valid (up to 64-character) legacy codes on redemption, and preserves oversized legacy entries without failing redemption.
 
 ## SourceKnownRepository
 

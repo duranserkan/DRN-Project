@@ -11,6 +11,12 @@ using Microsoft.Extensions.Options;
 namespace DRN.Framework.EntityFramework.Context.Identity;
 
 /// <summary>
+/// Marker contract for DRN ASP.NET Core Identity <see cref="DbContext"/> types.
+/// Implemented by <see cref="DrnContextIdentity{TContext, TUser}"/>.
+/// </summary>
+public interface IDrnContextIdentity : IDrnContext;
+
+/// <summary>
 ///     <list type="table">
 ///         <listheader>
 ///             <term>Constraints</term>
@@ -59,7 +65,7 @@ namespace DRN.Framework.EntityFramework.Context.Identity;
 ///</code>
 /// </example>
 [DrnContextServiceRegistration, DrnContextDefaults]
-public abstract class DrnContextIdentity<TContext, TUser> : IdentityDbContext<TUser>, IDrnContext<TContext>
+public abstract class DrnContextIdentity<TContext, TUser> : IdentityDbContext<TUser>, IDrnContext<TContext>, IDrnContextIdentity
     where TContext : DrnContextIdentity<TContext, TUser>, new()
     where TUser : IdentityUser
 {
