@@ -28,11 +28,22 @@ public static class MfaClaimPreservation
 
         // Validate the whole source before flattening identities: another account's MFA marker
         // must not become evidence for the renewed account, even when no timestamp is present.
-        if (!HasMatchingSubject(target, identities, config))
+        if (MatchingSubject(target, identities, config) is not { } subject ||
+            (MfaPrincipal.HasState(source, MfaClaimValues.MfaSetupRequired) &&
+             MfaPrincipal.HasState(source, MfaClaimValues.MfaInProgress)))
             return false;
 
-        CopyMfaClaims(identities, target, config.Mfa);
-        PreserveAuthenticationTime(identities, target, config.Mfa);
+        // Methods from independent identities must never combine into stronger assurance.
+        var timestamp = GetAuthenticationTime(identities);
+        var paired = timestamp != null && timestamp.Issuer == subject.Issuer
+            ? identities.FirstOrDefault(identity => HasPairedEvidence(identity, timestamp, config.Mfa))
+            : null;
+        var ceremony = identities.FirstOrDefault(IsPending) ?? paired ??
+                       identities.FirstOrDefault(identity => identity.Claims.Any(config.Mfa.Matches)) ??
+                       identities[0];
+        CopyMfaClaims(ceremony, target, config.Mfa);
+        if (timestamp != null && (!target.Claims.Any(config.Mfa.Matches) || HasPairedEvidence(ceremony, timestamp, config.Mfa)))
+            target.AddClaim(timestamp.Clone(target));
         return true;
     }
 
@@ -50,27 +61,26 @@ public static class MfaClaimPreservation
         claim.Type == ClaimTypes.AuthenticationMethod ||
         config.MatchesValue(claim.Type, claim.Value);
 
-    private static bool HasMatchingSubject(ClaimsIdentity target, ClaimsIdentity[] identities, AuthenticationClaimConfig config)
+    private static Claim? MatchingSubject(ClaimsIdentity target, ClaimsIdentity[] identities, AuthenticationClaimConfig config)
     {
         var subject = SubjectClaims.Find(target, config);
         if (!target.IsAuthenticated || subject == null || identities.Length == 0)
-            return false;
+            return null;
 
         return identities.All(identity =>
             SubjectClaims.Find(identity, config) is { } candidate &&
             candidate.Value == subject.Value &&
-            candidate.Issuer == subject.Issuer);
+            candidate.Issuer == subject.Issuer) ? subject : null;
     }
 
-    [SuppressMessage("SonarQube", "S3267", Justification = "Filtering claims in the loop avoids creating a Where iterator for each identity.")]
-    private static void CopyMfaClaims(ClaimsIdentity[] identities, ClaimsIdentity target, MfaClaimConfig config)
+    private static bool IsPending(ClaimsIdentity identity) =>
+        identity.HasClaim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaInProgress) ||
+        identity.HasClaim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaSetupRequired);
+
+    private static void CopyMfaClaims(ClaimsIdentity identity, ClaimsIdentity target, MfaClaimConfig config)
     {
-        foreach (var identity in identities)
-        {
-            foreach (var claim in identity.Claims)
-                if (IsTransferableMfaClaim(claim, config) && !HasEquivalentClaim(target, claim))
-                    target.AddClaim(claim.Clone(target));
-        }
+        foreach (var claim in identity.Claims.Where(claim => IsTransferableMfaClaim(claim, config) && !HasEquivalentClaim(target, claim)))
+            target.AddClaim(claim.Clone(target));
     }
 
     private static bool IsTransferableMfaClaim(Claim claim, MfaClaimConfig config)
@@ -98,21 +108,14 @@ public static class MfaClaimPreservation
         a.Properties.Count == b.Properties.Count &&
         a.Properties.All(pair => b.Properties.TryGetValue(pair.Key, out var value) && value == pair.Value);
 
-    private static void PreserveAuthenticationTime(ClaimsIdentity[] identities, ClaimsIdentity target, MfaClaimConfig config)
+    private static Claim? GetAuthenticationTime(ClaimsIdentity[] identities)
     {
         var timestamps = identities.SelectMany(identity => identity.FindAll(AuthenticationTime)).ToArray();
         if (timestamps.Length == 0)
-            return;
+            return null;
 
         var original = timestamps[0];
-        if (!IsValidAuthenticationTime(original) || !HaveMatchingTimestamps(timestamps, original))
-            return;
-
-        // Flattening identities must not turn separate authentication and MFA evidence into a pair.
-        if (HasMfaFromIssuer(target, config, original.Issuer) && !HasPairedEvidence(identities, original, config))
-            return;
-
-        target.AddClaim(original.Clone(target));
+        return IsValidAuthenticationTime(original) && HaveMatchingTimestamps(timestamps, original) ? original : null;
     }
 
     private static bool IsValidAuthenticationTime(Claim timestamp) =>
@@ -127,11 +130,7 @@ public static class MfaClaimPreservation
             claim.OriginalIssuer == original.OriginalIssuer &&
             ArePropertiesEqual(claim, original));
 
-    private static bool HasPairedEvidence(ClaimsIdentity[] identities, Claim timestamp, MfaClaimConfig config) =>
-        identities.Any(identity =>
-            identity.Claims.Any(claim => claim.Type == AuthenticationTime && claim.Value == timestamp.Value) &&
-            HasMfaFromIssuer(identity, config, timestamp.Issuer));
-
-    private static bool HasMfaFromIssuer(ClaimsIdentity identity, MfaClaimConfig config, string issuer) =>
-        identity.Claims.Any(claim => config.Matches(claim) && claim.Issuer == issuer);
+    private static bool HasPairedEvidence(ClaimsIdentity identity, Claim timestamp, MfaClaimConfig config) =>
+        identity.Claims.Any(claim => claim.Type == AuthenticationTime && claim.Issuer == timestamp.Issuer && claim.Value == timestamp.Value) &&
+        identity.Claims.Any(claim => config.Matches(claim) && claim.Issuer == timestamp.Issuer);
 }

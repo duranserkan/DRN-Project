@@ -1,7 +1,7 @@
 ---
 name: drn-entityframework
 description: "Configure DRN PostgreSQL contexts, identity tracking, migrations, prototype safety, repositories, and cancellation."
-last-updated: 2026-12-09
+last-updated: 2026-12-12
 difficulty: advanced
 ---
 
@@ -50,8 +50,8 @@ public class OrdersContext : DrnContext<OrdersContext>
 | Identity and lifecycle | Tracking assigns missing internal IDs. Saving initializes external identity, conversion operations, timestamps, and lifecycle hooks. Queried entities support ID operations. An assigned ID does not prove persistence. |
 | ID conversion | Entity and repository `ToSecure` / `ToPlain` are idempotent. |
 | JSON models | `IEntityWithModel<T>.Model` maps to `jsonb`. |
-| Identity naming | ASP.NET Core Identity tables and columns use `snake_case`, including `user_passkeys` (`IdentitySchemaVersions.Version3+` required). |
-| Protected Identity stores | Use `AddDrnEntityFrameworkStores<TContext>()` in `DRN.Framework.EntityFramework.Context.Identity` (`where TContext : DbContext, IDrnContextIdentity`). Derive from `IdentityUserContext` or, with roles, `IdentityDbContext`. Match the builder's user and role types and use the default Identity claim, login, token, passkey, user-role and role-claim entities. The protected stores use `IIdentityMfaSecretProtector` for AES-256-GCM `ae1:` keys and keyed BLAKE3 `mac1:` recovery codes. Reads can track tokens without writing. Keep `DrnAppFeatures:SeedKey` stable and identical across processes accessing the Identity database. |
+| Identity naming | ASP.NET Core Identity tables and columns use `snake_case`, including `user_passkeys` (`IdentitySchemaVersions.Version3+` required). Resolve duplicates before enforcing unique `users.normalized_email`. |
+| Protected Identity stores | Use `AddDrnEntityFrameworkStores<TContext>()` in `DRN.Framework.EntityFramework.Context.Identity` (`where TContext : DbContext, IDrnContextIdentity`). Derive from `IdentityUserContext` or, with roles, `IdentityDbContext`. Match the builder's user and role types and use the default Identity entities. Keep `DrnAppFeatures:SeedKey` stable across processes. Confirm access to another factor before upgrading. Plaintext recovery codes must be regenerated. |
 | Inheritance | TPH/TPT/TPC mappings share root keys and properties. Each concrete entity retains its own entity-type metadata. |
 | Validation | Concrete non-private entities need unique `(EntityType, AppId)` pairs. Startup rejects multiple production partitions in one `DbContext`. |
 

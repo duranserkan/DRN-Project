@@ -13,8 +13,8 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace DRN.Nexus.Infra.Databases.NexusIdentity.Migrations;
 
 [DbContext(typeof(NexusIdentityContext))]
-[Migration("20261209164258_AddUserPasskeys")]
-partial class _20261209164258_AddUserPasskeys
+[Migration("20261212074212_UpgradeIdentityV3")]
+partial class _20261212074212_UpgradeIdentityV3
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -99,6 +99,7 @@ partial class _20261209164258_AddUserPasskeys
                     .HasName("pk_users");
 
                 b.HasIndex("NormalizedEmail")
+                    .IsUnique()
                     .HasDatabaseName("EmailIndex");
 
                 b.HasIndex("NormalizedUserName")

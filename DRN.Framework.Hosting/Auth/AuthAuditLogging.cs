@@ -40,35 +40,32 @@ public static class AuthAuditLogging
 
     /// <summary>Logs a correlated auth audit event for a principal using <see cref="AuthenticationClaimConfig"/> without credentials or PII.</summary>
     public static void LogEvent(ILogger? logger, ClaimsPrincipal? principal, AuthenticationClaimConfig? claimConfig,
-        EventId eventId, string outcome, string reason, LogLevel level = LogLevel.Information, HttpContext? httpContext = null) =>
-        EmitAuditEvent(logger, ExtractSubject(principal, claimConfig), eventId, outcome, reason, level, TryGetScopedLog(httpContext));
+        ScopeEvent scopeEvent, LogLevel level = LogLevel.Information, HttpContext? httpContext = null) =>
+        EmitAuditEvent(logger, ExtractSubject(principal, claimConfig), scopeEvent, level, TryGetScopedLog(httpContext));
 
     /// <summary>Logs a correlated auth audit event with an explicit subject identifier without credentials or PII.</summary>
     public static void LogEvent(ILogger? logger, string? subjectId, EventId eventId, string outcome, string reason,
         LogLevel level = LogLevel.Information, HttpContext? httpContext = null) =>
-        EmitAuditEvent(logger, NormalizeUserId(subjectId), eventId, outcome, reason, level, TryGetScopedLog(httpContext));
+        EmitAuditEvent(logger, NormalizeUserId(subjectId), new ScopeEvent(eventId, outcome, reason), level, TryGetScopedLog(httpContext));
 
     /// <summary>Logs a correlated sign-in failure warning with subject, stage, reason, and attempt count without credentials or PII.</summary>
     public static void LogSignInFailure(ILogger? logger, string? subjectId, string stage, string reason,
         int failedAttempts = 0, HttpContext? httpContext = null) =>
-        EmitAuditEvent(logger, NormalizeUserId(subjectId), HostingLogEvents.IdentitySignInFailed, "failed", reason,
-            LogLevel.Warning, TryGetScopedLog(httpContext), stage, failedAttempts);
+        EmitAuditEvent(logger, NormalizeUserId(subjectId), new ScopeEvent(HostingLogEvents.IdentitySignInFailed, "failed", reason),
+            LogLevel.Warning, TryGetScopedLog(httpContext), (stage, failedAttempts));
 
     /// <summary>Logs a correlated sign-in failure warning for a principal using <see cref="AuthenticationClaimConfig"/>.</summary>
     public static void LogSignInFailure(ILogger? logger, ClaimsPrincipal? principal, AuthenticationClaimConfig? claimConfig,
         string stage, string reason, int failedAttempts = 0, HttpContext? httpContext = null) =>
         LogSignInFailure(logger, ExtractSubject(principal, claimConfig), stage, reason, failedAttempts, httpContext);
 
-    internal static void EmitAuditEvent(ILogger? logger, string? userId, EventId eventId,
-        string outcome, string reason, LogLevel level, IScopedLog? scopedLog, string? stage = null, int failedAttempts = 0)
+    internal static void EmitAuditEvent(ILogger? logger, string? userId, ScopeEvent scopeEvent,
+        LogLevel level, IScopedLog? scopedLog, (string Stage, int? Attempts)? failure = null, bool userIdUnavailable = false)
     {
-        string? traceId;
+        var captureFailed = userIdUnavailable || failure is { Attempts: null };
+        var traceId = GetCurrentW3CTraceId();
         string? correlationId = null;
-        if (scopedLog == null)
-        {
-            traceId = GetCurrentW3CTraceId();
-        }
-        else
+        if (scopedLog != null)
         {
             try
             {
@@ -77,40 +74,57 @@ public static class AuthAuditLogging
             }
             catch (Exception)
             {
-                traceId = GetCurrentW3CTraceId();
+                captureFailed = true;
             }
 
             try
             {
-                var scopeEvent = new ScopeEvent(eventId, outcome, reason);
-                scopedLog.WithEvent(scopeEvent);
-                if (!string.IsNullOrEmpty(userId))
-                    ScopeStates.GetValue(scopedLog, static _ => new AuditScopeState()).RecordUserId(scopedLog, userId);
-                if (stage != null && ReferenceEquals(scopedLog.Event, scopeEvent))
-                {
-                    scopedLog.Add("IdentitySignInFailureStage", stage);
-                    if (failedAttempts > 0)
-                        scopedLog.Add("IdentityAccessFailedCount", failedAttempts);
-                }
+                RecordScope(scopedLog, scopeEvent, userId, failure);
             }
             catch (Exception)
             {
-                // An optional diagnostic sink must not interrupt authentication, recovery, or revocation handling.
-                TryMarkCaptureUnavailable(scopedLog);
+                captureFailed = true;
             }
         }
 
-        if (logger?.IsEnabled(level) != true)
+        try
+        {
+            if (logger == null || !logger.IsEnabled(level))
+                return;
+
+            var (eventId, outcome, reason) = scopeEvent;
+            var subject = userIdUnavailable ? "unavailable" : userId ?? "unknown";
+            if (failure is { } signIn)
+                logger.Log(level, eventId,
+                    "Identity sign-in {EventOutcome} ({EventReason}) for user {UserId} at stage {SignInStage} (FailedAttempts={AccessFailedCount}); trace {TraceId}; correlation {CorrelationId}",
+                    outcome, reason, subject, signIn.Stage, signIn.Attempts, traceId, correlationId);
+            else
+                logger.Log(level, eventId,
+                    "Identity event {EventOutcome} ({EventReason}) for user {UserId}; trace {TraceId}; correlation {CorrelationId}",
+                    outcome, reason, subject, traceId, correlationId);
+        }
+        catch (Exception)
+        {
+            captureFailed = true;
+        }
+        finally
+        {
+            if (captureFailed && scopedLog != null)
+                TryMarkCaptureUnavailable(scopedLog);
+        }
+    }
+
+    private static void RecordScope(IScopedLog log, ScopeEvent scopeEvent, string? userId, (string Stage, int? Attempts)? failure)
+    {
+        log.WithEvent(scopeEvent);
+        if (!string.IsNullOrEmpty(userId))
+            ScopeStates.GetValue(log, static _ => new AuditScopeState()).RecordUserId(log, userId);
+        if (failure is not { } signIn || !ReferenceEquals(log.Event, scopeEvent))
             return;
 
-        if (stage != null)
-            logger.Log(level, eventId,
-                "Identity sign-in {EventOutcome} ({EventReason}) for user {UserId} at stage {SignInStage} (FailedAttempts={AccessFailedCount}); trace {TraceId}; correlation {CorrelationId}",
-                outcome, reason, userId ?? "unknown", stage, failedAttempts, traceId, correlationId);
-        else
-            logger.Log(level, eventId,
-                "Identity event {EventOutcome} ({EventReason}) for user {UserId}; trace {TraceId}; correlation {CorrelationId}",
-                outcome, reason, userId ?? "unknown", traceId, correlationId);
+        log.Add("IdentitySignInFailureStage", signIn.Stage);
+        if (signIn.Attempts is > 0)
+            log.Add("IdentityAccessFailedCount", signIn.Attempts.Value);
     }
 
     internal static string? NormalizeUserId(string? userId) => string.IsNullOrWhiteSpace(userId) ? null : userId;
@@ -123,7 +137,7 @@ public static class AuthAuditLogging
         }
         catch (Exception)
         {
-            return ScopeContext.Log;
+            return null;
         }
     }
 
@@ -152,12 +166,14 @@ public static class AuthAuditLogging
             ? traceId.ToString()
             : null;
 
-    private static void TryMarkCaptureUnavailable(IScopedLog scopedLog)
+    internal static void TryMarkCaptureUnavailable(IScopedLog scopedLog, CancellationToken requestAborted = default)
     {
         try { scopedLog.Add("IdentityAuditCaptureUnavailable", true); }
+        catch (OperationCanceledException) when (requestAborted.IsCancellationRequested) { throw; }
         catch (Exception) { /* Best-effort diagnostic marker; ignore sink failures. */ }
 
         try { scopedLog.AddWarning("Authentication audit capture on the request scope failed."); }
+        catch (OperationCanceledException) when (requestAborted.IsCancellationRequested) { throw; }
         catch (Exception) { /* Best-effort diagnostic warning; ignore sink failures. */ }
     }
 }

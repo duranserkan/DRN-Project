@@ -15,7 +15,7 @@
 
 > Practical, effective testing helpers with data attributes, test context, and container orchestration for unit and integration tests.
 
-SharedKernel classification analyzers also cover test models. Classify credential properties with `[Sensitive]`, personal data with `[Personal]`, and reviewed operational false positives with `[Sensitive(false)]`. Keep intentional runtime-fallback fixtures under narrow, explained diagnostic suppressions. Container credential getters are classified, and dependency-launch logs omit the container graph while retaining redacted connection entries under `Dependencies`.
+SharedKernel checks test models for unclassified data. Use `[Sensitive]` for secrets, `[Personal]` for personal data and `[Sensitive(false)]` only for reviewed false positives.
 
 ## TL;DR
 
@@ -156,7 +156,7 @@ Choose the smallest context the test needs. Both contexts implement `IKeyedServi
 | Settings/data files | `GetSettingsPath()`, `GetSettingsData()`, `GetData()` | Same |
 | Temporary directory | `GetTempPath()` or `MethodContext.GetTempPath()` | Same |
 | Attribute registration validation | `ValidateServicesAsync(ignore: ...)` | `ValidateServicesAsync()` |
-| PostgreSQL and RabbitMQ | None | [ContainerContext](#containercontext) |
+| PostgreSQL, RabbitMQ and Mailpit | None | [ContainerContext](#containercontext) |
 | Hosted applications | None | [ApplicationContext](#applicationcontext) |
 | Flurl request mocking | None | [FlurlHttpTest](#flurlhttptest-integration) |
 | One-time startup jobs | None | Runs `ITestStartupJob` implementations |
@@ -202,7 +202,7 @@ Binding starts the shared PostgreSQL container on demand and injects named conne
 
 ### RabbitMQ Container
 
-You can start a RabbitMQ container for testing message queue integrations:
+Start RabbitMQ with `RabbitMQContext.StartAsync()`. Neither client creation nor PostgreSQL binding starts it.
 
 ```csharp
 [Fact]
@@ -217,20 +217,22 @@ public async Task RabbitMQ_Integration_Test()
 
 ### Mailpit inbox
 
-Call `await context.ContainerContext.Mailpit.StartAsync()` before creating the test host. Each call creates an isolated inbox on dynamically allocated loopback ports and configures the test host's `Smtp` section with `noreply@localhost` as the sender. The test context owns container disposal. Use a local Docker engine for loopback access.
+Start an isolated inbox before creating the test host. Mailpit uses dynamic loopback ports by default and requires a local Docker engine. The test context configures `Smtp` with `noreply@localhost` as the sender and disposes the container.
 
-After triggering delivery, inspect the captured message:
+For queued mail, wait for the expected message before reading its body.
 
 ```csharp
-var summary = (await inbox.GetMessagesAsync()).Single();
+var inbox = await context.ContainerContext.Mailpit.StartAsync();
+// Create the host and trigger delivery here.
+var summary = await inbox.WaitForMessageAsync(
+    mail => mail.Subject == expectedSubject, TimeSpan.FromSeconds(10));
 (summary.From?.Address).Should().Be("noreply@localhost");
 var message = await inbox.GetMessageAsync(summary.Id);
 message.To.Single().Address.Should().Be(expectedRecipient);
-message.Subject.Should().Be(expectedSubject);
 await inbox.ClearAsync();
 ```
 
-`GetMessagesAsync(start, limit)` pages through newest-first summaries. `WaitForMessageAsync(matches, timeout, cancellationToken)` polls across summary pages until a message matches or the deadline expires. Full messages expose `Html` and `Text`. `ClearAsync()` removes every message in that inbox. The default image is `axllent/mailpit:v1.34.1`, pinned by multi-platform digest. Supply a matching `Digest` when overriding the image or tag.
+`GetMessagesAsync(start, limit)` lists summaries newest first. Inbox requests bypass proxies and time out after ten seconds. Full messages expose `Html` and `Text`. For Bcc-only mail, `To` is empty. `ClearAsync()` deletes all messages in the inbox.
 
 ### Advanced Container Configuration
 
@@ -297,7 +299,7 @@ or infrastructure module, then use `EnsureDatabaseAsync` to create the schema di
 
 ### Multi-Program Test Support Assemblies
 
-Keep reusable test host programs in an SDK Web support project with `IsTestProject=false`, such as `DRN.Test.Utils`. Keep assertions in `DRN.Test.Integration`. Do not define custom hosted entry points inside the MTP test executable.
+Keep reusable test host programs in a separate Web SDK project with `IsTestProject=false`. Reference it from the Microsoft Testing Platform (MTP) test executable.
 
 `DrnWebApplicationFactory<TProgram>` resolves secondary `IDrnProgram` entry points in support assemblies. Programs that meet its type constraints can be hosted with `CreateClientAsync<TProgram>()`.
 
@@ -487,24 +489,23 @@ pass a real helper to the optional compatibility parameters. Those overrides sti
 
 ## Local Development Experience
 
-Hosted applications can use `LaunchExternalDependenciesAsync` to provision local PostgreSQL and optionally Mailpit. Set `ExternalDependencyLaunchOptions.MailpitContainerSettings` to opt in. Set `SmtpHostPort` and `WebHostPort` for stable ports. The launcher reuses the inbox, configures local SMTP and logs the Web UI root. It honors the same Development, launch flag, test context and temporary application checks as PostgreSQL.
+`LaunchExternalDependenciesAsync` starts local PostgreSQL. Set `ExternalDependencyLaunchOptions.MailpitContainerSettings` to reuse a Mailpit inbox and configure local SMTP. A blank `Smtp:FromAddress` defaults to `noreply@localhost`. Set `SmtpHostPort` and `WebHostPort` for stable ports. The launch result exposes `MailpitWebAddress`.
 
 ### Setup
 
-To use this feature in your main application (not in test projects), you must add a reference to `DRN.Framework.Testing` that is **only active in Debug configuration**. This prevents test dependencies from leaking into production builds.
+Reference the testing package only in Debug builds of the host.
 
 ```xml
 <ItemGroup Condition="'$(Configuration)' == 'Debug'">
-    <ProjectReference Include="..\DRN.Framework.Testing\DRN.Framework.Testing.csproj" />
+    <PackageReference Include="DRN.Framework.Testing" Version="0.11.0" />
 </ItemGroup>
 ```
 
 ### LaunchExternalDependenciesAsync
 
-This extension method on `WebApplicationBuilder` launches Postgres Testcontainers when the application starts in a development environment and the launch feature is enabled.
+Call the extension from `DrnProgramActions.ApplicationBuilderCreatedAsync`.
 
 ```csharp
-// In your DrnProgramActions implementation (e.g., SampleProgramActions.cs)
 #if DEBUG
 public override async Task ApplicationBuilderCreatedAsync<TProgram>(
     TProgram program, WebApplicationBuilder builder,
@@ -586,9 +587,9 @@ Usually set by `appsettings.Development.json`, environment variables, or config 
 
 #### Container Defaults
 
-Each settings instance captures the process image defaults at construction. Cloning PostgreSQL settings preserves that snapshot, including its image pin. Explicit digests use the OCI `algorithm:encoded` format. SHA-256 requires 64 lowercase hexadecimal characters and SHA-512 requires 128.
+Blank image names and versions use the defaults in effect when you created the settings. PostgreSQL clones keep the same defaults and image pin. To pin a custom image or tag, set `Digest` on the instance or update `DefaultDigest` with the static defaults. Use OCI `algorithm:encoded` format with 64 lowercase hexadecimal digits for SHA-256 or 128 for SHA-512.
 
-PostgreSQL and RabbitMQ container usernames, and generated test usernames, carry personal-data classification for diagnostics. Container `HasUsername` flags remain visible as configuration-presence metadata.
+DRN scoped logs redact test credentials and container connection strings. `HasUsername` remains visible.
 
 PostgreSQL defaults used by `ContainerContext.Postgres` and `LaunchExternalDependencies`:
 
@@ -601,8 +602,6 @@ PostgreSQL defaults used by `ContainerContext.Postgres` and `LaunchExternalDepen
 | `Database` | `"drn"` |
 | `Username` | `"drn"` |
 
-The default image/tag pair is resolved with `DefaultDigest`. Per-instance custom image tags remain tag-based unless `Digest` is supplied. When replacing the static image/version defaults, set a matching `DefaultDigest` to pin that new pair.
-
 RabbitMQ defaults used when a test explicitly calls `RabbitMQContext.StartAsync()`:
 
 | Property | Default |
@@ -613,8 +612,6 @@ RabbitMQ defaults used when a test explicitly calls `RabbitMQContext.StartAsync(
 | `Username` | unset |
 | `Password` | unset |
 
-The default image/tag pair is resolved with `DefaultDigest`. Set `Digest` when a custom RabbitMQ image must also be immutable. RabbitMQ is explicit: it is not started by `CreateClientAsync`, `BindExternalDependenciesAsync`, or PostgreSQL binding.
-
 Mailpit defaults used when a test explicitly calls `ContainerContext.Mailpit.StartAsync()`:
 
 | Property | Default |
@@ -623,8 +620,6 @@ Mailpit defaults used when a test explicitly calls `ContainerContext.Mailpit.Sta
 | `DefaultVersion` | `"v1.34.1"` |
 | `DefaultDigest` | `"sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d"` |
 | `SmtpHostPort`, `WebHostPort` | `0` (dynamic loopback port) |
-
-The default image/tag pair is resolved with `DefaultDigest`. Set `Digest` when a custom Mailpit image must also be immutable.
 
 ### Test Isolation Settings
 
@@ -729,7 +724,7 @@ See [QuickStart: Advanced](#quickstart-advanced) for inline values combined with
 For pure unit tests that do not need container orchestration or full application startup, use the corresponding **Unit**
 attributes. Request `DrnTestContextUnit` only when the test needs its configuration, data, DI, temp-path, or metadata services.
 
-The [attribute matrix](#data-attributes) lists unit variants. The [context comparison](#drntestcontext) lists their capabilities. In this repository, use `DrnTestContextUnit` in `DRN.Test.Unit` and keep full `DrnTestContext` coverage in `DRN.Test.Integration`.
+Compare [data attributes](#data-attributes) and [test contexts](#drntestcontext).
 
 ### Test Consolidation
 
@@ -985,19 +980,12 @@ Use an optional `xunit.runner.json` to configure xUnit diagnostics and paralleli
 
 ### MTP Execution
 
-Run test projects directly with Microsoft Testing Platform (MTP). Do not use `.slnx` for test execution. Repository contributors run unit and analyzer tests before integration tests, and execute these commands only when authorized.
-
-```bash
-dotnet run --project DRN.Test.Unit/DRN.Test.Unit.csproj
-dotnet run --project DRN.Test.Analyzer/DRN.Test.Analyzer.csproj
-dotnet run --project DRN.Test.Integration/DRN.Test.Integration.csproj
-```
-
-See [Multi-Program Test Support Assemblies](#multi-program-test-support-assemblies) for hosted entry-point placement.
+Run each test project as an executable with Microsoft Testing Platform (MTP). Keep hosted entry points in a [support assembly](#multi-program-test-support-assemblies).
 
 ## Example Test Project .csproj File
 
-This .NET 11 project consumes the testing package and xUnit MTP runner. It requires the .NET 11 SDK. Repository contributors may use the sibling project reference instead. Examples involving Sample or Nexus types also require references to those applications and their namespaces.
+Use the .NET 11 SDK and the xUnit MTP runner. Reference the applications you test.
+
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
 
@@ -1012,8 +1000,8 @@ This .NET 11 project consumes the testing package and xUnit MTP runner. It requi
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="DRN.Framework.Testing" Version="0.10.0" />
-        <PackageReference Include="xunit.v3.mtp-v2" Version="4.0.0" />
+        <PackageReference Include="DRN.Framework.Testing" Version="0.11.0" />
+        <PackageReference Include="xunit.v3.mtp-v2" Version="4.0.4" />
     </ItemGroup>
 
     <ItemGroup>

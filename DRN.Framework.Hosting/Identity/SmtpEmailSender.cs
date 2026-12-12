@@ -23,7 +23,7 @@ public sealed class SmtpDeliveryException : InvalidOperationException
 }
 
 internal sealed class SmtpEmailSender(SmtpEmailSettings settings, IHttpContextAccessor? httpContext = null,
-    CancellationToken applicationStopping = default, IOptions<IdentityConfirmationOptions>? confirmationOptions = null) : IEmailSender
+    IOptions<IdentityConfirmationOptions>? confirmationOptions = null, CancellationToken applicationStopping = default) : IEmailSender
 {
     private const int DefaultDeliveryTimeoutMilliseconds = 30_000;
 

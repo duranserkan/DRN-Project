@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Xml.Linq;
 using DRN.Framework.Testing.Contexts.Mailpit;
 using DRN.Framework.Hosting.DrnProgram;
+using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Authentication.BearerToken;
@@ -35,35 +36,29 @@ public abstract class AuthenticationHelper
         TestUserCredentials credentials,
         AuthenticationEndpoints endpoints)
     {
-        var registerRequest = new RegisterRequest
-        {
-            Email = $"{credentials.Username}@example.com",
-            Password = credentials.Password
-        };
-
-        var token = await GetAccessTokenAsync(client, registerRequest, endpoints);
+        var token = await GetAccessTokenAsync(client, credentials, endpoints);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
         return new AuthenticatedUserModel
         {
-            Email = registerRequest.Email,
+            Email = credentials.EmailAddress,
             Username = credentials.Username,
             Password = credentials.Password,
             Token = token
         };
     }
 
-    public static async Task<string> GetAccessTokenAsync(HttpClient client, RegisterRequest registerRequest, AuthenticationEndpoints endpoints)
+    public static async Task<string> GetAccessTokenAsync(HttpClient client, TestUserCredentials credentials, AuthenticationEndpoints endpoints)
     {
         if (string.IsNullOrWhiteSpace(endpoints.TwoFactorAuthUrl))
             throw ExceptionFor.Validation($"{nameof(endpoints.TwoFactorAuthUrl)} can not be null or whitespace");
 
-        await RegisterUserAsync(client, registerRequest, endpoints);
+        await RegisterUserAsync(client, credentials, endpoints);
 
         var setupLoginResponse = await client.PostAsJsonAsync(endpoints.LoginUrl, new LoginRequest
         {
-            Email = registerRequest.Email,
-            Password = registerRequest.Password
+            Email = credentials.EmailAddress,
+            Password = credentials.Password
         });
         setupLoginResponse.StatusCode.Should().Be(HttpStatusCode.OK);
 
@@ -91,8 +86,8 @@ public abstract class AuthenticationHelper
         client.DefaultRequestHeaders.Authorization = null;
         var loginResponse = await client.PostAsJsonAsync(endpoints.LoginUrl, new LoginRequest
         {
-            Email = registerRequest.Email,
-            Password = registerRequest.Password,
+            Email = credentials.EmailAddress,
+            Password = credentials.Password,
             TwoFactorCode = TotpUtils.GenerateTotpCode(twoFactorResponse.SharedKey)
         });
         loginResponse.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -104,31 +99,34 @@ public abstract class AuthenticationHelper
         return tokenResponse.AccessToken;
     }
 
-    public static async Task RegisterUserAsync(HttpClient client, RegisterRequest registerRequest, AuthenticationEndpoints endpoints)
+    public static async Task RegisterUserAsync(HttpClient client, TestUserCredentials credentials, AuthenticationEndpoints endpoints)
     {
-        using var responseMessage = await client.PostAsJsonAsync(endpoints.RegisterUrl, registerRequest);
+        var registration = new RegisterEmailRequest { Email = credentials.EmailAddress };
+        using var responseMessage = await client.PostAsJsonAsync(endpoints.RegisterUrl, registration);
         responseMessage.StatusCode.Should().Be(HttpStatusCode.OK);
-        var summary = await WaitForRegistrationEmailAsync(endpoints.Inbox, registerRequest.Email);
+        var summary = await WaitForRegistrationEmailAsync(endpoints.Inbox, registration.Email);
         var mail = await endpoints.Inbox.GetMessageAsync(summary.Id);
         var body = XElement.Parse($"<body>{mail.Html}</body>");
         var link = new Uri(body.Descendants("a").Single().Attribute("href")!.Value);
         using var confirmed = await client.GetAsync(link.PathAndQuery);
         confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
-        if (endpoints.ResetUrl != null)
-            await SetPasswordFromInboxAsync(client, endpoints.Inbox, endpoints.ResetUrl, registerRequest);
+        using var beforeSetup = await client.PostAsJsonAsync(endpoints.LoginUrl,
+            new LoginRequest { Email = registration.Email, Password = credentials.Password });
+        beforeSetup.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        await SetPasswordFromInboxAsync(client, endpoints.Inbox, endpoints.ResetUrl, credentials);
     }
 
-    internal static async Task SetPasswordFromInboxAsync(HttpClient client, MailpitInbox inbox, string resetUrl, RegisterRequest registration)
+    internal static async Task SetPasswordFromInboxAsync(HttpClient client, MailpitInbox inbox, string resetUrl, TestUserCredentials credentials)
     {
         var summary = await inbox.WaitForMessageAsync(item => item.Subject == "Reset your password" &&
-            item.To.Any(recipient => recipient.Address == registration.Email), TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            item.To.Any(recipient => recipient.Address == credentials.EmailAddress), TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         var message = await inbox.GetMessageAsync(summary.Id);
         const string prefix = "Please reset your password using the following code: ";
         message.Html.Should().StartWith(prefix);
         var code = message.Html[prefix.Length..].Split('.')[0];
         using var reset = await client.PostAsJsonAsync(resetUrl, new ResetPasswordRequest
         {
-            Email = registration.Email, NewPassword = registration.Password, ResetCode = code
+            Email = credentials.EmailAddress, NewPassword = credentials.Password, ResetCode = code
         });
         reset.StatusCode.Should().Be(HttpStatusCode.OK);
     }
@@ -139,5 +137,5 @@ public abstract class AuthenticationHelper
 }
 
 public record AuthenticationEndpoints(MailpitInbox Inbox, string LoginUrl, string RegisterUrl,
-    [property: Sensitive(false, Justification = "Two-factor authentication endpoint URL, not credential material.")] string? TwoFactorAuthUrl = null,
-    string? ResetUrl = null);
+    [property: Sensitive(false, Justification = "Two-factor authentication endpoint URL, not credential material.")] string TwoFactorAuthUrl,
+    string ResetUrl);

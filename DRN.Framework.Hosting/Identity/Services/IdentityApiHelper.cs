@@ -17,6 +17,21 @@ public static class IdentityApiHelper
     public static bool IsValidEmail([NotNullWhen(true)] string? email) =>
         email is { Length: > 0 and <= MaxEmailLength } && IdentityEmailAddressAttribute.HasValidFormat(email);
 
+    public static bool IsValidAccountEmail(string email, IdentityOptions options) =>
+        IsValidEmail(email) && (string.IsNullOrEmpty(options.User.AllowedUserNameCharacters) ||
+                                email.All(options.User.AllowedUserNameCharacters.Contains));
+
+    /// <summary>Builds a public registration result without revealing whether an identifier is taken.</summary>
+    public static IdentityResult GetPublicRegistrationResult(IdentityResult result, IdentityErrorDescriber errors, string email)
+    {
+        if (result.Succeeded || !result.Errors.Any()) return result;
+
+        var duplicateEmail = errors.DuplicateEmail(email).Code;
+        var duplicateName = errors.DuplicateUserName(email).Code;
+        var visible = result.Errors.Where(error => error.Code != duplicateEmail && error.Code != duplicateName).ToArray();
+        return visible.Length == 0 ? IdentityResult.Success : IdentityResult.Failed(visible);
+    }
+
     internal static IResult CreateEmailAdmissionResult(IdentityEmailAdmission admission) => admission switch
     {
         IdentityEmailAdmission.Acknowledged => TypedResults.Ok(),
@@ -32,30 +47,11 @@ public static class IdentityApiHelper
 
     public static ValidationProblem CreateValidationProblem(IdentityResult result)
     {
-        // We expect a single error code and description in the normal case.
-        // This could be golfed with GroupBy and ToDictionary, but perf! :P
         Debug.Assert(!result.Succeeded);
-        var errorDictionary = new Dictionary<string, string[]>(1);
-
-        foreach (var error in result.Errors)
-        {
-            string[] newDescriptions;
-
-            if (errorDictionary.TryGetValue(error.Code, out var descriptions))
-            {
-                newDescriptions = new string[descriptions.Length + 1];
-                Array.Copy(descriptions, newDescriptions, descriptions.Length);
-                newDescriptions[descriptions.Length] = error.Description;
-            }
-            else
-            {
-                newDescriptions = [error.Description];
-            }
-
-            errorDictionary[error.Code] = newDescriptions;
-        }
-
-        return TypedResults.ValidationProblem(errorDictionary);
+        var errors = result.Errors
+            .GroupBy(error => error.Code, error => error.Description)
+            .ToDictionary(group => group.Key, group => group.ToArray());
+        return TypedResults.ValidationProblem(errors);
     }
 
     public static async Task<InfoResponse> CreateInfoResponseAsync<TUser>(TUser user, UserManager<TUser> userManager)

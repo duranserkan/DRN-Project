@@ -26,7 +26,7 @@ internal sealed class IdentityConfirmationViews(IOptions<IdentityConfirmationOpt
 
         var maxQuality = accepted.Max(media => media.Quality.GetValueOrDefault(1));
         return accepted.Any(media =>
-            media.Quality.GetValueOrDefault(1) == maxQuality &&
+            media.Quality.GetValueOrDefault(1) >= maxQuality &&
             media.MediaType.Equals("text/html", StringComparison.OrdinalIgnoreCase))
             ? views
             : null;

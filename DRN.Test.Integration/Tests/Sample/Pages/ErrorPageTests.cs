@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.Endpoints;
+using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
 using DRN.Framework.Hosting.Utils.Vite;
 using DRN.Test.Integration.Helpers;
@@ -199,7 +200,7 @@ public class ErrorPageTests
         var registerRoute = Get.Endpoint.User.Identity.RegisterController.Register.RoutePattern;
         registerRoute.Should().NotBeNullOrWhiteSpace();
         var registerPath = pathBase + "/" + registerRoute.TrimStart('/');
-        var invalidRegistration = new RegisterRequest { Email = "invalid-email", Password = "Unused-password-123!" };
+        var invalidRegistration = new RegisterEmailRequest { Email = "invalid-email" };
         using var jsonRequest = new HttpRequestMessage(HttpMethod.Post, registerPath);
         jsonRequest.Content = JsonContent.Create(invalidRegistration);
         jsonRequest.Headers.Accept.ParseAdd("application/json");

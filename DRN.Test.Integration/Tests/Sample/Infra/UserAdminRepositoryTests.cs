@@ -198,6 +198,51 @@ public class UserAdminRepositoryTests
 
     [Theory]
     [DataInline]
+    public async Task Concurrent_Confirmations_Should_Accept_The_Same_Token_Only_Once(DrnTestContext context)
+    {
+        context.ServiceCollection.AddSampleInfraServices();
+        context.ServiceCollection.AddDataProtection().UseEphemeralDataProtectionProvider();
+        new IdentityBuilder(typeof(SampleUser), context.ServiceCollection).AddDefaultTokenProviders();
+        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+
+        var email = CredentialsProvider.GenerateCredentials().EmailAddress;
+        var account = new SampleUser { UserName = email, Email = email };
+        string code;
+        using (var seed = context.CreateScope())
+        {
+            var users = seed.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            (await users.CreateAsync(account)).Succeeded.Should().BeTrue();
+            code = await users.GenerateEmailConfirmationTokenAsync(account);
+        }
+
+        using var first = context.CreateScope();
+        using var second = context.CreateScope();
+        var firstUser = (await first.ServiceProvider.GetRequiredService<UserManager<SampleUser>>().FindByIdAsync(account.Id))!;
+        var secondUser = (await second.ServiceProvider.GetRequiredService<UserManager<SampleUser>>().FindByIdAsync(account.Id))!;
+        firstUser.EmailConfirmed.Should().BeFalse();
+        secondUser.EmailConfirmed.Should().BeFalse();
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<IdentityResult> ConfirmAsync(IServiceProvider services, SampleUser user)
+        {
+            var admins = services.GetRequiredService<IUserAdminRepository>();
+            await start.Task;
+            return await admins.ConfirmRegistrationAsync(user, code);
+        }
+
+        var firstAttempt = ConfirmAsync(first.ServiceProvider, firstUser);
+        var secondAttempt = ConfirmAsync(second.ServiceProvider, secondUser);
+        start.SetResult();
+        var results = await Task.WhenAll(firstAttempt, secondAttempt);
+
+        results.Should().ContainSingle(result => result.Succeeded);
+        using var verify = context.CreateScope();
+        var persisted = await verify.ServiceProvider.GetRequiredService<UserManager<SampleUser>>().FindByIdAsync(account.Id);
+        persisted!.EmailConfirmed.Should().BeTrue();
+        persisted.SecurityStamp.Should().NotBe(account.SecurityStamp);
+    }
+
+    [Theory]
+    [DataInline]
     public async Task ConfirmRegistrationAsync_Should_Clear_Unconfirmed_Claims_Preserve_Roles_And_Reject_Already_Confirmed_User(
         DrnTestContext context)
     {

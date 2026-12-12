@@ -100,6 +100,8 @@ public sealed record MfaClaimConfig
         return hash.ToHashCode();
     }
 
+    [SuppressMessage("SonarQube", "S3236",
+        Justification = "Invalid entries must identify the caller's acceptedValues or trustedIssuers parameter. CallerArgumentExpression would report the loop variable value.")]
     private static string[] NormalizeDistinct(IEnumerable<string> values, string paramName)
     {
         List<string> result = [];

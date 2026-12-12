@@ -91,6 +91,7 @@ public abstract class DrnContextIdentity<TContext, TUser> : IdentityDbContext<TU
 
         this.ModelCreatingDefaults(builder);
         builder.Entity<TUser>().ToTable("users");
+        builder.Entity<TUser>().HasIndex(user => user.NormalizedEmail).IsUnique();
         builder.Entity<IdentityUserToken<string>>().ToTable("user_tokens");
         builder.Entity<IdentityUserLogin<string>>().ToTable("user_logins");
         builder.Entity<IdentityUserClaim<string>>().ToTable("user_claims");

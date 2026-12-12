@@ -6,8 +6,8 @@ using DRN.Framework.Hosting.DrnProgram.Configurators;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
-using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth;
+using DRN.Framework.Utils.Auth.MFA;
 using DRN.Test.Utils.Hosting;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
@@ -94,90 +94,124 @@ public class DrnProgramBaseCompositionTests
         }
     }
 
-    [Theory]
-    [DataInlineUnit(false, false, "Custom.DisabledScheme")]
-    [DataInlineUnit(true, false, "Custom.ConfirmedOnlyScheme")]
-    [DataInlineUnit(false, true, "Custom.MfaOnlyScheme")]
-    [DataInlineUnit(true, true, "Custom.ApiScheme")]
-    public void ConfigureIdentityOptions_Should_Honor_Registration_Flags_In_AddDrnIdentity(
-        bool requireConfirmedEmail, bool enableMfaPolicies, string identityApiScheme)
+    [Fact]
+    public void AddDrnIdentity_Should_Apply_Host_And_Registration_Options_Once_And_Enforce_Secure_Defaults()
     {
-        var program = new DefaultsProgram
-        {
-            RequireConfirmedEmail = requireConfirmedEmail,
-            EnableMfaPolicies = enableMfaPolicies,
-            IdentityApiScheme = identityApiScheme
-        };
         var services = new ServiceCollection();
-        program.RegisterDrnIdentity(services);
-        using var provider = services.BuildServiceProvider();
-
-        var drnOptions = provider.GetRequiredService<IOptions<DrnIdentityOptions>>().Value;
-        drnOptions.RequireConfirmedEmail.Should().Be(requireConfirmedEmail);
-        drnOptions.EnableMfaPolicies.Should().Be(enableMfaPolicies);
-        drnOptions.IdentityApiScheme.Should().Be(identityApiScheme);
-
-        var identityOptions = provider.GetRequiredService<IOptions<IdentityOptions>>().Value;
-        identityOptions.SignIn.RequireConfirmedEmail.Should().Be(requireConfirmedEmail);
-
-        var enrollmentPolicy = provider.GetRequiredService<IOptions<AuthorizationOptions>>().Value
-            .GetPolicy(IdentityMfaPolicy.Enrollment);
-        var cookieEvents = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>()
-            .Get(IdentityConstants.ApplicationScheme).Events;
-
-        if (enableMfaPolicies)
+        var hostCalls = 0;
+        var registrationCalls = 0;
+        services.Configure<DrnIdentityOptions>(options =>
         {
-            enrollmentPolicy.Should().NotBeNull();
-            enrollmentPolicy!.AuthenticationSchemes.Should().Equal(identityApiScheme);
-        }
-        else
-            enrollmentPolicy.Should().BeNull();
-
-        var requiresCookieEvents = requireConfirmedEmail || enableMfaPolicies;
-        if (requiresCookieEvents)
-            cookieEvents.Should().BeOfType<IdentityApplicationCookieEvents>();
-        else
-            cookieEvents.Should().NotBeOfType<IdentityApplicationCookieEvents>();
-    }
-
-    [Theory]
-    [DataInlineUnit(nameof(DrnIdentityOptions.RequireConfirmedEmail))]
-    [DataInlineUnit(nameof(DrnIdentityOptions.EnableMfaPolicies))]
-    [DataInlineUnit(nameof(DrnIdentityOptions.IdentityApiScheme))]
-    public void Late_Conflicting_PostConfigure_Of_DrnIdentityOptions_Should_Fail_Validation(string mutatedProperty)
-    {
-        var program = new DefaultsProgram();
-        var services = new ServiceCollection();
-        program.RegisterDrnIdentity(services);
-        services.PostConfigure<DrnIdentityOptions>(options =>
+            hostCalls++;
+            options.EmailConfirmation.Subject = "Confirm your account";
+        });
+        services.AddDrnIdentity<IdentityUser>(options =>
         {
-            switch (mutatedProperty)
-            {
-                case nameof(DrnIdentityOptions.RequireConfirmedEmail):
-                    options.RequireConfirmedEmail = !options.RequireConfirmedEmail;
-                    break;
-                case nameof(DrnIdentityOptions.EnableMfaPolicies):
-                    options.EnableMfaPolicies = !options.EnableMfaPolicies;
-                    break;
-                case nameof(DrnIdentityOptions.IdentityApiScheme):
-                    options.IdentityApiScheme = "Late.Conflicting.Scheme";
-                    break;
-            }
+            registrationCalls++;
+            options.ConfigureIdentity = identity => identity.Password.RequiredLength = 12;
         });
         using var provider = services.BuildServiceProvider();
-
-        Action resolve = () => _ = provider.GetRequiredService<IOptions<DrnIdentityOptions>>().Value;
-        resolve.Should().Throw<OptionsValidationException>()
-            .WithMessage($"*{mutatedProperty}*cannot be changed after AddDrnIdentity*");
+        var options = provider.GetRequiredService<IOptions<IdentityOptions>>().Value;
+        options.SignIn.RequireConfirmedEmail.Should().BeTrue();
+        options.User.RequireUniqueEmail.Should().BeTrue();
+        options.Password.RequiredLength.Should().Be(12);
+        provider.GetRequiredService<IOptions<IdentityConfirmationOptions>>().Value.Subject.Should().Be("Confirm your account");
+        provider.GetRequiredService<IOptions<AuthorizationOptions>>().Value.GetPolicy(IdentityMfaPolicy.Enrollment)
+            .Should().NotBeNull();
+        provider.GetRequiredService<IOptions<SecurityStampValidatorOptions>>().Value.OnRefreshingPrincipal.Should().NotBeNull();
+        var events = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>()
+            .Get(IdentityConstants.ApplicationScheme).Events;
+        events.Should().BeOfType<IdentityApplicationCookieEvents>().Which.EnforceFixedMfaDeadline.Should().BeTrue();
+        hostCalls.Should().Be(1);
+        registrationCalls.Should().Be(1);
     }
 
-    [Fact]
-    public void AddDrnIdentity_Should_Reject_DI_Activated_Identity_Options_Configurators()
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Standalone_Identity_Should_Restrict_Pending_Accounts_To_Their_Own_Policy(bool mandatory)
     {
-        var diActivatedServices = new ServiceCollection();
-        diActivatedServices.AddSingleton<IConfigureOptions<DrnIdentityOptions>, CustomIdentityOptionsConfigurator>();
-        Action diActivated = () => diActivatedServices.AddDrnIdentity<IdentityUser>();
-        diActivated.Should().Throw<InvalidOperationException>().WithMessage("*DI-activated IConfigureOptions<DrnIdentityOptions>*");
+        var services = new ServiceCollection();
+        services.AddDrnIdentity<IdentityUser>();
+        services.AddAuthorization(options =>
+        {
+            options.AddPolicy("members", policy => policy.RequireRole("member"));
+            if (mandatory) return;
+            options.DefaultPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+            options.FallbackPolicy = options.DefaultPolicy;
+        });
+        using var provider = services.BuildServiceProvider();
+        var authorization = provider.GetRequiredService<IAuthorizationService>();
+        var policies = provider.GetRequiredService<IAuthorizationPolicyProvider>();
+        var ordinary = await policies.GetDefaultPolicyAsync();
+        var fallback = await policies.GetFallbackPolicyAsync();
+        var role = new AuthorizationPolicyBuilder().RequireRole("member").Build();
+        var identity = new ClaimsIdentity([
+            new Claim(ClaimTypes.NameIdentifier, "account"), new Claim(ClaimTypes.Role, "member")
+        ], IdentityConstants.ApplicationScheme);
+        var user = new ClaimsPrincipal(identity);
+        (await authorization.AuthorizeAsync(user, null, ordinary)).Succeeded.Should().Be(!mandatory);
+        foreach (var state in new[] { MfaClaimValues.MfaInProgress, MfaClaimValues.MfaSetupRequired })
+        {
+            var pending = new Claim(ClaimTypes.AuthenticationMethod, state);
+            identity.AddClaim(pending);
+            (await authorization.AuthorizeAsync(user, null, ordinary)).Succeeded.Should().BeFalse();
+            (await authorization.AuthorizeAsync(user, null, fallback!)).Succeeded.Should().BeFalse();
+            (await authorization.AuthorizeAsync(user, null, role)).Succeeded.Should().BeFalse();
+            (await authorization.AuthorizeAsync(user, null, "members")).Succeeded.Should().BeFalse();
+            (await authorization.AuthorizeAsync(user, null, IdentityMfaPolicy.Challenge)).Succeeded.Should()
+                .Be(state == MfaClaimValues.MfaInProgress);
+            (await authorization.AuthorizeAsync(user, null, IdentityMfaPolicy.Enrollment)).Succeeded.Should()
+                .Be(state == MfaClaimValues.MfaSetupRequired);
+            identity.RemoveClaim(identity.FindFirst(ClaimTypes.AuthenticationMethod)!);
+        }
+        identity.AddClaim(new Claim("amr", "mfa"));
+        (await authorization.AuthorizeAsync(user, null, "members")).Succeeded.Should().BeTrue();
+    }
+
+    [Theory]
+    [DataInlineUnit(false, false)]
+    [DataInlineUnit(true, false)]
+    [DataInlineUnit(false, true)]
+    [DataInlineUnit(true, true)]
+    public void Lower_Level_Identity_Registration_Should_Allow_Explicit_Policies(bool confirmedEmail, bool mfaPolicies)
+    {
+        var services = new ServiceCollection();
+        services.AddDrnIdentityApiEndpoints<IdentityUser>();
+        if (confirmedEmail)
+            services.AddConfirmedEmailAuthentication<IdentityUser>();
+        if (mfaPolicies)
+            services.AddDrnIdentityMfaPolicies("Custom.ApiScheme");
+        using var provider = services.BuildServiceProvider();
+
+        var identity = provider.GetRequiredService<IOptions<IdentityOptions>>().Value;
+        identity.User.RequireUniqueEmail.Should().BeTrue();
+        identity.SignIn.RequireConfirmedEmail.Should().Be(confirmedEmail);
+        var policy = provider.GetRequiredService<IOptions<AuthorizationOptions>>().Value.GetPolicy(IdentityMfaPolicy.Enrollment);
+        if (mfaPolicies)
+            policy!.AuthenticationSchemes.Should().Equal("Custom.ApiScheme");
+        else
+            policy.Should().BeNull();
+        var events = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>()
+            .Get(IdentityConstants.ApplicationScheme).Events;
+        (events is IdentityApplicationCookieEvents).Should().Be(confirmedEmail || mfaPolicies);
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public void Both_Identity_Registrations_Should_Reject_Nonunique_Email(bool fullRegistration)
+    {
+        var services = new ServiceCollection();
+        if (fullRegistration)
+            services.AddDrnIdentity<IdentityUser>();
+        else
+            services.AddDrnIdentityApiEndpoints<IdentityUser>();
+        services.PostConfigure<IdentityOptions>(identity => identity.User.RequireUniqueEmail = false);
+        using var provider = services.BuildServiceProvider();
+
+        Action resolve = () => _ = provider.GetRequiredService<IOptions<IdentityOptions>>().Value;
+        resolve.Should().Throw<OptionsValidationException>().WithMessage("*unique email*");
     }
 
     [Fact]
@@ -278,7 +312,7 @@ public class DrnProgramBaseCompositionTests
                 context.NewPrincipal = new ClaimsPrincipal(renewed);
             }
         };
-        new DefaultsProgram().ConfigureRenewal(options);
+        DefaultsProgram.ConfigureRenewal(options);
         var context = new SecurityStampRefreshingPrincipalContext
         {
             CurrentPrincipal = new ClaimsPrincipal(current),
@@ -321,7 +355,7 @@ public class DrnProgramBaseCompositionTests
                 return Task.CompletedTask;
             }
         };
-        new DefaultsProgram().ConfigureRenewal(options);
+        DefaultsProgram.ConfigureRenewal(options);
         var context = new SecurityStampRefreshingPrincipalContext
         {
             CurrentPrincipal = scenario == "missing-original" ? null! : new ClaimsPrincipal(Account("user")),
@@ -342,7 +376,7 @@ public class DrnProgramBaseCompositionTests
         var renewed = Account("user");
         var failure = new InvalidOperationException("consumer renewal failure");
         var options = new SecurityStampValidatorOptions { OnRefreshingPrincipal = _ => Task.FromException(failure) };
-        new DefaultsProgram().ConfigureRenewal(options);
+        DefaultsProgram.ConfigureRenewal(options);
         var context = new SecurityStampRefreshingPrincipalContext
         {
             CurrentPrincipal = new ClaimsPrincipal(original), NewPrincipal = new ClaimsPrincipal(renewed)
@@ -472,11 +506,6 @@ public class DrnProgramBaseCompositionTests
         program.RunValidateEndpoints(app, appSettings);
     }
 
-    private sealed class CustomIdentityOptionsConfigurator : IConfigureOptions<DrnIdentityOptions>
-    {
-        public void Configure(DrnIdentityOptions options) { }
-    }
-
     private sealed class FailingStartupCheck : IDrnStartupCheck
     {
         public Task ValidateAsync(CancellationToken cancellationToken = default) =>
@@ -489,10 +518,6 @@ public class DrnProgramBaseCompositionTests
         public static NLogAspNetCoreOptions LoggingOptions => NLogOptions;
         private readonly IAppSettings _settings = Substitute.For<IAppSettings>();
         public bool RenewalEnabled { get; init; } = true;
-        [Sensitive(false, Justification = "Email confirmation requirement flag, not a user's email address.")]
-        public bool RequireConfirmedEmail { get; init; } = true;
-        public bool EnableMfaPolicies { get; init; } = true;
-        public string IdentityApiScheme { get; init; } = DrnIdentityOptions.DefaultIdentityApiScheme;
         public int RenewalCalls { get; private set; }
         public AuthenticationClaimConfig? RenewalClaims { get; private set; }
         public static Task Main(string[] args) => Task.CompletedTask;
@@ -501,21 +526,13 @@ public class DrnProgramBaseCompositionTests
             services.Configure<DrnIdentityOptions>(ConfigureIdentityOptions);
             services.AddDrnIdentityApiEndpoints<IdentityUser>();
         }
-        public void RegisterDrnIdentity(IServiceCollection services)
-        {
-            services.Configure<DrnIdentityOptions>(ConfigureIdentityOptions);
-            services.AddDrnIdentity<IdentityUser>();
-        }
-        public void ConfigureRenewal(SecurityStampValidatorOptions options) =>
+        public static void ConfigureRenewal(SecurityStampValidatorOptions options) =>
             DrnSecurityConfigurator.ConfigureSecurityStampValidatorOptions(options, AuthenticationClaimConfig.Default);
         public void ConfigureMvc(IMvcBuilder builder) => ConfigureMvcBuilder(builder, _settings);
         public void ConfigureLocalization(RequestLocalizationOptions options, IAppSettings settings) =>
             ConfigureRequestLocalizationOptions(settings)(options);
         protected override void ConfigureIdentityOptions(DrnIdentityOptions options)
         {
-            options.RequireConfirmedEmail = RequireConfirmedEmail;
-            options.EnableMfaPolicies = EnableMfaPolicies;
-            options.IdentityApiScheme = IdentityApiScheme;
             options.Renewal.Enabled = RenewalEnabled;
             options.Renewal.ConfigureSecurityStampValidator = (validator, claims) =>
             {

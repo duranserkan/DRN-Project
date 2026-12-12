@@ -397,7 +397,7 @@ public class SmtpEmailDeliveryTests
         };
         var accessor = Substitute.For<IHttpContextAccessor>();
         accessor.HttpContext.Returns(httpContext);
-        var sender = new SmtpEmailSender(new SmtpEmailSettings(), accessor, lifetime.ApplicationStopping);
+        var sender = new SmtpEmailSender(new SmtpEmailSettings(), accessor, applicationStopping: lifetime.ApplicationStopping);
         Func<Task> send = () => IdentityEmailDelivery.SendAsync(httpContext,
             () => sender.SendEmailAsync("recipient@example.org", "Confirmation", "link"));
         await send.Should().ThrowAsync<OperationCanceledException>();

@@ -4,30 +4,28 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### Breaking Changes
 
-*   **Target framework**: Requires .NET 11. Analyzer and code-fix assemblies target .NET 10 for IDE host compatibility and require Roslyn 5.12.
-*   **Diagnostic IDs**: Replace `DRN0001` through `DRN0014` with `DRNENTITY001` through `DRNENTITY014` (keeping the same numbers) in `.editorconfig`, `NoWarn`, `WarningsAsErrors`, `#pragma warning`, and `SuppressMessage`.
-*   **Entity declarations and partitions**: `DRNENTITY008` requires a domain attribute with a byte-backed enum parameter instead of `[EntityType<TApp>(n)]`, `[TestEntityType(n)]`, or raw-byte wrappers. Assign each enum member its existing byte value, keep the same `TApp` partition to preserve stored IDs, and rebuild referenced domain assemblies. `DRNENTITY006` and `DRNENTITY007` now also validate concrete `IAppId` implementations in projects without entities.
-*   **Entity `ToDto()` contract**: Added `public abstract Dto ToDto()` on `SourceKnownEntity`. Override it covariantly on concrete entities to return their Contract DTO.
-*   **Data classification analyzers**: `DRNCLASSIFICATION001` through `DRNCLASSIFICATION012` run transitively on public properties, anonymous projections, dictionary captures, `IScopedLog`, and `ILogger` calls. Annotate matching properties with `[Personal]` or `[Sensitive]`. Use `[Sensitive(false)]` only after reviewing a built-in name match and confirming it is a false positive. Move matching anonymous properties to named models, and classify dictionary keys or redact sensitive logger values. See the [diagnostic guide](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md).
-*   **Application convention analyzers**: Convention diagnostics (`DRNARCHITECTURE*`, `DRNCONVENTIONINPUT*`, `DRNCONVENTIONEXCEPTION*`, `DRNDTO*`, `DRNENUM*`, `DRNOWNERSHIP*`, `DRNSTRUCTURE*`, `DRNPERSISTENCE*`, `DRNREPOSITORY*`, `DRNDEPENDENCYINJECTION*`) activate by default as warnings on `<organization>.<layer>[.<module>]` projects with matching `RootNamespace` values and fail `TreatWarningsAsErrors` builds. Align project layout, entity/contract grouping, persistence folders, and transient service lifetimes, or configure `.editorconfig` severities and `DrnConventionException` items. See `CONVENTIONS.md` and `CONVENTION-DIAGNOSTICS.md`.
-
-### Security
-
-*   **JSON integer errors**: Invalid `long` and `long?` values produce a conversion error that omits the submitted input.
+- Requires .NET 11. Analyzers and code fixes require a .NET 10 or newer host with Roslyn 5.12.
+- **Diagnostic IDs.** Update build settings and suppressions from `DRN0001` through `DRN0014` to `DRNENTITY001` through `DRNENTITY014` respectively.
+- **Entity IDs.** Replace numeric entity attributes with a domain attribute that accepts a byte-backed enum. Preserve each byte value and `TApp` partition, then rebuild referenced domain assemblies. `DRNENTITY006` and `DRNENTITY007` now check concrete `IAppId` implementations even in projects without entities.
+- **DTOs.** Override `SourceKnownEntity.ToDto()` in each concrete entity and return its specific Contract DTO.
+- **Classification.** Transitive checks cover public properties, anonymous models, dictionaries and logging calls. Annotate matching properties with `[Personal]` or `[Sensitive]`, classify dictionary keys and redact sensitive `ILogger` values. See the [diagnostic guide](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md).
+- **Project conventions.** New warnings can fail builds with `TreatWarningsAsErrors`. Match `RootNamespace` to `<organization>.<layer>[.<module>]` and review [layer references, ownership, contracts, persistence and service registration](CONVENTIONS.md).
+- **Authorization.** `DRNAUTHORIZATION001` requires a named authorization policy on every exposed Source-Known controller action and rejects `[AllowAnonymous]`.
 
 ### New Features
 
-*   **Application conventions and scaffolding** use project identity, logical folders and C# evidence for architecture, ownership, enum, persistence, repository and DI checks. Four optional MSBuild controls cover domain layout (`DrnDomainLayout`), canonical subdomains (`DrnSubdomainAlias`), Contract message mapping (`DrnContractMessage`) and exact reviewed waivers (`DrnConventionException`). Guarded code fixes and refactorings use the same conventions. See `CONVENTIONS.md` and `SCAFFOLDING.md`.
-*   **Domain and Source-Known services**: Added `IDomainService`, `ISourceKnownService<TEntity>` (including response and create-request variants), and matching `SourceKnownService` abstract base classes.
-*   **Source-Known controller authorization**: Added `DRNAUTHORIZATION001`, requiring explicit named `[Authorize(Policy = "...")]` policies on exposed Source-Known controller actions and rejecting `[AllowAnonymous]`.
-*   **Data classification and exemptions**: Added inheritable `[Sensitive]`, `[Personal]`, and `[Sensitive(false)]` attributes, project `data-classification-rules.json` catalogs, `DiagnosticNameExemption` comments, and classification code fixes.
-*   **Pagination options**: Added `PaginationOptions` and `PaginationRequest.DefaultWith(options)` for flat first-page query or JSON binding.
+- [Code fixes and scaffolding](SCAFFOLDING.md) follow project and folder conventions. Configure exceptions and mappings with `DrnDomainLayout`, `DrnSubdomainAlias`, `DrnContractMessage` and `DrnConventionException`.
+- Use `[DomainOnly]` for domain enums and `[AllowZero]` to permit a named zero value.
+- `IDomainService` identifies domain rules. `ISourceKnownService` and `SourceKnownService` support repository access, response mapping and entity creation.
+- Extend classification with `data-classification-rules.json`. Use `[Sensitive(false)]` or `DiagnosticNameExemption` comments for reviewed name matches.
+- Bind first-page query or JSON input to `PaginationOptions` and call `PaginationRequest.DefaultWith(options)`.
 
 ### Bug Fixes
 
-*   **Entity diagnostics**: `DRNENTITY002` detects collisions across transitive project references. `DRNENTITY009` and `DRNENTITY010` check constants passed through nullable numeric casts. `DRNENTITY013` reports an invalid repository initializer once. Incomplete primary-constructor base lists no longer fail analysis on derived entity attributes.
-*   **Pagination**: Refresh results detect a next page from an extra fetched row without a known total or caller hint. Null JSON `PageSize` and `PageCursor` members use defaults instead of throwing.
-*   **Path containment**: `GetPathWithinDirectory()` accepts missing child files and directories while rejecting symbolic links along existing ancestors.
+- Invalid JSON `long` and `long?` values no longer appear in conversion errors.
+- Entity diagnostics detect collisions across transitive references and invalid constants in nullable casts. Incomplete attribute declarations no longer interrupt analysis, and invalid repository initializers produce one report.
+- Refresh detects a next page without a known total. JSON `null` for `PageSize` or `PageCursor` selects the default.
+- `GetPathWithinDirectory()` allows missing children and rejects symbolic links in existing ancestors.
 
 ## Version 0.10.0
 

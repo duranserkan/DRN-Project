@@ -62,24 +62,8 @@ public class LoginWith2Fa(SignInManager<SampleUser> signInManager) : PageModel
         if (!ModelState.IsValid)
             return Page();
 
-        IdentitySignInResult result;
-        if (Login2FaModel.UseRecoveryCode)
-        {
-            result = await signInManager.TwoFactorRecoveryCodeSignInAsync(Login2FaModel.TwoFactorCode.Trim());
-        }
-        else
-        {
-            var authenticatorCode = PageModelExtensions.NormalizeAuthenticatorCode(Login2FaModel.TwoFactorCode);
-            if (authenticatorCode.Length != 6 || !authenticatorCode.All(char.IsAsciiLetterOrDigit))
-            {
-                ModelState.AddModelError($"{nameof(Login2FaModel)}.{nameof(Login2FaModel.TwoFactorCode)}",
-                    "Enter a 6-character authenticator code, or select \"Use a recovery code\".");
-                return Page();
-            }
-
-            result = await signInManager.TwoFactorAuthenticatorSignInAsync(
-                authenticatorCode, Login2FaModel.RememberMe, rememberClient: false);
-        }
+        var result = await VerifyCodeAsync();
+        if (result == null) return Page();
         if (result.Succeeded)
         {
             ResetInvalidCodeAttempts(HttpContext);
@@ -91,6 +75,28 @@ public class LoginWith2Fa(SignInManager<SampleUser> signInManager) : PageModel
                 : RedirectToPage(Get.Page.Root.Home);
         }
 
+        return await HandleFailureAsync(pendingUser, result);
+    }
+
+    private async Task<IdentitySignInResult?> VerifyCodeAsync()
+    {
+        if (Login2FaModel.UseRecoveryCode)
+            return await signInManager.TwoFactorRecoveryCodeSignInAsync(Login2FaModel.TwoFactorCode.Trim());
+
+        var authenticatorCode = PageModelExtensions.NormalizeAuthenticatorCode(Login2FaModel.TwoFactorCode);
+        if (authenticatorCode.Length != 6 || !authenticatorCode.All(char.IsAsciiLetterOrDigit))
+        {
+            ModelState.AddModelError($"{nameof(Login2FaModel)}.{nameof(Login2FaModel.TwoFactorCode)}",
+                "Enter a 6-character authenticator code, or select \"Use a recovery code\".");
+            return null;
+        }
+
+        return await signInManager.TwoFactorAuthenticatorSignInAsync(
+            authenticatorCode, Login2FaModel.RememberMe, rememberClient: false);
+    }
+
+    private async Task<IActionResult> HandleFailureAsync(SampleUser pendingUser, IdentitySignInResult result)
+    {
         if (result.IsLockedOut)
         {
             ResetInvalidCodeAttempts(HttpContext);

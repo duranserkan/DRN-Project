@@ -14,8 +14,7 @@ internal readonly record struct RegistrationResult(IdentityResult IdentityResult
 }
 
 [Scoped<InitialAdminRegistration>]
-public sealed class InitialAdminRegistration(IdentityConfig config, IUserAdminRepository admins, UserManager<SampleUser> users,
-    IEmailSender<SampleUser> sender)
+public sealed class InitialAdminRegistration(IdentityConfig config, IUserAdminRepository admins, UserManager<SampleUser> users)
 {
     internal const string Acknowledgement = "If setup instructions are available for this address, check your inbox. Enter any emailed reset code under Forgot password.";
     internal const string RegistrationAcknowledgement = "Check your inbox for account instructions. If you still need a confirmation link, you can request another.";
@@ -28,7 +27,7 @@ public sealed class InitialAdminRegistration(IdentityConfig config, IUserAdminRe
 
     internal async Task<RegistrationResult> RegisterAsync(HttpContext context, string email)
     {
-        if (!IdentityApiHelper.IsValidEmail(email))
+        if (!IdentityApiHelper.IsValidAccountEmail(email, users.Options))
             return new(IdentityResult.Failed(users.ErrorDescriber.InvalidEmail(email)));
 
         if (IdentityEmailDelivery.ReserveCallerAdmission(context) == IdentityEmailAdmission.QueueUnavailable)
@@ -40,11 +39,7 @@ public sealed class InitialAdminRegistration(IdentityConfig config, IUserAdminRe
         var user = new SampleUser { UserName = email, Email = email };
         var created = await admins.CreateRegistrationAsync(user, context.RequestAborted);
         if (!created.Succeeded)
-        {
-            var duplicate = created.Errors.Any() && created.Errors.All(error =>
-                error.Code == nameof(IdentityErrorDescriber.DuplicateEmail) || error.Code == nameof(IdentityErrorDescriber.DuplicateUserName));
-            return new(duplicate ? IdentityResult.Success : created);
-        }
+            return new(IdentityApiHelper.GetPublicRegistrationResult(created, users.ErrorDescriber, email));
 
         var recipient = await users.GetEmailAsync(user);
         if (string.IsNullOrEmpty(recipient))
@@ -107,31 +102,11 @@ public sealed class InitialAdminRegistration(IdentityConfig config, IUserAdminRe
         catch (Exception) { /* A diagnostic failure must preserve the public acknowledgement. */ }
     }
 
-    internal async Task<IdentityResult?> TryConfirmAsync(HttpContext context, SampleUser user, string code, string? changedEmail)
+    internal async Task<IdentityResult> ConfirmRegistrationAsync(SampleUser user, string code, CancellationToken cancellationToken)
     {
-        // An existing account must not carry previously chosen credentials onto the reserved address.
-        var changingEmail = !string.IsNullOrEmpty(changedEmail);
-        if (changingEmail && await IsReservedAsync(changedEmail, context.RequestAborted))
+        if (await users.GetEmailAsync(user) == null)
             return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
 
-        if (await users.IsEmailConfirmedAsync(user)) return null;
-        if (changingEmail || await users.GetEmailAsync(user) == null)
-            return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
-        var result = await admins.ConfirmRegistrationAsync(user, code, context.RequestAborted);
-        if (result.Succeeded)
-        {
-            try
-            {
-                await IdentityPasswordRecovery.SendCodeAsync(context, users, sender, user);
-            }
-            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested ||
-                context.RequestServices?.GetService<IHostApplicationLifetime>()?.ApplicationStopping.IsCancellationRequested == true)
-            {
-                // Email confirmation has already committed; do not turn a post-commit disconnect or host shutdown into a 500 failure.
-                RecordFailure(context, "PasswordReset",
-                    context.RequestAborted.IsCancellationRequested ? "ClientDisconnected" : "HostStopping");
-            }
-        }
-        return result;
+        return await admins.ConfirmRegistrationAsync(user, code, cancellationToken);
     }
 }

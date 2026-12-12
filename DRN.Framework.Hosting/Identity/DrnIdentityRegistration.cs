@@ -1,3 +1,5 @@
+using DRN.Framework.Hosting.Auth;
+using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.DrnProgram.Configurators;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
@@ -17,38 +19,8 @@ public static class DrnIdentityRegistration
         this IServiceCollection services, Action<DrnIdentityOptions>? configure = null)
         where TUser : class, new() where TSignInManager : DrnSignInManager<TUser>
     {
-        var registrationOptions = new DrnIdentityOptions();
-        foreach (var descriptor in services)
-        {
-            if (descriptor.IsKeyedService || descriptor.ServiceType != typeof(IConfigureOptions<DrnIdentityOptions>))
-                continue;
-
-            if (descriptor.ImplementationInstance is IConfigureNamedOptions<DrnIdentityOptions> named)
-                named.Configure(Options.DefaultName, registrationOptions);
-            else if (descriptor.ImplementationInstance is IConfigureOptions<DrnIdentityOptions> plain)
-                plain.Configure(registrationOptions);
-            else
-                throw new InvalidOperationException(
-                    "AddDrnIdentity requires DrnIdentityOptions to be configured via DrnProgramBase.ConfigureIdentityOptions, services.Configure<DrnIdentityOptions>(...), or the AddDrnIdentity callback rather than a DI-activated IConfigureOptions<DrnIdentityOptions> service.");
-        }
-
-        configure?.Invoke(registrationOptions);
         if (configure != null)
             services.Configure(configure);
-
-        var requireConfirmedEmail = registrationOptions.RequireConfirmedEmail;
-        var enableMfaPolicies = registrationOptions.EnableMfaPolicies;
-        var identityApiScheme = registrationOptions.IdentityApiScheme;
-
-        services.AddOptions<DrnIdentityOptions>()
-            .Validate(options => !string.IsNullOrWhiteSpace(options.IdentityApiScheme), "IdentityApiScheme must be non-empty.")
-            .Validate(options => options.RequireConfirmedEmail == requireConfirmedEmail,
-                "DrnIdentityOptions.RequireConfirmedEmail cannot be changed after AddDrnIdentity registration. Set it in ConfigureIdentityOptions or the AddDrnIdentity callback.")
-            .Validate(options => options.EnableMfaPolicies == enableMfaPolicies,
-                "DrnIdentityOptions.EnableMfaPolicies cannot be changed after AddDrnIdentity registration. Set it in ConfigureIdentityOptions or the AddDrnIdentity callback.")
-            .Validate(options => string.Equals(options.IdentityApiScheme, identityApiScheme, StringComparison.Ordinal),
-                "DrnIdentityOptions.IdentityApiScheme cannot be changed after AddDrnIdentity registration. Set it in ConfigureIdentityOptions or the AddDrnIdentity callback.")
-            .ValidateOnStart();
 
         IdentityEmailDelivery.RegisterFallback<TUser>(services);
         var identity = services.AddDrnIdentityApiEndpoints<TUser, TSignInManager>(DrnIdentityDefaults.ApplyDefaults);
@@ -56,10 +28,14 @@ public static class DrnIdentityRegistration
             .Validate(options => options.Stores.SchemaVersion >= IdentitySchemaVersions.Version3,
                 "DRN Identity requires IdentityOptions.Stores.SchemaVersion >= IdentitySchemaVersions.Version3.")
             .ValidateOnStart();
-        if (requireConfirmedEmail)
-            services.AddConfirmedEmailAuthentication<TUser>();
-        if (enableMfaPolicies)
-            services.AddDrnIdentityMfaPolicies(identityApiScheme);
+        services.AddConfirmedEmailAuthentication<TUser>();
+        services.AddDrnIdentityMfaPolicies();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IAuthorizationHandler, RequireMfaHandler>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IAuthorizationMiddlewareResultHandler, MfaEnforcingAuthorizationMiddlewareResultHandler>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IAuthorizationPolicyProvider, MfaEnforcingAuthorizationPolicyProvider>());
+        // Install standalone defaults before the host's explicit authorization choices.
+        services.Insert(0, ServiceDescriptor.Singleton<IConfigureOptions<AuthorizationOptions>>(
+            new ConfigureOptions<AuthorizationOptions>(DrnSecurityConfigurator.ConfigureAuthorizationOptions)));
         return identity;
     }
 
@@ -72,15 +48,27 @@ public static class DrnIdentityRegistration
         this IServiceCollection services, Action<IdentityOptions>? configure = null)
         where TUser : class, new() where TSignInManager : DrnSignInManager<TUser>
     {
-        if (configure == null)
-            services.AddIdentityApiEndpoints<TUser>();
-        else
-            services.AddIdentityApiEndpoints<TUser>(configure);
+        services.AddAntiforgery();
+        services.AddIdentityApiEndpoints<TUser>(options =>
+        {
+            options.User.RequireUniqueEmail = true;
+            configure?.Invoke(options);
+        });
+        // The renewal hook runs even without confirmed-email or MFA policies.
+        ApplicationCookieStampValidator.Register(services);
+
+        // Leave host validators in place, including any additional validators registered before Identity.
+        var standard = services.FirstOrDefault(descriptor => descriptor.ServiceType == typeof(IUserValidator<TUser>) &&
+            !descriptor.IsKeyedService && descriptor.ImplementationType == typeof(UserValidator<TUser>));
+        if (standard != null)
+            services[services.IndexOf(standard)] = ServiceDescriptor.Scoped<IUserValidator<TUser>, IdentityStoreUserValidator<TUser>>();
         services.TryAddSingleton(AuthenticationClaimConfig.Default);
         services.TryAddScoped<DrnSignInManagerServices<TUser>>();
         services.AddOptions<IdentityOptions>()
             .Configure<IOptions<DrnIdentityOptions>>((options, drnOptions) => drnOptions.Value.ConfigureIdentity?.Invoke(options))
-            .PostConfigure<AuthenticationClaimConfig>(DrnSecurityConfigurator.ConfigureIdentityClaims);
+            .PostConfigure<AuthenticationClaimConfig>(DrnSecurityConfigurator.ConfigureIdentityClaims)
+            .Validate(options => options.User.RequireUniqueEmail, "DRN Identity requires unique email addresses for sign-in.")
+            .ValidateOnStart();
         services.AddOptions<SecurityStampValidatorOptions>()
             .PostConfigure<IOptions<DrnIdentityOptions>, AuthenticationClaimConfig>((options, drnOptions, claims) =>
             {
@@ -93,6 +81,28 @@ public static class DrnIdentityRegistration
         IdentityEmailDelivery.RegisterResendQueue(services);
         services.AddIdentityEventCapture();
         return new IdentityBuilder(typeof(TUser), services).AddSignInManager<TSignInManager>();
+    }
+}
+
+internal sealed class IdentityStoreUserValidator<TUser>(IdentityErrorDescriber errors) : UserValidator<TUser>(errors)
+    where TUser : class
+{
+    public override async Task<IdentityResult> ValidateAsync(UserManager<TUser> manager, TUser user)
+    {
+        ArgumentNullException.ThrowIfNull(manager);
+        ArgumentNullException.ThrowIfNull(user);
+        if (manager.SupportsUserEmail) return await base.ValidateAsync(manager, user);
+
+        // The framework validator otherwise requests an email store even for a lockout counter update.
+        var name = await manager.GetUserNameAsync(user);
+        var allowed = manager.Options.User.AllowedUserNameCharacters;
+        if (string.IsNullOrWhiteSpace(name) || (!string.IsNullOrEmpty(allowed) && name.Any(c => !allowed.Contains(c))))
+            return IdentityResult.Failed(Describer.InvalidUserName(name));
+
+        var owner = await manager.FindByNameAsync(name);
+        return owner != null && await manager.GetUserIdAsync(owner) != await manager.GetUserIdAsync(user)
+            ? IdentityResult.Failed(Describer.DuplicateUserName(name))
+            : IdentityResult.Success;
     }
 }
 

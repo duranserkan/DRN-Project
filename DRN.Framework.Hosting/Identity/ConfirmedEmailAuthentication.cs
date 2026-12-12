@@ -1,10 +1,14 @@
 using System.Runtime.CompilerServices;
 using System.Security.Claims;
+using System.Text.Encodings.Web;
+using DRN.Framework.Hosting.Auth;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Identity;
 
@@ -19,6 +23,7 @@ public static class ConfirmedEmailAuthentication
     /// <summary>Require confirmed email for sign-in and previously issued Identity credentials.</summary>
     public static IServiceCollection AddConfirmedEmailAuthentication<TUser>(this IServiceCollection services) where TUser : class
     {
+        ApplicationCookieStampValidator.Register(services);
         services.AddOptions<IdentityOptions>()
             .Configure(options => options.SignIn.RequireConfirmedEmail = true)
             .Validate(options => options.SignIn.RequireConfirmedEmail, "A confirmed email is required for authentication.")
@@ -61,6 +66,111 @@ public static class ConfirmedEmailAuthentication
         // Identity's bearer handler is internal and lacks an OnTokenValidated event. Retain the host's registered handler and its named options.
         if (!handlerType.IsGenericType || handlerType.GetGenericTypeDefinition() != typeof(ConfirmedEmailHandler<,>))
             scheme.HandlerType = typeof(ConfirmedEmailHandler<,>).MakeGenericType(typeof(TUser), handlerType);
+    }
+}
+
+internal sealed class IdentityApplicationCookieHandler(IOptionsMonitor<CookieAuthenticationOptions> options,
+    ILoggerFactory logger, UrlEncoder encoder) : CookieAuthenticationHandler(options, logger, encoder)
+{
+    // Identity signs out immediately after rejecting a stale stamp. Only explicit sign-outs may be forwarded.
+    public override Task SignOutAsync(AuthenticationProperties? properties) =>
+        Context.Features.Get<CookieValidatePrincipalContext>() is { Principal: null } validation &&
+        validation.Scheme.Name == Scheme.Name
+            ? HandleSignOutAsync(properties ?? new AuthenticationProperties())
+            : base.SignOutAsync(properties);
+}
+
+internal sealed class ApplicationCookieStampValidator(
+    [FromKeyedServices(typeof(ApplicationCookieStampValidator))] ISecurityStampValidator inner) : ISecurityStampValidator
+{
+    internal static void Register(IServiceCollection services)
+    {
+        var service = services.LastOrDefault(d => d.ServiceType == typeof(ISecurityStampValidator) && !d.IsKeyedService);
+        if (service == null || service.ImplementationType == typeof(ApplicationCookieStampValidator))
+            return;
+
+        services.PostConfigure<AuthenticationOptions>(options =>
+        {
+            if (options.SchemeMap.TryGetValue(IdentityConstants.ApplicationScheme, out var scheme) &&
+                scheme.HandlerType == typeof(CookieAuthenticationHandler))
+                scheme.HandlerType = typeof(IdentityApplicationCookieHandler);
+        });
+
+        // Keep the host validator's lifetime and disposal under the container's control.
+        var key = typeof(ApplicationCookieStampValidator);
+        services[services.IndexOf(service)] = service switch
+        {
+            { ImplementationType: { } type } => new ServiceDescriptor(service.ServiceType, key, type, service.Lifetime),
+            { ImplementationFactory: { } factory } => new ServiceDescriptor(service.ServiceType, key, (provider, _) => factory(provider), service.Lifetime),
+            _ => new ServiceDescriptor(service.ServiceType, key, service.ImplementationInstance!)
+        };
+        services.Add(ServiceDescriptor.Describe(service.ServiceType, typeof(ApplicationCookieStampValidator), service.Lifetime));
+    }
+
+    public async Task ValidateAsync(CookieValidatePrincipalContext context)
+    {
+        var features = context.HttpContext.Features;
+        if (features.Get<ValidatedCookie>()?.Matches(context) == true) return;
+
+        var issued = context.Principal;
+        var pending = context.Options.Events is IdentityApplicationCookieEvents { EnforceFixedMfaDeadline: true } &&
+                      issued != null && MfaPrincipal.IsRestricted(issued)
+            ? new ClaimsPrincipal(issued.Identities.Select(identity => identity.Clone()))
+            : null;
+        var previous = features.Get<CookieValidatePrincipalContext>();
+        features.Set(context);
+        try
+        {
+            await inner.ValidateAsync(context);
+            // Identity can rebuild the principal without an OnRefreshingPrincipal hook.
+            // Restore evidence only on a successful stamp renewal, before host callbacks run.
+            if (pending != null && context.ShouldRenew && context.Principal is { } renewed &&
+                !ReferenceEquals(issued, renewed) && !MfaPrincipal.IsRestricted(renewed) &&
+                !MfaClaimPreservation.Preserve(pending, renewed, context.HttpContext.RequestServices.GetRequiredService<AuthenticationClaimConfig>()))
+                context.RejectPrincipal();
+        }
+        catch (InvalidIdentityPrincipalException)
+        {
+            context.RejectPrincipal();
+            context.ShouldRenew = false;
+            if (!context.HttpContext.Response.HasStarted && context.Scheme.Name == IdentityConstants.ApplicationScheme)
+                await context.HttpContext.SignOutAsync(context.Scheme.Name);
+        }
+        finally
+        {
+            features.Set(previous);
+        }
+    }
+
+    internal static async Task ValidatePrincipalAsync(CookieValidatePrincipalContext context, CookieAuthenticationEvents host)
+    {
+        if (host.GetType() == typeof(CookieAuthenticationEvents) && host.OnValidatePrincipal == SecurityStampValidator.ValidatePrincipalAsync)
+        {
+            await host.ValidatePrincipal(context);
+            return;
+        }
+
+        await SecurityStampValidator.ValidatePrincipalAsync(context);
+        if (context.Principal == null) return;
+
+        // A callback may chain Identity's original delegate or call the validator itself.
+        var features = context.HttpContext.Features;
+        var previous = features.Get<ValidatedCookie>();
+        features.Set(new ValidatedCookie(context, context.Principal));
+        try
+        {
+            await host.ValidatePrincipal(context);
+        }
+        finally
+        {
+            features.Set(previous);
+        }
+    }
+
+    private sealed class ValidatedCookie(CookieValidatePrincipalContext context, ClaimsPrincipal principal)
+    {
+        internal bool Matches(CookieValidatePrincipalContext other) =>
+            ReferenceEquals(context, other) && ReferenceEquals(principal, other.Principal);
     }
 }
 
@@ -128,7 +238,7 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
             OnRedirectToLogout = context => HostEvents(context.HttpContext).RedirectToLogout(context),
             OnRedirectToAccessDenied = context => HostEvents(context.HttpContext).RedirectToAccessDenied(context),
             OnRedirectToReturnUrl = context => HostEvents(context.HttpContext).RedirectToReturnUrl(context),
-            OnValidatePrincipal = context => HostEvents(context.HttpContext).ValidatePrincipal(context)
+            OnValidatePrincipal = context => ApplicationCookieStampValidator.ValidatePrincipalAsync(context, HostEvents(context.HttpContext))
         };
         options.Events = wrapped;
         return wrapped;
@@ -171,12 +281,27 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
         if (!http.Items.Remove(SlidingCheckRanKey))
             http.Items.Remove(ExplicitCookieWriteKey);
         CaptureIssuedPrincipal?.Invoke(context);
-        var fixedDeadline = EnforceFixedMfaDeadline && context.Properties.AllowRefresh == false && MfaPrincipal.IsRestricted(context.Principal);
+        var restricted = EnforceFixedMfaDeadline && MfaPrincipal.IsRestricted(context.Principal);
+        var claims = restricted ? http.RequestServices.GetRequiredService<AuthenticationClaimConfig>() : null;
+        var subject = claims == null ? null : IdentityMfaPolicy.AccountSubject(context.Principal!, claims);
+        var pendingState = restricted ? PendingState(context.Principal) : null;
+        var fixedDeadline = restricted && context.Properties.AllowRefresh == false;
+        var expires = context.Properties.ExpiresUtc;
+        var issued = context.Properties.IssuedUtc;
         try
         {
             await base.ValidatePrincipal(context);
+            if (claims != null && context.Principal is { } validated &&
+                (pendingState == null || pendingState != PendingState(validated) ||
+                 !IdentityMfaPolicy.SameAccount(subject, IdentityMfaPolicy.AccountSubject(validated, claims))))
+                context.RejectPrincipal();
             if (fixedDeadline)
+            {
+                context.Properties.AllowRefresh = false;
+                context.Properties.IssuedUtc = issued;
+                context.Properties.ExpiresUtc = expires;
                 context.ShouldRenew = false;
+            }
 
             http.Items.Remove(DeferredSlidingRenewalKey, out var deferredProperties);
 
@@ -197,7 +322,7 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
                 context.RejectPrincipal();
                 context.ShouldRenew = false;
                 if (!http.Response.HasStarted && !hasExplicitWrite)
-                    await SignOutLocallyAsync(await GetCookieHandlerAsync(context), null);
+                    await SignOutLocallyAsync(await GetCookieHandlerAsync(http, context.Scheme.Name), null);
                 return;
             }
 
@@ -213,7 +338,7 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
             {
                 var principal = GetOriginalPrincipalForSlidingRenewal?.Invoke(context) ?? context.Principal;
                 var ticket = new AuthenticationTicket(principal, issuedProperties, context.Scheme.Name);
-                RequestRefresh(await GetCookieHandlerAsync(context), ticket, null);
+                RequestRefresh(await GetCookieHandlerAsync(http, context.Scheme.Name), ticket, null);
             }
         }
         finally
@@ -225,19 +350,29 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
         }
     }
 
-    private static async Task<CookieAuthenticationHandler> GetCookieHandlerAsync(CookieValidatePrincipalContext context)
+    private static string? PendingState(ClaimsPrincipal? principal)
     {
-        var http = context.HttpContext;
+        var setup = MfaPrincipal.HasState(principal, MfaClaimValues.MfaSetupRequired);
+        var challenge = MfaPrincipal.HasState(principal, MfaClaimValues.MfaInProgress);
+        if (setup == challenge) return null;
+        return setup ? MfaClaimValues.MfaSetupRequired : MfaClaimValues.MfaInProgress;
+    }
+
+    internal static async Task SignOutApplicationLocallyAsync(HttpContext http) =>
+        await SignOutLocallyAsync(await GetCookieHandlerAsync(http, IdentityConstants.ApplicationScheme), null);
+
+    private static async Task<CookieAuthenticationHandler> GetCookieHandlerAsync(HttpContext http, string scheme)
+    {
         var handlers = http.RequestServices.GetRequiredService<IAuthenticationHandlerProvider>();
-        return await handlers.GetHandlerAsync(http, context.Scheme.Name) as CookieAuthenticationHandler
-            ?? throw new InvalidOperationException("Confirmed email requires an application cookie handler.");
+        return await handlers.GetHandlerAsync(http, scheme) as CookieAuthenticationHandler
+            ?? throw new InvalidOperationException("Identity requires an application cookie handler.");
     }
 
     // Keep ticket protection, session state, write suppression and cache headers on the request's own handler.
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "RequestRefresh")]
     private static extern void RequestRefresh(CookieAuthenticationHandler handler, AuthenticationTicket ticket, ClaimsPrincipal? replacedPrincipal);
 
-    // Bypass scheme forwarding only for rejection of this local ticket.
+    // Rejection and forced revocation target this local ticket even when explicit sign-outs are forwarded.
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "HandleSignOutAsync")]
     private static extern Task SignOutLocallyAsync(CookieAuthenticationHandler handler, AuthenticationProperties? properties);
 }

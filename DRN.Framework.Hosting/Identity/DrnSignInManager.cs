@@ -10,6 +10,8 @@ using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Identity;
 
+internal sealed class InvalidIdentityPrincipalException(string message) : System.Security.SecurityException(message);
+
 /// <summary>Identity sign-in integration for configured claims, unified audit logging, and original-evidence refresh.</summary>
 public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContextAccessor contextAccessor,
     IUserClaimsPrincipalFactory<TUser> claimsFactory, IOptions<IdentityOptions> optionsAccessor,
@@ -24,7 +26,7 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
     private readonly AsyncLocal<ClaimsPrincipal?> _refreshPrincipal = new();
     private readonly AsyncLocal<TUser?> _passwordChallengeUser = new();
     private readonly AsyncLocal<PendingTwoFactorSignIn?> _twoFactorAttempt = new();
-    private string? _localTwoFactorChallengeUserId;
+    private (TUser User, string? LoginProvider)? _pendingChallenge;
 
     private bool IsMfaEnforced => MfaAuthorization.IsMfaEnforced(
         Context.RequestServices.GetRequiredService<IOptions<AuthorizationOptions>>().Value);
@@ -58,35 +60,26 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
     protected override async Task<SignInResult> SignInOrTwoFactorAsync(TUser user, bool isPersistent,
         string? loginProvider = null, bool bypassTwoFactor = false)
     {
-        SignInResult result;
-        if (loginProvider != null || bypassTwoFactor || !IsMfaEnforced)
-        {
-            result = await base.SignInOrTwoFactorAsync(user, isPersistent, loginProvider, bypassTwoFactor);
-            _localTwoFactorChallengeUserId = result.RequiresTwoFactor && loginProvider == null
-                ? await UserManager.GetUserIdAsync(user)
-                : null;
-            return result;
-        }
-
-        if (!await IsTwoFactorEnabledAsync(user))
+        var enforcePasswordChallenge = loginProvider == null && !bypassTwoFactor && IsMfaEnforced;
+        if (enforcePasswordChallenge && !await IsTwoFactorEnabledAsync(user))
         {
             await this.LogSignInFailureAsync(user, "Password", "not_allowed");
             return SignInResult.NotAllowed;
         }
 
         // Keep Identity on its challenge path even if provider availability changes before it issues the ticket.
-        _passwordChallengeUser.Value = user;
+        if (enforcePasswordChallenge)
+            _passwordChallengeUser.Value = user;
         try
         {
-            result = await base.SignInOrTwoFactorAsync(user, isPersistent, loginProvider, bypassTwoFactor);
-            _localTwoFactorChallengeUserId = result.RequiresTwoFactor
-                ? await UserManager.GetUserIdAsync(user)
-                : null;
+            var result = await base.SignInOrTwoFactorAsync(user, isPersistent, loginProvider, bypassTwoFactor);
+            _pendingChallenge = result.RequiresTwoFactor ? (user, loginProvider) : null;
             return result;
         }
         finally
         {
-            _passwordChallengeUser.Value = null;
+            if (enforcePasswordChallenge)
+                _passwordChallengeUser.Value = null;
         }
     }
 
@@ -99,21 +92,19 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
     {
         var principal = await base.CreateUserPrincipalAsync(user);
         var hasUnambiguousAccount = MfaPrincipal.HasSingleAccount(principal, claims, requireSubject: true);
-        if (!hasUnambiguousAccount)
-            throw new System.Security.SecurityException("The principal factory must identify one account.");
+        var userId = await UserManager.GetUserIdAsync(user);
+        if (!hasUnambiguousAccount || !principal.Identities.Any(identity => identity.IsAuthenticated &&
+                identity.HasClaim(claim => claim.Type == Options.ClaimsIdentity.UserIdClaimType && claim.Value == userId)))
+            throw new InvalidIdentityPrincipalException("The principal factory must identify the supplied Identity account.");
 
         var identities = principal.Identities.Where(identity => identity.IsAuthenticated)
             .Select(identity => identity.Clone()).ToArray();
         var refreshPrincipal = _refreshPrincipal.Value;
         foreach (var identity in identities)
         {
-            // Stored profile claims cannot establish a completed authentication ceremony or fresh auth_time.
-            MfaClaimPreservation.RemoveCeremonyClaims(identity, claims.Mfa);
-
-            if (refreshPrincipal == null) continue;
-
-            var refreshEvidencePreserved = MfaClaimPreservation.Preserve(refreshPrincipal, identity, claims);
-            if (!refreshEvidencePreserved)
+            if (refreshPrincipal == null)
+                MfaClaimPreservation.RemoveCeremonyClaims(identity, claims.Mfa);
+            else if (!MfaClaimPreservation.Preserve(refreshPrincipal, identity, claims))
                 throw new System.Security.SecurityException("Cannot refresh a different or ambiguous account.");
         }
         return new ClaimsPrincipal(identities);
@@ -160,28 +151,9 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
         }
 
         var normalizedCode = recoveryCode.Replace(" ", string.Empty);
-        var redeemed = await UserManager.RedeemTwoFactorRecoveryCodeAsync(user, normalizedCode);
-        if (!redeemed.Succeeded)
-        {
-            var lockedOut = false;
-            var attemptCount = 0;
-            if (UserManager.SupportsUserLockout && await UserManager.GetLockoutEnabledAsync(user))
-            {
-                var priorAttempts = await UserManager.GetAccessFailedCountAsync(user);
-                var failed = await UserManager.AccessFailedAsync(user);
-                if (failed.Succeeded)
-                {
-                    lockedOut = await UserManager.IsLockedOutAsync(user);
-                    attemptCount = lockedOut
-                        ? priorAttempts + 1
-                        : await UserManager.GetAccessFailedCountAsync(user);
-                }
-            }
-
-            await this.LogSignInFailureWithCountAsync(user, "RecoveryCode", "invalid_credentials", attemptCount);
-            await this.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "failed", "recovery_code_failed", LogLevel.Warning);
-            return lockedOut ? await LockedOut(user) : SignInResult.Failed;
-        }
+        if (!UserManager.SupportsUserTwoFactorRecoveryCodes || string.IsNullOrWhiteSpace(normalizedCode) ||
+            !(await UserManager.RedeemTwoFactorRecoveryCodeAsync(user, normalizedCode)).Succeeded)
+            return await RecordRecoveryFailureAsync(user);
 
         if (UserManager.SupportsUserLockout)
         {
@@ -197,19 +169,7 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
         if (_twoFactorAttempt.Value == null)
             await OnTwoFactorSignInVerifiedAsync(user);
 
-        var userId = await UserManager.GetUserIdAsync(user);
-        var isSameRequestLocalChallenge = string.Equals(_localTwoFactorChallengeUserId, userId, StringComparison.Ordinal);
-        _localTwoFactorChallengeUserId = null;
-
-        string? loginProvider = null;
-        if (!isSameRequestLocalChallenge)
-        {
-            var twoFactorAuth = await Context.AuthenticateAsync(IdentityConstants.TwoFactorUserIdScheme);
-            if (twoFactorAuth?.Principal != null &&
-                string.Equals(twoFactorAuth.Principal.FindFirstValue(ClaimTypes.Name), userId, StringComparison.Ordinal))
-                loginProvider = twoFactorAuth.Principal.FindFirstValue(ClaimTypes.AuthenticationMethod);
-        }
-
+        var loginProvider = await GetRecoveryProviderAsync(user);
         List<Claim> additionalClaims = [new Claim(AuthClaimTypes.AuthenticationMethods, MfaClaimValues.Amr)];
         if (!string.IsNullOrEmpty(loginProvider))
         {
@@ -221,6 +181,39 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
         await SignInWithClaimsAsync(user, isPersistent: false, additionalClaims);
         await this.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "redeemed", "recovery_code_redeemed", LogLevel.Warning);
         return SignInResult.Success;
+    }
+
+    private async Task<SignInResult> RecordRecoveryFailureAsync(TUser user)
+    {
+        var lockedOut = false;
+        if (UserManager.SupportsUserLockout && await UserManager.GetLockoutEnabledAsync(user))
+        {
+            var failed = await UserManager.AccessFailedAsync(user);
+            lockedOut = failed.Succeeded && await UserManager.IsLockedOutAsync(user);
+        }
+
+        // Identity resets the stored count when the lockout threshold is reached.
+        if (lockedOut)
+            await this.LogSignInFailureWithCountAsync(user, "RecoveryCode", "invalid_credentials", Options.Lockout.MaxFailedAccessAttempts);
+        else
+            await this.LogSignInFailureAsync(user, "RecoveryCode", "invalid_credentials");
+        await this.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "failed", "recovery_code_failed", LogLevel.Warning);
+        return lockedOut ? await LockedOut(user) : SignInResult.Failed;
+    }
+
+    private async Task<string?> GetRecoveryProviderAsync(TUser user)
+    {
+        if (_pendingChallenge is { } challenge)
+        {
+            _pendingChallenge = null;
+            return ReferenceEquals(challenge.User, user) ? challenge.LoginProvider : null;
+        }
+
+        var pending = await Context.AuthenticateAsync(IdentityConstants.TwoFactorUserIdScheme);
+        if (pending is not { Succeeded: true, Principal: { } principal } ||
+            principal.FindFirstValue(ClaimTypes.Name) != await UserManager.GetUserIdAsync(user))
+            return null;
+        return principal.FindFirstValue(ClaimTypes.AuthenticationMethod);
     }
 
     protected override async Task<SignInResult> LockedOut(TUser user)
@@ -312,9 +305,14 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
     public override async Task SignOutAsync()
     {
         await base.SignOutAsync();
+        ClearPrincipal(Context);
+    }
+
+    internal static void ClearPrincipal(HttpContext context)
+    {
         var anonymous = new ClaimsPrincipal(new ClaimsIdentity());
-        Context.User = anonymous;
-        if (Context.RequestServices?.GetService<IScopedUser>() is ScopedUser scopedUser)
+        context.User = anonymous;
+        if (context.RequestServices?.GetService<IScopedUser>() is ScopedUser scopedUser)
             scopedUser.SetUser(anonymous);
     }
 
@@ -330,13 +328,17 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
             return;
 
         var hasUnambiguousAccount = MfaPrincipal.HasSingleAccount(principal, claims, requireSubject: true);
-        if (!hasUnambiguousAccount)
+        if (!hasUnambiguousAccount || MfaPrincipal.IsRestricted(principal) ||
+            UserManager.GetUserId(principal) != await UserManager.GetUserIdAsync(user) ||
+            await ValidateSecurityStampAsync(principal) is not { } currentUser ||
+            await PreSignInCheck(currentUser) != null ||
+            !await ConfirmedEmailAuthentication.IsTicketCurrentAsync(Context.RequestServices, currentUser, principal))
             return;
 
-        _refreshPrincipal.Value = principal.Clone();
+        _refreshPrincipal.Value = new ClaimsPrincipal(principal.Identities.Select(identity => identity.Clone()));
         try
         {
-            await base.RefreshSignInAsync(user);
+            await base.RefreshSignInAsync(currentUser);
         }
         finally
         {

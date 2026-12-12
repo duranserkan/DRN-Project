@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Xml.Linq;
 using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Test.Integration.Tests.Sample.Controller.Helpers;
 using Microsoft.AspNetCore.Identity;
@@ -29,7 +30,7 @@ public class MailpitIdentityDeliveryTests
         var credentials = CredentialsProvider.GenerateCredentials();
         var identity = Get.Endpoint.User.Identity;
         using var registration = await client.PostAsJsonAsync(identity.RegisterController.Register.RoutePattern!,
-            new RegisterRequest { Email = credentials.EmailAddress, Password = credentials.Password });
+            new RegisterEmailRequest { Email = credentials.EmailAddress });
         registration.StatusCode.Should().Be(HttpStatusCode.OK);
 
         var loginUrl = identity.LoginController.Login.RoutePattern!;
@@ -70,8 +71,7 @@ public class MailpitIdentityDeliveryTests
 
         using var beforeReset = await client.PostAsJsonAsync(loginUrl, login);
         beforeReset.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-        await AuthenticationHelper.SetPasswordFromInboxAsync(client, inbox, identity.PasswordController.Reset.RoutePattern!,
-            new RegisterRequest { Email = credentials.EmailAddress, Password = credentials.Password });
+        await AuthenticationHelper.SetPasswordFromInboxAsync(client, inbox, identity.PasswordController.Reset.RoutePattern!, credentials);
         using var scope = application.Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
         var user = (await users.FindByEmailAsync(credentials.EmailAddress))!;

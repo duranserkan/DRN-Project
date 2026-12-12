@@ -37,6 +37,7 @@ public class UserProfileRepositoryTests
             var unchanged = await repository.UpdateUserProfileAsync(
                 new UserProfileModel { PhoneNumber = initialPhone, SlimUI = true }, user);
             unchanged.IdentityResult.Succeeded.Should().BeTrue();
+            unchanged.RequiresNewSignIn.Should().BeFalse();
             unchanged.IdentityUser.PhoneNumber.Should().Be(initialPhone);
             unchanged.IdentityUser.PhoneNumberConfirmed.Should().BeTrue();
         }
@@ -54,6 +55,7 @@ public class UserProfileRepositoryTests
             var changed = await repository.UpdateUserProfileAsync(
                 new UserProfileModel { PhoneNumber = updatedPhone, SlimUI = false }, persisted);
             changed.IdentityResult.Succeeded.Should().BeTrue();
+            changed.RequiresNewSignIn.Should().BeTrue();
             changed.IdentityUser.PhoneNumber.Should().Be(updatedPhone);
             changed.IdentityUser.PhoneNumberConfirmed.Should().BeFalse();
         }
@@ -74,12 +76,14 @@ public class UserProfileRepositoryTests
             var clearedWithEmpty = await repository.UpdateUserProfileAsync(
                 new UserProfileModel { PhoneNumber = string.Empty, SlimUI = false }, persisted);
             clearedWithEmpty.IdentityResult.Succeeded.Should().BeTrue();
+            clearedWithEmpty.RequiresNewSignIn.Should().BeTrue();
             clearedWithEmpty.IdentityUser.PhoneNumber.Should().BeNull();
             clearedWithEmpty.IdentityUser.PhoneNumberConfirmed.Should().BeFalse();
 
             var nullMatchesEmpty = await repository.UpdateUserProfileAsync(
                 new UserProfileModel { PhoneNumber = null, SlimUI = false }, persisted);
             nullMatchesEmpty.IdentityResult.Succeeded.Should().BeTrue();
+            nullMatchesEmpty.RequiresNewSignIn.Should().BeFalse();
             nullMatchesEmpty.IdentityUser.PhoneNumber.Should().BeNull();
             nullMatchesEmpty.IdentityUser.PhoneNumberConfirmed.Should().BeFalse();
         }

@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+using System.Text;
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Services;
@@ -12,11 +12,11 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -376,8 +376,7 @@ public class IdentityPagesUnitTests
         admins.CreateRegistrationAsync(Arg.Any<SampleUser>()).Returns(IdentityResult.Success);
         users.GetEmailAsync(Arg.Any<SampleUser>()).Returns(email);
         var http = new DefaultHttpContext { RequestServices = provider };
-        var initialAdmin = new InitialAdminRegistration(new IdentityConfig(), admins, users,
-            Substitute.For<IEmailSender<SampleUser>>());
+        var initialAdmin = new InitialAdminRegistration(new IdentityConfig(), admins, users);
         var model = new RegisterModel(initialAdmin)
         {
             Input = new RegisterInput { Email = email },
@@ -403,7 +402,7 @@ public class IdentityPagesUnitTests
     public async Task Register_OnPost_Should_Match_Status_Message_For_Reserved_Initial_Admin()
     {
         var identityOptions = new IdentityOptions();
-        IdentitySettings.ApplyDefaults(identityOptions);
+        DrnIdentityDefaults.ApplyDefaults(identityOptions);
         using var users = CreateUserManager(identityOptions, new PasswordValidator<SampleUser>());
         const string email = "operator@example.test";
         var reservedUser = new SampleUser { Id = "admin-1", Email = email, UserName = email };
@@ -416,8 +415,7 @@ public class IdentityPagesUnitTests
         using var provider = new ServiceCollection().AddSingleton<RegistrationEmailQueue>().AddSingleton(users)
             .AddSingleton(confirmation).BuildServiceProvider();
         var http = new DefaultHttpContext { RequestServices = provider };
-        var initialAdmin = new InitialAdminRegistration(new IdentityConfig { InitialSystemAdminEmail = email }, admins, users,
-            Substitute.For<IEmailSender<SampleUser>>());
+        var initialAdmin = new InitialAdminRegistration(new IdentityConfig { InitialSystemAdminEmail = email }, admins, users);
         var model = new RegisterModel(initialAdmin)
         {
             Input = new RegisterInput { Email = email },
@@ -449,8 +447,7 @@ public class IdentityPagesUnitTests
         using var users = CreateUserManager();
         var admins = Substitute.For<IUserAdminRepository>();
         admins.IsInitialSetupCompleteAsync().Returns(completed);
-        var initialAdmin = new InitialAdminRegistration(new IdentityConfig { InitialSystemAdminEmail = configuredEmail }, admins,
-            users, Substitute.For<IEmailSender<SampleUser>>());
+        var initialAdmin = new InitialAdminRegistration(new IdentityConfig { InitialSystemAdminEmail = configuredEmail }, admins, users);
         using var provider = new ServiceCollection().AddSingleton<RegistrationEmailQueue>().BuildServiceProvider();
         var http = new DefaultHttpContext { RequestServices = provider };
         var model = new SetupModel(initialAdmin)
@@ -480,7 +477,7 @@ public class IdentityPagesUnitTests
         using var users = CreateUserManager();
         var admins = Substitute.For<IUserAdminRepository>();
         var config = new IdentityConfig { InitialSystemAdminEmail = storeFailure ? email : null };
-        var initialAdmin = new InitialAdminRegistration(config, admins, users, Substitute.For<IEmailSender<SampleUser>>());
+        var initialAdmin = new InitialAdminRegistration(config, admins, users);
         var queue = new RegistrationEmailQueue();
         queue.Requests.Complete();
         using var provider = new ServiceCollection().AddSingleton(queue).BuildServiceProvider();
@@ -537,7 +534,7 @@ public class IdentityPagesUnitTests
         services.ServiceCollection.AddSingleton(CreateSignInManager(users));
         ScopeContext.InitializeForTest(services);
 
-        var initialAdmin = new InitialAdminRegistration(new IdentityConfig(), admins, users, Substitute.For<IEmailSender<SampleUser>>());
+        var initialAdmin = new InitialAdminRegistration(new IdentityConfig(), admins, users);
         var pageHttp = new DefaultHttpContext { RequestServices = services };
         var registerPage = new RegisterModel(initialAdmin)
         {
@@ -556,21 +553,21 @@ public class IdentityPagesUnitTests
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
         };
-        var nullPasswordResult = await controller.Register(new RegisterRequest { Email = "blocked@example.test", Password = null! });
-        nullPasswordResult.Should().BeOfType<ValidationProblem>().Which.ProblemDetails.Errors.Should().ContainKey("PasswordTooShort");
-
-        var apiResult = await controller.Register(new RegisterRequest { Email = "blocked@example.test", Password = "Password!1" });
+        var apiResult = await controller.Register(new() { Email = "blocked@example.test" });
         apiResult.Should().BeOfType<StatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
         await admins.DidNotReceiveWithAnyArgs().CreateRegistrationAsync(default!);
     }
 
-    [Fact]
-    public async Task InitialAdminRegistration_TryConfirm_Should_Preserve_Committed_Confirmation_When_Client_Disconnects_During_Reset_Email()
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Confirmation_Should_Survive_Cancellation_During_Password_Setup(bool clientDisconnected)
     {
         using var users = CreateUserManager();
         var admins = Substitute.For<IUserAdminRepository>();
         var sender = Substitute.For<IEmailSender<SampleUser>>();
         var user = new SampleUser { Id = "u-confirm", Email = "user@example.test" };
+        users.FindByIdAsync(user.Id).Returns(user);
         users.IsEmailConfirmedAsync(user).Returns(false, true);
         users.GetEmailAsync(user).Returns("user@example.test");
         users.GeneratePasswordResetTokenAsync(user).Returns("reset-token");
@@ -583,56 +580,90 @@ public class IdentityPagesUnitTests
                 return Task.FromCanceled(cts.Token);
             });
 
+        var lifetime = Substitute.For<IHostApplicationLifetime>();
+        lifetime.ApplicationStopping.Returns(clientDisconnected ? CancellationToken.None : cts.Token);
+        await using var services = new ServiceCollection()
+            .AddSingleton(CreateSignInManager(users))
+            .AddSingleton(lifetime)
+            .AddSingleton(sender)
+            .BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = services };
+        if (clientDisconnected) http.RequestAborted = cts.Token;
         using var settings = SettingsProvider.Development();
         var log = new ScopedLog(settings);
-        var http = new DefaultHttpContext { RequestAborted = cts.Token };
         http.Features.Set<IScopedLog>(log);
-        var initialAdmin = new InitialAdminRegistration(new IdentityConfig(), admins, users, sender);
+        var controller = new SampleIdentityRegisterController(new InitialAdminRegistration(new IdentityConfig(), admins, users))
+        {
+            ControllerContext = new ControllerContext { HttpContext = http }
+        };
 
-        var result = await TryConfirmAsync(initialAdmin, http, user, "valid-code", changedEmail: null);
+        var result = await controller.ConfirmEmail(user.Id, WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes("valid-code")), null);
 
-        result.Should().NotBeNull();
-        result!.Succeeded.Should().BeTrue();
-        var logs = log.GetLogs();
-        logs["RegistrationStage"].Should().Be("PasswordReset");
-        logs["RegistrationFailure"].Should().Be("ClientDisconnected");
+        result.Should().BeOfType<ContentHttpResult>().Which.ResponseContent.Should().Be("Thank you for confirming your email.");
+        log.EventReason.Should().Be("password_reset_dispatch_failed");
+        await sender.Received(1).SendPasswordResetCodeAsync(user, "user@example.test", Arg.Any<string>());
+        await admins.Received(1).ConfirmRegistrationAsync(user, "valid-code", Arg.Any<CancellationToken>());
     }
 
-    [Fact]
-    public async Task InitialAdminRegistration_TryConfirm_Should_Preserve_Committed_Confirmation_When_Host_Stops_During_Reset_Email()
+    [Theory]
+    [DataInlineUnit("stale-stamp")]
+    [DataInlineUnit("different-issuer")]
+    [DataInlineUnit("different-user")]
+    [DataInlineUnit("different-user-after-reset")]
+    [DataInlineUnit("store-failure")]
+    public async Task EnableAuthenticator_Should_Sign_Out_Only_Rejected_Setup_Sessions(string scenario)
     {
         using var users = CreateUserManager();
-        var admins = Substitute.For<IUserAdminRepository>();
-        var sender = Substitute.For<IEmailSender<SampleUser>>();
-        var user = new SampleUser { Id = "u-confirm-stop", Email = "user@example.test" };
-        users.IsEmailConfirmedAsync(user).Returns(false, true);
-        users.GetEmailAsync(user).Returns("user@example.test");
-        users.GeneratePasswordResetTokenAsync(user).Returns("reset-token");
-        admins.ConfirmRegistrationAsync(user, "valid-code", Arg.Any<CancellationToken>()).Returns(IdentityResult.Success);
-        using var stoppingCts = new CancellationTokenSource();
-        var lifetime = Substitute.For<IHostApplicationLifetime>();
-        lifetime.ApplicationStopping.Returns(_ => stoppingCts.Token);
-        sender.SendPasswordResetCodeAsync(user, "user@example.test", Arg.Any<string>())
-            .Returns(_ =>
-            {
-                stoppingCts.Cancel();
-                return Task.FromCanceled(stoppingCts.Token);
-            });
+        var user = new SampleUser { Id = "user-1" };
+        var principal = CreatePrincipal(true, false, MfaClaimValues.MfaSetupRequired);
+        var options = new IdentityOptions();
+        ((ClaimsIdentity)principal.Identity!).AddClaim(new Claim(options.ClaimsIdentity.SecurityStampClaimType, "issued"));
+        var authentication = Substitute.For<IAuthenticationService>();
+        using var services = new ServiceCollection().AddSingleton(authentication)
+            .AddSingleton(AuthenticationClaimConfig.Default).BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = services, User = principal };
+        var ticket = new AuthenticationTicket(principal, IdentityConstants.ApplicationScheme);
+        authentication.AuthenticateAsync(http, ticket.AuthenticationScheme).Returns(AuthenticateResult.Success(ticket));
+        users.SupportsUserSecurityStamp.Returns(true);
+        users.GetUserAsync(principal).Returns(user);
+        users.GetUserIdAsync(user).Returns(user.Id);
+        users.GetSecurityStampAsync(user).Returns(scenario == "stale-stamp" ? "rotated" : "issued");
+        var factory = Substitute.For<IUserClaimsPrincipalFactory<SampleUser>>();
+        ClaimsPrincipal Account(string id, string issuer = ClaimsIdentity.DefaultIssuer) => new(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, id, ClaimValueTypes.String, issuer)], ticket.AuthenticationScheme));
+        var candidate = scenario switch
+        {
+            "different-user" => Account("other"),
+            "different-issuer" => Account(user.Id, "other"),
+            _ => Account(user.Id)
+        };
+        factory.CreateAsync(user).Returns(candidate, Account("other"));
+        var manager = new DrnSignInManager<SampleUser>(users, Substitute.For<IHttpContextAccessor>(), factory,
+            Options.Create(options), Substitute.For<ILogger<DrnSignInManager<SampleUser>>>(),
+            Substitute.For<IAuthenticationSchemeProvider>(), Substitute.For<IUserConfirmation<SampleUser>>(),
+            AuthenticationClaimConfig.Default) { Context = http };
+        users.ResetAuthenticatorKeyAsync(user).Returns(scenario == "different-user-after-reset"
+            ? IdentityResult.Success : IdentityResult.Failed(users.ErrorDescriber.ConcurrencyFailure()));
+        var page = new EnableAuthenticator(manager, users, CreateAuthorizationOptions(true), AuthenticationClaimConfig.Default)
+        {
+            PageContext = new PageContext { HttpContext = http }
+        };
 
-        await using var services = new ServiceCollection().AddSingleton(lifetime).BuildServiceProvider();
-        using var settings = SettingsProvider.Development();
-        var log = new ScopedLog(settings);
-        var http = new DefaultHttpContext { RequestServices = services };
-        http.Features.Set<IScopedLog>(log);
-        var initialAdmin = new InitialAdminRegistration(new IdentityConfig(), admins, users, sender);
+        var result = await page.OnGetAsync();
 
-        var result = await TryConfirmAsync(initialAdmin, http, user, "valid-code", changedEmail: null);
+        await users.Received(1).GetSecurityStampAsync(user);
+        await authentication.DidNotReceiveWithAnyArgs().SignInAsync(default!, default, default!, default);
+        if (scenario == "store-failure")
+        {
+            result.Should().BeOfType<StatusCodeResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+            await authentication.DidNotReceiveWithAnyArgs().SignOutAsync(default!, default, default);
+            await users.Received(1).ResetAuthenticatorKeyAsync(user);
+            return;
+        }
 
-        result.Should().NotBeNull();
-        result!.Succeeded.Should().BeTrue();
-        var logs = log.GetLogs();
-        logs["RegistrationStage"].Should().Be("PasswordReset");
-        logs["RegistrationFailure"].Should().Be("HostStopping");
+        result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be("/User/Login");
+        await authentication.Received(1).SignOutAsync(http, ticket.AuthenticationScheme, null);
+        await users.Received(scenario == "different-user-after-reset" ? 1 : 0).ResetAuthenticatorKeyAsync(user);
     }
 
     [Fact]
@@ -671,6 +702,48 @@ public class IdentityPagesUnitTests
         log.EventOutcome.Should().Be("completed");
         log.EventReason.Should().Be("sign_out");
         log.GetLogs()["IdentityAuditUserId"].Should().Be("user-1");
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Profile_Edit_Should_Require_A_New_Sign_In_Only_When_The_Phone_Changes(bool changePhone)
+    {
+        using var users = CreateUserManager();
+        var signIn = CreateSignInManager(users);
+        var service = Substitute.For<IUserProfileService>();
+        var http = new DefaultHttpContext { User = CreatePrincipal(true, true, null) };
+        var user = new SampleUser { Id = "user-1" };
+        users.GetUserIdAsync(user).Returns(user.Id);
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        http.Features.Set<IScopedLog>(log);
+        var model = new ProfileEditModel(service, signIn)
+        {
+            Input = new UserProfileEditModel { PhoneNumber = "+15551234567", SlimUI = true },
+            PageContext = new PageContext { HttpContext = http },
+            TempData = new TempDataDictionary(http, Substitute.For<ITempDataProvider>())
+        };
+        service.UpdateUserAsync(model.Input, http.User).Returns(
+            new UserProfileEditResult(IdentityResult.Success, user) { RequiresNewSignIn = changePhone });
+
+        var result = await model.OnPostAsync();
+
+        var redirect = result.Should().BeOfType<RedirectToPageResult>().Which;
+        if (changePhone)
+        {
+            redirect.PageName.Should().Be(Get.Page.User.Login);
+            await signIn.Received(1).SignOutAsync();
+            await signIn.DidNotReceive().RefreshSignInAsync(user);
+            model.TempData[Get.TempDataKeys.StatusMessage].Should().BeOfType<string>().Which.Should().Contain("Sign in again");
+            log.EventReason.Should().Be("phone_number_changed");
+        }
+        else
+        {
+            redirect.PageName.Should().Be(Get.Page.User.Profile.Details);
+            await signIn.DidNotReceive().SignOutAsync();
+            await signIn.Received(1).RefreshSignInAsync(user);
+        }
     }
 
     [Theory]
@@ -729,7 +802,4 @@ public class IdentityPagesUnitTests
 
     private static UrlHelper CreateUrlHelper() => new(new ActionContext { RouteData = new() });
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "TryConfirmAsync")]
-    private static extern Task<IdentityResult?> TryConfirmAsync(
-        InitialAdminRegistration target, HttpContext context, SampleUser user, string code, string? changedEmail);
 }

@@ -333,6 +333,13 @@ public class BearerMfaEnforcementTests
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", refreshedToken.AccessToken);
         using var refreshedProtectedResponse = await client.GetAsync(protectedUrl);
         refreshedProtectedResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using (var beforeDisable = context.ApplicationContext.GetCreatedApplication<SampleProgram>()!.Services.CreateScope())
+        {
+            var users = beforeDisable.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var enrolled = (await users.FindByEmailAsync(registerRequest.Email))!;
+            (await users.CountRecoveryCodesAsync(enrolled)).Should().BeGreaterThan(0);
+        }
+
         using var disabled = await client.PostAsJsonAsync(twoFactorUrl, new TwoFactorRequest { Enable = false });
         disabled.EnsureSuccessStatusCode();
         var nextEnrollment = (await disabled.Content.ReadFromJsonAsync<TwoFactorResponse>())!;
@@ -429,7 +436,7 @@ public class BearerMfaEnforcementTests
         principal.Identity.Should().BeOfType<ClaimsIdentity>();
         var claimsIdentity = (ClaimsIdentity)principal.Identity!;
         claimsIdentity.FindFirst(userIdClaimType).Should().NotBeNull();
-        claimsIdentity.AddClaim(new Claim(customClaimType, mfaClaimValue));
+        claimsIdentity.AddClaim(new Claim(customClaimType, mfaClaimValue, ClaimValueTypes.String, "trusted-issuer"));
         claimsIdentity.AddClaim(new Claim(customClaimType, unrelatedClaimValue));
         claimsIdentity.AddClaim(new Claim("auth_time", "1700000000", ClaimValueTypes.Integer64, "trusted-issuer"));
 

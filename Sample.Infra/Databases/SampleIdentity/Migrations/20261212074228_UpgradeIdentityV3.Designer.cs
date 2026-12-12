@@ -13,8 +13,8 @@ using Sample.Infra.Databases.SampleIdentity;
 namespace Sample.Infra.Databases.SampleIdentity.Migrations;
 
 [DbContext(typeof(SampleIdentityContext))]
-[Migration("20261209163958_AddUserPasskeys")]
-partial class _20261209163958_AddUserPasskeys
+[Migration("20261212074228_UpgradeIdentityV3")]
+partial class _20261212074228_UpgradeIdentityV3
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -355,6 +355,7 @@ partial class _20261209163958_AddUserPasskeys
                     .HasName("pk_users");
 
                 b.HasIndex("NormalizedEmail")
+                    .IsUnique()
                     .HasDatabaseName("EmailIndex");
 
                 b.HasIndex("NormalizedUserName")

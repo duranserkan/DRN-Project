@@ -5,56 +5,15 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Sample.Infra.Databases.SampleIdentity.Migrations;
 
 /// <inheritdoc />
-public partial class _20261209163958_AddUserPasskeys : Migration
+public partial class _20261212074228_UpgradeIdentityV3 : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.Sql("""
-            DO $$
-            DECLARE
-                oversized_phone_numbers bigint;
-                oversized_token_names bigint;
-                oversized_token_providers bigint;
-                oversized_login_keys bigint;
-                oversized_login_providers bigint;
-            BEGIN
-                SELECT COUNT(*) INTO oversized_phone_numbers
-                FROM sample_identity_context.users
-                WHERE char_length(phone_number) > 256;
-
-                SELECT COUNT(*) INTO oversized_token_names
-                FROM sample_identity_context.user_tokens
-                WHERE char_length(name) > 128;
-
-                SELECT COUNT(*) INTO oversized_token_providers
-                FROM sample_identity_context.user_tokens
-                WHERE char_length(login_provider) > 128;
-
-                SELECT COUNT(*) INTO oversized_login_keys
-                FROM sample_identity_context.user_logins
-                WHERE char_length(provider_key) > 128;
-
-                SELECT COUNT(*) INTO oversized_login_providers
-                FROM sample_identity_context.user_logins
-                WHERE char_length(login_provider) > 128;
-
-                IF oversized_phone_numbers > 0
-                    OR oversized_token_names > 0
-                    OR oversized_token_providers > 0
-                    OR oversized_login_keys > 0
-                    OR oversized_login_providers > 0 THEN
-                    RAISE EXCEPTION 'Identity v3 migration preflight failed for schema "sample_identity_context": oversized values exist (users.phone_number > 256: %, user_tokens.name > 128: %, user_tokens.login_provider > 128: %, user_logins.provider_key > 128: %, user_logins.login_provider > 128: %).',
-                        oversized_phone_numbers,
-                        oversized_token_names,
-                        oversized_token_providers,
-                        oversized_login_keys,
-                        oversized_login_providers
-                        USING ERRCODE = '22001',
-                              HINT = 'Keep oversized columns as text in the EF model and regenerate the unapplied migration before retrying. Never truncate external login keys. See the EntityFramework README for upgrade steps.';
-                END IF;
-            END $$;
-            """);
+        migrationBuilder.DropIndex(
+            name: "EmailIndex",
+            schema: "sample_identity_context",
+            table: "users");
 
         migrationBuilder.AlterColumn<string>(
             name: "phone_number",
@@ -129,6 +88,13 @@ public partial class _20261209163958_AddUserPasskeys : Migration
             });
 
         migrationBuilder.CreateIndex(
+            name: "EmailIndex",
+            schema: "sample_identity_context",
+            table: "users",
+            column: "normalized_email",
+            unique: true);
+
+        migrationBuilder.CreateIndex(
             name: "ix_user_passkeys_user_id",
             schema: "sample_identity_context",
             table: "user_passkeys",
@@ -141,6 +107,11 @@ public partial class _20261209163958_AddUserPasskeys : Migration
         migrationBuilder.DropTable(
             name: "user_passkeys",
             schema: "sample_identity_context");
+
+        migrationBuilder.DropIndex(
+            name: "EmailIndex",
+            schema: "sample_identity_context",
+            table: "users");
 
         migrationBuilder.AlterColumn<string>(
             name: "phone_number",
@@ -192,5 +163,11 @@ public partial class _20261209163958_AddUserPasskeys : Migration
             oldClrType: typeof(string),
             oldType: "character varying(128)",
             oldMaxLength: 128);
+
+        migrationBuilder.CreateIndex(
+            name: "EmailIndex",
+            schema: "sample_identity_context",
+            table: "users",
+            column: "normalized_email");
     }
 }

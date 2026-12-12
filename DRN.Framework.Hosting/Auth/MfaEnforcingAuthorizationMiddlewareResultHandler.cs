@@ -23,44 +23,44 @@ public sealed class MfaEnforcingAuthorizationMiddlewareResultHandler(
     {
         await SynchronizePolicyProofsAsync(context, policy);
 
-        if (!authorizeResult.Succeeded || _mfaNotEnforced || MfaAuthorization.IsPolicyMfaExempt(policy))
+        if (_mfaNotEnforced)
         {
-            if (!_mfaNotEnforced)
-            {
-                if (!authorizeResult.Succeeded)
-                {
-                    var isMfaFailure = IsMfaFailure(authorizeResult);
-                    Audit(context, authorizeResult, isMfaFailure ? "mfa_required" : "authorization");
-                    if (isMfaFailure && authorizeResult.Forbidden &&
-                        !MfaPolicyProof.IsSatisfied(context, context.User, _claimConfig, _exemptionOptions) &&
-                        await TryHandleMfaChallengeAsync(context, policy, authorizeResult))
-                        return;
-                }
-                else if (MfaAuthorization.IsPolicyMfaExempt(policy) && !MfaPrincipal.IsCompleted(context.User, _claimConfig))
-                {
-                    Audit(context, authorizeResult, "policy_exemption");
-                }
-            }
             await _defaultHandler.HandleAsync(next, context, policy, authorizeResult);
             return;
         }
 
-        var result = authorizeResult;
-        if (!MfaPolicyProof.IsSatisfied(context, context.User, _claimConfig, _exemptionOptions))
-            result = AuthenticationFor.IsAuthenticated(context.User)
-                ? PolicyAuthorizationResult.Forbid()
-                : PolicyAuthorizationResult.Challenge();
-
-        if (!result.Succeeded)
+        if (!authorizeResult.Succeeded)
         {
-            Audit(context, result, "mfa_required");
-            if (result.Forbidden && await TryHandleMfaChallengeAsync(context, policy, result))
+            var isMfaFailure = IsMfaFailure(authorizeResult);
+            Audit(context, authorizeResult, isMfaFailure ? "mfa_required" : "authorization");
+            if (isMfaFailure && authorizeResult.Forbidden &&
+                !MfaPolicyProof.IsSatisfied(context, context.User, _claimConfig, _exemptionOptions) &&
+                await TryHandleMfaChallengeAsync(context, policy, authorizeResult))
                 return;
         }
-        else if (!MfaPrincipal.IsCompleted(context.User, _claimConfig))
-            Audit(context, result, "scheme_exemption");
+        else if (await EnforceMfaAsync(next, context, policy, authorizeResult))
+            return;
 
-        await _defaultHandler.HandleAsync(next, context, policy, result);
+        await _defaultHandler.HandleAsync(next, context, policy, authorizeResult);
+    }
+
+    private async Task<bool> EnforceMfaAsync(RequestDelegate next, HttpContext context, AuthorizationPolicy policy, PolicyAuthorizationResult success)
+    {
+        var exempt = MfaAuthorization.IsPolicyMfaExempt(policy);
+        if (exempt || MfaPolicyProof.IsSatisfied(context, context.User, _claimConfig, _exemptionOptions))
+        {
+            if (!MfaPrincipal.IsCompleted(context.User, _claimConfig))
+                Audit(context, success, exempt ? "policy_exemption" : "scheme_exemption");
+            return false;
+        }
+
+        var denial = AuthenticationFor.IsAuthenticated(context.User)
+            ? PolicyAuthorizationResult.Forbid()
+            : PolicyAuthorizationResult.Challenge();
+        Audit(context, denial, "mfa_required");
+        if (!denial.Forbidden || !await TryHandleMfaChallengeAsync(context, policy, denial))
+            await _defaultHandler.HandleAsync(next, context, policy, denial);
+        return true;
     }
 
     private static Task<bool> TryHandleMfaChallengeAsync(HttpContext context, AuthorizationPolicy policy, PolicyAuthorizationResult result) =>
@@ -105,9 +105,6 @@ public sealed class MfaEnforcingAuthorizationMiddlewareResultHandler(
 
     private static void Audit(HttpContext context, PolicyAuthorizationResult result, string reason)
     {
-        var logger = context.RequestServices.GetService<ILogger<MfaEnforcingAuthorizationMiddlewareResultHandler>>();
-        var scopedLog = context.RequestServices.GetService<IScopedLog>();
-
         var eventId = HostingLogEvents.MfaAuthorizationExemption;
         var outcome = "exemption";
         if (result.Challenged)
@@ -121,13 +118,47 @@ public sealed class MfaEnforcingAuthorizationMiddlewareResultHandler(
             outcome = "forbid";
         }
 
-        scopedLog?.WithEvent(new ScopeEvent(eventId, outcome, reason));
-        if (logger?.IsEnabled(LogLevel.Information) != true)
-            return;
+        IScopedLog? scopedLog = null;
+        string? traceId = null;
+        string? correlationId = null;
+        var captureFailed = false;
+        bool IsCaptureFailure(Exception error) => error is not OperationCanceledException || !context.RequestAborted.IsCancellationRequested;
 
-        var traceId = scopedLog?.TraceId;
-        var correlationId = scopedLog?.CorrelationId;
-        logger.LogInformation(eventId, "Authorization decision {EventOutcome} ({EventReason}); trace {TraceId}; correlation {CorrelationId}",
-            outcome, reason, traceId, correlationId);
+        try
+        {
+            scopedLog = context.Features.Get<IScopedLog>() ?? context.RequestServices.GetService<IScopedLog>();
+            scopedLog?.WithEvent(new ScopeEvent(eventId, outcome, reason));
+        }
+        catch (Exception error) when (IsCaptureFailure(error))
+        {
+            captureFailed = true;
+        }
+
+        try
+        {
+            traceId = scopedLog?.TraceId;
+            correlationId = scopedLog?.CorrelationId;
+        }
+        catch (Exception error) when (IsCaptureFailure(error))
+        {
+            captureFailed = true;
+        }
+
+        try
+        {
+            var logger = context.RequestServices.GetService<ILogger<MfaEnforcingAuthorizationMiddlewareResultHandler>>();
+            if (logger != null && logger.IsEnabled(LogLevel.Information))
+                logger.LogInformation(eventId, "Authorization decision {EventOutcome} ({EventReason}); trace {TraceId}; correlation {CorrelationId}",
+                    outcome, reason, traceId, correlationId);
+        }
+        catch (Exception error) when (IsCaptureFailure(error))
+        {
+            captureFailed = true;
+        }
+        finally
+        {
+            if (captureFailed && (scopedLog ?? AuthAuditLogging.TryGetScopedLog(context)) is { } log)
+                AuthAuditLogging.TryMarkCaptureUnavailable(log, context.RequestAborted);
+        }
     }
 }

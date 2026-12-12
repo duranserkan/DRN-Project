@@ -61,8 +61,8 @@ public class MfaAuthorizationTests
         singleHttp.Features.Set<IScopedLog>(singleLog);
         var singlePrincipal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("uid", "ext-user")], "oidc"));
 
-        AuthAuditLogging.LogEvent(logger, singlePrincipal, claimConfig, HostingLogEvents.IdentityFactorChanged,
-            "completed", "oidc_stepup", LogLevel.Information, singleHttp);
+        AuthAuditLogging.LogEvent(logger, singlePrincipal, claimConfig,
+            new ScopeEvent(HostingLogEvents.IdentityFactorChanged, "completed", "oidc_stepup"), LogLevel.Information, singleHttp);
 
         logger.Entries.Should().ContainSingle().Which.Fields["UserId"].Should().Be("ext-user");
         singleLog.EventId.Should().Be(HostingLogEvents.IdentityFactorChanged.Id);
@@ -77,8 +77,8 @@ public class MfaAuthorizationTests
             new ClaimsIdentity([new Claim("uid", "u2")], "secondary")
         ]);
 
-        AuthAuditLogging.LogEvent(logger, conflictingPrincipal, claimConfig, HostingLogEvents.IdentityRevocation,
-            "rejected", "conflict", LogLevel.Warning, conflictHttp);
+        AuthAuditLogging.LogEvent(logger, conflictingPrincipal, claimConfig,
+            new ScopeEvent(HostingLogEvents.IdentityRevocation, "rejected", "conflict"), LogLevel.Warning, conflictHttp);
 
         logger.Entries[1].Fields["UserId"].Should().Be("unknown");
         conflictLog.GetLogs().Should().NotContainKey("IdentityAuditUserId");

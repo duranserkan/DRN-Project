@@ -21,4 +21,5 @@ public class UserProfileEditResult(IdentityResult identityResult, SampleUser ide
 {
     public IdentityResult IdentityResult { get; } = identityResult;
     public SampleUser IdentityUser { get; } = identityUser;
+    public bool RequiresNewSignIn { get; init; }
 }

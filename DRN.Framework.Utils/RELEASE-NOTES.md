@@ -4,30 +4,32 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### Breaking Changes
 
-*   **Target framework**: Requires .NET 11.
+- Requires .NET 11.
+- **Diagnostic output.** SharedKernel checks classification at compile time. Scoped logs redact explicitly classified data and limit capture size. Classify or omit sensitive values in dynamic keys, free text and HTTP bodies. Runtime capture does not infer sensitivity from names.
+- **Log consumers.** `LogScoped` can emit several [correlated records](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md#emission-and-reconstruction) for one scope. `ScopedLog.ToString()` returns one snapshot.
 
 ### New Features
 
-*   **Service lifetime enforcement**: Scoped or singleton registration attributes on `IDomainService` or `ISourceKnownService<TEntity>` implementations throw `ConfigurationException` during registration. Register them as transient.
-
-*   **Bounded work queue**. `BoundedWorkQueue<T>` provides immediate admission and asynchronous FIFO processing. A per-item deadline requests cancellation and lets the consumer continue. The item retains its slot until both the handler and its cancellation callbacks finish.
-*   **Diagnostic classification and redaction**: Scoped logs redact explicitly classified `[Sensitive]`, `[Personal]`, derived, interface-inherited, and dictionary values within capture limits without runtime name inference. Added `AddDictionary`, `SanitizeDictionary`, `DiagnosticCapturePolicy`, optional `DiagnosticLogging:RuleFile` and `RuleAssemblyName` catalog validation, and the shared classification catalog. Large diagnostics split across correlated log records while `ScopedLog.ToString()` returns one sanitized snapshot. See the [diagnostic guide](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md).
-*   **Scoped public errors**: Added `ScopeContext.Problem` for public Problem Details defaults and `ExceptionFor`-matching throwing helpers.
-*   **HTTP diagnostics**: Flurl exception logs sanitize URLs and proxy headers. Error body capture has a byte limit and does not redact values by field name. Consumers must explicitly classify sensitive payloads or omit them from logs. Added `AddLinkerdProxyDiagnostics` for handled responses.
-*   **Browser error report settings**: Added `DrnAppFeatures.ClientErrorMaxRequestBodyBytes` (default 3,600 bytes) and `DrnRateLimitOptions` `ClientErrorPermitLimit` / `ClientErrorWindowSeconds` (default 5 requests per 60 seconds).
-*   **MFA secret protection and multi-value MFA claims** include `IIdentityMfaSecretProtector` and singleton `DrnIdentityMfaSecretProtector` for per-user AES-256-GCM authenticator key encryption (`ae1:`) and fixed-time comparison of keyed BLAKE3 recovery-code MACs (`mac1:`) derived from `DrnAppFeatures:SeedKey` via `IAppSecuritySettings`. Keep `DrnAppFeatures:SeedKey` stable and identical across all processes accessing protected MFA secrets because changing it prevents decrypting authenticator keys and matching recovery codes. Extended `MfaClaimConfig` with multi-value `AcceptedValues`, optional `TrustedIssuers`, `IssuedClaimValue` (defaults to `claimValue` on single-value configs and `null` on multi-value configs so local sign-in does not emit an unearned assurance claim unless explicitly configured from `AcceptedValues`), and `Matches`/`MatchesValue`/`MatchesIssuer` helpers for OIDC/Keycloak `acr` and `amr` claims while preserving value equality and single-value compatibility.
-*   **Property discovery**: Added `GetPropertiesOfType<T>` to find properties with an exact declared type.
+- **MFA.** `MfaClaimConfig` accepts multiple values and trusted issuers. Pass `issuedClaimValue` to select a value for local sign-in. `IIdentityMfaSecretProtector` protects keys and recovery codes per user. Keep `DrnAppFeatures:SeedKey` stable across processes.
+- **Identity stores.** `IStagedIdentityStore<TUser>` commits account and token changes together. Implement `DiscardChanges` for failed or canceled writes.
+- **Diagnostics.** Use `AddDictionary` or `SanitizeDictionary` for classified entries and `DiagnosticCapturePolicy` for reviewed name exemptions. `DiagnosticLogging:RuleFile` and `RuleAssemblyName` enable catalog validation. Only Development allows `ScopedLog.GetLogs(redact: false)`.
+- **HTTP errors.** `ScopeContext.Problem` supplies public Problem Details defaults and throwing helpers. Flurl failures capture sanitized URLs and Linkerd headers. Call `AddLinkerdProxyDiagnostics` for handled responses.
+- **Browser reports.** `ClientErrorMaxRequestBodyBytes` defaults to 3,600 bytes. `ClientErrorPermitLimit` and `ClientErrorWindowSeconds` default to five requests per user per minute.
+- **Background work.** `BoundedWorkQueue<T>` processes items in FIFO order. Timed-out work retains its slot until the handler and cancellation callbacks finish.
+- **Service registration.** Use transient attributes for `IDomainService` and `ISourceKnownService<TEntity>` implementations. Scoped or singleton attributes throw `ConfigurationException`.
+- `GetPropertiesOfType<T>` finds properties declared as exactly `T`.
 
 ### Changed
 
-*   **Package dependencies**: Added MailKit 5.1.0 and `Microsoft.Extensions.Compliance.Redaction` 11.1.0, including for consumers that use Utils without Hosting.
-*   **Rate limit defaults**: Increased defaults from 100 to 250 tokens post-auth and from 1,000 to 2,500 tokens pre-auth per 60-second period.
-*   **Scope event retention**: Scoped logs retain one primary and up to eight additional events, reporting omitted counts in `OmittedEventCount`. Retained event contents bypass sanitization and diagnostic byte limits.
+- Default limits rose from 1,000 to 2,500 tokens per minute before authentication and from 100 to 250 afterward.
+- Each scope retains one primary event and up to eight more. `OmittedEventCount` reports excess events. Event contents bypass redaction and byte limits.
+- Added MailKit 5.1.0 and `Microsoft.Extensions.Compliance.Redaction` 11.1.0.
 
 ### Bug Fixes
 
-*   **Configuration summaries** redact the SMTP host, username and sender address when raw values are disabled.
-*   **Pagination diagnostics**: Invalid first-cursor errors report the supplied `FirstId` instead of `LastId`.
+- Configuration summaries hide the SMTP host, username and sender address when raw values are disabled.
+- Invalid first-cursor errors report the supplied `FirstId`.
+- `MfaPrincipal.IsPhishingResistant` rejects a claim mapping that accepts every ordinary MFA value for the same claim type.
 
 ## Version 0.10.0
 

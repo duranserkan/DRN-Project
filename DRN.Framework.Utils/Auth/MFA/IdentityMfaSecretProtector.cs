@@ -46,8 +46,12 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
     public bool IsProtectedAuthenticatorKey(string? storedValue) =>
         storedValue != null && storedValue.StartsWith(ProtectedKeyPrefix, StringComparison.Ordinal);
 
-    public bool IsProtectedRecoveryCode(string? storedValue) =>
-        storedValue != null && storedValue.StartsWith(RecoveryHashPrefix, StringComparison.Ordinal);
+    public bool IsProtectedRecoveryCode(string? storedValue) => IsRecoveryMac(storedValue);
+
+    private static bool IsRecoveryMac(string? value) =>
+        value != null && value.Length == RecoveryHashPrefix.Length + Base64Url.GetEncodedLength(RecoveryMacSize) &&
+        value.StartsWith(RecoveryHashPrefix, StringComparison.Ordinal) &&
+        Base64Url.IsValid(value.AsSpan(RecoveryHashPrefix.Length), out var length) && length == RecoveryMacSize;
 
     public string ProtectAuthenticatorKey(string userId, string key)
     {
@@ -126,6 +130,8 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
         }
     }
 
+    [SuppressMessage("SonarQube", "S3236",
+        Justification = "Invalid collection entries must identify the public recoveryCodes parameter. CallerArgumentExpression would report the local variable code.")]
     public IReadOnlyList<string> ProtectRecoveryCodes(string userId, IEnumerable<string> recoveryCodes, CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
@@ -260,8 +266,7 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
     }
 
     private static bool IsMatchingRecoveryMac(string? storedHash, ReadOnlySpan<byte> expected, Span<byte> actual) =>
-        storedHash != null &&
-        storedHash.StartsWith(RecoveryHashPrefix, StringComparison.Ordinal) &&
+        IsRecoveryMac(storedHash) &&
         Base64Url.DecodeFromChars(storedHash.AsSpan(RecoveryHashPrefix.Length), actual, out _, out var bytesWritten) == OperationStatus.Done &&
         bytesWritten == expected.Length &&
         CryptographicOperations.FixedTimeEquals(actual, expected);

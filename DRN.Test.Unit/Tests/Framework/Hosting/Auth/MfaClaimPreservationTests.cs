@@ -176,8 +176,7 @@ public class MfaClaimPreservationTests
         var renewed = new ClaimsPrincipal(target);
         MfaPrincipal.IsCompleted(renewed, config).Should().Be(scenario != "factory");
         MfaPrincipal.IsRecent(renewed, config, issuer, TimeSpan.Zero, now).Should().Be(expected);
-        // An untrusted marker retains its issuer, so retaining the timestamp cannot grant assurance.
-        target.HasClaim("auth_time", "1700000000").Should().Be(expected || scenario is "untrusted-marker" or "factory");
+        target.HasClaim("auth_time", "1700000000").Should().Be(expected || scenario == "factory");
         if (scenario == "factory")
             target.FindAll(claimType).Should().BeEmpty();
         else
@@ -188,6 +187,47 @@ public class MfaClaimPreservationTests
         MfaClaimPreservation.Preserve(renewed, nextTarget, config);
         MfaPrincipal.IsRecent(new ClaimsPrincipal(nextTarget), config, issuer, TimeSpan.Zero, now)
             .Should().Be(expected);
+    }
+
+    [Theory]
+    [DataInlineUnit("issuer")]
+    [DataInlineUnit("other-issuer")]
+    public void Renewal_Should_Prefer_The_Account_Issuers_Paired_Ceremony(string firstIssuer)
+    {
+        var first = Account("user", "issuer");
+        first.AddClaim(new Claim("amr", "mfa", ClaimValueTypes.String, firstIssuer));
+        first.AddClaim(new Claim("amr", "otp", ClaimValueTypes.String, firstIssuer));
+        var paired = Account("user", "issuer", "secondary");
+        paired.AddClaim(new Claim("amr", "mfa", ClaimValueTypes.String, "issuer"));
+        paired.AddClaim(new Claim("auth_time", "1700000000", ClaimValueTypes.Integer64, "issuer"));
+        var target = Account("user", "issuer");
+        var config = AuthenticationClaimConfig.Default;
+
+        MfaClaimPreservation.Preserve(new ClaimsPrincipal([first, paired]), target, config).Should().BeTrue();
+
+        target.FindAll("amr").Should().ContainSingle().Which.Issuer.Should().Be("issuer");
+        MfaPrincipal.IsRecent(new ClaimsPrincipal(target), config, "issuer", TimeSpan.Zero,
+            DateTimeOffset.FromUnixTimeSeconds(1700000000)).Should().BeTrue();
+    }
+
+    [Theory]
+    [DataInlineUnit(MfaClaimValues.MfaSetupRequired, MfaClaimValues.MfaInProgress, false)]
+    [DataInlineUnit(MfaClaimValues.MfaInProgress, MfaClaimValues.MfaSetupRequired, false)]
+    [DataInlineUnit(MfaClaimValues.MfaSetupRequired, MfaClaimValues.MfaSetupRequired, true)]
+    [DataInlineUnit(MfaClaimValues.MfaInProgress, MfaClaimValues.MfaInProgress, true)]
+    public void Renewal_Should_Require_A_Consistent_Pending_State(string firstState, string secondState, bool accepted)
+    {
+        var first = Account("user", "issuer");
+        var second = Account("user", "issuer", "secondary");
+        first.AddClaim(new Claim(ClaimTypes.AuthenticationMethod, firstState));
+        second.AddClaim(new Claim(ClaimTypes.AuthenticationMethod, secondState));
+        var target = Account("user", "issuer");
+
+        MfaClaimPreservation.Preserve(new ClaimsPrincipal([first, second]), target, AuthenticationClaimConfig.Default)
+            .Should().Be(accepted);
+
+        target.HasClaim(ClaimTypes.AuthenticationMethod, firstState).Should().Be(accepted);
+        MfaPrincipal.IsRestricted(new ClaimsPrincipal(target)).Should().Be(accepted);
     }
 
     [Theory]
@@ -330,7 +370,7 @@ public class MfaClaimPreservationTests
     [Theory]
     [DataInlineUnit("acr", "urn:test:mfa")]
     [DataInlineUnit("amr", "mfa")]
-    public void Preserve_Should_Copy_All_Amr_And_Exact_Mfa_Without_Duplicates(string claimType, string claimValue)
+    public void Preserve_Should_Copy_Only_The_Methods_Of_The_Completing_Identity(string claimType, string claimValue)
     {
         var config = new AuthenticationClaimConfig { Mfa = new(claimType, claimValue) };
         var source = new ClaimsPrincipal(new ClaimsIdentity([
@@ -349,7 +389,10 @@ public class MfaClaimPreservationTests
         MfaClaimPreservation.Preserve(source, target, config);
         MfaClaimPreservation.Preserve(source, target, config);
 
-        target.FindAll("amr").Select(c => c.Value).Should().BeEquivalentTo("pwd", "mfa", "otp");
+        target.FindAll("amr").Select(c => c.Value).Should().BeEquivalentTo("pwd", "mfa");
+        var assurance = new MfaClaimConfig("amr", "otp");
+        MfaPrincipal.IsPhishingResistant(source, config, ClaimsIdentity.DefaultIssuer, assurance).Should().BeFalse();
+        MfaPrincipal.IsPhishingResistant(new ClaimsPrincipal(target), config, ClaimsIdentity.DefaultIssuer, assurance).Should().BeFalse();
         target.FindAll(claimType).Count(c => c.Value == claimValue).Should().Be(1);
         target.HasClaim("permission", "admin").Should().BeFalse();
     }

@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.Extensions.Options;
@@ -217,13 +218,22 @@ public class LoginPageTests
     }
 
     [Theory]
-    [DataInline]
+    [DataInline(true)]
+    [DataInline(false)]
     public async Task Login_Page_Should_Issue_First_Admin_Ticket_After_Formatted_2Fa_For_Renamed_User(
-        DrnTestContext context)
+        DrnTestContext context, bool mandatory)
     {
         var credentials = CredentialsProvider.GenerateCredentials();
         context.AddToConfiguration("Identity:InitialSystemAdminEmail", credentials.EmailAddress);
-        var application = context.ApplicationContext.CreateApplication<SampleProgram>();
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
+        {
+            if (!mandatory)
+                services.PostConfigure<AuthorizationOptions>(options =>
+                {
+                    options.DefaultPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+                    options.FallbackPolicy = options.DefaultPolicy;
+                });
+        }));
         await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
         application.Server.PreserveExecutionContext = true;
         using var client = application.CreateClient(new() { AllowAutoRedirect = false });
@@ -231,7 +241,7 @@ public class LoginPageTests
         var manager = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
         var (user, _, authenticatorKey) = await PageTestHelper.CreateMfaUserAsync(manager, credentials);
         (await manager.SetUserNameAsync(user, $"renamed-{Guid.NewGuid():N}")).Succeeded.Should().BeTrue();
-        await PageTestHelper.AddRememberedClientCookieAsync(client, scope.ServiceProvider, user);
+        if (mandatory) await PageTestHelper.AddRememberedClientCookieAsync(client, scope.ServiceProvider, user);
 
         var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Login);
         using var loginForm = new FormUrlEncodedContent(new Dictionary<string, string>
@@ -250,6 +260,9 @@ public class LoginPageTests
         // Incomplete MFA principal must render Login without bouncing to Home in a redirect loop.
         using var loginDuringMfa = await client.GetAsync(Get.Page.User.Login);
         loginDuringMfa.StatusCode.Should().Be(HttpStatusCode.OK);
+        var info = Get.Endpoint.User.Identity.ManagementController.GetInfo.RoutePattern!;
+        using var partial = await client.GetAsync(info);
+        partial.StatusCode.Should().Be(HttpStatusCode.Forbidden);
 
         token = await PageTestHelper.GetAntiforgeryTokenAsync(client, challengePath);
         using var invalidFactor = new FormUrlEncodedContent(new Dictionary<string, string>
@@ -278,6 +291,8 @@ public class LoginPageTests
         var issuedCookie = cookies.Single(cookie => cookie.Name.Value == options.Cookie.Name);
         var ticket = options.TicketDataFormat.Unprotect(issuedCookie.Value.Value!);
         ticket!.Principal.IsInRole(UserRoles.SystemAdmin).Should().BeTrue();
+        using var completed = await client.GetAsync(info);
+        completed.StatusCode.Should().Be(HttpStatusCode.OK);
 
         using var loginAfterMfa = await client.GetAsync(Get.Page.User.Login);
         loginAfterMfa.StatusCode.Should().Be(HttpStatusCode.SeeOther);

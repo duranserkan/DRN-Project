@@ -15,7 +15,11 @@ using Microsoft.Extensions.Options;
 namespace DRN.Framework.Hosting.Identity;
 
 internal sealed record RegistrationEmailKey(Type UserType, HostString Host, string? PathBase, string? Tenant, [property: Personal] string NormalizedEmail,
-    bool IsRecovery);
+    bool IsRecovery, [property: Personal] string? ChangeUserId = null)
+{
+    // Include the stamp in record equality without printing it in the generated ToString.
+    [Sensitive] internal string? SecurityStamp { get; init; }
+}
 
 internal abstract class RegistrationEmailRequest(HttpRequest origin, string email, RegistrationEmailKey key)
 {
@@ -100,10 +104,11 @@ internal sealed class RegistrationEmailQueue
         return suppression;
     }
 
-    internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint? endpoint) where TUser : class
+    internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint? endpoint,
+        string? changeUserId = null, string? stamp = null) where TUser : class
     {
         var origin = context.Request;
-        var key = CreateKey(typeof(TUser), context, email, isRecovery: endpoint == null);
+        var key = CreateKey(typeof(TUser), context, email, endpoint == null, changeUserId, stamp);
         string? suppression;
         lock (_gate)
         {
@@ -113,7 +118,8 @@ internal sealed class RegistrationEmailQueue
             suppression = ResolveSuppression(context, key.Tenant, reservation, out var caller);
             if (suppression == null)
             {
-                if (!Requests.TryEnqueue((origin, email, endpoint, key), static args => new Request<TUser>(args.origin, args.email, args.endpoint, args.key)))
+                if (!Requests.TryEnqueue((origin, email, endpoint, key),
+                        static args => new Request<TUser>(args.origin, args.email, args.endpoint, args.key)))
                     return false;
                 if (caller != null) RecordCallerAdmission(caller);
                 _pending.Add(key);
@@ -125,7 +131,7 @@ internal sealed class RegistrationEmailQueue
         return true;
     }
 
-    private RegistrationEmailKey CreateKey(Type userType, HttpContext context, string email, bool isRecovery)
+    private RegistrationEmailKey CreateKey(Type userType, HttpContext context, string email, bool isRecovery, string? changeUserId, string? stamp)
     {
         var origin = context.Request;
         var tenant = _tenantRouteParameter == null ? GetRoutePartition(origin.RouteValues) :
@@ -133,7 +139,8 @@ internal sealed class RegistrationEmailQueue
         var normalizer = context.RequestServices?.GetService<ILookupNormalizer>();
         var normalizedEmail = normalizer == null ? email.Normalize().ToUpperInvariant() : normalizer.NormalizeEmail(email) ?? email;
         var prefix = origin.PathBase.Value;
-        return new RegistrationEmailKey(userType, origin.Host, _ignorePathBaseCase ? prefix?.ToUpperInvariant() : prefix, tenant, normalizedEmail, isRecovery);
+        return new RegistrationEmailKey(userType, origin.Host, _ignorePathBaseCase ? prefix?.ToUpperInvariant() : prefix, tenant,
+            normalizedEmail, isRecovery, changeUserId) { SecurityStamp = stamp };
     }
 
     private string? ResolveSuppression(HttpContext context, string? tenant, CallerReservation? reservation, out string? caller)
@@ -159,7 +166,8 @@ internal sealed class RegistrationEmailQueue
         lock (_gate) _pending.Remove(request.Key);
     }
 
-    private sealed class Request<TUser>(HttpRequest origin, string email, ApiEndpoint? endpoint, RegistrationEmailKey key) : RegistrationEmailRequest(origin, email, key)
+    private sealed class Request<TUser>(HttpRequest origin, string email, ApiEndpoint? endpoint, RegistrationEmailKey key)
+        : RegistrationEmailRequest(origin, email, key)
         where TUser : class
     {
         internal override async Task<IdentityEmailDeliveryWarning?> DeliverAsync(HttpContext context)
@@ -170,6 +178,11 @@ internal sealed class RegistrationEmailQueue
             {
                 var sender = services.GetRequiredService<IEmailSender<TUser>>();
                 return await IdentityPasswordRecovery.DeliverCodeAsync(context, users, sender, Email);
+            }
+            if (Key.ChangeUserId is { } id)
+            {
+                await DeliverChangeAsync(context, users, id);
+                return null;
             }
             var user = await users.FindByEmailAsync(Email);
             if (user == null || await users.IsEmailConfirmedAsync(user)) return null;
@@ -182,6 +195,19 @@ internal sealed class RegistrationEmailQueue
             var confirmation = services.GetRequiredService<IIdentityConfirmationService>();
             await confirmation.SendConfirmationEmailAsync(user, users, context, endpoint!, storedEmail);
             return null;
+        }
+
+        private async Task DeliverChangeAsync(HttpContext context, UserManager<TUser> users, string id)
+        {
+            var user = await users.FindByIdAsync(id);
+            if (user == null || !await users.IsEmailConfirmedAsync(user) ||
+                (users.SupportsUserSecurityStamp && await users.GetSecurityStampAsync(user) != Key.SecurityStamp) ||
+                await users.FindByEmailAsync(Email) != null || await users.FindByNameAsync(Email) != null)
+                return;
+
+            context.RequestAborted.ThrowIfCancellationRequested();
+            var confirmation = context.RequestServices.GetRequiredService<IIdentityConfirmationService>();
+            await confirmation.SendConfirmationEmailAsync(user, users, context, endpoint!, Email, isChange: true);
         }
     }
 }

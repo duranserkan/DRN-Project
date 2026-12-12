@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Xml.Linq;
 using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using DRN.Test.Utils.Testing;
 using Microsoft.AspNetCore.Builder;
@@ -63,7 +64,7 @@ public class RegistrationResendTests
         await context.ContainerContext.BindExternalDependenciesAsync();
         using var client = application.CreateClient(new() { AllowAutoRedirect = false });
         var route = Get.Endpoint.User.Identity.RegisterController.Register.RoutePattern;
-        var registration = new RegisterRequest { Email = email, Password = credentials.Password };
+        var registration = new RegisterEmailRequest { Email = email };
         var first = client.PostAsJsonAsync(route, registration);
         var second = client.PostAsJsonAsync(route, registration);
         try
@@ -120,11 +121,7 @@ public class RegistrationResendTests
         var ordinary = CredentialsProvider.GenerateCredentials().EmailAddress;
         foreach (var address in new[] { ordinary, email })
         {
-            using var weak = await client.PostAsJsonAsync(register.Register.RoutePattern, new RegisterRequest { Email = address, Password = "aaaaaaaa" });
-            weak.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-            var validation = await weak.Content.ReadFromJsonAsync<Microsoft.AspNetCore.Mvc.ValidationProblemDetails>();
-            validation!.Errors.Keys.Should().BeEquivalentTo("PasswordRequiresDigit", "PasswordRequiresUpper", "PasswordRequiresNonAlphanumeric");
-            using var valid = await client.PostAsJsonAsync(register.Register.RoutePattern, new RegisterRequest { Email = address, Password = credentials.Password });
+            using var valid = await client.PostAsJsonAsync(register.Register.RoutePattern, new RegisterEmailRequest { Email = address });
             valid.StatusCode.Should().Be(HttpStatusCode.OK);
             (await valid.Content.ReadAsStringAsync()).Should().BeEmpty();
             using var repeated = await PageTestHelper.PostFormAsync(client, Get.Page.User.Register, new()

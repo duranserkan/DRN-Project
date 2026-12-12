@@ -109,6 +109,44 @@ public class MfaAuthorizationResultHandlerTests
     }
 
     [Theory]
+    [DataInlineUnit("scope")]
+    [DataInlineUnit("logger")]
+    [DataInlineUnit("abort")]
+    public async Task Audit_Should_Isolate_Capture_Failures_And_Respect_Request_Cancellation(DrnTestContextUnit context, string failure)
+    {
+        var scope = Substitute.For<IScopedLog>();
+        var logger = new AuditLogger();
+        if (failure == "scope")
+            scope.WithEvent(Arg.Any<ScopeEvent>()).Returns(_ => throw new InvalidOperationException());
+        if (failure == "abort")
+            scope.WithEvent(Arg.Any<ScopeEvent>()).Returns(_ => throw new OperationCanceledException());
+        context.ServiceCollection.AddSingleton(scope);
+        context.ServiceCollection.AddSingleton<ILogger<MfaEnforcingAuthorizationMiddlewareResultHandler>>(_ =>
+            failure == "logger" ? throw new InvalidOperationException() : logger);
+        context.ServiceCollection.AddAuthentication("Test")
+            .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("Test", _ => { });
+        var http = new DefaultHttpContext { RequestServices = context.BuildServiceProvider() };
+        var options = EnforcedOptions();
+        var handler = new MfaEnforcingAuthorizationMiddlewareResultHandler(Options.Create(options));
+        Func<Task> handle = () => handler.HandleAsync(_ => Task.CompletedTask, http, options.DefaultPolicy, PolicyAuthorizationResult.Forbid());
+
+        if (failure == "abort")
+        {
+            http.RequestAborted = new CancellationToken(true);
+            await handle.Should().ThrowAsync<OperationCanceledException>();
+            return;
+        }
+
+        await handle();
+
+        http.Response.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+        scope.Received(1).WithEvent(Arg.Is<ScopeEvent>(item => item.Outcome == "forbid"));
+        scope.Received(1).Add("IdentityAuditCaptureUnavailable", true);
+        scope.Received(1).AddWarning(Arg.Any<string>());
+        if (failure == "scope") logger.Events.Should().ContainSingle();
+    }
+
+    [Theory]
     [DataInlineUnit]
     public async Task Failed_Authorization_Should_Be_Delegated_And_Audited_Without_A_TraceId(DrnTestContextUnit context)
     {
@@ -216,16 +254,21 @@ public class MfaAuthorizationResultHandlerTests
         nextInvoked.Should().BeTrue();
     }
 
-    [Fact]
-    public async Task Standalone_Host_Without_ScopedLog_Or_Logger_Should_Handle_Mfa_Forbid()
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Standalone_Host_With_Unavailable_Logging_Should_Handle_Mfa_Forbid(bool throws)
     {
         var services = new ServiceCollection();
         services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        if (throws)
+            services.AddSingleton<ILogger<MfaEnforcingAuthorizationMiddlewareResultHandler>>(_ => throw new InvalidOperationException());
         services.AddAuthentication("Test")
             .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("Test", _ => { });
         await using var provider = services.BuildServiceProvider();
         provider.GetService<IScopedLog>().Should().BeNull();
-        provider.GetService<ILogger<MfaEnforcingAuthorizationMiddlewareResultHandler>>().Should().BeNull();
+        if (!throws)
+            provider.GetService<ILogger<MfaEnforcingAuthorizationMiddlewareResultHandler>>().Should().BeNull();
         var http = new DefaultHttpContext { RequestServices = provider, User = Principal("Test", "user-1") };
         var policy = new AuthorizationPolicyBuilder("Test").RequireAuthenticatedUser().Build();
         var handler = new MfaEnforcingAuthorizationMiddlewareResultHandler(Options.Create(EnforcedOptions()));

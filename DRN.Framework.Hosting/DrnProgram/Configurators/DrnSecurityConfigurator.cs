@@ -3,6 +3,7 @@ using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Consent;
 using DRN.Framework.Hosting.Endpoints;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.Utils.Data.Encodings;
 using Microsoft.AspNetCore.Builder;
@@ -192,7 +193,7 @@ internal static class DrnSecurityConfigurator
             if (previous != null)
                 await previous(context);
             if (context.NewPrincipal is not { } renewed || !MfaClaimPreservation.Preserve(original, renewed, claims))
-                throw new System.Security.SecurityException("Cannot renew a missing principal or one with conflicting account evidence.");
+                throw new InvalidIdentityPrincipalException("Cannot renew a missing principal or one with conflicting account evidence.");
         };
     }
 

@@ -1,7 +1,9 @@
 using DRN.Framework.EntityFramework.Context;
 using DRN.Framework.EntityFramework.Context.Identity;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.SharedKernel.Domain;
 using DRN.Framework.Utils.Auth.MFA;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
@@ -15,6 +17,26 @@ public class DrnProtectedUserStoreTests
 {
     private static AppSecuritySettings CreateSecuritySettings() =>
         new(new DrnAppFeatures { SeedKey = "UnitTestProtectedStoreSeed_1234567890!AaBb" });
+
+    [Fact]
+    public void Standalone_Identity_Should_Resolve_The_Protected_Store_And_SignIn_Manager()
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddSingleton<IAppSecuritySettings>(CreateSecuritySettings());
+        services.AddSingleton(Substitute.For<IEmailSender<IdentityUser>>());
+        services.AddScoped(_ => new TestDrnIdentityContext(new DbContextOptionsBuilder<TestDrnIdentityContext>().Options));
+        services.AddIdentityCore<IdentityUser>().AddRoles<IdentityRole>().AddDrnEntityFrameworkStores<TestDrnIdentityContext>();
+        services.AddDrnIdentity<IdentityUser>();
+
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var manager = scope.ServiceProvider.GetRequiredService<SignInManager<IdentityUser>>();
+        manager.Should().BeOfType<DrnSignInManager<IdentityUser>>();
+        manager.UserManager.SupportsUserAuthenticatorKey.Should().BeTrue();
+        scope.ServiceProvider.GetRequiredService<IUserStore<IdentityUser>>()
+            .Should().BeOfType<DrnProtectedUserStore<IdentityUser, IdentityRole, TestDrnIdentityContext, string>>();
+    }
 
     [Fact]
     public async Task DrnProtectedUserStore_Should_Validate_Arguments_Cancellation_And_Disposal()
@@ -51,211 +73,36 @@ public class DrnProtectedUserStoreTests
     }
 
     [Fact]
-    public async Task RedeemCodeHelper_Should_Handle_Legacy_Protected_And_Mixed_Rows_Without_Double_Protecting()
+    public async Task Recovery_Codes_Should_Reject_Plaintext_And_Remove_All_Copies_Of_A_Redeemed_Code()
     {
         using var protector = new DrnIdentityMfaSecretProtector(CreateSecuritySettings());
         const string userId = "user-1";
-        var protectedA = protector.ProtectRecoveryCodes(userId, ["code-a"]).Single();
-        var mixedRow = $"legacy-1;{protectedA};legacy-2";
+        var codes = protector.ProtectRecoveryCodes(userId, ["code-a", "code-b"]);
+        string? stored = "legacy-1;legacy-2";
+        var writes = 0;
 
-        string[]? replaced = null;
-
-        var redeemedLegacy = await DrnProtectedUserStoreHelper.RedeemCodeAsync(
-            protector,
-            userId,
-            "legacy-1",
-            () => Task.FromResult<string?>(mixedRow),
-            codes =>
+        Task<bool> RedeemAsync(string code) => DrnProtectedUserStoreHelper.RedeemCodeAsync(
+            protector, userId, code, () => Task.FromResult<string?>(stored), remaining =>
             {
-                replaced = codes.ToArray();
+                stored = string.Join(';', remaining);
+                writes++;
                 return Task.CompletedTask;
-            },
-            CancellationToken.None);
+            }, CancellationToken.None);
 
-        redeemedLegacy.Should().BeTrue();
-        replaced.Should().NotBeNull();
-        replaced!.Should().HaveCount(2);
-        replaced[0].Should().Be(protectedA);
-        protector.IsProtectedRecoveryCode(replaced[1]).Should().BeTrue();
-        protector.FindMatchingRecoveryCodeIndex(userId, replaced, "code-a").Should().Be(0);
-        protector.FindMatchingRecoveryCodeIndex(userId, replaced, "legacy-2").Should().Be(1);
-        protector.FindMatchingRecoveryCodeIndex(userId, replaced, "legacy-1").Should().Be(-1);
+        DrnProtectedUserStoreHelper.CountCodes(protector, stored).Should().Be(0);
+        (await RedeemAsync("legacy-1")).Should().BeFalse();
+        stored = $"legacy-1;{codes[0]};mac1:invalid;{codes[1]};{codes[0]}";
+        DrnProtectedUserStoreHelper.CountCodes(protector, stored).Should().Be(2);
+        (await RedeemAsync("legacy-1")).Should().BeFalse();
+        (await RedeemAsync("wrong-code")).Should().BeFalse();
+        writes.Should().Be(0);
 
-        string[]? mixedProtectedReplaced = null;
-        var redeemedProtectedFromMixed = await DrnProtectedUserStoreHelper.RedeemCodeAsync(
-            protector,
-            userId,
-            "code-a",
-            () => Task.FromResult<string?>(mixedRow),
-            codes =>
-            {
-                mixedProtectedReplaced = codes.ToArray();
-                return Task.CompletedTask;
-            },
-            CancellationToken.None);
-
-        redeemedProtectedFromMixed.Should().BeTrue();
-        mixedProtectedReplaced.Should().NotBeNull();
-        mixedProtectedReplaced!.Should().HaveCount(2);
-        mixedProtectedReplaced.Should().AllSatisfy(entry => protector.IsProtectedRecoveryCode(entry).Should().BeTrue());
-        protector.FindMatchingRecoveryCodeIndex(userId, mixedProtectedReplaced, "legacy-1").Should().Be(0);
-        protector.FindMatchingRecoveryCodeIndex(userId, mixedProtectedReplaced, "legacy-2").Should().Be(1);
-
-        string[]? pureLegacyReplaced = null;
-        var pureLegacyResult = await DrnProtectedUserStoreHelper.RedeemCodeAsync(
-            protector,
-            userId,
-            "legacy-1",
-            () => Task.FromResult<string?>("legacy-1;;legacy-2;"),
-            codes =>
-            {
-                pureLegacyReplaced = codes.ToArray();
-                return Task.CompletedTask;
-            },
-            CancellationToken.None);
-
-        pureLegacyResult.Should().BeTrue();
-        pureLegacyReplaced.Should().ContainSingle();
-        protector.IsProtectedRecoveryCode(pureLegacyReplaced![0]).Should().BeTrue();
-        protector.FindMatchingRecoveryCodeIndex(userId, pureLegacyReplaced, "legacy-2").Should().Be(0);
-
-        (await DrnProtectedUserStoreHelper.RedeemCodeAsync(
-            protector, userId, "", () => Task.FromResult<string?>(protectedA), _ => Task.CompletedTask, CancellationToken.None))
-            .Should().BeFalse();
-        (await DrnProtectedUserStoreHelper.RedeemCodeAsync(
-            protector, userId, new string('x', 65), () => Task.FromResult<string?>(protectedA), _ => Task.CompletedTask, CancellationToken.None))
-            .Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task RedeemCodeHelper_Should_Remove_All_Duplicate_Matches_Across_Protected_And_Legacy_Entries()
-    {
-        using var protector = new DrnIdentityMfaSecretProtector(CreateSecuritySettings());
-        const string userId = "user-1";
-        var protectedA = protector.ProtectRecoveryCodes(userId, ["code-a"]).Single();
-        var protectedB = protector.ProtectRecoveryCodes(userId, ["code-b"]).Single();
-
-        string[]? protectedDuplicatesReplaced = null;
-        var redeemedProtectedDuplicates = await DrnProtectedUserStoreHelper.RedeemCodeAsync(
-            protector,
-            userId,
-            "code-a",
-            () => Task.FromResult<string?>($"{protectedA};{protectedA};{protectedB}"),
-            codes =>
-            {
-                protectedDuplicatesReplaced = codes.ToArray();
-                return Task.CompletedTask;
-            },
-            CancellationToken.None);
-
-        redeemedProtectedDuplicates.Should().BeTrue();
-        protectedDuplicatesReplaced.Should().Equal(protectedB);
-
-        string[]? legacyDuplicatesReplaced = null;
-        var redeemedLegacyDuplicates = await DrnProtectedUserStoreHelper.RedeemCodeAsync(
-            protector,
-            userId,
-            "legacy-1",
-            () => Task.FromResult<string?>("legacy-1;legacy-1;legacy-2"),
-            codes =>
-            {
-                legacyDuplicatesReplaced = codes.ToArray();
-                return Task.CompletedTask;
-            },
-            CancellationToken.None);
-
-        redeemedLegacyDuplicates.Should().BeTrue();
-        legacyDuplicatesReplaced.Should().ContainSingle();
-        protector.IsProtectedRecoveryCode(legacyDuplicatesReplaced![0]).Should().BeTrue();
-        protector.FindMatchingRecoveryCodeIndex(userId, legacyDuplicatesReplaced, "legacy-2").Should().Be(0);
-        protector.FindMatchingRecoveryCodeIndex(userId, legacyDuplicatesReplaced, "legacy-1").Should().Be(-1);
-
-        string[]? crossFormatReplaced = null;
-        var redeemedCrossFormat = await DrnProtectedUserStoreHelper.RedeemCodeAsync(
-            protector,
-            userId,
-            "code-a",
-            () => Task.FromResult<string?>($"{protectedA};code-a;{protectedB};legacy-2;code-a;{protectedA}"),
-            codes =>
-            {
-                crossFormatReplaced = codes.ToArray();
-                return Task.CompletedTask;
-            },
-            CancellationToken.None);
-
-        redeemedCrossFormat.Should().BeTrue();
-        crossFormatReplaced.Should().NotBeNull();
-        crossFormatReplaced!.Should().HaveCount(2);
-        crossFormatReplaced[0].Should().Be(protectedB);
-        protector.IsProtectedRecoveryCode(crossFormatReplaced[1]).Should().BeTrue();
-        protector.FindMatchingRecoveryCodeIndex(userId, crossFormatReplaced, "code-b").Should().Be(0);
-        protector.FindMatchingRecoveryCodeIndex(userId, crossFormatReplaced, "legacy-2").Should().Be(1);
-        protector.FindMatchingRecoveryCodeIndex(userId, crossFormatReplaced, "code-a").Should().Be(-1);
-
-        (await DrnProtectedUserStoreHelper.RedeemCodeAsync(
-            protector,
-            userId,
-            "code-a",
-            () => Task.FromResult<string?>(string.Join(';', crossFormatReplaced)),
-            _ => Task.CompletedTask,
-            CancellationToken.None)).Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task RedeemCodeHelper_Should_Preserve_Oversized_Remaining_Legacy_Entries_Without_Failing_Redemption()
-    {
-        using var protector = new DrnIdentityMfaSecretProtector(CreateSecuritySettings());
-        const string userId = "user-1";
-        var oversizedLegacy = new string('z', 65);
-        var protectedA = protector.ProtectRecoveryCodes(userId, ["code-a"]).Single();
-
-        string[]? replacedFromLegacy = null;
-        var redeemedFromLegacy = await DrnProtectedUserStoreHelper.RedeemCodeAsync(
-            protector,
-            userId,
-            "legacy-valid",
-            () => Task.FromResult<string?>($"legacy-valid;{oversizedLegacy};legacy-other"),
-            codes =>
-            {
-                replacedFromLegacy = codes.ToArray();
-                return Task.CompletedTask;
-            },
-            CancellationToken.None);
-
-        redeemedFromLegacy.Should().BeTrue();
-        replacedFromLegacy.Should().NotBeNull();
-        replacedFromLegacy!.Should().HaveCount(2);
-        replacedFromLegacy[0].Should().Be(oversizedLegacy);
-        protector.IsProtectedRecoveryCode(replacedFromLegacy[1]).Should().BeTrue();
-        protector.FindMatchingRecoveryCodeIndex(userId, replacedFromLegacy, "legacy-other").Should().Be(1);
-        protector.FindMatchingRecoveryCodeIndex(userId, replacedFromLegacy, "legacy-valid").Should().Be(-1);
-
-        string[]? replacedFromProtected = null;
-        var redeemedFromProtected = await DrnProtectedUserStoreHelper.RedeemCodeAsync(
-            protector,
-            userId,
-            "code-a",
-            () => Task.FromResult<string?>($"{protectedA};{oversizedLegacy}"),
-            codes =>
-            {
-                replacedFromProtected = codes.ToArray();
-                return Task.CompletedTask;
-            },
-            CancellationToken.None);
-
-        redeemedFromProtected.Should().BeTrue();
-        replacedFromProtected.Should().Equal(oversizedLegacy);
-
-        (await DrnProtectedUserStoreHelper.RedeemCodeAsync(
-            protector,
-            userId,
-            oversizedLegacy,
-            () => Task.FromResult<string?>(oversizedLegacy),
-            _ => Task.CompletedTask,
-            CancellationToken.None)).Should().BeFalse();
-
-        var protectOversized = () => protector.ProtectRecoveryCodes(userId, [oversizedLegacy]);
-        protectOversized.Should().Throw<ArgumentException>();
+        (await RedeemAsync("code-a")).Should().BeTrue();
+        stored.Should().Be(codes[1]);
+        (await RedeemAsync("code-a")).Should().BeFalse();
+        (await RedeemAsync("code-b")).Should().BeTrue();
+        stored.Should().BeEmpty();
+        writes.Should().Be(2);
     }
 
     [Fact]
@@ -405,21 +252,21 @@ public class DrnProtectedUserStoreTests
         where TStore : IUserAuthenticatorKeyStore<IdentityUser>, IUserTwoFactorRecoveryCodeStore<IdentityUser>, IDisposable
     {
         Func<Task> setNullUser = () => store.SetAuthenticatorKeyAsync(null!, "KEY", CancellationToken.None);
-        await setNullUser.Should().ThrowAsync<ArgumentNullException>().WithParameterName("user");
+        await setNullUser.Should().ThrowAsync<ArgumentNullException>().WithParameterName(nameof(user));
         Func<Task> setNullKey = () => store.SetAuthenticatorKeyAsync(user, null!, CancellationToken.None);
         await setNullKey.Should().ThrowAsync<ArgumentNullException>().WithParameterName("key");
         Func<Task> setCanceled = () => store.SetAuthenticatorKeyAsync(user, "KEY", canceledToken);
         await setCanceled.Should().ThrowAsync<OperationCanceledException>();
 
         Func<Task> replaceNullUser = () => store.ReplaceCodesAsync(null!, ["code-1"], CancellationToken.None);
-        await replaceNullUser.Should().ThrowAsync<ArgumentNullException>().WithParameterName("user");
+        await replaceNullUser.Should().ThrowAsync<ArgumentNullException>().WithParameterName(nameof(user));
         Func<Task> replaceNullCodes = () => store.ReplaceCodesAsync(user, null!, CancellationToken.None);
         await replaceNullCodes.Should().ThrowAsync<ArgumentNullException>().WithParameterName("recoveryCodes");
         Func<Task> replaceCanceled = () => store.ReplaceCodesAsync(user, ["code-1"], canceledToken);
         await replaceCanceled.Should().ThrowAsync<OperationCanceledException>();
 
         Func<Task> redeemNullUser = () => store.RedeemCodeAsync(null!, "code-1", CancellationToken.None);
-        await redeemNullUser.Should().ThrowAsync<ArgumentNullException>().WithParameterName("user");
+        await redeemNullUser.Should().ThrowAsync<ArgumentNullException>().WithParameterName(nameof(user));
         Func<Task> redeemNullCode = () => store.RedeemCodeAsync(user, null!, CancellationToken.None);
         await redeemNullCode.Should().ThrowAsync<ArgumentNullException>().WithParameterName("code");
         Func<Task> redeemCanceled = () => store.RedeemCodeAsync(user, "code-1", canceledToken);

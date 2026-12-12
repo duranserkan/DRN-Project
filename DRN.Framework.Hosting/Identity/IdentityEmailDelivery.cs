@@ -51,13 +51,12 @@ public static class IdentityEmailDelivery
     public static IdentityEmailAdmission QueuePasswordResetCode<TUser>(HttpContext context, string email)
         where TUser : class => QueueInstructions<TUser>(context, email, null);
 
-    private static IdentityEmailAdmission QueueInstructions<TUser>(HttpContext context, string email, ApiEndpoint? endpoint,
-        RegistrationEmailQueue? queue = null)
+    private static IdentityEmailAdmission QueueInstructions<TUser>(HttpContext context, string email, ApiEndpoint? endpoint)
         where TUser : class
     {
         ArgumentNullException.ThrowIfNull(context);
         if (!IdentityApiHelper.IsValidEmail(email)) return IdentityEmailAdmission.InvalidEmail;
-        queue ??= context.RequestServices.GetRequiredService<RegistrationEmailQueue>();
+        var queue = context.RequestServices.GetRequiredService<RegistrationEmailQueue>();
         return queue.TryEnqueue<TUser>(context, email, endpoint)
             ? IdentityEmailAdmission.Acknowledged : IdentityEmailAdmission.QueueUnavailable;
     }
@@ -84,8 +83,8 @@ public static class IdentityEmailDelivery
             {
                 smtp.Validate(IsDevelopment(provider));
                 return new SmtpEmailSender(smtp, provider.GetService<IHttpContextAccessor>(),
-                    provider.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None,
-                    provider.GetService<IOptions<IdentityConfirmationOptions>>());
+                    provider.GetService<IOptions<IdentityConfirmationOptions>>(),
+                    provider.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None);
             }
             if (required)
                 throw ExceptionFor.Configuration("Configure SMTP or register an Identity email sender before requiring email confirmation.");
@@ -97,10 +96,14 @@ public static class IdentityEmailDelivery
     /// <summary>Register background delivery for confirmation resends and password recovery in a host that supplies its own Identity email services.</summary>
     public static void RegisterResendQueue(IServiceCollection services)
     {
+        if (services.Any(descriptor => descriptor.ImplementationType == typeof(ConfigureConfirmationFromIdentityOptions)))
+            return;
+
         services.AddLogging();
+        services.AddRouting();
         services.AddHttpContextAccessor();
-        if (services.All(descriptor => descriptor.ImplementationType != typeof(ConfigureConfirmationFromIdentityOptions)))
-            services.Insert(0, ServiceDescriptor.Singleton<IConfigureOptions<IdentityConfirmationOptions>, ConfigureConfirmationFromIdentityOptions>());
+        services.TryAddScoped<IIdentityConfirmationService, IdentityConfirmationService>();
+        services.Insert(0, ServiceDescriptor.Singleton<IConfigureOptions<IdentityConfirmationOptions>, ConfigureConfirmationFromIdentityOptions>());
         services.AddOptions<IdentityConfirmationOptions>()
             .Validate(options => options.ResendDeliveryTimeout.TotalMilliseconds is >= 1 and <= uint.MaxValue - 1,
                 "The resend delivery timeout must be between 1 and 4294967294 milliseconds.")

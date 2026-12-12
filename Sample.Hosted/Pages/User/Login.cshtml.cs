@@ -22,6 +22,8 @@ public class LoginModel(
     TimeProvider timeProvider,
     AuthenticationClaimConfig claimConfig) : PageModel
 {
+    private const string PasswordStage = "Password";
+
     [BindProperty]
     public LoginInput Input { get; set; } = new();
 
@@ -44,7 +46,7 @@ public class LoginModel(
 
         var user = await userManager.FindByEmailAsync(Input.Email);
         if (user == null)
-            return await FailLoginAsync(user: null, "Password", "unknown_account");
+            return await FailLoginAsync(user: null, PasswordStage, "unknown_account");
 
         if (!await signInManager.CanSignInAsync(user))
             return await HandleDisallowedSignInAsync(user);
@@ -111,7 +113,7 @@ public class LoginModel(
         if (!passwordValid)
             return await RecordInvalidPasswordAsync(user);
 
-        await signInManager.LogSignInFailureAsync(user, "Password", "not_allowed", HttpContext);
+        await signInManager.LogSignInFailureAsync(user, PasswordStage, "not_allowed", HttpContext);
 
         var signIn = signInManager.Options.SignIn;
         List<string> missingConfirmations = [];
@@ -163,7 +165,7 @@ public class LoginModel(
                 return await RedirectToLockoutAsync(user);
         }
 
-        return await FailLoginAsync(user, "Password", "invalid_credentials");
+        return await FailLoginAsync(user, PasswordStage, "invalid_credentials");
     }
 
     private async Task<IActionResult> FailLoginAsync(SampleUser? user, string stage, string reason)
@@ -175,7 +177,7 @@ public class LoginModel(
     private async Task<IActionResult> FailLoginAsync(SampleUser user, IdentitySignInResult result)
     {
         if (signInManager is not DrnSignInManager<SampleUser>)
-            await signInManager.LogSignInResultFailureAsync(user, "Password", result, HttpContext);
+            await signInManager.LogSignInResultFailureAsync(user, PasswordStage, result, HttpContext);
         return ReturnInvalidAttempt();
     }
 
