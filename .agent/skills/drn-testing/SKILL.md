@@ -1,7 +1,7 @@
 ---
 name: drn-testing
 description: "Choose DRN test types under Duran's Testing Technique (DTT), data attributes, contexts, fixtures, and MTP entry points."
-last-updated: 2026-12-06
+last-updated: 2026-12-12
 difficulty: intermediate
 ---
 
@@ -59,7 +59,8 @@ Use `SettingsProvider.Development()` for AppId 0 or `Development<TApp>()` for a 
 | `FlurlHttpTest` | Outbound HTTP mocks | `ForCallsTo(...).RespondWithJson(...)`, `ShouldHaveCalled(...)` |
 
 - `DrnTestContext` owns its providers. `ApplicationContext` hosts one active factory per application type and routes service calls in memory. Re-creating a type replaces only its instance and routes using current configuration. Failed factory shutdown retries during disposal.
-- `ApplicationContext.CreateClientAsync<TProgram>` takes `bool https = false` first (`true` defaults to `https://localhost`, `false` to HTTP). Explicit `clientOptions` take precedence without mutation. Pass `outputHelper`, `clientOptions`, and `additionalAddresses` by name when omitting `https`.
+- `CreateClientAsync<TProgram>()` and `CreateApplicationAndBindDependenciesAsync<TProgram>()` start shared PostgreSQL even with no registered contexts. Use `CreateApplication<TProgram>()` for a factory with application-owned dependency setup.
+- `CreateClientAsync<TProgram>()` defaults to HTTP. Use `https: true` for HTTPS. Explicit `clientOptions` take precedence. Pass `outputHelper`, `clientOptions` and `additionalAddresses` by name when omitting `https`.
 - Start RabbitMQ and Mailpit explicitly. Call `ContainerContext.Mailpit.StartAsync()` before creating the host for an isolated, loopback SMTP inbox. Use `WaitForMessageAsync`, `GetMessagesAsync`, `GetMessageAsync`, and `ClearAsync` on the returned inbox. The Testing README owns port and image configuration.
 
 ```csharp
@@ -89,6 +90,7 @@ public async Task Health_endpoint_succeeds(DrnTestContext context, string route)
 
 - Resolve test projects and target frameworks from the profile, project files, or CI, and follow the command approval gate. Run MTP projects individually. Run unit and analyzer tests before integration tests (which require explicit permission). Benchmarks and load tests require an explicit request.
 - Test projects are executable, non-packable, and enable `IsTestProject` and `UseMicrosoftTestingPlatformRunner`. Copy fixture `Settings` and `Data` folders to output when used.
+- Both contexts select `Environment` before applying `AddToConfiguration`. See “Test settings” in the Testing README for the base `Settings/settings.json` and required application IDs.
 
 ## Related Skills
 

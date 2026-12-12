@@ -14,13 +14,20 @@
 
 > Core utilities package providing attribute-based dependency injection, configuration management, scoped logging, ambient context, and essential extensions.
 
+## TL;DR
+
+Start with the [console example](#quickstart-beginner) or [register an application module](#dependency-injection). Set the [environment, application IDs and keys](#nexusappsettings-and-nexus-keys) before resolving services.
+
 ## Overview
 
-- Register public, concrete services with DI attributes and `AddServicesWithAttributes()`; bind settings with `[Config]` and `IAppSettings`.
-- Collect operation data with `IScopedLog`, coordinate root and keyed cancellation, and access initialized request scopes through `ScopeContext`.
-- Generate and validate source-known IDs, filter by creation time, and paginate by internal ID order.
-- Encode, hash, encrypt, merge JSON, validate JPEGs, resolve app data paths, and pack bits with the data utilities.
-- Use HTTP factories and response converters with explicit failure and disposal contracts; evaluate configured claims and MFA evidence with authentication helpers.
+| Task | Start with |
+|---|---|
+| Register services and bind settings | `AddServicesWithAttributes()`, `[Config]`, `IAppSettings` |
+| Trace an operation or cancel related work | `IScopedLog`, `ScopeContext`, [scoped cancellation](#scoped-cancellation) |
+| Work with entity IDs | [Validation](#parse--validation), creation-date filters and [pagination](#pagination) |
+| Process data | [Encoding, hashing, encryption, JSON, JPEG validation and paths](#data-utilities), [bit packing](#bit-packing) |
+| Call another service | [HTTP factories](#http-client-factories-iexternalrequest-iinternalrequest), [response conversion](#response-conversion-and-failures) and [stream ownership](#streaming-ownership) |
+| Evaluate authentication claims | [Claim mappings](#claim-configuration-and-identity-boundaries) and [MFA assurance](#mfa-completion-and-assurance) |
 
 ## Table of Contents
 
@@ -49,25 +56,24 @@
 
 ## QuickStart: Beginner
 
-This console example registers the calling assembly and resolves a scoped service. It uses Development settings for the example; see [Configuration](#configuration) for deployed applications.
+This .NET 11 console example uses Development settings and prints `Hello, World!`. See [Configuration](#configuration) for deployed applications.
 
 ```csharp
 using DRN.Framework.Utils.Configurations;
 using DRN.Framework.Utils.DependencyInjection;
 using DRN.Framework.Utils.DependencyInjection.Attributes;
-using DRN.Framework.Utils.Settings;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
-using var configuration = new ConfigurationBuilder()
-    .AddObjectToJsonConfiguration(new
-    {
-        Environment = "Development",
-        NexusAppSettings = new { AppId = 0, AppInstanceId = 0 }
-    }).Build();
+using var configuration = new ConfigurationManager();
+configuration.AddObjectToJsonConfiguration(new
+{
+    Environment = "Development",
+    NexusAppSettings = new { AppId = 0, AppInstanceId = 0 }
+});
 
 var services = new ServiceCollection();
-services.AddSingleton<IAppSettings>(_ => new AppSettings(configuration));
+services.AddSingleton<IConfiguration>(configuration);
 services.AddServicesWithAttributes();
 
 using var provider = services.BuildServiceProvider();
@@ -98,10 +104,11 @@ public class HomeController(IGreetingService greetingService) : Controller
 
 ## QuickStart: Advanced
 
-Add these types to the same assembly to combine configuration binding and scoped logging. The example checks a timeout and records an amount; it does not call a payment provider.
+Add these types to the same assembly to bind payment settings and record the amount and duration of a local validation check.
 
 ```csharp
 using DRN.Framework.SharedKernel;
+using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.DependencyInjection.Attributes;
 using DRN.Framework.Utils.Logging;
 using DRN.Framework.Utils.Settings;
@@ -109,6 +116,7 @@ using DRN.Framework.Utils.Settings;
 [Config]
 public class PaymentSettings
 {
+    [Sensitive]
     public string ApiKey { get; set; } = string.Empty;
     public int TimeoutSeconds { get; set; } = 30;
 }
@@ -134,7 +142,9 @@ public class PaymentService(IAppSettings settings, IScopedLog log, PaymentSettin
 }
 ```
 
-`[Config]` binds the `PaymentSettings` section by class name. Supply that section through configuration or use the class defaults when it is absent. Inside an initialized DRN Hosting request scope, `ScopeContext.UserId` supplies the ambient user ID. Console and worker code should use injected services; see [Scope & Ambient Context](#scope--ambient-context-scopecontext).
+`[Config]` binds the `PaymentSettings` section by class name. Supply the API key through a secret provider. When the section is absent, the class defaults apply.
+
+During a DRN Hosting request, `ScopeContext.UserId` supplies the ambient user ID. Use injected services in console apps and workers. See [Scope & Ambient Context](#scope--ambient-context-scopecontext).
 
 ---
 
@@ -324,13 +334,18 @@ public class MyService(IAppSettings settings)
 
 ### Configuration Attributes (`[Config]`)
 
-Bind classes directly to configuration sections. These are registered as **Singletons**.
+Configuration classes are singletons. The example below uses an explicit section name for `PaymentOptions` and the class name for `FeatureFlags`.
 
 ```csharp
-[Config("PaymentSettings")] // Binds to "PaymentSettings" section
-public class PaymentOptions 
-{ 
+using DRN.Framework.SharedKernel.Attributes;
+using DRN.Framework.Utils.DependencyInjection.Attributes;
+
+[Config("PaymentSettings")]
+public class PaymentOptions
+{
+    [Sensitive]
     public string ApiKey { get; set; } = string.Empty;
+    public int TimeoutSeconds { get; set; } = 30;
 }
 
 [Config] // Binds to "FeatureFlags" section (class name)

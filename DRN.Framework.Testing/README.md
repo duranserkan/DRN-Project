@@ -19,11 +19,11 @@ SharedKernel checks test models for unclassified data. Use `[Sensitive]` for sec
 
 ## TL;DR
 
-- **Auto-Mocking** - `[DataInline]` / `[DataInlineUnit]` provide requested context objects and auto-mock interface parameters with NSubstitute
-- **Container Context** - PostgreSQL migration binding on demand, with opt-in RabbitMQ and Mailpit containers.
-- **Application Context** - `WebApplicationFactory` integration that syncs services/configuration and binds Postgres dependencies before client creation
-- **File Conventions** - Settings and data resolve from the test's namespace-based output folder, then global folders
-- **DTT Pattern** - Integration-first tests with minimal setup, AwesomeAssertions, and MTP-friendly execution
+- **Unit tests** use `[DataInlineUnit]` with `DrnTestContextUnit`. **Integration tests** use `[DataInline]` with `DrnTestContext`. Both supply NSubstitute mocks for interface parameters.
+- **Hosted tests** use `CreateClientAsync<TProgram>()` to share test services and configuration with the host.
+- **Containers** require a Docker-compatible runtime. Automatic binding starts shared PostgreSQL even without a registered database context. RabbitMQ and Mailpit are opt-in.
+- **Settings and data** resolve from the test's namespace-based output folder, then global folders.
+- **[DTT](#testing-guide-and-dtt-approach)** starts with integration tests and uses AwesomeAssertions and Microsoft.Testing.Platform.
 
 ## Table of Contents
 
@@ -31,6 +31,7 @@ SharedKernel checks test models for unclassified data. Use `[Sensitive]` for sec
 - [QuickStart: Advanced](#quickstart-advanced)
 - [DrnTestContext](#drntestcontext)
 - [ContainerContext](#containercontext)
+  - [PostgreSQL Container](#postgresql-container)
 - [ApplicationContext](#applicationcontext)
 - [Local Development Experience](#local-development-experience)
 - [Connection String Resolution](#connection-string-resolution)
@@ -42,6 +43,7 @@ SharedKernel checks test models for unclassified data. Use `[Sensitive]` for sec
 - [FlurlHttpTest Integration](#flurlhttptest-integration)
 - [Providers](#providers)
 - [Example Test Project](#example-test-project-csproj-file)
+  - [Test settings](#test-settings)
 - [Test Snippet](#test-snippet)
 - [Testing Guide and DTT Approach](#testing-guide-and-dtt-approach)
 - [Global Usings](#global-usings)
@@ -54,7 +56,9 @@ SharedKernel checks test models for unclassified data. Use `[Sensitive]` for sec
 
 For parameterless unit tests without context or generated parameters, standard `[Fact]` is preferred.
 
-Use `[DataInlineUnit]` for unit tests and `[DataInline]` for integration tests. The examples below share the model definitions that follow. Hosted examples use the repository's `SampleProgram`; custom programs must meet the [entry point constraints](#applicationcontext).
+Set up the [test settings](#test-settings) before running either example. Both use the [models below](#testing-models-used-in-the-quickstart) and [global usings](#global-usings).
+
+The hosted test needs Docker and a reference to the repository's `Sample.Hosted` project. Import `Sample.Hosted` for `SampleProgram`, or use your own [entry point](#applicationcontext) and endpoint.
 
 ```csharp
     // Unit test: uses DataInlineUnit with DrnTestContextUnit (lightweight, no container overhead)
@@ -63,11 +67,10 @@ Use `[DataInlineUnit]` for unit tests and `[DataInline]` for integration tests. 
     public void DataInlineUnitDemonstration(DrnTestContextUnit context, int maxLimit, IMockable autoInlinedDependency)
     {
         context.ServiceCollection.AddApplicationServices();
-        // Context-managed service resolution applies auto-inlined substitutes to matching dependencies
+        autoInlinedDependency.Max.Returns(maxLimit);
+
         var dependentService = context.GetRequiredService<DependentService>();
-        
-        autoInlinedDependency.Max.Returns(maxLimit); // Inlined data & NSubstitute mock
-        dependentService.Max.Should().Be(100);
+        dependentService.Max.Should().Be(maxLimit);
     }
 
     // Integration test: uses DataInline with full DrnTestContext, ApplicationContext, and auto-mocking
@@ -75,13 +78,16 @@ Use `[DataInlineUnit]` for unit tests and `[DataInline]` for integration tests. 
     [DataInline("/Api/Diagnostics/WeatherForecast", 100)]
     public async Task DataInlineIntegrationDemonstration(DrnTestContext context, string endpoint, int maxLimit, IMockable autoInlinedDependency)
     {
-        autoInlinedDependency.Max.Returns(maxLimit); // Dependency auto-mocked by NSubstitute and synced to ApplicationContext
+        context.ServiceCollection.AddApplicationServices();
+        autoInlinedDependency.Max.Returns(maxLimit);
 
-        // Builds application host with mocked services, binds dependencies/migrations, and creates HttpClient
-        var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
+        using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
+        var app = context.ApplicationContext.GetCreatedApplication<SampleProgram>();
+        using var scope = app!.Services.CreateScope();
+        scope.ServiceProvider.GetRequiredService<DependentService>().Max.Should().Be(maxLimit);
 
-        var response = await client.GetAsync(endpoint);
-        response.Should().BeSuccessful();
+        using var response = await client.GetAsync(endpoint);
+        response.IsSuccessStatusCode.Should().BeTrue();
     }
 ```
 
@@ -293,7 +299,7 @@ or infrastructure module, then use `EnsureDatabaseAsync` to create the schema di
 - **In-Memory Routing**: `ApplicationContextRouterHandler` routes outbound calls made through the configured `IInternalRequest`, `IExternalRequest`, and `IHttpClientFactory` handlers. Requests with no matching route throw `InvalidOperationException`.
 - **Custom DNS & Aliases**: Use `CreateClientForServiceAsync<TProgram>("service-alias")` or `ApplicationContext.MapAddress<TProgram>("service-alias")` for custom service routing.
 - **HTTPS Client Option**: `CreateClientAsync<TProgram>` has one signature with an optional first parameter, `bool https = false`. Use `https: true` for `https://localhost`; omitted or false defaults to `http://localhost`. Explicit `clientOptions` take precedence over the flag and remain unchanged. Use named arguments when supplying `outputHelper`, `clientOptions`, or `additionalAddresses` without the flag.
-- **External Dependencies**: `CreateClientAsync<TProgram>()` calls `ContainerContext.BindExternalDependenciesAsync()`. PostgreSQL discovery follows the [registration rules](#postgresql-container) above; RabbitMQ remains opt-in.
+- **Automatic binding** runs `ContainerContext.BindExternalDependenciesAsync()` in both `CreateClientAsync<TProgram>()` and `CreateApplicationAndBindDependenciesAsync<TProgram>()`. It starts shared PostgreSQL before [discovering contexts to migrate](#postgresql-container). For manual binding, call `CreateApplication<TProgram>()` first, then `await context.ContainerContext.BindExternalDependenciesAsync();` before creating the client.
 - **Test Output Logging**: Captures application lifecycle logs only when a debugger is attached and `Xunit.TestContext.Current.TestOutputHelper` is available.
 - **Environment Isolation**: `TestEnvironment.DrnTestContextEnabled = true` prevents local development provisioning during integration tests.
 
@@ -313,8 +319,8 @@ Run multiple applications and route HTTP calls between them in-memory without ph
 public async Task MultiApp_Should_Route_Between_Services(DrnTestContext context)
 {
     // Host Nexus and Sample concurrently with service aliases
-    var nexusClient = await context.ApplicationContext.CreateClientForServiceAsync<NexusProgram>("nexus-service");
-    var sampleClient = await context.ApplicationContext.CreateClientForServiceAsync<SampleProgram>("sample-service");
+    using var nexusClient = await context.ApplicationContext.CreateClientForServiceAsync<NexusProgram>("nexus-service");
+    using var sampleClient = await context.ApplicationContext.CreateClientForServiceAsync<SampleProgram>("sample-service");
 
     // Access the underlying factory for DI inspection if needed
     var sampleApp = context.ApplicationContext.GetCreatedApplication<SampleProgram>();
@@ -452,7 +458,7 @@ For outbound calls to external dependencies (e.g. `IExternalRequest`, payment ga
         var webApplication = context.ApplicationContext.CreateApplication<SampleProgram>();
         await context.ContainerContext.Postgres.ApplyMigrationsAsync();
         
-        var client = webApplication.CreateClient();
+        using var client = webApplication.CreateClient();
         var forecasts = await client.GetFromJsonAsync<WeatherForecast[]>("/Api/Diagnostics/WeatherForecast");
         forecasts.Should().NotBeNull();
 
@@ -1021,6 +1027,24 @@ Use the .NET 11 SDK and the xUnit MTP runner. Reference the applications you tes
 
 </Project>
 ```
+
+### Test settings
+
+Create `Settings/settings.json` in the test project. The [project example](#example-test-project-csproj-file) copies it to the output directory. Both test contexts load their own configuration, even when the web project already has `appsettings.json`.
+
+```json
+{
+  "Environment": "Development",
+  "NexusAppSettings": {
+    "AppId": 0,
+    "AppInstanceId": 0
+  }
+}
+```
+
+Set `Environment` in the base settings or through an environment variable. The context selects it before applying `AddToConfiguration` overrides. Use the application's partition ID and an instance ID appropriate for the test when resolving `IAppSettings`.
+
+`SampleProgram` also validates SMTP at startup. For the weather forecast example, copy the `Smtp` section from the [integration test settings](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Test.Integration/Settings/settings.json). Its `smtp.invalid` host cannot deliver mail. For delivery tests, start [Mailpit](#mailpit-inbox) before creating the client.
 
 ## Test Snippet
 

@@ -16,7 +16,7 @@
 
 ## TL;DR
 
-- **Target framework** - Targets .NET 11; includes build-time domain analyzers
+- **Target framework** - .NET 11 with [build-time domain analyzers](#compile-time-roslyn-analyzers)
 - **Domain primitives** - `SourceKnownEntity`, `AggregateRoot`, `DomainEvent` for DDD patterns
 - **Typed exceptions** - `ExceptionFor` creates exceptions with status codes consumed by DRN Hosting
 - **JSON conventions** - Global `System.Text.Json` defaults with camelCase, enums-as-strings
@@ -30,8 +30,14 @@
 - [QuickStart: Beginner](#quickstart-beginner)
 - [QuickStart: Advanced](#quickstart-advanced)
 - [Domain Primitives](#domain-primitives)
+  - [Compile-Time Roslyn Analyzers](#compile-time-roslyn-analyzers)
+  - [Domain Events](#domain-events)
+  - [Source Known IDs](#sourceknownentityid--sourceknownid)
+  - [Trusted minimum generation time](#trusted-minimum-generation-time)
+  - [ID Validation & Retrieval Strategies](#id-validation--retrieval-strategies)
 - [SourceKnownRepository](#sourceknownrepository)
 - [Pagination](#pagination)
+  - [API Integration](#api-integration)
 - [Exceptions](#exceptions)
 - [JsonConventions](#jsonconventions)
 - [Attributes](#attributes)
@@ -284,7 +290,9 @@ An entity is effectively private if it or any containing type is private. Such e
 
 ### Domain Events
 
-Entities collect events through `AddDomainEvent` and expose them through `GetDomainEvents`. SharedKernel does not supply publication or outbox dispatch. EF save interception invokes lifecycle hooks; override `GetCreatedEvent`, `GetModifiedEvent`, or `GetDeletedEvent` to supply events. Each hook returns null by default.
+Entities collect events through `AddDomainEvent` and expose them through `GetDomainEvents`. The application handles publication or outbox dispatch.
+
+EF calls `GetCreatedEvent`, `GetModifiedEvent` and `GetDeletedEvent` on save. Each hook returns `null` by default. If you move `UserCreated` to `GetCreatedEvent`, remove the [constructor call](#quickstart-beginner) to avoid recording it twice.
 
 Event contract excerpt from [DomainEvent.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/Domain/DomainEvent.cs):
 
@@ -320,7 +328,16 @@ The identifier system has three forms:
 
 `ISourceKnownEntityIdOperations` defines `Generate`, nullable/nonnullable `Parse`, all `Validate` overloads, `ToSecure`, and `ToPlain` in SharedKernel. Utils provides these operations through `ISourceKnownEntityIdUtils`. EntityFramework makes ID operations available on saved and queried entities. ID validation checks structure and identity metadata; application authorization still controls access to the entity.
 
-`Parse(Guid, SourceKnownEntityIdFormat format = SourceKnownEntityIdFormat.ConfiguredDefault)` accepts `ConfiguredDefault`, `Secure`, `Plain` or `Auto` from `DRN.Framework.SharedKernel.Domain`. ConfiguredDefault selects the immutable `ISourceKnownEntityIdOperations.DefaultFormat`, initialized from Nexus settings (Secure or Plain). Secure accepts only secure IDs, Plain accepts only plain IDs, and Auto accepts either valid form. Domain GUID helpers apply the selected format and requested identity checks. Conversions accept both forms. Format is non-nullable: omit it or pass ConfiguredDefault instead of null. See [Utils parsing and validation](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/README.md#parse--validation).
+`Parse(Guid, SourceKnownEntityIdFormat format = SourceKnownEntityIdFormat.ConfiguredDefault)` takes a non-nullable format from `DRN.Framework.SharedKernel.Domain`.
+
+| Format | Accepted IDs |
+|---|---|
+| Omitted or `ConfiguredDefault` | The immutable `ISourceKnownEntityIdOperations.DefaultFormat` selected by Nexus settings |
+| `Secure` | Secure IDs only |
+| `Plain` | Plain IDs only |
+| `Auto` | Either valid form |
+
+Domain GUID helpers apply the selected format and requested identity checks. Conversions accept both forms. See [Utils parsing and validation](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/README.md#parse--validation).
 
 Record contract excerpt from [SourceKnownEntityId.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/Domain/SourceKnownEntityId.cs):
 
@@ -682,7 +699,16 @@ See [JsonConventions.cs](https://github.com/duranserkan/DRN-Project/blob/master/
 
 ### `[Sensitive]` and `[Personal]`
 
-Opt a class, struct or property into diagnostic redaction. `[Sensitive]` uses `DataClassifications.Sensitive`, and `[Personal]` uses `DataClassifications.Personal`. Both derive from Microsoft's `DataClassificationAttribute` under the `DRN.Classification` taxonomy and may themselves be inherited by company attributes. Fields may carry classification for other consumers but are omitted by object capture. Derived Sensitive attributes must remain positive. Scoped logs read classified getters once at capture and redact snapshot output. Direct sanitizer calls skip classified getters. Positive classifications and `[IgnoreLog]` on mapped interface properties protect concrete and nested captures too. `[IgnoreLog]` takes precedence during capture, but never satisfies classification analysis. Direct `[Sensitive(false)]` exempts one property from built-in name rules, with optional `Justification`. Positive classification and configured protection still win. Interface exemptions do not waive concrete property name rules. Binding, business serialization, and storage are unchanged. See [classification examples and diagnostic policy](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md).
+Mark a class, struct or property for diagnostic redaction with `[Sensitive]` or `[Personal]`. Binding, business serialization and storage are unchanged.
+
+| Concern | Behavior |
+|---|---|
+| Classification | The attributes map to `DataClassifications.Sensitive` and `DataClassifications.Personal` under `DRN.Classification`. Both derive from Microsoft's `DataClassificationAttribute`. Company attributes can inherit them. Derived sensitive attributes must remain positive. |
+| Capture | Scoped logs read classified getters once and redact the snapshot. Direct sanitizer calls skip those getters. Object capture omits fields even if classified for other consumers. |
+| Interfaces | Positive classifications and `[IgnoreLog]` on mapped properties also protect concrete and nested captures. `[IgnoreLog]` wins at capture but never satisfies classification analysis. |
+| False positives | Apply `[Sensitive(false)]` directly to one property to exempt it from built-in name rules. `Justification` is optional. Interface exemptions do not transfer to concrete properties. Positive classification and configured protection still win. |
+
+See [classification examples and diagnostic policy](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md).
 
 ### `[IgnoreLog]`
 

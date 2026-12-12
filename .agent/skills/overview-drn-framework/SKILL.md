@@ -1,7 +1,7 @@
 ---
 name: overview-drn-framework
 description: "Route DRN work to version-matched package guidance, configuration and environment safeguards."
-last-updated: 2026-12-04
+last-updated: 2026-12-12
 difficulty: basic
 ---
 
@@ -30,7 +30,7 @@ Identify a project's DDD layer from a whole name segment matching `Application`,
 | Persistence, migrations, repositories, PostgreSQL | [EntityFramework](../drn-entityframework/SKILL.md) |
 | Host lifecycle, endpoints, security, Razor, static assets | [Hosting](../drn-hosting/SKILL.md) |
 | DTT, data attributes, contexts, integration hosts | [Testing](../drn-testing/SKILL.md) |
-| Jobs or messaging | The installed Jobs or MassTransit package and the application's registration |
+| Jobs or messaging | Check the application's registration. Jobs and MassTransit are placeholders in 0.11.0. |
 
 ## DRN Framework Maintenance Reference
 

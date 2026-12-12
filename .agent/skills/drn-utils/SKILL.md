@@ -1,7 +1,7 @@
 ---
 name: drn-utils
 description: "DRN utilities for DI, configuration, scoped diagnostics, HTTP, Source-Known IDs, cancellation, and MFA."
-last-updated: 2026-12-09
+last-updated: 2026-12-12
 difficulty: intermediate
 ---
 
@@ -18,12 +18,12 @@ For DI and classification Roslyn diagnostics (`DRNDEPENDENCYINJECTION*`, `DRNCLA
 - Attribute registrations default to `TryAdd`, preserving existing bindings. Opt out when registering multiple implementations. Keep registrations idempotent per service collection and validation scoped to the provider being validated.
 - `AddDrnUtils()` supplies `HybridCache` and the system `TimeProvider`. Register a distributed cache first when needed. Use `[Config]` for a section and `[ConfigRoot]` for the root, validating nested options explicitly.
 - Follow [configuration source precedence](../overview-drn-framework/SKILL.md#maintenance-reference-configuration-sources). Use double underscores for nested environment keys. Configuration debug views redact secret-looking keys by default (best-effort key matching, not a security boundary). Raw debug views are restricted to Development.
-- Configure `DrnAppDataSettings__TempPath` and `DrnAppDataSettings__DataPath` before loading DRN settings. Use `IAppData.GetPath(...)` for child paths to preserve traversal and symlink checks.
+- Set `DrnAppDataSettings__TempPath` and `DrnAppDataSettings__DataPath` before loading settings. On injected `IAppData`, use `appData.Data.GetPath(...)` for persistent files or `appData.Temp.GetPath(...)` for scratch files. Normal startup recreates temp.
 - **Rate limit and client-error defaults (v0.11.0)**: `DrnAppFeatures:DrnRateLimit` defaults to `250` tokens/min post-auth, `2,500` tokens/min pre-auth, `ClientErrorPermitLimit = 5`, and `ClientErrorWindowSeconds = 60`. `DrnAppFeatures:ClientErrorMaxRequestBodyBytes` defaults to `3,600`.
 
 ### Nexus Keys
 
-Configure `NexusAppSettings:AppId` (`0` to `127`) and `AppInstanceId` (`0` to `63`) explicitly in every environment. Zero is valid. Concurrent generators in the same partition need distinct instance IDs. Configure exactly one default Nexus key. All keys must decode to 32 bytes using the declared UTF-8, Hex, Base64, or Base64Url encoding. Write with the default key and retain previous keys (with `UseSourceKnownIdKeyFallback = true`) for rotation reads.
+Set `NexusAppSettings:AppId` (0 to 127) and `AppInstanceId` (0 to 63) explicitly. Concurrent generators in a partition need distinct instance IDs. Exactly one default key is required. Only Development derives a missing default from the seed. Each key must decode to 32 bytes using `Utf8`, `Hex`, `Base64` or `Base64UrlEncoded`. Enable `UseSourceKnownIdKeyFallback` for reads during routine rotation. Remove compromised keys.
 
 ## ID Generation
 
@@ -54,7 +54,9 @@ Configure `NexusAppSettings:AppId` (`0` to `127`) and `AppInstanceId` (`0` to `6
 
 ## Authentication And Other Utilities
 
-- Use configured canonical claim types and aliases (`AuthenticationClaimConfig`) with unambiguous subjects and issuers. `MfaClaimConfig` supports multiple `AcceptedValues`, optional `TrustedIssuers`, and explicit `IssuedClaimValue` (null by default on multi-value configs so local sign-in never promotes an unearned assurance value). Assurance checks (`MfaPrincipal`, `MfaFor.MfaCompleted`) require completed MFA and trusted issuer evidence on the same identity. `IsRecent` and `IsPhishingResistant` require explicit evidence mappings. [Hosting MFA](../drn-hosting/SKILL.md#security-features)
+- Use `AuthenticationClaimConfig` for claim types and aliases. `MfaClaimConfig` supports multiple `AcceptedValues`, optional `TrustedIssuers` and an explicit `IssuedClaimValue` (null by default for multiple values).
+- `MfaFor.MfaCompleted` uses `MfaPrincipal.IsCompleted`. It rejects restricted states and requires a matching MFA claim. The default mapping permits one authenticated identity without a subject. Multiple authenticated identities must agree on subject and issuer. Check account evidence separately. See “MFA completion and assurance” in the Utils README.
+- `IsRecent` and `IsPhishingResistant` require a subject and evidence on the same identity from an explicitly trusted issuer. The default `auth_time` measures authentication age. For recent MFA, use a verified MFA timestamp. Map phishing resistance to a distinct assurance claim. [Hosting MFA](../drn-hosting/SKILL.md#security-features)
 - `[Singleton<IIdentityMfaSecretProtector>]` (`DrnIdentityMfaSecretProtector`) protects stored authenticator keys (`ae1:`, AES-256-GCM with `userId` AAD) and recovery codes (`mac1:`, length-framed BLAKE3 keyed MAC) using `IAppSecuritySettings` without requiring ASP.NET Core Data Protection. Keep `DrnAppFeatures:SeedKey` stable and identical across processes accessing the Identity database.
 - `TotpUtils` defaults to 6 digits, 30-second steps, and 1 step of drift. Verification is stateless, so callers must enforce atomic per-account replay protection and attempt limits.
 - Use stream hashing for large inputs, bounded stream reads (10 MB default), strict RFC 4648 `Base32Encoding`, `JpegValidator`, `Type.GetPropertiesOfType<T>`, and `Aes256` (safe for concurrent portable operations on .NET 11).
