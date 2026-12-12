@@ -304,42 +304,7 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
             }
 
             http.Items.Remove(DeferredSlidingRenewalKey, out var deferredProperties);
-
-            if (context.Principal == null)
-            {
-                context.ShouldRenew = false;
-                return;
-            }
-
-            if (ValidateConfirmedEmailAsync == null)
-                return;
-
-            var isConfirmed = await ValidateConfirmedEmailAsync(context);
-            var hasExplicitWrite = http.Items.Remove(ExplicitCookieWriteKey);
-
-            if (!isConfirmed)
-            {
-                context.RejectPrincipal();
-                context.ShouldRenew = false;
-                if (!http.Response.HasStarted && !hasExplicitWrite)
-                    await SignOutLocallyAsync(await GetCookieHandlerAsync(http, context.Scheme.Name), null);
-                return;
-            }
-
-            if (http.Response.HasStarted)
-            {
-                context.ShouldRenew = false;
-                return;
-            }
-
-            // Explicit renewal uses the validated ticket. Automatic renewal must exclude request-only edits.
-            if (!context.ShouldRenew && !fixedDeadline && !hasExplicitWrite && context.Properties.AllowRefresh != false &&
-                deferredProperties is AuthenticationProperties issuedProperties)
-            {
-                var principal = GetOriginalPrincipalForSlidingRenewal?.Invoke(context) ?? context.Principal;
-                var ticket = new AuthenticationTicket(principal, issuedProperties, context.Scheme.Name);
-                RequestRefresh(await GetCookieHandlerAsync(http, context.Scheme.Name), ticket, null);
-            }
+            await ValidateEmailAndRenewAsync(context, fixedDeadline, deferredProperties as AuthenticationProperties);
         }
         finally
         {
@@ -347,6 +312,46 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
             http.Items.Remove(ExplicitCookieWriteKey);
             http.Items.Remove(SlidingCheckRanKey);
             ClearIssuedPrincipal?.Invoke(http);
+        }
+    }
+
+    private async Task ValidateEmailAndRenewAsync(CookieValidatePrincipalContext context, bool fixedDeadline,
+        AuthenticationProperties? issuedProperties)
+    {
+        if (context.Principal == null)
+        {
+            context.ShouldRenew = false;
+            return;
+        }
+
+        if (ValidateConfirmedEmailAsync == null)
+            return;
+
+        var http = context.HttpContext;
+        var isConfirmed = await ValidateConfirmedEmailAsync(context);
+        var hasExplicitWrite = http.Items.Remove(ExplicitCookieWriteKey);
+
+        if (!isConfirmed)
+        {
+            context.RejectPrincipal();
+            context.ShouldRenew = false;
+            if (!http.Response.HasStarted && !hasExplicitWrite)
+                await SignOutLocallyAsync(await GetCookieHandlerAsync(http, context.Scheme.Name), null);
+            return;
+        }
+
+        if (http.Response.HasStarted)
+        {
+            context.ShouldRenew = false;
+            return;
+        }
+
+        // Explicit renewal uses the validated ticket. Automatic renewal must exclude request-only edits.
+        if (!context.ShouldRenew && !fixedDeadline && !hasExplicitWrite && context.Properties.AllowRefresh != false && issuedProperties != null)
+        {
+            var principal = GetOriginalPrincipalForSlidingRenewal?.Invoke(context) ?? context.Principal;
+            var ticket = new AuthenticationTicket(principal, issuedProperties, context.Scheme.Name);
+            RequestRefresh(await GetCookieHandlerAsync(http, context.Scheme.Name), ticket, null);
         }
     }
 

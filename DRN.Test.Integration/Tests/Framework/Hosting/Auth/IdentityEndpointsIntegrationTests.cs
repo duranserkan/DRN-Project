@@ -28,6 +28,7 @@ using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Net.Http.Headers;
 using Sample.Hosted.Controllers.User;
 using Sample.Infra.Databases.SampleIdentity;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
@@ -99,8 +100,9 @@ public class IdentityEndpointsIntegrationTests
     public async Task Nexus_Cookie_Client_Should_Enroll_And_Manage_An_Account_Without_Razor_Pages(DrnTestContext context)
     {
         using var client = await context.ApplicationContext.CreateClientAsync<NexusProgram>();
+        var application = context.ApplicationContext.GetCreatedApplication<NexusProgram>()!;
         var credentials = CredentialsProvider.GenerateCredentials();
-        using (var scope = context.ApplicationContext.GetCreatedApplication<NexusProgram>()!.Services.CreateScope())
+        using (var scope = application.Services.CreateScope())
         {
             var users = scope.ServiceProvider.GetRequiredService<UserManager<NexusUser>>();
             var user = new NexusUser { UserName = credentials.EmailAddress, Email = credentials.EmailAddress, EmailConfirmed = true };
@@ -118,16 +120,21 @@ public class IdentityEndpointsIntegrationTests
         using var missing = await client.PostAsJsonAsync(factorUrl, new TwoFactorRequest());
         missing.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
-        using var foreign = new HttpRequestMessage(HttpMethod.Get, tokenUrl);
-        foreign.Headers.Add("Origin", "https://other.example.test");
-        using var rejected = await client.SendAsync(foreign);
-        rejected.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        using var sibling = new HttpRequestMessage(HttpMethod.Get, tokenUrl);
-        sibling.Headers.Add("Sec-Fetch-Site", "same-site");
-        using var denied = await client.SendAsync(sibling);
-        denied.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        const string fetchSiteHeader = "Sec-Fetch-Site";
+        var address = client.BaseAddress!;
+        var origin = address.GetLeftPart(UriPartial.Authority);
+        var cookies = SetCookieHeaderValue.ParseList(setup.Headers.GetValues(HeaderNames.SetCookie).ToArray());
+        var cookieHeader = string.Join("; ", cookies.Select(cookie => $"{cookie.Name}={cookie.Value}"));
+        await AssertHeaderStatusAsync(StatusCodes.Status200OK, HeaderNames.Origin, origin);
+        await AssertHeaderStatusAsync(StatusCodes.Status403Forbidden, HeaderNames.Origin, "https://other.example.test");
+        await AssertHeaderStatusAsync(StatusCodes.Status403Forbidden, HeaderNames.Origin, string.Empty);
+        await AssertHeaderStatusAsync(StatusCodes.Status403Forbidden, HeaderNames.Origin, origin, origin);
+        await AssertHeaderStatusAsync(StatusCodes.Status200OK, fetchSiteHeader, "same-origin");
+        await AssertHeaderStatusAsync(StatusCodes.Status403Forbidden, fetchSiteHeader, "same-site");
+        await AssertHeaderStatusAsync(StatusCodes.Status403Forbidden, fetchSiteHeader, string.Empty);
+        await AssertHeaderStatusAsync(StatusCodes.Status403Forbidden, fetchSiteHeader, "same-origin", string.Empty);
 
-        await SetRequestTokenAsync();
+        await SetRequestTokenAsync(sendHeaders: true);
         using var provision = await client.PostAsJsonAsync(factorUrl, new TwoFactorRequest());
         provision.EnsureSuccessStatusCode();
         var key = (await provision.Content.ReadFromJsonAsync<TwoFactorResponse>())!.SharedKey;
@@ -145,15 +152,35 @@ public class IdentityEndpointsIntegrationTests
             Email = credentials.EmailAddress, Password = credentials.Password, TwoFactorCode = TotpUtils.GenerateTotpCode(key)
         });
         login.EnsureSuccessStatusCode();
-        await SetRequestTokenAsync();
+        await SetRequestTokenAsync(sendHeaders: false);
         using var info = await client.PostAsJsonAsync(NexusEndpoints.Identity.PostInfo, new InfoRequest());
         info.EnsureSuccessStatusCode();
         (await info.Content.ReadFromJsonAsync<InfoResponse>())!.Email.Should().Be(credentials.EmailAddress);
 
-        async Task SetRequestTokenAsync()
+        async Task AssertHeaderStatusAsync(int expectedStatus, string header, params string[] values)
+        {
+            // Set the header directly because TestHost's HttpClient adapter drops a single empty value.
+            var response = await application.Server.SendAsync(http =>
+            {
+                http.Request.Method = HttpMethods.Get;
+                http.Request.Scheme = address.Scheme;
+                http.Request.Host = HostString.FromUriComponent(address);
+                http.Request.Path = "/" + tokenUrl;
+                http.Request.Headers.Cookie = cookieHeader;
+                http.Request.Headers[header] = values;
+            });
+            await using var body = response.Response.Body;
+            response.Response.StatusCode.Should().Be(expectedStatus);
+        }
+
+        async Task SetRequestTokenAsync(bool sendHeaders)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, tokenUrl);
-            request.Headers.Add("Sec-Fetch-Site", "same-origin");
+            if (sendHeaders)
+            {
+                request.Headers.Add(fetchSiteHeader, "same-origin");
+                request.Headers.Add(HeaderNames.Origin, origin);
+            }
             using var response = await client.SendAsync(request);
             response.EnsureSuccessStatusCode();
             response.Headers.CacheControl!.NoStore.Should().BeTrue();

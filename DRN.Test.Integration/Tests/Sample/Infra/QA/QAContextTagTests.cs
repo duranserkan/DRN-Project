@@ -119,7 +119,7 @@ public class QAContextTagTests
         tagFromAppliedOutsideFilter.Length.Should().Be(0);
 
         var serviceProvider = context.GetRequiredService<IServiceProvider>();
-        var newScope = serviceProvider.CreateScope();
+        using var newScope = serviceProvider.CreateScope();
         var qaContext2 = newScope.ServiceProvider.GetRequiredService<QAContext>();
         var firstTagFromDb = await qaContext2.Tags.FindAsync(firstTag.Id);
 
@@ -158,5 +158,18 @@ public class QAContextTagTests
         firstTagFromDb.GetEntityId<QBTestEntity>((Guid?)null).Should().BeNull();
         firstTagFromDb.GetEntityId<QBTestEntity>((long?)null).Should().BeNull();
         firstTagFromDb.GetEntityId(null, false).Should().BeNull();
+
+        var originalModifiedAt = firstTagFromDb.ModifiedAt;
+        firstTag.ModifiedAt.Should().Be(originalModifiedAt);
+        firstTagFromDb.Model.StringValue = "Updated document";
+        await qaContext2.SaveChangesAsync();
+
+        firstTag.Model.StringValue = "Stale document";
+        Func<Task> saveStale = () => qaContext.SaveChangesAsync();
+        await saveStale.Should().ThrowAsync<DbUpdateConcurrencyException>();
+
+        var updatedTag = await qaContext2.Tags.AsNoTracking().SingleAsync(tag => tag.Id == firstTag.Id);
+        updatedTag.Model.Should().BeEquivalentTo(firstTagFromDb.Model);
+        updatedTag.ModifiedAt.Should().BeAfter(originalModifiedAt);
     }
 }

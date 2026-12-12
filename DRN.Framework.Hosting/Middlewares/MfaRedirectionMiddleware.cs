@@ -71,20 +71,14 @@ public class MfaRedirectionMiddleware
         var isChallengePath = string.Equals(requestPath, _mfaLoginPath, StringComparison.OrdinalIgnoreCase);
         if (MfaPrincipal.HasState(user, MfaClaimValues.MfaInProgress))
         {
-            if (isChallengePath)
-                await _next(httpContext);
-            else
-                httpContext.Response.Redirect(httpContext.Request.ApplicationUrl(_mfaLoginUrl));
+            await ContinueOrRedirectAsync(httpContext, isChallengePath, _mfaLoginUrl);
             return;
         }
 
         var isSetupPath = string.Equals(requestPath, _mfaSetupPath, StringComparison.OrdinalIgnoreCase);
         if (MfaPrincipal.HasState(user, MfaClaimValues.MfaSetupRequired))
         {
-            if (isSetupPath)
-                await _next(httpContext);
-            else
-                httpContext.Response.Redirect(httpContext.Request.ApplicationUrl(_mfaSetupUrl));
+            await ContinueOrRedirectAsync(httpContext, isSetupPath, _mfaSetupUrl);
             return;
         }
 
@@ -105,6 +99,13 @@ public class MfaRedirectionMiddleware
         await _next(httpContext);
 
         RedirectToLoginIfNotAuthorized(httpContext);
+    }
+
+    private Task ContinueOrRedirectAsync(HttpContext httpContext, bool atDestination, string destination)
+    {
+        if (atDestination) return _next(httpContext);
+        httpContext.Response.Redirect(httpContext.Request.ApplicationUrl(destination));
+        return Task.CompletedTask;
     }
 
     private void RedirectToLoginIfNotAuthorized(HttpContext httpContext)

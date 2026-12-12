@@ -1,4 +1,5 @@
 using DRN.Framework.EntityFramework.Context;
+using DRN.Framework.EntityFramework.Context.Identity;
 using DRN.Framework.SharedKernel.Domain;
 using DRN.Nexus.Domain.NexusIdentity.Users;
 using DRN.Nexus.Infra.Databases.NexusIdentity;
@@ -8,10 +9,12 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Sample.Contract.QA.Tag;
 using Sample.Domain;
 using Author = Sample.Domain.QA.Author.AuthorEntity;
 using ProfilePicture = Sample.Domain.SampleIdentity.ProfilePictures.ProfilePicture;
 using Question = Sample.Domain.QA.Question.QuestionEntity;
+using Tag = Sample.Domain.QA.Tag.TagEntity;
 using User = Sample.Domain.QA.User.UserEntity;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 using Sample.Infra.Databases.DrnDataProtection;
@@ -81,6 +84,72 @@ public sealed class SourceKnownNormalizationModelTests
         options.MigrationsHistoryTableSchema.Should().Be("__entity_migrations");
         options.Connection.Should().BeNull();
         options.ConnectionString.Should().BeNull();
+    }
+
+    [Fact]
+    public void Qa_Should_Map_The_Tag_Model_As_Complex_Json_And_User_Values_As_Columns()
+    {
+        using var context = new QAContext(Options<QAContext>());
+        var model = context.GetService<IDesignTimeModel>().Model;
+        var tag = model.FindEntityType(typeof(Tag))!;
+        var document = tag.FindComplexProperty(nameof(Tag.Model))!;
+        document.IsNullable.Should().BeFalse();
+        document.ComplexType.GetContainerColumnName().Should().Be("model");
+        document.ComplexType.GetProperties().Select(property => property.GetJsonPropertyName()).Should()
+            .BeEquivalentTo(["BoolValue", "Date", "Max", "Min", "Other", "StringValue", "Type"]);
+        tag.FindNavigation(nameof(Tag.Model)).Should().BeNull();
+        model.FindEntityType(typeof(TagValueModel)).Should().BeNull();
+
+        var user = model.FindEntityType(typeof(User))!;
+        user.FindComplexProperty(nameof(User.Contact))!.ComplexType.IsMappedToJson().Should().BeFalse();
+        user.FindComplexProperty(nameof(User.Address))!.ComplexType.IsMappedToJson().Should().BeFalse();
+        user.FindComplexProperty(nameof(Tag.Model)).Should().BeNull();
+    }
+
+    [Fact]
+    public void Identity_Context_Should_Map_An_Inherited_Entity_Document_Once_And_Preserve_Passkeys()
+    {
+        using var context = new DocumentIdentityContext(Options<DocumentIdentityContext>());
+        var model = context.GetService<IDesignTimeModel>().Model;
+        var entity = model.FindEntityType(typeof(DocumentEntity))!;
+        var derived = model.FindEntityType(typeof(DerivedDocumentEntity))!;
+        var document = entity.FindComplexProperty(nameof(DocumentEntity.Model))!;
+        document.IsNullable.Should().BeFalse();
+        document.ComplexType.GetContainerColumnName().Should().Be("model");
+        derived.FindComplexProperty(nameof(DocumentEntity.Model)).Should().BeSameAs(document);
+        var table = entity.GetTableMappings().Single().Table;
+        table.FindColumn("model")!.IsNullable.Should().BeFalse();
+        model.FindEntityType(typeof(TagValueModel)).Should().BeNull();
+        model.FindEntityType(typeof(IdentityUserPasskey<string>))!.GetTableName().Should().Be("user_passkeys");
+    }
+
+    [Fact]
+    public void Json_Model_Should_Keep_The_Configured_Column_Name_And_Require_The_Document()
+    {
+        using var context = new DocumentConventionContext(Options<DocumentConventionContext>());
+        var model = context.GetService<IDesignTimeModel>().Model;
+        var entity = model.FindEntityType(typeof(DocumentEntity))!;
+        var document = entity.FindComplexProperty(nameof(DocumentEntity.Model))!;
+        document.ComplexType.GetContainerColumnName().Should().Be("payload");
+        document.IsNullable.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Json_Model_Should_Map_The_First_Public_Property_When_The_Base_Implements_The_Interface_Explicitly()
+    {
+        using var context = new DocumentConventionContext(Options<DocumentConventionContext>());
+        var model = context.GetService<IDesignTimeModel>().Model;
+        var parent = model.FindEntityType(typeof(ExplicitDocumentEntity))!;
+        var derived = model.FindEntityType(typeof(PublicDocumentEntity))!;
+        derived.BaseType.Should().BeSameAs(parent);
+        parent.FindComplexProperty(nameof(PublicDocumentEntity.Model)).Should().BeNull();
+        var document = derived.FindComplexProperty(nameof(PublicDocumentEntity.Model))!;
+        document.ComplexType.GetContainerColumnName().Should().Be("model");
+        document.IsNullable.Should().BeFalse();
+
+        parent.GetMappingStrategy().Should().Be("TPH");
+        var table = parent.GetTableMappings().Single().Table;
+        table.FindColumn("model")!.IsNullable.Should().BeTrue();
     }
 
     [Fact]
@@ -182,6 +251,51 @@ public sealed class SourceKnownNormalizationModelTests
         key.GetTableName().Should().Be("data_protection_keys");
         key.FindPrimaryKey()!.Properties.Should().ContainSingle().Which.ClrType.Should().Be<int>();
         key.FindProperty(nameof(DataProtectionKey.Xml)).Should().NotBeNull();
+    }
+
+    private sealed class DocumentIdentityContext : DrnContextIdentity<DocumentIdentityContext, IdentityUser>
+    {
+        public DocumentIdentityContext(DbContextOptions<DocumentIdentityContext> options) : base(options) { }
+        public DocumentIdentityContext() : base(null) { }
+
+        public DbSet<DocumentEntity> Documents => Set<DocumentEntity>();
+        public DbSet<DerivedDocumentEntity> DerivedDocuments => Set<DerivedDocumentEntity>();
+    }
+
+    private class DocumentEntity : SourceKnownEntity<TagValueModel>
+    {
+        public override Dto ToDto() => new(this);
+    }
+
+    private sealed class DerivedDocumentEntity : DocumentEntity;
+
+    private sealed class DocumentConventionContext : DrnContext<DocumentConventionContext>
+    {
+        public DocumentConventionContext(DbContextOptions<DocumentConventionContext> options) : base(options) { }
+        public DocumentConventionContext() : base(null) { }
+
+        protected override void OnModelCreating(ModelBuilder builder)
+        {
+            builder.Entity<DocumentEntity>().ComplexProperty(entity => entity.Model).IsRequired(false).ToJson("payload");
+            builder.Entity<ExplicitDocumentEntity>();
+            builder.Entity<PublicDocumentEntity>();
+            base.OnModelCreating(builder);
+        }
+    }
+
+    private class ExplicitDocumentEntity : SourceKnownEntity, IEntityWithModel<TagValueModel>
+    {
+        TagValueModel IEntityWithModel<TagValueModel>.Model { get; set; } = null!;
+        public override Dto ToDto() => new(this);
+    }
+
+    private sealed class PublicDocumentEntity : ExplicitDocumentEntity
+    {
+        public TagValueModel Model
+        {
+            get => ((IEntityWithModel<TagValueModel>)this).Model;
+            set => ((IEntityWithModel<TagValueModel>)this).Model = value;
+        }
     }
 
     private static DbContext CreateContext(string selection) => selection switch

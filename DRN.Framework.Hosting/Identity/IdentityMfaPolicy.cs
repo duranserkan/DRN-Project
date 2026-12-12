@@ -12,7 +12,12 @@ using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Identity;
 
-internal sealed class PendingMfaRequirement : MfaExemptRequirement;
+internal sealed class PendingMfaRequirement : MfaExemptRequirement
+{
+    internal static PendingMfaRequirement Instance { get; } = new();
+
+    private PendingMfaRequirement() { }
+}
 
 internal sealed class PendingMfaHandler : IAuthorizationHandler
 {
@@ -33,6 +38,8 @@ public static class IdentityMfaPolicy
     public const string BrowserEnrollment = "IdentityBrowserMfaEnrollment";
     public const string Challenge = "IdentityMfaChallenge";
     private const string CompositeScheme = "Identity.BearerAndApplication";
+
+    internal static readonly Uri TotpBaseUri = new UriBuilder("otpauth", "totp").Uri;
 
     internal static string NormalizeAuthenticatorCode(string code) => code.Replace(" ", string.Empty).Replace("-", string.Empty);
 
@@ -115,7 +122,7 @@ public static class IdentityMfaPolicy
             options.AddPolicy(BrowserEnrollment, policy => ConfigureEnrollment(policy, IdentityConstants.ApplicationScheme, claims));
             options.AddPolicy(Challenge, policy => policy
                 .AddAuthenticationSchemes(IdentityConstants.ApplicationScheme)
-                .AddRequirements(new PendingMfaRequirement())
+                .AddRequirements(PendingMfaRequirement.Instance)
                 .RequireAssertion(context => AccountSubject(context.User, claims) != null &&
                     MfaPrincipal.HasState(context.User, MfaClaimValues.MfaInProgress) &&
                     !MfaPrincipal.HasState(context.User, MfaClaimValues.MfaSetupRequired)));
@@ -125,7 +132,7 @@ public static class IdentityMfaPolicy
 
     private static void ConfigureEnrollment(AuthorizationPolicyBuilder policy, string scheme, AuthenticationClaimConfig claims) => policy
         .AddAuthenticationSchemes(scheme)
-        .AddRequirements(new PendingMfaRequirement())
+        .AddRequirements(PendingMfaRequirement.Instance)
         .RequireAssertion(context => AccountSubject(context.User, claims) != null &&
             !MfaPrincipal.HasState(context.User, MfaClaimValues.MfaInProgress));
 

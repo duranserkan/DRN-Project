@@ -8,6 +8,7 @@ using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.BearerToken;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
@@ -149,7 +150,7 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
         return InvalidLogin();
     }
 
-    private static IResult InvalidLogin() =>
+    private static ProblemHttpResult InvalidLogin() =>
         TypedResults.Problem(IdentityLoginDefaults.InvalidLoginMessage, statusCode: StatusCodes.Status401Unauthorized);
 
     private async Task<bool> CanSignOutApplicationSchemeAsync()

@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Reflection;
 
 namespace DRN.Framework.Hosting.Endpoints;
 
@@ -7,9 +8,13 @@ namespace DRN.Framework.Hosting.Endpoints;
 public abstract class HostedPagesAttribute<TProgram> : Attribute
 {
     internal abstract IReadOnlyCollection<string> Pages { get; }
+
+    internal static IReadOnlyCollection<string>? GetProgramPages() =>
+        typeof(TProgram).Assembly.GetCustomAttribute<HostedPagesAttribute<TProgram>>()?.Pages;
 }
 
 /// <summary>Generated for each hosted program to supply its page collection, including authored shortcuts.</summary>
+[AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
 public sealed class HostedPagesAttribute<TProgram, TPages> : HostedPagesAttribute<TProgram>
     where TPages : PageCollectionBase<TPages>, new()
 {

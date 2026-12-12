@@ -14,7 +14,7 @@ Consumers infer layer and ownership from the producing project’s name, root na
 ## Entity Base Class
 
 - Derive an entity from `SourceKnownEntity` or an aggregate from `AggregateRoot`, and covariantly override `public abstract Dto ToDto()` to return the owning Contract DTO via `new(this)`.
-- Use `AggregateRoot<TModel>` for a document model mapped to PostgreSQL `jsonb`.
+- Use `SourceKnownEntity<TModel>` or `AggregateRoot<TModel>` for a [JSON document](../drn-entityframework/SKILL.md#augmented-entity-behavior). Assign `Model` before saving.
 - Enforce invariants through domain constructors and operations. Use internal `long Id` for persistence and `Guid EntityId` externally.
 - EF supplies identity operations on saved and queried entities. Use injected ID utilities on fresh entities (`DRNENTITY014`). An assigned ID does not prove persistence.
 - `EntityCreated`, `EntityModified`, and `EntityDeleted` domain events collect lifecycle transitions without dispatching them. [EF lifecycle](../drn-entityframework/SKILL.md#augmented-entity-behavior)

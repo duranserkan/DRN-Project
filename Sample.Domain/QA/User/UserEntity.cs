@@ -1,4 +1,3 @@
-using Microsoft.EntityFrameworkCore;
 using DRN.Framework.SharedKernel.Attributes;
 using Sample.Contract.QA.User;
 
@@ -29,7 +28,6 @@ public class UserEntity : AggregateRoot
     public override UserDto ToDto() => new(this);
 }
 
-[Owned]
 public class ContactDetail
 {
     private ContactDetail()
@@ -46,7 +44,6 @@ public class ContactDetail
     [Personal] public string? Phone { get; private set; }
 }
 
-[Owned]
 public class Address
 {
     private Address()

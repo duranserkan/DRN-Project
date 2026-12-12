@@ -48,16 +48,19 @@ public interface IHasEntityId
     public SourceKnownEntityId EntityIdSource { get; }
 }
 
+/// <summary>
+/// A Source-Known entity with a JSON document. DRN contexts map the public Model as a complex value.
+/// </summary>
 public interface IEntityWithModel<TModel> where TModel : class
 {
+    /// <summary>Assign the document before saving the entity.</summary>
     TModel Model { get; set; }
 }
 
-/// <summary>
-///  <inheritdoc cref="SourceKnownEntity"/>
-/// </summary>
+/// <summary>A Source-Known entity with a required JSON document.</summary>
 public abstract class SourceKnownEntity<TModel>(long id = 0) : SourceKnownEntity(id), IEntityWithModel<TModel> where TModel : class
 {
+    /// <inheritdoc />
     public TModel Model { get; set; } = null!;
 }
 

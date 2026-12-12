@@ -245,7 +245,7 @@ Derive from `DrnContext<TContext>` and provide both constructors shown in the be
 - The context's short name selects the connection string, such as `ConnectionStrings:QAContext`.
 - Its name converted to `snake_case` is the default schema.
 - `IEntityTypeConfiguration<T>` classes are discovered in the context assembly when their namespace equals the context namespace or is a child namespace.
-- `ExtendedProperties` is an optional `jsonb` column. [JSON models](#json-models) use owned JSON mapping.
+- `ExtendedProperties` is an optional `jsonb` column. [JSON models](#json-models) use a separate `jsonb` column.
 - `DomainEvent` and `IDomainEvent` are excluded from the model.
 
 ### Entity ID Generation
@@ -591,7 +591,7 @@ public class UserEntity : AggregateRoot
 
 ### Fluent API Configuration (Complex Cases)
 
-Use `IEntityTypeConfiguration<T>` for relationships, owned types, or conditional mapping. This fragment assumes an application model with `Posts`, `Author`, `AuthorId`, `TenantId`, and an owned `Address` with `Street` and `City` properties:
+Use `IEntityTypeConfiguration<T>` for relationships, complex properties, or conditional mapping. This example assumes an application model with `Posts`, `Author`, `AuthorId`, `TenantId`, and an `Address` with `Street` and `City` properties.
 
 ```csharp
 public class UserConfig : IEntityTypeConfiguration<UserEntity>
@@ -608,8 +608,8 @@ public class UserConfig : IEntityTypeConfiguration<UserEntity>
         builder.HasIndex(u => new { u.TenantId, u.Username })
                .IsUnique();
         
-        // Owned entities
-        builder.OwnsOne(u => u.Address, address =>
+        // Store the address in columns on the user table.
+        builder.ComplexProperty(u => u.Address, address =>
         {
             address.Property(a => a.Street).HasMaxLength(200);
             address.Property(a => a.City).HasMaxLength(100);
@@ -644,7 +644,13 @@ Sample.Infra/Databases/QA/
 
 ### JSON Models
 
-Source-Known entities implementing `IEntityWithModel<TModel>` have their public `Model` property mapped as an owned JSON object with `OwnsOne(...).ToJson()`. PostgreSQL stores it as `jsonb`:
+`DrnContext` and `DrnContextIdentity` map the public `Model` of Source-Known entities implementing `IEntityWithModel<TModel>` as a complex property with `ToJson()`. In a mapped hierarchy, the first entity that exposes a public `Model` owns the mapping. Use `SourceKnownEntity<TModel>` for an entity or `AggregateRoot<TModel>` for an aggregate root. Assign `Model` before saving.
+
+EF requires the document on every entity that maps `Model`. PostgreSQL stores it in a `jsonb` column named `model` by default. When only a derived type maps `Model` in a table-per-hierarchy (TPH) mapping, the shared column is nullable so rows for other types can omit the document.
+
+To use an existing column such as `payload`, configure `builder.ComplexProperty(e => e.Model).ToJson("payload")` in your entity configuration. The document remains required.
+
+EF tracks changes to document members on the containing entity. Query members directly, for example `context.Questions.Where(q => q.Model.Title == title)`. When upgrading, remove `[Owned]` from document types and move custom `OwnsOne` configuration to `ComplexProperty`. Check the migration diff and existing JSON member names before deployment.
 
 ```csharp
 public sealed class QuestionDto(SourceKnownEntity? entity = null) : Dto(entity)
