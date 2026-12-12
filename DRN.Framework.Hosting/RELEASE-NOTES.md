@@ -52,8 +52,8 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 - Registration, resends and recovery use the stored address ([CVE-2026-70175](https://github.com/dotnet/aspnetcore/security/advisories/GHSA-x3vp-85cm-q97r)). Responses conceal duplicate identifiers, unknown accounts and missing addresses. Email changes can be retried after stamp rotation.
 - Global MFA ignores remembered clients and requires a usable second factor for enrolled accounts. Failed API challenges clear pending sign-in. Pending credentials work only for enrollment or challenge, even with optional MFA.
-- Setup and challenge cookies retain their restriction and original expiry through stamp validation. Key creation checks the account and issuer before refreshing the setup cookie. Failed stamp checks clear local sessions even with sign-out forwarding.
-- Renewal rejects conflicting pending MFA states and keeps the MFA marker and `auth_time` together on the same identity and issuer.
+- Setup and challenge cookies retain their restriction and original expiry through stamp validation. Authenticator setup rejects account or issuer mismatches before key rotation. Failed stamp checks clear local sessions even with sign-out forwarding.
+- By default, stamp renewal clears cookies with conflicting pending MFA states. Renewal keeps the MFA marker and `auth_time` together on the same identity and issuer.
 - Recovery checks eligibility and lockout before redemption. Invalid codes count toward lockout. Blank codes fail authentication. External sign-in preserves the original provider.
 - Audit failures no longer interrupt authorization, lockout or completed account changes. Failed page rendering after successful confirmation returns plain-text success.
 - `Path(Guid, template)` honors custom placeholders. Actions can have multiple route selectors. Missing endpoint bindings raise `ValidationException`.

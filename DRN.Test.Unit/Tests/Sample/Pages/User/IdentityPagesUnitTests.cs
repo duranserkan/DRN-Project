@@ -609,13 +609,15 @@ public class IdentityPagesUnitTests
     [DataInlineUnit("stale-stamp")]
     [DataInlineUnit("different-issuer")]
     [DataInlineUnit("different-user")]
+    [DataInlineUnit("different-user-after-reset")]
     [DataInlineUnit("store-failure")]
     public async Task EnableAuthenticator_Should_Sign_Out_Only_Rejected_Setup_Sessions(string scenario)
     {
         using var users = CreateUserManager();
-        var manager = CreateSignInManager(users);
         var user = new SampleUser { Id = "user-1" };
         var principal = CreatePrincipal(true, false, MfaClaimValues.MfaSetupRequired);
+        var options = new IdentityOptions();
+        ((ClaimsIdentity)principal.Identity!).AddClaim(new Claim(options.ClaimsIdentity.SecurityStampClaimType, "issued"));
         var authentication = Substitute.For<IAuthenticationService>();
         using var services = new ServiceCollection().AddSingleton(authentication)
             .AddSingleton(AuthenticationClaimConfig.Default).BuildServiceProvider();
@@ -625,11 +627,23 @@ public class IdentityPagesUnitTests
         users.SupportsUserSecurityStamp.Returns(true);
         users.GetUserAsync(principal).Returns(user);
         users.GetUserIdAsync(user).Returns(user.Id);
-        manager.ValidateSecurityStampAsync(principal).Returns(scenario == "stale-stamp" ? null : user);
-        var subject = new Claim(ClaimTypes.NameIdentifier, scenario == "different-user" ? "other" : user.Id,
-            ClaimValueTypes.String, scenario == "different-issuer" ? "other" : ClaimsIdentity.DefaultIssuer);
-        manager.CreateUserPrincipalAsync(user).Returns(new ClaimsPrincipal(new ClaimsIdentity([subject], ticket.AuthenticationScheme)));
-        users.ResetAuthenticatorKeyAsync(user).Returns(IdentityResult.Failed(users.ErrorDescriber.ConcurrencyFailure()));
+        users.GetSecurityStampAsync(user).Returns(scenario == "stale-stamp" ? "rotated" : "issued");
+        var factory = Substitute.For<IUserClaimsPrincipalFactory<SampleUser>>();
+        ClaimsPrincipal Account(string id, string issuer = ClaimsIdentity.DefaultIssuer) => new(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, id, ClaimValueTypes.String, issuer)], ticket.AuthenticationScheme));
+        var candidate = scenario switch
+        {
+            "different-user" => Account("other"),
+            "different-issuer" => Account(user.Id, "other"),
+            _ => Account(user.Id)
+        };
+        factory.CreateAsync(user).Returns(candidate, Account("other"));
+        var manager = new DrnSignInManager<SampleUser>(users, Substitute.For<IHttpContextAccessor>(), factory,
+            Options.Create(options), Substitute.For<ILogger<DrnSignInManager<SampleUser>>>(),
+            Substitute.For<IAuthenticationSchemeProvider>(), Substitute.For<IUserConfirmation<SampleUser>>(),
+            AuthenticationClaimConfig.Default) { Context = http };
+        users.ResetAuthenticatorKeyAsync(user).Returns(scenario == "different-user-after-reset"
+            ? IdentityResult.Success : IdentityResult.Failed(users.ErrorDescriber.ConcurrencyFailure()));
         var page = new EnableAuthenticator(manager, users, CreateAuthorizationOptions(true), AuthenticationClaimConfig.Default)
         {
             PageContext = new PageContext { HttpContext = http }
@@ -637,18 +651,19 @@ public class IdentityPagesUnitTests
 
         var result = await page.OnGetAsync();
 
-        await manager.Received(1).ValidateSecurityStampAsync(principal);
+        await users.Received(1).GetSecurityStampAsync(user);
+        await authentication.DidNotReceiveWithAnyArgs().SignInAsync(default!, default, default!, default);
         if (scenario == "store-failure")
         {
             result.Should().BeOfType<StatusCodeResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
-            await manager.DidNotReceive().SignOutAsync();
+            await authentication.DidNotReceiveWithAnyArgs().SignOutAsync(default!, default, default);
             await users.Received(1).ResetAuthenticatorKeyAsync(user);
             return;
         }
 
         result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be("/User/Login");
-        await manager.Received(1).SignOutAsync();
-        await users.DidNotReceive().ResetAuthenticatorKeyAsync(user);
+        await authentication.Received(1).SignOutAsync(http, ticket.AuthenticationScheme, null);
+        await users.Received(scenario == "different-user-after-reset" ? 1 : 0).ResetAuthenticatorKeyAsync(user);
     }
 
     [Fact]

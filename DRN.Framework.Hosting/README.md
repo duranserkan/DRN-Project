@@ -662,7 +662,7 @@ With global MFA enabled, password login without an enrolled factor issues a five
 *   **Cookie requests**: Return an empty HTTP 200 response and set a non-persistent cookie with refresh disabled.
 *   **Bearer requests**: Return an HTTP 200 `AccessTokenResponse` containing the setup access token, `ExpiresIn = 300`, and an empty `RefreshToken`.
 
-Use the credential with `IdentityManagementControllerBase.TwoFactorAuth` to retrieve a shared key and enroll with a valid code. When creating a missing key rotates the security stamp, keep the replacement setup cookie. It retains the original deadline and restrictions. Discard it after enrollment. Call `Login` again with the password and an authenticator or recovery code to obtain completed MFA.
+Use `IdentityManagementControllerBase.TwoFactorAuth` to retrieve a shared key and enroll with a valid code. If key creation returns `InvalidToken`, sign in again. If it replaces the setup cookie, keep the new cookie until enrollment completes. The original deadline and restrictions still apply. Then call `Login` with the password and an authenticator or recovery code to complete MFA.
 
 Setup and challenge credentials work only with their respective Identity policies, even when global MFA is disabled.
 

@@ -15,6 +15,69 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 public class ConfirmedEmailAuthenticationTests
 {
     [Theory]
+    [DataInlineUnit(true, false)]
+    [DataInlineUnit(false, false)]
+    [DataInlineUnit(true, true)]
+    public async Task Stamp_Renewal_Should_Reject_Conflicting_Mfa_States_And_Propagate_Host_Failures(
+        bool fullRegistration, bool hostFails)
+    {
+        var scheme = IdentityConstants.ApplicationScheme;
+        var user = new IdentityUser("user");
+        var store = Substitute.For<IUserEmailStore<IdentityUser>, IUserSecurityStampStore<IdentityUser>>();
+        store.FindByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        store.GetUserIdAsync(user, Arg.Any<CancellationToken>()).Returns(user.Id);
+        store.GetUserNameAsync(user, Arg.Any<CancellationToken>()).Returns(user.UserName);
+        store.GetEmailConfirmedAsync(user, Arg.Any<CancellationToken>()).Returns(true);
+        ((IUserSecurityStampStore<IdentityUser>)store).GetSecurityStampAsync(user, Arg.Any<CancellationToken>()).Returns("current");
+        var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<IdentityUser>>(store);
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        if (fullRegistration) services.AddDrnIdentity<IdentityUser>();
+        else services.AddDrnIdentityApiEndpoints<IdentityUser>();
+        var failure = new System.Security.SecurityException("Host renewal failed.");
+        var renewals = 0;
+        services.Configure<SecurityStampValidatorOptions>(options =>
+        {
+            options.ValidationInterval = TimeSpan.Zero;
+            options.OnRefreshingPrincipal = _ =>
+            {
+                renewals++;
+                return hostFails ? Task.FromException(failure) : Task.CompletedTask;
+            };
+        });
+        await using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var (http, response) = CreateStartableHttpContext(scope.ServiceProvider);
+        scope.ServiceProvider.GetRequiredService<SignInManager<IdentityUser>>().Context = http;
+        var options = scope.ServiceProvider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme);
+        ClaimsIdentity Pending(string state) => new([
+            new Claim(ClaimTypes.NameIdentifier, user.Id),
+            new Claim(new IdentityOptions().ClaimsIdentity.SecurityStampClaimType, "current"),
+            new Claim(ClaimTypes.AuthenticationMethod, state)
+        ], scheme);
+        var principal = new ClaimsPrincipal([Pending(MfaClaimValues.MfaSetupRequired), Pending(MfaClaimValues.MfaInProgress)]);
+        var issued = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var ticket = new AuthenticationTicket(principal, new AuthenticationProperties
+        {
+            AllowRefresh = false, IssuedUtc = issued, ExpiresUtc = issued.AddMinutes(5)
+        }, scheme);
+        http.Request.Headers.Cookie = $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}";
+
+        if (hostFails)
+        {
+            Func<Task> authenticate = () => http.AuthenticateAsync(scheme);
+            (await authenticate.Should().ThrowAsync<System.Security.SecurityException>()).Which.Should().BeSameAs(failure);
+            http.Response.Headers.SetCookie.Should().BeEmpty();
+        }
+        else
+        {
+            (await http.AuthenticateAsync(scheme)).Succeeded.Should().BeFalse();
+            await response.StartAsync();
+            AssertApplicationCookieDeleted(http);
+        }
+        renewals.Should().Be(1);
+    }
+
+    [Theory]
     [DataInlineUnit(MfaClaimValues.MfaSetupRequired, "renew")]
     [DataInlineUnit(MfaClaimValues.MfaInProgress, "renew")]
     [DataInlineUnit(MfaClaimValues.MfaSetupRequired, "stale")]

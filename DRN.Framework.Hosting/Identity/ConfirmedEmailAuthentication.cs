@@ -129,6 +129,13 @@ internal sealed class ApplicationCookieStampValidator(
                 !MfaClaimPreservation.Preserve(pending, renewed, context.HttpContext.RequestServices.GetRequiredService<AuthenticationClaimConfig>()))
                 context.RejectPrincipal();
         }
+        catch (InvalidIdentityPrincipalException)
+        {
+            context.RejectPrincipal();
+            context.ShouldRenew = false;
+            if (!context.HttpContext.Response.HasStarted && context.Scheme.Name == IdentityConstants.ApplicationScheme)
+                await context.HttpContext.SignOutAsync(context.Scheme.Name);
+        }
         finally
         {
             features.Set(previous);

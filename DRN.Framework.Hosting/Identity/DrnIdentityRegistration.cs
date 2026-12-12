@@ -54,6 +54,9 @@ public static class DrnIdentityRegistration
             options.User.RequireUniqueEmail = true;
             configure?.Invoke(options);
         });
+        // The renewal hook runs even without confirmed-email or MFA policies.
+        ApplicationCookieStampValidator.Register(services);
+
         // Leave host validators in place, including any additional validators registered before Identity.
         var standard = services.FirstOrDefault(descriptor => descriptor.ServiceType == typeof(IUserValidator<TUser>) &&
             !descriptor.IsKeyedService && descriptor.ImplementationType == typeof(UserValidator<TUser>));

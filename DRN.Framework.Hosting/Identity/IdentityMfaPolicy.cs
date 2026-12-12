@@ -142,19 +142,32 @@ public static class IdentityMfaPolicy
                 return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
 
             // Check the factory's account before rotating the key and security stamp.
-            var candidate = await manager.CreateUserPrincipalAsync(user);
-            if (!SameAccount(subject, AccountSubject(candidate, claims)))
+            var candidate = await TryCreateEnrollmentPrincipalAsync(manager, user);
+            if (candidate == null || !SameAccount(subject, AccountSubject(candidate, claims)))
                 return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
         }
 
         var reset = await ResetMissingKeyAsync(http, users, user);
         if (!reset.Succeeded || cookie is not { Succeeded: true, Principal: { } original }) return reset;
         // Rebuild with the new stamp before reissuing the verified enrollment cookie.
-        var replacement = await manager.CreateUserPrincipalAsync(user);
-        if (!MfaClaimPreservation.Preserve(original, replacement, claims))
+        var replacement = await TryCreateEnrollmentPrincipalAsync(manager, user);
+        if (replacement == null || !MfaClaimPreservation.Preserve(original, replacement, claims))
             return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
         await http.SignInAsync(IdentityConstants.ApplicationScheme, replacement, cookie.Properties);
         return reset;
+    }
+
+    private static async Task<ClaimsPrincipal?> TryCreateEnrollmentPrincipalAsync<TUser>(SignInManager<TUser> manager, TUser user)
+        where TUser : class
+    {
+        try
+        {
+            return await manager.CreateUserPrincipalAsync(user);
+        }
+        catch (InvalidIdentityPrincipalException)
+        {
+            return null;
+        }
     }
 
     private static async Task<IdentityResult> ResetMissingKeyAsync<TUser>(HttpContext http, UserManager<TUser> users, TUser user)

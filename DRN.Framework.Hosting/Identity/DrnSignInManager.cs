@@ -10,6 +10,8 @@ using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Identity;
 
+internal sealed class InvalidIdentityPrincipalException(string message) : System.Security.SecurityException(message);
+
 /// <summary>Identity sign-in integration for configured claims, unified audit logging, and original-evidence refresh.</summary>
 public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContextAccessor contextAccessor,
     IUserClaimsPrincipalFactory<TUser> claimsFactory, IOptions<IdentityOptions> optionsAccessor,
@@ -93,7 +95,7 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
         var userId = await UserManager.GetUserIdAsync(user);
         if (!hasUnambiguousAccount || !principal.Identities.Any(identity => identity.IsAuthenticated &&
                 identity.HasClaim(claim => claim.Type == Options.ClaimsIdentity.UserIdClaimType && claim.Value == userId)))
-            throw new System.Security.SecurityException("The principal factory must identify the supplied Identity account.");
+            throw new InvalidIdentityPrincipalException("The principal factory must identify the supplied Identity account.");
 
         var identities = principal.Identities.Where(identity => identity.IsAuthenticated)
             .Select(identity => identity.Clone()).ToArray();
