@@ -39,5 +39,5 @@ public class IdentityConfig
     }
 
     internal bool IsInitialAdminEmail(string? email) =>
-        InitialSystemAdminEmail != null && string.Equals(InitialSystemAdminEmail, email, StringComparison.OrdinalIgnoreCase);
+        InitialSystemAdminEmail != null && string.Equals(InitialSystemAdminEmail, email?.Trim(), StringComparison.OrdinalIgnoreCase);
 }

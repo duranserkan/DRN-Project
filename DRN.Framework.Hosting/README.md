@@ -177,8 +177,8 @@ These hooks register services or customize configuration. Options callbacks run 
 | **Security** | `ConfigureSecurityHeaderPolicyBuilder` | Advanced conditional security policies (e.g., per-route CSP). |
 | **Cookies** | `ConfigureCookiePolicy` | Set GDPR consent logic and security attributes for all cookies. |
 | **Cookies** | `ConfigureCookieTempDataProvider` | Configure TempData cookie settings (HttpOnly, IsEssential). |
-| **Identity** | `ConfigureEmailConfirmation` | Set the confirmation email subject and local browser destinations. |
-| **Identity** | `ConfigureIdentityRenewal(IServiceCollection, IAppSettings)`; `ConfigureSecurityStampValidatorOptions(SecurityStampValidatorOptions, IAppSettings, AuthenticationClaimConfig)` | Register/customize Identity cookie renewal while retaining shared claim configuration. |
+| **Pages** | `ConfigurePages` | Configure app-owned browser error pages (`BadRequestPage`, `NotFoundPage`, `ServerErrorPage`) and Swagger favicon via `DrnPageOptions`. |
+| **Identity** | `ConfigureIdentityOptions` | Configure grouped `DrnIdentityOptions` (`RequireConfirmedEmail`, `EnableMfaPolicies`, `IdentityApiScheme`, `ConfigureIdentity`, `EmailConfirmation`, `Renewal`). Runs only when DRN Identity is registered (during `AddDrnIdentity` registration and options resolution). |
 | **Infras.** | `ConfigureStaticFileOptions` | Customize static-file serving and public cache headers. |
 | **Infras.** | `ConfigureForwardedHeadersOptions` | Configure proxy/load-balancer header forwarding. |
 | **Infras.** | `ConfigureRequestLocalizationOptions` | Configure culture providers and supported cultures. |
@@ -222,7 +222,7 @@ Static files served at step 2 bypass the request scope, authentication, authoriz
 | Hook | Purpose |
 | :--- | :--- |
 | `ConfigureEndpointCollection` | Returns the program's typed endpoint singleton for startup binding. Defaults to no typed controller accessors. |
-| `ValidateEndpoints` | Binds and validates controller endpoint accessors against mapped routes and records mapped page endpoints. |
+| `ValidateEndpoints` | Binds and validates controller endpoint accessors against mapped routes, records mapped page endpoints, and verifies any configured `DrnPageOptions` and `IdentityConfirmationOptions.ResultPage` Razor pages exist with assignable `PageModel` types. |
 | `ValidateServicesAsync` | Scans the container for `[Attribute]` based registrations and ensures they are resolvable at startup via `ValidateServicesAddedByAttributesAsync`. |
 
 For MFA hooks and examples, see [MFA](#mfa).
@@ -344,27 +344,31 @@ Validate return URLs with `Url.IsLocalUrl` and redirect unchanged. Never pass re
 
 Configure MFA destinations without the deployment prefix. Redirects add `PathBase` and retain the public return path and query.
 
-Pass `parentContext` to `IPageUtils.RenderPageAsync` to retain the request's `PathBase` and CSP nonce. Standard `_ViewStart` files and layouts follow normal Razor rendering. Page links use endpoint routing, including when the original request has no matching endpoint. Each render owns a separate DI scope and awaits its disposal on success or failure. The parent request scope remains owned by its caller.
+`IPageUtils.RenderPageAsync` supports two overloads:
+
+- **`RenderPageAsync<TModel>(pagePath, model, parentContext)`**: Validates that the caller-supplied `model` is assignable to the Razor page's declared `@model` type and renders it. The caller retains ownership of `model`, and `IPageUtils` never disposes it.
+- **`RenderPageAsync<TModel>(pagePath, configureModel, parentContext)`**: Activates the Razor page's declared `@model` type (or `TModel` when no model is declared) from the render's child DI scope, resolving constructor dependencies through DI and verifying assignability to `TModel`. `PageContext` and typed `ViewData` are initialized on the model before `configureModel` runs. `IPageUtils` disposes the framework-created model in a `finally` block even when `configureModel` or rendering throws, awaiting `IAsyncDisposable.DisposeAsync()` if implemented or calling `IDisposable.Dispose()` otherwise.
+
+Pass `parentContext` to either overload to retain the request's `TraceIdentifier`, `PathBase`, and CSP nonce. Standard `_ViewStart` files and layouts follow normal Razor rendering. Page links use endpoint routing, including when the original request has no matching endpoint. Each render owns a separate DI scope and awaits its disposal on success or failure. The parent request scope remains owned by its caller.
 
 `Url.Endpoint` requires metadata populated by DRN startup validation. It uses MVC's effective action name and destination area without modifying supplied route values. Missing or ambiguous metadata and failed generation throw `InvalidOperationException`. Existing `ApiEndpoint.Path(...)` methods remain available. Keep static `Get` accessors request-independent.
 
 #### Proxy Trust Configuration
 
-DRN trusts loopback and RFC 1918 networks (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) with `ForwardLimit = 2`. This supports private-network proxies. Without trusted forwarding, requests can share the proxy IP and its rate-limit quota.
+DRN defaults to `ForwardedHeaders = XForwardedFor | XForwardedProto | XForwardedPrefix` (`X-Forwarded-Host` is not processed by default), `ForwardLimit = 1`, and loopback-only trust (`127.0.0.0/8`, `::1/128`) with empty `KnownProxies`. Omitting `TrustPrivateNetworks` no longer trusts RFC 1918 private networks.
 
-- **Remove private-network defaults** with `TrustPrivateNetworks: false`:
+- **Opt into private-network defaults** (RFC 1918: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) only when every private-network peer is trusted:
 
   ```json
   {
     "ForwardedHeaders": {
-      "TrustPrivateNetworks": false
+      "TrustPrivateNetworks": true,
+      "ForwardLimit": 2
     }
   }
   ```
 
-  With no other entries configured, this retains loopback (`127.0.0.0/8`, `::1/128`).
-
-- **Configure networks and proxies**:
+- **Configure explicit networks and proxies** (recommended for Kubernetes or multi-hop ingress):
   ```json
   {
     "ForwardedHeaders": {
@@ -378,13 +382,15 @@ DRN trusts loopback and RFC 1918 networks (`10.0.0.0/8`, `172.16.0.0/12`, `192.1
   }
   ```
 
-  A nonempty `KnownIPNetworks` list replaces the network defaults. `KnownProxies` adds individual proxies and does not clear existing proxies or networks. For an exact allowlist, override the options callback and clear both collections before adding trusted entries.
+  A nonempty `KnownIPNetworks` list replaces the default loopback networks without retaining ASP.NET Core's implicit loopback `KnownProxies`. `KnownProxies` adds individual proxies without clearing configured networks. To process `X-Forwarded-Host`, configure `ForwardedHeaders:ForwardedHeaders` (or override `ConfigureForwardedHeadersOptions`) to add `XForwardedHost` alongside explicit trusted proxies and strict `AllowedHosts`, or configure the reverse proxy to preserve the `Host` header. Without trusted forwarding, proxied requests share the proxy IP and its rate-limit quota. For a proxy-IP-only allowlist without default loopback networks, override `ConfigureForwardedHeadersOptions` and clear both collections before adding trusted entries.
 
 ## Security Features
 
 The defaults in this section apply to `AppBuilderType.DrnDefaults` when the base lifecycle hooks are preserved. Other builder modes require the application to configure its complete security and middleware pipeline.
 
 ### MFA
+
+The two-factor management API returns the authenticator setup key during enrollment. Once enabled, `TwoFactorResponse.SharedKey` is empty. Disabling or resetting the authenticator creates a new setup key and invalidates the old recovery codes.
 
 MFA is required by default, including endpoints with role or named policies.
 
@@ -429,83 +435,133 @@ For example, register `ApiKey`, add it to the exemption list, and select it in a
 
 Shared MFA authorization works without ASP.NET Core Identity or its database. `AddDrnHosting` alone does not register the Identity resend worker or email delivery checks. Every host can register `IDrnStartupCheck` implementations. DRN awaits them after service validation and propagates failures before returning the application. External providers can configure `MfaClaimConfig` with multiple values and `TrustedIssuers`, apply `[NoReferrer]` on callbacks and emit correlated events through `AuthAuditLogging`. Return `null` from `ConfigureMFARedirection` to omit local browser redirection.
 
+#### Step-up challenges (`IMfaChallengeHandler`) and claim preservation (`MfaClaimPreservation`)
+
+Register an `IMfaChallengeHandler` (`DRN.Framework.Hosting.Auth.Policies`) in DI (for example with `[Scoped<IMfaChallengeHandler>]`, `[Singleton<IMfaChallengeHandler>]`, or `services.AddScoped<IMfaChallengeHandler, ...>()`) to handle MFA-required authorization denials with a provider-specific step-up flow.
+
+`MfaEnforcingAuthorizationMiddlewareResultHandler` resolves `IMfaChallengeHandler` per request from `HttpContext.RequestServices`. It invokes `TryHandleChallengeAsync(HttpContext, AuthorizationPolicy, PolicyAuthorizationResult)` only when global MFA is enforced, the request is authenticated, MFA is not satisfied, and the failure is an MFA-only `Forbid` (either `MfaRequirement` failed with no other unmet non-MFA requirements, or a non-exempt policy succeeded while MFA remained unsatisfied). `MfaAuthorizationForbid` (`7402`, reason `"mfa_required"`) is audited before the handler runs. The handler is not invoked for unauthenticated challenges, `AuthPolicy.MfaExempt` policies, combined authorization and MFA failures (such as a missing role alongside missing MFA, which remain standard 403 `"authorization"` forbids), or when global MFA is disabled.
+
+Return `true` when the handler writes or initiates the response to skip ASP.NET Core's default forbid handling. Return `false` (or register no handler) to fall back to ASP.NET Core's standard `AuthorizationMiddlewareResultHandler` forbid handling.
+
+```csharp
+using DRN.Framework.Hosting.Auth.Policies;
+using DRN.Framework.Utils.DependencyInjection.Attributes;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization.Policy;
+
+[Scoped<IMfaChallengeHandler>]
+public sealed class OidcMfaStepUpHandler : IMfaChallengeHandler
+{
+    public async Task<bool> TryHandleChallengeAsync(
+        HttpContext context,
+        AuthorizationPolicy policy,
+        PolicyAuthorizationResult authorizeResult)
+    {
+        if (!HttpMethods.IsGet(context.Request.Method))
+            return false; // Fall back to standard 403 forbid handling.
+
+        var returnUrl = context.Request.PathBase + context.Request.Path + context.Request.QueryString;
+        var properties = new AuthenticationProperties { RedirectUri = returnUrl };
+        properties.SetParameter("acr_values", "urn:example:mfa"); // Replace with your IdP's MFA ACR value.
+        await context.ChallengeAsync("OpenIdConnect", properties); // Replace with your OIDC scheme name.
+        return true;
+    }
+}
+```
+
+Use public `MfaClaimPreservation` (`DRN.Framework.Hosting.Auth`) when rebuilding principals during custom cookie or session refresh:
+
+- **`MfaClaimPreservation.RemoveCeremonyClaims(ClaimsIdentity target, MfaClaimConfig config)`**: Removes ceremony claims (`auth_time`, `amr`, `ClaimTypes.AuthenticationMethod`, and configured MFA value claims) from a newly constructed identity so account factories never mint unearned MFA evidence.
+- **`MfaClaimPreservation.Preserve(ClaimsPrincipal source, ClaimsPrincipal target, AuthenticationClaimConfig config)`** (and its `ClaimsIdentity` overload): Calls `RemoveCeremonyClaims` on each target identity first, then verifies that every authenticated identity in `source` has the same canonical subject and issuer as the target. Returns `false` (leaving ceremony claims stripped) if subjects do not match. When matched, copies transferable MFA claims (honoring `MfaClaimConfig.TrustedIssuers` when configured, plus `amr` and `ClaimTypes.AuthenticationMethod`) without duplicates, and preserves a valid `auth_time` only when all source timestamps agree and remain paired with MFA evidence from the same issuer.
+
 #### Absent or incomplete authentication configuration
+
+DRN Identity is opt-in. A host can use `DrnProgramBase` or `AddDrnHosting` and omit both `AddDrnIdentity<TUser>()` and `AddDrnIdentityApiEndpoints<TUser>()` from service registration. For protected endpoints, register the host's authentication scheme with `AddAuthentication`. Overriding `ConfigureIdentityOptions` alone only supplies settings.
+
+Startup skips email confirmation validation unless the host registers the Identity resend queue. Both DRN Identity registration methods include the queue. Calling `IdentityEmailDelivery.RegisterResendQueue` or `RegisterFallback` also enables that validation independently.
 
 Register an effective authentication, challenge, and forbid scheme through `AddAuthentication` or endpoint policies. With multiple schemes, select them explicitly. A missing challenge/forbid scheme causes a server configuration error (HTTP 500), not an authentication response. An app can start and serve `[AllowAnonymous]` endpoints without schemes.
 
 References: [MVC registration](https://github.com/dotnet/aspnetcore/blob/v11.0.0/src/Mvc/Mvc.Core/src/DependencyInjection/MvcCoreMvcCoreBuilderExtensions.cs), [scheme selection](https://github.com/dotnet/aspnetcore/blob/v11.0.0/src/Http/Authentication.Core/src/AuthenticationSchemeProvider.cs), [authentication errors](https://github.com/dotnet/aspnetcore/blob/v11.0.0/src/Http/Authentication.Core/src/AuthenticationService.cs).
 
-#### Renewal and assurance
+#### Add DRN Identity to a host
 
-Register DRN Identity API services and MFA policies in the host:
+Register the app's user store, then call `AddDrnIdentity<TUser>()` in the host's service registration. For a role-based app with a registered DRN Identity database context, Sample and Nexus use this pattern.
 
 ```csharp
-services.AddDrnIdentityApiEndpoints<AppUser>();
-services.AddDrnIdentityMfaPolicies();
+using DRN.Framework.EntityFramework.Context.Identity;
+using DRN.Framework.Hosting.Identity;
+using Microsoft.AspNetCore.Identity;
+
+services.AddIdentityCore<AppUser>()
+    .AddRoles<IdentityRole>()
+    .AddDrnEntityFrameworkStores<AppIdentityContext>();
+
+services.AddDrnIdentity<AppUser>();
 ```
 
-`AddDrnIdentityMfaPolicies` is in `DRN.Framework.Hosting.Identity`. `IdentityMfaPolicy.Enrollment` uses the Identity cookie/bearer composite. `BrowserEnrollment` and `Challenge` use application cookies only. Restricted cookies with `AllowRefresh = false` keep their fixed expiry even when a host's scoped cookie events request renewal. Pass `identityApiScheme` to select an equivalent application-owned composite.
+If the infrastructure module already registers the user store, only the final call belongs in the host. Use the same user type in both layers. Registration enables confirmed email and MFA policies by default and registers the resend queue. Configure SMTP for the fallback sender or register an `IEmailSender<AppUser>` for confirmation and recovery messages. See [protected Identity store requirements](../DRN.Framework.EntityFramework/README.md#protected-identity-stores-adddrnentityframeworkstores).
+
+#### Renewal and assurance
+
+For lower-level wiring without grouped options defaults, call `AddDrnIdentityApiEndpoints<AppUser>()` and `AddDrnIdentityMfaPolicies()`. `AddDrnIdentity` accepts an optional `Action<DrnIdentityOptions>` callback and also applies `DrnProgramBase.ConfigureIdentityOptions(DrnIdentityOptions)`.
+
+`AddDrnIdentityMfaPolicies` is in `DRN.Framework.Hosting.Identity`. `IdentityMfaPolicy.Enrollment` uses the Identity cookie/bearer composite (`DrnIdentityOptions.IdentityApiScheme`, default `"Identity.BearerAndApplication"`). `BrowserEnrollment` and `Challenge` use application cookies only. Restricted cookies with `AllowRefresh = false` keep their fixed expiry even when a host's scoped cookie events request renewal. Pass `identityApiScheme` to select an equivalent application-owned composite.
 
 Use `ConfigureApplicationCookie` to set host callbacks or a scoped `EventsType`. Startup validation rejects a later `PostConfigure` that replaces the events required by MFA or confirmed-email authentication.
 
-`IdentityManagementControllerBase` and `IdentityPasswordControllerBase` use API controller behavior and require attribute routes on derived controllers. Invalid password recovery requests return HTTP 400 validation Problem Details even when the host suppresses MVC's automatic model validation filter. Management endpoints return 401 or 403 on cookie authentication failures. Override `IdentityManagementControllerBase<TUser>.CanSendEmailChangeAsync(address)` to suppress change-email delivery for reserved addresses while keeping the normal `InfoResponse`.
+`IdentityLoginControllerBase<TUser>`, `IdentityManagementControllerBase<TUser>`, `IdentityRegisterControllerBase<TUser>`, and `IdentityPasswordControllerBase<TUser>` constrain `TUser : class` (with `new()` on register) and resolve services from `HttpContext.RequestServices`. `IdentityManagementControllerBase` and `IdentityPasswordControllerBase` use API controller behavior and require attribute routes on derived controllers. Invalid requests return HTTP 400 validation Problem Details. Management endpoints return 401 or 403 on cookie authentication failures and audit email-change requests. Override `IdentityManagementControllerBase<TUser>.CanSendEmailChangeAsync(address)` to suppress change-email delivery for reserved addresses while keeping the normal `InfoResponse`.
 
 Disabling or resetting an enrolled factor signs out a matching application cookie only if bearer authentication did not succeed. An explicit recovery-code reset that produces no codes returns the `RecoveryCodeGenerationFailed` validation error. Initial enrollment can succeed without new codes.
 
 `IdentityPasswordControllerBase.Forgot` and `Reset` allow anonymous requests. Additional actions on derived controllers follow their own authorization policies. Scoped request logs omit the body. Detailed exception models can include buffered form values such as reset codes and new passwords under the [request diagnostics policy](#request-body-buffering).
 
-Registration, confirmation resends, and password recovery send to the stored address returned by `GetEmailAsync(user)`. Registration, resends, `Forgot` and email changes validate a single email address up to 256 characters. Resends deliver only to unconfirmed accounts. `Forgot` shares the browser recovery queue and returns an empty HTTP 200 before account lookup. Only confirmed accounts receive reset codes. Invalid addresses receive HTTP 400 and unavailable queue capacity returns HTTP 503. Registration reports `MissingEmail` if the store creates a user without an address.
+Registration, confirmation resends, and password recovery send to the stored address returned by `GetEmailAsync(user)`. Registration, resends, `Forgot` and email changes validate a single email address up to 256 characters. Resends deliver only to unconfirmed accounts. `Forgot` shares the browser recovery queue and returns an empty HTTP 200 before account lookup. Only confirmed accounts receive reset codes (including direct `IdentityPasswordRecovery.SendCodeAsync(..., TUser)` calls). Invalid addresses receive HTTP 400 and unavailable queue capacity returns HTTP 503. Registration reports `MissingEmail` if the store creates a user without an address.
 
-Sample and Nexus use `services.AddConfirmedIdentityApiEndpoints<TUser>(confirmationEndpoint)` to register DRN Identity with `DrnIdentityDefaults` (unique email, 8-character complex passwords, and 3-attempt 1-minute lockout), confirmed email, MFA policies and Razor confirmation views. The two-type overload selects a custom sign-in manager. The typed confirmation-view registration validates email delivery at startup. Explicit sender registrations retain precedence. The non-generic `RegisterFallbackWithConfirmationViews` overload provides confirmation emails and result pages. `IdentityEmailDelivery.RegisterFallback(services)` provides the fallback transport. Both register the resend queue, as does `AddDrnHosting`. Standalone hosts supplying their own email services can register just the queue with `IdentityEmailDelivery.RegisterResendQueue(services)`.
+Sample and Nexus use `services.AddDrnIdentity<TUser>()` to register DRN Identity with `DrnIdentityDefaults` (unique email, 8-character complex passwords, 5-attempt 5-minute lockout, and `IdentitySchemaVersions.Version3`), confirmed email, MFA policies, cookie renewal, event capture, and fallback email delivery with startup validation (`IDrnStartupCheck`). The two-type overload selects a custom `DrnSignInManager<TUser>`. Explicit `IEmailSender<TUser>` or `IEmailSender` registrations retain precedence. `IdentityEmailDelivery.RegisterFallback<TUser>(services)` validates email delivery at startup and registers the fallback email sender and resend queue. `IdentityEmailDelivery.RegisterFallback(services)` registers the fallback sender and resend queue without typed startup validation. Standalone hosts supplying their own email services can register just the queue with `IdentityEmailDelivery.RegisterResendQueue(services)`.
 
-When a browser opens an expired or invalid registration link, the result page offers **Resend confirmation email**. The default form and resend API share one in-memory queue per host. The API's empty HTTP 200 and the form's acknowledgement precede account lookup and delivery. While capacity is available, duplicate pending requests and requests suppressed by the caller limit receive the same acknowledgement. When all 128 slots are occupied, both entry points return HTTP 503 for every valid submission, including a pending duplicate.
+The resend API and app-owned resend forms share one in-memory queue per host. The API's empty HTTP 200 and form acknowledgements precede account lookup and delivery. While capacity is available, duplicate pending requests and requests suppressed by the caller limit receive the same acknowledgement. When all 128 slots are occupied, both entry points return HTTP 503 for every valid submission, including a pending duplicate.
 
 Both entry points share a limit of five admissions per processed client IP per one-minute window. The host tracks up to 1,024 callers per window and suppresses additional callers until the next window. Configure trusted forwarding so the host sees the intended client IP. Pending resends coalesce by user type, processed host, deployment prefix, tenant and normalized email. For route-based tenants sharing a host and prefix, set `IdentityConfirmationOptions.ResendTenantRouteParameter` to the tenant route parameter used by both endpoints. A missing tenant value suppresses the request. Delivery restores the route values before resolving the user store.
 
-Standalone hosts using the password controller also need the resend queue. If you used `IdentityEmailDelivery.TryQueueRegistrationInstructions<TUser>` from a development build, replace calls that passed `passwordReset: true` with `IdentityEmailDelivery.QueuePasswordResetCode<TUser>(context, email)`. For registration or bootstrap, use `IdentityEmailDelivery.QueueRegistrationInstructions<TUser>(context, email, confirmationEndpoint)`. Replace the Boolean check with `admission == IdentityEmailAdmission.Acknowledged`. Callers can handle `InvalidEmail` and `QueueUnavailable` separately. Call `IdentityEmailDelivery.ReserveCallerAdmission(context)` before account checks when a submission may finish without queuing mail, so non-sending paths share the same caller quota and `QueueUnavailable` result.
-
-`ResendRegistrationEmail` returns a `Task<IdentityEmailAdmission>`. The Razor form maps `InvalidEmail` to HTTP 400 and `QueueUnavailable` to HTTP 503. It preserves redirects, error status codes and responses already started by a custom delegate.
+Standalone hosts using the password controller also need the resend queue. Call `IdentityEmailDelivery.QueuePasswordResetCode<TUser>(context, email)` for confirmed-account password reset codes and `IdentityEmailDelivery.QueueRegistrationInstructions<TUser>(context, email, confirmationEndpoint)` for registration or resend confirmation links. Check `admission == IdentityEmailAdmission.Acknowledged` and handle `InvalidEmail` and `QueueUnavailable` separately. Call `IdentityEmailDelivery.ReserveCallerAdmission(context)` before account checks when a submission may finish without queuing mail, so non-sending paths share the same caller quota and `QueueUnavailable` result.
 
 Deployment prefixes are distinct by case by default. Set `IdentityConfirmationOptions.IgnoreResendPathBaseCase` only when your router maps case variants to the same store. Links retain the submitted prefix. The scoped log field `IdentityMailSuppressionReason` records `MissingTenant`, `CallerLimit`, or `CallerWindowFull` without recording the submitted address.
 
-Queued Razor email uses the submitting request's endpoint, route values, processed scheme, host, `PathBase`, and formatting and UI cultures. Delivery runs in its own service scope with its own cancellation token and can continue after the HTTP request ends.
+Queued email delivery preserves the submitting request's endpoint, route values, processed scheme, host, `PathBase`, and formatting and UI cultures for custom `IEmailSender<TUser>` implementations. Delivery runs in its own service scope with its own cancellation token and can continue after the HTTP request ends.
 
 To find SMTP failures for password recovery and queued confirmation resends, filter scoped logs by `SmtpDeliveryStage`.
 
 The worker waits up to 30 seconds per resend, including account lookup. Set `IdentityConfirmationOptions.ResendDeliveryTimeout` to change the deadline. On timeout or shutdown the worker requests cancellation and stops waiting. An uncooperative sender can still deliver the message later and occupies a slot until its work ends. Timeout warnings run separately and coalesce while the previous warning is being reported. Retries are manual. Users can resubmit after a restart or delivery failure.
 
-Failed address changes direct users back to their account. A successful confirmation offers a sign-in link when the host has a local login URL configured. The default security policy sends `Referrer-Policy: no-referrer` on confirmation responses, including redirects, and on queries rejected by routing for an unsupported method. API clients confirming an address receive the existing plain-text success response and error statuses.
+The default security policy (`INoReferrerMetadata` / `[NoReferrer]`) and `IdentityRegisterControllerBase.ConfirmEmail` send `Referrer-Policy: no-referrer` and `Cache-Control: no-store` on confirmation responses, including redirects and invalid queries. Method-rejected queries also send `Referrer-Policy: no-referrer`. By default, `ConfirmEmail` returns plain text on success (`200 OK`) and Problem Details JSON on invalid or expired tokens (`401 Unauthorized`) and incomplete queries (`400 Bad Request`). If browser confirmation-page rendering fails after database confirmation commits, `ConfirmEmail` falls back to plain text (`200 OK`).
 
-#### Customize confirmation in a consuming app
+#### Configure confirmation UI in a consuming app
 
-Override any of these files under the web app's `Areas/Identity/Pages/` directory. The web app's Razor markup takes precedence over the NuGet package. Sample overrides only the shared layout so both browser pages use its existing status-page design. [ASP.NET Core Razor class library overrides](https://learn.microsoft.com/en-us/aspnet/core/razor-pages/ui-class#override-views-partial-views-and-pages)
+`DRN.Framework.Hosting` ships only developer exception pages and provides no end-user Identity Razor views or stylesheets. Consuming apps own their HTML, CSS framework, branding, and localization.
 
-| File | Content and model |
-| --- | --- |
-| `Shared/_ConfirmationEmail.cshtml` | Email body. Use `@model string` and `href="@Model"` for the generated confirmation URL. |
-| `Shared/_ConfirmationLayout.cshtml` | Browser layout shared by the result and resend pages. Render the page with `@RenderBody()` and keep `<meta name="referrer" content="no-referrer" />`. |
-| `ConfirmationResult.cshtml` | Result text and actions. Keep `@page`, `@model DRN.Framework.Hosting.Areas.Identity.Pages.ConfirmationResultModel`, and `id="error-title"` on the main heading when using the default layout. Use `Confirmed`, `IsAddressChange`, and the optional `ResendUrl` on the model. |
-| `ResendConfirmationEmail.cshtml` | Form, validation, and acknowledgement. Keep `@page`, `@model DRN.Framework.Hosting.Areas.Identity.Pages.ResendConfirmationEmailModel`, and `id="error-title"` on the main heading when using the default layout. Bind the email input to `Email`, submit with an antiforgery-protected POST, and use `ResendRequested` to display the acknowledgement. |
-
-The two confirmation pages select `Shared/_ConfirmationLayout.cshtml` explicitly. You can copy each template independently. In host templates, `IdentityConfirmationTemplate.GetApplicationName(Context)` supplies the display name. In Razor Pages, `IdentityConfirmationTemplate.GetSignInUrl(HttpContext)` returns the configured local sign-in path with the deployment prefix, or `null` when no local URL is available. Both helpers are in `DRN.Framework.Hosting.Identity`.
-
-Use the optional `DrnProgramBase` hook for the email subject and navigation. Each URL is a local browser path relative to the application root. Supply the effective route for pages with custom route templates. DRN applies the deployment's `PathBase`.
+To render an app-owned browser confirmation result page, create a Razor page under `Pages/` using `@model DRN.Framework.Hosting.Identity.ConfirmationResultModel` (or a subclass with DI constructor injection), keep `<meta name="referrer" content="no-referrer" />` in its layout or head section, and configure `DrnIdentityOptions.EmailConfirmation` in `ConfigureIdentityOptions`:
 
 ```csharp
-protected override void ConfigureEmailConfirmation(IdentityConfirmationOptions options)
+protected override void ConfigureIdentityOptions(DrnIdentityOptions options)
 {
-    options.Subject = "Confirm your email address for Contoso";
-    options.SignInUrl = Get.Page.User.Login;
-    options.ResendUrl = "/Account/RequestConfirmation"; // Form provided by this app.
-    options.SuccessRedirectUrl = "/Account/Welcome";   // Optional browser redirect.
+    options.EmailConfirmation.ResultPage = Get.Page.User.ConfirmationResult;
+    options.EmailConfirmation.Subject = "Confirm your email address for Contoso";
+    options.EmailConfirmation.SuccessRedirectUrl = "/Account/Welcome"; // Optional local redirect on success.
+    options.EmailConfirmation.FailureRedirectUrl = "/Account/ConfirmFailed"; // Optional local redirect on failure.
 }
 ```
 
-All settings are optional. By default the browser displays the result page after success, uses the MFA login URL when configured, and links failed registrations to the built-in resend form when enabled. A custom success redirect receives no values from the confirmation request. Apps using standard service registration can configure the same `IdentityConfirmationOptions` with `services.Configure<IdentityConfirmationOptions>(...)`.
+All settings are optional. `ConfirmationResultModel` exposes `Confirmed` and `IsAddressChange`, allows anonymous access, disables caching, and rejects direct `GET`, `POST`, and `OPTIONS` requests with `404 Not Found`. When `ConfirmEmail` renders `ResultPage` through `IPageUtils.RenderPageAsync`, Hosting activates the page's declared `ConfirmationResultModel` (or subclass) from the render scope on a synthetic `HttpContext`. Keep the page and its layout independent of `HttpContext.User`, `Request.Path`, and request headers. Configuring `ResultPage` requires a resolvable `IPageUtils` service (registered by `AddDrnHosting` and `DrnProgramBase`, or a custom host registration). Startup validation fails with `ConfigurationException` if `ResultPage` is configured and `IPageUtils` cannot be resolved. On `DrnProgramBase` hosts, `ValidateEndpoints` also verifies that the configured `ResultPage` exists and uses an assignable model type. Optional local `SuccessRedirectUrl` and `FailureRedirectUrl` override `ResultPage` for browser requests, receive no query values from the confirmation request, and do not require Razor Pages or `IPageUtils`. Apps using standard service registration can configure `DrnIdentityOptions` or `IdentityConfirmationOptions` with `services.Configure<...>(...)`.
+
+To provide a browser resend form, create a Razor page in the consuming app (for example `/Pages/User/ResendConfirmationEmail.cshtml`) whose `PageModel` derives from `ResendConfirmationEmailPageModel<TUser>` and overrides `ConfirmationEndpoint` (and optionally `RedirectPageName`). The base model handles `[AllowAnonymous]`, `no-store` caching, `[Personal]`/`[IdentityEmailAddress]` validation, HTTP 503 when the resend queue is full, and Post-Redirect-Get state (`ResendRequested`).
+
+The fallback `IEmailSender<TUser>` sends concise inline HTML for confirmation links, password-reset links, and password-reset codes. To localize or customize email markup (including Razor email templates), register your own `IEmailSender<TUser>` (and optionally inject the non-generic `IEmailSender` if you want to reuse DRN's SMTP transport).
 
 Sample and Nexus require confirmed email for sign-in in every environment. Nexus leaves `Identity:RequireConfirmedPhoneNumber` off by default because it has no phone verification flow. Its MFA policy still applies.
 
-`AddConfirmedEmailAuthentication<TUser>()` checks the current account when authenticating an Identity cookie or bearer access token. Startup fails if later configuration disables `RequireConfirmedEmail`. When the host rejects an application cookie for a missing account or unconfirmed email, it clears that cookie. The DRN refresh endpoint applies the same email, phone number and account confirmation rules as sign-in before issuing fresh tokens. Existing unconfirmed accounts can obtain a confirmation link through the resend endpoint or by signing in on the Sample login page.
+`AddConfirmedEmailAuthentication<TUser>()` checks the current account when authenticating an Identity cookie or bearer access token. Startup fails if later configuration disables `RequireConfirmedEmail` or configures `ForwardAuthenticate`, `ForwardDefault`, or `ForwardDefaultSelector` on `Identity.Application`. Hosts forwarding only challenges should use `ForwardChallenge`. Operation-specific `ForwardSignIn` and `ForwardSignOut` still pass startup validation. Application cookie validation runs with deferred sliding renewal so rejected unconfirmed or revoked tickets clear locally (removing any configured `SessionStore` entry and deleting the local cookie) without premature renewal or following `ForwardSignOut`. Explicit host sign-outs continue to follow `ForwardSignOut`. The DRN refresh endpoint applies the same email, phone number and account confirmation rules as sign-in before issuing fresh tokens. Existing unconfirmed accounts can obtain a confirmation link through the resend endpoint or by signing in on the Sample login page.
 
 Hosts can register scoped `IConfirmedEmailTicketValidator<TUser>` implementations for account-specific checks. Cookie authentication, bearer authentication and bearer refresh require every registered validator to accept the issued credential. A rejection stops validation. Application cookies are checked after host validation. If the host replaces or edits the principal, both the issued and current credentials must pass, including actor chains and serialized `BootstrapContext` strings.
 
@@ -519,11 +575,9 @@ Sliding renewal waits for validation and uses the issued principal, persistence 
 | `Smtp:Security` | Defaults to `StartTls`, which requires a successful upgrade. Use `SslOnConnect` for implicit TLS. `None` is accepted only for unauthenticated loopback SMTP in Development. |
 | `Smtp:Username`, `Smtp:Password` | Supply both through secret configuration when the relay requires authentication. |
 
-When SMTP is enabled or confirmation is required, Staging and Production require a non-local sender domain and a configured encrypted relay, even if a custom sender handles delivery. Domains ending in `.local` are accepted only in Development. In Development, a custom sender needs only `Smtp:FromAddress` when SMTP is disabled. The Development Mailpit launcher and explicit test inboxes supply `noreply@localhost` when the configured sender is blank.
+Staging and Production validate `SmtpEmailSettings` (including a non-local sender domain and encrypted relay) only when `Smtp:Enabled` is `true` or the resolved `IEmailSender<TUser>` uses DRN's fallback `IdentityMessageSender<TUser>` backed by `SmtpEmailSender`. Hosts supplying a custom non-SMTP `IEmailSender<TUser>` (such as SendGrid or SES) can run in Staging and Production without configuring SMTP. Domains ending in `.local` are accepted only in Development. The Development Mailpit launcher and explicit test inboxes supply `noreply@localhost` when the configured sender is blank.
 
-To reuse DRN's SMTP transport from a custom `IEmailSender<TUser>`, inject the non-generic `IEmailSender` and configure the relay.
-
-The built-in SMTP sender accepts a single bare recipient address. Delivery has a 30-second deadline and observes request cancellation and host shutdown. Once the relay accepts the message, a disconnect failure does not change the delivery result.
+The built-in SMTP sender accepts a single bare recipient address. Delivery observes `IdentityConfirmationOptions.ResendDeliveryTimeout` (default 30 seconds), request cancellation, and host shutdown. Once the relay accepts the message, a disconnect failure does not change the delivery result.
 
 Password recovery preserves its empty HTTP 200 response on a built-in or custom sender failure. Resend delivery failures are logged by the worker after admission. Registration propagates a sanitized delivery error. Hosts that handle `SmtpDeliveryException` can record its `Stage` to identify the failed operation without capturing a server reply or message data. Cancellation due to a disconnected request or host shutdown propagates to the caller for request-bound delivery.
 
@@ -537,13 +591,11 @@ Under global MFA, `DrnSignInManager` ignores existing remembered-client cookies 
 
 `AddDrnIdentityApiEndpoints<TUser>()` selects `DrnSignInManager<TUser>`. Standalone hosts get the default authentication claim mapping unless they register their own `AuthenticationClaimConfig`. For a derived manager, use `AddDrnIdentityApiEndpoints<AppUser, AppSignInManager>()`. Its constructor can pass `DrnSignInManagerServices<AppUser>` and `ILogger<AppSignInManager>` to the base constructor and inject its own dependencies. Both overloads accept an Identity options callback.
 
-When customizing `ConfigureSecurityStampValidatorOptions`, set callbacks before calling base. Omit `ConfigureIdentityRenewal` wiring only when Identity cookie renewal is unused.
+To customize cookie renewal or security-stamp validation, configure `options.Renewal.Enabled` and `options.Renewal.ConfigureSecurityStampValidator` inside `ConfigureIdentityOptions(DrnIdentityOptions)`.
 
-During requests handled by `HttpScopeMiddleware`, `DrnSignInManager<TUser>` appends enabled sign-in logger events to `IdentitySignInEvents` in the request log. Each entry contains the numeric `EventId`, optional `EventName`, and `Level`. The manager also forwards the original event to its configured logger.
+During requests handled by `HttpScopeMiddleware`, `IdentityScopedLoggerProvider` (registered automatically via `AddIdentityEventCapture()`) captures enabled events from `*UserManager`, `*RoleManager`, and `*SignInManager` categories into `IdentityUserEvents`, `IdentityRoleEvents`, and `IdentitySignInEvents` in the request log without wrapping or replacing DI manager registrations. Each entry contains the numeric `EventId`, optional `EventName`, and `Level`. If appending a manager event fails, the provider records `IdentityEventCaptureUnavailable` in the request log. Use `AuthAuditLogging` (provider-neutral, for OIDC/Keycloak or Identity) or `IdentityManagerLogging` helpers (`LogIdentityEventAsync`, `LogIdentityEvent`, `LogSignInFailureAsync`, and `LogSignInResultFailureAsync`) to emit correlated `HostingLogEvents` (`7404` to `7408`) with `ScopeEvent`, `TraceId`, `CorrelationId`, and the first non-empty `IdentityAuditUserId` without recording email addresses or credentials. If scope audit capture fails, `AuthAuditLogging` best-effort records `IdentityAuditCaptureUnavailable` and a warning on the request scope. `DrnSignInManager<TUser>` audits password and two-factor sign-in failures directly. Pages and controllers using `DrnSignInManager` do not need duplicate failure-audit calls.
 
-DRN Identity API registration also captures enabled events from the standard user and role managers in `IdentityUserEvents` and `IdentityRoleEvents`. Both use the same three fields and forward events to their original loggers. If appending a manager event fails, the manager logger attempts to record `IdentityEventCaptureUnavailable` in the request log. Hosts with custom manager registrations retain them.
-
-Register roles before the DRN call or chain `services.AddDrnIdentityApiEndpoints<AppUser>().AddRoles<AppRole>()`. Both forms support custom role types. Hosts using `DrnProgramBase` also pick up roles registered later through a separate Identity builder before the host builds. In a standalone service collection, use the returned builder for late roles or call `AddRoleManagerEventCapture<AppRole>()` after a separate builder registers them.
+Register roles before or after DRN Identity registration via `.AddRoles<AppRole>()`. Because `IdentityScopedLoggerProvider` captures by logger category, late and custom role types require no extra registration hook.
 
 Override `OnTwoFactorSignInVerifiedAsync` to act after Identity verifies an authenticator, another two-factor provider, or a recovery code and before it builds the cookie or bearer principal. Role changes made here apply to that sign-in. Password-only sign-in, enrollment, direct `SignInWithClaimsAsync`, principal reissuance and session refresh skip this hook.
 
@@ -565,15 +617,20 @@ Use this hook rather than changing `IdentityOptions.ClaimsIdentity` separately. 
 
 #### Audit events
 
-With global MFA enabled, these Information-level events support log filters and alerts.
+These `HostingLogEvents` support log filters and alerts. Authorization events (`7401` to `7403`) emit at `Information` when global MFA is enabled. Identity lifecycle events (`7404` to `7408`) emit at `Warning` for failures, lockouts, rejections, factor disables or key resets, recovery-code redemptions, and forced security sign-outs. They emit at `Information` for factor enable, initial key generation, recovery-code generation, password-reset dispatch or completion, password change, email-change initiation or completion, explicit sign-out, and enrollment or recovery-code sign-out.
 
 | Event name | ID | Meaning |
 | --- | --- | --- |
 | `MfaAuthorizationChallenge` | 7401 | Authentication challenge. |
 | `MfaAuthorizationForbid` | 7402 | Access denied. |
 | `MfaAuthorizationExemption` | 7403 | Effective policy or scheme exemption. |
+| `IdentitySignInFailed` | 7404 | Sign-in failure (`failed` + stage, reason, attempt count). |
+| `IdentityAccountLockedOut` | 7405 | Account lockout (`locked_out` / `account_locked_out`). |
+| `IdentityFactorChanged` | 7406 | Authenticator enable, disable, key reset/generation, setup failure, or client forget. |
+| `IdentityRecovery` | 7407 | Recovery-code generation/redemption/failure, password-reset dispatch/completion/failure, and email confirmation/change failure (`email_confirmation_failed`, `email_change_failed`). |
+| `IdentityRevocation` | 7408 | Bearer refresh rejection, password change, email-change request/completion (`email_change_requested`, `email_changed`), explicit sign-out, or forced sign-out. |
 
-`HostingLogEvents` in `DRN.Framework.Hosting.Logging` exposes these public `EventId` fields. See [Logging conventions](#logging-conventions) for consumer catalogs and filtering.
+`HostingLogEvents` in `DRN.Framework.Hosting.Logging` exposes these public `EventId` fields. Factor enable/disable, shared-key reset/generation, password change, and password reset rotate the security stamp. Recovery-code generation, recovery-code redemption, and sign-outs do not. See [Logging conventions](#logging-conventions) for consumer catalogs and filtering.
 
 MFA decisions use the shared scope-event API:
 
@@ -584,7 +641,7 @@ scopedLog.WithEvent(new ScopeEvent(
     Reason: "mfa_required"));
 ```
 
-`ScopeEvent` comes from `DRN.Framework.Utils.Logging`. Filter audit events by logger category and event ID; use scoped logs for request diagnostics. Request logs may contain identifiers, so configure retention accordingly.
+`ScopeEvent` comes from `DRN.Framework.Utils.Logging`. Filter audit events by logger category and event ID. Use scoped logs for request diagnostics. Request logs may contain identifiers, so configure retention accordingly.
 
 #### Identity Revocation Contract
 
@@ -615,7 +672,7 @@ With global MFA disabled, users without a factor can enroll using an ordinary lo
 
 #### Remaining MFA work
 
-Fresh step-up/replay protection, recovery workflows, passkeys, provider-specific OIDC integrations, and factor/recovery audit events are not complete. See the [implementation roadmap](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Hosting/Auth/Policies/MFA.cs) before relying on these capabilities.
+Fresh step-up/replay protection, admin/lost-factor recovery workflows, passkeys, and provider-specific OIDC integrations are not complete (future implementations will hook into `HostingLogEvents`). See the [implementation roadmap](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Hosting/Auth/Policies/MFA.cs) before relying on these capabilities.
 
 #### Disabling global MFA
 
@@ -1324,32 +1381,32 @@ The framework includes built-in Razor Pages for developer-time exception handlin
 
 Requests from viewers without diagnostic access and eligible API/HTMX Problem Details skip diagnostic model collection when no post-creation exception filter needs the model. Pre-creation filters run before response selection. Registered post-creation filters receive the populated model in their existing order, unless a pre-filter sets `SkipPostCreationFilter`. Authorized Development HTML diagnostics and explicit `GetExceptionPageModel` calls create the model.
 
-Configure application-owned error pages with Hosting's `DrnPageOptions`:
+Configure application-owned browser pages by overriding `DrnProgramBase.ConfigurePages(DrnPageOptions)` (or calling `services.Configure<DrnPageOptions>(...)`):
 
 ```csharp
-services.Configure<DrnPageOptions>(options =>
+protected override void ConfigurePages(DrnPageOptions options)
 {
     options.ServerErrorPage = Get.Page.Root.SomethingWentWrong;
     options.NotFoundPage = Get.Page.Root.NotFound;
     options.BadRequestPage = Get.Page.Root.BadRequest;
-});
+}
 ```
 
-`DrnPageOptions` is in `DRN.Framework.Hosting`. Error page models are in `DRN.Framework.Hosting.Middlewares.ExceptionHandler`. Use Razor page names under `Pages`, without `.cshtml`. Each error page option defaults to `null`, independently disabling that custom page. Invalid page-name syntax fails options validation at startup.
+`DrnPageOptions` is in `DRN.Framework.Hosting` and configures host-level error pages and `FaviconUrl` (configure Identity confirmation pages on `DrnIdentityOptions.EmailConfirmation.ResultPage`). Error page models are in `DRN.Framework.Hosting.Middlewares.ExceptionHandler`. Use Razor page names under `Pages`, without `.cshtml`. Each page option defaults to `null`, independently disabling that custom page. Startup validation (`ValidateEndpoints`) verifies both syntax and that each configured Razor page exists with an assignable `PageModel` type.
 
-The application's Razor page uses `@model DRN.Framework.Hosting.Middlewares.ExceptionHandler.ServerErrorPageModel`. This anonymous, non-cacheable model exposes only `RequestId` and returns HTTP 500 on direct GET requests. Keep its content generic and use a layout that does not require authentication or depend on application data.
+The application's Razor page uses `@model DRN.Framework.Hosting.Middlewares.ExceptionHandler.ServerErrorPageModel` (or a subclass). This anonymous, non-cacheable model exposes `RequestId` and returns HTTP 500 on direct GET requests. Keep its content generic and use a layout that does not require authentication or depend on application data.
 
 Hosting renders the configured page for browser 5xx exceptions when the viewer lacks diagnostic access, and for bodyless HTML 5xx responses. This includes Development requests. Rendering requires an explicit `text/html` Accept value and preserves the status, request reference, and deployment prefix. If rendering the configured page fails before the response starts, viewers without diagnostic access receive redacted plain text.
 
-`NotFoundPage` uses `@model DRN.Framework.Hosting.Middlewares.ExceptionHandler.NotFoundPageModel`. This anonymous, non-cacheable model returns 404 on direct GET. Hosting renders it for bodyless browser HTML 404 responses and for browser exceptions mapped to 404 when the viewer lacks diagnostic access. It preserves the status and request reference. API failures use Problem Details JSON. Missing routes pass through the application's authorization and fallback policies before they can return 404.
+`NotFoundPage` uses `@model DRN.Framework.Hosting.Middlewares.ExceptionHandler.NotFoundPageModel` (or a subclass). This anonymous, non-cacheable model returns 404 on direct GET. Hosting renders it for bodyless browser HTML 404 responses and for browser exceptions mapped to 404 when the viewer lacks diagnostic access. It preserves the status and request reference. API failures use Problem Details JSON. Missing routes pass through the application's authorization and fallback policies before they can return 404.
 
-`BadRequestPage` uses `BadRequestPageModel` and follows the same HTML rendering rules for bodyless browser 400 responses and browser exceptions mapped to 400. Direct GET requests return 400. API validation retains its errors and includes the common request reference.
+`BadRequestPage` uses `BadRequestPageModel` (or a subclass) and follows the same HTML rendering rules for bodyless browser 400 responses and browser exceptions mapped to 400. Direct GET requests return 400. API validation retains its errors and includes the common request reference.
 
-All three models expose `RequestId` from `HttpContext.TraceIdentifier`. Internally rendered pages retain the original request's reference; direct visits use the page request's reference. Display it as a request reference for support, without exception details.
+All three models expose `RequestId` from `HttpContext.TraceIdentifier` and a virtual `OnInitialize()` hook invoked on both direct GET requests and `ErrorPageRenderer` renders (after `RequestId` is populated). Internally rendered pages retain the original request's reference. Direct visits use the page request's reference. Display it as a request reference for support, without exception details. `ErrorPageRenderer` activates each page's declared `PageModel` (including subclasses with DI constructor injection) inside the render's child DI scope on a synthetic `HttpContext`, with `ViewData` and `PageContext` initialized before the configure callback runs. Keep their layouts independent of `HttpContext.User` and `Request.Path`.
 
 For other browser response formats, derive from `DrnExceptionHandler`, register it for `IDrnExceptionHandler`, and override `WriteProductionErrorResponseAsync(HttpContext)`. Preserve the HTTP status and omit exception details. Supported API failures use the shared JSON contract described above.
 
-For a 403 page, use `@model DRN.Framework.Hosting.Middlewares.ExceptionHandler.AccessDeniedPageModel`. It allows anonymous access and disables caching. To preserve the denied request's reference across a cookie redirect, configure the application cookie after registering Identity and assigning other redirect callbacks:
+For a 403 page, use `@model DRN.Framework.Hosting.Middlewares.ExceptionHandler.AccessDeniedPageModel` (or a subclass overriding `OnGet()`). It allows anonymous access and disables caching. To preserve the denied request's reference across a cookie redirect, configure the application cookie after registering Identity and assigning other redirect callbacks:
 
 ```csharp
 services.ConfigureApplicationCookie(options =>
@@ -1359,7 +1416,7 @@ services.ConfigureApplicationCookie(options =>
 });
 ```
 
-`PreserveAccessDeniedRequestId()` is in the same namespace and requires MVC TempData services. It preserves the existing callback and stores the reference only for 302 redirects, leaving API 401/403 responses unchanged. `AccessDeniedPageModel` returns 403 on GET and consumes the stored reference once; direct visits otherwise use their own `HttpContext.TraceIdentifier`. This is separate from `DrnPageOptions` status-page rendering. If the cookie scheme uses `EventsType`, call the extension on that events instance instead of `options.Events`.
+`PreserveAccessDeniedRequestId()` is in the same namespace and requires MVC TempData services. It preserves the existing callback and stores the reference only for 302 redirects, leaving API 401/403 responses unchanged. `AccessDeniedPageModel` returns 403 on GET and consumes the stored reference once. Direct visits otherwise use their own `HttpContext.TraceIdentifier`. This is separate from `DrnPageOptions` status-page rendering. If the cookie scheme uses `EventsType`, call the extension on that events instance instead of `options.Events`.
 
 ### Request Body Buffering
 

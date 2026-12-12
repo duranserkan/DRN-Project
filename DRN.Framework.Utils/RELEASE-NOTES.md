@@ -5,9 +5,10 @@ Not every version includes changes, features or bug fixes. This project can incr
 ### Breaking Changes
 
 *   **Target framework**: Requires .NET 11.
-*   **Transient service enforcement**: Scoped or singleton registration attributes on `IDomainService` or `ISourceKnownService<TEntity>` implementations now throw `ConfigurationException` during registration. If you used these attributes in an earlier preview, change them to transient before upgrading.
 
 ### New Features
+
+*   **Service lifetime enforcement**: Scoped or singleton registration attributes on `IDomainService` or `ISourceKnownService<TEntity>` implementations throw `ConfigurationException` during registration. Register them as transient.
 
 *   **Bounded work queue**. `BoundedWorkQueue<T>` provides immediate admission and asynchronous FIFO processing. A per-item deadline requests cancellation and lets the consumer continue. The item retains its slot until both the handler and its cancellation callbacks finish.
 *   **Diagnostic classification and redaction**: Scoped logs redact explicitly classified `[Sensitive]`, `[Personal]`, derived, interface-inherited, and dictionary values within capture limits without runtime name inference. Added `AddDictionary`, `SanitizeDictionary`, `DiagnosticCapturePolicy`, optional `DiagnosticLogging:RuleFile` and `RuleAssemblyName` catalog validation, and the shared classification catalog. Large diagnostics split across correlated log records while `ScopedLog.ToString()` returns one sanitized snapshot. See the [diagnostic guide](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md).
@@ -19,7 +20,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### Changed
 
-*   **Mail dependencies**: `DRN.Framework.Utils` brings in MailKit 5.0.0 and its dependencies, including for consumers that use Utils without Hosting.
+*   **Package dependencies**: Added MailKit 5.1.0 and `Microsoft.Extensions.Compliance.Redaction` 11.1.0, including for consumers that use Utils without Hosting.
 *   **Rate limit defaults**: Increased defaults from 100 to 250 tokens post-auth and from 1,000 to 2,500 tokens pre-auth per 60-second period.
 *   **Scope event retention**: Scoped logs retain one primary and up to eight additional events, reporting omitted counts in `OmittedEventCount`. Retained event contents bypass sanitization and diagnostic byte limits.
 

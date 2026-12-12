@@ -1,3 +1,4 @@
+using DRN.Framework.EntityFramework.Context.Identity;
 using DRN.Framework.SharedKernel;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Auth;
@@ -12,6 +13,7 @@ using Sample.Domain.SampleIdentity.Users;
 using Sample.Hosted;
 using Sample.Hosted.Identity;
 using Sample.Infra.Databases.DrnDataProtection;
+using Sample.Infra.Databases.SampleIdentity;
 
 namespace DRN.Test.Unit.Tests.Sample;
 
@@ -84,12 +86,15 @@ public class SampleModuleTests
     }
 
     [Theory]
-    [DataInlineUnit]
+    [DataInlineUnit((string?)null)]
+    [DataInlineUnit("")]
+    [DataInlineUnit("   ")]
     public void AddSampleHostedServices_Should_Configure_DataProtection_Application_Discriminator_And_XmlEncryptor(
-        DrnTestContextUnit context, IAppSettings settings)
+        DrnTestContextUnit context, string? thumbprint, IAppSettings settings)
     {
         settings.Features.Returns(new DrnAppFeatures());
         settings.GetAppSpecificName("DataProtection").Returns("_SampleIssuer.DataProtection.Unit");
+        settings.GetValue<string>("DataProtection:CertificateThumbprint").Returns(thumbprint);
         context.ServiceCollection.AddSampleHostedServices(settings);
 
         var dataProtectionOptions = context.GetRequiredService<IOptions<DataProtectionOptions>>().Value;
@@ -97,6 +102,25 @@ public class SampleModuleTests
 
         var keyManagementOptions = context.GetRequiredService<IOptions<KeyManagementOptions>>().Value;
         keyManagementOptions.XmlEncryptor.Should().BeOfType<SampleXmlEncryptor>();
+
+        context.ServiceCollection.Should().Contain(descriptor =>
+            descriptor.ServiceType == typeof(IUserStore<SampleUser>) &&
+            descriptor.ImplementationType == typeof(DrnProtectedUserStore<SampleUser, IdentityRole, SampleIdentityContext, string>));
+    }
+
+    [Theory]
+    [DataInlineUnit]
+    public void AddSampleHostedServices_Should_Reject_Unknown_CertificateThumbprint_At_Registration(
+        DrnTestContextUnit context, IAppSettings settings)
+    {
+        settings.Features.Returns(new DrnAppFeatures());
+        settings.GetAppSpecificName("DataProtection").Returns("_SampleIssuer.DataProtection.Unit");
+        const string thumbprint = "0123456789ABCDEF0123456789ABCDEF01234567";
+        settings.GetValue<string>("DataProtection:CertificateThumbprint").Returns($"  {thumbprint}  ");
+
+        var register = () => context.ServiceCollection.AddSampleHostedServices(settings);
+
+        register.Should().Throw<InvalidOperationException>().WithMessage($"*'{thumbprint}'*");
     }
 
     [Theory]

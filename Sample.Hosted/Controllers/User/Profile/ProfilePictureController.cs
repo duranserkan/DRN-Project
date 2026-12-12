@@ -14,9 +14,12 @@ public class ProfilePictureController(IProfilePictureRepository ppRepository, IW
     [HttpGet("{userId:required}")]
     [Produces(JpegContentType)] // Adjust MIME type if needed
     [ProducesResponseType(typeof(FileStreamResult), StatusCodes.Status200OK)]
-    public async Task<FileStreamResult> Get(string userId)
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Get(string userId)
     {
-        //todo evaluate ppID usage instead of userId
+        if (string.IsNullOrEmpty(ScopeContext.UserId) || !string.Equals(userId, ScopeContext.UserId, StringComparison.Ordinal))
+            return NotFound();
+
         var ppData = await ppRepository.GetProfilePictureAsync(userId);
         Stream stream = ppData != null
             ? new MemoryStream(ppData.ImageData)
@@ -24,6 +27,7 @@ public class ProfilePictureController(IProfilePictureRepository ppRepository, IW
         
         // Set caching headers
         Response.Headers.CacheControl = "private, max-age=31536000"; // Cache for 1 year
+        Response.Headers.AppendCommaSeparatedValues("Vary", "Cookie", "Authorization");
         Response.Headers.Expires = DateTimeProvider.UtcNow.AddYears(1).ToString("R");
 
         return new FileStreamResult(stream, JpegContentType);

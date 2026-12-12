@@ -1,4 +1,6 @@
 using DRN.Framework.Hosting.Auth.Policies;
+using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Framework.Utils.Scope;
@@ -9,10 +11,13 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Sample.Application.Services.SampleIdentity;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 using Sample.Hosted.Extensions;
+using Sample.Hosted.Helpers;
+using Sample.Hosted.Pages.User;
 using Sample.Hosted.Pages.User.Management;
 using Sample.Hosted.Pages.User.Profile;
 
@@ -245,6 +250,227 @@ public class RazorValidationTests
         await signIn.DidNotReceive().SignOutAsync();
     }
 
+    [Theory]
+    [DataInlineUnit]
+    public async Task EnableAuthenticator_Should_Hide_SharedKey_And_Replace_Recovery_Codes_When_Already_Enabled(
+        DrnTestContextUnit services)
+    {
+        var claims = AuthenticationClaimConfig.Default;
+        services.ServiceCollection.AddSingleton(claims);
+        services.ServiceCollection.AddSingleton(Options.Create(new AuthorizationOptions
+        {
+            DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
+        }));
+        ScopeContext.InitializeForTest(services);
+        using var users = CreateUserManager();
+        var signIn = CreateSignInManager(users);
+        var user = new SampleUser { Id = "user", Email = "user@example.test" };
+        users.GetUserAsync(Arg.Any<ClaimsPrincipal>()).Returns(user);
+        users.GetTwoFactorEnabledAsync(user).Returns(true);
+        users.VerifyTwoFactorTokenAsync(user, users.Options.Tokens.AuthenticatorTokenProvider, "123456").Returns(true);
+        users.GenerateNewTwoFactorRecoveryCodesAsync(user, 10).Returns(["aaaaa-bbbbb", "ccccc-ddddd"]);
+        var http = new DefaultHttpContext
+        {
+            RequestServices = services,
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+            [
+                new Claim(claims.Subject.Type, user.Id),
+                new Claim(claims.Mfa.ClaimType, claims.Mfa.ClaimValue)
+            ], IdentityConstants.ApplicationScheme))
+        };
+        var page = new EnableAuthenticator(signIn, users, services.GetRequiredService<IOptions<AuthorizationOptions>>(), claims)
+        {
+            QrCodeVerify = new QrCodeVerifyModel { Code = "123-456" },
+            PageContext = new PageContext { HttpContext = http }
+        };
+
+        (await page.OnGetAsync()).Should().BeOfType<PageResult>();
+        page.AuthenticatorEnabled.Should().BeTrue();
+        page.SharedKey.Should().BeEmpty();
+        page.AuthenticatorUri.Should().BeEmpty();
+        await users.DidNotReceive().GetAuthenticatorKeyAsync(Arg.Any<SampleUser>());
+        await users.DidNotReceive().ResetAuthenticatorKeyAsync(Arg.Any<SampleUser>());
+
+        (await page.OnPostVerifyAsync()).Should().BeOfType<PageResult>();
+        page.SetupCompleted.Should().BeTrue();
+        page.HasRecoveryCodes.Should().BeTrue();
+        page.RecoveryCodes.Should().Equal("aaaaa-bbbbb", "ccccc-ddddd");
+        await users.DidNotReceive().SetTwoFactorEnabledAsync(Arg.Any<SampleUser>(), Arg.Any<bool>());
+        await users.Received(1).GenerateNewTwoFactorRecoveryCodesAsync(user, 10);
+        await signIn.Received(1).SignOutAsync();
+        http.User.Identity?.IsAuthenticated.Should().BeFalse();
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task EnableAuthenticator_Should_Report_Error_Without_SigningOut_When_Recovery_Code_Replacement_Fails(
+        DrnTestContextUnit services, bool nullResult)
+    {
+        var claims = AuthenticationClaimConfig.Default;
+        services.ServiceCollection.AddSingleton(claims);
+        services.ServiceCollection.AddSingleton(Options.Create(new AuthorizationOptions
+        {
+            DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
+        }));
+        ScopeContext.InitializeForTest(services);
+        using var users = CreateUserManager();
+        var signIn = CreateSignInManager(users);
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(LogLevel.Warning).Returns(true);
+        signIn.Logger = logger;
+        var user = new SampleUser { Id = "user", Email = "user@example.test" };
+        users.GetUserAsync(Arg.Any<ClaimsPrincipal>()).Returns(user);
+        users.GetUserIdAsync(user).Returns(user.Id);
+        users.GetTwoFactorEnabledAsync(user).Returns(true);
+        users.VerifyTwoFactorTokenAsync(user, users.Options.Tokens.AuthenticatorTokenProvider, "123456").Returns(true);
+        IEnumerable<string>? emptyResult = nullResult ? null : [];
+        users.GenerateNewTwoFactorRecoveryCodesAsync(user, 10).Returns(emptyResult);
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        var http = new DefaultHttpContext
+        {
+            RequestServices = services,
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+            [
+                new Claim(claims.Subject.Type, user.Id),
+                new Claim(claims.Mfa.ClaimType, claims.Mfa.ClaimValue)
+            ], IdentityConstants.ApplicationScheme))
+        };
+        http.Features.Set<IScopedLog>(log);
+        var page = new EnableAuthenticator(signIn, users, services.GetRequiredService<IOptions<AuthorizationOptions>>(), claims)
+        {
+            QrCodeVerify = new QrCodeVerifyModel { Code = "123-456" },
+            PageContext = new PageContext { HttpContext = http }
+        };
+
+        (await page.OnPostVerifyAsync()).Should().BeOfType<PageResult>();
+
+        page.AuthenticatorEnabled.Should().BeTrue();
+        page.SetupCompleted.Should().BeFalse();
+        page.HasRecoveryCodes.Should().BeFalse();
+        page.ModelState[string.Empty]!.Errors.Should().ContainSingle()
+            .Which.ErrorMessage.Should().Be("Unable to generate recovery codes. Please try again.");
+        await users.DidNotReceive().SetTwoFactorEnabledAsync(Arg.Any<SampleUser>(), Arg.Any<bool>());
+        await signIn.DidNotReceive().SignOutAsync();
+        log.HasWarning.Should().BeFalse();
+        log.EventId.Should().Be(HostingLogEvents.IdentityRecovery.Id);
+        log.EventOutcome.Should().Be("failed");
+        log.EventReason.Should().Be("recovery_codes_generation_failed");
+        log.GetLogs()["IdentityAuditUserId"].Should().Be(user.Id);
+        logger.ReceivedCalls().Should().ContainSingle(call =>
+            call.GetMethodInfo().Name == nameof(ILogger.Log) &&
+            Equals(call.GetArguments()[0], LogLevel.Warning) &&
+            Equals(call.GetArguments()[1], HostingLogEvents.IdentityRecovery));
+    }
+
+    [Theory]
+    [DataInlineUnit]
+    public async Task EnableAuthenticator_Should_Complete_Enrollment_With_Failed_Recovery_Audit_When_Initial_Code_Generation_Fails(
+        DrnTestContextUnit services)
+    {
+        var claims = AuthenticationClaimConfig.Default;
+        services.ServiceCollection.AddSingleton(claims);
+        services.ServiceCollection.AddSingleton(Options.Create(new AuthorizationOptions
+        {
+            DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
+        }));
+        ScopeContext.InitializeForTest(services);
+        using var users = CreateUserManager();
+        var signIn = CreateSignInManager(users);
+        var user = new SampleUser { Id = "user", Email = "user@example.test" };
+        users.GetUserAsync(Arg.Any<ClaimsPrincipal>()).Returns(user);
+        users.GetUserIdAsync(user).Returns(user.Id);
+        users.GetTwoFactorEnabledAsync(user).Returns(false);
+        users.VerifyTwoFactorTokenAsync(user, users.Options.Tokens.AuthenticatorTokenProvider, "123456").Returns(true);
+        users.SetTwoFactorEnabledAsync(user, true).Returns(IdentityResult.Success);
+        users.GenerateNewTwoFactorRecoveryCodesAsync(user, 10).Returns((IEnumerable<string>?)null);
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        var http = new DefaultHttpContext
+        {
+            RequestServices = services,
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+            [
+                new Claim(claims.Subject.Type, user.Id),
+                new Claim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaSetupRequired)
+            ], IdentityConstants.ApplicationScheme))
+        };
+        http.Features.Set<IScopedLog>(log);
+        var page = new EnableAuthenticator(signIn, users, services.GetRequiredService<IOptions<AuthorizationOptions>>(), claims)
+        {
+            QrCodeVerify = new QrCodeVerifyModel { Code = "123-456" },
+            PageContext = new PageContext { HttpContext = http }
+        };
+
+        (await page.OnPostVerifyAsync()).Should().BeOfType<PageResult>();
+
+        page.AuthenticatorEnabled.Should().BeFalse();
+        page.SetupCompleted.Should().BeTrue();
+        page.HasRecoveryCodes.Should().BeFalse();
+        await signIn.Received(1).SignOutAsync();
+        http.User.Identity?.IsAuthenticated.Should().BeFalse();
+        log.HasWarning.Should().BeFalse();
+        log.EventId.Should().Be(HostingLogEvents.IdentityFactorChanged.Id);
+        log.EventOutcome.Should().Be("enabled");
+        log.EventReason.Should().Be("authenticator_enabled");
+        var logs = log.GetLogs();
+        logs["IdentityAuditUserId"].Should().Be(user.Id);
+        ((List<object>)logs["AdditionalEvents"]).Should().Equal(
+            new ScopeEvent(HostingLogEvents.IdentityRecovery, "failed", "recovery_codes_generation_failed"),
+            new ScopeEvent(HostingLogEvents.IdentityRevocation, "forced", "enrollment_sign_out"));
+    }
+
+    [Fact]
+    public void ResendConfirmationEmail_Should_Inherit_Framework_Base_Attributes()
+    {
+        typeof(ResendConfirmationEmailModel).Should().BeDerivedFrom<ResendConfirmationEmailPageModel<SampleUser>>();
+        var resendCache = typeof(ResendConfirmationEmailModel).GetCustomAttribute<ResponseCacheAttribute>(inherit: true);
+        resendCache.Should().NotBeNull();
+        resendCache!.NoStore.Should().BeTrue();
+        typeof(ResendConfirmationEmailModel).GetCustomAttribute<AllowAnonymousAttribute>(inherit: true).Should().NotBeNull();
+    }
+
+    [Theory]
+    [DataInlineUnit("user@example.test", false, StatusCodes.Status302Found)]
+    [DataInlineUnit("not-an-email", false, StatusCodes.Status200OK)]
+    [DataInlineUnit("user@example.test", true, StatusCodes.Status503ServiceUnavailable)]
+    public void ResendConfirmationEmailModel_Should_Handle_Queue_Admission_Via_Framework_Base(
+        DrnTestContextUnit services, string email, bool queueUnavailable, int expectedOutcome)
+    {
+        var queue = new RegistrationEmailQueue();
+        if (queueUnavailable)
+            queue.Requests.Complete();
+        services.ServiceCollection.AddSingleton(queue);
+        ScopeContext.InitializeForTest(services);
+
+        var page = new ResendConfirmationEmailModel
+        {
+            Email = email,
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
+        };
+
+        var result = page.OnPost();
+
+        if (expectedOutcome == StatusCodes.Status302Found)
+        {
+            result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.User.ResendConfirmationEmail);
+            page.ResendRequested.Should().BeTrue();
+        }
+        else if (expectedOutcome == StatusCodes.Status503ServiceUnavailable)
+        {
+            result.Should().BeOfType<StatusCodeResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+            ScopeContext.Problem.Detail.Should().Be("We couldn't queue the confirmation email. Please try again later.");
+            page.ResendRequested.Should().BeFalse();
+        }
+        else
+        {
+            result.Should().BeOfType<PageResult>();
+            page.ModelState[nameof(ResendConfirmationEmailModel.Email)]!.Errors.Should().ContainSingle()
+                .Which.ErrorMessage.Should().Be("Enter a valid email address.");
+            page.ResendRequested.Should().BeFalse();
+        }
+    }
 
     private sealed class ValidationPageModel : PageModel;
 }

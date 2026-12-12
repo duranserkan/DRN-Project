@@ -3,7 +3,6 @@ using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Consent;
 using DRN.Framework.Hosting.Endpoints;
-using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.Utils.Data.Encodings;
 using Microsoft.AspNetCore.Builder;
@@ -72,7 +71,7 @@ internal static class DrnSecurityConfigurator
             var endpoint = context.GetEndpoint();
             // Routing's method-rejection endpoint has no action metadata, including on custom confirmation routes.
             var rejectedQuery = endpoint is not null and not RouteEndpoint && context.Request.QueryString.HasValue;
-            return rejectedQuery || endpoint?.Metadata.GetMetadata<ConfirmationEmailQueryAttribute>() != null
+            return rejectedQuery || endpoint?.Metadata.GetMetadata<INoReferrerMetadata>() != null
                 ? "no-referrer"
                 : base.GetValue(context);
         }

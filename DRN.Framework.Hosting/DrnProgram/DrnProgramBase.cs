@@ -6,8 +6,10 @@ using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Extensions;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Middlewares;
+using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
 using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.Hosting.Utils.Vite;
+using DRN.Framework.SharedKernel;
 using DRN.Framework.Utils.Configurations;
 using DRN.Framework.Utils.DependencyInjection;
 using DRN.Framework.Utils.Extensions;
@@ -17,8 +19,9 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.HostFiltering;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Hosting;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Razor;
+using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.ResponseCaching;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
@@ -208,7 +211,6 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
         var (program, applicationBuilder) = await CreateApplicationBuilder(args, appSettings, scopeLog, configureBuilder);
         await (actions?.ApplicationBuilderCreatedAsync(program, applicationBuilder, appSettings, scopeLog) ?? Task.CompletedTask);
 
-        DrnIdentityRegistration.CompleteRoleEventCapture(applicationBuilder.Services);
         var application = applicationBuilder.Build();
         program.ConfigureApplication(application, appSettings);
         await (actions?.ApplicationBuiltAsync(program, application, appSettings, scopeLog) ?? Task.CompletedTask);
@@ -219,7 +221,8 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
 
         program.ValidateEndpoints(application, appSettings);
         await program.ValidateServicesAsync(application, scopeLog);
-        await IdentityEmailStartupValidation.ValidateAsync(application.Services.GetServices<IIdentityEmailStartupCheck>());
+        foreach (var check in application.Services.GetServices<IDrnStartupCheck>())
+            await check.ValidateAsync(application.Lifetime.ApplicationStopping);
         await (actions?.ApplicationValidatedAsync(program, application, appSettings, scopeLog) ?? Task.CompletedTask);
 
         return application;
@@ -274,9 +277,9 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
 
         var services = applicationBuilder.Services;
         services.AddSingleton(ConfigureAuthenticationClaims());
-        services.AddOptions<IdentityOptions>().PostConfigure<AuthenticationClaimConfig>(DrnSecurityConfigurator.ConfigureIdentityClaims);
         services.AddDrnHosting(DrnProgramSwaggerOptions, appSettings.Configuration);
-        services.Configure<IdentityConfirmationOptions>(ConfigureEmailConfirmation);
+        services.Configure<DrnPageOptions>(ConfigurePages);
+        services.Configure<DrnIdentityOptions>(ConfigureIdentityOptions);
         services.AddSingleton<IEndpointAccessor>(sp =>
         {
             var endpointHelper = sp.GetRequiredService<IEndpointHelper>();
@@ -316,7 +319,6 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
             .ValidateOnStart();
         services.AddOptions<StaticFileOptions>().PostConfigure<IOptions<DrnStaticFileHeaderOptions>>(DrnStaticFileConfigurator.ConfigureHeaderRules);
         services.Configure(ConfigureForwardedHeadersOptions(appSettings));
-        ConfigureIdentityRenewal(services, appSettings);
         if (appSettings.Localization.Enabled)
             services.Configure(ConfigureRequestLocalizationOptions(appSettings));
 
@@ -457,31 +459,6 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
         DrnSecurityConfigurator.ConfigureCookieTempDataProvider(options);
 
     /// <summary>
-    /// Override to control whether Identity security-stamp renewal wiring is registered for the application's authentication mechanisms.
-    /// </summary>
-    /// <remarks>
-    /// Call base when Identity cookie renewal is used. Prefer <see cref="ConfigureSecurityStampValidatorOptions"/>
-    /// for interval or callback changes; this registration defers that hook until options resolution.
-    /// Omitting this wiring is appropriate only when the mechanism is unused.
-    /// </remarks>
-    protected virtual void ConfigureIdentityRenewal(IServiceCollection services, IAppSettings appSettings) =>
-        services.AddOptions<SecurityStampValidatorOptions>().PostConfigure<AuthenticationClaimConfig>((options, claims) =>
-            ConfigureSecurityStampValidatorOptions(options, appSettings, claims));
-
-    /// <summary>
-    /// Override to change the security-stamp validation interval or compose application-specific renewal callbacks.
-    /// </summary>
-    /// <remarks>
-    /// Set a callback before calling base so DRN wraps and awaits it while preserving a snapshot of the original
-    /// account-bound evidence. Replacing the callback after base discards that protection. Scalar options can be changed afterward.
-    /// </remarks>
-    protected virtual void ConfigureSecurityStampValidatorOptions(
-        SecurityStampValidatorOptions options,
-        IAppSettings appSettings,
-        AuthenticationClaimConfig claims) =>
-        DrnSecurityConfigurator.ConfigureSecurityStampValidatorOptions(options, claims);
-
-    /// <summary>
     /// Override to customize the public static-file source, request path, content types, or cache headers.
     /// </summary>
     /// <remarks>
@@ -502,21 +479,10 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
     /// </summary>
     /// <remarks>
     /// Return a delegate that invokes the base delegate first, then adjusts the final trust lists and hop limit.
-    /// <para>
-    /// <b>Cloud &amp; Kubernetes Rationale:</b>
-    /// In containerized and cloud environments (e.g. Kubernetes pod CIDRs, Docker networks, cloud VPCs), Kubernetes Gateway API
-    /// implementations, cloud load balancers, and service mesh sidecars or inter-service reverse proxies (such as Linkerd or Envoy)
-    /// communicate across dynamic RFC 1918 private subnets (<c>10.0.0.0/8</c>, <c>172.16.0.0/12</c>, <c>192.168.0.0/16</c>).
-    /// Restricting default trust strictly to loopback (<c>127.0.0.0/8</c>, <c>::1/128</c>) would reject these gateway and mesh proxies,
-    /// attributing all client requests to the gateway or Linkerd proxy pod IP and starving pre-auth rate limiting.
-    /// Therefore, DRN defaults to trusting RFC 1918 private subnets alongside loopback with <c>ForwardLimit = 2</c>.
-    /// </para>
-    /// <para>
-    /// For zero-trust environments where private subnets should not be trusted by default, configure <c>ForwardedHeaders:TrustPrivateNetworks = false</c>
-    /// to retain only loopback networks. A nonempty <c>ForwardedHeaders:KnownIPNetworks</c> list replaces network defaults.
-    /// <c>ForwardedHeaders:KnownProxies</c> adds entries without clearing existing trust.
-    /// For an exact allowlist, clear both collections in the options override before adding trusted entries.
-    /// </para>
+    /// By default, DRN processes <c>X-Forwarded-For</c>, <c>X-Forwarded-Proto</c>, and <c>X-Forwarded-Prefix</c>
+    /// (excluding <c>X-Forwarded-Host</c>), trusts loopback networks only, and sets <c>ForwardLimit = 1</c>.
+    /// Set <c>ForwardedHeaders:TrustPrivateNetworks = true</c> for private cloud/Kubernetes proxy subnets, or configure
+    /// <c>ForwardedHeaders:KnownIPNetworks</c> / <c>ForwardedHeaders:KnownProxies</c> explicitly.
     /// </remarks>
     /// <param name="appSettings">Application configuration settings.</param>
     /// <returns>An action delegate configuring <see cref="ForwardedHeadersOptions"/>.</returns>
@@ -702,8 +668,14 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
     /// </remarks>
     protected virtual MfaRedirectionConfig? ConfigureMFARedirection() => null;
 
-    /// <summary>Customize the confirmation email subject and local browser destinations for this host.</summary>
-    protected virtual void ConfigureEmailConfirmation(IdentityConfirmationOptions options) { }
+    /// <summary>Configure application-owned browser error pages and Swagger favicon for this host.</summary>
+    protected virtual void ConfigurePages(DrnPageOptions options) { }
+
+    /// <summary>
+    /// Configure grouped ASP.NET Core Identity options (email confirmation, result page/redirects, resend queue, and renewal).
+    /// Applied only when the host registers DRN Identity services.
+    /// </summary>
+    protected virtual void ConfigureIdentityOptions(DrnIdentityOptions options) { }
 
     /// <summary>
     /// Override to identify authentication schemes eligible to supply MFA exemption evidence, such as a dedicated service credential scheme.
@@ -809,6 +781,65 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
         application.UseEndpoints(_ => { });
         var helper = application.Services.GetRequiredService<IEndpointHelper>();
         EndpointCatalog<TProgram>.SetEndpointDataSource(helper, ConfigureEndpointCollection());
+        ValidateConfiguredPages(application.Services);
+    }
+
+    private static void ValidateConfiguredPages(IServiceProvider services)
+    {
+        var pageEndpointsByPath = EndpointCatalog<TProgram>.PageEndpoints
+            .ToDictionary(p => p.ActionDescriptor.RelativePath, p => p, StringComparer.Ordinal);
+        var viewEngine = services.GetService<IRazorViewEngine>();
+
+        var pageOptions = services.GetService<IOptions<DrnPageOptions>>()?.Value;
+        if (pageOptions != null)
+        {
+            ValidateConfiguredPage(pageEndpointsByPath, viewEngine, nameof(DrnPageOptions.BadRequestPage),
+                pageOptions.BadRequestPage, typeof(BadRequestPageModel));
+            ValidateConfiguredPage(pageEndpointsByPath, viewEngine, nameof(DrnPageOptions.NotFoundPage),
+                pageOptions.NotFoundPage, typeof(NotFoundPageModel));
+            ValidateConfiguredPage(pageEndpointsByPath, viewEngine, nameof(DrnPageOptions.ServerErrorPage),
+                pageOptions.ServerErrorPage, typeof(ServerErrorPageModel));
+        }
+
+        if (services.GetService<RegistrationEmailQueue>() != null)
+        {
+            var confirmationResultPage = services.GetService<IOptions<IdentityConfirmationOptions>>()?.Value.ResultPage;
+            ValidateConfiguredPage(pageEndpointsByPath, viewEngine,
+                $"{nameof(DrnIdentityOptions.EmailConfirmation)}.{nameof(IdentityConfirmationOptions.ResultPage)}",
+                confirmationResultPage, typeof(ConfirmationResultModel));
+        }
+    }
+
+    private static void ValidateConfiguredPage(
+        IReadOnlyDictionary<string, PageEndpoint> pageEndpointsByPath,
+        IRazorViewEngine? viewEngine,
+        string optionName,
+        string? pageName,
+        Type requiredModelType)
+    {
+        if (string.IsNullOrWhiteSpace(pageName)) return;
+
+        var pagePath = $"/Pages{pageName}.cshtml";
+        if (!pageEndpointsByPath.TryGetValue(pagePath, out var pageEndpoint))
+            throw new ConfigurationException($"Configured {optionName} '{pageName}' could not be found at '{pagePath}'.");
+
+        Type? declaredModelType = null;
+        if (pageEndpoint.ActionDescriptor is CompiledPageActionDescriptor { ModelTypeInfo: { } modelTypeInfo })
+        {
+            declaredModelType = modelTypeInfo.AsType();
+        }
+        else if (viewEngine != null)
+        {
+            var viewResult = viewEngine.GetView(null, pagePath, isMainPage: true);
+            if (viewResult.View == null)
+                throw new ConfigurationException($"Configured {optionName} '{pageName}' could not be resolved by the Razor view engine at '{pagePath}'.");
+            if (viewResult.View is RazorView { RazorPage: Page razorPage })
+                declaredModelType = PageUtils.GetDeclaredModelType(razorPage);
+        }
+
+        if (declaredModelType != null && !requiredModelType.IsAssignableFrom(declaredModelType))
+            throw new ConfigurationException(
+                $"Configured {optionName} '{pageName}' uses model '{declaredModelType.Name}', which must derive from '{requiredModelType.Name}'.");
     }
 
     /// <summary>

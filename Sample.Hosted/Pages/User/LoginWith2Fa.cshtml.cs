@@ -1,12 +1,16 @@
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Hosting.Logging;
 using DRN.Framework.SharedKernel.Attributes;
+using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Identity;
 using Sample.Hosted.Extensions;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
+using IdentitySignInResult = Microsoft.AspNetCore.Identity.SignInResult;
 
 namespace Sample.Hosted.Pages.User;
 
@@ -38,19 +42,44 @@ public class LoginWith2Fa(SignInManager<SampleUser> signInManager) : PageModel
         var pendingUser = await signInManager.GetTwoFactorAuthenticationUserAsync();
         if (pendingUser == null)
         {
+            var principal = User;
+            AuthAuditLogging.LogSignInFailure(signInManager.Logger, principal,
+                HttpContext.RequestServices?.GetService<AuthenticationClaimConfig>(),
+                "TwoFactor", "missing_two_factor_session", httpContext: HttpContext);
             ResetInvalidCodeAttempts(HttpContext);
             await signInManager.SignOutAsync();
+            signInManager.LogIdentityEvent(principal, HostingLogEvents.IdentityRevocation, "forced",
+                "expired_two_factor_sign_out", LogLevel.Warning, HttpContext);
             return RedirectToPage(Get.Page.User.Login);
         }
 
         if (signInManager.UserManager.GetUserId(User) != await signInManager.UserManager.GetUserIdAsync(pendingUser))
+        {
+            await signInManager.LogSignInFailureAsync(pendingUser, "TwoFactor", "account_mismatch", HttpContext);
             return Forbid(IdentityConstants.ApplicationScheme);
+        }
 
         if (!ModelState.IsValid)
             return Page();
 
-        var authenticatorCode = PageModelExtensions.NormalizeAuthenticatorCode(Login2FaModel.TwoFactorCode);
-        var result = await signInManager.TwoFactorAuthenticatorSignInAsync(authenticatorCode, Login2FaModel.RememberMe, rememberClient: false);
+        IdentitySignInResult result;
+        if (Login2FaModel.UseRecoveryCode)
+        {
+            result = await signInManager.TwoFactorRecoveryCodeSignInAsync(Login2FaModel.TwoFactorCode.Trim());
+        }
+        else
+        {
+            var authenticatorCode = PageModelExtensions.NormalizeAuthenticatorCode(Login2FaModel.TwoFactorCode);
+            if (authenticatorCode.Length != 6 || !authenticatorCode.All(char.IsAsciiLetterOrDigit))
+            {
+                ModelState.AddModelError($"{nameof(Login2FaModel)}.{nameof(Login2FaModel.TwoFactorCode)}",
+                    "Enter a 6-character authenticator code, or select \"Use a recovery code\".");
+                return Page();
+            }
+
+            result = await signInManager.TwoFactorAuthenticatorSignInAsync(
+                authenticatorCode, Login2FaModel.RememberMe, rememberClient: false);
+        }
         if (result.Succeeded)
         {
             ResetInvalidCodeAttempts(HttpContext);
@@ -66,10 +95,18 @@ public class LoginWith2Fa(SignInManager<SampleUser> signInManager) : PageModel
         {
             ResetInvalidCodeAttempts(HttpContext);
             await signInManager.SignOutAsync();
+            await signInManager.LogIdentityEventAsync(pendingUser, HostingLogEvents.IdentityRevocation, "forced",
+                "lockout_sign_out", LogLevel.Warning, HttpContext);
             return RedirectToPage(Get.Page.User.Lockout);
         }
 
-        ModelState.AddModelError(string.Empty, "Invalid authenticator code.");
+        if (signInManager is not DrnSignInManager<SampleUser>)
+        {
+            var stage = Login2FaModel.UseRecoveryCode ? "RecoveryCode" : "Authenticator";
+            await signInManager.LogSignInResultFailureAsync(pendingUser, stage, result, HttpContext);
+        }
+
+        ModelState.AddModelError(string.Empty, Login2FaModel.UseRecoveryCode ? "Invalid recovery code." : "Invalid authenticator code.");
 
         var invalidCodeAttempt = TrackInvalidCodeAttempt(HttpContext);
         if (invalidCodeAttempt > 1)
@@ -119,11 +156,15 @@ public class Login2FaModel
     public string? ReturnUrl { get; set; }
 
     [Required]
-    [StringLength(7, ErrorMessage = "The {0} must be at least {2} and at most {1} characters long.", MinimumLength = 6)]
+    [StringLength(64, MinimumLength = 6)]
     [DataType(DataType.Text)]
-    [Display(Name = "Authenticator code")]
+    [Display(Name = "Authenticator or recovery code")]
     [Sensitive]
     public string TwoFactorCode { get; init; } = string.Empty;
+
+    [Display(Name = "Use a recovery code")]
+    [Sensitive(false, Justification = "Recovery code input mode toggle.")]
+    public bool UseRecoveryCode { get; init; }
 
     [Display(Name = "Remember me?")]
     public bool RememberMe { get; set; }

@@ -23,11 +23,6 @@ public sealed class SwaggerUiTestProgram : DrnProgramBase<SwaggerUiTestProgram>,
         return Task.CompletedTask;
     }
 
-    protected override void ConfigureIdentityRenewal(IServiceCollection services, IAppSettings appSettings)
-    {
-        // This fixture uses a test authentication handler rather than Identity cookies.
-    }
-
     protected override void ConfigureSwaggerOptions(DrnProgramSwaggerOptions options, IAppSettings appSettings)
     {
         base.ConfigureSwaggerOptions(options, appSettings);

@@ -57,11 +57,6 @@ public sealed class MfaExemptionPipelineTestProgram : DrnProgramBase<MfaExemptio
             Mfa = new(MfaPipelineTestValues.MfaClaimType, MfaPipelineTestValues.MfaClaimValue)
         };
 
-    protected override void ConfigureIdentityRenewal(IServiceCollection services, IAppSettings appSettings)
-    {
-        // Identity cookie renewal is unused in MFA exemption pipeline integration tests.
-    }
-
     protected override void MapApplicationEndpoints(WebApplication application, IAppSettings appSettings)
     {
         base.MapApplicationEndpoints(application, appSettings);

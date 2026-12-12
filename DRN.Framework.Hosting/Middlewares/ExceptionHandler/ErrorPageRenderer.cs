@@ -29,14 +29,27 @@ public class ErrorPageRenderer(IPageUtils pageUtils, IOptions<DrnPageOptions> op
         var pageName = GetPageName(context.Response.StatusCode);
         ArgumentException.ThrowIfNullOrWhiteSpace(pageName);
         var pagePath = $"/Pages{pageName}.cshtml";
-        var html = context.Response.StatusCode switch
+        var statusCode = context.Response.StatusCode;
+        var html = statusCode switch
         {
-            StatusCodes.Status400BadRequest => await pageUtils.RenderPageAsync(pagePath,
-                new BadRequestPageModel { RequestId = context.TraceIdentifier }, context),
-            StatusCodes.Status404NotFound => await pageUtils.RenderPageAsync(pagePath,
-                new NotFoundPageModel { RequestId = context.TraceIdentifier }, context),
-            _ => await pageUtils.RenderPageAsync(pagePath,
-                new ServerErrorPageModel { RequestId = context.TraceIdentifier }, context)
+            StatusCodes.Status400BadRequest => await pageUtils.RenderPageAsync<BadRequestPageModel>(pagePath, model =>
+            {
+                model.Response.StatusCode = statusCode;
+                model.RequestId = context.TraceIdentifier;
+                model.OnInitialize();
+            }, context),
+            StatusCodes.Status404NotFound => await pageUtils.RenderPageAsync<NotFoundPageModel>(pagePath, model =>
+            {
+                model.Response.StatusCode = statusCode;
+                model.RequestId = context.TraceIdentifier;
+                model.OnInitialize();
+            }, context),
+            _ => await pageUtils.RenderPageAsync<ServerErrorPageModel>(pagePath, model =>
+            {
+                model.Response.StatusCode = statusCode;
+                model.RequestId = context.TraceIdentifier;
+                model.OnInitialize();
+            }, context)
         };
         context.Response.ContentLength = null;
         context.Response.ContentType = "text/html; charset=utf-8";

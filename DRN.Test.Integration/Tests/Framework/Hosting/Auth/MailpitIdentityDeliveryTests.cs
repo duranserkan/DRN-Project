@@ -43,9 +43,8 @@ public class MailpitIdentityDeliveryTests
         summary.To.Single().Address.Should().Be(credentials.EmailAddress);
         var message = await inbox.GetMessageAsync(summary.Id);
         var body = XElement.Parse($"<body>{message.Html}</body>");
-        body.Descendants("h1").Single().Value.Should().Be("Confirm your email address");
         var confirmButton = body.Descendants("a").Single();
-        confirmButton.Value.Should().Be("Confirm email address");
+        confirmButton.Value.Should().Be("clicking here");
         var link = new Uri(confirmButton.Attribute("href")!.Value);
         link.GetLeftPart(UriPartial.Authority).Should().Be(client.BaseAddress!.GetLeftPart(UriPartial.Authority));
         link.AbsolutePath.TrimStart('/').Should().Be(identity.RegisterController.ConfirmEmail.RoutePattern!.TrimStart('/'));
@@ -64,10 +63,15 @@ public class MailpitIdentityDeliveryTests
             confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
             confirmed.Content.Headers.ContentType!.MediaType.Should().Be("text/html");
             (await confirmed.Content.ReadAsStringAsync()).Should().Contain("Email confirmed")
+                .And.Contain($"href=\"{Get.Page.User.ResetPassword}\"")
                 .And.Contain($"href=\"{Get.Page.User.Login}\"").And.Contain("Skip to message")
                 .And.NotContain("Resend confirmation email");
         }
 
+        using var beforeReset = await client.PostAsJsonAsync(loginUrl, login);
+        beforeReset.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        await AuthenticationHelper.SetPasswordFromInboxAsync(client, inbox, identity.PasswordController.Reset.RoutePattern!,
+            new RegisterRequest { Email = credentials.EmailAddress, Password = credentials.Password });
         using var scope = application.Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
         var user = (await users.FindByEmailAsync(credentials.EmailAddress))!;

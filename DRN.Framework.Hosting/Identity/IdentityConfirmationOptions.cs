@@ -11,15 +11,20 @@ public sealed class IdentityConfirmationOptions
     /// <summary>Coalesce deployment prefixes that differ only by case when the host routes them to the same store.</summary>
     public bool IgnoreResendPathBaseCase { get; set; }
 
-    /// <summary>Subject of confirmation messages sent by the Razor email sender.</summary>
+    /// <summary>Subject of confirmation messages sent by the fallback email sender.</summary>
     public string Subject { get; set; } = "Confirm your email";
 
-    /// <summary>Local sign-in destination. Use ~ for the application root. Defaults to the host's MFA login URL when available.</summary>
-    public string? SignInUrl { get; set; }
+    /// <summary>
+    /// Optional Razor page name under Pages, without the .cshtml extension.
+    /// The page must use <see cref="ConfirmationResultModel"/> or a subclass, and requires <c>IPageUtils</c>
+    /// (registered by <c>AddDrnHosting</c> / <c>DrnProgramBase</c>, or a custom host registration).
+    /// Null disables custom browser confirmation pages.
+    /// </summary>
+    public string? ResultPage { get; set; }
 
-    /// <summary>Local registration recovery destination. Defaults to the built-in resend form when enabled.</summary>
-    public string? ResendUrl { get; set; }
-
-    /// <summary>Optional local redirect after successful browser confirmation. By default the result page is rendered.</summary>
+    /// <summary>Optional local redirect after successful browser confirmation. Overrides <see cref="ResultPage"/> on success.</summary>
     public string? SuccessRedirectUrl { get; set; }
+
+    /// <summary>Optional local redirect after failed or malformed browser confirmation. Overrides <see cref="ResultPage"/> on failure.</summary>
+    public string? FailureRedirectUrl { get; set; }
 }

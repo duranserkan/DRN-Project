@@ -66,7 +66,7 @@ public class IdentityEndpointsIntegrationTests
         var confirmPath = pathBase + "/" + Get.Endpoint.User.Identity.RegisterController.ConfirmEmail.RoutePattern!.TrimStart('/');
         using var expired = await client.GetAsync($"{confirmPath}?userId={pending.Id}&code={code}");
         expired.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-        const string resendPath = pathBase + "/Identity/ResendConfirmationEmail";
+        var resendPath = pathBase + Get.Page.User.ResendConfirmationEmail;
         (await expired.Content.ReadAsStringAsync()).Should().Contain($"href=\"{resendPath}\"");
 
         var antiforgery = await PageTestHelper.GetAntiforgeryTokenAsync(client, resendPath);
@@ -109,23 +109,18 @@ public class IdentityEndpointsIntegrationTests
     }
 
     [Theory]
-    [DataInline(false)]
     [DataInline(true)]
-    public async Task Invalid_Confirmation_Links_Should_Offer_Browser_Recovery(DrnTestContext context, bool customDestinations)
+    [DataInline(false)]
+    public async Task Invalid_Confirmation_Links_Should_Offer_Browser_Recovery_When_Configured(DrnTestContext context, bool customResultPage)
     {
         const string pathBase = "/gateway";
-        var signInPath = Get.Page.User.Login + (customDestinations ? "?from=confirmation" : "");
-        var resendPath = "/Identity/ResendConfirmationEmail" + (customDestinations ? "?from=confirmation" : "");
+        var signInPath = Get.Page.User.Login;
+        var resendPath = Get.Page.User.ResendConfirmationEmail;
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
         {
             services.AddSingleton<IStartupFilter>(new PathBaseStartupFilter(pathBase));
-            if (customDestinations)
-                services.Configure<IdentityConfirmationOptions>(options =>
-                {
-                    options.ResendUrl = resendPath;
-                    options.SignInUrl = signInPath;
-                    options.SuccessRedirectUrl = Get.Page.Root.Home;
-                });
+            if (!customResultPage)
+                services.PostConfigure<IdentityConfirmationOptions>(options => options.ResultPage = null);
         }));
         await context.ContainerContext.BindExternalDependenciesAsync();
         using var client = application.CreateClient(new() { AllowAutoRedirect = false });
@@ -145,7 +140,14 @@ public class IdentityEndpointsIntegrationTests
             request.Headers.Accept.ParseAdd("text/html");
             using var response = await client.SendAsync(request);
             response.StatusCode.Should().Be(status);
+            response.Headers.CacheControl!.NoStore.Should().BeTrue();
             response.Headers.GetValues("Referrer-Policy").Should().Equal("no-referrer");
+            if (!customResultPage)
+            {
+                using var errorProblem = await ProblemDetailsAssertions.ReadProblemAsync(response, (int)status);
+                errorProblem.RootElement.GetRawText().Should().NotContain("unused-code").And.NotContain("probe@example.com");
+                continue;
+            }
             response.Content.Headers.ContentType!.MediaType.Should().Be("text/html");
             var html = await response.Content.ReadAsStringAsync();
             html.Should().Contain($"href=\"{pathBase}{signInPath}\"")
@@ -164,20 +166,13 @@ public class IdentityEndpointsIntegrationTests
     }
 
     [Theory]
-    [DataInline(true)]
-    [DataInline(false)]
-    public async Task Confirmation_Pages_Should_Block_Direct_Result_Access_And_Unsupported_Methods(
-        DrnTestContext context, bool resendEnabled)
+    [DataInline]
+    public async Task Confirmation_Result_Page_Should_Block_Direct_Access(DrnTestContext context)
     {
-        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
-        {
-            if (!resendEnabled)
-                services.RemoveAll<ResendRegistrationEmail>();
-        }));
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>();
         await context.ContainerContext.BindExternalDependenciesAsync();
         using var client = application.CreateClient(new() { AllowAutoRedirect = false });
-        const string resultPath = "/Identity/ConfirmationResult";
-        const string resendPath = "/Identity/ResendConfirmationEmail";
+        var resultPath = Get.Page.User.ConfirmationResult;
 
         var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Login);
         foreach (var method in new[] { HttpMethod.Get, HttpMethod.Options })
@@ -190,24 +185,6 @@ public class IdentityEndpointsIntegrationTests
         using var postResult = new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = token });
         using var postedDirect = await client.PostAsync(resultPath, postResult);
         postedDirect.StatusCode.Should().Be(HttpStatusCode.NotFound);
-
-        using var resendOptions = new HttpRequestMessage(HttpMethod.Options, resendPath);
-        using var resendOptionsResponse = await client.SendAsync(resendOptions);
-        if (resendEnabled)
-        {
-            resendOptionsResponse.StatusCode.Should().Be(HttpStatusCode.MethodNotAllowed);
-            resendOptionsResponse.Content.Headers.Allow.Should().BeEquivalentTo("GET", "HEAD", "POST");
-        }
-        else
-        {
-            using var resendGet = await client.GetAsync(resendPath);
-            resendGet.StatusCode.Should().Be(HttpStatusCode.NotFound);
-            resendOptionsResponse.StatusCode.Should().Be(HttpStatusCode.NotFound);
-            using var postResend = new FormUrlEncodedContent(new Dictionary<string, string>
-                { ["Email"] = "pending@example.test", ["__RequestVerificationToken"] = token });
-            using var resendPost = await client.PostAsync(resendPath, postResend);
-            resendPost.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        }
     }
 
     [Theory]

@@ -665,7 +665,7 @@ public class IdentityControllersUnitTests
     [DataInlineUnit(true, false, true, false, false)]
     [DataInlineUnit(true, true, false, false, false)]
     [DataInlineUnit(false, false, true, false, false)]
-    [DataInlineUnit(true, false, true, true, false)]
+    [DataInlineUnit(true, true, true, true, false)]
     public async Task TwoFactorAuth_Disable_Should_Sign_Out_Only_For_Matching_Cookie_Without_Bearer_Auth(
         DrnTestContextUnit services, bool hasCookieSession, bool matchingCookieUser, bool wasEnabled,
         bool bearerSucceededWithAppType, bool expectedSignOut)
@@ -705,6 +705,8 @@ public class IdentityControllersUnitTests
 
         result.Should().BeOfType<Ok<TwoFactorResponse>>();
         await signInManager.Received(expectedSignOut ? 1 : 0).SignOutAsync();
+        await authService.Received(wasEnabled && !bearerSucceededWithAppType ? 1 : 0)
+            .AuthenticateAsync(http, IdentityConstants.ApplicationScheme);
         log.EventId.Should().Be(HostingLogEvents.IdentityFactorChanged.Id);
         log.EventOutcome.Should().Be("reset");
         if (expectedSignOut)
@@ -964,6 +966,31 @@ public class IdentityControllersUnitTests
             log.EventReason.Should().Be(expectedReason);
             System.Text.Json.JsonSerializer.Serialize(log.GetLogs()).Should().NotContain("untrusted-raw-id");
         }
+    }
+
+    [Theory]
+    [DataInlineUnit("application/json")]
+    [DataInlineUnit("text/html")]
+    public async Task ConfirmEmail_Should_Return_Plain_Text_Without_Razor_When_No_Browser_Response_Is_Configured(string accept)
+    {
+        using var users = CreateUserManager();
+        var services = new ServiceCollection();
+        services.AddSingleton(CreateSignInManager(users));
+        IdentityEmailDelivery.RegisterResendQueue(services);
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
+
+        var user = new SampleUser { Id = "u-confirm" };
+        users.FindByIdAsync(user.Id).Returns(user);
+        users.ConfirmEmailAsync(user, "raw-token").Returns(IdentityResult.Success);
+        var http = new DefaultHttpContext { RequestServices = provider };
+        http.Request.Headers.Accept = accept;
+        var controller = new BaseRegisterProbeController { ControllerContext = new ControllerContext { HttpContext = http } };
+        var code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes("raw-token"));
+
+        var result = await controller.ConfirmEmail(user.Id, code, null);
+
+        result.Should().BeOfType<ContentHttpResult>().Which.ResponseContent.Should().Be("Thank you for confirming your email.");
+        await users.Received(1).ConfirmEmailAsync(user, "raw-token");
     }
 
     [Theory]

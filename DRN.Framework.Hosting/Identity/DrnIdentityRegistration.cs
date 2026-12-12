@@ -1,4 +1,4 @@
-using DRN.Framework.Hosting.Endpoints;
+using DRN.Framework.Hosting.DrnProgram.Configurators;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -8,21 +8,62 @@ namespace DRN.Framework.Hosting.Identity;
 
 public static class DrnIdentityRegistration
 {
-    public static IdentityBuilder AddConfirmedIdentityApiEndpoints<TUser>(this IServiceCollection services, ApiEndpoint confirmationEndpoint)
-        where TUser : class, new() => services.AddConfirmedIdentityApiEndpoints<TUser, DrnSignInManager<TUser>>(confirmationEndpoint);
+    /// <summary>Register DRN ASP.NET Core Identity with grouped options, defaults, email delivery, MFA policies, and event capture.</summary>
+    public static IdentityBuilder AddDrnIdentity<TUser>(this IServiceCollection services, Action<DrnIdentityOptions>? configure = null)
+        where TUser : class, new() => services.AddDrnIdentity<TUser, DrnSignInManager<TUser>>(configure);
 
-    public static IdentityBuilder AddConfirmedIdentityApiEndpoints<TUser, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TSignInManager>(
-        this IServiceCollection services, ApiEndpoint confirmationEndpoint)
+    /// <summary>Register DRN ASP.NET Core Identity with a host-specific sign-in manager and grouped options.</summary>
+    public static IdentityBuilder AddDrnIdentity<TUser, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TSignInManager>(
+        this IServiceCollection services, Action<DrnIdentityOptions>? configure = null)
         where TUser : class, new() where TSignInManager : DrnSignInManager<TUser>
     {
-        IdentityEmailDelivery.RegisterFallbackWithConfirmationViews<TUser>(services, confirmationEndpoint);
+        var registrationOptions = new DrnIdentityOptions();
+        foreach (var descriptor in services)
+        {
+            if (descriptor.IsKeyedService || descriptor.ServiceType != typeof(IConfigureOptions<DrnIdentityOptions>))
+                continue;
+
+            if (descriptor.ImplementationInstance is IConfigureNamedOptions<DrnIdentityOptions> named)
+                named.Configure(Options.DefaultName, registrationOptions);
+            else if (descriptor.ImplementationInstance is IConfigureOptions<DrnIdentityOptions> plain)
+                plain.Configure(registrationOptions);
+            else
+                throw new InvalidOperationException(
+                    "AddDrnIdentity requires DrnIdentityOptions to be configured via DrnProgramBase.ConfigureIdentityOptions, services.Configure<DrnIdentityOptions>(...), or the AddDrnIdentity callback rather than a DI-activated IConfigureOptions<DrnIdentityOptions> service.");
+        }
+
+        configure?.Invoke(registrationOptions);
+        if (configure != null)
+            services.Configure(configure);
+
+        var requireConfirmedEmail = registrationOptions.RequireConfirmedEmail;
+        var enableMfaPolicies = registrationOptions.EnableMfaPolicies;
+        var identityApiScheme = registrationOptions.IdentityApiScheme;
+
+        services.AddOptions<DrnIdentityOptions>()
+            .Validate(options => !string.IsNullOrWhiteSpace(options.IdentityApiScheme), "IdentityApiScheme must be non-empty.")
+            .Validate(options => options.RequireConfirmedEmail == requireConfirmedEmail,
+                "DrnIdentityOptions.RequireConfirmedEmail cannot be changed after AddDrnIdentity registration. Set it in ConfigureIdentityOptions or the AddDrnIdentity callback.")
+            .Validate(options => options.EnableMfaPolicies == enableMfaPolicies,
+                "DrnIdentityOptions.EnableMfaPolicies cannot be changed after AddDrnIdentity registration. Set it in ConfigureIdentityOptions or the AddDrnIdentity callback.")
+            .Validate(options => string.Equals(options.IdentityApiScheme, identityApiScheme, StringComparison.Ordinal),
+                "DrnIdentityOptions.IdentityApiScheme cannot be changed after AddDrnIdentity registration. Set it in ConfigureIdentityOptions or the AddDrnIdentity callback.")
+            .ValidateOnStart();
+
+        IdentityEmailDelivery.RegisterFallback<TUser>(services);
         var identity = services.AddDrnIdentityApiEndpoints<TUser, TSignInManager>(DrnIdentityDefaults.ApplyDefaults);
-        services.AddConfirmedEmailAuthentication<TUser>();
-        services.AddDrnIdentityMfaPolicies();
+        services.AddOptions<IdentityOptions>()
+            .Validate(options => options.Stores.SchemaVersion >= IdentitySchemaVersions.Version3,
+                "DRN Identity requires IdentityOptions.Stores.SchemaVersion >= IdentitySchemaVersions.Version3.")
+            .ValidateOnStart();
+        if (requireConfirmedEmail)
+            services.AddConfirmedEmailAuthentication<TUser>();
+        if (enableMfaPolicies)
+            services.AddDrnIdentityMfaPolicies(identityApiScheme);
         return identity;
     }
 
-    /// <summary>Register Identity API services with DRN sign-in behavior and request diagnostics.</summary>
+    /// <summary>Register Identity API services with DRN sign-in behavior, claim alignment, cookie renewal, resend queue, and event capture.</summary>
     public static IdentityBuilder AddDrnIdentityApiEndpoints<TUser>(this IServiceCollection services, Action<IdentityOptions>? configure = null)
         where TUser : class, new() => services.AddDrnIdentityApiEndpoints<TUser, DrnSignInManager<TUser>>(configure);
 
@@ -37,27 +78,21 @@ public static class DrnIdentityRegistration
             services.AddIdentityApiEndpoints<TUser>(configure);
         services.TryAddSingleton(AuthenticationClaimConfig.Default);
         services.TryAddScoped<DrnSignInManagerServices<TUser>>();
-        services.AddUserManagerEventCapture<TUser>();
-        IdentityManagerLogging.CaptureRegisteredRoleManagers(services);
-        return new DrnIdentityBuilder(typeof(TUser), services).AddSignInManager<TSignInManager>();
-    }
-
-    private sealed class DrnIdentityBuilder(Type userType, IServiceCollection services) : IdentityBuilder(userType, services)
-    {
-        public override IdentityBuilder AddRoles<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TRole>()
-        {
-            base.AddRoles<TRole>();
-            Services.AddRoleManagerEventCapture<TRole>();
-            return this;
-        }
-    }
-
-    // A DRN host can also register roles through an independent IdentityBuilder in a later module.
-    internal static void CompleteRoleEventCapture(IServiceCollection services)
-    {
-        if (services.Any(service => service.ServiceType.IsConstructedGenericType &&
-                                    service.ServiceType.GetGenericTypeDefinition() == typeof(DrnSignInManagerServices<>)))
-            IdentityManagerLogging.CaptureRegisteredRoleManagers(services);
+        services.AddOptions<IdentityOptions>()
+            .Configure<IOptions<DrnIdentityOptions>>((options, drnOptions) => drnOptions.Value.ConfigureIdentity?.Invoke(options))
+            .PostConfigure<AuthenticationClaimConfig>(DrnSecurityConfigurator.ConfigureIdentityClaims);
+        services.AddOptions<SecurityStampValidatorOptions>()
+            .PostConfigure<IOptions<DrnIdentityOptions>, AuthenticationClaimConfig>((options, drnOptions, claims) =>
+            {
+                var renewal = drnOptions.Value.Renewal;
+                if (!renewal.Enabled)
+                    return;
+                renewal.ConfigureSecurityStampValidator?.Invoke(options, claims);
+                DrnSecurityConfigurator.ConfigureSecurityStampValidatorOptions(options, claims);
+            });
+        IdentityEmailDelivery.RegisterResendQueue(services);
+        services.AddIdentityEventCapture();
+        return new IdentityBuilder(typeof(TUser), services).AddSignInManager<TSignInManager>();
     }
 }
 

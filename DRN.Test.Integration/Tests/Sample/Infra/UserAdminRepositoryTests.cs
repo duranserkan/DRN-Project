@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Sample.Domain.SampleIdentity.Users;
@@ -107,5 +109,253 @@ public class UserAdminRepositoryTests
         await db.Database.MigrateAsync();
         (await roles.DeleteAsync(role)).Succeeded.Should().BeTrue();
         (await db.Set<InitialAdminSetup>().SingleAsync()).Completed.Should().BeTrue();
+    }
+
+    [Theory]
+    [DataInline(false, false)]
+    [DataInline(true, true)]
+    [DataInline(true, false)]
+    public async Task ConfirmRegistrationAsync_Should_Clear_Credentials_Only_When_Preexisting_Credentials_Exist(
+        DrnTestContext context, bool hasLegacyCredentials, bool includePassword)
+    {
+        context.ServiceCollection.AddSampleInfraServices();
+        context.ServiceCollection.AddDataProtection().UseEphemeralDataProtectionProvider();
+        new IdentityBuilder(typeof(SampleUser), context.ServiceCollection).AddDefaultTokenProviders();
+        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+
+        var credentials = CredentialsProvider.GenerateCredentials();
+        string userId;
+        string initialStamp;
+        string code;
+        using (var seed = context.CreateScope())
+        {
+            var users = seed.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var admins = seed.ServiceProvider.GetRequiredService<IUserAdminRepository>();
+            var account = new SampleUser { UserName = credentials.EmailAddress, Email = credentials.EmailAddress };
+            if (hasLegacyCredentials)
+            {
+                account.PhoneNumber = "+15551234567";
+                account.PhoneNumberConfirmed = true;
+                if (includePassword)
+                    (await users.CreateAsync(account, credentials.Password)).Succeeded.Should().BeTrue();
+                else
+                    (await admins.CreateRegistrationAsync(account)).Succeeded.Should().BeTrue();
+                (await users.ResetAuthenticatorKeyAsync(account)).Succeeded.Should().BeTrue();
+                (await users.SetTwoFactorEnabledAsync(account, true)).Succeeded.Should().BeTrue();
+                await users.GenerateNewTwoFactorRecoveryCodesAsync(account, 1);
+                (await users.AddLoginAsync(account, new UserLoginInfo("legacy", "external-key", "Legacy"))).Succeeded.Should().BeTrue();
+            }
+            else
+                (await admins.CreateRegistrationAsync(account)).Succeeded.Should().BeTrue();
+
+            userId = account.Id;
+            initialStamp = (await users.GetSecurityStampAsync(account))!;
+            code = await users.GenerateEmailConfirmationTokenAsync(account);
+        }
+
+        using (var confirm = context.CreateScope())
+        {
+            var users = confirm.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var admins = confirm.ServiceProvider.GetRequiredService<IUserAdminRepository>();
+            var account = (await users.FindByIdAsync(userId))!;
+            (await admins.ConfirmRegistrationAsync(account, code)).Succeeded.Should().BeTrue();
+        }
+
+        using var verify = context.CreateScope();
+        var verifyUsers = verify.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var verifyAdmins = verify.ServiceProvider.GetRequiredService<IUserAdminRepository>();
+        var db = verify.ServiceProvider.GetRequiredService<SampleIdentityContext>();
+        var confirmed = (await verifyUsers.FindByIdAsync(userId))!;
+        (await verifyUsers.IsEmailConfirmedAsync(confirmed)).Should().BeTrue();
+        (await verifyUsers.GetSecurityStampAsync(confirmed)).Should().NotBe(initialStamp);
+        (await verifyAdmins.ConfirmRegistrationAsync(confirmed, code)).Succeeded.Should().BeFalse();
+
+        var generations = await db.UserClaims
+            .Where(claim => claim.UserId == userId && claim.ClaimType == UserClaims.InitialAdminCredentialGeneration)
+            .Select(claim => claim.ClaimValue)
+            .ToArrayAsync();
+        if (hasLegacyCredentials)
+        {
+            (await verifyUsers.CheckPasswordAsync(confirmed, credentials.Password)).Should().BeFalse();
+            (await verifyUsers.GetTwoFactorEnabledAsync(confirmed)).Should().BeFalse();
+            (await verifyUsers.GetPhoneNumberAsync(confirmed)).Should().BeNull();
+            (await verifyUsers.IsPhoneNumberConfirmedAsync(confirmed)).Should().BeFalse();
+            confirmed.PhoneNumberConfirmed.Should().BeFalse();
+            (await verifyUsers.GetAuthenticatorKeyAsync(confirmed)).Should().BeNull();
+            (await verifyUsers.CountRecoveryCodesAsync(confirmed)).Should().Be(0);
+            (await verifyUsers.GetLoginsAsync(confirmed)).Should().BeEmpty();
+            var generation = generations.Should().ContainSingle().Which;
+            generation.Should().NotBeNullOrEmpty();
+            (await verifyAdmins.IsCredentialCurrentAsync(confirmed, null)).Should().BeFalse();
+            (await verifyAdmins.IsCredentialCurrentAsync(confirmed, generation)).Should().BeTrue();
+        }
+        else
+        {
+            generations.Should().BeEmpty();
+            (await verifyAdmins.IsCredentialCurrentAsync(confirmed, null)).Should().BeTrue();
+        }
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task ConfirmRegistrationAsync_Should_Clear_Unconfirmed_Claims_Preserve_Roles_And_Reject_Already_Confirmed_User(
+        DrnTestContext context)
+    {
+        context.ServiceCollection.AddSampleInfraServices();
+        context.ServiceCollection.AddDataProtection().UseEphemeralDataProtectionProvider();
+        new IdentityBuilder(typeof(SampleUser), context.ServiceCollection).AddDefaultTokenProviders();
+        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+
+        var email = CredentialsProvider.GenerateCredentials().EmailAddress;
+        string userId;
+        string code;
+        using (var seed = context.CreateScope())
+        {
+            var users = seed.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var roles = seed.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
+            (await roles.CreateAsync(new IdentityRole(UserRoles.SystemAdmin))).Succeeded.Should().BeTrue();
+            var account = new SampleUser { UserName = email, Email = email };
+            (await users.CreateAsync(account)).Succeeded.Should().BeTrue();
+            (await users.AddToRoleAsync(account, UserRoles.SystemAdmin)).Succeeded.Should().BeTrue();
+            (await users.AddClaimAsync(account, new Claim(UserClaims.SwaggerAccess, "true"))).Succeeded.Should().BeTrue();
+            userId = account.Id;
+            code = await users.GenerateEmailConfirmationTokenAsync(account);
+        }
+
+        using (var confirm = context.CreateScope())
+        {
+            var users = confirm.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var admins = confirm.ServiceProvider.GetRequiredService<IUserAdminRepository>();
+            var account = (await users.FindByIdAsync(userId))!;
+            (await admins.ConfirmRegistrationAsync(account, code)).Succeeded.Should().BeTrue();
+        }
+
+        using var verify = context.CreateScope();
+        var verifyUsers = verify.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var verifyAdmins = verify.ServiceProvider.GetRequiredService<IUserAdminRepository>();
+        var confirmed = (await verifyUsers.FindByIdAsync(userId))!;
+        (await verifyUsers.IsEmailConfirmedAsync(confirmed)).Should().BeTrue();
+        (await verifyUsers.IsInRoleAsync(confirmed, UserRoles.SystemAdmin)).Should().BeTrue();
+        var claims = await verifyUsers.GetClaimsAsync(confirmed);
+        claims.Should().NotContain(claim => claim.Type == UserClaims.SwaggerAccess);
+        var generation = claims.Should().ContainSingle(claim => claim.Type == UserClaims.InitialAdminCredentialGeneration).Which.Value;
+        (await verifyAdmins.IsCredentialCurrentAsync(confirmed, null)).Should().BeFalse();
+        (await verifyAdmins.IsCredentialCurrentAsync(confirmed, generation)).Should().BeTrue();
+
+        var freshToken = await verifyUsers.GenerateEmailConfirmationTokenAsync(confirmed);
+        var repeatConfirm = await verifyAdmins.ConfirmRegistrationAsync(confirmed, freshToken);
+        repeatConfirm.Succeeded.Should().BeFalse();
+        repeatConfirm.Errors.Should().ContainSingle().Which.Code.Should().Be(nameof(IdentityErrorDescriber.InvalidToken));
+        (await verifyAdmins.IsCredentialCurrentAsync(confirmed, generation)).Should().BeTrue();
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task GetOrCreateInitialUserAsync_Should_Match_Existing_User_By_UserName_When_Email_Differs(DrnTestContext context)
+    {
+        context.ServiceCollection.AddSampleInfraServices();
+        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+
+        var reservedAddress = CredentialsProvider.GenerateCredentials().EmailAddress;
+        var otherEmail = CredentialsProvider.GenerateCredentials().EmailAddress;
+        string existingId;
+        using (var seed = context.CreateScope())
+        {
+            var users = seed.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var existing = new SampleUser { UserName = reservedAddress, Email = otherEmail };
+            (await users.CreateAsync(existing)).Succeeded.Should().BeTrue();
+            existingId = existing.Id;
+        }
+
+        using var scope = context.CreateScope();
+        var admins = scope.ServiceProvider.GetRequiredService<IUserAdminRepository>();
+        var matched = await admins.GetOrCreateInitialUserAsync(reservedAddress);
+        matched.Should().NotBeNull();
+        matched!.Id.Should().Be(existingId);
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task ConfirmRegistrationAsync_Should_Roll_Back_Preserve_Legacy_Credentials_And_Reset_State_On_Invalid_Token(
+        DrnTestContext context)
+    {
+        context.ServiceCollection.AddSampleInfraServices();
+        context.ServiceCollection.AddDataProtection().UseEphemeralDataProtectionProvider();
+        new IdentityBuilder(typeof(SampleUser), context.ServiceCollection).AddDefaultTokenProviders();
+        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+
+        var credentials = CredentialsProvider.GenerateCredentials();
+        const string legacyPhone = "+15551234567";
+        string userId;
+        string initialStamp;
+        using (var seed = context.CreateScope())
+        {
+            var users = seed.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var account = new SampleUser
+            {
+                UserName = credentials.EmailAddress,
+                Email = credentials.EmailAddress,
+                PhoneNumber = legacyPhone,
+                PhoneNumberConfirmed = true
+            };
+            (await users.CreateAsync(account, credentials.Password)).Succeeded.Should().BeTrue();
+            (await users.ResetAuthenticatorKeyAsync(account)).Succeeded.Should().BeTrue();
+            (await users.SetTwoFactorEnabledAsync(account, true)).Succeeded.Should().BeTrue();
+            await users.GenerateNewTwoFactorRecoveryCodesAsync(account, 1);
+            (await users.AddLoginAsync(account, new UserLoginInfo("legacy", "external-key", "Legacy"))).Succeeded.Should().BeTrue();
+            (await users.AddClaimAsync(account, new Claim(UserClaims.SwaggerAccess, "true"))).Succeeded.Should().BeTrue();
+
+            userId = account.Id;
+            initialStamp = (await users.GetSecurityStampAsync(account))!;
+        }
+
+        using (var confirm = context.CreateScope())
+        {
+            var users = confirm.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var admins = confirm.ServiceProvider.GetRequiredService<IUserAdminRepository>();
+            var db = confirm.ServiceProvider.GetRequiredService<SampleIdentityContext>();
+            var account = (await users.FindByIdAsync(userId))!;
+            await db.UserTokens.Where(token => token.UserId == userId).LoadAsync();
+            await db.UserLogins.Where(login => login.UserId == userId).LoadAsync();
+            await db.UserClaims.Where(claim => claim.UserId == userId).LoadAsync();
+            db.ChangeTracker.Entries<IdentityUserToken<string>>().Where(entry => entry.Entity.UserId == userId).Should().NotBeEmpty();
+            db.ChangeTracker.Entries<IdentityUserLogin<string>>().Where(entry => entry.Entity.UserId == userId).Should().NotBeEmpty();
+            db.ChangeTracker.Entries<IdentityUserClaim<string>>().Where(entry => entry.Entity.UserId == userId).Should().NotBeEmpty();
+
+            var failed = await admins.ConfirmRegistrationAsync(account, "invalid-token");
+
+            failed.Succeeded.Should().BeFalse();
+            failed.Errors.Should().ContainSingle().Which.Code.Should().Be(nameof(IdentityErrorDescriber.InvalidToken));
+            db.Database.CurrentTransaction.Should().BeNull();
+            db.Entry(account).State.Should().Be(EntityState.Unchanged);
+            account.EmailConfirmed.Should().BeFalse();
+            account.SecurityStamp.Should().Be(initialStamp);
+            account.PhoneNumber.Should().Be(legacyPhone);
+            account.PhoneNumberConfirmed.Should().BeTrue();
+            account.TwoFactorEnabled.Should().BeTrue();
+            db.ChangeTracker.Entries<IdentityUserToken<string>>().Where(entry => entry.Entity.UserId == userId).Should().BeEmpty();
+            db.ChangeTracker.Entries<IdentityUserLogin<string>>().Where(entry => entry.Entity.UserId == userId).Should().BeEmpty();
+            db.ChangeTracker.Entries<IdentityUserClaim<string>>().Where(entry => entry.Entity.UserId == userId).Should().BeEmpty();
+            db.ChangeTracker.Entries<IdentityUserPasskey<string>>().Where(entry => entry.Entity.UserId == userId).Should().BeEmpty();
+        }
+
+        using var verify = context.CreateScope();
+        var verifyUsers = verify.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var verifyDb = verify.ServiceProvider.GetRequiredService<SampleIdentityContext>();
+        var persisted = (await verifyUsers.FindByIdAsync(userId))!;
+        (await verifyUsers.IsEmailConfirmedAsync(persisted)).Should().BeFalse();
+        (await verifyUsers.GetSecurityStampAsync(persisted)).Should().Be(initialStamp);
+        (await verifyUsers.CheckPasswordAsync(persisted, credentials.Password)).Should().BeTrue();
+        (await verifyUsers.GetTwoFactorEnabledAsync(persisted)).Should().BeTrue();
+        (await verifyUsers.GetPhoneNumberAsync(persisted)).Should().Be(legacyPhone);
+        (await verifyUsers.IsPhoneNumberConfirmedAsync(persisted)).Should().BeTrue();
+        (await verifyUsers.GetAuthenticatorKeyAsync(persisted)).Should().NotBeNullOrEmpty();
+        (await verifyUsers.CountRecoveryCodesAsync(persisted)).Should().Be(1);
+        (await verifyUsers.GetLoginsAsync(persisted)).Should().ContainSingle();
+        (await verifyUsers.GetClaimsAsync(persisted)).Should()
+            .ContainSingle(claim => claim.Type == UserClaims.SwaggerAccess && claim.Value == "true");
+        (await verifyDb.UserClaims
+            .Where(claim => claim.UserId == userId && claim.ClaimType == UserClaims.InitialAdminCredentialGeneration)
+            .ToArrayAsync()).Should().BeEmpty();
     }
 }

@@ -1,12 +1,15 @@
 using System.Collections.Concurrent;
+using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.SharedKernel.Enums;
 using MailKit.Security;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.UI.Services;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -74,24 +77,29 @@ public class SmtpEmailDeliveryTests
 
     [Theory]
     [DataInlineUnit("Confirm your email", null, null, null, true)]
-    [DataInlineUnit("Confirm your registration", "/login", "~/account/resend", "/welcome", true)]
+    [DataInlineUnit("Confirm your registration", "/User/ConfirmationResult", "~/account/welcome", "~/account/error", true)]
+    [DataInlineUnit("Confirm your registration", "/ConfirmationResult", "~", "~", true)]
     [DataInlineUnit(" ", null, null, null, false)]
     [DataInlineUnit("Confirm\r\nmessage", null, null, null, false)]
-    [DataInlineUnit("Confirm", "//example.com", null, null, false)]
-    [DataInlineUnit("Confirm", "~//example.com", null, null, false)]
-    [DataInlineUnit("Confirm", null, "https://example.com/resend", null, false)]
-    [DataInlineUnit("Confirm", null, null, "https://example.com/welcome", false)]
-    public void Confirmation_Options_Should_Require_A_Subject_And_Local_Destinations(
-        string subject, string? signInUrl, string? resendUrl, string? successUrl, bool valid)
+    [DataInlineUnit("Confirm", "User/ConfirmationResult", null, null, false)]
+    [DataInlineUnit("Confirm", "/User/ConfirmationResult.cshtml", null, null, false)]
+    [DataInlineUnit("Confirm", "/../ConfirmationResult", null, null, false)]
+    [DataInlineUnit("Confirm", null, "//example.com", null, false)]
+    [DataInlineUnit("Confirm", null, "~//example.com", null, false)]
+    [DataInlineUnit("Confirm", null, "https://example.com/welcome", null, false)]
+    [DataInlineUnit("Confirm", null, null, "//example.com", false)]
+    [DataInlineUnit("Confirm", null, null, "https://example.com/error", false)]
+    public void Confirmation_Options_Should_Validate_Subject_Page_And_Redirects(
+        string subject, string? resultPage, string? successUrl, string? failureUrl, bool valid)
     {
         var services = new ServiceCollection();
-        IdentityEmailDelivery.RegisterFallbackWithConfirmationViews(services);
+        IdentityEmailDelivery.RegisterFallback(services);
         services.Configure<IdentityConfirmationOptions>(options =>
         {
             options.Subject = subject;
-            options.SignInUrl = signInUrl;
-            options.ResendUrl = resendUrl;
+            options.ResultPage = resultPage;
             options.SuccessRedirectUrl = successUrl;
+            options.FailureRedirectUrl = failureUrl;
         });
         using var provider = services.BuildServiceProvider();
         Action validate = () => _ = provider.GetRequiredService<IOptions<IdentityConfirmationOptions>>().Value;
@@ -102,30 +110,17 @@ public class SmtpEmailDeliveryTests
     }
 
     [Theory]
-    [DataInlineUnit("", "/")]
-    [DataInlineUnit("/gateway", "/gateway/")]
-    [DataInlineUnit("//example.com", null)]
-    public void Confirmation_SignIn_Link_Should_Resolve_The_Application_Root_And_Check_Locality(string pathBase, string? expected)
-    {
-        var services = new ServiceCollection();
-        IdentityEmailDelivery.RegisterFallbackWithConfirmationViews(services);
-        services.Configure<IdentityConfirmationOptions>(options => options.SignInUrl = "~");
-        using var provider = services.BuildServiceProvider();
-        var context = new DefaultHttpContext { RequestServices = provider };
-        context.Request.PathBase = pathBase;
-
-        IdentityConfirmationTemplate.GetSignInUrl(context).Should().Be(expected);
-    }
-
-    [Theory]
     [DataInlineUnit(AppEnvironment.Development, "noreply@localhost", "localhost", 1025, SecureSocketOptions.None, true)]
     [DataInlineUnit(AppEnvironment.Development, "noreply@localhost", "127.0.0.1", 1025, SecureSocketOptions.None, true)]
     [DataInlineUnit(AppEnvironment.Development, "noreply@localhost", "::1", 1025, SecureSocketOptions.None, true)]
+    [DataInlineUnit(AppEnvironment.Development, "mailer@localhost", "localhost", 1025, SecureSocketOptions.None, true)]
     [DataInlineUnit(AppEnvironment.Production, "noreply@localhost.localdomain", "smtp.example.org", 587, SecureSocketOptions.StartTls, false)]
     [DataInlineUnit(AppEnvironment.Staging, "noreply@example.org.", "smtp.example.org", 587, SecureSocketOptions.StartTls, false)]
     [DataInlineUnit(AppEnvironment.Staging, "noreply@example.org", "smtp.example.org", 65536, SecureSocketOptions.StartTls, false)]
-    [DataInlineUnit(AppEnvironment.Development, "mailer@localhost", "localhost", 1025, SecureSocketOptions.None, false)]
     [DataInlineUnit(AppEnvironment.Development, "noreply@", "localhost", 1025, SecureSocketOptions.None, false)]
+    [DataInlineUnit(AppEnvironment.Development, "@localhost", "localhost", 1025, SecureSocketOptions.None, false)]
+    [DataInlineUnit(AppEnvironment.Development, "a@b@localhost", "localhost", 1025, SecureSocketOptions.None, false)]
+    [DataInlineUnit(AppEnvironment.Development, "user name@localhost", "localhost", 1025, SecureSocketOptions.None, false)]
     [DataInlineUnit(AppEnvironment.Development, "noreply@[127.0.0.1]", "localhost", 1025, SecureSocketOptions.None, false)]
     [DataInlineUnit(AppEnvironment.Development, "noreply@localhost", "smtp.example.org", 25, SecureSocketOptions.None, false)]
     [DataInlineUnit(AppEnvironment.Staging, "noreply@localhost", "smtp.example.org", 587, SecureSocketOptions.StartTls, false)]
@@ -135,8 +130,8 @@ public class SmtpEmailDeliveryTests
     [DataInlineUnit(AppEnvironment.Staging, "noreply@example.org", "", 587, SecureSocketOptions.StartTls, false)]
     [DataInlineUnit(AppEnvironment.Staging, "noreply@example.org", "smtp.example.org", 0, SecureSocketOptions.StartTls, false)]
     [DataInlineUnit(AppEnvironment.Staging, "noreply@example.org", "smtp.example.org", 587, SecureSocketOptions.StartTls, true)]
-    [DataInlineUnit(AppEnvironment.Staging, "noreply+identity@example.org", "smtp.example.org", 587, SecureSocketOptions.StartTls, false)]
-    [DataInlineUnit(AppEnvironment.Staging, "NoReply@example.org", "smtp.example.org", 587, SecureSocketOptions.StartTls, false)]
+    [DataInlineUnit(AppEnvironment.Staging, "noreply+identity@example.org", "smtp.example.org", 587, SecureSocketOptions.StartTls, true)]
+    [DataInlineUnit(AppEnvironment.Staging, "NoReply@example.org", "smtp.example.org", 587, SecureSocketOptions.StartTls, true)]
     [DataInlineUnit(AppEnvironment.Staging, "\"noreply\"@example.org", "smtp.example.org", 587, SecureSocketOptions.StartTls, false)]
     [DataInlineUnit(AppEnvironment.Staging, "DRN <noreply@example.org>", "smtp.example.org", 587, SecureSocketOptions.StartTls, false)]
     [DataInlineUnit(AppEnvironment.Production, "", "smtp.example.org", 587, SecureSocketOptions.StartTls, false)]
@@ -146,7 +141,7 @@ public class SmtpEmailDeliveryTests
     [DataInlineUnit(AppEnvironment.Production, "noreply@example.org", "smtp.example.org", 587, SecureSocketOptions.StartTlsWhenAvailable, false)]
     [DataInlineUnit(AppEnvironment.Production, "noreply@example.org", "smtp.example.org", 587, SecureSocketOptions.Auto, false)]
     [DataInlineUnit(AppEnvironment.Production, "noreply@example.org", "localhost", 25, SecureSocketOptions.None, false)]
-    [DataInlineUnit(AppEnvironment.Production, "accounts@example.org", "smtp.example.org", 465, SecureSocketOptions.SslOnConnect, false)]
+    [DataInlineUnit(AppEnvironment.Production, "accounts@example.org", "smtp.example.org", 465, SecureSocketOptions.SslOnConnect, true)]
     [DataInlineUnit(AppEnvironment.Production, "noreply@accounts.example.org", "smtp.example.org", 465, SecureSocketOptions.SslOnConnect, true)]
     public void Settings_Should_Validate_The_Environment_Policy(AppEnvironment environment, string sender,
         string host, int port, SecureSocketOptions security, bool valid)
@@ -184,7 +179,8 @@ public class SmtpEmailDeliveryTests
     [DataInlineUnit(AppEnvironment.Development, false, true, "noreply@example.org", true)]
     [DataInlineUnit(AppEnvironment.Staging, false, true, "noreply@localhost", false)]
     [DataInlineUnit(AppEnvironment.Production, true, false, "", false)]
-    [DataInlineUnit(AppEnvironment.Production, false, true, "accounts@example.org", false)]
+    [DataInlineUnit(AppEnvironment.Production, false, true, "DRN <accounts@example.org>", false)]
+    [DataInlineUnit(AppEnvironment.Production, false, true, "accounts@example.org", true)]
     [DataInlineUnit(AppEnvironment.Production, false, false, "", true)]
     [DataInlineUnit(AppEnvironment.Production, true, false, "noreply@example.org", true)]
     [DataInlineUnit(AppEnvironment.Production, false, true, "noreply@example.org", true)]
@@ -214,17 +210,17 @@ public class SmtpEmailDeliveryTests
     }
 
     [Theory]
-    [DataInlineUnit(AppEnvironment.Development, true, false, null, "Smtp:FromAddress")]
-    [DataInlineUnit(AppEnvironment.Development, false, false, "", "Smtp:FromAddress")]
-    [DataInlineUnit(AppEnvironment.Development, true, false, "accounts@example.org", "Smtp:FromAddress")]
-    [DataInlineUnit(AppEnvironment.Development, true, false, "noreply@localhost", null)]
-    [DataInlineUnit(AppEnvironment.Development, false, false, "noreply@example.org", null)]
+    [DataInlineUnit(AppEnvironment.Development, true, false, null, null)]
+    [DataInlineUnit(AppEnvironment.Development, false, false, "", null)]
+    [DataInlineUnit(AppEnvironment.Development, true, false, "accounts@example.org", null)]
+    [DataInlineUnit(AppEnvironment.Staging, true, false, null, null)]
+    [DataInlineUnit(AppEnvironment.Staging, false, false, null, null)]
+    [DataInlineUnit(AppEnvironment.Production, true, false, null, null)]
+    [DataInlineUnit(AppEnvironment.Production, false, false, "noreply@localhost", null)]
     [DataInlineUnit(AppEnvironment.Development, true, true, "noreply@localhost", "Smtp:Host")]
-    [DataInlineUnit(AppEnvironment.Staging, false, false, "noreply@localhost", "Smtp:FromAddress")]
-    [DataInlineUnit(AppEnvironment.Staging, false, false, "noreply@example.org", "Smtp:Host")]
-    [DataInlineUnit(AppEnvironment.Production, true, false, "noreply@example.org", "Smtp:Host")]
+    [DataInlineUnit(AppEnvironment.Staging, false, true, "noreply@localhost", "Smtp:FromAddress")]
     [DataInlineUnit(AppEnvironment.Production, false, true, "noreply@example.org", "Smtp:Host")]
-    public async Task Custom_Delivery_Without_A_Relay_Should_Enforce_The_Environment_Policy(
+    public async Task Custom_Delivery_Without_Enabled_Smtp_Should_Pass_While_Enabled_Smtp_Still_Validates(
         AppEnvironment environment, bool typedSender, bool enableSmtp, string? fromAddress, string? invalidSetting)
     {
         var services = new ServiceCollection();
@@ -246,6 +242,130 @@ public class SmtpEmailDeliveryTests
             await validate.Should().NotThrowAsync();
         else
             await validate.Should().ThrowAsync<ConfigurationException>().WithMessage($"*{invalidSetting}*");
+    }
+
+    [Theory]
+    [DataInlineUnit(-2L, 30_000, 30_000)]
+    [DataInlineUnit(0L, 30_000, 30_000)]
+    [DataInlineUnit(1L, 1, 1)]
+    [DataInlineUnit(15_000L, 15_000, 15_000)]
+    [DataInlineUnit((long)int.MaxValue + 1L, (long)int.MaxValue + 1L, int.MaxValue)]
+    [DataInlineUnit(4294967295L, 30_000, 30_000)]
+    [DataInlineUnit(null, 30_000, 30_000)]
+    public void SmtpEmailSender_ResolveDeliveryTimeout_Should_Clamp_And_Fallback_Out_Of_Range_Values(
+        long? configuredMilliseconds, long expectedDeadlineMilliseconds, int expectedSmtpMilliseconds)
+    {
+        var configured = configuredMilliseconds.HasValue ? TimeSpan.FromMilliseconds(configuredMilliseconds.Value) : (TimeSpan?)null;
+
+        var (deadline, smtpTimeoutMilliseconds) = SmtpEmailSender.ResolveDeliveryTimeout(configured);
+
+        deadline.TotalMilliseconds.Should().Be(expectedDeadlineMilliseconds);
+        smtpTimeoutMilliseconds.Should().Be(expectedSmtpMilliseconds);
+    }
+
+    [Theory]
+    [DataInlineUnit("application/json;q=0.9, text/html;q=0.9", true)]
+    [DataInlineUnit("application/json;q=0.9, text/html;q=0.8", false)]
+    [DataInlineUnit("text/html;q=0", false)]
+    public async Task IdentityConfirmationViews_Should_Handle_Accept_TieBreaking_And_FailureRedirect_Headers(
+        string acceptHeader, bool expectsBrowserView)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(Options.Create(new IdentityConfirmationOptions { FailureRedirectUrl = "~/confirm-failed" }));
+        services.AddTransient<IdentityConfirmationViews>();
+        await using var provider = services.BuildServiceProvider();
+
+        var http = new DefaultHttpContext { RequestServices = provider };
+        http.Request.PathBase = "/app";
+        http.Request.Headers.Accept = acceptHeader;
+
+        var views = IdentityConfirmationViews.ForBrowser(http);
+        (views != null).Should().Be(expectsBrowserView);
+        if (views == null)
+            return;
+
+        var browserResult = await views.BrowserResultAsync(http, confirmed: false, changingEmail: false);
+        var redirect = browserResult.Should().BeOfType<RedirectHttpResult>().Which;
+        redirect.Url.Should().Be("/app/confirm-failed");
+        http.Response.Headers.CacheControl.ToString().Should().Be("no-store");
+        http.Response.Headers["Referrer-Policy"].ToString().Should().Be("no-referrer");
+
+        var failureHttp = new DefaultHttpContext { RequestServices = provider };
+        failureHttp.Request.PathBase = "/app";
+        failureHttp.Request.Headers.Accept = acceptHeader;
+        var failureResult = await views.RenderFailureResultAsync(failureHttp, StatusCodes.Status400BadRequest, changingEmail: false);
+        failureResult.Should().BeOfType<LocalRedirectResult>().Which.Url.Should().Be("/app/confirm-failed");
+        failureHttp.Response.Headers.CacheControl.ToString().Should().Be("no-store");
+        failureHttp.Response.Headers["Referrer-Policy"].ToString().Should().Be("no-referrer");
+    }
+
+    [Theory]
+    [DataInlineUnit((string?)null, "~/confirmed", "none", true)]
+    [DataInlineUnit("/User/ConfirmationResult", null, "none", false)]
+    [DataInlineUnit("/User/ConfirmationResult", null, "unresolvable-pageutils", false)]
+    [DataInlineUnit("/User/ConfirmationResult", null, "scoped", true)]
+    public async Task Standalone_Resend_Queue_Should_Require_Resolvable_IPageUtils_At_Startup_Only_When_ResultPage_Is_Configured(
+        string? resultPage, string? successRedirectUrl, string rendererMode, bool valid)
+    {
+        var services = new ServiceCollection();
+        IdentityEmailDelivery.RegisterResendQueue(services);
+        IdentityEmailDelivery.RegisterResendQueue(services);
+        services.Configure<IdentityConfirmationOptions>(options =>
+        {
+            options.ResultPage = resultPage;
+            options.SuccessRedirectUrl = successRedirectUrl;
+        });
+        if (rendererMode == "unresolvable-pageutils")
+            services.AddTransient<IPageUtils, PageUtils>();
+        else if (rendererMode == "scoped")
+            services.AddScoped(_ => Substitute.For<IPageUtils>());
+
+        await using var provider = services.BuildServiceProvider(
+            new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = rendererMode != "unresolvable-pageutils" });
+        var startupService = provider.GetServices<IHostedService>().OfType<IdentityEmailStartupValidation>().Single();
+        var startupCheck = provider.GetServices<IDrnStartupCheck>().OfType<IdentityConfirmationViewStartupCheck>().Single();
+
+        Func<Task> startHostedService = () => startupService.StartAsync(CancellationToken.None);
+        Func<Task> runStartupCheck = () => startupCheck.ValidateAsync(CancellationToken.None);
+        if (valid)
+        {
+            await startHostedService.Should().NotThrowAsync();
+            await runStartupCheck.Should().NotThrowAsync();
+        }
+        else
+        {
+            var hostedFailure = await startHostedService.Should().ThrowAsync<ConfigurationException>()
+                .WithMessage("*ResultPage*IPageUtils*");
+            hostedFailure.Which.InnerException.Should().BeOfType<InvalidOperationException>();
+            var checkFailure = await runStartupCheck.Should().ThrowAsync<ConfigurationException>()
+                .WithMessage("*ResultPage*IPageUtils*");
+            checkFailure.Which.InnerException.Should().BeOfType<InvalidOperationException>();
+        }
+    }
+
+    [Fact]
+    public async Task RegisterFallback_Should_Wire_Smtp_Transport_When_Smtp_Is_Enabled()
+    {
+        var services = new ServiceCollection();
+        var appSettings = Substitute.For<IAppSettings>();
+        appSettings.IsDevelopmentEnvironment.Returns(true);
+        services.AddSingleton(appSettings);
+        services.AddSingleton(new SmtpEmailSettings
+        {
+            Enabled = true,
+            Host = "localhost",
+            Port = 1025,
+            FromAddress = "accounts@localhost",
+            Security = SecureSocketOptions.None
+        });
+        IdentityEmailDelivery.RegisterFallback(services);
+        services.AddIdentityApiEndpoints<IdentityUser>(options => options.SignIn.RequireConfirmedEmail = true);
+        services.Configure<IdentityConfirmationOptions>(options => options.ResendDeliveryTimeout = TimeSpan.FromSeconds(12));
+
+        await using var provider = services.BuildServiceProvider();
+        var sender = provider.GetRequiredService<IEmailSender<IdentityUser>>();
+        sender.Should().BeOfType<IdentityMessageSender<IdentityUser>>().Which.UsesSmtpTransport.Should().BeTrue();
+        await IdentityEmailDelivery.ValidateAsync<IdentityUser>(provider);
     }
 
     [Theory]
@@ -454,7 +574,7 @@ public class SmtpEmailDeliveryTests
         using var settings = diagnosticFailure == "scoped" ? SettingsProvider.Development() : null;
         var services = new ServiceCollection();
         var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
-        IdentityEmailDelivery.RegisterFallbackWithConfirmationViews<IdentityUser>(services, endpoint);
+        IdentityEmailDelivery.RegisterFallback<IdentityUser>(services);
         services.Configure<IdentityConfirmationOptions>(options =>
             options.ResendDeliveryTimeout = stopDuringDelivery ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(1));
         services.AddIdentityCore<IdentityUser>();
@@ -531,27 +651,26 @@ public class SmtpEmailDeliveryTests
         services.AddSingleton(sender);
         await using var provider = services.BuildServiceProvider();
         var worker = provider.GetServices<IHostedService>().OfType<RegistrationEmailWorker>().Single();
-        var resend = provider.GetRequiredService<ResendRegistrationEmail>();
         var limit = TimeSpan.FromSeconds(10);
         await worker.StartAsync(CancellationToken.None);
         try
         {
-            var http = new DefaultHttpContext();
+            var http = new DefaultHttpContext { RequestServices = provider };
             http.Request.Host = new HostString("first.example.test");
-            await resend(http, email);
+            IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(http, email, endpoint);
             var stalled = await first.Task.WaitAsync(limit);
             if (!stopDuringDelivery)
             {
                 http.Request.Host = new HostString("second.example.test");
-                await resend(http, email);
+                IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(http, email, endpoint);
                 await second.Task.WaitAsync(limit);
                 if (diagnosticFailure == "stalled-disposal")
                 {
                     await disposalStarted.Task.WaitAsync(limit);
                     http.Request.Host = new HostString("another-timeout.example.test");
-                    await resend(http, email);
+                    IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(http, email, endpoint);
                     http.Request.Host = new HostString("after-timeouts.example.test");
-                    await resend(http, email);
+                    IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(http, email, endpoint);
                     await afterTimeouts.Task.WaitAsync(limit);
                     await worker.StopAsync(CancellationToken.None).WaitAsync(limit);
                     Volatile.Read(ref timeoutWarningScopes).Should().Be(1);
@@ -582,7 +701,7 @@ public class SmtpEmailDeliveryTests
     {
         var services = new ServiceCollection().AddLogging();
         var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
-        IdentityEmailDelivery.RegisterFallbackWithConfirmationViews<IdentityUser>(services, endpoint);
+        IdentityEmailDelivery.RegisterFallback<IdentityUser>(services);
         services.AddIdentityCore<IdentityUser>();
         const string email = "pending@example.test";
         services.AddScoped<IUserStore<IdentityUser>>(scope =>
@@ -614,12 +733,11 @@ public class SmtpEmailDeliveryTests
         await worker.StartAsync(CancellationToken.None);
         try
         {
-            var resend = provider.GetRequiredService<ResendRegistrationEmail>();
-            var http = new DefaultHttpContext();
+            var http = new DefaultHttpContext { RequestServices = provider };
             foreach (var host in new[] { "first.example.test", "second.example.test" })
             {
                 http.Request.Host = new HostString(host);
-                await resend(http, email);
+                IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(http, email, endpoint);
             }
             (await received.Task.WaitAsync(TimeSpan.FromSeconds(10))).Should().Be("second.example.test");
             provider.GetRequiredService<RegistrationEmailQueue>().Requests.Complete();
@@ -642,7 +760,7 @@ public class SmtpEmailDeliveryTests
     {
         var services = new ServiceCollection();
         var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
-        IdentityEmailDelivery.RegisterFallbackWithConfirmationViews<IdentityUser>(services, endpoint);
+        IdentityEmailDelivery.RegisterFallback<IdentityUser>(services);
         services.AddIdentityCore<IdentityUser>();
         var workerLog = new DeliveryTestLogger(failFirst: true);
         var loggerFactory = Substitute.For<ILoggerFactory>();
@@ -694,18 +812,17 @@ public class SmtpEmailDeliveryTests
         await worker.StartAsync(CancellationToken.None);
         try
         {
-            var resend = provider.GetRequiredService<ResendRegistrationEmail>();
-            var http = new DefaultHttpContext();
+            var http = new DefaultHttpContext { RequestServices = provider };
             foreach (var host in new[] { "first.example.test", "second.example.test" })
             {
                 http.Request.Host = new HostString(host);
-                await resend(http, email);
+                IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(http, email, endpoint);
             }
             (await received.Task.WaitAsync(TimeSpan.FromSeconds(10))).Should().Be("second.example.test");
             workerLog.Messages.Should().ContainSingle(message => message == "The queued email could not be processed.");
             workerLog.Messages.Should().NotContain(message => message != null && message.Contains(email));
             http.Request.Host = new HostString("first.example.test");
-            await resend(http, email);
+            IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(http, email, endpoint);
             await retried.Task.WaitAsync(TimeSpan.FromSeconds(10));
             provider.GetRequiredService<RegistrationEmailQueue>().Requests.Complete();
             await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));

@@ -47,21 +47,13 @@ See [Stage 3 contract](workflows/update-execute.md#skill-discovery-and-custom-ro
 
 ## Documentation Modules
 
-Default `/documentation` scope:
+Default `/documentation` scope: `DRN.Framework.SharedKernel`, `DRN.Framework.Utils`, `DRN.Framework.EntityFramework`, `DRN.Framework.Hosting`, `DRN.Framework.Testing`, `DRN.Framework.Jobs`, `DRN.Framework.MassTransit`.
 
-- `DRN.Framework.SharedKernel`
-- `DRN.Framework.Utils`
-- `DRN.Framework.EntityFramework`
-- `DRN.Framework.Hosting`
-- `DRN.Framework.Testing`
-- `DRN.Framework.Jobs`
-- `DRN.Framework.MassTransit`
-
-`/optimize docs` and `/optimize all` include these modules' READMEs/release notes, root docs, Quick Start, Solution Structure, and Sample guide.
+`/optimize docs` and `/optimize all` cover these modules' READMEs/release notes, root docs, Quick Start, Solution Structure, and Sample guide.
 
 ## Commands
 
-Apply the `AGENTS.md` command gate to `npm` and `dotnet`. Plan builds/tests only with permission. Run unit and analyzer tests before integration tests, and run MTP projects individually.
+Apply the `AGENTS.md` command gate to `npm` and `dotnet`. Run unit and analyzer tests before integration tests, and run MTP projects individually.
 
 ```bash
 dotnet build DRN.slnx
@@ -72,27 +64,26 @@ dotnet run --project DRN.Test.Integration/DRN.Test.Integration.csproj
 
 ## Conventions
 
-Sample and Nexus require confirmed email everywhere. Phone confirmation is opt-in. Sample grants `SystemAdmin` once per identity database on MFA sign-in by `Identity:InitialSystemAdminEmail`. Development Mailpit SMTP/UI ports are Sample 6025/6825 and Nexus 7025/7825. See the Hosting and Testing READMEs for mail policy.
+Sample and Nexus require confirmed email (phone opt-in) and protect MFA secrets via `AddDrnEntityFrameworkStores<TContext>()`. Sample users set their first password by emailed code after confirmation. First MFA sign-in by `Identity:InitialSystemAdminEmail` grants `SystemAdmin` once per DB. Mailpit SMTP/UI ports: Sample 6025/6825, Nexus 7025/7825.
 
-- Respect root `.editorconfig` (`charset = utf-8`, `end_of_line = lf`, `insert_final_newline = true`, `trim_trailing_whitespace = true`, `dotnet_style_namespace_match_folder = true`, and warning severities for `IDE0130`, `IDE0028`, `IDE0037`) alongside `Directory.Build.props` (`TreatWarningsAsErrors=true`, `EnforceCodeStyleInBuild=true`).
-- Downgrades, weaker enforcement and convention exceptions require [explicit user approval](../AGENTS.md#convention-exceptions).
-- DI/config: use DRN attributes, not duplicate manual registrations (`overview-drn-framework`, `drn-utils`).
-- `DRN.Framework.SharedKernel/CONVENTIONS.md` owns the DDD layer vocabulary, multipart organization aliases, optional modules and matching root namespaces. Infer context destinations from the owner folder. Shared dependencies may belong to different aliases.
-- Identity and contracts: require explicit `NexusAppSettings:AppId` and `AppInstanceId` everywhere (`0` is valid). Use Source-Known IDs and entity metadata. Internal Contract DTOs derive from `Dto` in Contract projects and map via `SourceKnownEntity.ToDto()`. Public HTTP endpoints use explicit `*Request`/`*Response` contracts exposing `Guid` IDs, never `Dto` or entities (`drn-sharedkernel`, `drn-utils`).
-- IDs: apply `[Sensitive]` or `[Personal]` only when a contract, classification rule, or reviewed use case requires it.
-- Runtime access: prefer `[UnsafeAccessor]` for compile-time accessible types and reflection only for dynamic types.
-- Hosting: `drn-hosting` owns typed roots, `ConfigureEndpointCollection`, automatic Razor detection, static-file headers, and `robots.txt` revalidation.
-- Logging: use `IScopedLog` for request/operation diagnostics and `ILogger` for bootstrap, scope flushing, or audit events. Avoid duplicating request logs in audits. Apps own dynamic classification, with no backend name-based redaction fallback.
-- Testing: use `DrnTestContextUnit` in `DRN.Test.Unit` and full `DrnTestContext` in integration tests. Put reusable hosted test programs in `DRN.Test.Utils`, not MTP executables (`drn-testing`). Never weaken production invariants for tests.
-- Frontend: `Sample.Hosted/buildwww/` builds to `Sample.Hosted/wwwroot/` ([assets](../Sample.Hosted/README.md#frontend-assets)). Browser APIs use `window.DRN`. Preserve `DRN`, `Drn*`, and `DRN.Framework.*`. `buildwww/app/ts/behaviors/{layout,home,test}/` feed matching `*Behaviors.ts` entries loaded globally (layout) or via owning Razor `Scripts` sections with declarative data and idempotent mounting (`Sample.Hosted/README.md` owns selective commands, nonce-fixture exceptions, and restart rules).
-- Sample dev tools: require completed MFA. Swagger and HTMX test pages allow signed-in users in Development and require `SystemAdmin` or the matching boolean claim elsewhere. Use `[DeveloperExceptionPreview]` and `DeveloperExceptionAccess.AllowsAsync`. Framework Swagger defaults to Development.
-- API errors: Sample/Nexus configure `/Api` for unmatched API routes. Sample enables `DrnApiErrorOptions.HandleHtmxRequests`. Preserve browser account isolation and separate `requestId`/`clientErrorId`.
-- Git: GitFlow (`develop` integration, `master` release). Squash merge to `develop`, merge commit to `master`. Tags: `release/v*.*.*` or `release/v*.*.*-previewNNN`.
+- Respect `.editorconfig` (`utf-8`, `lf`, final newline, trim trailing whitespace, `dotnet_style_namespace_match_folder = true`, `IDE0130`/`IDE0028`/`IDE0037` warnings) and `Directory.Build.props` (`TreatWarningsAsErrors=true`, `EnforceCodeStyleInBuild=true`).
+- Downgrades, weaker enforcement, and convention exceptions require [explicit user approval](../AGENTS.md#convention-exceptions).
+- DI/config: use DRN attributes, not manual duplicates (`overview-drn-framework`, `drn-utils`).
+- `DRN.Framework.SharedKernel/CONVENTIONS.md` owns DDD layers, multipart org aliases, optional modules, and root namespaces. Infer context destinations from the owner folder.
+- Identity/contracts: require explicit `NexusAppSettings:AppId` and `AppInstanceId` everywhere (`0` is valid). Use Source-Known IDs. Contract DTOs derive from `Dto` and map via `SourceKnownEntity.ToDto()`. Public HTTP endpoints use `*Request`/`*Response` with `Guid` IDs, never `Dto` or entities (`drn-sharedkernel`, `drn-utils`).
+- IDs: apply `[Sensitive]` or `[Personal]` only when required by a contract, classification rule, or reviewed use case.
+- Runtime access: prefer `[UnsafeAccessor]` for compile-time types and reflection only for dynamic types.
+- Hosting: `drn-hosting` owns typed roots, `ConfigureEndpointCollection`, `ConfigureIdentityOptions`, automatic Razor detection, static-file headers, and `robots.txt` revalidation.
+- Logging: use `IScopedLog` for request/operation diagnostics and `ILogger` for bootstrap, scope flushing, or audits (`AuthAuditLogging`). Avoid duplicating request logs in audits. Apps own dynamic classification, with no backend name-based redaction fallback.
+- Testing: use `DrnTestContextUnit` in `DRN.Test.Unit` and `DrnTestContext` in integration tests. Put reusable hosted test programs in `DRN.Test.Utils`, not MTP executables (`drn-testing`). Never weaken production invariants for tests.
+- Frontend: `Sample.Hosted/buildwww/` builds to `wwwroot/` ([assets](../Sample.Hosted/README.md#frontend-assets)). Browser APIs use `window.DRN`. Preserve `DRN`, `Drn*`, and `DRN.Framework.*`. `buildwww/app/ts/behaviors/{layout,home,test}/` feed `*Behaviors.ts` entries with declarative data and idempotent mounting (`Sample.Hosted/README.md` owns selective builds, nonce-fixture exceptions, and restart rules).
+- Sample dev tools: require completed MFA. Swagger and HTMX test pages allow signed-in users in Development and require `SystemAdmin` or the matching boolean claim elsewhere. Use `[DeveloperExceptionPreview]` and `DeveloperExceptionAccess.AllowsAsync`. Swagger defaults to Development.
+- API errors: Sample/Nexus set `/Api` for unmatched API routes. Sample enables `DrnApiErrorOptions.HandleHtmxRequests`. Preserve browser account isolation and separate `requestId`/`clientErrorId`.
+- Git: GitFlow (`develop` squash merge, `master` merge commit). Tags: `release/v*.*.*` or `release/v*.*.*-previewNNN`.
 - Security: require CSP nonces, CSRF, input validation, SHA-pinned third-party Actions (with version comments and tag alignment), and digest-pinned container bases. Align SDK/runtime distros and `DOTNET_RUNTIME_VERSION` with `RuntimeFrameworkVersion`.
-- PR/Release CI (`overview-github-actions`): PR workflows run trusted code from `github.event.pull_request.base.sha` at root with PR source under `src`, stay secretless with timeouts, and join the gatekeeper. Require the GitHub Actions check `pr-gatekeeper` and CodeQL results in branch rules for `develop` and `master`. `.github/CODEOWNERS` owns itself, workflows, and composite actions.
-  Stable and preview releases share validation. Each publishing workflow retains its signing identity and consumes the CodeQL build's NuGet packages by artifact ID. Release CI derives one version from the tag, verifies commit == protected branch HEAD, keeps pre-publish NuGet packages for provenance/SBOM checks, verifies NuGet.org signatures before copying without `.signature.p7s` for GitHub attestation, scans staged Docker digests with a digest-pinned scanner, attests multi-platform provenance and SPDX 2.3 SBOMs, promotes scanned digests, and cleans `staged-*` tags.
+- PR/Release CI (`overview-github-actions`): PR workflows run trusted `base.sha` code at root with PR source under `src`, stay secretless with timeouts, and join `pr-gatekeeper` (required with CodeQL on `develop`/`master`). `.github/CODEOWNERS` owns itself, workflows, and composite actions. Releases verify tag commit == protected branch HEAD, consume CodeQL NuGet packages by artifact ID, verify NuGet.org signatures before stripping `.signature.p7s` for GitHub attestation, scan staged Docker digests with a digest-pinned scanner, attest provenance and SPDX 2.3 SBOMs, promote scanned digests, and clean `staged-*` tags.
 - CodeRabbit loads `AGENTS.md` and DiSCOS via `knowledge_base.code_guidelines.filePatterns`.
-- Workflow artifacts: `/clarify` -> `CLARIFY-*`, `/answer` -> reviewed CLARIFY or approved `clarified` solely to create collision-safe `DEVELOP-*`, `/develop` -> `WALKTHROUGH-*` in `.agent/temp/`, linked from system plans.
+- Workflow artifacts (`.agent/temp/`): `/clarify` -> `CLARIFY-*`, `/answer` -> reviewed CLARIFY or approved `clarified` -> `DEVELOP-*`, `/develop` -> `WALKTHROUGH-*`, linked from system plans.
 
 ## Frontend Test Scope
 
@@ -118,37 +109,6 @@ Document public usage, behavior, and configuration in READMEs, with concise migr
 
 ### Release Notes
 
-Describe net consumer impact since `release/v0.10.0` in final form while preserving published history. Omit unreleased-feature breaking changes/fixes, doc/packaging edits, internal refactors, tests, comments, agent docs, and non-impacting dependency updates outside coordinated releases. Note breaking, security-relevant, consumer-visible, or artifact-affecting dependency/runtime/container changes. Coordinated releases add the version to every Documentation Modules package with concise alignment wording (e.g., `Dependencies upgraded to dotnet 10.0.11`).
+Follow [basic-documentation](skills/basic-documentation/SKILL.md#release-notesmd) for triggers. Describe net consumer impact since `release/v0.10.0` in final form while preserving published history. Coordinated releases add the version to every Documentation Modules package with concise alignment wording (e.g., `Dependencies upgraded to dotnet 10.0.11`).
 
-NuGet packing (`Directory.Build.targets`) extracts the first `## Version ...` section until the next version or `---` footer, plus canonical DiSC OS attribution and bold signature. Missing versions or >35,000 chars fail packing. Packed files retain full history, prefix, and footer.
-
-### Package Release Notes Format
-
-Use `## Version X.Y.Z`, omit empty sections, and preserve history except invariant prefix/footer repairs.
-
-```markdown
-Not every version includes changes, features or bug fixes. This project can increment version to keep consistency with other DRN.Framework projects.
-
-## Version X.Y.Z
-
-[Optional dedication or milestone message]
-
-### Breaking Changes
-* **Area**: Consumer impact.
-
-### New Features
-* **Feature**: Public behavior.
-
-### Changed
-* **Area**: Consumer impact.
-
-### Bug Fixes
-* **Area**: Observable fix.
-
----
-
-Documented with the assistance of [DiSC OS](https://github.com/duranserkan/DRN-Project/blob/develop/.agent/rules/DiSCOS.md)
-
----
-**Semper Progressivus: Always Progressive**
-```
+NuGet packing (`Directory.Build.targets`) extracts the first `## Version X.Y.Z` section until the next version or `---` footer, plus canonical DiSC OS attribution and bold signature. Missing versions or >35,000 chars fail packing. Packed files retain full history, prefix (`Not every version includes changes, features or bug fixes. This project can increment version to keep consistency with other DRN.Framework projects.`), and footer (`Documented with the assistance of [DiSC OS](https://github.com/duranserkan/DRN-Project/blob/develop/.agent/rules/DiSCOS.md)` / `**Semper Progressivus: Always Progressive**`). Use `### Breaking Changes`, `### New Features`, `### Changed`, and `### Bug Fixes`, omitting empty sections.

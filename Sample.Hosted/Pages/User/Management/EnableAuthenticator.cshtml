@@ -2,7 +2,7 @@
 @model Sample.Hosted.Pages.User.Management.EnableAuthenticator
 
 @{
-    var options = Get.LayoutOptions.Centered("Enable Authenticator");
+    var options = Get.LayoutOptions.Centered(Model.AuthenticatorEnabled ? "Replace Recovery Codes" : "Enable Authenticator");
     ViewData[Get.ViewDataKeys.MainContentLayoutOptions] = options;
 }
 
@@ -22,7 +22,7 @@
     else
     {
         <p>Your authenticator is enabled. To get recovery codes, sign in with your authenticator.
-            On the Enable Authenticator page, enter a fresh code and select <strong>Verify</strong>.</p>
+            On this page, enter a fresh code and select <strong>Verify</strong>.</p>
     }
 
     <div class="col-auto mt-3">
@@ -31,11 +31,16 @@
 }
 else
 {
-    <p>Scan the QR code with your authenticator app:</p>
-    <img src="data:image/png;base64,@Model.GenerateQrCodeImageAsBase64()" style="max-width: 200px; max-height: 200px;" alt="QR Code"/>
-
-    <p>Or enter this code manually:</p>
-    <code>@Model.SharedKey</code>
+    @if (Model.AuthenticatorEnabled)
+    {
+        <p>Enter a fresh authenticator code to replace your recovery codes.</p>
+    }
+    else
+    {
+        <p>Scan the QR code with your authenticator app, or enter the setup key manually.</p>
+        <img src="data:image/png;base64,@Model.GenerateQrCodeImageAsBase64()" style="max-width: 200px; max-height: 200px;" alt="QR Code"/>
+        <code>@Model.SharedKey</code>
+    }
 
     <form method="post" asp-page-handler="Verify">
         <div asp-validation-summary="ModelOnly" class="text-danger" role="alert"></div>

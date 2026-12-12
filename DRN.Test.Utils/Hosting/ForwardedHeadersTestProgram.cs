@@ -25,11 +25,6 @@ public sealed class ForwardedHeadersTestProgram : DrnProgramBase<ForwardedHeader
         options.AddSwagger = false;
     }
 
-    protected override void ConfigureIdentityRenewal(IServiceCollection services, IAppSettings appSettings)
-    {
-        // This test host does not use Identity cookies or their renewal services.
-    }
-
     protected override void MapApplicationEndpoints(WebApplication application, IAppSettings appSettings)
     {
         base.MapApplicationEndpoints(application, appSettings);

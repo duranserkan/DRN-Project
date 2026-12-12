@@ -20,7 +20,7 @@ public class ClientErrorControllerTests
 
         var identity = Get.Endpoint.User.Identity;
         var endpoints = new AuthenticationEndpoints(inbox, identity.LoginController.Login.RoutePattern!,
-            identity.RegisterController.Register.RoutePattern!, identity.ManagementController.TwoFactorAuth.RoutePattern!);
+            identity.RegisterController.Register.RoutePattern!, identity.ManagementController.TwoFactorAuth.RoutePattern!, identity.PasswordController.Reset.RoutePattern!);
         await AuthenticationHelper.AuthenticateClientAsync(client, CredentialsProvider.GenerateCredentials(), endpoints);
         for (var index = 0; index < 5; index++)
         {

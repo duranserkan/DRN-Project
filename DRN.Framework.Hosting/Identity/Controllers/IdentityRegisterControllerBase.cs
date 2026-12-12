@@ -1,28 +1,32 @@
 // This file is licensed to you under the MIT license.
 
 using System.Text;
+using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Endpoints;
-using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Hosting.Identity.Services;
-using DRN.Framework.Utils.Scope;
+using DRN.Framework.Hosting.Logging;
+using DRN.Framework.SharedKernel.Attributes;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Logging;
 
 namespace DRN.Framework.Hosting.Identity.Controllers;
 
 [AttributeUsage(AttributeTargets.Method, Inherited = true)]
-internal sealed class ConfirmationEmailQueryAttribute : Attribute, IAsyncAlwaysRunResultFilter
+internal sealed class ConfirmationEmailQueryAttribute : Attribute, IAsyncAlwaysRunResultFilter, INoReferrerMetadata
 {
     public async Task OnResultExecutionAsync(ResultExecutingContext context, ResultExecutionDelegate next)
     {
+        IdentityConfirmationViews.SetConfirmationHeaders(context.HttpContext);
         // ApiController rejects incomplete links before the confirmation action runs.
         if (!context.ModelState.IsValid && context.Result is ObjectResult { StatusCode: StatusCodes.Status400BadRequest } &&
-            IdentityConfirmationViews.ForBrowser(context.HttpContext) is { } views)
-            context.Result = await views.RenderAsync(context.HttpContext, StatusCodes.Status400BadRequest,
-                context.HttpContext.Request.Query.ContainsKey("changedEmail"));
+            IdentityConfirmationViews.ForBrowser(context.HttpContext) is { } views &&
+            await views.RenderFailureResultAsync(context.HttpContext, StatusCodes.Status400BadRequest,
+                context.HttpContext.Request.Query.ContainsKey("changedEmail")) is { } result)
+            context.Result = result;
         await next();
     }
 }
@@ -30,19 +34,11 @@ internal sealed class ConfirmationEmailQueryAttribute : Attribute, IAsyncAlwaysR
 [ApiController]
 [AllowAnonymous]
 public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
-    where TUser : IdentityUser, new()
+    where TUser : class, new()
 {
-    private readonly SignInManager<TUser> _signInManager;
-    private readonly IUserStore<TUser> _userStore;
-    private readonly IIdentityConfirmationService _confirmationService;
-
-    protected IdentityRegisterControllerBase()
-    {
-        var sp = ScopeContext.Services;
-        _signInManager = sp.GetRequiredService<SignInManager<TUser>>();
-        _userStore = sp.GetRequiredService<IUserStore<TUser>>();
-        _confirmationService = sp.GetRequiredService<IIdentityConfirmationService>();
-    }
+    private SignInManager<TUser> SignInManager => HttpContext.RequestServices.GetRequiredService<SignInManager<TUser>>();
+    private IUserStore<TUser> UserStore => HttpContext.RequestServices.GetRequiredService<IUserStore<TUser>>();
+    private IIdentityConfirmationService ConfirmationService => HttpContext.RequestServices.GetRequiredService<IIdentityConfirmationService>();
 
     [Sensitive(false, Justification = "Email confirmation endpoint descriptor.")]
     public abstract ApiEndpoint EmailEndpoint { get; }
@@ -54,18 +50,19 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
     {
         if (!ModelState.IsValid)
             return TypedResults.ValidationProblem(new ValidationProblemDetails(ModelState).Errors);
-        var userManager = _signInManager.UserManager;
+        var userManager = SignInManager.UserManager;
         if (!userManager.SupportsUserEmail)
             throw new NotSupportedException($"{GetType().FullName}.{nameof(Register)} requires a user store with email support.");
 
-        var emailStore = (IUserEmailStore<TUser>)_userStore;
+        var userStore = UserStore;
+        var emailStore = (IUserEmailStore<TUser>)userStore;
         var email = registration.Email;
 
         if (!IdentityApiHelper.IsValidEmail(email))
             return IdentityApiHelper.CreateValidationProblem(IdentityResult.Failed(userManager.ErrorDescriber.InvalidEmail(email)));
 
         var user = new TUser();
-        await _userStore.SetUserNameAsync(user, email, CancellationToken.None);
+        await userStore.SetUserNameAsync(user, email, CancellationToken.None);
         await emailStore.SetEmailAsync(user, email, CancellationToken.None);
         var result = await userManager.CreateAsync(user, registration.Password);
 
@@ -76,7 +73,7 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
         if (string.IsNullOrEmpty(storedEmail))
             return IdentityApiHelper.CreateValidationProblem("MissingEmail", "Users must have an email.");
 
-        await _confirmationService.SendConfirmationEmailAsync(user, userManager, HttpContext, EmailEndpoint, storedEmail);
+        await ConfirmationService.SendConfirmationEmailAsync(user, userManager, HttpContext, EmailEndpoint, storedEmail);
 
         return TypedResults.Ok();
     }
@@ -87,24 +84,49 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public virtual async Task<IResult> ConfirmEmail([FromQuery] string userId, [FromQuery] string code, [FromQuery] string? changedEmail)
     {
-        var confirmed = await TryConfirmEmailAsync(userId, code, changedEmail);
+        IdentityConfirmationViews.SetConfirmationHeaders(HttpContext);
+        var signInManager = SignInManager;
+        var (confirmed, user) = await TryConfirmEmailAsync(signInManager.UserManager, userId, code, changedEmail);
+        var changingEmail = confirmed ? !string.IsNullOrEmpty(changedEmail) : Request.Query.ContainsKey(nameof(changedEmail));
+
+        if (!confirmed)
+        {
+            await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "failed",
+                changingEmail ? "email_change_failed" : "email_confirmation_failed", LogLevel.Warning, HttpContext);
+        }
+        else if (changingEmail)
+        {
+            await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation, "completed",
+                "email_changed", LogLevel.Information, HttpContext);
+        }
+
         if (IdentityConfirmationViews.ForBrowser(HttpContext) is { } views)
         {
-            var changingEmail = confirmed ? !string.IsNullOrEmpty(changedEmail) : Request.Query.ContainsKey(nameof(changedEmail));
-            return await views.BrowserResultAsync(HttpContext, confirmed, changingEmail);
+            try
+            {
+                if (await views.BrowserResultAsync(HttpContext, confirmed, changingEmail) is { } browserResult)
+                    return browserResult;
+            }
+            catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (confirmed)
+            {
+                signInManager.Logger.LogWarning(ex, "Confirmation result page rendering failed after email confirmation succeeded; falling back to plain text.");
+            }
         }
 
         return confirmed ? TypedResults.Text("Thank you for confirming your email.") : TypedResults.Unauthorized();
     }
 
-    private async Task<bool> TryConfirmEmailAsync(string userId, string code, string? changedEmail)
+    private async Task<(bool Confirmed, TUser? User)> TryConfirmEmailAsync(UserManager<TUser> userManager, string userId, string code, string? changedEmail)
     {
         if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(code))
-            return false;
+            return (false, null);
 
-        var userManager = _signInManager.UserManager;
         if (await userManager.FindByIdAsync(userId) is not { } user)
-            return false;
+            return (false, null);
 
         try
         {
@@ -112,10 +134,10 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
         }
         catch (FormatException)
         {
-            return false;
+            return (false, user);
         }
 
-        return (await ConfirmAccountEmailAsync(userManager, user, code, changedEmail)).Succeeded;
+        return ((await ConfirmAccountEmailAsync(userManager, user, code, changedEmail)).Succeeded, user);
     }
 
     /// <summary>Applies a decoded confirmation or change token through the host's account policy.</summary>

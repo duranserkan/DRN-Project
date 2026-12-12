@@ -1,6 +1,7 @@
 using DRN.Framework.Utils.Logging;
 using MailKit.Net.Smtp;
 using Microsoft.AspNetCore.Identity.UI.Services;
+using Microsoft.Extensions.Options;
 using MimeKit;
 
 namespace DRN.Framework.Hosting.Identity;
@@ -22,16 +23,26 @@ public sealed class SmtpDeliveryException : InvalidOperationException
 }
 
 internal sealed class SmtpEmailSender(SmtpEmailSettings settings, IHttpContextAccessor? httpContext = null,
-    CancellationToken applicationStopping = default) : IEmailSender
+    CancellationToken applicationStopping = default, IOptions<IdentityConfirmationOptions>? confirmationOptions = null) : IEmailSender
 {
-    private const int DeliveryTimeoutMilliseconds = 30_000;
+    private const int DefaultDeliveryTimeoutMilliseconds = 30_000;
+
+    internal static (TimeSpan Deadline, int SmtpTimeoutMilliseconds) ResolveDeliveryTimeout(TimeSpan? configuredTimeout)
+    {
+        var timeout = configuredTimeout ?? TimeSpan.FromMilliseconds(DefaultDeliveryTimeoutMilliseconds);
+        if (timeout.TotalMilliseconds is < 1 or > uint.MaxValue - 1)
+            timeout = TimeSpan.FromMilliseconds(DefaultDeliveryTimeoutMilliseconds);
+        var smtpTimeoutMilliseconds = (int)Math.Clamp(timeout.TotalMilliseconds, 1, int.MaxValue);
+        return (timeout, smtpTimeoutMilliseconds);
+    }
 
     public async Task SendEmailAsync(string email, string subject, string htmlMessage)
     {
         var accepted = false;
         var requestAborted = httpContext?.HttpContext?.RequestAborted ?? default;
+        var (timeout, smtpTimeoutMilliseconds) = ResolveDeliveryTimeout(confirmationOptions?.Value.ResendDeliveryTimeout);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(requestAborted, applicationStopping);
-        deadline.CancelAfter(DeliveryTimeoutMilliseconds);
+        deadline.CancelAfter(timeout);
         var token = deadline.Token;
         try
         {
@@ -47,7 +58,7 @@ internal sealed class SmtpEmailSender(SmtpEmailSettings settings, IHttpContextAc
             message.Subject = subject;
             message.Body = new TextPart("html") { Text = htmlMessage };
 
-            using var smtp = new SmtpClient { Timeout = DeliveryTimeoutMilliseconds };
+            using var smtp = new SmtpClient { Timeout = smtpTimeoutMilliseconds };
             await DeliverAsync(SmtpDeliveryStage.Connect, () => smtp.ConnectAsync(settings.Host, settings.Port, settings.Security, token), requestAborted);
             if (!string.IsNullOrWhiteSpace(settings.Username))
                 await DeliverAsync(SmtpDeliveryStage.Authenticate, () => smtp.AuthenticateAsync(settings.Username, settings.Password!, token), requestAborted);

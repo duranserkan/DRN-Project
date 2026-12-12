@@ -1,4 +1,6 @@
+using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Endpoints;
+using DRN.Framework.Hosting.Extensions;
 using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.SharedKernel;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -9,9 +11,6 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Identity;
-
-/// <summary>Requests a new confirmation link for an unconfirmed registration.</summary>
-public delegate Task<IdentityEmailAdmission> ResendRegistrationEmail(HttpContext context, string email);
 
 /// <summary>Acknowledged includes duplicate and rate-limited requests to keep account eligibility private.</summary>
 public enum IdentityEmailAdmission { Acknowledged, InvalidEmail, QueueUnavailable }
@@ -63,38 +62,15 @@ public static class IdentityEmailDelivery
             ? IdentityEmailAdmission.Acknowledged : IdentityEmailAdmission.QueueUnavailable;
     }
 
-    /// <summary>Register before AddIdentityApiEndpoints to enable the Razor resend form using the host's user type and confirmation endpoint.</summary>
-    public static void RegisterFallbackWithConfirmationViews<TUser>(IServiceCollection services, ApiEndpoint confirmationEndpoint)
+    /// <summary>Register before AddIdentityApiEndpoints to validate email delivery at startup and provide fallback email delivery.</summary>
+    public static void RegisterFallback<TUser>(IServiceCollection services)
         where TUser : class
     {
-        ArgumentNullException.ThrowIfNull(confirmationEndpoint);
-        RegisterFallbackWithConfirmationViews(services);
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIdentityEmailStartupCheck, IdentityEmailStartupCheck<TUser>>());
-        services.AddHostedService<IdentityEmailStartupValidation>();
-        services.TryAddSingleton<ResendRegistrationEmail>(provider =>
-        {
-            var queue = provider.GetRequiredService<RegistrationEmailQueue>();
-            return (context, email) => Task.FromResult(QueueInstructions<TUser>(context, email, confirmationEndpoint, queue));
-        });
-    }
-
-    /// <summary>Register before AddIdentityApiEndpoints to use Razor confirmation messages and browser result pages with the fallback email transport.</summary>
-    public static void RegisterFallbackWithConfirmationViews(IServiceCollection services)
-    {
         RegisterFallback(services);
-        services.AddOptions<IdentityConfirmationOptions>()
-            .Validate(options => !string.IsNullOrWhiteSpace(options.Subject) && !options.Subject.Any(char.IsControl),
-                "The confirmation subject must be nonempty and on one line.")
-            .Validate(options => (options.SignInUrl == null ||
-                                  IdentityConfirmationTemplate.ResolveLocalSignInUrl(new DefaultHttpContext().Request, options.SignInUrl) != null) &&
-                                 IsLocalDestination(options.ResendUrl) &&
-                                 IsLocalDestination(options.SuccessRedirectUrl), "Confirmation destinations must be local application URLs.")
-            .ValidateOnStart();
-        services.TryAddTransient<IdentityConfirmationViews>();
-        services.TryAddTransient(typeof(IEmailSender<>), typeof(IdentityMessageSender<>));
+        services.TryAddSingleton<IdentityEmailStartupCheck<TUser>>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIdentityEmailStartupCheck, IdentityEmailStartupCheckForwarder<TUser>>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IDrnStartupCheck, IdentityEmailStartupCheckForwarder<TUser>>());
     }
-
-    private static bool IsLocalDestination(string? url) => url == null || RedirectHttpResult.IsLocalUrl(url);
 
     /// <summary>Register before AddIdentityApiEndpoints to guard Identity's fallback transport.</summary>
     public static void RegisterFallback(IServiceCollection services)
@@ -108,19 +84,23 @@ public static class IdentityEmailDelivery
             {
                 smtp.Validate(IsDevelopment(provider));
                 return new SmtpEmailSender(smtp, provider.GetService<IHttpContextAccessor>(),
-                    provider.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? default);
+                    provider.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None,
+                    provider.GetService<IOptions<IdentityConfirmationOptions>>());
             }
             if (required)
                 throw ExceptionFor.Configuration("Configure SMTP or register an Identity email sender before requiring email confirmation.");
             return new NoOpEmailSender();
         });
+        services.TryAddTransient(typeof(IEmailSender<>), typeof(IdentityMessageSender<>));
     }
 
-    /// <summary>Register background delivery for the resend API in a host that supplies its own Identity email services.</summary>
+    /// <summary>Register background delivery for confirmation resends and password recovery in a host that supplies its own Identity email services.</summary>
     public static void RegisterResendQueue(IServiceCollection services)
     {
         services.AddLogging();
         services.AddHttpContextAccessor();
+        if (services.All(descriptor => descriptor.ImplementationType != typeof(ConfigureConfirmationFromIdentityOptions)))
+            services.Insert(0, ServiceDescriptor.Singleton<IConfigureOptions<IdentityConfirmationOptions>, ConfigureConfirmationFromIdentityOptions>());
         services.AddOptions<IdentityConfirmationOptions>()
             .Validate(options => options.ResendDeliveryTimeout.TotalMilliseconds is >= 1 and <= uint.MaxValue - 1,
                 "The resend delivery timeout must be between 1 and 4294967294 milliseconds.")
@@ -128,10 +108,25 @@ public static class IdentityEmailDelivery
                                  (options.ResendTenantRouteParameter.Length > 0 &&
                                   !options.ResendTenantRouteParameter.Any(character => char.IsWhiteSpace(character) || char.IsControl(character))),
                 "The resend tenant route parameter must be nonempty and contain no whitespace or control characters.")
+            .Validate(options => !string.IsNullOrWhiteSpace(options.Subject) && !options.Subject.Any(char.IsControl),
+                "The confirmation subject must be nonempty and on one line.")
+            .Validate(options => DrnPageOptions.IsValidPageName(options.ResultPage),
+                "ResultPage must be a Razor page name such as /User/ConfirmationResult, without .cshtml, or null.")
+            .Validate(options => IsLocalDestination(options.SuccessRedirectUrl),
+                "SuccessRedirectUrl must be a local application URL, or null.")
+            .Validate(options => IsLocalDestination(options.FailureRedirectUrl),
+                "FailureRedirectUrl must be a local application URL, or null.")
             .ValidateOnStart();
+        services.TryAddTransient<IdentityConfirmationViews>();
         services.TryAddSingleton<RegistrationEmailQueue>();
         services.AddHostedService<RegistrationEmailWorker>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIdentityEmailStartupCheck, IdentityConfirmationViewStartupCheck>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IDrnStartupCheck, IdentityConfirmationViewStartupCheck>());
+        services.AddHostedService<IdentityEmailStartupValidation>();
     }
+
+    private static bool IsLocalDestination(string? url) =>
+        url == null || RedirectHttpResult.IsLocalUrl(new DefaultHttpContext().Request.ApplicationUrl(url));
 
     public static async Task ValidateAsync<TUser>(IServiceProvider services) where TUser : class
     {
@@ -141,15 +136,16 @@ public static class IdentityEmailDelivery
         var smtp = provider.GetService<SmtpEmailSettings>();
         if (!required && smtp?.Enabled != true)
             return;
-        if (smtp == null)
-            throw ExceptionFor.Configuration("Configure Smtp:FromAddress as noreply@<domain> before requiring Identity email delivery.");
 
-        var development = IsDevelopment(provider);
-        if (smtp.Enabled || !development)
-            smtp.Validate(development);
-        else
-            smtp.ValidateFromAddress(development);
-        provider.GetRequiredService<IEmailSender<TUser>>();
+        var sender = provider.GetRequiredService<IEmailSender<TUser>>();
+        var usesBuiltInSmtpFallback = sender is IdentityMessageSender<TUser> { UsesSmtpTransport: true };
+        if (smtp?.Enabled == true || usesBuiltInSmtpFallback)
+        {
+            if (smtp == null)
+                throw ExceptionFor.Configuration("Configure Smtp settings before requiring SMTP email delivery.");
+
+            smtp.Validate(IsDevelopment(provider));
+        }
     }
 
     internal static async Task SendAsync(HttpContext context, Func<Task> send)
@@ -178,26 +174,69 @@ public static class IdentityEmailDelivery
         var options = provider.GetRequiredService<IOptions<IdentityOptions>>().Value.SignIn;
         return options.RequireConfirmedAccount || options.RequireConfirmedEmail;
     }
+
+    private sealed class ConfigureConfirmationFromIdentityOptions(IOptions<DrnIdentityOptions> identityOptions)
+        : IConfigureOptions<IdentityConfirmationOptions>
+    {
+        public void Configure(IdentityConfirmationOptions options)
+        {
+            var source = identityOptions.Value.EmailConfirmation;
+            options.ResendDeliveryTimeout = source.ResendDeliveryTimeout;
+            options.ResendTenantRouteParameter = source.ResendTenantRouteParameter;
+            options.IgnoreResendPathBaseCase = source.IgnoreResendPathBaseCase;
+            options.Subject = source.Subject;
+            options.ResultPage = source.ResultPage;
+            options.SuccessRedirectUrl = source.SuccessRedirectUrl;
+            options.FailureRedirectUrl = source.FailureRedirectUrl;
+        }
+    }
 }
 
-internal interface IIdentityEmailStartupCheck
+internal interface IIdentityEmailStartupCheck : IDrnStartupCheck;
+
+internal sealed class IdentityConfirmationViewStartupCheck(
+    IOptions<IdentityConfirmationOptions> options,
+    IServiceProvider services) : IIdentityEmailStartupCheck
 {
-    Task ValidateAsync();
+    public async Task ValidateAsync(CancellationToken cancellationToken = default)
+    {
+        if (options.Value.ResultPage == null)
+            return;
+
+        await using var scope = services.CreateAsyncScope();
+        try
+        {
+            _ = scope.ServiceProvider.GetRequiredService<IPageUtils>();
+        }
+        catch (Exception ex) when (ex is not ConfigurationException and not OperationCanceledException)
+        {
+            throw ExceptionFor.Configuration(
+                "IdentityConfirmationOptions.ResultPage requires a resolvable IPageUtils service. Register DRN Hosting (AddDrnHosting) or a custom IPageUtils, or leave ResultPage null.",
+                ex);
+        }
+    }
 }
 
 internal sealed class IdentityEmailStartupCheck<TUser>(IServiceProvider services) : IIdentityEmailStartupCheck where TUser : class
 {
     private readonly Lazy<Task> _validation = new(() => IdentityEmailDelivery.ValidateAsync<TUser>(services));
-    public Task ValidateAsync() => _validation.Value;
+    public Task ValidateAsync(CancellationToken cancellationToken = default) => _validation.Value;
+}
+
+internal sealed class IdentityEmailStartupCheckForwarder<TUser>(IdentityEmailStartupCheck<TUser> check) : IIdentityEmailStartupCheck
+    where TUser : class
+{
+    public Task ValidateAsync(CancellationToken cancellationToken = default) => check.ValidateAsync(cancellationToken);
 }
 
 internal sealed class IdentityEmailStartupValidation(IEnumerable<IIdentityEmailStartupCheck> checks) : IHostedService
 {
-    public Task StartAsync(CancellationToken cancellationToken) => ValidateAsync(checks);
+    public Task StartAsync(CancellationToken cancellationToken) => ValidateAsync(checks, cancellationToken);
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    internal static async Task ValidateAsync(IEnumerable<IIdentityEmailStartupCheck> checks)
+    private static async Task ValidateAsync(IEnumerable<IIdentityEmailStartupCheck> checks, CancellationToken cancellationToken = default)
     {
-        foreach (var check in checks) await check.ValidateAsync();
+        foreach (var check in checks)
+            await check.ValidateAsync(cancellationToken);
     }
 }

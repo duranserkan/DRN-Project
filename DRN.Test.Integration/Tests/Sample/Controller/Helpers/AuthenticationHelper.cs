@@ -114,6 +114,23 @@ public abstract class AuthenticationHelper
         var link = new Uri(body.Descendants("a").Single().Attribute("href")!.Value);
         using var confirmed = await client.GetAsync(link.PathAndQuery);
         confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
+        if (endpoints.ResetUrl != null)
+            await SetPasswordFromInboxAsync(client, endpoints.Inbox, endpoints.ResetUrl, registerRequest);
+    }
+
+    internal static async Task SetPasswordFromInboxAsync(HttpClient client, MailpitInbox inbox, string resetUrl, RegisterRequest registration)
+    {
+        var summary = await inbox.WaitForMessageAsync(item => item.Subject == "Reset your password" &&
+            item.To.Any(recipient => recipient.Address == registration.Email), TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var message = await inbox.GetMessageAsync(summary.Id);
+        const string prefix = "Please reset your password using the following code: ";
+        message.Html.Should().StartWith(prefix);
+        var code = message.Html[prefix.Length..].Split('.')[0];
+        using var reset = await client.PostAsJsonAsync(resetUrl, new ResetPasswordRequest
+        {
+            Email = registration.Email, NewPassword = registration.Password, ResetCode = code
+        });
+        reset.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     internal static Task<MailpitMessageSummary> WaitForRegistrationEmailAsync(MailpitInbox inbox, string email) =>
@@ -122,4 +139,5 @@ public abstract class AuthenticationHelper
 }
 
 public record AuthenticationEndpoints(MailpitInbox Inbox, string LoginUrl, string RegisterUrl,
-    [property: Sensitive(false, Justification = "Two-factor authentication endpoint URL, not credential material.")] string? TwoFactorAuthUrl = null);
+    [property: Sensitive(false, Justification = "Two-factor authentication endpoint URL, not credential material.")] string? TwoFactorAuthUrl = null,
+    string? ResetUrl = null);

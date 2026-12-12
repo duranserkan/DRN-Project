@@ -18,9 +18,8 @@ public class UserProfileRepository(UserManager<SampleUser> userManager, IUserCla
         try
         {
             // Lock the user row inside the transaction so concurrent phone updates cannot bypass the unchanged-phone check.
-            await context.Database.ExecuteSqlRawAsync(
-                "SELECT 1 FROM sample_identity_context.users WHERE id = {0} FOR NO KEY UPDATE",
-                [user.Id],
+            await context.Database.ExecuteSqlAsync(
+                $"SELECT 1 FROM sample_identity_context.users WHERE id = {user.Id} FOR NO KEY UPDATE",
                 cancellationToken);
 
             var persisted = await context.Users.AsNoTracking()

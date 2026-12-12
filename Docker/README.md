@@ -64,7 +64,7 @@ Choose one stack for each dependency because the stacks share host ports.
 
 | Service | Local address | Username | Password |
 |---|---|---|---|
-| Sample | http://localhost:5998 | Register through the app | Choose during registration |
+| Sample | http://localhost:5998 | Register through the app | Set via emailed code after confirmation |
 | PostgreSQL | localhost:5432, database `drn` | `drn` | `drn` |
 | RabbitMQ management | http://localhost:15672 | `drn` | `drn` |
 | Graylog | http://localhost:9000 | `admin` | `drn` |

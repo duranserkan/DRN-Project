@@ -242,6 +242,17 @@ public class DrnProgramBaseCompositionTests
         }
     }
 
+    [Fact]
+    public void AddDrnHosting_Should_Register_HttpContextAccessor_Without_Identity()
+    {
+        using var settings = SettingsProvider.Development();
+        var services = new ServiceCollection();
+        services.AddDrnHosting(new DrnProgramSwaggerOptions { AddSwagger = false }, settings.Configuration);
+        using var provider = services.BuildServiceProvider();
+
+        provider.GetService<IHttpContextAccessor>().Should().NotBeNull();
+    }
+
     [Theory]
     [DataInlineUnit("mfa")]
     [DataInlineUnit("pwd")]

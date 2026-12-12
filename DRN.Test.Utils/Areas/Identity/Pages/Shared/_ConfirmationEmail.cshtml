@@ -1,9 +1,10 @@
 @using System.Globalization
-@using DRN.Framework.Hosting.Identity
+@using DRN.Framework.Utils.Settings
 @using Microsoft.AspNetCore.Mvc
+@inject IAppSettings Settings
 @model string
 <div lang="@CultureInfo.CurrentUICulture.Name" data-culture="@CultureInfo.CurrentCulture.Name">
-    <p>@IdentityConfirmationTemplate.GetApplicationName(Context)</p>
+    <p>@Settings.ApplicationName</p>
     <a href="@Model">@(CultureInfo.CurrentUICulture.Name == "tr" ? "E-postayı doğrula" : "Confirm email")</a>
     <a href="@Url.Page("/User/Login", new { area = "" })">Login</a>
 </div>

@@ -1,3 +1,5 @@
+using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Hosting.Logging;
 using Microsoft.AspNetCore.Identity;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
@@ -17,7 +19,12 @@ public class LogoutModel(SignInManager<SampleUser> signInManager) : PageModel
     {
         LoginWith2Fa.ResetInvalidCodeAttempts(HttpContext);
         if (User.Identity?.IsAuthenticated ?? false)
+        {
+            var principal = User;
             await signInManager.SignOutAsync();
+            signInManager.LogIdentityEvent(principal, HostingLogEvents.IdentityRevocation, "completed", "sign_out",
+                LogLevel.Information, HttpContext);
+        }
         return RedirectToPage(Get.Page.Root.HomeAnonymous);
     }
 }

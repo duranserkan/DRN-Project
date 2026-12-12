@@ -17,9 +17,6 @@
 
     <ItemGroup>
         <EmbeddedResource Include="Classification/data-classification-rules.json" />
-        <!-- Compile the packaged form as a host override to check its public Razor dependencies. -->
-        <Content Include="../DRN.Framework.Hosting/Areas/Identity/Pages/ResendConfirmationEmail.cshtml"
-                 Link="Areas/Identity/Pages/ResendConfirmationEmail.cshtml" />
     </ItemGroup>
 
 </Project>

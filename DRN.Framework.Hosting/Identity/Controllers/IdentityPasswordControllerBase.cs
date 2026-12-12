@@ -10,7 +10,7 @@ namespace DRN.Framework.Hosting.Identity.Controllers;
 /// <summary>Provides the anonymous password recovery actions.</summary>
 [ApiController]
 public abstract class IdentityPasswordControllerBase<TUser> : ControllerBase
-    where TUser : IdentityUser, new()
+    where TUser : class
 {
     [AllowAnonymous]
     [HttpPost(nameof(Reset))]
@@ -22,7 +22,7 @@ public abstract class IdentityPasswordControllerBase<TUser> : ControllerBase
             return TypedResults.ValidationProblem(new ValidationProblemDetails(ModelState).Errors);
 
         var users = HttpContext.RequestServices.GetRequiredService<UserManager<TUser>>();
-        var result = await IdentityPasswordRecovery.ResetAsync(users, resetRequest.Email, resetRequest.ResetCode, resetRequest.NewPassword);
+        var result = await IdentityPasswordRecovery.ResetAsync(users, resetRequest.Email, resetRequest.ResetCode, resetRequest.NewPassword, HttpContext);
 
         if (!result.Succeeded)
             return IdentityApiHelper.CreateValidationProblem(result);

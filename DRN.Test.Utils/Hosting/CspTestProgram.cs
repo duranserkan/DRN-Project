@@ -24,11 +24,6 @@ public sealed class CspTestProgram : DrnProgramBase<CspTestProgram>, IDrnProgram
         return Task.CompletedTask;
     }
 
-    protected override void ConfigureIdentityRenewal(IServiceCollection services, IAppSettings appSettings)
-    {
-        // This host tests CSP and does not use Identity cookie renewal.
-    }
-
     protected override void ConfigureSwaggerOptions(DrnProgramSwaggerOptions options, IAppSettings appSettings)
     {
         base.ConfigureSwaggerOptions(options, appSettings);

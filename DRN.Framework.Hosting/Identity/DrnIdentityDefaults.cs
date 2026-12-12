@@ -19,8 +19,10 @@ public static class DrnIdentityDefaults
         options.Password.RequiredUniqueChars = 1;
         options.Password.RequireNonAlphanumeric = true;
 
-        options.Lockout.MaxFailedAccessAttempts = 3;
+        options.Lockout.MaxFailedAccessAttempts = 5;
         options.Lockout.AllowedForNewUsers = true;
-        options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(1);
+        options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(5);
+
+        options.Stores.SchemaVersion = IdentitySchemaVersions.Version3;
     }
 }

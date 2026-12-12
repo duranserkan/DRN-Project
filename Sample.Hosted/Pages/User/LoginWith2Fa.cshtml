@@ -15,8 +15,13 @@
         <span asp-validation-for="Login2FaModel.TwoFactorCode" class="text-danger"></span>
     </div>
     <div class="form-group mb-3 form-check text-start">
-        <input asp-for="Login2FaModel.RememberMe" class="form-check-input"/>
+        <input asp-for="Login2FaModel.UseRecoveryCode" class="form-check-input"/>
+        <label asp-for="Login2FaModel.UseRecoveryCode" class="form-check-label"></label>
+    </div>
+    <div class="form-group mb-3 form-check text-start">
+        <input asp-for="Login2FaModel.RememberMe" class="form-check-input" aria-describedby="remember-me-note"/>
         <label asp-for="Login2FaModel.RememberMe" class="form-check-label"></label>
+        <div id="remember-me-note" class="form-text">Applies to authenticator codes only; recovery codes start a session sign-in.</div>
     </div>
     <button type="submit" class="btn btn-primary w-100">Verify</button>
 </form>

@@ -24,7 +24,7 @@ public class ErrorPageRendererTests
             Response = { Body = body, StatusCode = status }
         };
         pageUtils.RenderPageAsync("/Pages/Errors/Server.cshtml",
-            Arg.Is<ServerErrorPageModel>(model => model.RequestId == "error-reference"), context)
+            Arg.Is<Action<ServerErrorPageModel>>(configure => MatchesServerError(configure, status)), context)
             .Returns("<h1>Configured error page</h1>");
 
         await renderer.WriteErrorAsync(context);
@@ -36,7 +36,7 @@ public class ErrorPageRendererTests
         using var reader = new StreamReader(body);
         (await reader.ReadToEndAsync()).Should().Be("<h1>Configured error page</h1>");
         await pageUtils.Received(1).RenderPageAsync("/Pages/Errors/Server.cshtml",
-            Arg.Is<ServerErrorPageModel>(model => model.RequestId == "error-reference"), context);
+            Arg.Is<Action<ServerErrorPageModel>>(configure => MatchesServerError(configure, status)), context);
     }
 
     [Theory]
@@ -102,6 +102,32 @@ public class ErrorPageRendererTests
     }
 
     [Fact]
+    public async Task Bad_Request_Rendering_Should_Use_Configured_Page_Preserve_400_And_Invoke_OnInitialize()
+    {
+        var pageUtils = Substitute.For<IPageUtils>();
+        var renderer = new ErrorPageRenderer(pageUtils,
+            Options.Create(new DrnPageOptions { BadRequestPage = "/Errors/BadRequest" }));
+        await using var body = new MemoryStream();
+        var context = new DefaultHttpContext
+        {
+            TraceIdentifier = "bad-request-reference",
+            Response = { Body = body, StatusCode = StatusCodes.Status400BadRequest }
+        };
+        pageUtils.RenderPageAsync("/Pages/Errors/BadRequest.cshtml",
+                Arg.Is<Action<BadRequestPageModel>>(configure => MatchesBadRequest(configure)), context)
+            .Returns("<h1>Bad request page</h1>");
+
+        await renderer.WriteErrorAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        context.Response.Headers.Location.ToString().Should().BeEmpty();
+        context.Response.Headers.CacheControl.ToString().Should().Contain("no-store");
+        body.Position = 0;
+        using var reader = new StreamReader(body);
+        (await reader.ReadToEndAsync()).Should().Be("<h1>Bad request page</h1>");
+    }
+
+    [Fact]
     public async Task Not_Found_Rendering_Should_Use_Configured_Page_And_Preserve_404()
     {
         var pageUtils = Substitute.For<IPageUtils>();
@@ -114,7 +140,7 @@ public class ErrorPageRendererTests
             Response = { Body = body, StatusCode = StatusCodes.Status404NotFound }
         };
         pageUtils.RenderPageAsync("/Pages/Errors/Missing.cshtml",
-                Arg.Is<NotFoundPageModel>(model => model.RequestId == "not-found-reference"), context)
+                Arg.Is<Action<NotFoundPageModel>>(configure => MatchesNotFound(configure)), context)
             .Returns("<h1>Missing page</h1>");
 
         await renderer.WriteErrorAsync(context);
@@ -125,5 +151,86 @@ public class ErrorPageRendererTests
         body.Position = 0;
         using var reader = new StreamReader(body);
         (await reader.ReadToEndAsync()).Should().Be("<h1>Missing page</h1>");
+    }
+
+    [Fact]
+    public void Error_Page_Models_OnGet_Should_Set_Status_RequestId_And_Invoke_OnInitialize()
+    {
+        var badRequest = new ProbeBadRequestPageModel { PageContext = new() { HttpContext = new DefaultHttpContext { TraceIdentifier = "req-400" } } };
+        badRequest.OnGet();
+        badRequest.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        badRequest.RequestId.Should().Be("req-400");
+        badRequest.Initialized.Should().BeTrue();
+
+        var notFound = new ProbeNotFoundPageModel { PageContext = new() { HttpContext = new DefaultHttpContext { TraceIdentifier = "req-404" } } };
+        notFound.OnGet();
+        notFound.Response.StatusCode.Should().Be(StatusCodes.Status404NotFound);
+        notFound.RequestId.Should().Be("req-404");
+        notFound.Initialized.Should().BeTrue();
+
+        var serverError = new ProbeServerErrorPageModel { PageContext = new() { HttpContext = new DefaultHttpContext { TraceIdentifier = "req-500" } } };
+        serverError.OnGet();
+        serverError.Response.StatusCode.Should().Be(StatusCodes.Status500InternalServerError);
+        serverError.RequestId.Should().Be("req-500");
+        serverError.Initialized.Should().BeTrue();
+    }
+
+    private static bool MatchesServerError(Action<ServerErrorPageModel> configure, int status)
+    {
+        var model = Apply(configure, new ProbeServerErrorPageModel
+        {
+            PageContext = new() { HttpContext = new DefaultHttpContext() }
+        });
+        return model.RequestId == "error-reference" && model.Initialized && model.ObservedStatus == status;
+    }
+
+    private static bool MatchesBadRequest(Action<BadRequestPageModel> configure)
+    {
+        var model = Apply(configure, new ProbeBadRequestPageModel
+        {
+            PageContext = new() { HttpContext = new DefaultHttpContext() }
+        });
+        return model.RequestId == "bad-request-reference" && model.Initialized &&
+               model.Response.StatusCode == StatusCodes.Status400BadRequest;
+    }
+
+    private static bool MatchesNotFound(Action<NotFoundPageModel> configure)
+    {
+        var model = Apply(configure, new ProbeNotFoundPageModel
+        {
+            PageContext = new() { HttpContext = new DefaultHttpContext() }
+        });
+        return model.RequestId == "not-found-reference" && model.Initialized &&
+               model.Response.StatusCode == StatusCodes.Status404NotFound;
+    }
+
+    private static TModel Apply<TBase, TModel>(Action<TBase> configure, TModel model) where TModel : TBase
+    {
+        configure(model);
+        return model;
+    }
+
+    private sealed class ProbeBadRequestPageModel : BadRequestPageModel
+    {
+        public bool Initialized { get; private set; }
+        protected internal override void OnInitialize() => Initialized = true;
+    }
+
+    private sealed class ProbeNotFoundPageModel : NotFoundPageModel
+    {
+        public bool Initialized { get; private set; }
+        protected internal override void OnInitialize() => Initialized = true;
+    }
+
+    private sealed class ProbeServerErrorPageModel : ServerErrorPageModel
+    {
+        public bool Initialized { get; private set; }
+        public int ObservedStatus { get; private set; }
+
+        protected internal override void OnInitialize()
+        {
+            Initialized = true;
+            ObservedStatus = Response.StatusCode;
+        }
     }
 }
