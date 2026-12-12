@@ -18,6 +18,7 @@ public class ConfirmedEmailAuthenticationTests
     [DataInlineUnit(true, false)]
     [DataInlineUnit(false, false)]
     [DataInlineUnit(true, true)]
+    [DataInlineUnit(false, true)]
     public async Task Stamp_Renewal_Should_Reject_Conflicting_Mfa_States_And_Propagate_Host_Failures(
         bool fullRegistration, bool hostFails)
     {

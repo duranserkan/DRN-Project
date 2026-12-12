@@ -54,8 +54,6 @@ public static class DrnIdentityRegistration
             options.User.RequireUniqueEmail = true;
             configure?.Invoke(options);
         });
-        // The renewal hook runs even without confirmed-email or MFA policies.
-        ApplicationCookieStampValidator.Register(services);
 
         // Leave host validators in place, including any additional validators registered before Identity.
         var standard = services.FirstOrDefault(descriptor => descriptor.ServiceType == typeof(IUserValidator<TUser>) &&
@@ -80,7 +78,10 @@ public static class DrnIdentityRegistration
             });
         IdentityEmailDelivery.RegisterResendQueue(services);
         services.AddIdentityEventCapture();
-        return new IdentityBuilder(typeof(TUser), services).AddSignInManager<TSignInManager>();
+        var identity = new IdentityBuilder(typeof(TUser), services).AddSignInManager<TSignInManager>();
+        // AddSignInManager registers the stamp validator that DRN must wrap.
+        ApplicationCookieStampValidator.Register(services);
+        return identity;
     }
 }
 
