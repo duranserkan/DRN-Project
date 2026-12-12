@@ -1123,6 +1123,9 @@ public class IdentityControllersUnitTests
         services.ServiceCollection.AddSingleton(new InitialAdminRegistration(
             new IdentityConfig(), Substitute.For<IUserAdminRepository>(), users));
         var (controller, user, _) = CreateMfaController(services, users);
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        controller.HttpContext.Features.Set<IScopedLog>(log);
         var queue = services.GetRequiredService<RegistrationEmailQueue>();
         users.GetEmailAsync(user).Returns("old@example.com");
         users.IsEmailConfirmedAsync(user).Returns(true);
@@ -1139,7 +1142,9 @@ public class IdentityControllersUnitTests
 
         result.Should().BeOfType<Ok<InfoResponse>>().Which.Value!.Email.Should().Be("old@example.com");
         await users.Received(1).ChangePasswordAsync(user, "old", "new");
-        services.GetRequiredService<IIdentityConfirmationService>().ReceivedCalls().Should().BeEmpty();
+        log.EventReason.Should().Be("password_changed");
+        ((List<object>)log.GetLogs()["AdditionalEvents"]).Should().Contain(
+            new ScopeEvent(HostingLogEvents.IdentityRevocation, "failed", "email_change_dispatch_failed"));
     }
 
     [Theory]

@@ -436,7 +436,7 @@ public class BearerMfaEnforcementTests
         principal.Identity.Should().BeOfType<ClaimsIdentity>();
         var claimsIdentity = (ClaimsIdentity)principal.Identity!;
         claimsIdentity.FindFirst(userIdClaimType).Should().NotBeNull();
-        claimsIdentity.AddClaim(new Claim(customClaimType, mfaClaimValue));
+        claimsIdentity.AddClaim(new Claim(customClaimType, mfaClaimValue, ClaimValueTypes.String, "trusted-issuer"));
         claimsIdentity.AddClaim(new Claim(customClaimType, unrelatedClaimValue));
         claimsIdentity.AddClaim(new Claim("auth_time", "1700000000", ClaimValueTypes.Integer64, "trusted-issuer"));
 

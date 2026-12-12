@@ -130,6 +130,11 @@ public class EnableAuthenticator(SignInManager<SampleUser> signInManager, UserMa
         if (AuthenticatorEnabled) return Page();
 
         var (result, unformattedKey) = await IdentityMfaPolicy.GetOrCreateAuthenticatorKeyAsync(HttpContext, signInManager, user);
+        if (!result.Succeeded && result.Errors.Any(error => error.Code == userManager.ErrorDescriber.InvalidToken().Code))
+        {
+            await signInManager.SignOutAsync();
+            return RedirectToPage(Get.Page.User.Login);
+        }
         if (!result.Succeeded || unformattedKey == null)
             return StatusCode(StatusCodes.Status503ServiceUnavailable);
 

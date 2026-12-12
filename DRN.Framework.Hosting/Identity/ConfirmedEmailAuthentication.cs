@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
+using DRN.Framework.Hosting.Auth;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Authentication;
@@ -111,11 +112,22 @@ internal sealed class ApplicationCookieStampValidator(
         var features = context.HttpContext.Features;
         if (features.Get<ValidatedCookie>()?.Matches(context) == true) return;
 
+        var issued = context.Principal;
+        var pending = context.Options.Events is IdentityApplicationCookieEvents { EnforceFixedMfaDeadline: true } &&
+                      issued != null && MfaPrincipal.IsRestricted(issued)
+            ? new ClaimsPrincipal(issued.Identities.Select(identity => identity.Clone()))
+            : null;
         var previous = features.Get<CookieValidatePrincipalContext>();
         features.Set(context);
         try
         {
             await inner.ValidateAsync(context);
+            // Identity can rebuild the principal without an OnRefreshingPrincipal hook.
+            // Restore evidence only on a successful stamp renewal, before host callbacks run.
+            if (pending != null && context.ShouldRenew && context.Principal is { } renewed &&
+                !ReferenceEquals(issued, renewed) && !MfaPrincipal.IsRestricted(renewed) &&
+                !MfaClaimPreservation.Preserve(pending, renewed, context.HttpContext.RequestServices.GetRequiredService<AuthenticationClaimConfig>()))
+                context.RejectPrincipal();
         }
         finally
         {
@@ -263,15 +275,26 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
             http.Items.Remove(ExplicitCookieWriteKey);
         CaptureIssuedPrincipal?.Invoke(context);
         var restricted = EnforceFixedMfaDeadline && MfaPrincipal.IsRestricted(context.Principal);
+        var claims = restricted ? http.RequestServices.GetRequiredService<AuthenticationClaimConfig>() : null;
+        var subject = claims == null ? null : IdentityMfaPolicy.AccountSubject(context.Principal!, claims);
+        var pendingState = restricted ? PendingState(context.Principal) : null;
         var fixedDeadline = restricted && context.Properties.AllowRefresh == false;
+        var expires = context.Properties.ExpiresUtc;
+        var issued = context.Properties.IssuedUtc;
         try
         {
             await base.ValidatePrincipal(context);
-            // A stamp refresh or a host callback must never turn a pending ticket into a normal login.
-            if (restricted && !MfaPrincipal.IsRestricted(context.Principal))
+            if (claims != null && context.Principal is { } validated &&
+                (pendingState == null || pendingState != PendingState(validated) ||
+                 !IdentityMfaPolicy.SameAccount(subject, IdentityMfaPolicy.AccountSubject(validated, claims))))
                 context.RejectPrincipal();
             if (fixedDeadline)
+            {
+                context.Properties.AllowRefresh = false;
+                context.Properties.IssuedUtc = issued;
+                context.Properties.ExpiresUtc = expires;
                 context.ShouldRenew = false;
+            }
 
             http.Items.Remove(DeferredSlidingRenewalKey, out var deferredProperties);
 
@@ -318,6 +341,14 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
             http.Items.Remove(SlidingCheckRanKey);
             ClearIssuedPrincipal?.Invoke(http);
         }
+    }
+
+    private static string? PendingState(ClaimsPrincipal? principal)
+    {
+        var setup = MfaPrincipal.HasState(principal, MfaClaimValues.MfaSetupRequired);
+        var challenge = MfaPrincipal.HasState(principal, MfaClaimValues.MfaInProgress);
+        if (setup == challenge) return null;
+        return setup ? MfaClaimValues.MfaSetupRequired : MfaClaimValues.MfaInProgress;
     }
 
     internal static async Task SignOutApplicationLocallyAsync(HttpContext http) =>

@@ -109,6 +109,44 @@ public class MfaAuthorizationResultHandlerTests
     }
 
     [Theory]
+    [DataInlineUnit("scope")]
+    [DataInlineUnit("logger")]
+    [DataInlineUnit("abort")]
+    public async Task Audit_Should_Isolate_Capture_Failures_And_Respect_Request_Cancellation(DrnTestContextUnit context, string failure)
+    {
+        var scope = Substitute.For<IScopedLog>();
+        var logger = new AuditLogger();
+        if (failure == "scope")
+            scope.WithEvent(Arg.Any<ScopeEvent>()).Returns(_ => throw new InvalidOperationException());
+        if (failure == "abort")
+            scope.WithEvent(Arg.Any<ScopeEvent>()).Returns(_ => throw new OperationCanceledException());
+        context.ServiceCollection.AddSingleton(scope);
+        context.ServiceCollection.AddSingleton<ILogger<MfaEnforcingAuthorizationMiddlewareResultHandler>>(_ =>
+            failure == "logger" ? throw new InvalidOperationException() : logger);
+        context.ServiceCollection.AddAuthentication("Test")
+            .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("Test", _ => { });
+        var http = new DefaultHttpContext { RequestServices = context.BuildServiceProvider() };
+        var options = EnforcedOptions();
+        var handler = new MfaEnforcingAuthorizationMiddlewareResultHandler(Options.Create(options));
+        Func<Task> handle = () => handler.HandleAsync(_ => Task.CompletedTask, http, options.DefaultPolicy, PolicyAuthorizationResult.Forbid());
+
+        if (failure == "abort")
+        {
+            http.RequestAborted = new CancellationToken(true);
+            await handle.Should().ThrowAsync<OperationCanceledException>();
+            return;
+        }
+
+        await handle();
+
+        http.Response.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+        scope.Received(1).WithEvent(Arg.Is<ScopeEvent>(item => item.Outcome == "forbid"));
+        scope.Received(1).Add("IdentityAuditCaptureUnavailable", true);
+        scope.Received(1).AddWarning(Arg.Any<string>());
+        if (failure == "scope") logger.Events.Should().ContainSingle();
+    }
+
+    [Theory]
     [DataInlineUnit]
     public async Task Failed_Authorization_Should_Be_Delegated_And_Audited_Without_A_TraceId(DrnTestContextUnit context)
     {

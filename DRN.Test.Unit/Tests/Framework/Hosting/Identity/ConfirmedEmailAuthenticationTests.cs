@@ -15,6 +15,65 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 public class ConfirmedEmailAuthenticationTests
 {
     [Theory]
+    [DataInlineUnit(MfaClaimValues.MfaSetupRequired, "renew")]
+    [DataInlineUnit(MfaClaimValues.MfaInProgress, "renew")]
+    [DataInlineUnit(MfaClaimValues.MfaSetupRequired, "stale")]
+    [DataInlineUnit(MfaClaimValues.MfaSetupRequired, "other-account")]
+    [DataInlineUnit(MfaClaimValues.MfaSetupRequired, "switch-state")]
+    public async Task Stamp_Validation_Without_A_Renewal_Hook_Should_Preserve_Only_The_Issued_Restriction(string state, string scenario)
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddIdentityApiEndpoints<IdentityUser>();
+        var validator = Substitute.For<ISecurityStampValidator>();
+        validator.ValidateAsync(Arg.Any<CookieValidatePrincipalContext>()).Returns(call =>
+        {
+            var context = call.Arg<CookieValidatePrincipalContext>();
+            if (scenario == "stale")
+                context.RejectPrincipal();
+            else
+            {
+                var subject = new Claim(ClaimTypes.NameIdentifier, scenario == "other-account" ? "other" : "user");
+                context.ReplacePrincipal(new ClaimsPrincipal(new ClaimsIdentity([subject], context.Scheme.Name)));
+                context.Properties.ExpiresUtc = DateTimeOffset.UtcNow.AddHours(1);
+                context.ShouldRenew = true;
+            }
+            return Task.CompletedTask;
+        });
+        services.AddSingleton(validator);
+        services.AddDrnIdentityMfaPolicies();
+        services.ConfigureApplicationCookie(options => options.Events.OnValidatePrincipal = context =>
+        {
+            if (scenario == "switch-state")
+                context.ReplacePrincipal(new ClaimsPrincipal(new ClaimsIdentity([
+                    new Claim(ClaimTypes.NameIdentifier, "user"),
+                    new Claim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaInProgress)
+                ], context.Scheme.Name)));
+            return Task.CompletedTask;
+        });
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var scheme = new AuthenticationScheme(IdentityConstants.ApplicationScheme, null, typeof(CookieAuthenticationHandler));
+        var options = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme.Name);
+        var identity = new ClaimsIdentity([
+            new Claim(ClaimTypes.NameIdentifier, "user"), new Claim(ClaimTypes.AuthenticationMethod, state)
+        ], scheme.Name);
+        var properties = new AuthenticationProperties { AllowRefresh = false, ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(5) };
+        var deadline = properties.ExpiresUtc;
+        var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), properties, scheme.Name);
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        var validation = new CookieValidatePrincipalContext(http, scheme, options, ticket);
+
+        await options.Events.ValidatePrincipal(validation);
+
+        await validator.Received(1).ValidateAsync(validation);
+        validation.ShouldRenew.Should().BeFalse();
+        validation.Properties.ExpiresUtc.Should().Be(deadline);
+        if (scenario == "renew") MfaPrincipal.HasState(validation.Principal, state).Should().BeTrue();
+        else validation.Principal.Should().BeNull();
+    }
+
+    [Theory]
     [DataInlineUnit("before-mfa", false)]
     [DataInlineUnit("after-mfa", false)]
     [DataInlineUnit("mfa-only", false)]

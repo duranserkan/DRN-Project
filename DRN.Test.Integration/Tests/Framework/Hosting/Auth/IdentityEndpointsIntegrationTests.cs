@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
+using DRN.Framework.EntityFramework.Context.Identity;
 using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Controllers;
@@ -166,11 +167,23 @@ public class IdentityEndpointsIntegrationTests
     [DataInline]
     public async Task Concurrent_Email_Changes_Should_Commit_Both_Identifiers_For_Only_One_Account(DrnTestContext context)
     {
-        using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
-        var application = context.ApplicationContext.GetCreatedApplication<SampleProgram>()!;
+        var destination = CredentialsProvider.GenerateCredentials().EmailAddress;
+        var bothValidated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var arrivals = 0;
+        async Task BeforeSaveAsync(SampleUser user, CancellationToken cancellationToken)
+        {
+            if (user.Email != destination) return;
+            if (Interlocked.Increment(ref arrivals) == 2) bothValidated.TrySetResult();
+            await bothValidated.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+        }
+
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
+            services.Replace(ServiceDescriptor.Scoped<IUserStore<SampleUser>>(provider => new ConcurrentEmailStore(
+                provider.GetRequiredService<SampleIdentityContext>(), provider.GetRequiredService<IIdentityMfaSecretProtector>(), BeforeSaveAsync)))));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        using var client = application.CreateClient();
         using var seed = application.Services.CreateScope();
         var users = seed.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
-        var destination = CredentialsProvider.GenerateCredentials().EmailAddress;
         var route = Get.Endpoint.User.Identity.RegisterController.ConfirmEmail.RoutePattern!;
         async Task<(SampleUser Account, string Link)> CreateLinkAsync()
         {
@@ -187,6 +200,7 @@ public class IdentityEndpointsIntegrationTests
         var responses = await Task.WhenAll(client.GetAsync(first.Link), client.GetAsync(second.Link));
         using var firstResponse = responses[0];
         using var secondResponse = responses[1];
+        arrivals.Should().Be(2);
         responses.Select(response => response.StatusCode).Should().BeEquivalentTo([HttpStatusCode.OK, HttpStatusCode.Unauthorized]);
         using var verify = application.Services.CreateScope();
         var persisted = verify.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
@@ -196,6 +210,18 @@ public class IdentityEndpointsIntegrationTests
             current.Email.Should().Be(response.IsSuccessStatusCode ? destination : account.Email);
             current.UserName.Should().Be(current.Email);
             current.EmailConfirmed.Should().BeTrue();
+        }
+    }
+
+    private sealed class ConcurrentEmailStore(SampleIdentityContext context, IIdentityMfaSecretProtector protector,
+        Func<SampleUser, CancellationToken, Task> beforeSave)
+        : DrnProtectedUserStore<SampleUser, IdentityRole, SampleIdentityContext, string>(context, protector)
+    {
+        public override async Task<IdentityResult> UpdateAsync(SampleUser user, CancellationToken cancellationToken = default)
+        {
+            // ChangeEmailAsync has validated both identifiers. Hold the first writer until the second reaches the store.
+            await beforeSave(user, cancellationToken);
+            return await base.UpdateAsync(user, cancellationToken);
         }
     }
 

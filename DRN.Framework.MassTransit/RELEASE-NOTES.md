@@ -2,11 +2,9 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ## Version 0.11.0
 
-Aligned with DRN Framework 0.11.0.
-
 ### Breaking Changes
 
-*   **Target framework**: Requires .NET 11.
+- Requires .NET 11, in line with DRN Framework 0.11.0.
 
 ## Version 0.10.0
 

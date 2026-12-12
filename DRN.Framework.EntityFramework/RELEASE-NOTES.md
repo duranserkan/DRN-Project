@@ -4,25 +4,26 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### Breaking Changes
 
-*   **Target framework**: Requires .NET 11.
-*   **Recovery codes**. Protected Identity stores reject previously issued plaintext recovery codes. Users must generate new codes after upgrading. Confirm access to another factor before the upgrade.
-*   **Unique email**. Resolve duplicate normalized email addresses before migrating `DrnContextIdentity`. The unique `EmailIndex` prevents concurrent registrations from sharing an address.
-*   **Context options attributes**: `DrnContextDefaultsAttribute` and `DrnContextPerformanceDefaultsAttribute` are now sealed (derive custom attributes from `NpgsqlDbContextOptionsAttribute` or `NpgsqlPerformanceSettingsAttribute`). All four options attributes use `AllowMultiple = false`, so derived declarations replace inherited ones of the same type and duplicate instances throw `ConfigurationException`.
-*   **Transitive analyzers**: SharedKernel classification errors (`DRNCLASSIFICATION*`) and persistence convention warnings (`DRNPERSISTENCE*`, `DRNREPOSITORY*`, `DRNSTRUCTURE*`, `DRNOWNERSHIP*`) apply transitively to EF projects. See SharedKernel `CONVENTIONS.md` and `CONVENTION-DIAGNOSTICS.md`.
-*   **Identity schema version 3 or newer** is required by `DrnContextIdentity` (and enforced by `AddDrnEntityFrameworkStores<TContext>()`). Migrate existing databases to add `user_passkeys`. Check `users.phone_number` (256 characters) and the `user_tokens` and `user_logins` key columns (128 characters) before narrowing them. If oversized values exist, keep affected columns as unrestricted `text` in the model and regenerate the unapplied migration and snapshot. Never truncate external login keys. Rolling back drops `user_passkeys` and any stored passkey credentials.
+- Requires .NET 11.
+- **Identity schema.** `DrnContextIdentity` requires Identity schema v3 or later. Resolve duplicate normalized emails before adding the unique `EmailIndex`. Migrate to add `user_passkeys`. Rolling back drops stored passkeys.
+- **Column widths.** Check phone numbers (256 characters) and login and token keys (128) before [applying the migration](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.EntityFramework/README.md#identity-naming-conventions). Keep oversized columns as unrestricted `text` and regenerate the unapplied migration and snapshot. Never truncate login keys.
+- **Recovery codes.** Verify authenticator access before switching to protected stores. Existing authenticator keys work, but users must replace plaintext recovery codes after upgrading.
+- **Context options.** `DrnContextDefaultsAttribute` and `DrnContextPerformanceDefaultsAttribute` are sealed. Derive custom attributes from `NpgsqlDbContextOptionsAttribute` or `NpgsqlPerformanceSettingsAttribute`. Each type can appear only once. A derived declaration replaces the inherited one. Duplicate instances throw `ConfigurationException`.
+- **Build checks.** SharedKernel checks data classification and persistence conventions transitively. Apply a custom options attribute directly to each concrete DRN context (`DRNPERSISTENCE009`).
 
 ### New Features
 
-*   **Protected Identity stores**. Use `AddDrnEntityFrameworkStores<TContext>()` to encrypt authenticator keys, hash recovery codes and discard failed staged writes. Register `IAppSecuritySettings` in standalone hosts. Keep `DrnAppFeatures:SeedKey` stable across all processes that share the Identity database.
-*   **Convention persistence metadata**: Added `SourceKnownPersistenceAttribute` to declare context entity inclusion or exclusion for convention analysis without changing the EF model.
+- `AddDrnEntityFrameworkStores<TContext>()` encrypts authenticator keys, hashes recovery codes and supports atomic account and token updates. Register `IAppSecuritySettings` in standalone hosts. Keep `DrnAppFeatures:SeedKey` stable across processes.
+- Use `[SourceKnownPersistence]` to include or exclude entities in convention checks without changing the EF model.
 
 ### Changed
 
-*   **PostgreSQL defaults**: Updated Npgsql context defaults to PostgreSQL 19.0. Set `PostgreSql:CompatibilityMajorVersion` for DI-configured contexts, set `PostgreSql__CompatibilityMajorVersion` in the environment for design-time `dotnet ef` parity, or override `SetPostgresVersion` in a custom `NpgsqlDbContextOptionsAttribute` when targeting older PostgreSQL servers.
+- Npgsql now targets PostgreSQL 19 by default. For older servers, set `PostgreSql:CompatibilityMajorVersion` at runtime and `PostgreSql__CompatibilityMajorVersion` for design-time tools.
 
 ### Bug Fixes
 
-*   **Migration scaffolding**: Uses the project's `RootNamespace` to resolve migration namespaces when it differs from the assembly name.
+- Migration scaffolding respects `RootNamespace` when it differs from the assembly name.
+- Protected stores return Identity errors for concurrent duplicate email or username writes against PostgreSQL's `EmailIndex` or `UserNameIndex`.
 
 ## Version 0.10.0
 

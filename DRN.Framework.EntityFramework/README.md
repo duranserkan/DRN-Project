@@ -14,9 +14,9 @@
 
 > Convention-based Entity Framework Core integration with automatic configuration, migrations, and Source-Known entity lifecycle support.
 
-SharedKernel classification analyzers apply transitively to public readable model properties. Classify application model properties with the SharedKernel diagnostic attributes where required.
+SharedKernel checks public readable model properties for [data classification](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md#compile-time-classification).
 
-[SourceKnown conventions](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/CONVENTIONS.md) require concrete application-owned EF contexts to implement `IDrnContext`, directly or through inheritance. See [DRNPERSISTENCE007](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/CONVENTION-DIAGNOSTICS.md#drnpersistence007-implement-the-application-persistence-context-contract) for specialized-context exceptions and validation limits. [SourceKnownPersistenceAttribute](#sourceknownpersistenceattribute) describes context membership for analysis without changing the EF model. Attribute-only mapping and multiple contexts per entity remain supported. See [editable assistance](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/SCAFFOLDING.md) for optional scaffolding.
+[DRN conventions](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/CONVENTIONS.md) require concrete application contexts to implement `IDrnContext`. See [specialized contexts](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/CONVENTION-DIAGNOSTICS.md#drnpersistence007-implement-the-application-persistence-context-contract) and [scaffolding](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/SCAFFOLDING.md).
 
 ## Features
 
@@ -210,14 +210,9 @@ Scan the repository assembly with `AddServicesWithAttributes` too if it differs 
 
 ## Identity System
 
-The framework uses a database-optimized internal identifier and exposes `Guid EntityId` for external use. `SourceKnownEntityId` supports domain and repository identity operations. Do not expose it in public contracts.
+Use `Guid EntityId` for routes and external lookups. Map it to `Id` in public `*Request` and `*Response` contracts. Keep numeric keys and `SourceKnownEntityId` within the domain and infrastructure. Never return entities or internal `Dto` types from public APIs or in Contract messages.
 
-> [!IMPORTANT]
-> **External Identity Rule**: Always use `Guid EntityId` (mapped as `Id` in internal DTOs and explicit Contract responses) for public contracts, API route parameters, and external lookups. Internal numeric IDs must never be exposed outside domain and infrastructure boundaries.
->
-> **Entity and DTO Exposure Prohibition**: Never expose entities or internal `Dto` types through public APIs or Contract messages. Map to explicit Contract `*Request` and `*Response` models instead. Entities are only permitted in Razor Pages (Internal UI).
-
-The internal `long` is the database key used for indexes and joins. External IDs are validated against the expected entity type and application partition. Secure IDs reduce predictability but do not replace authorization or rate limiting.
+Repositories validate external IDs against the entity type and application partition. Secure IDs still require authorization and rate limiting.
 
 ## DrnContext
 
@@ -231,17 +226,7 @@ Derive from `DrnContext<TContext>` and provide both constructors shown in the be
 
 ### Standard Attributes (Inherited)
 
-Every `DrnContext` inherits registration, provider, and performance defaults. Concrete, closed DRN contexts must directly apply a custom `NpgsqlDbContextOptionsAttribute` descendant to satisfy DRNPERSISTENCE009. Inherited attributes and framework defaults do not satisfy this declaration requirement. The custom attribute can retain all defaults without overrides. Customize database and performance settings with attributes derived from `NpgsqlDbContextOptionsAttribute` or `NpgsqlPerformanceSettingsAttribute`. Service registration is inherited and should not be reapplied.
-
-```csharp
-// The base class defines these defaults:
-[DrnContextServiceRegistration, DrnContextDefaults, DrnContextPerformanceDefaults]
-public abstract class DrnContext<TContext> : DbContext, IDrnContext<TContext> 
-    where TContext : DrnContext<TContext>, new()
-{
-    // ...
-}
-```
+`DrnContext` inherits the defaults below. Keep the inherited registration and apply a [custom options attribute](#quickstart-beginner) directly to each concrete, closed context, even when you keep all defaults.
 
 | Attribute | Description |
 | --- | --- |
@@ -330,11 +315,14 @@ See [EF Core Data Seeding Guidance](https://learn.microsoft.com/en-us/ef/core/mo
 | `AspNetUserTokens` | `user_tokens` |
 | `AspNetUserPasskeys` | `user_passkeys` |
 
-`DrnContextIdentity<TContext, TUser>` implements `IDrnContextIdentity` (which extends `IDrnContext`) and requires the current ASP.NET Core Identity schema (`IdentitySchemaVersions.Version3` or newer). It requires the same two constructors as `DrnContext`. Unlike `DrnContext`, it does not inherit `DrnContextPerformanceDefaults`.
+`DrnContextIdentity` implements `IDrnContextIdentity` and requires the same two constructors as `DrnContext`. It omits `DrnContextPerformanceDefaults` and requires `IdentitySchemaVersions.Version3` or later.
 
-The Sample and Nexus `UpgradeIdentityV3` migrations add `user_passkeys` and narrow five columns. Before applying either migration, manually check that `users.phone_number` fits 256 characters and that `user_tokens.name`, `user_tokens.login_provider`, `user_logins.provider_key` and `user_logins.login_provider` each fit 128 characters.
+Before migrating an existing database, back it up and check the following.
 
-If any values are too long, back up the database. Keep each affected property mapped to PostgreSQL `text` with no maximum length in the application model. Regenerate the unapplied migration and snapshot from the previous schema. Verify the remaining column widths before applying the migration. Never truncate external login keys or provider names. They identify linked accounts. Rolling back after the upgrade drops `user_passkeys` and any stored passkey credentials.
+- Resolve duplicate non-null `users.normalized_email` values before adding the unique index. Custom contexts must also enforce unique normalized emails for email login.
+- Check `users.phone_number` against the 256-character limit. Check `user_tokens.name`, `user_tokens.login_provider`, `user_logins.provider_key` and `user_logins.login_provider` against the 128-character limit.
+- For oversized values, map the affected columns to unrestricted PostgreSQL `text` and regenerate the unapplied migration and snapshot. Never truncate provider names or login keys.
+- The v3 migration adds `user_passkeys`. Rolling it back deletes stored passkeys.
 
 ### Protected Identity Stores (`AddDrnEntityFrameworkStores`)
 
@@ -342,15 +330,17 @@ Call `AddDrnEntityFrameworkStores<TContext>()` from `DRN.Framework.EntityFramewo
 
 ```csharp
 using DRN.Framework.EntityFramework.Context.Identity;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.DependencyInjection;
 
 services.AddIdentityCore<AppUser>()
     .AddRoles<IdentityRole>()
     .AddDrnEntityFrameworkStores<AppIdentityContext>();
 ```
 
-This registration replaces the default EF Identity store and preserves custom stores. The protected stores implement `IStagedIdentityStore<TUser>` for atomic account and token updates and discard failed staged writes. They encrypt authenticator keys and hash recovery codes. Standalone hosts must register `IAppSecuritySettings` with the store's key material. Keep `DrnAppFeatures:SeedKey` private, stable and identical across processes. Changing it makes existing protected keys and codes unusable.
+Registration replaces the default EF user store and preserves custom stores. DRN stores implement `IStagedIdentityStore<TUser>` for atomic account and token updates. They encrypt authenticator keys and hash recovery codes.
 
-`DrnContextIdentity` requires a unique index on `users.normalized_email`. Resolve duplicate non-null normalized addresses before applying the Sample or Nexus migration. Custom contexts must enforce the same uniqueness for email login.
+Standalone hosts must register `IAppSecuritySettings`. Keep `DrnAppFeatures:SeedKey` private, stable and identical across processes. Changing it invalidates protected keys and codes.
 
 When upgrading, verify access to an authenticator first. Existing authenticator keys remain readable. Plaintext recovery codes no longer work or count toward the remaining total. Generate new codes after the upgrade.
 
@@ -789,15 +779,13 @@ public class MyDbContextHighThroughputOptions : NpgsqlPerformanceSettingsAttribu
 
 ### SourceKnownPersistenceAttribute
 
-`SourceKnownPersistenceAttribute` (`DRN.Framework.EntityFramework.Attributes`) is a compile-time, analysis-only attribute applied to a `DbContext` or `IDrnContext` class. It records explicit entity membership evidence for convention analyzers and IDE refactorings. It is never read at runtime and does not add, map, or ignore entities in EF Core's model. The attribute allows multiple declarations (`AllowMultiple = true`) and is not inherited by derived contexts (`Inherited = false`).
+Apply `[SourceKnownPersistence]` to a `DbContext` or `IDrnContext` class when analyzers or IDE refactorings cannot infer entity membership. It leaves the EF model unchanged. You can repeat it on a context. Derived contexts do not inherit it.
 
 | Member | Type / Default | Purpose |
 |---|---|---|
 | `Entity` | `Type` (constructor) | Concrete, closed entity type whose membership is declared. |
 | `Inclusion` | `SourceKnownPersistenceInclusion` (`Include` default) | `Include` declares membership evidence. `Exclude` declares intentional exclusion from the context. |
 | `Reason` | `string?` (`null`) | Optional note documenting why the entity is included or excluded. |
-
-Use the attribute when an analyzer or IDE refactoring needs additional evidence of the configured EF model.
 
 - **Include** a same-subdomain child entity mapped through its aggregate, or an entity whose fluent mapping the tooling cannot infer. This records membership while keeping child entities behind their aggregate as required by `DRNPERSISTENCE008`.
 - **Custom sets.** `DRNPERSISTENCE005` and `DRNREPOSITORY004` already recognize a property whose type derives from `DbSet<T>`. If that property is the only membership evidence, add `Include` when using the optional entity configuration or repository pair refactoring. Both look for an exact `DbSet<T>` property or explicit inclusion.
@@ -904,7 +892,7 @@ Startup rejects pending model changes in every environment unless the prototype 
 
 ### Non-Development (Production/Staging)
 
-The framework calls `appSettings.GetRequiredConnectionString(contextName)`. Supply `ConnectionStrings:{ContextName}` through configuration; the password below is a placeholder:
+Supply `ConnectionStrings:{ContextName}` through configuration. Replace `<password>` with the database secret.
 
 ```json
 {
@@ -933,8 +921,6 @@ The framework calls `appSettings.GetRequiredConnectionString(contextName)`. Supp
   }
 }
 ```
-
-`AutoMigrateDevelopment` defaults to `true`; `AutoMigrateStaging` defaults to `false`. Enable staging migration only when the deployment should apply migrations at startup. Otherwise, apply them through your deployment process.
 
 ---
 
@@ -1115,18 +1101,7 @@ These keys are under `DrnDevelopmentSettings`:
 
 ### Testcontainers Defaults
 
-When using `LaunchExternalDependencies` or `ContainerContext`, these PostgreSQL values are used:
-
-| Property | Default | Notes |
-|----------|---------|-------|
-| `DefaultPassword` | `"drn"` | Container password |
-| `DefaultImage` | `"postgres"` | Docker image |
-| `DefaultVersion` | `"19.0-alpine3.25"` | Image tag |
-| `DefaultDigest` | `"sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54"` | Immutable image index digest |
-| `Database` | `"drn"` | Container database |
-| `Username` | `"drn"` | Container user |
-
-The default image/tag pair is resolved with `DefaultDigest`. Custom image tags remain tag-based unless `Digest` is set explicitly.
+`LaunchExternalDependenciesAsync` and `ContainerContext` use the [Testing package's PostgreSQL defaults](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Testing/README.md#container-defaults). Set `Digest` to pin a custom image or tag.
 
 The complete [prototype conditions](#prototype-mode) apply regardless of how the Development connection is supplied.
 

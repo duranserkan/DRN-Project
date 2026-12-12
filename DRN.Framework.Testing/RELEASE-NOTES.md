@@ -4,18 +4,18 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### Breaking Changes
 
-*   **Target framework**: Requires .NET 11.
-*   **Diagnostic classification**: Transitive SharedKernel classification analyzers apply to test models, requiring annotations on matching properties. Test credentials and container connection strings now carry explicit classifications (including `[Personal]` for usernames) and are redacted in logs.
+- Requires .NET 11.
+- SharedKernel now checks test models for unclassified properties. Mark personal data with `[Personal]` and secrets with `[Sensitive]`. DRN scoped logs redact test credentials and container connection strings.
+- The default PostgreSQL image is now `19.0-alpine3.25`. Recreate disposable PostgreSQL 18 containers when using `Reuse = true`. To keep existing data, [migrate the cluster](https://github.com/duranserkan/DRN-Project/blob/master/Docker/README.md#existing-data-and-migration) before reusing its storage.
 
 ### New Features
 
-*   **Mailpit**: Provides an opt-in isolated SMTP inbox with typed sender and recipient addresses, `WaitForMessageAsync` polling, message bodies, and deletion. Inbox reads use a direct connection with a ten-second HTTP timeout and return an empty recipient list for Bcc-only mail. Development hosts can launch a reusable loopback inbox. The Development launcher defaults a blank sender to `noreply@localhost`, and explicit test inboxes supply the same address.
+- Start an isolated Mailpit inbox with `ContainerContext.Mailpit.StartAsync()`. Use `WaitForMessageAsync` to wait for delivery, then read or clear messages. Development hosts can reuse an inbox through `LaunchExternalDependenciesAsync`.
 
 ### Changed
 
-*   **Container settings**: Container settings capture process defaults at construction. Blank instance image names and versions use those defaults, and PostgreSQL clones preserve the original image pin. Invalid OCI image digests fail before launch.
-*   **Container defaults**: Updated digest-pinned default images to PostgreSQL `19.0-alpine3.25` and RabbitMQ `4.4.1-management-alpine`.
-    Recreate disposable PostgreSQL 18 development containers when using `Reuse = true`. To keep data, migrate the PostgreSQL 18 cluster before attaching storage to PostgreSQL 19. See the [container upgrade instructions](https://github.com/duranserkan/DRN-Project/blob/master/Docker/README.md#existing-data-and-migration).
+- RabbitMQ now defaults to `4.4.1-management-alpine`.
+- Blank image names and tags use the defaults in effect when you created the settings. PostgreSQL clones retain the original image pin. Invalid digests fail before launch.
 
 ## Version 0.10.0
 

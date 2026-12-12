@@ -118,22 +118,47 @@ public sealed class MfaEnforcingAuthorizationMiddlewareResultHandler(
             outcome = "forbid";
         }
 
+        IScopedLog? scopedLog = null;
+        string? traceId = null;
+        string? correlationId = null;
+        var captureFailed = false;
+        bool IsCaptureFailure(Exception error) => error is not OperationCanceledException || !context.RequestAborted.IsCancellationRequested;
+
         try
         {
-            var scopedLog = context.RequestServices.GetService<IScopedLog>();
+            scopedLog = context.Features.Get<IScopedLog>() ?? context.RequestServices.GetService<IScopedLog>();
             scopedLog?.WithEvent(new ScopeEvent(eventId, outcome, reason));
+        }
+        catch (Exception error) when (IsCaptureFailure(error))
+        {
+            captureFailed = true;
+        }
+
+        try
+        {
+            traceId = scopedLog?.TraceId;
+            correlationId = scopedLog?.CorrelationId;
+        }
+        catch (Exception error) when (IsCaptureFailure(error))
+        {
+            captureFailed = true;
+        }
+
+        try
+        {
             var logger = context.RequestServices.GetService<ILogger<MfaEnforcingAuthorizationMiddlewareResultHandler>>();
             if (logger != null && logger.IsEnabled(LogLevel.Information))
                 logger.LogInformation(eventId, "Authorization decision {EventOutcome} ({EventReason}); trace {TraceId}; correlation {CorrelationId}",
-                    outcome, reason, scopedLog?.TraceId, scopedLog?.CorrelationId);
+                    outcome, reason, traceId, correlationId);
         }
-        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        catch (Exception error) when (IsCaptureFailure(error))
         {
-            throw;
+            captureFailed = true;
         }
-        catch (Exception)
+        finally
         {
-            // A diagnostic provider must not replace the authorization response.
+            if (captureFailed && (scopedLog ?? AuthAuditLogging.TryGetScopedLog(context)) is { } log)
+                AuthAuditLogging.TryMarkCaptureUnavailable(log, context.RequestAborted);
         }
     }
 }

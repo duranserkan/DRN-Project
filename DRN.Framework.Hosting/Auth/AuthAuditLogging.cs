@@ -166,12 +166,14 @@ public static class AuthAuditLogging
             ? traceId.ToString()
             : null;
 
-    private static void TryMarkCaptureUnavailable(IScopedLog scopedLog)
+    internal static void TryMarkCaptureUnavailable(IScopedLog scopedLog, CancellationToken requestAborted = default)
     {
         try { scopedLog.Add("IdentityAuditCaptureUnavailable", true); }
+        catch (OperationCanceledException) when (requestAborted.IsCancellationRequested) { throw; }
         catch (Exception) { /* Best-effort diagnostic marker; ignore sink failures. */ }
 
         try { scopedLog.AddWarning("Authentication audit capture on the request scope failed."); }
+        catch (OperationCanceledException) when (requestAborted.IsCancellationRequested) { throw; }
         catch (Exception) { /* Best-effort diagnostic warning; ignore sink failures. */ }
     }
 }

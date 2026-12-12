@@ -59,7 +59,7 @@ public class CookieMfaRenewalTests
         var principal = await signInManager.CreateUserPrincipalAsync(user);
         principal.HasClaim(config.Mfa.ClaimType, config.Mfa.ClaimValue).Should().BeFalse();
         var identity = (ClaimsIdentity)principal.Identity!;
-        identity.AddClaim(new Claim(config.Mfa.ClaimType, config.Mfa.ClaimValue));
+        identity.AddClaim(new Claim(config.Mfa.ClaimType, config.Mfa.ClaimValue, ClaimValueTypes.String, "trusted-issuer"));
         identity.AddClaim(new Claim(config.Mfa.ClaimType, "admin"));
         identity.AddClaim(new Claim("amr", "pwd"));
         identity.AddClaim(new Claim("amr", "mfa"));

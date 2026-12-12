@@ -67,11 +67,13 @@ In the Sample app, `Sample.Domain/QA/Tag/TagEntity.cs` puts the `Tag` entity ste
 
 ## QuickStart: Beginner
 
-Define an entity and collect a domain event. SharedKernel supplies the domain types; EntityFramework integration assigns missing IDs during save and wires ID operations during save or materialization.
+Define `UserDto` in the Contract project's `User` folder under its subdomain. Define the entity, attribute and event in Domain.
 
 ```csharp
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.SharedKernel.Domain;
+
+public class UserDto(SourceKnownEntity? entity = null) : Dto(entity);
 
 [DomainOnly]
 public enum UserEntityTypes : byte { User = 1 }
@@ -106,7 +108,7 @@ The constructor alone does not assign `EntityId` or `CreatedAt`. The event reads
 
 ## QuickStart: Advanced
 
-Place the example `UserDto` in the Contract project's subdomain and `User` folder. The example exposes inherited identity and timestamps only. Use the `UserEntity` above with a repository implementation. This service maps entities to DTOs, filters by creation date, and reports missing users:
+This service filters users by creation date and maps them to the `UserDto` above. The DTO inherits the ID and timestamps from `Dto`.
 
 ```csharp
 using System;
@@ -115,8 +117,6 @@ using DRN.Framework.SharedKernel;
 using DRN.Framework.SharedKernel.Domain;
 using DRN.Framework.SharedKernel.Domain.Pagination;
 using DRN.Framework.SharedKernel.Domain.Repository;
-
-public class UserDto(SourceKnownEntity? entity = null) : Dto(entity);
 
 public class UserService(ISourceKnownRepository<UserEntity> repository)
 {
@@ -184,37 +184,21 @@ Declare legacy subdomain names once with `DrnSubdomainAlias` in shared `Director
 
 DRNDTO004 places entity-owned requests and responses beside their DTO. Declare `DrnContractMessage` in the Contract project when a message has a different name or is shared across entities. [Message ownership examples](CONVENTION-DIAGNOSTICS.md#entity-dtos-and-public-contracts)
 
-The analyzer and code-fix assemblies target `net10.0` for IDE compiler-host compatibility. Runtime and application projects remain on `net11.0`. Tooling requires a .NET 10 or newer host with compatible Roslyn 5.12 APIs. An IDE worker's runtime is independent of the application's target framework. After rebuilding changed tooling assemblies, reload the solution if the IDE still reports assembly-load failures.
+Applications target .NET 11. Analyzers and code fixes require a .NET 10 or newer compiler host with Roslyn 5.12 APIs.
 
 #### Data classification
 
-Register one project catalog as EmbeddedResource or AdditionalFiles. Build targets forward it to compiler analysis and publish metadata retained in reference assemblies. Analyzers inherit catalogs from referenced SharedKernel consumers without loading dependency code. `diagnostic-rules.json` is also accepted. Identical files are deduplicated. Distinct own catalogs are rejected. Invalid catalogs report DRNCLASSIFICATION007. Rules are isolated per compilation. Backend runtime uses explicit classifications rather than catalog name matching. See [configuration and schema](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md#project-classification-rules).
+SharedKernel checks public readable instance properties, excluding indexers, even when the model is never logged. The checks also apply to projects that reference SharedKernel transitively.
 
-The shared catalog includes `cvv`, `cvc`, `pincode`, `username`, `firstname`, `lastname`, `dateofbirth`, `birthdate`, and `iban`. Matching public readable properties require classification or a reviewed false-positive annotation, including case and separator variants.
+- Mark matching properties with `[Personal]` or `[Sensitive]`. Move matching anonymous properties to a named class or record. `[IgnoreLog]` does not waive classification.
+- Classify dictionary entries with `AddDictionary` or `SanitizeDictionary`. Redact or omit sensitive values before passing them to `ILogger`. Runtime capture cannot infer sensitivity from names, including dynamic keys.
+- For a reviewed false positive, use `[Sensitive(false)]` on the property or an exact `DiagnosticNameExemption` comment above the capture. Neither overrides a positive classification or a configured sensitive path.
 
-DRNCLASSIFICATION005 exempts EF migration column definitions and constraint selectors recognized through EF API symbols and column-operation metadata. Data objects and logging inside migrations remain checked. See [schema boundaries](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md#capture-boundaries).
-
-`DRNCLASSIFICATION006` checks statically known dictionary keys, including nested initializers and direct local writes. Use AddDictionary/SanitizeDictionary classifications or an exact adjacent DiagnosticNameExemption comment. Configured analyzer paths and other children remain checked. Exploration is bounded. Dynamic and unexamined keys have no runtime name fallback. See [dictionary classifications](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md#dictionary-classifications).
-
-Configured paths remain enforced at AddDictionary/SanitizeDictionary calls. Inline positive classification constructors with constant exact keys protect their whole entries. NonSensitive and unknown classification expressions cannot waive configured paths. Dictionary name checks, including ILogger scopes, accept known null, empty and exact `[redacted]` values.
-
-DRNCLASSIFICATION001 through DRNCLASSIFICATION006, DRNCLASSIFICATION008, DRNCLASSIFICATION011, and DRNCLASSIFICATION012 analyze generated sources without reporting diagnostics in generated code. Runtime classification remains active for DRN capture APIs.
-
-DRNCLASSIFICATION003 accepts the exact compile-time `[redacted]` value and checks AddIfNotNullOrEmpty except constant null/empty values. Exact adjacent comments acknowledge reviewed names. Configured analyzer paths, classified values, declarations, and children remain enforced. Backend runtime uses explicit classifications without scanning names again.
-
-Browser diagnostics and compiler analysis consume the same baseline catalog, including `ipadd` and `client`. Reviewed operational IP addresses and client identifiers need property exemptions or exact capture comments. Backend runtime protection uses explicit classifications.
-
-Compiler checks cover statically known values and paths. See [application responsibilities for dynamic data](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md).
-
-DRNCLASSIFICATION008 checks sensitive ILogger placeholders, scope dictionary keys, and direct classified-property captures. Remove or redact sensitive values. Standard ILogger does not apply DRN runtime redaction. Reviewed name-only false positives can use adjacent comments. DRNCLASSIFICATION009 reports malformed comments. DRNCLASSIFICATION010 warns only on unused DiagnosticNameExemption comments, never redundant attributes or reason/policy exemptions. DRNCLASSIFICATION011 fails captures that exceed the model-analysis work limit so configured paths cannot silently escape verification. Capture a smaller model or explicitly classify sensitive subtrees. See [logging boundaries](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md#capture-boundaries).
-
-Diagnostic classification also applies to all public readable instance non-indexer model properties in directly and transitively dependent projects, even without logging calls. `DRNCLASSIFICATION001` requires classification or explicit `Sensitive(false)` for matching names. `DRNCLASSIFICATION002` rejects invalid opt-outs and offers `Use Sensitive(true)` as an individual code fix. `DRNCLASSIFICATION003` reports matched scalar/untyped capture paths and external property names, and `DRNCLASSIFICATION004` identifies unsupported custom Microsoft classification families. `DRNCLASSIFICATION005` requires matching anonymous properties, including nested and inferred members, to move to an annotated named class or record. Named model properties own classification without built-in logging-prefix matches. `[IgnoreLog]`, reason strings and capture policies do not suppress declaration requirements. Personal/Sensitive-derived company attributes are supported. See [classification, code fixes, and runtime boundaries](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md#compile-time-classification).
-
-DRNCLASSIFICATION012 reports a direct property capture that exceeds the 256 interface-property scan limit before classification can be determined. Remove the capture, explicitly redact its value, or declare classification directly on the captured property or type.
+To extend the shared rules, add one `data-classification-rules.json` as an `EmbeddedResource` or `AdditionalFiles` item. Referencing projects inherit its rules. See the [catalog format](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md#project-classification-rules) and [diagnostics DRNCLASSIFICATION001 through DRNCLASSIFICATION012](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md#compile-time-classification).
 
 #### Controller authorization
 
-DRNAUTHORIZATION001 checks inherited and custom public actions, including actions hidden with `IgnoreApi`. `[NonAction]` methods are exempt. Inherited class and overridden-action policies count. Bare `[Authorize]`, roles-only declarations and blank policy names do not establish an explicit named policy. Anonymous access bypasses authorization even if a policy is present. Register policies with ASP.NET Core and implement resource checks in application code. See [Source-Known Controllers](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Hosting/README.md#source-known-controllers).
+`DRNAUTHORIZATION001` requires a named `[Authorize(Policy = "...")]` policy on each exposed [Source-Known controller](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Hosting/README.md#source-known-controllers) action. Inherited policies count. Bare `[Authorize]`, roles alone and `[AllowAnonymous]` fail the check. `IgnoreApi` only hides documentation. Use `[NonAction]` to disable routing. Register policies and enforce resource access in the application.
 
 #### Entity identity
 
@@ -282,14 +266,12 @@ Parameter names may differ. Primary and ordinary constructors are supported. Reo
 
 For a custom partition, publish a constant such as `public const byte Value = 5;` and return it from `public static byte AppId => Value;`. When source is available, the analyzer checks the getter that implements `IAppId.AppId`, including explicit interface implementations. A mutable or branching getter that cannot be verified against the constant produces `DRNENTITY006`. Consumers of compiled partitions use the published constant.
 
-The analyzer checks source attribute declarations even when no entity uses them yet. For compiled references, Roslyn exposes constructor signatures but not bodies. Signatures are checked; forwarding relies on producer-side validation. Run the analyzer when building domain attribute libraries. It cannot prove forwarding in a precompiled library built with validation disabled.
+Run the analyzer when building domain attribute libraries. Consumers of compiled libraries can verify constructor signatures only.
 
 An entity is effectively private if it or any containing type is private. Such entities are excluded from required-attribute and collision checks in both local and referenced analysis; annotating one locally reports `DRNENTITY003`.
 
 - **Cross-assembly checks** include entities declared in the current project and in referenced domain and `DRN.Framework.*` assemblies. Direct and transitive project references participate when built against a compatible SharedKernel assembly. The analyzer skips entities declared in referenced `System.*` and `Microsoft.*` assemblies and in external assemblies referenced directly or transitively by DRN Framework. An application entity still participates when its base type comes from a skipped assembly. A shared reference contributes its entities once.
 - **DRNENTITY005 exemptions**: Set `<AllowMultipleAppIds>true</AllowMultipleAppIds>`, `<IsTestProject>true</IsTestProject>`, or `<UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>`. Test assembly names also qualify when they contain `.Test.`, start with `Test.`, or end with `.Tests` or `.Test`, case-insensitively.
-
-See [SourceKnownEntityTypeAnalyzer.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel.Analyzers/SourceKnownEntityTypeAnalyzer.cs) for diagnostic checks and [the package project](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/DRN.Framework.SharedKernel.csproj) for analyzer packaging.
 
 > [!IMPORTANT]
 > **Identity Rule**: Always use `Guid EntityId` (mapped as `Id` in DTOs) for all public-facing contracts, API route parameters, and external lookups. The internal `long Id` must **never** be exposed outside the infrastructure/domain boundaries.
@@ -298,7 +280,7 @@ See [SourceKnownEntityTypeAnalyzer.cs](https://github.com/duranserkan/DRN-Projec
 >
 > **Entity and DTO Exposure Prohibition**: Never expose entities or internal `Dto` types through public APIs or Contract messages. Map to explicit Contract `*Request` and `*Response` models instead. Entities are only permitted in Razor Pages (Internal UI).
 
-The advanced quickstart defines `UserDto` once and uses its base constructor for identity and timestamp mapping. `Dto.AdditionalData` stores JSON extension data. See [Dto.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/Domain/Dto.cs).
+`Dto.AdditionalData` stores JSON extension data.
 
 ### Domain Events
 
@@ -437,13 +419,15 @@ var plainFromUtility = sourceKnownEntityIdUtils.ToPlain(secureFromUtility);
 
 Use `IDomainService` for pure business rules shared by domain objects. Pass the input values or aggregates into the rule. Keep persistence and orchestration in Application services. Register implementations of both `IDomainService` and `ISourceKnownService<TEntity>` as transient.
 
-`ISourceKnownService` contracts in `DRN.Framework.SharedKernel.Domain` provide progressive service abstractions for `AggregateRoot` entities:
+Choose a service contract for each aggregate and pass its repository to the matching `SourceKnownService` base class.
 
-- `ISourceKnownService<TEntity>` exposes read-only `ISourceKnownRepository<TEntity> Repository`.
-- `ISourceKnownService<TEntity, TResponse>` extends `ISourceKnownService<TEntity>` with `Task<TResponse> CreateResponseAsync(TEntity entity, CancellationToken cancellationToken = default)` and `Task<TResponse[]> CreateResponsesAsync(IReadOnlyList<TEntity> entities, CancellationToken cancellationToken = default)`.
-- `ISourceKnownService<TEntity, TResponse, in TCreateRequest>` extends `ISourceKnownService<TEntity, TResponse>` with `Task<TEntity> CreateEntityAsync(TCreateRequest request, CancellationToken cancellationToken = default)`.
+| Contract | Capability |
+|---|---|
+| `ISourceKnownService<TEntity>` | Access the aggregate's `Repository`. |
+| `ISourceKnownService<TEntity, TResponse>` | Map one or more entities with `CreateResponseAsync` or `CreateResponsesAsync`. |
+| `ISourceKnownService<TEntity, TResponse, TCreateRequest>` | Build an unsaved entity with `CreateEntityAsync`. |
 
-Derive from `SourceKnownService<TEntity>`, `SourceKnownService<TEntity, TResponse>`, or `SourceKnownService<TEntity, TResponse, TCreateRequest>` to implement these contracts with a constructor-supplied repository. Their public `CreateResponseAsync`, `CreateResponsesAsync`, and `CreateEntityAsync` methods enforce null-argument checks, cancellation, empty-batch short-circuiting, non-null results, and one-to-one batch counts before delegating to protected `CreateResponseCoreAsync`, virtual `CreateResponsesCoreAsync` (override to batch asynchronous enrichment queries), and `CreateEntityCoreAsync` hooks.
+Implement `CreateResponseCoreAsync` and, for writes, `CreateEntityCoreAsync`. Override `CreateResponsesCoreAsync` to batch queries. Return one non-null response per entity in input order. The base classes honor cancellation, reject null inputs and results, and return an empty array for an empty batch.
 
 Contract from [SourceKnownRepository.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/Domain/Repository/SourceKnownRepository.cs), grouped by operation:
 

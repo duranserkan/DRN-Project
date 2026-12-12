@@ -140,11 +140,16 @@ public static class IdentityMfaPolicy
             if (!SameAccount(subject, account) || subject?.Value != await users.GetUserIdAsync(user) ||
                 await manager.ValidateSecurityStampAsync(principal) == null)
                 return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
+
+            // Check the factory's account before rotating the key and security stamp.
+            var candidate = await manager.CreateUserPrincipalAsync(user);
+            if (!SameAccount(subject, AccountSubject(candidate, claims)))
+                return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
         }
 
         var reset = await ResetMissingKeyAsync(http, users, user);
         if (!reset.Succeeded || cookie is not { Succeeded: true, Principal: { } original }) return reset;
-        // ResetAuthenticatorKeyAsync rotates the stamp. Only this verified enrollment cookie may follow it.
+        // Rebuild with the new stamp before reissuing the verified enrollment cookie.
         var replacement = await manager.CreateUserPrincipalAsync(user);
         if (!MfaClaimPreservation.Preserve(original, replacement, claims))
             return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());

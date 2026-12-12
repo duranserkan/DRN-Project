@@ -295,26 +295,9 @@ Do not derive keys from request data, user input, instance IDs, or operation IDs
 
 ### Module Registration & Startup Actions
 
-Services can require complex registration logic or post-startup actions. Attributes inheriting from `ServiceRegistrationAttribute` handle this.
+Derive from `ServiceRegistrationAttribute` for custom registration or startup actions. A class can carry multiple attributes. Equal attributes run once per assembly. Use `GetModuleAttributes(Type)` for all matches. `GetModuleAttribute(Type)` requires exactly one.
 
-A class can carry multiple registration attributes. Equal attributes across an assembly are applied once. Use `GetModuleAttributes(Type)` for plural discovery; `GetModuleAttribute(Type)` requires exactly one attribute.
-
-**Example**: `DrnContext<T>` (in `DRN.Framework.EntityFramework`) is decorated with `[DrnContextServiceRegistration]`, which:
-1.  Registers the DbContext.
-2.  Runs startup migration handling; Development auto-migration occurs when `DrnDevelopmentSettings:AutoMigrateDevelopment` is enabled (default: `true`).
-
-```csharp
-using DRN.Framework.EntityFramework.Context;
-using Microsoft.EntityFrameworkCore;
-
-public class MyDbContext : DrnContext<MyDbContext>
-{
-    public MyDbContext() : base(null) { }
-    public MyDbContext(DbContextOptions<MyDbContext> options) : base(options) { }
-}
-```
-
-The parameterless constructor supports design-time creation. The options constructor supports DI. See [DrnContext.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.EntityFramework/Context/DrnContext.cs).
+For example, `DrnContext<TContext>` uses `[DrnContextServiceRegistration]` for registration and migration checks. See the [EntityFramework quickstart](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.EntityFramework/README.md#quickstart-beginner).
 
 ## Configuration
 
@@ -547,18 +530,15 @@ When Development has no default Nexus key, a deterministic key derived from the 
 
 ## Logging (`IScopedLog`)
 
-Dictionary diagnostics use `AddDictionary` or `SanitizeDictionary` with exact `DiagnosticKeyClassification` entries. Sensitive and Personal redact whole values. NonSensitive requires a reason and a supported scalar. Matching statically known dictionary captures produce DRNCLASSIFICATION006 guidance. See the [dictionary classification contract](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md#dictionary-classifications).
+Use `IScopedLog` to collect a request's actions, metrics and exceptions. Hosting emits one record when the data fits and links larger records by correlation ID.
 
-`IScopedLog` aggregates structured operational data, metrics, checkpoints, and exceptions for a logical scope. Hosting emits one grouped record when it fits and bounded linked records for larger sanitized diagnostics. See [diagnostic redaction and grouping](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md) for classification, limits, and reconstruction.
-
-SharedKernel's classification analyzer checks model properties independently of capture and `[IgnoreLog]`. Use `[Personal]`, `[Sensitive]` or a derived company attribute for positive classification. Named models use their own property names without built-in logging-prefix matches. Direct `[Sensitive(false)]` acknowledges a property false positive without overriding positive classification or configured analyzer paths. For one supported scalar acknowledgement, use `Add(key, value, exemptionReason)` or `SanitizeValue(path, value, exemptionReason)` with an application-authored reason. Supported scalars include nullable values, DateOnly, TimeOnly and Uri. Uri always receives URL sanitization regardless of the entry name. Complex reason-bearing values return an unavailable marker without traversal. The analyzer recognizes policy overloads as name acknowledgements without interpreting individual entries. Configured paths and declaration checks remain enforced. Native copies preserve explicit classification metadata and destination budgets. Public snapshots carry no classification metadata. See the [capture boundaries](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md#capture-boundaries).
-
-`DiagnosticCapturePolicy` validates `DiagnosticNameExemption` entries for capture kinds, original path segments, and reasons. Use adjacent comments when an exact compiler name acknowledgement is needed.
+- Mark model properties with `[Personal]` or `[Sensitive]`. Runtime capture does not infer sensitivity from names. Redact or omit sensitive free text and dynamic data.
+- Use `AddDictionary` or `SanitizeDictionary` with an exact `DiagnosticKeyClassification` for each sensitive key. `NonSensitive` requires a reason and a supported scalar.
+- Reserve `[Sensitive(false)]` for reviewed property names. A capture exemption cannot override a positive classification or configured sensitive path. See [classification and capture limits](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md).
 
 ### Core Features
 
 *   **Contextual**: Every `ScopedLog` has a stable `CorrelationId` and captures an active W3C `TraceId` when available. Hosting adds request and user context.
-*   **Aggregation**: Groups actions, metrics, and exceptions, with correlated overflow when needed.
 *   **Performance Tracking**: Built-in measurement for code block durations and execution counts.
 *   **Exception Recording**: `AddException` records exception details without changing control flow; callers remain responsible for recovery, rethrowing, and excluding sensitive data.
 
@@ -592,7 +572,7 @@ Event contents are preserved without sanitization or byte limits, including when
 
 Copies between native scoped logs preserve accumulated metrics and explicit classifications while enforcing destination capture budgets. Copies to custom sanitizers use redacted diagnostics.
 
-`GetLogs` returns detached snapshots with explicit classifications redacted and retained events unchanged. Later mutations do not change earlier snapshots. Backend runtime does not match names or configured paths. Explicit URL processing removes credentials and validates encoding. Classify sensitive values or omit them before capture.
+`GetLogs()` returns a detached snapshot. Later changes leave previous snapshots intact.
 
 ### OpenTelemetry correlation
 
@@ -604,12 +584,7 @@ Use module-owned catalogs such as `OrderLogEvents` with stable IDs and names. ID
 
 ### Operation data
 
-Add project-specific compiler rules through `data-classification-rules.json`, registered as EmbeddedResource or AdditionalFiles. Build targets expose catalogs to analyzers and preserve them in reference-assembly metadata. Optional runtime `DiagnosticLogging:RuleAssemblyName` and `RuleFile` settings load and validate catalogs but do not apply name matching. See [project classification rules](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md#project-classification-rules) for schema, registration, bounds, and lifecycle.
-
-The browser and analyzer share a name catalog covering CVV/CVC/PIN-code fields, usernames, first/last names, dates of birth, and IBAN fields. Matching ignores ASCII case and separators. See the [diagnostic rule boundaries](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md#compile-time-classification) before adding broader patterns.
-
-`AddProperties` and nested object projection capture public instance getters once and skip indexers and `[IgnoreLog]` members. Public fields are omitted. Captured values retain classification metadata for default redaction in `GetLogs()`, `LogScoped()`, and `ToString()`. In Development, `ScopedLog.GetLogs(redact: false)` returns an unredacted view of the same bounded capture; other environments reject this flag. Dictionary keys and named entries require explicit classification for runtime redaction. Getter failures produce safe markers. Direct sanitizer calls still redact immediately and skip classified getters. Add classification to secret-bearing properties before logging them.
-
+`AddProperties` captures public instance properties once, skipping fields, indexers and `[IgnoreLog]` members. Failed getters produce a marker. `GetLogs()`, `LogScoped()` and `ToString()` redact classified values. Only Development allows `ScopedLog.GetLogs(redact: false)`. Direct sanitizer calls skip classified getters.
 
 ```csharp
 public class OrderService(IScopedLog logger)
@@ -746,7 +721,7 @@ await response.Payload!.CopyToAsync(destination);
 
 Throwing helpers and `ExceptionFor` factories produce the same DRN exceptions. Hosting infers standard problem types from their status: NotFound -> 404, Conflict -> 409. Routine failures need no Type assignment. Set only safe public fields that add context. Assigning Type does not change status. See [Hosting defaults and overrides](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Hosting/README.md#api-failure-responses).
 
-Use the lazy `ScopeContext.Problem` object for public error defaults: `Type`, `Title`, `Detail`, `Instance`, and `Extensions`. DRN Hosting fills null fields and missing extension keys from these values. Existing values take precedence, including framework-generated titles and types. Status, request ID, and validation errors stay framework controlled. Exception messages and logs are not copied. This mutable object is shared within the request; do not use it for separate errors from concurrent operations.
+Set public defaults on `ScopeContext.Problem` for `Type`, `Title`, `Detail`, `Instance` and `Extensions`. Hosting fills only missing values and keeps control of the status, request ID and validation errors. Exception messages and logs stay private. Concurrent operations in a request share these defaults.
 
 ```csharp
 using DRN.Framework.SharedKernel;
@@ -771,7 +746,9 @@ With DRN API error handling enabled, both approaches return 409 Conflict with th
 
 ### Claim configuration and identity boundaries
 
-`AuthenticationClaimConfig` is the shared claim contract. Hosting registers the result of `DrnProgramBase.ConfigureAuthenticationClaims()` once. Ordinary Identity applications need no override. Standalone helpers use `AuthenticationClaimConfig.Default`. `Subject`, `Name`, `Email`, and `Roles` each expose a canonical `Type` and immutable `Aliases`. `Mfa` (`MfaClaimConfig`) defines the claim type, one or more exact `AcceptedValues` (with `ClaimValue` as the primary value), optional ordinal `TrustedIssuers` (empty accepts any issuer), and `IssuedClaimValue`. The single-value constructor sets `IssuedClaimValue` to `claimValue`. The multi-value constructor leaves `IssuedClaimValue` null by default so local sign-in does not emit an unearned assurance claim unless you configure one explicitly from `AcceptedValues`. Use multi-value `MfaClaimConfig` with `TrustedIssuers` for OIDC providers such as Keycloak (`acr` LoA values or RFC 8176 `amr` methods like `["mfa", "otp", "hwk", "webauthn"]`).
+Hosting uses `DrnProgramBase.ConfigureAuthenticationClaims()`. Standalone helpers use `AuthenticationClaimConfig.Default`. Each mapping defines a canonical type and its accepted aliases.
+
+`MfaClaimConfig` matches exact values and, when supplied, trusted issuers. Omitting `trustedIssuers` accepts any issuer. The single-value constructor also issues that value locally. With multiple accepted values, set `issuedClaimValue` to one of them to enable local issuance. `ClaimValue` returns the first accepted value.
 
 | Mapping | Default canonical type | Explicit aliases |
 | --- | --- | --- |
@@ -785,7 +762,7 @@ With DRN API error handling enabled, both approaches return 409 Conflict with th
 
 Scoped name/email use the primary identity and return null for conflicting selected values or issuers. `IsInRole` checks all selected roles from authenticated identities across issuers. Generic claim groups retain their issuer filters.
 
-Canonical types govern issuance and native `NameClaimType`/`RoleClaimType`. Aliases are additional DRN inputs and do not rewrite claims or alter native authorization. Hosting configures Identity's claim options so its factory emits matching claims and metadata directly. Future authentication integrations must produce the same contract, mapping aliases into canonical claims only when needed, rejecting ambiguous evidence and excluding unselected case variants that native lookups could accept. Only validated identities belong in the application principal. Preserve claim provenance and identity boundaries. Never infer MFA from `otp`, arbitrary `acr`, or a claim's name. See [Hosting integration](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Hosting/README.md#renewal-and-assurance).
+Canonical types govern issuance, `NameClaimType` and `RoleClaimType`. Aliases leave native authorization unchanged. Accept only validated identities and MFA values whose meaning the issuer guarantees. See [Hosting integration](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Hosting/README.md#renewal-and-assurance).
 
 ### MFA completion and assurance
 
@@ -795,17 +772,16 @@ The default subject mapping retains single-identity subjectless completion and s
 
 For stronger opt-in checks, `MfaPrincipal.IsRecent(principal, config, trustedIssuer, maximumAge, utcNow, authenticationTimeClaimType)` and `IsPhishingResistant(principal, config, trustedIssuer, assuranceClaim)` require the completed marker and additional evidence on the same authenticated identity, from the specified issuer. All authenticated identities must have an unambiguous matching subject and issuer. Setup/pending credentials, missing subjects and untrusted evidence fail closed. `IsCompleted` and the default Hosting `Mfa` policy retain their current semantics.
 
-`IsRecent` defaults to `auth_time`, accepts integer Unix seconds, rejects future/malformed/conflicting timestamps, and includes the exact maximum-age boundary. Pass the current time from `TimeProvider.GetUtcNow()`; a negative maximum age is invalid configuration. Authentication recency is not necessarily MFA recency: use a provider-guaranteed verified-MFA timestamp claim when that is the requirement. Renewal preserves existing `auth_time`; these helpers do not issue claims.
+`IsRecent` defaults to `auth_time` in Unix seconds. It includes the maximum-age boundary and rejects future, malformed or conflicting timestamps. Pass `TimeProvider.GetUtcNow()` and a nonnegative maximum age. For recent MFA, use a timestamp the provider guarantees records MFA verification.
 
 `IsPhishingResistant` requires an explicit `MfaClaimConfig` for an assurance marker distinct from the completed marker (and not a superset of its accepted values on the same claim type). Configure it only for an issuer/value that guarantees phishing-resistant authentication; generic `amr=mfa` and passkey labels do not automatically establish this. Provider validation/mapping and preservation of additional assurance claims remain application responsibilities. Missing assurance after renewal returns false.
-
-The implementation is in [MfaPrincipal.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Auth/MFA/MfaPrincipal.cs) and [MfaClaimConfig.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Auth/MFA/MfaClaimConfig.cs). Claim mappings are defined in [AuthenticationClaimConfig.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Auth/AuthenticationClaimConfig.cs).
 
 ### MFA Secret Protection (`IIdentityMfaSecretProtector`)
 
 `AddDrnUtils()` registers `IIdentityMfaSecretProtector`. Keep `DrnAppFeatures:SeedKey` stable across processes. Changing it makes protected keys and codes unusable.
 
 - Use `ProtectAuthenticatorKey` and `UnprotectAuthenticatorKey` with the same user ID. Reading a malformed protected key or another user's key throws `CryptographicException`.
+- `UnprotectAuthenticatorKey` returns values without the `ae1:` prefix unchanged. The protected store reads these legacy plaintext keys without rewriting them. Migrate them separately.
 - Use `ProtectRecoveryCodes` to protect codes of up to 64 characters. `IsProtectedRecoveryCode` checks the stored format. `FindMatchingRecoveryCodeIndex` matches a code for the specified user and skips malformed entries.
 
 Implement `IStagedIdentityStore<TUser>` only when the user manager and controller share a scoped store. Its setters stage changes and a single concurrency-checked `UpdateAsync` must commit the user and token changes together. Implement `DiscardChanges` to remove pending account and factor changes on failure or cancellation so a later save cannot commit them.
@@ -867,15 +843,15 @@ var decoded = Base32Encoding.Decode(unpadded);
 
 ### AES-256 Single-Block Encryption (`Aes256`)
 
-`Aes256` accepts and returns one `Vector128<byte>` block. It exposes explicit x86/ARM runtime-intrinsic and portable .NET AES paths; the default `Encrypt` and `Decrypt` methods select runtime intrinsics when available and otherwise use the portable provider. Construction therefore remains portable, while explicit runtime-intrinsic methods throw `PlatformNotSupportedException` on unsupported hosts.
+`Aes256` encrypts or decrypts one `Vector128<byte>` block. Explicit intrinsic methods throw `PlatformNotSupportedException` on unsupported hosts.
 
-| Methods | Implementation |
+| Methods | Behavior |
 |---|---|
 | `Encrypt` / `Decrypt` | Runtime intrinsics with automatic portable fallback |
 | `EncryptRuntimeIntrinsics` / `DecryptRuntimeIntrinsics` | Explicit x86 AES-NI or ARM AES intrinsics |
 | `EncryptWithFramework` / `DecryptWithFramework` | Explicit cross-platform .NET AES provider |
 
-A live instance supports concurrent calls. Portable encryption and decryption are serialized per instance. Runtime-intrinsic calls remain independent. Dispose it only after all callers finish. Calls after disposal are unsupported.
+You can share an instance across concurrent calls. Dispose it after all callers finish.
 
 > [!WARNING]
 > `Aes256` is a deterministic, single-block ECB primitive with no authentication. Do not compose it into multi-block ECB encryption.
@@ -1053,15 +1029,9 @@ The default limit is 10 MiB. `Validate` and `ValidateAsync` return bytes only th
 
 ## Diagnostics
 
-See the [diagnostic contract](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md) for capture behavior and application responsibilities for dynamic data.
+Add [project classification rules](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md#project-classification-rules) in `data-classification-rules.json`. Register it as an `EmbeddedResource` or `AdditionalFiles` item. `DiagnosticLogging:RuleAssemblyName` and `DiagnosticLogging:RuleFile` validate catalogs at runtime without enabling name-based redaction.
 
-Form-body processing validates encoding and bounds without matching field names or source paths. URL query and path names are not classified at runtime.
-
-`AddDrnUtils` registers the diagnostic redactor for Sensitive, Personal, and the combined classification set. Each returns `[redacted]` through `IRedactorProvider`.
-
-Positive classifications and `[IgnoreLog]` on interface properties also protect concrete and nested diagnostic captures. Diagnostic snapshots are detached and bounded.
-
-Explicit URL capture removes credentials and validates encoding without matching path, query, or fragment names. Explicit value classifications use `[redacted]`.
+`AddDrnUtils` registers `IRedactorProvider` support for Sensitive, Personal and their combination. Each emits `[redacted]`. Interface classifications and `[IgnoreLog]` also apply to concrete and nested captures. URL capture removes credentials. Form fields, paths and queries can still contain sensitive values.
 
 ### Development Status
 
@@ -1390,14 +1360,9 @@ Extensions cover .NET types, DI descriptors, HTTP diagnostics, and dynamic metho
 
 `Type.GetPropertiesOfType<T>(bindingFlags)` returns properties whose declared type exactly matches `T`, using the supplied reflection flags. Assignable derived types are not included.
 
-`MethodUtils` caches generic and non-generic method discovery and execution. Prefer `[UnsafeAccessor]` when the target type is known and accessible at compile time; use reflection for dynamically discovered types.
-*   **Invoke**: `instance.InvokeMethod("Name", args)` and `type.InvokeStaticMethod("Name", args)`.
-*   **Generics**: `instance.InvokeMethod("Name", typeArgs, args)` and `type.InvokeStaticMethod("Name", typeArgs, args)`.
-*   **Argument Overloads**: Specialized 0, 1, 2, 3 argument and `Span<object?>` overloads avoid a `params` argument array. Boxing and other caller allocations can still occur.
-*   **Discovery**: `FindMethod` returns matching method metadata for repeated use.
-*   **Uncached Discovery**: `type.FindMethodUncached(...)` for explicit cache-bypassing scenarios (e.g. one-off startup discovery).
+Use `FindMethod` for repeated lookups or `FindMethodUncached` for a single lookup. `instance.InvokeMethod("Name", args)` and `type.InvokeStaticMethod("Name", args)` accept individual arguments, an `object?[]` or a `Span<object?>`.
 
-Pass generic type arguments as an explicit `Type[]`, such as `instance.InvokeMethod("Name", [typeof(string)])`. A single `typeof(string)` argument selects an ordinary method accepting `Type`. For an already resolved method, use `MethodInvoker.Create(methodInfo)` or a compiled delegate. See [MethodUtils.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Extensions/MethodUtils.cs).
+For generic methods, pass a `Type[]` before the arguments, as in `instance.InvokeMethod("Name", [typeof(string)])`. A single `typeof(string)` selects an ordinary method accepting `Type`.
 
 ### Service Collection
 
@@ -1423,7 +1388,7 @@ Casing and safe path helpers live in `DRN.Framework.SharedKernel.Extensions`.
 
 *   **Logging**: `PrepareScopeLogForFlurlExceptionAsync()` adds centrally sanitized Flurl failure diagnostics to `IScopedLog`. Error bodies are read with a strict byte bound. Unsupported or incomplete bodies produce markers. DRN Hosting applies it to unhandled Flurl exceptions. Text and form bodies retain their contents within capture limits. Runtime capture does not match field names. Classify, redact, or omit sensitive upstream payloads according to the [diagnostic contract](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md).
 *   **Status Codes**: `GetGatewayStatusCode()` preserves `4xx`, `503`, and `504` statuses and maps other statuses to `502`.
-*   **Linkerd Diagnostics**: Flurl exception logging captures `l5d-proxy-error` and `l5d-proxy-connection` response headers before reading the body. For explicitly handled responses, call `response.AddLinkerdProxyDiagnostics(scopedLog)` before conversion or disposal. The helper records present, nonempty values under `Response_l5d-proxy-error` and `Response_l5d-proxy-connection`, without reading or disposing the response. Header values are untrusted diagnostics, may reveal internal topology, and must not be used for authorization or returned to clients. Absence of a header does not prove a failure originated in the application. Incoming `l5d-client-id` logging remains informational. Automatic capture applies to the existing Flurl exception path, not every response or `Try*` result.
+*   Flurl failures log nonempty Linkerd headers as `Response_l5d-proxy-error` and `Response_l5d-proxy-connection`. For handled responses, call `response.AddLinkerdProxyDiagnostics(scopedLog)` before conversion or disposal. It leaves the body untouched. Treat proxy headers as untrusted diagnostics. Never use them for authorization or return them to clients.
 *   **Testing**: `ClearFilteredSetups()` utility for complex test scenarios.
 
 ### Object & Dictionary Extensions
