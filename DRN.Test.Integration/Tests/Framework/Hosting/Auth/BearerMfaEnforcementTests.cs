@@ -333,6 +333,13 @@ public class BearerMfaEnforcementTests
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", refreshedToken.AccessToken);
         using var refreshedProtectedResponse = await client.GetAsync(protectedUrl);
         refreshedProtectedResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using (var beforeDisable = context.ApplicationContext.GetCreatedApplication<SampleProgram>()!.Services.CreateScope())
+        {
+            var users = beforeDisable.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var enrolled = (await users.FindByEmailAsync(registerRequest.Email))!;
+            (await users.CountRecoveryCodesAsync(enrolled)).Should().BeGreaterThan(0);
+        }
+
         using var disabled = await client.PostAsJsonAsync(twoFactorUrl, new TwoFactorRequest { Enable = false });
         disabled.EnsureSuccessStatusCode();
         var nextEnrollment = (await disabled.Content.ReadFromJsonAsync<TwoFactorResponse>())!;

@@ -252,7 +252,7 @@ public class PageUtilsTests
         var pageUtils = new PageUtils(Substitute.For<ITempDataProvider>(), viewEngine, accessor,
             new EmptyModelMetadataProvider(), Options.Create(new FormOptions()), provider.GetRequiredService<IServiceScopeFactory>());
 
-        PageUtils.GetDeclaredModelType(page).Should().Be(typeof(MultiCtorProbePageModel));
+        PageUtils.GetDeclaredModelType(page).Should().Be<MultiCtorProbePageModel>();
         var rendered = await pageUtils.RenderPageAsync(multiCtorPath, new MultiCtorProbePageModel("supplied"));
         rendered.Should().Be("supplied");
     }

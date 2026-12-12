@@ -31,15 +31,15 @@ public class MfaRevocationTests
         DrnTestContext context, bool scopedEvents, bool rotateDuringRenewal, bool rebuildPrincipal)
     {
         Func<Task>? rotate = null;
-        async Task ValidateAsync(CookieValidatePrincipalContext cookie)
+        async Task ValidateAsync(CookieValidatePrincipalContext _)
         {
             if (Interlocked.Exchange(ref rotate, null) is { } rotateOnce) await rotateOnce();
-            if (rebuildPrincipal) await SecurityStampValidator.ValidatePrincipalAsync(cookie);
         }
 
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
         {
-            services.Configure<SecurityStampValidatorOptions>(options => options.ValidationInterval = TimeSpan.Zero);
+            services.Configure<SecurityStampValidatorOptions>(options =>
+                options.ValidationInterval = rebuildPrincipal ? TimeSpan.Zero : TimeSpan.MaxValue);
             if (scopedEvents)
             {
                 services.AddScoped<CookieAuthenticationEvents>(_ => new CookieAuthenticationEvents

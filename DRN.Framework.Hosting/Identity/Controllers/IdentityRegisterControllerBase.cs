@@ -15,6 +15,12 @@ using Microsoft.Extensions.Logging;
 
 namespace DRN.Framework.Hosting.Identity.Controllers;
 
+public sealed class RegisterEmailRequest
+{
+    [Personal]
+    public required string Email { get; init; }
+}
+
 [AttributeUsage(AttributeTargets.Method, Inherited = true)]
 internal sealed class ConfirmationEmailQueryAttribute : Attribute, IAsyncAlwaysRunResultFilter, INoReferrerMetadata
 {
@@ -38,15 +44,15 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
 {
     private SignInManager<TUser> SignInManager => HttpContext.RequestServices.GetRequiredService<SignInManager<TUser>>();
     private IUserStore<TUser> UserStore => HttpContext.RequestServices.GetRequiredService<IUserStore<TUser>>();
-    private IIdentityConfirmationService ConfirmationService => HttpContext.RequestServices.GetRequiredService<IIdentityConfirmationService>();
 
     [Sensitive(false, Justification = "Email confirmation endpoint descriptor.")]
     public abstract ApiEndpoint EmailEndpoint { get; }
 
     [HttpPost(nameof(Register))]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
-    public virtual async Task<IResult> Register([FromBody] RegisterRequest registration)
+    public virtual async Task<IResult> Register([FromBody] RegisterEmailRequest registration)
     {
         if (!ModelState.IsValid)
             return TypedResults.ValidationProblem(new ValidationProblemDetails(ModelState).Errors);
@@ -58,24 +64,44 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
         var emailStore = (IUserEmailStore<TUser>)userStore;
         var email = registration.Email;
 
-        if (!IdentityApiHelper.IsValidEmail(email))
+        if (!IdentityApiHelper.IsValidAccountEmail(email, userManager.Options))
             return IdentityApiHelper.CreateValidationProblem(IdentityResult.Failed(userManager.ErrorDescriber.InvalidEmail(email)));
+        if (IdentityEmailDelivery.ReserveCallerAdmission(HttpContext) == IdentityEmailAdmission.QueueUnavailable)
+            return TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable);
 
         var user = new TUser();
-        await userStore.SetUserNameAsync(user, email, CancellationToken.None);
-        await emailStore.SetEmailAsync(user, email, CancellationToken.None);
-        var result = await userManager.CreateAsync(user, registration.Password);
+        await userStore.SetUserNameAsync(user, email, HttpContext.RequestAborted);
+        await emailStore.SetEmailAsync(user, email, HttpContext.RequestAborted);
+        var result = await userManager.CreateAsync(user);
 
         if (!result.Succeeded)
-            return IdentityApiHelper.CreateValidationProblem(result);
+        {
+            var response = IdentityApiHelper.GetPublicRegistrationResult(result, userManager.ErrorDescriber, email);
+            return response.Succeeded ? TypedResults.Ok() : IdentityApiHelper.CreateValidationProblem(response);
+        }
 
         var storedEmail = await userManager.GetEmailAsync(user);
         if (string.IsNullOrEmpty(storedEmail))
             return IdentityApiHelper.CreateValidationProblem("MissingEmail", "Users must have an email.");
 
-        await ConfirmationService.SendConfirmationEmailAsync(user, userManager, HttpContext, EmailEndpoint, storedEmail);
+        await QueueRegistrationAsync(userManager, user, storedEmail);
 
         return TypedResults.Ok();
+    }
+
+    private async Task QueueRegistrationAsync(UserManager<TUser> users, TUser user, string email)
+    {
+        try
+        {
+            if (IdentityEmailDelivery.QueueRegistrationInstructions<TUser>(HttpContext, email, EmailEndpoint) == IdentityEmailAdmission.Acknowledged)
+                return;
+        }
+        catch (Exception) when (!HttpContext.RequestAborted.IsCancellationRequested)
+        {
+            // Creation has committed. A caller can retry through ResendConfirmationEmail.
+        }
+        await users.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "failed",
+            "registration_dispatch_failed", LogLevel.Warning, HttpContext);
     }
 
     [HttpGet(nameof(ConfirmEmail))]
@@ -99,6 +125,20 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
             await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation, "completed",
                 "email_changed", LogLevel.Information, HttpContext);
         }
+        else
+        {
+            // Confirmation has committed. A delivery failure can be retried through Forgot.
+            try
+            {
+                var sender = HttpContext.RequestServices.GetRequiredService<IEmailSender<TUser>>();
+                await IdentityPasswordRecovery.SendCodeAsync(HttpContext, signInManager.UserManager, sender, user!);
+            }
+            catch (Exception)
+            {
+                AuthAuditLogging.LogEvent(signInManager.Logger, subjectId: null, HostingLogEvents.IdentityRecovery,
+                    "failed", "password_reset_dispatch_failed", LogLevel.Warning, HttpContext);
+            }
+        }
 
         if (IdentityConfirmationViews.ForBrowser(HttpContext) is { } views)
         {
@@ -111,9 +151,10 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
             {
                 throw;
             }
-            catch (Exception ex) when (confirmed)
+            catch (Exception) when (confirmed)
             {
-                signInManager.Logger.LogWarning(ex, "Confirmation result page rendering failed after email confirmation succeeded; falling back to plain text.");
+                AuthAuditLogging.LogEvent(signInManager.Logger, subjectId: null, HostingLogEvents.IdentityRecovery,
+                    "failed", "confirmation_view_failed", LogLevel.Warning, HttpContext);
             }
         }
 
@@ -137,6 +178,11 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
             return (false, user);
         }
 
+        var changingEmail = !string.IsNullOrEmpty(changedEmail);
+        var alreadyConfirmed = await userManager.IsEmailConfirmedAsync(user);
+        if (changingEmail != alreadyConfirmed)
+            return (false, user);
+
         return ((await ConfirmAccountEmailAsync(userManager, user, code, changedEmail)).Succeeded, user);
     }
 
@@ -144,10 +190,31 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
     protected virtual async Task<IdentityResult> ConfirmAccountEmailAsync(UserManager<TUser> userManager, TUser user, string code, string? changedEmail)
     {
         if (string.IsNullOrEmpty(changedEmail))
+        {
+            // Never activate a password chosen before mailbox ownership was established.
+            if (await userManager.HasPasswordAsync(user))
+                return IdentityResult.Failed(userManager.ErrorDescriber.InvalidToken());
             return await userManager.ConfirmEmailAsync(user, code);
+        }
 
-        var result = await userManager.ChangeEmailAsync(user, changedEmail, code);
-        return result.Succeeded ? await userManager.SetUserNameAsync(user, changedEmail) : result;
+        if (!IdentityApiHelper.IsValidAccountEmail(changedEmail, userManager.Options) ||
+            UserStore is not IStagedIdentityStore<TUser> store)
+            return IdentityResult.Failed(userManager.ErrorDescriber.InvalidToken());
+
+        // ChangeEmailAsync verifies the token, validates both identifiers and persists one update.
+        var committed = false;
+        try
+        {
+            await store.SetUserNameAsync(user, changedEmail, HttpContext.RequestAborted);
+            HttpContext.RequestAborted.ThrowIfCancellationRequested();
+            var result = await userManager.ChangeEmailAsync(user, changedEmail, code);
+            committed = result.Succeeded;
+            return result;
+        }
+        finally
+        {
+            if (!committed) store.DiscardChanges(user);
+        }
     }
 
     [HttpPost(nameof(ResendConfirmationEmail))]

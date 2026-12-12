@@ -41,7 +41,10 @@ public class IdentityConfirmationService(IServiceProvider serviceProvider, LinkG
         if (isChange) // This is validated by the /confirmEmail endpoint on change.
             routeValues.Add("changedEmail", email);
 
-        var confirmEmailUrl = linkGenerator.GetUriByEndpoint(context, emailEndpoint, routeValues);
+        var confirmEmailUrl = emailEndpoint.ActionDescriptor is { Length: > 0 }
+            ? linkGenerator.GetUriByEndpoint(context, emailEndpoint, routeValues)
+            : linkGenerator.GetUriByRouteValues(context, emailEndpoint.EndpointName, routeValues)
+              ?? throw new InvalidOperationException($"Map a confirmation route named '{emailEndpoint.EndpointName}'.");
 
         var encodedLink = HtmlEncoder.Default.Encode(confirmEmailUrl);
         await IdentityEmailDelivery.SendAsync(context, () => emailSender.SendConfirmationLinkAsync(user, email, encodedLink));

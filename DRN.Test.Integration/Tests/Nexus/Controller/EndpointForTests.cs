@@ -49,6 +49,8 @@ public class NexusEndpointForTests
             NexusEndpoints.Identity.ConfirmEmail, "/Api/User/NexusIdentityRegister/ConfirmEmail", "GET");
         AssertRoute(Get.Endpoint.User.Identity.LoginController.Login,
             NexusEndpoints.Identity.Login, "/Api/User/NexusIdentityLogin/Login", "POST");
+        AssertRoute(Get.Endpoint.User.Identity.ManagementController.GetAntiforgeryToken,
+            NexusEndpoints.Identity.GetAntiforgeryToken, "/Api/User/NexusIdentityManagement/GetAntiforgeryToken", "GET");
 
         void AssertRoute(ApiEndpoint endpoint, string clientPath, string expectedPath, string method)
         {

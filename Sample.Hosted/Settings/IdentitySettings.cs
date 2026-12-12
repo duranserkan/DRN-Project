@@ -2,7 +2,6 @@ using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Utils.DependencyInjection.Attributes;
-using Microsoft.AspNetCore.Identity;
 
 namespace Sample.Hosted.Settings;
 
@@ -12,10 +11,6 @@ namespace Sample.Hosted.Settings;
 public static class IdentitySettings
 {
     public const string QaApiPolicy = "QA.Api";
-    public const string AllowedUserNameCharacters = DrnIdentityDefaults.AllowedUserNameCharacters;
-    public const int MinPasswordLength = DrnIdentityDefaults.MinPasswordLength;
-
-    public static void ApplyDefaults(IdentityOptions options) => DrnIdentityDefaults.ApplyDefaults(options);
 }
 
 [Config("Identity")]
@@ -33,7 +28,7 @@ public class IdentityConfig
         {
             field = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
             if (field != null && (!IdentityApiHelper.IsValidEmail(field) ||
-                                  field.Any(character => !IdentitySettings.AllowedUserNameCharacters.Contains(character))))
+                                  field.Any(character => !DrnIdentityDefaults.AllowedUserNameCharacters.Contains(character))))
                 throw ExceptionFor.Configuration("Identity:InitialSystemAdminEmail must be a valid Sample account email address.");
         }
     }

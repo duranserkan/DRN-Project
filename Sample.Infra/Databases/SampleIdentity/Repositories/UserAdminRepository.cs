@@ -1,7 +1,6 @@
 using DRN.Framework.Utils.DependencyInjection.Attributes;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore.Storage;
-using Npgsql;
 using Sample.Domain.SampleIdentity.Users;
 
 namespace Sample.Infra.Databases.SampleIdentity.Repositories;
@@ -15,20 +14,10 @@ public class UserAdminRepository(UserManager<SampleUser> userManager, RoleManage
     public Task<bool> IsInitialSetupCompleteAsync(CancellationToken cancellationToken = default) =>
         identityContext.Set<InitialAdminSetup>().AnyAsync(cancellationToken);
 
-    public async Task<IdentityResult> CreateRegistrationAsync(SampleUser user, CancellationToken cancellationToken = default)
+    public Task<IdentityResult> CreateRegistrationAsync(SampleUser user, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        try
-        {
-            return await userManager.CreateAsync(user);
-        }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
-               { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "UserNameIndex", TableName: "users" })
-        {
-            // Another registration can commit after Identity has validated the normalized username.
-            identityContext.Entry(user).State = EntityState.Detached;
-            return IdentityResult.Failed(userManager.ErrorDescriber.DuplicateUserName(user.UserName!));
-        }
+        return userManager.CreateAsync(user);
     }
 
     public async Task<SampleUser?> GetOrCreateInitialUserAsync(string email, CancellationToken cancellationToken = default)

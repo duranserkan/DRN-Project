@@ -70,6 +70,7 @@ public class IdentityMfaSecretProtectorTests
         });
         protector.IsProtectedRecoveryCode("aaaaa-bbbbb").Should().BeFalse();
         protector.IsProtectedRecoveryCode(null).Should().BeFalse();
+        protector.IsProtectedRecoveryCode("mac1:invalid").Should().BeFalse();
 
         string[] stored = [.. protectedCodes];
         protector.FindMatchingRecoveryCodeIndex("user-1", stored, "aaaaa-bbbbb").Should().Be(0);

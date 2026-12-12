@@ -3,21 +3,9 @@ using Microsoft.AspNetCore.Identity;
 
 namespace DRN.Framework.Hosting.Identity;
 
-/// <summary>Grouped configuration for DRN ASP.NET Core Identity registration, email confirmation, MFA policies, and cookie renewal.</summary>
+/// <summary>Options for Identity registration, email confirmation and cookie renewal.</summary>
 public sealed class DrnIdentityOptions
 {
-    public const string DefaultIdentityApiScheme = "Identity.BearerAndApplication";
-
-    /// <summary>Require confirmed email for sign-in and active Identity credentials.</summary>
-    [Sensitive(false, Justification = "Email confirmation requirement flag, not a user's email address.")]
-    public bool RequireConfirmedEmail { get; set; } = true;
-
-    /// <summary>Register DRN Identity MFA enrollment and challenge policies and fixed-expiry restricted cookies.</summary>
-    public bool EnableMfaPolicies { get; set; } = true;
-
-    /// <summary>Composite cookie/bearer authentication scheme used by <see cref="IdentityMfaPolicy.Enrollment"/>.</summary>
-    public string IdentityApiScheme { get; set; } = DefaultIdentityApiScheme;
-
     /// <summary>Optional callback to customize ASP.NET Core <see cref="IdentityOptions"/> after DRN defaults.</summary>
     public Action<IdentityOptions>? ConfigureIdentity { get; set; }
 

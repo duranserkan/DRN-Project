@@ -46,7 +46,7 @@ public class TestStartupJob : ITestStartupJob
         var endpoints = new AuthenticationEndpoints(inbox,
             identity.LoginController.Login.RoutePattern!,
             identity.RegisterController.Register.RoutePattern!,
-            identity.ManagementController.TwoFactorAuth.RoutePattern!);
+            identity.ManagementController.TwoFactorAuth.RoutePattern!, identity.PasswordController.Reset.RoutePattern!);
 
         await AuthenticationHelper<NexusProgram>.AuthenticateClientAsync(nexusClient, endpoints);
     }

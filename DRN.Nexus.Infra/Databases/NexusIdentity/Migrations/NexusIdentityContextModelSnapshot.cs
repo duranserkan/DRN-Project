@@ -17,7 +17,7 @@ partial class NexusIdentityContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261209164258_AddUserPasskeys";
+    public override string LastMigrationId => "20261212074212_UpgradeIdentityV3";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -101,6 +101,7 @@ partial class NexusIdentityContextModelSnapshot : ModelSnapshot
                     .HasName("pk_users");
 
                 b.HasIndex("NormalizedEmail")
+                    .IsUnique()
                     .HasDatabaseName("EmailIndex");
 
                 b.HasIndex("NormalizedUserName")

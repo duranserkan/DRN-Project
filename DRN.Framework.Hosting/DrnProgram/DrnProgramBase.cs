@@ -811,7 +811,7 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
     }
 
     private static void ValidateConfiguredPage(
-        IReadOnlyDictionary<string, PageEndpoint> pageEndpointsByPath,
+        Dictionary<string, PageEndpoint> pageEndpointsByPath,
         IRazorViewEngine? viewEngine,
         string optionName,
         string? pageName,

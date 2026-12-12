@@ -332,9 +332,9 @@ See [EF Core Data Seeding Guidance](https://learn.microsoft.com/en-us/ef/core/mo
 
 `DrnContextIdentity<TContext, TUser>` implements `IDrnContextIdentity` (which extends `IDrnContext`) and requires the current ASP.NET Core Identity schema (`IdentitySchemaVersions.Version3` or newer). It requires the same two constructors as `DrnContext`. Unlike `DrnContext`, it does not inherit `DrnContextPerformanceDefaults`.
 
-Upgrading to `IdentitySchemaVersions.Version3` adds `user_passkeys` and narrows `users.phone_number` to `varchar(256)` and four columns to `varchar(128)` (`user_tokens.name`, `user_tokens.login_provider`, `user_logins.provider_key`, and `user_logins.login_provider`). The Sample and Nexus `AddUserPasskeys` migrations check all five columns before changing the schema. SQLSTATE `22001` reports counts of oversized values by column.
+The Sample and Nexus `UpgradeIdentityV3` migrations add `user_passkeys` and narrow five columns. Before applying either migration, manually check that `users.phone_number` fits 256 characters and that `user_tokens.name`, `user_tokens.login_provider`, `user_logins.provider_key` and `user_logins.login_provider` each fit 128 characters.
 
-If the check fails, back up the database. Keep each affected property mapped to PostgreSQL `text` with no maximum length in the application model. Regenerate the unapplied migration and snapshot from the previous schema. Verify that the migration retains the data, checks any remaining width changes, and creates `user_passkeys` before retrying. Never truncate external login keys or provider names. They identify linked accounts. Rolling back after the upgrade drops `user_passkeys` and any stored passkey credentials.
+If any values are too long, back up the database. Keep each affected property mapped to PostgreSQL `text` with no maximum length in the application model. Regenerate the unapplied migration and snapshot from the previous schema. Verify the remaining column widths before applying the migration. Never truncate external login keys or provider names. They identify linked accounts. Rolling back after the upgrade drops `user_passkeys` and any stored passkey credentials.
 
 ### Protected Identity Stores (`AddDrnEntityFrameworkStores`)
 
@@ -348,10 +348,11 @@ services.AddIdentityCore<AppUser>()
     .AddDrnEntityFrameworkStores<AppIdentityContext>();
 ```
 
-- Registers `DrnProtectedUserStore<TUser, TRole, TContext, TKey>` (when roles are added) or `DrnProtectedUserOnlyStore<TUser, TContext, TKey>` (for role-less setups) via `TryAddScoped<IUserStore<TUser>>` before delegating to `AddEntityFrameworkStores<TContext>()`, and registers `DrnIdentityMfaSecretProtector` via `TryAddSingleton<IIdentityMfaSecretProtector>`. Any previously registered default EF `UserStore` or `UserOnlyStore` for the context is replaced, while custom `IUserStore<TUser>` registrations are preserved.
-- Encrypts stored authenticator keys (`ae1:`, AES-256-GCM bound to `userId`) and hashes stored recovery codes (`mac1:`, length-framed per-user BLAKE3 keyed hashes) using `IAppSecuritySettings` derived from `DrnAppFeatures:SeedKey`. Web hosts, background workers, and CLI tools share the same protection without Data Protection key-ring coupling. Keep `DrnAppFeatures:SeedKey` stable and identical across all processes accessing the Identity database. Changing `DrnAppFeatures:SeedKey` prevents decrypting stored authenticator keys and matching stored recovery codes.
-- `GetAuthenticatorKeyAsync` reads protected and legacy plaintext keys without writing to the database. The base store's `FindAsync` can attach a previously untracked token as `Unchanged`.
-- `RedeemCodeAsync` uses fixed-time comparisons for recovery MACs and equal-length legacy code bytes. Successful redemption removes every matching entry across both formats, protects remaining legacy codes of up to 64 characters, and leaves oversized legacy entries intact. Total redemption time varies with the stored entries.
+This registration replaces the default EF Identity store and preserves custom stores. The protected stores implement `IStagedIdentityStore<TUser>` for atomic account and token updates and discard failed staged writes. They encrypt authenticator keys and hash recovery codes. Standalone hosts must register `IAppSecuritySettings` with the store's key material. Keep `DrnAppFeatures:SeedKey` private, stable and identical across processes. Changing it makes existing protected keys and codes unusable.
+
+`DrnContextIdentity` requires a unique index on `users.normalized_email`. Resolve duplicate non-null normalized addresses before applying the Sample or Nexus migration. Custom contexts must enforce the same uniqueness for email login.
+
+When upgrading, verify access to an authenticator first. Existing authenticator keys remain readable. Plaintext recovery codes no longer work or count toward the remaining total. Generate new codes after the upgrade.
 
 ## SourceKnownRepository
 

@@ -14,17 +14,32 @@ namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 public class CookieMfaRenewalTests
 {
     [Theory]
-    [DataInline(false)]
-    [DataInline(true)]
-    public async Task Cookie_Renewal_Should_Preserve_Ephemeral_Custom_Mfa(DrnTestContext context, bool explicitRefresh)
+    [DataInline(false, false)]
+    [DataInline(true, false)]
+    [DataInline(false, true)]
+    [DataInline(true, true)]
+    public async Task Cookie_Renewal_Should_Preserve_Ephemeral_Custom_Mfa_Only_With_The_Original_Stamp(
+        DrnTestContext context, bool explicitRefresh, bool rotateStamp)
     {
         var config = new AuthenticationClaimConfig { Subject = new("uid"), Mfa = new("permission", "mfa") };
+        var hostValidations = 0;
+        var refreshes = 0;
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services =>
             {
                 services.AddSingleton(config);
+                services.AddScoped(_ => new CookieAuthenticationEvents
+                {
+                    OnValidatePrincipal = cookie =>
+                    {
+                        hostValidations++;
+                        return SecurityStampValidator.ValidatePrincipalAsync(cookie);
+                    }
+                });
+                services.ConfigureApplicationCookie(options => options.EventsType = typeof(CookieAuthenticationEvents));
                 services.Configure<SecurityStampValidatorOptions>(options => options.OnRefreshingPrincipal = refresh =>
                 {
+                    refreshes++;
                     var refreshedIdentity = (refresh.NewPrincipal?.Identity).Should().BeOfType<ClaimsIdentity>().Which;
                     refreshedIdentity.AddClaim(new Claim("custom-hook", "called"));
                     return Task.CompletedTask;
@@ -61,19 +76,34 @@ public class CookieMfaRenewalTests
         var renewal = new CookieValidatePrincipalContext(httpContext,
             new AuthenticationScheme(IdentityConstants.ApplicationScheme, null, typeof(CookieAuthenticationHandler)),
             cookieOptions, ticket);
+        if (rotateStamp)
+            (await userManager.UpdateSecurityStampAsync(user)).Succeeded.Should().BeTrue();
 
         ClaimsPrincipal renewed;
+        signInManager.Context = httpContext;
         if (explicitRefresh)
         {
             httpContext.Request.Headers.Cookie = PageTestHelper.CookieHeader(cookieOptions, ticket);
-            signInManager.Context = httpContext;
             await signInManager.RefreshSignInAsync(user);
+            if (rotateStamp)
+            {
+                httpContext.Response.Headers.SetCookie.ToString().Should().BeEmpty();
+                return;
+            }
             httpContext.Response.Headers.SetCookie.ToString().Should().NotBeNullOrEmpty();
             renewed = httpContext.User;
         }
         else
         {
             await cookieOptions.Events.ValidatePrincipal(renewal);
+            hostValidations.Should().Be(rotateStamp ? 0 : 1);
+            refreshes.Should().Be(rotateStamp ? 0 : 1);
+            if (rotateStamp)
+            {
+                renewal.Principal.Should().BeNull();
+                renewal.ShouldRenew.Should().BeFalse();
+                return;
+            }
             renewal.ShouldRenew.Should().BeTrue();
             renewal.Principal.Should().NotBeNull();
             renewed = renewal.Principal!;

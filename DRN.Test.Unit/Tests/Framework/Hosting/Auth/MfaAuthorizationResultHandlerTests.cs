@@ -216,16 +216,21 @@ public class MfaAuthorizationResultHandlerTests
         nextInvoked.Should().BeTrue();
     }
 
-    [Fact]
-    public async Task Standalone_Host_Without_ScopedLog_Or_Logger_Should_Handle_Mfa_Forbid()
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Standalone_Host_With_Unavailable_Logging_Should_Handle_Mfa_Forbid(bool throws)
     {
         var services = new ServiceCollection();
         services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        if (throws)
+            services.AddSingleton<ILogger<MfaEnforcingAuthorizationMiddlewareResultHandler>>(_ => throw new InvalidOperationException());
         services.AddAuthentication("Test")
             .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("Test", _ => { });
         await using var provider = services.BuildServiceProvider();
         provider.GetService<IScopedLog>().Should().BeNull();
-        provider.GetService<ILogger<MfaEnforcingAuthorizationMiddlewareResultHandler>>().Should().BeNull();
+        if (!throws)
+            provider.GetService<ILogger<MfaEnforcingAuthorizationMiddlewareResultHandler>>().Should().BeNull();
         var http = new DefaultHttpContext { RequestServices = provider, User = Principal("Test", "user-1") };
         var policy = new AuthorizationPolicyBuilder("Test").RequireAuthenticatedUser().Build();
         var handler = new MfaEnforcingAuthorizationMiddlewareResultHandler(Options.Create(EnforcedOptions()));

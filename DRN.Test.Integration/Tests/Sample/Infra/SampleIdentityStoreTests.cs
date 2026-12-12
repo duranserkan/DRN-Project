@@ -11,9 +11,57 @@ namespace DRN.Test.Integration.Tests.Sample.Infra;
 public class SampleIdentityStoreTests
 {
     [Theory]
+    [DataInline]
+    public async Task Store_Should_Reject_Duplicate_Normalized_Email_Even_With_A_Different_UserName(DrnTestContext context)
+    {
+        context.ServiceCollection.AddSampleInfraServices();
+        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        using var scope = context.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var store = scope.ServiceProvider.GetRequiredService<IUserStore<SampleUser>>();
+        var email = CredentialsProvider.GenerateCredentials().EmailAddress;
+        var first = new SampleUser { UserName = email, Email = email };
+        (await users.CreateAsync(first)).Succeeded.Should().BeTrue();
+
+        // Bypass manager validation to exercise a conflict at commit time.
+        var other = new SampleUser
+        {
+            UserName = "other", NormalizedUserName = users.NormalizeName("other"),
+            Email = email, NormalizedEmail = first.NormalizedEmail
+        };
+        var result = await store.CreateAsync(other, CancellationToken.None);
+        result.Errors.Should().ContainSingle(error => error.Code == nameof(IdentityErrorDescriber.DuplicateEmail));
+        (await users.FindByEmailAsync(email))!.Id.Should().Be(first.Id);
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task Concurrent_Redemption_Should_Consume_One_Recovery_Code_Exactly_Once(DrnTestContext context)
+    {
+        context.ServiceCollection.AddSampleInfraServices();
+        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        using var first = context.CreateScope();
+        using var second = context.CreateScope();
+        var users = first.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var otherUsers = second.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var email = CredentialsProvider.GenerateCredentials().EmailAddress;
+        var user = new SampleUser { UserName = email, Email = email };
+        (await users.CreateAsync(user)).Succeeded.Should().BeTrue();
+        var code = (await users.GenerateNewTwoFactorRecoveryCodesAsync(user, 1))!.Single();
+        var other = (await otherUsers.FindByIdAsync(user.Id))!;
+        (await otherUsers.CountRecoveryCodesAsync(other)).Should().Be(1);
+        var results = await Task.WhenAll(users.RedeemTwoFactorRecoveryCodeAsync(user, code),
+            otherUsers.RedeemTwoFactorRecoveryCodeAsync(other, code));
+        results.Should().ContainSingle(result => result.Succeeded);
+        using var verify = context.CreateScope();
+        var persisted = verify.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        (await persisted.CountRecoveryCodesAsync((await persisted.FindByIdAsync(user.Id))!)).Should().Be(0);
+    }
+
+    [Theory]
     [DataInline(false)]
     [DataInline(true)]
-    public async Task Factors_Should_Remain_Usable_After_Protecting_Their_Stored_Values(DrnTestContext context, bool legacy)
+    public async Task Only_Protected_Recovery_Codes_Should_Be_Usable(DrnTestContext context, bool legacy)
     {
         context.ServiceCollection.AddSampleInfraServices();
         await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
@@ -32,6 +80,9 @@ public class SampleIdentityStoreTests
         {
             (await users.SetAuthenticationTokenAsync(user, "[AspNetUserStore]", "AuthenticatorKey", key)).Succeeded.Should().BeTrue();
             (await users.SetAuthenticationTokenAsync(user, "[AspNetUserStore]", "RecoveryCodes", string.Join(';', codes))).Succeeded.Should().BeTrue();
+            (await users.CountRecoveryCodesAsync(user)).Should().Be(0);
+            (await users.RedeemTwoFactorRecoveryCodeAsync(user, codes[0])).Succeeded.Should().BeFalse();
+            codes = (await users.GenerateNewTwoFactorRecoveryCodesAsync(user, 2))!.ToArray();
         }
         (await users.GetAuthenticatorKeyAsync(user)).Should().Be(key);
         (await users.GetAuthenticatorKeyAsync(user)).Should().Be(key);
@@ -72,6 +123,7 @@ public class SampleIdentityStoreTests
         (await users.RedeemTwoFactorRecoveryCodeAsync(user, codes[1])).Succeeded.Should().BeFalse();
 
         (await users.SetAuthenticationTokenAsync(user, "[AspNetUserStore]", "RecoveryCodes", "mac1:not!base64;mac1:not-base64;short")).Succeeded.Should().BeTrue();
+        (await users.CountRecoveryCodesAsync(user)).Should().Be(0);
         (await users.RedeemTwoFactorRecoveryCodeAsync(user, "any-code")).Succeeded.Should().BeFalse();
     }
 

@@ -129,20 +129,9 @@ public class EnableAuthenticator(SignInManager<SampleUser> signInManager, UserMa
     {
         if (AuthenticatorEnabled) return Page();
 
-        var unformattedKey = await userManager.GetAuthenticatorKeyAsync(user);
-        if (string.IsNullOrEmpty(unformattedKey))
-        {
-            var reset = await userManager.ResetAuthenticatorKeyAsync(user);
-            if (!reset.Succeeded)
-                return StatusCode(StatusCodes.Status503ServiceUnavailable);
-            await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityFactorChanged, "generated",
-                "shared_key_generated", LogLevel.Information, HttpContext);
-
-            unformattedKey = await userManager.GetAuthenticatorKeyAsync(user);
-
-            if (string.IsNullOrEmpty(unformattedKey))
-                throw new NotSupportedException("The user manager must produce an authenticator key after reset.");
-        }
+        var (result, unformattedKey) = await IdentityMfaPolicy.GetOrCreateAuthenticatorKeyAsync(HttpContext, signInManager, user);
+        if (!result.Succeeded || unformattedKey == null)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
 
         var accountLabel = await userManager.GetEmailAsync(user);
         if (string.IsNullOrEmpty(accountLabel))

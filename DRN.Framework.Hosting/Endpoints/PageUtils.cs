@@ -33,6 +33,8 @@ public class PageUtils(
 {
     private static readonly ConcurrentDictionary<Type, PageModelMetadata> PageMetadataCache = new();
     private static readonly ConcurrentDictionary<Type, Func<ViewDataDictionary, object, ViewDataDictionary>> ViewDataFactoryCache = new();
+    [SuppressMessage("SonarQube", "S3011",
+        Justification = "The lookup targets only PageUtils.CreateTypedViewData by name. The Razor model type supplies the generic argument and cannot select a different member.")]
     private static readonly MethodInfo CreateTypedViewDataMethod =
         typeof(PageUtils).GetMethod(nameof(CreateTypedViewData), BindingFlags.Static | BindingFlags.NonPublic)!;
 
@@ -170,6 +172,6 @@ public class PageUtils(
             CreateTypedViewDataMethod.MakeGenericMethod(type)
                 .CreateDelegate<Func<ViewDataDictionary, object, ViewDataDictionary>>());
 
-    private static ViewDataDictionary CreateTypedViewData<TViewModel>(ViewDataDictionary source, object model) =>
-        new ViewDataDictionary<TViewModel>(source, model);
+    private static ViewDataDictionary<TViewModel> CreateTypedViewData<TViewModel>(ViewDataDictionary source, object model) =>
+        new(source, model);
 }

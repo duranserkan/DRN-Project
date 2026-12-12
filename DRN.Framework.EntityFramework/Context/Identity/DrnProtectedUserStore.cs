@@ -1,22 +1,33 @@
-using System.Security.Cryptography;
-using System.Text;
+using System.Diagnostics.CodeAnalysis;
+using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using Npgsql;
 
 namespace DRN.Framework.EntityFramework.Context.Identity;
 
+[SuppressMessage("SonarQube", "S2436",
+    Justification = "IdentityBuilder closes the EF UserStore with the user, role, context and key types from the registered Identity model.")]
 public class DrnProtectedUserStore<TUser, TRole, TContext, TKey>(
     TContext context,
     IIdentityMfaSecretProtector protector,
     IdentityErrorDescriber? describer = null)
-    : UserStore<TUser, TRole, TContext, TKey>(context, describer)
+    : UserStore<TUser, TRole, TContext, TKey>(context, describer), IStagedIdentityStore<TUser>
     where TUser : IdentityUser<TKey>
     where TRole : IdentityRole<TKey>
     where TContext : DbContext, IDrnContextIdentity
     where TKey : IEquatable<TKey>
 {
     private readonly IIdentityMfaSecretProtector _protector = protector ?? throw new ArgumentNullException(nameof(protector));
+
+    public void DiscardChanges(TUser user) => DrnProtectedUserStoreHelper.DiscardChanges<TKey>(Context, user);
+
+    public override Task<IdentityResult> CreateAsync(TUser user, CancellationToken cancellationToken = default) =>
+        DrnProtectedUserStoreHelper.SaveAsync<TKey>(Context, user, ErrorDescriber, () => base.CreateAsync(user, cancellationToken));
+
+    public override Task<IdentityResult> UpdateAsync(TUser user, CancellationToken cancellationToken = default) =>
+        DrnProtectedUserStoreHelper.SaveAsync<TKey>(Context, user, ErrorDescriber, () => base.UpdateAsync(user, cancellationToken));
 
     public override Task SetAuthenticatorKeyAsync(TUser user, string key, CancellationToken cancellationToken)
     {
@@ -49,6 +60,13 @@ public class DrnProtectedUserStore<TUser, TRole, TContext, TKey>(
         var userId = DrnProtectedUserStoreHelper.RequireUserId(ConvertIdToString(user.Id));
         var protectedCodes = _protector.ProtectRecoveryCodes(userId, recoveryCodes, cancellationToken);
         return base.ReplaceCodesAsync(user, protectedCodes, cancellationToken);
+    }
+
+    public override async Task<int> CountCodesAsync(TUser user, CancellationToken cancellationToken)
+    {
+        var stored = await GetTokenAsync(user, DrnProtectedUserStoreHelper.InternalLoginProvider,
+            DrnProtectedUserStoreHelper.RecoveryCodesTokenName, cancellationToken).ConfigureAwait(false);
+        return DrnProtectedUserStoreHelper.CountCodes(_protector, stored);
     }
 
     public override Task<bool> RedeemCodeAsync(TUser user, string code, CancellationToken cancellationToken)
@@ -68,16 +86,26 @@ public class DrnProtectedUserStore<TUser, TRole, TContext, TKey>(
     }
 }
 
+[SuppressMessage("SonarQube", "S2436",
+    Justification = "IdentityBuilder closes the EF UserOnlyStore with the user, context and key types from the registered Identity model.")]
 public class DrnProtectedUserOnlyStore<TUser, TContext, TKey>(
     TContext context,
     IIdentityMfaSecretProtector protector,
     IdentityErrorDescriber? describer = null)
-    : UserOnlyStore<TUser, TContext, TKey>(context, describer)
+    : UserOnlyStore<TUser, TContext, TKey>(context, describer), IStagedIdentityStore<TUser>
     where TUser : IdentityUser<TKey>
     where TContext : DbContext, IDrnContextIdentity
     where TKey : IEquatable<TKey>
 {
     private readonly IIdentityMfaSecretProtector _protector = protector ?? throw new ArgumentNullException(nameof(protector));
+
+    public void DiscardChanges(TUser user) => DrnProtectedUserStoreHelper.DiscardChanges<TKey>(Context, user);
+
+    public override Task<IdentityResult> CreateAsync(TUser user, CancellationToken cancellationToken = default) =>
+        DrnProtectedUserStoreHelper.SaveAsync<TKey>(Context, user, ErrorDescriber, () => base.CreateAsync(user, cancellationToken));
+
+    public override Task<IdentityResult> UpdateAsync(TUser user, CancellationToken cancellationToken = default) =>
+        DrnProtectedUserStoreHelper.SaveAsync<TKey>(Context, user, ErrorDescriber, () => base.UpdateAsync(user, cancellationToken));
 
     public override Task SetAuthenticatorKeyAsync(TUser user, string key, CancellationToken cancellationToken)
     {
@@ -110,6 +138,13 @@ public class DrnProtectedUserOnlyStore<TUser, TContext, TKey>(
         var userId = DrnProtectedUserStoreHelper.RequireUserId(ConvertIdToString(user.Id));
         var protectedCodes = _protector.ProtectRecoveryCodes(userId, recoveryCodes, cancellationToken);
         return base.ReplaceCodesAsync(user, protectedCodes, cancellationToken);
+    }
+
+    public override async Task<int> CountCodesAsync(TUser user, CancellationToken cancellationToken)
+    {
+        var stored = await GetTokenAsync(user, DrnProtectedUserStoreHelper.InternalLoginProvider,
+            DrnProtectedUserStoreHelper.RecoveryCodesTokenName, cancellationToken).ConfigureAwait(false);
+        return DrnProtectedUserStoreHelper.CountCodes(_protector, stored);
     }
 
     public override Task<bool> RedeemCodeAsync(TUser user, string code, CancellationToken cancellationToken)
@@ -134,7 +169,44 @@ internal static class DrnProtectedUserStoreHelper
     internal const string InternalLoginProvider = "[AspNetUserStore]";
     internal const string RecoveryCodesTokenName = "RecoveryCodes";
     private const int MaxRecoveryCodeLength = 64;
-    private const int MaxRecoveryCodeUtf8Bytes = (MaxRecoveryCodeLength + 1) * 3;
+
+    internal static void DiscardChanges<TKey>(DbContext context, IdentityUser<TKey> user) where TKey : IEquatable<TKey>
+    {
+        // A validator can fail before UpdateAsync, leaving the user and factor rows tracked for a later save.
+        var factors = context.ChangeTracker.Entries<IdentityUserToken<TKey>>()
+            .Where(entry => entry.Entity.UserId.Equals(user.Id) && entry.Entity.LoginProvider == InternalLoginProvider &&
+                            (entry.Entity.Name is "AuthenticatorKey" or RecoveryCodesTokenName) &&
+                            entry.State != EntityState.Unchanged).ToArray();
+        foreach (var factor in factors)
+            factor.State = EntityState.Detached;
+
+        var account = context.Entry(user);
+        if (account.State == EntityState.Modified)
+        {
+            account.CurrentValues.SetValues(account.OriginalValues);
+            account.State = EntityState.Unchanged;
+        }
+    }
+
+    internal static async Task<IdentityResult> SaveAsync<TKey>(DbContext context, IdentityUser<TKey> user,
+        IdentityErrorDescriber errors, Func<Task<IdentityResult>> save) where TKey : IEquatable<TKey>
+    {
+        try
+        {
+            return await save().ConfigureAwait(false);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+               { SqlState: PostgresErrorCodes.UniqueViolation, TableName: "users", ConstraintName: "EmailIndex" or "UserNameIndex" } conflict)
+        {
+            context.Entry(user).State = EntityState.Detached;
+            return IdentityResult.Failed(conflict.ConstraintName == "EmailIndex"
+                ? errors.DuplicateEmail(user.Email!)
+                : errors.DuplicateUserName(user.UserName!));
+        }
+    }
+
+    internal static int CountCodes(IIdentityMfaSecretProtector protector, string? stored) =>
+        string.IsNullOrEmpty(stored) ? 0 : stored.Split(';').Where(protector.IsProtectedRecoveryCode).Distinct(StringComparer.Ordinal).Count();
 
     internal static string RequireUserId(string? userId)
     {
@@ -158,110 +230,15 @@ internal static class DrnProtectedUserStoreHelper
             return false;
 
         var entries = stored.Split(';');
-        var isProtected = new bool[entries.Length];
-        var hasProtected = false;
-        var hasLegacy = false;
-        for (var i = 0; i < entries.Length; i++)
-        {
-            var entry = entries[i];
-            if (protector.IsProtectedRecoveryCode(entry))
-            {
-                isProtected[i] = true;
-                hasProtected = true;
-            }
-            else if (entry.Length > 0)
-            {
-                hasLegacy = true;
-            }
-        }
-
         var userId = RequireUserId(rawUserId);
-        var matched = new bool[entries.Length];
-        var anyMatch = false;
-        if (hasProtected)
-        {
-            var offset = 0;
-            while (offset < entries.Length)
-            {
-                var relativeMatch = protector.FindMatchingRecoveryCodeIndex(
-                    userId,
-                    entries.AsSpan(offset),
-                    code,
-                    cancellationToken);
-                if (relativeMatch < 0)
-                    break;
-
-                var index = offset + relativeMatch;
-                matched[index] = true;
-                anyMatch = true;
-                offset = index + 1;
-            }
-        }
-
-        if (hasLegacy)
-            anyMatch |= MarkMatchingLegacyEntries(entries, isProtected, matched, code, cancellationToken);
-
-        if (!anyMatch)
+        var match = protector.FindMatchingRecoveryCodeIndex(userId, entries, code, cancellationToken);
+        if (match < 0)
             return false;
 
-        List<string> updated = [with(entries.Length - 1)];
-        List<string>? legacyRemaining = null;
-        for (var i = 0; i < entries.Length; i++)
-        {
-            if (matched[i])
-                continue;
-
-            var entry = entries[i];
-            if (isProtected[i] || entry.Length > MaxRecoveryCodeLength)
-                updated.Add(entry);
-            else if (entry.Length > 0)
-            {
-                legacyRemaining ??= [];
-                legacyRemaining.Add(entry);
-            }
-        }
-
-        if (legacyRemaining != null)
-            updated.AddRange(protector.ProtectRecoveryCodes(userId, legacyRemaining, cancellationToken));
-
-        await replaceRawCodesAsync(updated).ConfigureAwait(false);
+        // Consume every occurrence, even if the store contains duplicate codes.
+        var consumed = entries[match];
+        var remaining = entries.Where(entry => entry != consumed && protector.IsProtectedRecoveryCode(entry));
+        await replaceRawCodesAsync(remaining).ConfigureAwait(false);
         return true;
-    }
-
-    private static bool MarkMatchingLegacyEntries(
-        string[] entries,
-        bool[] isProtected,
-        bool[] matched,
-        string code,
-        CancellationToken cancellationToken)
-    {
-        Span<byte> codeUtf8 = stackalloc byte[Encoding.UTF8.GetByteCount(code)];
-        Span<byte> entryUtf8 = stackalloc byte[MaxRecoveryCodeUtf8Bytes];
-        try
-        {
-            Encoding.UTF8.GetBytes(code, codeUtf8);
-            var matchedAny = false;
-            for (var i = 0; i < entries.Length; i++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var entry = entries[i];
-                if (isProtected[i] || entry.Length == 0 || entry.Length > MaxRecoveryCodeLength)
-                    continue;
-
-                var entryByteCount = Encoding.UTF8.GetBytes(entry, entryUtf8);
-                if (CryptographicOperations.FixedTimeEquals(entryUtf8[..entryByteCount], codeUtf8))
-                {
-                    matched[i] = true;
-                    matchedAny = true;
-                }
-            }
-
-            return matchedAny;
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(entryUtf8);
-            CryptographicOperations.ZeroMemory(codeUtf8);
-        }
     }
 }

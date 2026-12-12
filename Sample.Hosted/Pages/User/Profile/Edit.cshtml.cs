@@ -1,3 +1,5 @@
+using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Hosting.Logging;
 using Microsoft.AspNetCore.Identity;
 using Sample.Application.Services.SampleIdentity;
 using Sample.Hosted.Extensions;
@@ -32,7 +34,15 @@ public class ProfileEditModel(IUserProfileService service, SignInManager<SampleU
             return Page();
         }
 
-        // Sign in the user to update the claims
+        if (result.RequiresNewSignIn)
+        {
+            await signInManager.SignOutAsync();
+            await signInManager.LogIdentityEventAsync(result.IdentityUser, HostingLogEvents.IdentityRevocation, "forced",
+                "phone_number_changed", LogLevel.Information, HttpContext);
+            TempData[Get.TempDataKeys.StatusMessage] = "Your profile has been updated. Sign in again because your phone number changed.";
+            return RedirectToPage(Get.Page.User.Login);
+        }
+
         await signInManager.RefreshSignInAsync(result.IdentityUser);
 
         TempData[Get.TempDataKeys.StatusMessage] = "Your profile has been updated";

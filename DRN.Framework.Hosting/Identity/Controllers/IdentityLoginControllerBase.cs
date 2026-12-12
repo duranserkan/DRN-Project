@@ -3,6 +3,7 @@
 using System.Security.Claims;
 using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Auth.Policies;
+using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Authentication;
@@ -12,11 +13,13 @@ using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using IdentitySignInResult = Microsoft.AspNetCore.Identity.SignInResult;
 
 namespace DRN.Framework.Hosting.Identity.Controllers;
 
 internal static class IdentityLoginDefaults
 {
+    public const string PasswordStage = "Password";
     public const string InvalidLoginMessage = "Invalid email or password.";
     public const int MaxRecoveryCodeLength = 64;
     public static readonly TimeSpan MfaSetupCredentialLifetime = TimeSpan.FromMinutes(5);
@@ -52,94 +55,102 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
             ? IdentityConstants.ApplicationScheme
             : targetScheme;
 
-        var user = !string.IsNullOrEmpty(login.Email)
-            ? await signInManager.UserManager.FindByEmailAsync(login.Email)
-              ?? await signInManager.UserManager.FindByNameAsync(login.Email)
-            : null;
+        var user = await FindAccountAsync(signInManager.UserManager, login.Email, isMfaEnforced);
         if (user == null)
         {
-            await signInManager.LogSignInFailureAsync(user: null, "Password", "unknown_account", HttpContext);
-            return TypedResults.Problem(IdentityLoginDefaults.InvalidLoginMessage, statusCode: StatusCodes.Status401Unauthorized);
+            await signInManager.LogSignInFailureAsync(user: null, IdentityLoginDefaults.PasswordStage, "unknown_account", HttpContext);
+            return InvalidLogin();
         }
 
-        if (isMfaEnforced)
-        {
-            var isTwoFactorEnabled = await signInManager.UserManager.GetTwoFactorEnabledAsync(user);
-            if (!isTwoFactorEnabled)
-                return await SignInForMfaSetupAsync(signInManager, user, login.Password, useCookieScheme);
-
-            if (signInManager is not DrnSignInManager<TUser>)
-            {
-                if ((await signInManager.UserManager.GetValidTwoFactorProvidersAsync(user)).Count == 0)
-                {
-                    await signInManager.LogSignInFailureAsync(user, "Password", "not_allowed", HttpContext);
-                    return TypedResults.Problem(IdentityLoginDefaults.InvalidLoginMessage, statusCode: StatusCodes.Status401Unauthorized);
-                }
-
-                if (await signInManager.IsTwoFactorClientRememberedAsync(user))
-                {
-                    await signInManager.ForgetTwoFactorClientAsync();
-                    await signInManager.LogSignInFailureAsync(user, "Password", "mfa_required", HttpContext);
-                    return TypedResults.Problem(IdentityLoginDefaults.InvalidLoginMessage, statusCode: StatusCodes.Status401Unauthorized);
-                }
-            }
-        }
+        if (isMfaEnforced && await CheckMfaRequirementsAsync(signInManager, user, login.Password, useCookieScheme) is { } response)
+            return response;
 
         var result = await signInManager.PasswordSignInAsync(user, login.Password, isPersistent, lockoutOnFailure: true);
-        var stage = "Password";
-        var enteredTwoFactorChallenge = result.RequiresTwoFactor;
-        if (enteredTwoFactorChallenge)
+        if (result.RequiresTwoFactor)
         {
             signInManager.AuthenticationScheme = targetScheme;
-            if (!string.IsNullOrEmpty(login.TwoFactorCode))
-            {
-                stage = "Authenticator";
-                result = await signInManager.TwoFactorAuthenticatorSignInAsync(login.TwoFactorCode, isPersistent, rememberClient: !isMfaEnforced && isPersistent);
-            }
-            else if (!string.IsNullOrEmpty(login.TwoFactorRecoveryCode))
-            {
-                stage = "RecoveryCode";
-                if (login.TwoFactorRecoveryCode.Length > IdentityLoginDefaults.MaxRecoveryCodeLength)
-                {
-                    await SignOutPendingTwoFactorAsync();
-                    await signInManager.LogSignInFailureAsync(user, stage, "invalid_credentials", HttpContext);
-                    return TypedResults.Problem(IdentityLoginDefaults.InvalidLoginMessage, statusCode: StatusCodes.Status401Unauthorized);
-                }
-
-                result = await signInManager.TwoFactorRecoveryCodeSignInAsync(login.TwoFactorRecoveryCode);
-            }
-            else
-            {
-                stage = "TwoFactor";
-                await SignOutPendingTwoFactorAsync();
-                await signInManager.LogSignInFailureAsync(user, stage, "missing_second_factor", HttpContext);
-                return TypedResults.Problem(IdentityLoginDefaults.InvalidLoginMessage, statusCode: StatusCodes.Status401Unauthorized);
-            }
+            return await CompleteChallengeAsync(signInManager, user, login, isPersistent, isMfaEnforced);
         }
 
         if (!result.Succeeded)
         {
-            if (enteredTwoFactorChallenge)
-                await SignOutPendingTwoFactorAsync();
             if (signInManager is not DrnSignInManager<TUser>)
-                await signInManager.LogSignInResultFailureAsync(user, stage, result, HttpContext);
-            return TypedResults.Problem(IdentityLoginDefaults.InvalidLoginMessage, statusCode: StatusCodes.Status401Unauthorized);
+                await signInManager.LogSignInResultFailureAsync(user, IdentityLoginDefaults.PasswordStage, result, HttpContext);
+            return InvalidLogin();
         }
 
-        if (isMfaEnforced && !enteredTwoFactorChallenge)
-        {
-            if (signInManager.AuthenticationScheme == IdentityConstants.ApplicationScheme &&
-                !HttpContext.Response.HasStarted &&
-                HttpContext.RequestServices?.GetService<IAuthenticationService>() is { } authenticationService &&
-                await CanSignOutApplicationSchemeAsync())
-                await authenticationService.SignOutAsync(HttpContext, IdentityConstants.ApplicationScheme, properties: null);
-            await signInManager.LogSignInFailureAsync(user, stage, "mfa_required", HttpContext);
-            return TypedResults.Problem(IdentityLoginDefaults.InvalidLoginMessage, statusCode: StatusCodes.Status401Unauthorized);
-        }
-
-        // The signInManager already produced the needed response in the form of a cookie or bearer token.
-        return TypedResults.Empty;
+        if (!isMfaEnforced) return TypedResults.Empty;
+        return await RejectIncompleteSignInAsync(signInManager, user);
     }
+
+    private async Task<IResult> RejectIncompleteSignInAsync(SignInManager<TUser> signInManager, TUser user)
+    {
+        if (signInManager.AuthenticationScheme == IdentityConstants.ApplicationScheme &&
+            !HttpContext.Response.HasStarted &&
+            HttpContext.RequestServices?.GetService<IAuthenticationService>() is { } authenticationService &&
+            await CanSignOutApplicationSchemeAsync())
+            await authenticationService.SignOutAsync(HttpContext, IdentityConstants.ApplicationScheme, properties: null);
+        await signInManager.LogSignInFailureAsync(user, IdentityLoginDefaults.PasswordStage, "mfa_required", HttpContext);
+        return InvalidLogin();
+    }
+
+    private static async Task<TUser?> FindAccountAsync(UserManager<TUser> users, string identifier, bool enforceMfa)
+    {
+        if (users.SupportsUserEmail)
+            return IdentityApiHelper.IsValidEmail(identifier) ? await users.FindByEmailAsync(identifier) : null;
+        return !enforceMfa && !string.IsNullOrWhiteSpace(identifier) ? await users.FindByNameAsync(identifier) : null;
+    }
+
+    private async Task<IResult?> CheckMfaRequirementsAsync(SignInManager<TUser> manager, TUser user, string password, bool useCookieScheme)
+    {
+        if (!await manager.UserManager.GetTwoFactorEnabledAsync(user))
+            return await SignInForMfaSetupAsync(manager, user, password, useCookieScheme);
+        if (manager is DrnSignInManager<TUser>) return null;
+
+        if ((await manager.UserManager.GetValidTwoFactorProvidersAsync(user)).Count == 0)
+        {
+            await manager.LogSignInFailureAsync(user, IdentityLoginDefaults.PasswordStage, "not_allowed", HttpContext);
+            return InvalidLogin();
+        }
+        if (!await manager.IsTwoFactorClientRememberedAsync(user)) return null;
+        await manager.ForgetTwoFactorClientAsync();
+        await manager.LogSignInFailureAsync(user, IdentityLoginDefaults.PasswordStage, "mfa_required", HttpContext);
+        return InvalidLogin();
+    }
+
+    private async Task<IResult> CompleteChallengeAsync(SignInManager<TUser> manager, TUser user, LoginRequest login,
+        bool isPersistent, bool enforceMfa)
+    {
+        string stage;
+        IdentitySignInResult result;
+        if (!string.IsNullOrEmpty(login.TwoFactorCode))
+        {
+            stage = "Authenticator";
+            result = await manager.TwoFactorAuthenticatorSignInAsync(login.TwoFactorCode, isPersistent, rememberClient: !enforceMfa && isPersistent);
+        }
+        else if (login.TwoFactorRecoveryCode is { Length: > 0 and <= IdentityLoginDefaults.MaxRecoveryCodeLength } code)
+        {
+            stage = "RecoveryCode";
+            result = await manager.TwoFactorRecoveryCodeSignInAsync(code);
+        }
+        else
+        {
+            await SignOutPendingTwoFactorAsync();
+            var missing = string.IsNullOrEmpty(login.TwoFactorRecoveryCode);
+            await manager.LogSignInFailureAsync(user, missing ? "TwoFactor" : "RecoveryCode",
+                missing ? "missing_second_factor" : "invalid_credentials", HttpContext);
+            return InvalidLogin();
+        }
+
+        if (result.Succeeded) return TypedResults.Empty;
+        await SignOutPendingTwoFactorAsync();
+        if (manager is not DrnSignInManager<TUser>)
+            await manager.LogSignInResultFailureAsync(user, stage, result, HttpContext);
+        return InvalidLogin();
+    }
+
+    private static IResult InvalidLogin() =>
+        TypedResults.Problem(IdentityLoginDefaults.InvalidLoginMessage, statusCode: StatusCodes.Status401Unauthorized);
 
     private async Task<bool> CanSignOutApplicationSchemeAsync()
     {
@@ -159,8 +170,8 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
         if (!passwordCheck.Succeeded)
         {
             if (signInManager is not DrnSignInManager<TUser>)
-                await signInManager.LogSignInResultFailureAsync(user, "Password", passwordCheck, HttpContext);
-            return TypedResults.Problem(IdentityLoginDefaults.InvalidLoginMessage, statusCode: StatusCodes.Status401Unauthorized);
+                await signInManager.LogSignInResultFailureAsync(user, IdentityLoginDefaults.PasswordStage, passwordCheck, HttpContext);
+            return InvalidLogin();
         }
 
         var expiresUtc = TimeProvider.GetUtcNow().Add(IdentityLoginDefaults.MfaSetupCredentialLifetime);

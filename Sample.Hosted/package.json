@@ -4,7 +4,7 @@
   "version": "0.10.1",
   "//": "Dependency versions are pinned exactly to prevent supply chain attacks and guarantee reproducible builds.",
   "engines": {
-    "node": "26.14.0"
+    "node": "26.15.0"
   },
   "//test": "The unit runner discovers .test.js and .test.ts files recursively. Playwright .spec.js/.spec.ts files run via test:browser. TypeScript execution does not type-check tests.",
   "scripts": {

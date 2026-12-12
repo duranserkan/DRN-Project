@@ -27,6 +27,7 @@ public static class NexusEndpoints
         public const string ResendConfirmationEmail = $"{UserPrefix}/{RegisterController}/ResendConfirmationEmail";
         public const string ForgotPassword = $"{UserPrefix}/{PasswordController}/Forgot";
         public const string ResetPassword = $"{UserPrefix}/{PasswordController}/Reset";
+        public const string GetAntiforgeryToken = $"{UserPrefix}/{ManagementController}/GetAntiforgeryToken";
         public const string TwoFactorAuth = $"{UserPrefix}/{ManagementController}/TwoFactorAuth";
         public const string GetInfo = $"{UserPrefix}/{ManagementController}/GetInfo";
         public const string PostInfo = $"{UserPrefix}/{ManagementController}/PostInfo";

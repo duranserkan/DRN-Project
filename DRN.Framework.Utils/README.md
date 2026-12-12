@@ -803,12 +803,12 @@ The implementation is in [MfaPrincipal.cs](https://github.com/duranserkan/DRN-Pr
 
 ### MFA Secret Protection (`IIdentityMfaSecretProtector`)
 
-`DrnIdentityMfaSecretProtector` (auto-registered as `[Singleton<IIdentityMfaSecretProtector>]` by `AddDrnUtils()`) protects stored Identity MFA secrets using `IAppSecuritySettings` without requiring ASP.NET Core Data Protection:
+`AddDrnUtils()` registers `IIdentityMfaSecretProtector`. Keep `DrnAppFeatures:SeedKey` stable across processes. Changing it makes protected keys and codes unusable.
 
-- **Authenticator keys (`ae1:`)**: `ProtectAuthenticatorKey(userId, key)` encrypts with context-separated AES-256-GCM (`IAppSecuritySettings.CreateAesGcm`) and binds UTF-8 `userId` as associated data. `UnprotectAuthenticatorKey(userId, storedValue)` passes legacy plaintext values through unchanged and throws `CryptographicException` on malformed payloads or cross-user ciphertext.
-- **Recovery codes (`mac1:`)** use a dedicated 32-byte key derived from `AppHashKey` with BLAKE3. `ProtectRecoveryCodes(userId, recoveryCodes)` computes length-framed per-user keyed hashes and returns an empty list for empty input. `FindMatchingRecoveryCodeIndex` scans the stored entries, compares decoded 32-byte MACs with `CryptographicOperations.FixedTimeEquals`, ignores malformed entries and rejects empty codes or codes longer than 64 characters.
+- Use `ProtectAuthenticatorKey` and `UnprotectAuthenticatorKey` with the same user ID. Reading a malformed protected key or another user's key throws `CryptographicException`.
+- Use `ProtectRecoveryCodes` to protect codes of up to 64 characters. `IsProtectedRecoveryCode` checks the stored format. `FindMatchingRecoveryCodeIndex` matches a code for the specified user and skips malformed entries.
 
-See [IdentityMfaSecretProtector.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Auth/MFA/IdentityMfaSecretProtector.cs). Keep `DrnAppFeatures:SeedKey` stable and identical across all processes accessing the Identity database. Changing `SeedKey` prevents decrypting existing authenticator keys and matching existing recovery codes.
+Implement `IStagedIdentityStore<TUser>` only when the user manager and controller share a scoped store. Its setters stage changes and a single concurrency-checked `UpdateAsync` must commit the user and token changes together. Implement `DiscardChanges` to remove pending account and factor changes on failure or cancellation so a later save cannot commit them.
 
 ### Ambient application data
 

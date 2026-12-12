@@ -18,6 +18,48 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Auth;
 
 public class DrnSignInManagerTests
 {
+    [Fact]
+    public async Task Username_Only_Store_Should_Persist_Password_And_Unsupported_Recovery_Failures()
+    {
+        var store = Substitute.For<IUserPasswordStore<IdentityUser>, IUserLockoutStore<IdentityUser>, IUserTwoFactorStore<IdentityUser>>();
+        var lockout = (IUserLockoutStore<IdentityUser>)store;
+        var user = new IdentityUser("alice") { LockoutEnabled = true };
+        store.GetUserIdAsync(user, Arg.Any<CancellationToken>()).Returns(user.Id);
+        store.GetUserNameAsync(user, Arg.Any<CancellationToken>()).Returns(user.UserName);
+        store.FindByNameAsync("ALICE", Arg.Any<CancellationToken>()).Returns(user);
+        store.FindByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        store.GetPasswordHashAsync(user, Arg.Any<CancellationToken>()).Returns(new PasswordHasher<IdentityUser>().HashPassword(user, "Password!1"));
+        store.UpdateAsync(user, Arg.Any<CancellationToken>()).Returns(IdentityResult.Success);
+        lockout.GetLockoutEnabledAsync(user, Arg.Any<CancellationToken>()).Returns(true);
+        lockout.GetLockoutEndDateAsync(user, Arg.Any<CancellationToken>()).Returns(_ => user.LockoutEnd);
+        lockout.IncrementAccessFailedCountAsync(user, Arg.Any<CancellationToken>()).Returns(_ => ++user.AccessFailedCount);
+        lockout.When(s => s.SetLockoutEndDateAsync(user, Arg.Any<DateTimeOffset?>(), Arg.Any<CancellationToken>()))
+            .Do(call => user.LockoutEnd = call.ArgAt<DateTimeOffset?>(1));
+
+        var services = new ServiceCollection().AddLogging();
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddSingleton<IUserStore<IdentityUser>>(store);
+        services.AddDrnIdentityApiEndpoints<IdentityUser>(options => options.Lockout.MaxFailedAccessAttempts = 2);
+        var authentication = Substitute.For<IAuthenticationService>();
+        services.AddSingleton(authentication);
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var manager = scope.ServiceProvider.GetRequiredService<SignInManager<IdentityUser>>();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        manager.Context = http;
+        var scheme = IdentityConstants.TwoFactorUserIdScheme;
+        var pending = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, user.Id)], scheme));
+        authentication.AuthenticateAsync(http, scheme).Returns(AuthenticateResult.Success(new AuthenticationTicket(pending, scheme)));
+
+        (await manager.CheckPasswordSignInAsync(user, "Password!1", true)).Succeeded.Should().BeTrue();
+        (await manager.CheckPasswordSignInAsync(user, "incorrect", true)).Succeeded.Should().BeFalse();
+        user.AccessFailedCount.Should().Be(1);
+        (await manager.TwoFactorRecoveryCodeSignInAsync("unavailable")).IsLockedOut.Should().BeTrue();
+        (await manager.CheckPasswordSignInAsync(user, "Password!1", true)).IsLockedOut.Should().BeTrue();
+        await store.Received(2).UpdateAsync(user, Arg.Any<CancellationToken>());
+        await authentication.DidNotReceiveWithAnyArgs().SignInAsync(default!, default, default!, default);
+    }
+
     [Theory]
     [DataInlineUnit(false)]
     [DataInlineUnit(true)]
@@ -311,6 +353,8 @@ public class DrnSignInManagerTests
 
     [Theory]
     [DataInlineUnit(false, "missing")]
+    [DataInlineUnit(false, "alias-only")]
+    [DataInlineUnit(true, "wrong-user")]
     [DataInlineUnit(true, "missing")]
     [DataInlineUnit(true, "empty")]
     [DataInlineUnit(true, "conflicting-subject")]
@@ -321,10 +365,12 @@ public class DrnSignInManagerTests
     {
         var config = custom ? new AuthenticationClaimConfig { Subject = new("uid") } : AuthenticationClaimConfig.Default;
         using var fixture = new SignInFixture(config);
-        if (scenario is "missing" or "empty")
+        if (scenario is "missing" or "empty" or "alias-only" or "wrong-user")
         {
             fixture.FactoryIdentity.RemoveClaim(fixture.FactoryIdentity.FindFirst(config.Subject.Type)!);
             if (scenario == "empty") fixture.FactoryIdentity.AddClaim(new Claim(config.Subject.Type, ""));
+            if (scenario == "alias-only") fixture.FactoryIdentity.AddClaim(new Claim("sub", fixture.User.Id));
+            if (scenario == "wrong-user") fixture.FactoryIdentity.AddClaim(new Claim(config.Subject.Type, "other"));
         }
         if (scenario == "conflicting-subject") fixture.FactoryIdentity.AddClaim(new Claim(config.Subject.Type, "other"));
         if (scenario == "conflicting-issuer")
@@ -465,7 +511,8 @@ public class DrnSignInManagerTests
         fixture.User.LockoutEnabled = lockoutEnabled;
         fixture.SetPendingTwoFactorUser();
 
-        var first = await fixture.Manager.TwoFactorRecoveryCodeSignInAsync("invalid-recovery");
+        var first = await fixture.Manager.TwoFactorRecoveryCodeSignInAsync("   ");
+        await fixture.RecoveryStore.DidNotReceiveWithAnyArgs().RedeemCodeAsync(default!, default!, default);
         first.Succeeded.Should().BeFalse();
         first.IsLockedOut.Should().BeFalse();
         fixture.User.AccessFailedCount.Should().Be(lockoutEnabled ? 1 : 0);
@@ -734,6 +781,49 @@ public class DrnSignInManagerTests
     }
 
     [Fact]
+    public async Task Failed_Recovery_Should_Count_The_Attempt_Even_When_Audit_Lookup_Fails()
+    {
+        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, enableLockout: true);
+        fixture.User.LockoutEnabled = true;
+        fixture.SetPendingTwoFactorUser();
+        var store = (IUserLockoutStore<IdentityUser>)fixture.RecoveryStore;
+        store.GetAccessFailedCountAsync(fixture.User, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<int>(new InvalidOperationException()));
+
+        var result = await fixture.Manager.TwoFactorRecoveryCodeSignInAsync("invalid-recovery");
+
+        result.Succeeded.Should().BeFalse();
+        fixture.User.AccessFailedCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Audit_Lookup_Failures_Should_Remain_Distinct_From_Zero_Attempts_And_Unknown_Users()
+    {
+        var logger = new RecordingLogger<DrnSignInManager<IdentityUser>>();
+        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, logger, enableLockout: true);
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        fixture.Http.Features.Set<IScopedLog>(log);
+        var store = fixture.Http.RequestServices.GetRequiredService<IUserStore<IdentityUser>>();
+        store.GetUserIdAsync(fixture.User, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<string>(new InvalidOperationException("private subject")));
+        ((IUserLockoutStore<IdentityUser>)store).GetAccessFailedCountAsync(fixture.User, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<int>(new InvalidOperationException("private count")));
+
+        await fixture.Manager.LogSignInFailureAsync(fixture.User, "Password", "invalid_credentials", fixture.Http);
+
+        var entry = logger.ByEvent(HostingLogEvents.IdentitySignInFailed).Should().ContainSingle().Which;
+        entry.Property("UserId").Should().Be("unavailable");
+        entry.Property("AccessFailedCount").Should().BeNull();
+        entry.Message.Should().NotContain("private");
+        log.HasWarning.Should().BeTrue();
+        var fields = log.GetLogs();
+        fields["IdentityAuditCaptureUnavailable"].Should().Be(true);
+        fields.Should().NotContainKey("IdentityAuditUserId").And.NotContainKey("IdentityAccessFailedCount");
+        JsonSerializer.Serialize(fields).Should().NotContain("private subject").And.NotContain("private count");
+    }
+
+    [Fact]
     public async Task IdentityManagerLogging_Should_Isolate_Failing_Diagnostic_Sinks()
     {
         var logger = new RecordingLogger<DrnSignInManager<IdentityUser>>();
@@ -851,7 +941,7 @@ public class DrnSignInManagerTests
         identifiedLogs["IdentityAuditUserId"].Should().Be(fixture.User.Id);
         ((List<object>)identifiedLogs["AdditionalEvents"]).Should().Equal(
             new ScopeEvent(HostingLogEvents.IdentityRevocation, "completed", "password_changed"));
-        logger.ByEvent(HostingLogEvents.IdentityRevocation).Last().Property("UserId").Should().Be("other-user");
+        logger.ByEvent(HostingLogEvents.IdentityRevocation)[^1].Property("UserId").Should().Be("other-user");
 
         var prePopulatedAnonymousLog = new ScopedLog(settings);
         prePopulatedAnonymousLog.WithEvent(new ScopeEvent(
@@ -947,7 +1037,7 @@ public class DrnSignInManagerTests
 
         await act.Should().NotThrowAsync();
         logger.ByEvent(HostingLogEvents.IdentityRecovery).Should().ContainSingle()
-            .Which.Property("UserId").Should().Be("unknown");
+            .Which.Property("UserId").Should().Be("unavailable");
     }
 
     [Theory]
@@ -1033,6 +1123,33 @@ public class DrnSignInManagerTests
     }
 
     [Fact]
+    public async Task Same_Request_External_Recovery_Should_Use_The_Challenging_Provider_And_Ignore_An_Incoming_Cookie()
+    {
+        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, enablePasswordTwoFactor: true);
+        var store = (IUserLoginStore<IdentityUser>)fixture.Http.RequestServices.GetRequiredService<IUserStore<IdentityUser>>();
+        store.FindByLoginAsync("CurrentProvider", "account", Arg.Any<CancellationToken>()).Returns(fixture.User);
+        var scheme = IdentityConstants.TwoFactorUserIdScheme;
+        var stale = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.Name, fixture.User.Id),
+            new Claim(ClaimTypes.AuthenticationMethod, "PreviousProvider")
+        ], scheme));
+        fixture.Authentication.AuthenticateAsync(fixture.Http, scheme)
+            .Returns(AuthenticateResult.Success(new AuthenticationTicket(stale, scheme)));
+
+        var challenge = await fixture.Manager.ExternalLoginSignInAsync("CurrentProvider", "account", isPersistent: false);
+        challenge.RequiresTwoFactor.Should().BeTrue();
+        var result = await fixture.Manager.TwoFactorRecoveryCodeSignInAsync("valid-recovery");
+
+        result.Succeeded.Should().BeTrue();
+        await fixture.Authentication.DidNotReceive().AuthenticateAsync(fixture.Http, scheme);
+        await fixture.Authentication.Received(1).SignOutAsync(fixture.Http, IdentityConstants.ExternalScheme, Arg.Any<AuthenticationProperties?>());
+        await fixture.Authentication.Received(1).SignInAsync(fixture.Http, IdentityConstants.ApplicationScheme,
+            Arg.Is<ClaimsPrincipal>(principal => principal.HasClaim(ClaimTypes.AuthenticationMethod, "CurrentProvider") &&
+                !principal.HasClaim(ClaimTypes.AuthenticationMethod, "PreviousProvider")), Arg.Any<AuthenticationProperties?>());
+    }
+
+    [Fact]
     public async Task SameRequest_Password_And_Recovery_Login_Should_Not_Copy_Incoming_Cookie_External_Provider()
     {
         using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, enablePasswordTwoFactor: true);
@@ -1105,7 +1222,7 @@ public class DrnSignInManagerTests
             Entries.Add(new RecordedLogEntry(logLevel, eventId, properties, formatter(state, exception)));
         }
 
-        public IReadOnlyList<RecordedLogEntry> ByEvent(EventId eventId) =>
+        public RecordedLogEntry[] ByEvent(EventId eventId) =>
             Entries.Where(entry => entry.EventId.Id == eventId.Id && entry.EventId.Name == eventId.Name).ToArray();
     }
 
@@ -1226,6 +1343,7 @@ public class DrnSignInManagerTests
                     typeof(IUserTwoFactorRecoveryCodeStore<IdentityUser>),
                     typeof(IUserLockoutStore<IdentityUser>),
                     typeof(IUserPasswordStore<IdentityUser>),
+                    typeof(IUserLoginStore<IdentityUser>),
                     typeof(IUserTwoFactorStore<IdentityUser>)
                 ], []);
 

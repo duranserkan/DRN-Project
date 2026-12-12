@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using DRN.Framework.Hosting.Identity;
 using Microsoft.AspNetCore.Identity;
 using Sample.Hosted.Settings;
 
@@ -44,13 +45,13 @@ public class IdentityConfigTests
     }
 
     [Fact]
-    public void IdentitySettings_ApplyDefaults_Should_Isolate_Options_Per_Host()
+    public void DrnIdentityDefaults_Should_Isolate_Options_Per_Host()
     {
         var firstHostOptions = new IdentityOptions();
         var secondHostOptions = new IdentityOptions();
 
-        IdentitySettings.ApplyDefaults(firstHostOptions);
-        IdentitySettings.ApplyDefaults(secondHostOptions);
+        DrnIdentityDefaults.ApplyDefaults(firstHostOptions);
+        DrnIdentityDefaults.ApplyDefaults(secondHostOptions);
 
         firstHostOptions.Lockout.MaxFailedAccessAttempts = 99;
         firstHostOptions.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromHours(2);
@@ -59,7 +60,7 @@ public class IdentityConfigTests
 
         secondHostOptions.Lockout.MaxFailedAccessAttempts.Should().Be(5);
         secondHostOptions.Lockout.DefaultLockoutTimeSpan.Should().Be(TimeSpan.FromMinutes(5));
-        secondHostOptions.Password.RequiredLength.Should().Be(IdentitySettings.MinPasswordLength);
+        secondHostOptions.Password.RequiredLength.Should().Be(DrnIdentityDefaults.MinPasswordLength);
         secondHostOptions.User.RequireUniqueEmail.Should().BeTrue();
     }
 

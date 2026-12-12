@@ -31,7 +31,11 @@ public static class MfaClaimPreservation
         if (!HasMatchingSubject(target, identities, config))
             return false;
 
-        CopyMfaClaims(identities, target, config.Mfa);
+        // Methods from independent identities must never combine into stronger assurance.
+        var ceremony = identities.FirstOrDefault(IsPending) ??
+                       identities.FirstOrDefault(identity => identity.Claims.Any(config.Mfa.Matches)) ??
+                       identities[0];
+        CopyMfaClaims(ceremony, target, config.Mfa);
         PreserveAuthenticationTime(identities, target, config.Mfa);
         return true;
     }
@@ -62,15 +66,14 @@ public static class MfaClaimPreservation
             candidate.Issuer == subject.Issuer);
     }
 
-    [SuppressMessage("SonarQube", "S3267", Justification = "Filtering claims in the loop avoids creating a Where iterator for each identity.")]
-    private static void CopyMfaClaims(ClaimsIdentity[] identities, ClaimsIdentity target, MfaClaimConfig config)
+    private static bool IsPending(ClaimsIdentity identity) =>
+        identity.HasClaim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaInProgress) ||
+        identity.HasClaim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaSetupRequired);
+
+    private static void CopyMfaClaims(ClaimsIdentity identity, ClaimsIdentity target, MfaClaimConfig config)
     {
-        foreach (var identity in identities)
-        {
-            foreach (var claim in identity.Claims)
-                if (IsTransferableMfaClaim(claim, config) && !HasEquivalentClaim(target, claim))
-                    target.AddClaim(claim.Clone(target));
-        }
+        foreach (var claim in identity.Claims.Where(claim => IsTransferableMfaClaim(claim, config) && !HasEquivalentClaim(target, claim)))
+            target.AddClaim(claim.Clone(target));
     }
 
     private static bool IsTransferableMfaClaim(Claim claim, MfaClaimConfig config)

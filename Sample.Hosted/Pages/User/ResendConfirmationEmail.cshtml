@@ -8,7 +8,7 @@
 
 @if (Model.ResendRequested)
 {
-    <output role="status" class="d-block my-4 text-body-secondary">If this address belongs to an account that still needs confirmation, check your inbox for a new link.</output>
+    <output class="d-block my-4 text-body-secondary">If this address belongs to an account that still needs confirmation, check your inbox for a new link.</output>
     <a class="btn btn-primary px-3 py-2" asp-page="@Get.Page.User.Login">Continue to sign in</a>
 }
 else

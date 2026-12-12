@@ -48,7 +48,7 @@ public class UserProfileRepository(UserManager<SampleUser> userManager, IUserCla
 
             await transaction.CommitAsync(cancellationToken);
 
-            return new UserProfileEditResult(identityResult, user);
+            return new UserProfileEditResult(identityResult, user) { RequiresNewSignIn = !phoneUnchanged };
         }
         catch (Exception)
         {

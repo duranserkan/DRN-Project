@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
+using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Authentication;
@@ -86,8 +87,8 @@ public class InitialSetupTests
         await sender.DidNotReceive().SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), "unrelated@example.test", Arg.Any<string>());
         await sender.DidNotReceive().SendConfirmationLinkAsync(Arg.Any<SampleUser>(), "unrelated@example.test", Arg.Any<string>());
 
-        using var confirmed = await client.GetAsync(previousConfirmation);
-        confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var confirmation = await client.GetAsync(previousConfirmation);
+        confirmation.StatusCode.Should().Be(alreadyConfirmed ? HttpStatusCode.Unauthorized : HttpStatusCode.OK);
         using var scope = app.Services.CreateScope();
         var manager = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
         var user = (await manager.FindByEmailAsync(credentials.EmailAddress))!;
@@ -103,6 +104,7 @@ public class InitialSetupTests
         {
             using var replay = await client.GetAsync(previousConfirmation);
             replay.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
         }
     }
 
@@ -140,7 +142,12 @@ public class InitialSetupTests
         sender.SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Do<string>(code => resetCode = code))
             .Returns(Task.CompletedTask);
         var app = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
-            builder.ConfigureServices(services => PageTestHelper.AddStubEmailSender(services, sender)));
+            builder.ConfigureServices(services =>
+            {
+                PageTestHelper.AddStubEmailSender(services, sender);
+                if (useCookies)
+                    services.PostConfigure<SecurityStampValidatorOptions>(options => options.ValidationInterval = TimeSpan.Zero);
+            }));
         await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
         using var client = app.CreateClient(new() { AllowAutoRedirect = false, BaseAddress = new Uri("https://localhost") });
         var identity = Get.Endpoint.User.Identity;
@@ -177,7 +184,7 @@ public class InitialSetupTests
         else
         {
             using var registered = await client.PostAsJsonAsync(identity.RegisterController.Register.RoutePattern,
-                new RegisterRequest { Email = submittedEmail, Password = credentials.Password });
+                new RegisterEmailRequest { Email = submittedEmail });
             registered.StatusCode.Should().Be(HttpStatusCode.OK);
         }
         var login = new LoginRequest { Email = credentials.EmailAddress, Password = credentials.Password };
@@ -207,12 +214,20 @@ public class InitialSetupTests
         beginEnrollment.StatusCode.Should().Be(HttpStatusCode.OK);
 
         var factorUrl = identity.ManagementController.TwoFactorAuth.RoutePattern;
+        using var missingToken = await client.PostAsJsonAsync(factorUrl, new TwoFactorRequest());
+        missingToken.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        client.DefaultRequestHeaders.Add("RequestVerificationToken", "invalid");
+        using var invalidToken = await client.PostAsJsonAsync(factorUrl, new TwoFactorRequest());
+        invalidToken.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        client.DefaultRequestHeaders.Remove("RequestVerificationToken");
+        client.DefaultRequestHeaders.Add("RequestVerificationToken", await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Logout));
         using var factor = await client.PostAsJsonAsync(factorUrl, new TwoFactorRequest());
         factor.EnsureSuccessStatusCode();
         var key = (await factor.Content.ReadFromJsonAsync<TwoFactorResponse>())!.SharedKey;
         using var enrolled = await client.PostAsJsonAsync(factorUrl,
             new TwoFactorRequest { Enable = true, TwoFactorCode = TotpUtils.GenerateTotpCode(key) });
         enrolled.EnsureSuccessStatusCode();
+        client.DefaultRequestHeaders.Remove("RequestVerificationToken");
         var (_, otherCredentials, otherKey) = await PageTestHelper.CreateMfaUserAsync(users);
         using var other = app.CreateClient(new() { AllowAutoRedirect = false, BaseAddress = new Uri("https://localhost") });
         using var otherLogin = await other.PostAsJsonAsync(loginUrl, new LoginRequest
@@ -257,8 +272,11 @@ public class InitialSetupTests
         {
             var options = services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(IdentityConstants.ApplicationScheme);
             var cookies = SetCookieHeaderValue.ParseList(response.Headers.GetValues(HeaderNames.SetCookie).ToArray());
-            var cookie = cookies.Single(item => item.Name.Value == options.Cookie.Name);
-            return options.TicketDataFormat.Unprotect(cookie.Value.Value!)!.Principal.IsInRole(UserRoles.SystemAdmin);
+            // Immediate stamp validation can delete the expired setup session before issuing the login ticket.
+            var application = cookies.Where(item => item.Name.Value == options.Cookie.Name).ToArray();
+            var cookie = application.Should().ContainSingle(item => item.Value.Length > 0).Which;
+            application[^1].Should().BeSameAs(cookie);
+            return options.TicketDataFormat.Unprotect(Uri.UnescapeDataString(cookie.Value.Value!))!.Principal.IsInRole(UserRoles.SystemAdmin);
         }
 
         var tokens = await response.Content.ReadFromJsonAsync<AccessTokenResponse>();

@@ -330,7 +330,7 @@ public class MfaClaimPreservationTests
     [Theory]
     [DataInlineUnit("acr", "urn:test:mfa")]
     [DataInlineUnit("amr", "mfa")]
-    public void Preserve_Should_Copy_All_Amr_And_Exact_Mfa_Without_Duplicates(string claimType, string claimValue)
+    public void Preserve_Should_Copy_Only_The_Methods_Of_The_Completing_Identity(string claimType, string claimValue)
     {
         var config = new AuthenticationClaimConfig { Mfa = new(claimType, claimValue) };
         var source = new ClaimsPrincipal(new ClaimsIdentity([
@@ -349,7 +349,10 @@ public class MfaClaimPreservationTests
         MfaClaimPreservation.Preserve(source, target, config);
         MfaClaimPreservation.Preserve(source, target, config);
 
-        target.FindAll("amr").Select(c => c.Value).Should().BeEquivalentTo("pwd", "mfa", "otp");
+        target.FindAll("amr").Select(c => c.Value).Should().BeEquivalentTo("pwd", "mfa");
+        var assurance = new MfaClaimConfig("amr", "otp");
+        MfaPrincipal.IsPhishingResistant(source, config, ClaimsIdentity.DefaultIssuer, assurance).Should().BeFalse();
+        MfaPrincipal.IsPhishingResistant(new ClaimsPrincipal(target), config, ClaimsIdentity.DefaultIssuer, assurance).Should().BeFalse();
         target.FindAll(claimType).Count(c => c.Value == claimValue).Should().Be(1);
         target.HasClaim("permission", "admin").Should().BeFalse();
     }

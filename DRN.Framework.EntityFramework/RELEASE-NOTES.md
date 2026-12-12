@@ -5,13 +5,15 @@ Not every version includes changes, features or bug fixes. This project can incr
 ### Breaking Changes
 
 *   **Target framework**: Requires .NET 11.
+*   **Recovery codes**. Protected Identity stores reject previously issued plaintext recovery codes. Users must generate new codes after upgrading. Confirm access to another factor before the upgrade.
+*   **Unique email**. Resolve duplicate normalized email addresses before migrating `DrnContextIdentity`. The unique `EmailIndex` prevents concurrent registrations from sharing an address.
 *   **Context options attributes**: `DrnContextDefaultsAttribute` and `DrnContextPerformanceDefaultsAttribute` are now sealed (derive custom attributes from `NpgsqlDbContextOptionsAttribute` or `NpgsqlPerformanceSettingsAttribute`). All four options attributes use `AllowMultiple = false`, so derived declarations replace inherited ones of the same type and duplicate instances throw `ConfigurationException`.
 *   **Transitive analyzers**: SharedKernel classification errors (`DRNCLASSIFICATION*`) and persistence convention warnings (`DRNPERSISTENCE*`, `DRNREPOSITORY*`, `DRNSTRUCTURE*`, `DRNOWNERSHIP*`) apply transitively to EF projects. See SharedKernel `CONVENTIONS.md` and `CONVENTION-DIAGNOSTICS.md`.
 *   **Identity schema version 3 or newer** is required by `DrnContextIdentity` (and enforced by `AddDrnEntityFrameworkStores<TContext>()`). Migrate existing databases to add `user_passkeys`. Check `users.phone_number` (256 characters) and the `user_tokens` and `user_logins` key columns (128 characters) before narrowing them. If oversized values exist, keep affected columns as unrestricted `text` in the model and regenerate the unapplied migration and snapshot. Never truncate external login keys. Rolling back drops `user_passkeys` and any stored passkey credentials.
 
 ### New Features
 
-*   **Protected Identity user stores** are available through `IdentityBuilder.AddDrnEntityFrameworkStores<TContext>()` in `DRN.Framework.EntityFramework.Context.Identity`. It registers `DrnProtectedUserStore` or `DrnProtectedUserOnlyStore` for a `DbContext` implementing `IDrnContextIdentity`, replacing default EF stores and preserving custom stores. `IIdentityMfaSecretProtector` encrypts authenticator keys (`ae1:`, AES-256-GCM) and hashes recovery codes (`mac1:`, keyed BLAKE3). Keep `DrnAppFeatures:SeedKey` stable and identical across all processes accessing the Identity database. Changing it prevents decrypting stored keys and matching recovery codes. Redemption uses fixed-time comparisons for MACs and equal-length legacy code bytes. It removes all matching duplicates, upgrades valid remaining codes and preserves oversized legacy entries.
+*   **Protected Identity stores**. Use `AddDrnEntityFrameworkStores<TContext>()` to encrypt authenticator keys, hash recovery codes and discard failed staged writes. Register `IAppSecuritySettings` in standalone hosts. Keep `DrnAppFeatures:SeedKey` stable across all processes that share the Identity database.
 *   **Convention persistence metadata**: Added `SourceKnownPersistenceAttribute` to declare context entity inclusion or exclusion for convention analysis without changing the EF model.
 
 ### Changed

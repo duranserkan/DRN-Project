@@ -23,44 +23,44 @@ public sealed class MfaEnforcingAuthorizationMiddlewareResultHandler(
     {
         await SynchronizePolicyProofsAsync(context, policy);
 
-        if (!authorizeResult.Succeeded || _mfaNotEnforced || MfaAuthorization.IsPolicyMfaExempt(policy))
+        if (_mfaNotEnforced)
         {
-            if (!_mfaNotEnforced)
-            {
-                if (!authorizeResult.Succeeded)
-                {
-                    var isMfaFailure = IsMfaFailure(authorizeResult);
-                    Audit(context, authorizeResult, isMfaFailure ? "mfa_required" : "authorization");
-                    if (isMfaFailure && authorizeResult.Forbidden &&
-                        !MfaPolicyProof.IsSatisfied(context, context.User, _claimConfig, _exemptionOptions) &&
-                        await TryHandleMfaChallengeAsync(context, policy, authorizeResult))
-                        return;
-                }
-                else if (MfaAuthorization.IsPolicyMfaExempt(policy) && !MfaPrincipal.IsCompleted(context.User, _claimConfig))
-                {
-                    Audit(context, authorizeResult, "policy_exemption");
-                }
-            }
             await _defaultHandler.HandleAsync(next, context, policy, authorizeResult);
             return;
         }
 
-        var result = authorizeResult;
-        if (!MfaPolicyProof.IsSatisfied(context, context.User, _claimConfig, _exemptionOptions))
-            result = AuthenticationFor.IsAuthenticated(context.User)
-                ? PolicyAuthorizationResult.Forbid()
-                : PolicyAuthorizationResult.Challenge();
-
-        if (!result.Succeeded)
+        if (!authorizeResult.Succeeded)
         {
-            Audit(context, result, "mfa_required");
-            if (result.Forbidden && await TryHandleMfaChallengeAsync(context, policy, result))
+            var isMfaFailure = IsMfaFailure(authorizeResult);
+            Audit(context, authorizeResult, isMfaFailure ? "mfa_required" : "authorization");
+            if (isMfaFailure && authorizeResult.Forbidden &&
+                !MfaPolicyProof.IsSatisfied(context, context.User, _claimConfig, _exemptionOptions) &&
+                await TryHandleMfaChallengeAsync(context, policy, authorizeResult))
                 return;
         }
-        else if (!MfaPrincipal.IsCompleted(context.User, _claimConfig))
-            Audit(context, result, "scheme_exemption");
+        else if (await EnforceMfaAsync(next, context, policy, authorizeResult))
+            return;
 
-        await _defaultHandler.HandleAsync(next, context, policy, result);
+        await _defaultHandler.HandleAsync(next, context, policy, authorizeResult);
+    }
+
+    private async Task<bool> EnforceMfaAsync(RequestDelegate next, HttpContext context, AuthorizationPolicy policy, PolicyAuthorizationResult success)
+    {
+        var exempt = MfaAuthorization.IsPolicyMfaExempt(policy);
+        if (exempt || MfaPolicyProof.IsSatisfied(context, context.User, _claimConfig, _exemptionOptions))
+        {
+            if (!MfaPrincipal.IsCompleted(context.User, _claimConfig))
+                Audit(context, success, exempt ? "policy_exemption" : "scheme_exemption");
+            return false;
+        }
+
+        var denial = AuthenticationFor.IsAuthenticated(context.User)
+            ? PolicyAuthorizationResult.Forbid()
+            : PolicyAuthorizationResult.Challenge();
+        Audit(context, denial, "mfa_required");
+        if (!denial.Forbidden || !await TryHandleMfaChallengeAsync(context, policy, denial))
+            await _defaultHandler.HandleAsync(next, context, policy, denial);
+        return true;
     }
 
     private static Task<bool> TryHandleMfaChallengeAsync(HttpContext context, AuthorizationPolicy policy, PolicyAuthorizationResult result) =>
@@ -105,9 +105,6 @@ public sealed class MfaEnforcingAuthorizationMiddlewareResultHandler(
 
     private static void Audit(HttpContext context, PolicyAuthorizationResult result, string reason)
     {
-        var logger = context.RequestServices.GetService<ILogger<MfaEnforcingAuthorizationMiddlewareResultHandler>>();
-        var scopedLog = context.RequestServices.GetService<IScopedLog>();
-
         var eventId = HostingLogEvents.MfaAuthorizationExemption;
         var outcome = "exemption";
         if (result.Challenged)
@@ -121,13 +118,22 @@ public sealed class MfaEnforcingAuthorizationMiddlewareResultHandler(
             outcome = "forbid";
         }
 
-        scopedLog?.WithEvent(new ScopeEvent(eventId, outcome, reason));
-        if (logger?.IsEnabled(LogLevel.Information) != true)
-            return;
-
-        var traceId = scopedLog?.TraceId;
-        var correlationId = scopedLog?.CorrelationId;
-        logger.LogInformation(eventId, "Authorization decision {EventOutcome} ({EventReason}); trace {TraceId}; correlation {CorrelationId}",
-            outcome, reason, traceId, correlationId);
+        try
+        {
+            var scopedLog = context.RequestServices.GetService<IScopedLog>();
+            scopedLog?.WithEvent(new ScopeEvent(eventId, outcome, reason));
+            var logger = context.RequestServices.GetService<ILogger<MfaEnforcingAuthorizationMiddlewareResultHandler>>();
+            if (logger != null && logger.IsEnabled(LogLevel.Information))
+                logger.LogInformation(eventId, "Authorization decision {EventOutcome} ({EventReason}); trace {TraceId}; correlation {CorrelationId}",
+                    outcome, reason, scopedLog?.TraceId, scopedLog?.CorrelationId);
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // A diagnostic provider must not replace the authorization response.
+        }
     }
 }
