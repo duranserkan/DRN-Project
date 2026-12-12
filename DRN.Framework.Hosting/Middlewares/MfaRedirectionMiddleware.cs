@@ -2,29 +2,58 @@ using System.Collections.Frozen;
 using DRN.Framework.Hosting.Extensions;
 using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Auth.Policies;
-using DRN.Framework.Hosting.DrnProgram;
+using DRN.Framework.Hosting.Middlewares.ApiErrors;
+using DRN.Framework.SharedKernel;
 using DRN.Framework.Utils.Auth.MFA;
 using Flurl;
 using Microsoft.AspNetCore.Authorization.Policy;
+using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Middlewares;
 
-public class MfaRedirectionMiddleware(RequestDelegate next)
+public class MfaRedirectionMiddleware
 {
-    public async Task InvokeAsync(HttpContext httpContext, MfaRedirectionOptions redirectionOptions)
-    {
-        var requestPath = httpContext.Request.Path;
-        if (!redirectionOptions.AppPages.Contains(requestPath))
-        {
-            await next(httpContext);
+    private readonly RequestDelegate _next;
+    private readonly string _mfaSetupUrl = string.Empty;
+    private readonly string _mfaLoginUrl = string.Empty;
+    private readonly string? _mfaSetupPath;
+    private readonly string? _mfaLoginPath;
+    private readonly string _loginUrl = string.Empty;
+    private readonly FrozenSet<string> _redirectPaths = FrozenSet<string>.Empty;
 
+    public MfaRedirectionMiddleware(RequestDelegate next, IOptions<DrnPageOptions> options)
+    {
+        _next = next;
+        var pages = options.Value;
+        var redirection = pages.MfaRedirection;
+        if (!redirection.Enabled) return;
+
+        if (!redirection.HasMfaDestinations)
+            throw new ConfigurationException(MfaRedirectionConfig.MissingDestinationsMessage);
+        if (!redirection.HasAccountPaths)
+            throw new ConfigurationException(MfaRedirectionConfig.MissingPathsMessage);
+        _mfaSetupUrl = redirection.MfaSetupUrl;
+        _mfaLoginUrl = redirection.MfaLoginUrl;
+        _mfaSetupPath = ApplicationUrlExtensions.GetApplicationPath(_mfaSetupUrl);
+        _mfaLoginPath = ApplicationUrlExtensions.GetApplicationPath(_mfaLoginUrl);
+        _loginUrl = redirection.LoginUrl;
+        _redirectPaths = redirection.GetRedirectPaths(pages.AppPages).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    public async Task InvokeAsync(HttpContext httpContext)
+    {
+        var requestPath = httpContext.Request.Path.Value;
+        if (requestPath == null || !_redirectPaths.Contains(requestPath) ||
+            httpContext.GetEndpoint() is not { } endpoint || DrnApiEndpointMetadata.IsApi(endpoint.Metadata))
+        {
+            await _next(httpContext);
             return;
         }
 
         var policy = await MfaPolicyProof.ResolvePolicyAsync(httpContext);
         if (policy == null)
         {
-            await next(httpContext);
+            await _next(httpContext);
             return;
         }
 
@@ -35,50 +64,59 @@ public class MfaRedirectionMiddleware(RequestDelegate next)
         var exemptions = httpContext.RequestServices.GetService<MfaExemptionOptions>() ?? new MfaExemptionOptions();
         if (MfaPolicyProof.IsSatisfied(httpContext, user, config, exemptions))
         {
-            await next(httpContext);
+            await _next(httpContext);
             return;
         }
 
-        var pathIsMFALoginUrl = redirectionOptions.IsMfaLoginUrl(requestPath);
+        var isChallengePath = string.Equals(requestPath, _mfaLoginPath, StringComparison.OrdinalIgnoreCase);
         if (MfaPrincipal.HasState(user, MfaClaimValues.MfaInProgress))
         {
-            if (pathIsMFALoginUrl)
-                await next(httpContext);
+            if (isChallengePath)
+                await _next(httpContext);
             else
-                httpContext.Response.Redirect(httpContext.Request.ApplicationUrl(redirectionOptions.MfaLoginUrl));
+                httpContext.Response.Redirect(httpContext.Request.ApplicationUrl(_mfaLoginUrl));
             return;
         }
 
-        var pathIsMFASetupUrl = redirectionOptions.IsMfaSetupUrl(requestPath);
+        var isSetupPath = string.Equals(requestPath, _mfaSetupPath, StringComparison.OrdinalIgnoreCase);
         if (MfaPrincipal.HasState(user, MfaClaimValues.MfaSetupRequired))
         {
-            if (pathIsMFASetupUrl)
-                await next(httpContext);
+            if (isSetupPath)
+                await _next(httpContext);
             else
-                httpContext.Response.Redirect(httpContext.Request.ApplicationUrl(redirectionOptions.MfaSetupUrl));
+                httpContext.Response.Redirect(httpContext.Request.ApplicationUrl(_mfaSetupUrl));
             return;
         }
 
-        if (user.Identities.Any(identity => identity.IsAuthenticated) || pathIsMFALoginUrl || pathIsMFASetupUrl)
+        // Pending policies are also exempt. Handle their restricted credentials above first.
+        var authenticated = user.Identities.Any(identity => identity.IsAuthenticated);
+        if (authenticated && MfaAuthorization.IsPolicyMfaExempt(policy))
         {
-            httpContext.Response.Redirect(httpContext.Request.ApplicationUrl(redirectionOptions.LoginUrl));
+            await _next(httpContext);
             return;
         }
 
-        await next(httpContext);
+        if (authenticated || isChallengePath || isSetupPath)
+        {
+            httpContext.Response.Redirect(httpContext.Request.ApplicationUrl(_loginUrl));
+            return;
+        }
 
-        RedirectToLoginIfNotAuthorized(httpContext, redirectionOptions);
+        await _next(httpContext);
+
+        RedirectToLoginIfNotAuthorized(httpContext);
     }
 
-    private static void RedirectToLoginIfNotAuthorized(HttpContext httpContext, MfaRedirectionOptions redirectionOptions)
+    private void RedirectToLoginIfNotAuthorized(HttpContext httpContext)
     {
-        var requestPath = httpContext.Request.Path;
-        if (httpContext.Response.StatusCode != 401 || !redirectionOptions.AppPages.Contains(requestPath))
+        var requestPath = httpContext.Request.Path.Value;
+        if (httpContext.Response.HasStarted || httpContext.RequestAborted.IsCancellationRequested ||
+            httpContext.Response.StatusCode != StatusCodes.Status401Unauthorized || requestPath == null || !_redirectPaths.Contains(requestPath))
             return;
 
         var request = httpContext.Request;
         var returnUrl = request.PathBase.Add(request.Path).ToUriComponent() + request.QueryString.ToUriComponent();
-        var redirectionUrl = new Url(request.ApplicationUrl(redirectionOptions.LoginUrl))
+        var redirectionUrl = new Url(request.ApplicationUrl(_loginUrl))
             .SetQueryParam(DrnRedirection.ReturnUrl, returnUrl);
         httpContext.Response.Redirect(redirectionUrl.ToString());
     }
@@ -89,69 +127,53 @@ public static class DrnRedirection
     public const string ReturnUrl = nameof(ReturnUrl);
 }
 
-[Singleton<MfaRedirectionOptions>]
-public class MfaRedirectionOptions
+/// <summary>Trusted destinations for optional browser navigation during MFA.</summary>
+public sealed class MfaRedirectionConfig
 {
-    public string MfaLoginUrl { get; private set; } = string.Empty;
-    public string MfaSetupUrl { get; private set; } = string.Empty;
-    public string LoginUrl { get; private set; } = string.Empty;
-    public string LogoutUrl { get; private set; } = string.Empty;
-    public IReadOnlySet<string> AppPages { get; private set; } = FrozenSet<string>.Empty;
+    internal const string MissingDestinationsMessage =
+        "MFA navigation requires MfaRedirection.MfaSetupUrl and MfaRedirection.MfaLoginUrl. Set any destination without a unique static page route in ConfigurePages.";
+    internal const string MissingPathsMessage =
+        "MfaRedirection requires LoginUrl and LogoutUrl. Supply them explicitly or configure the Identity.Application cookie paths.";
 
-    internal void MapFromConfig(MfaRedirectionConfig config)
+    internal Lazy<(string? Login, string? Logout)>? CookiePaths { get; set; }
+    internal MfaPageRoutes? DiscoveredRoutes { get; set; }
+
+    /// <summary>Enable redirects for selected, matched browser paths. Known API endpoints keep their HTTP challenges. Defaults to false.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Enrollment destination. Null infers a linkable static GET route for EnableAuthenticatorPageModel&lt;TUser&gt; with no competing literal GET endpoint.</summary>
+    public string? MfaSetupUrl { get => field ?? DiscoveredRoutes?.Setup; set; }
+
+    /// <summary>Challenge destination. Null infers a linkable static GET route for LoginWith2FaPageModel&lt;TUser&gt; with no competing literal GET endpoint.</summary>
+    public string? MfaLoginUrl { get => field ?? DiscoveredRoutes?.Challenge; set; }
+
+    /// <summary>Sign-in destination. Null uses the Identity application cookie's LoginPath.</summary>
+    public string? LoginUrl { get => field ?? CookiePaths?.Value.Login; set; }
+
+    /// <summary>Sign-out path excluded from redirects. Null uses the Identity application cookie's LogoutPath.</summary>
+    public string? LogoutUrl { get => field ?? CookiePaths?.Value.Logout; set; }
+
+    [MemberNotNullWhen(true, nameof(MfaSetupUrl), nameof(MfaLoginUrl))]
+    internal bool HasMfaDestinations => !string.IsNullOrWhiteSpace(MfaSetupUrl) && !string.IsNullOrWhiteSpace(MfaLoginUrl);
+
+    [MemberNotNullWhen(true, nameof(LoginUrl), nameof(LogoutUrl))]
+    internal bool HasAccountPaths => !string.IsNullOrWhiteSpace(LoginUrl) && !string.IsNullOrWhiteSpace(LogoutUrl);
+
+    internal IEnumerable<string> GetRedirectPaths(IEnumerable<string> appPages)
     {
-        MfaLoginUrl = config.MfaLoginUrl;
-        MfaSetupUrl = config.MfaSetupUrl;
-        LoginUrl = config.LoginUrl;
-        LogoutUrl = config.LogoutUrl;
-        AppPages = config.AppPages.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        var login = ApplicationUrlExtensions.GetApplicationPath(LoginUrl);
+        var logout = ApplicationUrlExtensions.GetApplicationPath(LogoutUrl);
+        foreach (var page in appPages)
+        {
+            var path = ApplicationUrlExtensions.GetApplicationPath(page);
+            if (path != null && !path.Equals(login, StringComparison.OrdinalIgnoreCase) && !path.Equals(logout, StringComparison.OrdinalIgnoreCase))
+                yield return path;
+        }
     }
-
-    public bool IsMfaLoginUrl(string requestPath) => requestPath.Equals(MfaLoginUrl, StringComparison.OrdinalIgnoreCase);
-    public bool IsMfaSetupUrl(string requestPath) => requestPath.Equals(MfaSetupUrl, StringComparison.OrdinalIgnoreCase);
 }
 
-/// <summary>
-/// Required to configure MFA Redirection. When provided by <see cref="DrnProgramBase{TProgram}.ConfigureMFARedirection"/>,
-/// MFARedirectionMiddleware will be added.
-/// </summary>
-public class MfaRedirectionConfig
+internal sealed class MfaPageRoutes
 {
-    /// <summary>
-    /// Required to configure MFA Redirection. When provided by <see cref="DrnProgramBase{TProgram}.ConfigureMFARedirection"/>,
-    /// MFARedirectionMiddleware will be added.
-    /// </summary>
-    /// <param name="mfaSetupUrl"><see cref="MfaFor.MfaSetupRequired"/> Redirect url</param>
-    /// <param name="mfaLoginUrl"><see cref="MfaFor.MfaInProgress"/> Redirect url</param>
-    /// <param name="loginUrl"><see cref="MfaFor.MfaRenewalRequired"/> Redirect url</param>
-    /// <param name="logoutUrl">Redirection exception for logout requests</param>
-    /// <param name="appPages">Page whitelist that requires redirection. Non whitelisted paths and static assets like Favicon doesn't require redirection</param>
-    public MfaRedirectionConfig(string mfaSetupUrl, string mfaLoginUrl, string loginUrl, string logoutUrl, HashSet<string> appPages)
-    {
-        //todo: make urls array to support multiple pages
-        MfaSetupUrl = mfaSetupUrl;
-        MfaLoginUrl = mfaLoginUrl;
-        LoginUrl = loginUrl;
-        LogoutUrl = logoutUrl;
-
-        //create new set to keep original set unchanged
-        AppPages = appPages.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        AppPages.Remove(loginUrl);
-        AppPages.Remove(logoutUrl);
-    }
-
-    /// <summary><see cref="MfaFor.MfaSetupRequired"/> Redirect url</summary>
-    public string MfaSetupUrl { get; }
-
-    /// <summary><see cref="MfaFor.MfaInProgress"/> Redirect url</summary>
-    public string MfaLoginUrl { get; }
-
-    /// <summary><see cref="MfaFor.MfaRenewalRequired"/> Redirect url</summary>
-    public string LoginUrl { get; }
-
-    /// <summary>Redirection exception for logout requests</summary>
-    public string LogoutUrl { get; }
-
-    /// <summary>Page whitelist that requires redirection. Non whitelisted paths such as api endpoints and static assets like Favicon doesn't require redirection</summary>
-    public HashSet<string> AppPages { get; }
+    internal string? Setup { get; set; }
+    internal string? Challenge { get; set; }
 }

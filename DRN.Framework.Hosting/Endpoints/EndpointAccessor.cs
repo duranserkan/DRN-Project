@@ -17,11 +17,20 @@ public class EndpointAccessor(
     IReadOnlyList<PageEndpoint> pageEndpoints,
     Type programType) : IEndpointAccessor
 {
-    public IReadOnlyList<Endpoint> Endpoints { get; } = endpoints;
-    public IReadOnlyList<ApiEndpoint> ApiEndpoints { get; } = apiEndpoints;
-    public IReadOnlyList<PageEndpoint> PageEndpoints { get; } = pageEndpoints;
-    
-    public IReadOnlyDictionary<string, PageEndpoint> PageEndpointByPaths { get; } = pageEndpoints.ToDictionary(p => p.ActionDescriptor.RelativePath, p => p);
+    public IReadOnlyList<Endpoint> Endpoints { get; private set; } = endpoints;
+    public IReadOnlyList<ApiEndpoint> ApiEndpoints { get; private set; } = apiEndpoints;
+    public IReadOnlyList<PageEndpoint> PageEndpoints { get; private set; } = pageEndpoints;
+    public IReadOnlyDictionary<string, PageEndpoint> PageEndpointByPaths { get; private set; } =
+        pageEndpoints.ToDictionary(page => page.ActionDescriptor.RelativePath, StringComparer.Ordinal);
     public IEndpointHelper EndpointHelper { get; } = endpointHelper;
     public Type ProgramType { get; } = programType;
+
+    // A built hook may already hold the singleton when endpoint mapping finishes.
+    internal void Bind(IReadOnlyList<Endpoint> mapped, IReadOnlyList<ApiEndpoint> controllers, IReadOnlyList<PageEndpoint> pages)
+    {
+        Endpoints = mapped;
+        ApiEndpoints = controllers;
+        PageEndpoints = pages;
+        PageEndpointByPaths = pages.ToDictionary(page => page.ActionDescriptor.RelativePath, StringComparer.Ordinal);
+    }
 }

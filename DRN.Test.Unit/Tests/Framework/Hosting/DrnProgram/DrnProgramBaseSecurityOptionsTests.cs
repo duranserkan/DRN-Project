@@ -54,8 +54,7 @@ public class DrnProgramBaseSecurityOptionsTests
             await validate.Should().ThrowAsync<OptionsValidationException>()
                 .WithMessage("*Static-file header values must be representable*");
 
-        if (encoding != null)
-            encoding.EncoderFallback.Should().BeSameAs(fallback);
+        encoding?.EncoderFallback.Should().BeSameAs(fallback);
     }
 
     [Theory]
@@ -454,7 +453,11 @@ public class DrnProgramBaseSecurityOptionsTests
 
         public static Task Main(string[] args) => Task.CompletedTask;
 
-        public void RegisterDefaults(WebApplicationBuilder builder, IAppSettings settings) => ConfigureApplicationBuilder(builder, settings);
+        public void RegisterDefaults(WebApplicationBuilder builder, IAppSettings settings)
+        {
+            builder.Configuration.AddConfiguration(settings.Configuration);
+            ConfigureApplicationBuilder(builder, settings);
+        }
 
         public void ConfigureHeaders(HeaderPolicyCollection policies, IServiceProvider provider, IAppSettings settings) =>
             ConfigureDefaultSecurityHeaders(policies, provider, settings);

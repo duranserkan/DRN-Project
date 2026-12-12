@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler.Utils.Models;
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Test.Integration.Helpers;
@@ -54,6 +55,7 @@ public class DeveloperToolsAuthorizationTests
             {
                 PageTestHelper.AddStubEmailSender(services);
                 services.AddSingleton<IStartupFilter>(new PathBaseStartupFilter(pathBase));
+                services.PostConfigure<DrnPageOptions>(options => options.FaviconUrl = "/images/test-icon.svg");
                 if (previewScheme != null)
                     services.PostConfigure<AuthorizationOptions>(options => options.AddPolicy(Get.Policy.DeveloperException, policy =>
                         policy.AddAuthenticationSchemes(previewScheme).RequireClaim(HostPreviewGrant)
@@ -155,6 +157,7 @@ public class DeveloperToolsAuthorizationTests
         landingResponse.EnsureSuccessStatusCode();
         var html = await landingResponse.Content.ReadAsStringAsync();
         html.Should().Contain($"name=\"drn-app-base\" content=\"{pathBase}/\"")
+            .And.Contain($"href=\"{pathBase}/images/test-icon.svg\"")
             .And.Contain($"href=\"{pathBase}{Get.Page.Root.Home}\"")
             .And.Contain($"src=\"{pathBase}{Get.Endpoint.User.Profile.ProfilePicture.ControllerRoute}/{user.Id}?v=")
             .And.NotContain("hx-post=\"~/");
@@ -186,6 +189,8 @@ public class DeveloperToolsAuthorizationTests
             // Identity's default cookie/bearer composite forwards forbid responses to the bearer handler.
             response.StatusCode.Should().Be(allowed ? HttpStatusCode.OK : HttpStatusCode.Forbidden,
                 $"the {environment} policy should enforce the user's permission for {path}");
+            if (allowed && path == "/swagger/index.html")
+                (await response.Content.ReadAsStringAsync()).Should().Contain("href=\"../images/test-icon.svg\"");
             if (allowed && path == modelPath)
             {
                 response.Headers.CacheControl!.NoStore.Should().BeTrue();

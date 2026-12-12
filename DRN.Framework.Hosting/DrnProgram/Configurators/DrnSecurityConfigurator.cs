@@ -6,11 +6,14 @@ using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.Utils.Data.Encodings;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.CookiePolicy;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Options;
 using NetEscapades.AspNetCore.SecurityHeaders.Headers;
 using NetEscapades.AspNetCore.SecurityHeaders.Infrastructure;
 
@@ -197,10 +200,23 @@ internal static class DrnSecurityConfigurator
         };
     }
 
-    internal static void ConfigureMfa(WebApplication application,
-        Func<MfaExemptionConfig?> configureMfaExemption, Func<MfaRedirectionConfig?> configureMfaRedirection)
+    internal static (string? Login, string? Logout) GetApplicationCookiePaths(IServiceProvider services)
     {
-        // Resolve each options instance before invoking its hook, preserving startup customization order.
+        // Named options alone can return framework defaults even if the host has no application cookie.
+        var schemes = services.GetRequiredService<IOptions<AuthenticationOptions>>().Value.SchemeMap;
+        if (!schemes.TryGetValue(IdentityConstants.ApplicationScheme, out var scheme) ||
+            !typeof(CookieAuthenticationHandler).IsAssignableFrom(scheme.HandlerType))
+            return default;
+
+        var cookie = services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(IdentityConstants.ApplicationScheme);
+        return (CookiePath(cookie.LoginPath), CookiePath(cookie.LogoutPath));
+    }
+
+    private static string? CookiePath(PathString path) =>
+        DrnPageOptions.IsValidAppPage(path.Value) ? path.ToUriComponent() : null;
+
+    internal static void ConfigureMfa(WebApplication application, Func<MfaExemptionConfig?> configureMfaExemption)
+    {
         var exemptionOptions = application.Services.GetRequiredService<MfaExemptionOptions>();
         var exemptionConfig = configureMfaExemption();
         if (exemptionConfig != null)
@@ -209,13 +225,9 @@ internal static class DrnSecurityConfigurator
             application.UseMiddleware<MfaExemptionMiddleware>();
         }
 
-        var redirectionOptions = application.Services.GetRequiredService<MfaRedirectionOptions>();
-        var redirectionConfig = configureMfaRedirection();
-        if (redirectionConfig != null)
-        {
-            redirectionOptions.MapFromConfig(redirectionConfig);
+        var pages = application.Services.GetRequiredService<IOptions<DrnPageOptions>>().Value;
+        if (pages.MfaRedirection.Enabled)
             application.UseMiddleware<MfaRedirectionMiddleware>();
-        }
     }
 
     internal static void ConfigureAuthorizationOptions(AuthorizationOptions options)

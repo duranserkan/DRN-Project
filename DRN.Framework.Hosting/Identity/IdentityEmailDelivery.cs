@@ -113,18 +113,20 @@ public static class IdentityEmailDelivery
                 "The resend tenant route parameter must be nonempty and contain no whitespace or control characters.")
             .Validate(options => !string.IsNullOrWhiteSpace(options.Subject) && !options.Subject.Any(char.IsControl),
                 "The confirmation subject must be nonempty and on one line.")
-            .Validate(options => DrnPageOptions.IsValidPageName(options.ResultPage),
-                "ResultPage must be a Razor page name such as /User/ConfirmationResult, without .cshtml, or null.")
-            .Validate(options => IsLocalDestination(options.SuccessRedirectUrl),
-                "SuccessRedirectUrl must be a local application URL, or null.")
-            .Validate(options => IsLocalDestination(options.FailureRedirectUrl),
-                "FailureRedirectUrl must be a local application URL, or null.")
+            .ValidateOnStart();
+        services.AddOptions<DrnPageOptions>()
+            .Validate(options => DrnPageOptions.IsValidPageName(options.Confirmation.ResultPage),
+                "Confirmation.ResultPage must be a Razor page name such as /User/ConfirmationResult, without .cshtml, or null.")
+            .Validate(options => IsLocalDestination(options.Confirmation.SuccessRedirectUrl),
+                "Confirmation.SuccessRedirectUrl must be a local application URL, or null.")
+            .Validate(options => IsLocalDestination(options.Confirmation.FailureRedirectUrl),
+                "Confirmation.FailureRedirectUrl must be a local application URL, or null.")
             .ValidateOnStart();
         services.TryAddTransient<IdentityConfirmationViews>();
         services.TryAddSingleton<RegistrationEmailQueue>();
         services.AddHostedService<RegistrationEmailWorker>();
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIdentityEmailStartupCheck, IdentityConfirmationViewStartupCheck>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IDrnStartupCheck, IdentityConfirmationViewStartupCheck>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIdentityEmailStartupCheck, IdentityConfirmationStartupCheck>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IDrnStartupCheck, IdentityConfirmationStartupCheck>());
         services.AddHostedService<IdentityEmailStartupValidation>();
     }
 
@@ -188,22 +190,22 @@ public static class IdentityEmailDelivery
             options.ResendTenantRouteParameter = source.ResendTenantRouteParameter;
             options.IgnoreResendPathBaseCase = source.IgnoreResendPathBaseCase;
             options.Subject = source.Subject;
-            options.ResultPage = source.ResultPage;
-            options.SuccessRedirectUrl = source.SuccessRedirectUrl;
-            options.FailureRedirectUrl = source.FailureRedirectUrl;
         }
     }
 }
 
 internal interface IIdentityEmailStartupCheck : IDrnStartupCheck;
 
-internal sealed class IdentityConfirmationViewStartupCheck(
-    IOptions<IdentityConfirmationOptions> options,
+internal sealed class IdentityConfirmationStartupCheck(
+    IOptions<IdentityConfirmationOptions> deliveryOptions,
+    IOptions<DrnPageOptions> pageOptions,
     IServiceProvider services) : IIdentityEmailStartupCheck
 {
     public async Task ValidateAsync(CancellationToken cancellationToken = default)
     {
-        if (options.Value.ResultPage == null)
+        // Temporary hosts run DRN startup checks without reaching ValidateOnStart.
+        _ = deliveryOptions.Value;
+        if (pageOptions.Value.Confirmation.ResultPage == null)
             return;
 
         await using var scope = services.CreateAsyncScope();
@@ -214,7 +216,7 @@ internal sealed class IdentityConfirmationViewStartupCheck(
         catch (Exception ex) when (ex is not ConfigurationException and not OperationCanceledException)
         {
             throw ExceptionFor.Configuration(
-                "IdentityConfirmationOptions.ResultPage requires a resolvable IPageUtils service. Register DRN Hosting (AddDrnHosting) or a custom IPageUtils, or leave ResultPage null.",
+                "DrnPageOptions.Confirmation.ResultPage requires a resolvable IPageUtils service. Register DRN Hosting (AddDrnHosting) or a custom IPageUtils, or leave ResultPage null.",
                 ex);
         }
     }

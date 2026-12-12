@@ -8,7 +8,7 @@
 
 @if (Model.SetupCompleted)
 {
-    var returnUrl = Model.HasRecoveryCodes ? null : Url.Page(Get.Page.User.Management.EnableAuthenticator);
+    var returnUrl = Model.CanGenerateCodes && !Model.HasRecoveryCodes ? Url.Page(Get.Page.User.Management.EnableAuthenticator) : null;
     if (Model.HasRecoveryCodes)
     {
         <p>Save these recovery codes in a safe place:</p>
@@ -19,15 +19,23 @@
             }
         </ul>
     }
+    else if (Model.CanGenerateCodes)
+    {
+        <p>Your authenticator is enabled. No new recovery codes were issued.
+            To get a new set, sign in with your authenticator and verify a fresh code here.</p>
+    }
     else
     {
-        <p>Your authenticator is enabled. To get recovery codes, sign in with your authenticator.
-            On this page, enter a fresh code and select <strong>Verify</strong>.</p>
+        <p>Your authenticator is enabled. Recovery codes are unavailable for this account.</p>
     }
 
     <div class="col-auto mt-3">
         <a asp-page="@Get.Page.User.Login" asp-route-returnUrl="@returnUrl" class="btn btn-secondary">Sign in</a>
     </div>
+}
+else if (Model.AuthenticatorEnabled && !Model.CanGenerateCodes)
+{
+    <p>Your authenticator is enabled. Recovery codes are unavailable for this account.</p>
 }
 else
 {
@@ -45,7 +53,7 @@ else
     <form method="post" asp-page-handler="Verify">
         <div asp-validation-summary="ModelOnly" class="text-danger" role="alert"></div>
         <div class="form-floating mb-3">
-            <input asp-for="QrCodeVerify.Code" class="form-control" placeholder="Verification Code" autocomplete="one-time-code"/>
+            <input asp-for="QrCodeVerify.Code" value="" class="form-control" placeholder="Verification Code" autocomplete="one-time-code"/>
             <label asp-for="QrCodeVerify.Code"></label>
             <span asp-validation-for="QrCodeVerify.Code" class="text-danger"></span>
         </div>

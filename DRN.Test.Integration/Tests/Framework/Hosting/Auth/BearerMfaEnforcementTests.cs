@@ -119,7 +119,7 @@ public class BearerMfaEnforcementTests
             (await manager.CountRecoveryCodesAsync(account)).Should().Be(0);
         }
 
-        var page = new EnableAuthenticator(signIn, manager, scope.ServiceProvider.GetRequiredService<IOptions<AuthorizationOptions>>(),
+        var page = new EnableAuthenticator(signIn, scope.ServiceProvider.GetRequiredService<IOptions<AuthorizationOptions>>(),
             scope.ServiceProvider.GetRequiredService<AuthenticationClaimConfig>())
         {
             PageContext = new Microsoft.AspNetCore.Mvc.RazorPages.PageContext

@@ -947,6 +947,74 @@ public class ConfirmedEmailAuthenticationTests
         externalSignOuts.Count.Should().Be(1);
     }
 
+    [Theory]
+    [DataInlineUnit(false, false)]
+    [DataInlineUnit(false, true)]
+    [DataInlineUnit(true, false)]
+    [DataInlineUnit(true, true)]
+    public async Task Forced_Browser_SignOut_Should_Remove_The_Local_Session_And_Auxiliary_Cookies(bool forward, bool serverSession)
+    {
+        const string forwarded = "HostLogout";
+        var scheme = IdentityConstants.ApplicationScheme;
+        var tracker = new SignOutTracker();
+        var localSignOuts = 0;
+        var store = Substitute.For<ITicketStore>();
+        AuthenticationTicket? stored = null;
+        store.StoreAsync(Arg.Any<AuthenticationTicket>(), Arg.Any<HttpContext>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                stored = call.Arg<AuthenticationTicket>();
+                return "session";
+            });
+        store.RetrieveAsync("session", Arg.Any<HttpContext>(), Arg.Any<CancellationToken>()).Returns(_ => stored);
+        store.When(x => x.RemoveAsync("session", Arg.Any<HttpContext>(), Arg.Any<CancellationToken>())).Do(_ => stored = null);
+        var services = new ServiceCollection().AddLogging().AddSingleton(tracker).AddTransient<TrackingSignOutHandler>()
+            .AddSingleton(Substitute.For<IUserStore<IdentityUser>>());
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddIdentityApiEndpoints<IdentityUser>();
+        services.AddDrnIdentityMfaPolicies();
+        services.Configure<AuthenticationOptions>(options => options.AddScheme<TrackingSignOutHandler>(forwarded, null));
+        services.ConfigureApplicationCookie(options =>
+        {
+            options.Events.OnSigningOut = _ => { localSignOuts++; return Task.CompletedTask; };
+            if (serverSession) options.SessionStore = store;
+            if (forward) options.ForwardSignOut = forwarded;
+        });
+        await using var provider = services.BuildServiceProvider();
+        using var issue = provider.CreateScope();
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "user")], scheme));
+        var initial = new DefaultHttpContext { RequestServices = issue.ServiceProvider };
+        await initial.SignInAsync(scheme, principal);
+        var cookie = SetCookieHeaderValue.Parse(initial.Response.Headers.SetCookie.Single()!);
+        using var request = provider.CreateScope();
+        var http = new DefaultHttpContext { RequestServices = request.ServiceProvider, User = principal };
+        http.Request.Headers.Cookie = $"{cookie.Name}={cookie.Value}";
+        var manager = request.ServiceProvider.GetRequiredService<SignInManager<IdentityUser>>();
+        manager.Context = http;
+        (await http.AuthenticateAsync(scheme)).Succeeded.Should().BeTrue();
+
+        await IdentityMfaPolicy.SignOutBrowserAsync(http, manager);
+
+        localSignOuts.Should().Be(1);
+        tracker.Count.Should().Be(0);
+        http.User.Identity!.IsAuthenticated.Should().BeFalse();
+        var cookies = request.ServiceProvider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>();
+        foreach (var name in new[] { scheme, IdentityConstants.ExternalScheme, IdentityConstants.TwoFactorUserIdScheme })
+        {
+            var deletion = http.Response.Headers.SetCookie.Select(header => SetCookieHeaderValue.Parse(header!))
+                .Should().ContainSingle(header => header.Name.Value == cookies.Get(name).Cookie.Name).Which;
+            (deletion.Expires < DateTimeOffset.UtcNow || deletion.MaxAge < TimeSpan.Zero).Should().BeTrue();
+        }
+        if (serverSession)
+        {
+            await store.Received(1).RemoveAsync("session", http, Arg.Any<CancellationToken>());
+            using var retry = provider.CreateScope();
+            var next = new DefaultHttpContext { RequestServices = retry.ServiceProvider };
+            next.Request.Headers.Cookie = http.Request.Headers.Cookie;
+            (await next.AuthenticateAsync(scheme)).Succeeded.Should().BeFalse();
+        }
+    }
+
     [Fact]
     public async Task Validator_Triggered_Cookie_Write_Should_Prevent_Overwriting_On_Rejection()
     {

@@ -10,7 +10,7 @@
     <div asp-validation-summary="All" class="text-danger" role="alert"></div>
     <input asp-for="Login2FaModel.ReturnUrl" type="hidden"/>
     <div class="form-floating mb-3">
-        <input asp-for="Login2FaModel.TwoFactorCode" class="form-control" placeholder="TwoFactorCode" autocomplete="one-time-code"/>
+        <input asp-for="Login2FaModel.TwoFactorCode" value="" class="form-control" placeholder="TwoFactorCode" autocomplete="one-time-code"/>
         <label asp-for="Login2FaModel.TwoFactorCode"></label>
         <span asp-validation-for="Login2FaModel.TwoFactorCode" class="text-danger"></span>
     </div>

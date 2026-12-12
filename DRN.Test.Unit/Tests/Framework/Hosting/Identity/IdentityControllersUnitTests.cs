@@ -1,4 +1,5 @@
 using System.Text;
+using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity;
@@ -1302,7 +1303,7 @@ public class IdentityControllersUnitTests
         services.ServiceCollection.AddSingleton(Substitute.For<IIdentityConfirmationService>());
         services.ServiceCollection.AddSingleton(pageUtils);
         services.ServiceCollection.AddSingleton(Substitute.For<IEmailSender<SampleUser>>());
-        services.ServiceCollection.AddSingleton(Options.Create(new IdentityConfirmationOptions { ResultPage = "/User/ConfirmationResult" }));
+        services.ServiceCollection.Configure<DrnPageOptions>(options => options.Confirmation.ResultPage = "/User/ConfirmationResult");
         services.ServiceCollection.AddTransient<IdentityConfirmationViews>();
         ScopeContext.InitializeForTest(services);
 

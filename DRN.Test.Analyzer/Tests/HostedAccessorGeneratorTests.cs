@@ -1134,8 +1134,10 @@ public class HostedAccessorGeneratorTests
         Generated(result, "OtherEndpointFor.g.cs").Should().Contain("EndpointCollectionBase<global::OtherProgram, OtherEndpointFor>")
             .And.Contain("public ItemsFor Items { get; } = new();");
         Generated(result, "TestPageFor.g.cs").Should().Contain("PageCollectionBase<TestPageFor>")
+            .And.Contain("HostedPagesAttribute<global::TestProgram, global::Helpers.PageFor.TestPageFor>")
             .And.Contain("public RootPageFor Root { get; } = new();");
         Generated(result, "OtherPageFor.g.cs").Should().Contain("PageCollectionBase<OtherPageFor>")
+            .And.Contain("HostedPagesAttribute<global::OtherProgram, global::Helpers.PageFor.OtherPageFor>")
             .And.Contain("public RootPageFor Root { get; } = new();");
     }
 

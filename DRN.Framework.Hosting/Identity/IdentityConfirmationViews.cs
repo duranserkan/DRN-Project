@@ -5,12 +5,14 @@ using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Identity;
 
-internal sealed class IdentityConfirmationViews(IOptions<IdentityConfirmationOptions> confirmationOptions)
+internal sealed class IdentityConfirmationViews(IOptions<DrnPageOptions> pageOptions)
 {
+    private readonly ConfirmationPageOptions _confirmation = pageOptions.Value.Confirmation;
+
     private bool HasBrowserResponse =>
-        confirmationOptions.Value.ResultPage != null ||
-        confirmationOptions.Value.SuccessRedirectUrl != null ||
-        confirmationOptions.Value.FailureRedirectUrl != null;
+        _confirmation.ResultPage != null ||
+        _confirmation.SuccessRedirectUrl != null ||
+        _confirmation.FailureRedirectUrl != null;
 
     internal static IdentityConfirmationViews? ForBrowser(HttpContext context)
     {
@@ -34,21 +36,12 @@ internal sealed class IdentityConfirmationViews(IOptions<IdentityConfirmationOpt
 
     internal async Task<IResult?> BrowserResultAsync(HttpContext context, bool confirmed, bool changingEmail)
     {
-        var options = confirmationOptions.Value;
-        if (confirmed && options.SuccessRedirectUrl is { } successDestination)
+        var destination = confirmed ? _confirmation.SuccessRedirectUrl : _confirmation.FailureRedirectUrl;
+        if (destination != null)
         {
             SetConfirmationHeaders(context);
-            return TypedResults.LocalRedirect(context.Request.ApplicationUrl(successDestination));
+            return TypedResults.LocalRedirect(context.Request.ApplicationUrl(destination));
         }
-
-        if (!confirmed && options.FailureRedirectUrl is { } failureDestination)
-        {
-            SetConfirmationHeaders(context);
-            return TypedResults.LocalRedirect(context.Request.ApplicationUrl(failureDestination));
-        }
-
-        if (options.ResultPage == null)
-            return null;
 
         var status = confirmed ? StatusCodes.Status200OK : StatusCodes.Status401Unauthorized;
         var page = await RenderAsync(context, status, changingEmail);
@@ -57,7 +50,7 @@ internal sealed class IdentityConfirmationViews(IOptions<IdentityConfirmationOpt
 
     internal async Task<IActionResult?> RenderFailureResultAsync(HttpContext context, int status, bool changingEmail)
     {
-        if (confirmationOptions.Value.FailureRedirectUrl is { } failureDestination)
+        if (_confirmation.FailureRedirectUrl is { } failureDestination)
         {
             SetConfirmationHeaders(context);
             return new LocalRedirectResult(context.Request.ApplicationUrl(failureDestination));
@@ -68,7 +61,7 @@ internal sealed class IdentityConfirmationViews(IOptions<IdentityConfirmationOpt
 
     internal async Task<ContentResult?> RenderAsync(HttpContext context, int status, bool changingEmail)
     {
-        if (confirmationOptions.Value.ResultPage is not { } pageName)
+        if (_confirmation.ResultPage is not { } pageName)
             return null;
 
         var confirmed = status == StatusCodes.Status200OK;

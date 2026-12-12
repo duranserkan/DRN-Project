@@ -9,7 +9,7 @@ public sealed class DrnIdentityOptions
     /// <summary>Optional callback to customize ASP.NET Core <see cref="IdentityOptions"/> after DRN defaults.</summary>
     public Action<IdentityOptions>? ConfigureIdentity { get; set; }
 
-    /// <summary>Email confirmation subject, browser result page/redirects, and resend queue settings.</summary>
+    /// <summary>Confirmation email subject and resend queue settings. See <see cref="DrnPageOptions.Confirmation"/> for browser responses.</summary>
     [Sensitive(false, Justification = "Email confirmation configuration options, not user data.")]
     public IdentityConfirmationOptions EmailConfirmation { get; } = new();
 

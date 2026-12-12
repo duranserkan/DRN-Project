@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity;
@@ -76,37 +77,48 @@ public class SmtpEmailDeliveryTests
     }
 
     [Theory]
-    [DataInlineUnit("Confirm your email", null, null, null, true)]
-    [DataInlineUnit("Confirm your registration", "/User/ConfirmationResult", "~/account/welcome", "~/account/error", true)]
-    [DataInlineUnit("Confirm your registration", "/ConfirmationResult", "~", "~", true)]
-    [DataInlineUnit(" ", null, null, null, false)]
-    [DataInlineUnit("Confirm\r\nmessage", null, null, null, false)]
-    [DataInlineUnit("Confirm", "User/ConfirmationResult", null, null, false)]
-    [DataInlineUnit("Confirm", "/User/ConfirmationResult.cshtml", null, null, false)]
-    [DataInlineUnit("Confirm", "/../ConfirmationResult", null, null, false)]
-    [DataInlineUnit("Confirm", null, "//example.com", null, false)]
-    [DataInlineUnit("Confirm", null, "~//example.com", null, false)]
-    [DataInlineUnit("Confirm", null, "https://example.com/welcome", null, false)]
-    [DataInlineUnit("Confirm", null, null, "//example.com", false)]
-    [DataInlineUnit("Confirm", null, null, "https://example.com/error", false)]
-    public void Confirmation_Options_Should_Validate_Subject_Page_And_Redirects(
-        string subject, string? resultPage, string? successUrl, string? failureUrl, bool valid)
+    [DataInlineUnit(" ")]
+    [DataInlineUnit("Confirm\r\nmessage")]
+    public async Task Confirmation_Startup_Check_Should_Reject_Invalid_Subjects_Without_A_Page(string subject)
     {
         var services = new ServiceCollection();
         IdentityEmailDelivery.RegisterFallback(services);
-        services.Configure<IdentityConfirmationOptions>(options =>
+        services.Configure<IdentityConfirmationOptions>(options => options.Subject = subject);
+        using var provider = services.BuildServiceProvider();
+        var check = provider.GetServices<IDrnStartupCheck>().OfType<IdentityConfirmationStartupCheck>().Single();
+        Func<Task> validate = () => check.ValidateAsync();
+        await validate.Should().ThrowAsync<OptionsValidationException>().WithMessage("*subject*");
+    }
+
+    [Theory]
+    [DataInlineUnit(null, null, null, true)]
+    [DataInlineUnit("/User/ConfirmationResult", "~/account/welcome", "~/account/error", true)]
+    [DataInlineUnit("/ConfirmationResult", "~", "~", true)]
+    [DataInlineUnit("User/ConfirmationResult", null, null, false)]
+    [DataInlineUnit("/User/ConfirmationResult.cshtml", null, null, false)]
+    [DataInlineUnit("/../ConfirmationResult", null, null, false)]
+    [DataInlineUnit(null, "//example.com", null, false)]
+    [DataInlineUnit(null, "~//example.com", null, false)]
+    [DataInlineUnit(null, "https://example.com/welcome", null, false)]
+    [DataInlineUnit(null, null, "//example.com", false)]
+    [DataInlineUnit(null, null, "https://example.com/error", false)]
+    public void Standalone_Confirmation_Should_Validate_Page_And_Redirects(
+        string? resultPage, string? successUrl, string? failureUrl, bool valid)
+    {
+        var services = new ServiceCollection();
+        IdentityEmailDelivery.RegisterFallback(services);
+        services.Configure<DrnPageOptions>(options =>
         {
-            options.Subject = subject;
-            options.ResultPage = resultPage;
-            options.SuccessRedirectUrl = successUrl;
-            options.FailureRedirectUrl = failureUrl;
+            options.Confirmation.ResultPage = resultPage;
+            options.Confirmation.SuccessRedirectUrl = successUrl;
+            options.Confirmation.FailureRedirectUrl = failureUrl;
         });
         using var provider = services.BuildServiceProvider();
-        Action validate = () => _ = provider.GetRequiredService<IOptions<IdentityConfirmationOptions>>().Value;
+        Action validate = () => _ = provider.GetRequiredService<IOptions<DrnPageOptions>>().Value;
         if (valid)
             validate.Should().NotThrow();
         else
-            validate.Should().Throw<OptionsValidationException>();
+            validate.Should().Throw<OptionsValidationException>().WithMessage("*Confirmation.*");
     }
 
     [Theory]
@@ -271,7 +283,7 @@ public class SmtpEmailDeliveryTests
         string acceptHeader, bool expectsBrowserView)
     {
         var services = new ServiceCollection();
-        services.AddSingleton(Options.Create(new IdentityConfirmationOptions { FailureRedirectUrl = "~/confirm-failed" }));
+        services.Configure<DrnPageOptions>(options => options.Confirmation.FailureRedirectUrl = "~/confirm-failed");
         services.AddTransient<IdentityConfirmationViews>();
         await using var provider = services.BuildServiceProvider();
 
@@ -300,6 +312,34 @@ public class SmtpEmailDeliveryTests
     }
 
     [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Disabled_Result_Page_Should_Keep_Only_The_Configured_Confirmation_Redirect(bool redirectSuccess)
+    {
+        var services = new ServiceCollection();
+        services.Configure<DrnPageOptions>(options =>
+        {
+            options.Confirmation.ResultPage = null;
+            if (redirectSuccess) options.Confirmation.SuccessRedirectUrl = "/confirmed";
+            else options.Confirmation.FailureRedirectUrl = "/retry";
+        });
+        services.AddTransient<IdentityConfirmationViews>();
+        using var provider = services.BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = provider };
+        http.Request.PathBase = "/app";
+        http.Request.Headers.Accept = "application/json";
+        IdentityConfirmationViews.ForBrowser(http).Should().BeNull();
+        http.Request.Headers.Accept = "text/html";
+        var views = IdentityConfirmationViews.ForBrowser(http)!;
+
+        (await views.BrowserResultAsync(http, !redirectSuccess, changingEmail: false)).Should().BeNull();
+        var result = await views.BrowserResultAsync(http, redirectSuccess, changingEmail: false);
+        result.Should().BeOfType<RedirectHttpResult>().Which.Url.Should().Be(redirectSuccess ? "/app/confirmed" : "/app/retry");
+        http.Response.Headers.CacheControl.ToString().Should().Be("no-store");
+        http.Response.Headers["Referrer-Policy"].ToString().Should().Be("no-referrer");
+    }
+
+    [Theory]
     [DataInlineUnit((string?)null, "~/confirmed", "none", true)]
     [DataInlineUnit("/User/ConfirmationResult", null, "none", false)]
     [DataInlineUnit("/User/ConfirmationResult", null, "unresolvable-pageutils", false)]
@@ -310,10 +350,10 @@ public class SmtpEmailDeliveryTests
         var services = new ServiceCollection();
         IdentityEmailDelivery.RegisterResendQueue(services);
         IdentityEmailDelivery.RegisterResendQueue(services);
-        services.Configure<IdentityConfirmationOptions>(options =>
+        services.Configure<DrnPageOptions>(options =>
         {
-            options.ResultPage = resultPage;
-            options.SuccessRedirectUrl = successRedirectUrl;
+            options.Confirmation.ResultPage = resultPage;
+            options.Confirmation.SuccessRedirectUrl = successRedirectUrl;
         });
         if (rendererMode == "unresolvable-pageutils")
             services.AddTransient<IPageUtils, PageUtils>();
@@ -323,7 +363,7 @@ public class SmtpEmailDeliveryTests
         await using var provider = services.BuildServiceProvider(
             new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = rendererMode != "unresolvable-pageutils" });
         var startupService = provider.GetServices<IHostedService>().OfType<IdentityEmailStartupValidation>().Single();
-        var startupCheck = provider.GetServices<IDrnStartupCheck>().OfType<IdentityConfirmationViewStartupCheck>().Single();
+        var startupCheck = provider.GetServices<IDrnStartupCheck>().OfType<IdentityConfirmationStartupCheck>().Single();
 
         Func<Task> startHostedService = () => startupService.StartAsync(CancellationToken.None);
         Func<Task> runStartupCheck = () => startupCheck.ValidateAsync(CancellationToken.None);

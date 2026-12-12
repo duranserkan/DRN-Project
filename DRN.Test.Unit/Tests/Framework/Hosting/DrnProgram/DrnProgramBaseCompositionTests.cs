@@ -226,7 +226,7 @@ public class DrnProgramBaseCompositionTests
 
         Func<Task> missingConfirmPage = () => RunValidateEndpointsAsync<MissingConfirmationPageProgram>(registerIdentityQueue: true);
         await missingConfirmPage.Should().ThrowAsync<ConfigurationException>()
-            .WithMessage($"*{nameof(DrnIdentityOptions.EmailConfirmation)}.{nameof(IdentityConfirmationOptions.ResultPage)}*'/Missing/Confirm'*could not be found*");
+            .WithMessage("*Confirmation.ResultPage*'/Missing/Confirm'*could not be found*");
 
         var wrongModelEndpoint = new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/WrongModel"), 0,
             new EndpointMetadataCollection(new CompiledPageActionDescriptor
@@ -246,6 +246,25 @@ public class DrnProgramBaseCompositionTests
             }), "GoodNotFound");
         Func<Task> validPage = () => RunValidateEndpointsAsync<ValidPageModelProgram>(false, validEndpoint);
         await validPage.Should().NotThrowAsync();
+    }
+
+    [Fact]
+    public async Task Same_Program_Should_Validate_And_Publish_Only_The_Current_Hosts_Pages()
+    {
+        var descriptor = new CompiledPageActionDescriptor
+        {
+            RelativePath = "/Pages/GoodNotFound.cshtml",
+            ModelTypeInfo = typeof(NotFoundPageModel).GetTypeInfo()
+        };
+        Func<Task> missing = () => RunValidateEndpointsAsync<ValidPageModelProgram>();
+        await missing.Should().ThrowAsync<ConfigurationException>().WithMessage("*/GoodNotFound*");
+        foreach (var route in new[] { "/first", "/second" })
+        {
+            var endpoint = new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse(route), 0,
+                new EndpointMetadataCollection(descriptor), route);
+            await RunValidateEndpointsAsync<ValidPageModelProgram>(false, endpoint);
+        }
+        await missing.Should().ThrowAsync<ConfigurationException>().WithMessage("*/GoodNotFound*");
     }
 
     [Fact]
@@ -285,6 +304,45 @@ public class DrnProgramBaseCompositionTests
         using var provider = services.BuildServiceProvider();
 
         provider.GetService<IHttpContextAccessor>().Should().NotBeNull();
+    }
+
+    [Theory]
+    [DataInlineUnit(false, null, true)]
+    [DataInlineUnit(false, "/login", true)]
+    [DataInlineUnit(false, "relative", false)]
+    [DataInlineUnit(true, null, false)]
+    [DataInlineUnit(true, "/LOGIN", false)]
+    [DataInlineUnit(true, "/log%69n", false)]
+    [DataInlineUnit(true, "/Logout", false)]
+    [DataInlineUnit(true, "/page?x=1", false)]
+    [DataInlineUnit(true, "/page#section", false)]
+    [DataInlineUnit(true, "//example.com", false)]
+    [DataInlineUnit(true, "/", true)]
+    public void AppPages_Should_Require_An_Eligible_Path_Only_For_Mfa_Navigation(bool enableNavigation, string? path, bool valid)
+    {
+        using var settings = SettingsProvider.Development();
+        var services = new ServiceCollection();
+        services.AddDrnHosting(new DrnProgramSwaggerOptions(), settings.Configuration);
+        services.Configure<DrnPageOptions>(options =>
+        {
+            if (path != null)
+                options.AppPages = [path];
+            if (enableNavigation)
+            {
+                options.MfaRedirection.Enabled = true;
+                options.MfaRedirection.MfaSetupUrl = "/setup";
+                options.MfaRedirection.MfaLoginUrl = "/challenge";
+                options.MfaRedirection.LoginUrl = "~/login?source=app";
+                options.MfaRedirection.LogoutUrl = "/logout#done";
+            }
+        });
+        using var provider = services.BuildServiceProvider();
+
+        Action resolve = () => _ = provider.GetRequiredService<IOptions<DrnPageOptions>>().Value;
+        if (valid)
+            resolve.Should().NotThrow();
+        else
+            resolve.Should().Throw<OptionsValidationException>().WithMessage("*AppPages*");
     }
 
     [Theory]
@@ -497,13 +555,21 @@ public class DrnProgramBaseCompositionTests
         var helper = Substitute.For<IEndpointHelper>();
         helper.EndpointDataSource.Returns(new DefaultEndpointDataSource(endpoints));
         builder.Services.AddSingleton(helper);
-        builder.Services.Configure<DrnPageOptions>(program.ApplyPages);
-        builder.Services.Configure<DrnIdentityOptions>(program.ApplyIdentity);
+        builder.Services.AddSingleton<IEndpointAccessor>(new EndpointAccessor(helper, [], [], [], typeof(TProgram)));
+        DrnPageConfigurator.Register<TProgram>(builder.Services, program.ApplyPages);
         if (registerIdentityQueue)
             IdentityEmailDelivery.RegisterResendQueue(builder.Services);
         await using var app = builder.Build();
         app.UseRouting();
+        var accessor = app.Services.GetRequiredService<IEndpointAccessor>();
+        accessor.PageEndpointByPaths.Should().BeEmpty();
         program.RunValidateEndpoints(app, appSettings);
+        accessor.Endpoints.Should().Equal(endpoints);
+        foreach (var route in endpoints.OfType<RouteEndpoint>())
+        {
+            var page = route.Metadata.GetRequiredMetadata<PageActionDescriptor>();
+            accessor.PageEndpointByPaths[page.RelativePath].PrimaryEndpoint.Should().BeSameAs(route);
+        }
     }
 
     private sealed class FailingStartupCheck : IDrnStartupCheck
@@ -549,7 +615,6 @@ public class DrnProgramBaseCompositionTests
         where TProgram : PageValidationBaseProgram<TProgram>, IDrnProgram, new()
     {
         public void ApplyPages(DrnPageOptions options) => ConfigurePages(options);
-        public void ApplyIdentity(DrnIdentityOptions options) => ConfigureIdentityOptions(options);
         public void RunValidateEndpoints(WebApplication application, IAppSettings appSettings) => ValidateEndpoints(application, appSettings);
         protected override Task AddServicesAsync(WebApplicationBuilder builder, IAppSettings appSettings, IScopedLog scopedLog) => Task.CompletedTask;
     }
@@ -563,7 +628,7 @@ public class DrnProgramBaseCompositionTests
     private sealed class MissingConfirmationPageProgram : PageValidationBaseProgram<MissingConfirmationPageProgram>, IDrnProgram
     {
         public static Task Main(string[] args) => Task.CompletedTask;
-        protected override void ConfigureIdentityOptions(DrnIdentityOptions options) => options.EmailConfirmation.ResultPage = "/Missing/Confirm";
+        protected override void ConfigurePages(DrnPageOptions options) => options.Confirmation.ResultPage = "/Missing/Confirm";
     }
 
     private sealed class IncompatiblePageModelProgram : PageValidationBaseProgram<IncompatiblePageModelProgram>, IDrnProgram

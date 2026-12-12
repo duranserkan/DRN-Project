@@ -67,6 +67,22 @@ public class SwaggerUiOptionsTests
     }
 
     [Theory]
+    [DataInlineUnit("//example.com/icon.svg")]
+    [DataInlineUnit("/images/../icon.svg")]
+    [DataInlineUnit("/images/icon.svg?size=32")]
+    [DataInlineUnit("/images/icon.svg\" onload=\"test")]
+    public void UI_Should_Reject_Invalid_Favicon_Paths_Before_Appending_Markup(string path)
+    {
+        var options = new DrnProgramSwaggerOptions();
+        var ui = new SwaggerUIOptions();
+        var originalHead = ui.HeadContent;
+        var configure = () => options.ConfigureSwaggerUI(ui, new DrnPageOptions { FaviconUrl = path });
+
+        configure.Should().Throw<ConfigurationException>().WithMessage("*FaviconUrl*");
+        ui.HeadContent.Should().Be(originalHead);
+    }
+
+    [Theory]
     [DataInlineUnit("docs//swagger")]
     [DataInlineUnit("../swagger")]
     [DataInlineUnit("{route}")]

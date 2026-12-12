@@ -1,21 +1,31 @@
+using System.Collections.Frozen;
+
 namespace DRN.Framework.Hosting.Endpoints;
+
+/// <summary>Associates a generated Razor page collection with its host program.</summary>
+[AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+public abstract class HostedPagesAttribute<TProgram> : Attribute
+{
+    internal abstract IReadOnlyCollection<string> Pages { get; }
+}
+
+/// <summary>Generated for each hosted program to supply its page collection, including authored shortcuts.</summary>
+public sealed class HostedPagesAttribute<TProgram, TPages> : HostedPagesAttribute<TProgram>
+    where TPages : PageCollectionBase<TPages>, new()
+{
+    internal override IReadOnlyCollection<string> Pages => PageCollectionBase<TPages>.PageCollection.All;
+}
 
 [SuppressMessage("ReSharper", "StaticMemberInGenericType")]
 public abstract class PageCollectionBase<TPageCollection>
     where TPageCollection : PageCollectionBase<TPageCollection>, new()
 {
-    [SuppressMessage("SonarQube", "S2743", Justification = "Each concrete page collection caches the paths discovered from its own PageCollection instance.")]
-    private static readonly Lazy<HashSet<string>> AllPages = new(InitializePages);
-    private static HashSet<string> GetAllPages() => AllPages.Value;
-
     public static TPageCollection PageCollection { get; } = new();
 
-    public HashSet<string> All => GetAllPages();
+    [SuppressMessage("SonarQube", "S2743", Justification = "Each concrete page collection caches the paths discovered from its own PageCollection instance.")]
+    private static readonly Lazy<FrozenSet<string>> AllPages = new(() =>
+        PageForBase.GetPages(PageCollection).ToFrozenSet(StringComparer.OrdinalIgnoreCase));
 
-    private static HashSet<string> InitializePages()
-    {
-        var pageList = PageForBase.GetPages(PageCollection);
-
-        return pageList;
-    }
+    /// <summary>Immutable Razor identities and authored shortcuts. Assign DrnPageOptions.AppPages to select custom browser paths.</summary>
+    public IReadOnlySet<string> All => AllPages.Value;
 }

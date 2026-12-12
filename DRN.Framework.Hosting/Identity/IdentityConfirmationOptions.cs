@@ -1,5 +1,6 @@
 namespace DRN.Framework.Hosting.Identity;
 
+/// <summary>Confirmation email delivery and resend queue settings. Configure browser responses in <see cref="DrnPageOptions.Confirmation"/>.</summary>
 public sealed class IdentityConfirmationOptions
 {
     /// <summary>Maximum time the resend worker waits for one delivery, including account lookup.</summary>
@@ -13,18 +14,4 @@ public sealed class IdentityConfirmationOptions
 
     /// <summary>Subject of confirmation messages sent by the fallback email sender.</summary>
     public string Subject { get; set; } = "Confirm your email";
-
-    /// <summary>
-    /// Optional Razor page name under Pages, without the .cshtml extension.
-    /// The page must use <see cref="ConfirmationResultModel"/> or a subclass, and requires <c>IPageUtils</c>
-    /// (registered by <c>AddDrnHosting</c> / <c>DrnProgramBase</c>, or a custom host registration).
-    /// Null disables custom browser confirmation pages.
-    /// </summary>
-    public string? ResultPage { get; set; }
-
-    /// <summary>Optional local redirect after successful browser confirmation. Overrides <see cref="ResultPage"/> on success.</summary>
-    public string? SuccessRedirectUrl { get; set; }
-
-    /// <summary>Optional local redirect after failed or malformed browser confirmation. Overrides <see cref="ResultPage"/> on failure.</summary>
-    public string? FailureRedirectUrl { get; set; }
 }

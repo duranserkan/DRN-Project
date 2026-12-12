@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
+using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
@@ -95,6 +96,9 @@ public sealed class AuthenticationConfigurationTestProgram : DrnProgramBase<Auth
             return "inline";
         }).AllowAnonymous();
         application.MapGet(Root + "/protected", PrincipalResult).RequireAuthorization();
+        application.MapGet(Root + "/api", PrincipalResult).WithMetadata(new Microsoft.AspNetCore.Mvc.ApiControllerAttribute())
+            .RequireAuthorization();
+        application.MapGet(Root + "/exempt", PrincipalResult).RequireAuthorization(AuthPolicy.MfaExempt);
         application.MapGet(Root + "/fallback", PrincipalResult);
         application.MapGet(Root + "/selected", PrincipalResult).RequireAuthorization("RegressionSelected");
     }

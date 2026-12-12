@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Sample.Application.Services.SampleIdentity;
@@ -109,6 +110,16 @@ public class RazorValidationTests
             "This email is already registered.", "Choose a longer password.");
     }
 
+    private static UserManager<SampleUser> CreateEnrollmentManager()
+    {
+        var users = CreateUserManager();
+        users.SupportsUserTwoFactor.Returns(true);
+        users.SupportsUserAuthenticatorKey.Returns(true);
+        users.SupportsUserTwoFactorRecoveryCodes.Returns(true);
+        users.GetUserIdAsync(Arg.Any<SampleUser>()).Returns(call => call.Arg<SampleUser>().Id);
+        return users;
+    }
+
     [Theory]
     [DataInlineUnit]
     public async Task Rejected_Authenticator_Code_Should_Target_The_Field_Without_Changing_Mfa(DrnTestContextUnit services)
@@ -120,7 +131,7 @@ public class RazorValidationTests
             DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
         }));
         ScopeContext.InitializeForTest(services);
-        using var users = CreateUserManager();
+        using var users = CreateEnrollmentManager();
         var signIn = CreateSignInManager(users);
         var user = new SampleUser { Id = "user", Email = "user@example.test" };
         users.GetUserAsync(Arg.Any<ClaimsPrincipal>()).Returns(user);
@@ -136,7 +147,7 @@ public class RazorValidationTests
                 new Claim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaSetupRequired)
             ], IdentityConstants.ApplicationScheme))
         };
-        var page = new EnableAuthenticator(signIn, users, services.GetRequiredService<IOptions<AuthorizationOptions>>(), claims)
+        var page = new EnableAuthenticator(signIn, services.GetRequiredService<IOptions<AuthorizationOptions>>(), claims)
         {
             QrCodeVerify = new QrCodeVerifyModel { Code = "123-456" },
             PageContext = new PageContext { HttpContext = http }
@@ -153,11 +164,94 @@ public class RazorValidationTests
         await signIn.DidNotReceive().SignOutAsync();
     }
 
+    [Fact]
+    public async Task Standalone_Enrollment_Should_Use_The_Host_Application_Name_Without_Drn_Settings()
+    {
+        var environment = Substitute.For<IHostEnvironment>();
+        environment.ApplicationName.Returns("Standalone");
+        using var services = new ServiceCollection().AddSingleton(environment).BuildServiceProvider();
+        var claims = new AuthenticationClaimConfig { Subject = new("account-id") };
+        var user = new SampleUser { Id = "user" };
+        var http = new DefaultHttpContext
+        {
+            RequestServices = services,
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+            [
+                new Claim(claims.Subject.Type, user.Id),
+                new Claim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaSetupRequired)
+            ], IdentityConstants.ApplicationScheme))
+        };
+        using var users = CreateEnrollmentManager();
+        users.Options.ClaimsIdentity.UserIdClaimType = claims.Subject.Type;
+        users.GetUserAsync(http.User).Returns(user);
+        users.GetUserNameAsync(user).Returns("account");
+        users.GetAuthenticatorKeyAsync(user).Returns("abcdefghijklmnop");
+        var page = new EnableAuthenticator(CreateSignInManager(users), Options.Create(new AuthorizationOptions()), claims)
+            { PageContext = new PageContext { HttpContext = http } };
+
+        (await page.OnGetAsync()).Should().BeOfType<PageResult>();
+
+        var uri = new Uri(page.AuthenticatorUri, UriKind.Absolute);
+        Uri.UnescapeDataString(uri.AbsolutePath).Should().Be("/Standalone:account");
+        QueryHelpers.ParseQuery(uri.Query)["issuer"].ToString().Should().Be("Standalone");
+    }
+
     [Theory]
-    [DataInlineUnit(true)]
-    [DataInlineUnit(false)]
+    [DataInlineUnit("mismatch")]
+    [DataInlineUnit("missing-user")]
+    [DataInlineUnit("missing-key-store")]
+    [DataInlineUnit("unsupported")]
+    [DataInlineUnit("existing")]
+    [DataInlineUnit("unsupported-replacement")]
+    public async Task Enrollment_Should_Respect_Account_And_Store_Boundaries(DrnTestContextUnit services, string scenario)
+    {
+        var claims = AuthenticationClaimConfig.Default;
+        var enabled = scenario == "unsupported-replacement";
+        var user = new SampleUser { Id = "user" };
+        using var users = CreateEnrollmentManager();
+        var manager = CreateSignInManager(users);
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim(claims.Subject.Type, scenario == "mismatch" ? "another" : user.Id),
+            enabled ? new Claim(claims.Mfa.ClaimType, claims.Mfa.ClaimValue) :
+                new Claim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaSetupRequired)
+        ], IdentityConstants.ApplicationScheme));
+        var http = new DefaultHttpContext { RequestServices = services, User = principal };
+        users.GetUserAsync(principal).Returns(scenario == "missing-user" ? null : user);
+        users.SupportsUserAuthenticatorKey.Returns(scenario != "missing-key-store");
+        users.SupportsUserTwoFactorRecoveryCodes.Returns(scenario == "existing");
+        users.GetTwoFactorEnabledAsync(user).Returns(enabled);
+        users.CountRecoveryCodesAsync(user).Returns(2);
+        users.VerifyTwoFactorTokenAsync(user, users.Options.Tokens.AuthenticatorTokenProvider, "123456").Returns(true);
+        users.SetTwoFactorEnabledAsync(user, true).Returns(IdentityResult.Success);
+        var page = new EnableAuthenticator(manager, Options.Create(new AuthorizationOptions()), claims)
+        {
+            PageContext = new PageContext { HttpContext = http },
+            QrCodeVerify = new QrCodeVerifyModel { Code = "123456" }
+        };
+
+        var result = await page.OnPostVerifyAsync();
+
+        if (scenario is "mismatch" or "missing-user")
+            result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.User.Logout);
+        else if (scenario == "missing-key-store")
+            result.Should().BeOfType<StatusCodeResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        else
+            result.Should().BeOfType<PageResult>();
+        var completed = scenario is "unsupported" or "existing";
+        page.SetupCompleted.Should().Be(completed);
+        page.HasRecoveryCodes.Should().BeFalse();
+        await users.Received(completed ? 1 : 0).SetTwoFactorEnabledAsync(user, true);
+        await manager.Received(completed ? 1 : 0).SignOutAsync();
+        await users.DidNotReceive().GenerateNewTwoFactorRecoveryCodesAsync(Arg.Any<SampleUser>(), Arg.Any<int>());
+        await users.DidNotReceive().GetAuthenticatorKeyAsync(Arg.Any<SampleUser>());
+    }
+
+    [Theory]
+    [DataInlineUnit(true, true)]
+    [DataInlineUnit(true, false)]
+    [DataInlineUnit(false, true)]
     public async Task EnableAuthenticator_OnGet_Should_Expose_A_Provisioning_Key_Only_After_Reset_Succeeds(
-        DrnTestContextUnit services, bool persisted)
+        DrnTestContextUnit services, bool persisted, bool supportsEmail)
     {
         var claims = AuthenticationClaimConfig.Default;
         services.ServiceCollection.AddSingleton(claims);
@@ -166,11 +260,14 @@ public class RazorValidationTests
             DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
         }));
         ScopeContext.InitializeForTest(services);
-        using var users = CreateUserManager();
+        using var users = CreateEnrollmentManager();
         var signIn = CreateSignInManager(users);
         var user = new SampleUser { Id = "user", Email = "user@example.test" };
         users.GetUserAsync(Arg.Any<ClaimsPrincipal>()).Returns(user);
         users.GetTwoFactorEnabledAsync(user).Returns(false);
+        users.SupportsUserEmail.Returns(supportsEmail);
+        users.GetEmailAsync(user).Returns(user.Email);
+        users.GetUserNameAsync(user).Returns("account");
         users.GetAuthenticatorKeyAsync(user).Returns((string?)null, "abcdefghijklmnop");
         users.ResetAuthenticatorKeyAsync(user).Returns(persisted ? IdentityResult.Success : IdentityResult.Failed());
         var http = new DefaultHttpContext
@@ -182,7 +279,7 @@ public class RazorValidationTests
                 new Claim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaSetupRequired)
             ], IdentityConstants.ApplicationScheme))
         };
-        var page = new EnableAuthenticator(signIn, users, services.GetRequiredService<IOptions<AuthorizationOptions>>(), claims)
+        var page = new EnableAuthenticator(signIn, services.GetRequiredService<IOptions<AuthorizationOptions>>(), claims)
             { PageContext = new PageContext { HttpContext = http } };
 
         var result = await page.OnGetAsync();
@@ -201,7 +298,9 @@ public class RazorValidationTests
         uri.Scheme.Should().Be("otpauth");
         uri.Authority.Should().Be("totp");
         var issuer = ScopeContext.Settings.ApplicationName;
-        Uri.UnescapeDataString(uri.AbsolutePath).Should().Be($"/{issuer}:{user.Email}");
+        var accountLabel = supportsEmail ? user.Email : "account";
+        Uri.UnescapeDataString(uri.AbsolutePath).Should().Be($"/{issuer}:{accountLabel}");
+        await users.Received(supportsEmail ? 1 : 0).GetEmailAsync(user);
         var query = QueryHelpers.ParseQuery(uri.Query);
         query["secret"].ToString().Should().Be("ABCDEFGHIJKLMNOP");
         query["issuer"].ToString().Should().Be(issuer);
@@ -219,7 +318,7 @@ public class RazorValidationTests
             DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
         }));
         ScopeContext.InitializeForTest(services);
-        using var users = CreateUserManager();
+        using var users = CreateEnrollmentManager();
         var signIn = CreateSignInManager(users);
         var user = new SampleUser { Id = "user", Email = "user@example.test" };
         users.GetUserAsync(Arg.Any<ClaimsPrincipal>()).Returns(user);
@@ -236,7 +335,7 @@ public class RazorValidationTests
                 new Claim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaSetupRequired)
             ], IdentityConstants.ApplicationScheme))
         };
-        var page = new EnableAuthenticator(signIn, users, services.GetRequiredService<IOptions<AuthorizationOptions>>(), claims)
+        var page = new EnableAuthenticator(signIn, services.GetRequiredService<IOptions<AuthorizationOptions>>(), claims)
         {
             QrCodeVerify = new QrCodeVerifyModel { Code = "123 456" },
             PageContext = new PageContext { HttpContext = http }
@@ -244,7 +343,8 @@ public class RazorValidationTests
 
         (await page.OnPostVerifyAsync()).Should().BeOfType<PageResult>();
 
-        page.ModelState[string.Empty]!.Errors.Should().ContainSingle().Which.ErrorMessage.Should().Be("Store update failed.");
+        page.ModelState[string.Empty]!.Errors.Should().ContainSingle().Which.ErrorMessage.Should()
+            .Be("Unable to enable two-factor authentication. Please try again.");
         page.HasRecoveryCodes.Should().BeFalse();
         await users.DidNotReceive().GenerateNewTwoFactorRecoveryCodesAsync(Arg.Any<SampleUser>(), Arg.Any<int>());
         await signIn.DidNotReceive().SignOutAsync();
@@ -262,7 +362,7 @@ public class RazorValidationTests
             DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
         }));
         ScopeContext.InitializeForTest(services);
-        using var users = CreateUserManager();
+        using var users = CreateEnrollmentManager();
         var signIn = CreateSignInManager(users);
         var user = new SampleUser { Id = "user", Email = "user@example.test" };
         users.GetUserAsync(Arg.Any<ClaimsPrincipal>()).Returns(user);
@@ -278,7 +378,7 @@ public class RazorValidationTests
                 new Claim(claims.Mfa.ClaimType, claims.Mfa.ClaimValue)
             ], IdentityConstants.ApplicationScheme))
         };
-        var page = new EnableAuthenticator(signIn, users, services.GetRequiredService<IOptions<AuthorizationOptions>>(), claims)
+        var page = new EnableAuthenticator(signIn, services.GetRequiredService<IOptions<AuthorizationOptions>>(), claims)
         {
             QrCodeVerify = new QrCodeVerifyModel { Code = "123-456" },
             PageContext = new PageContext { HttpContext = http }
@@ -314,7 +414,7 @@ public class RazorValidationTests
             DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
         }));
         ScopeContext.InitializeForTest(services);
-        using var users = CreateUserManager();
+        using var users = CreateEnrollmentManager();
         var signIn = CreateSignInManager(users);
         var logger = Substitute.For<ILogger>();
         logger.IsEnabled(LogLevel.Warning).Returns(true);
@@ -338,7 +438,7 @@ public class RazorValidationTests
             ], IdentityConstants.ApplicationScheme))
         };
         http.Features.Set<IScopedLog>(log);
-        var page = new EnableAuthenticator(signIn, users, services.GetRequiredService<IOptions<AuthorizationOptions>>(), claims)
+        var page = new EnableAuthenticator(signIn, services.GetRequiredService<IOptions<AuthorizationOptions>>(), claims)
         {
             QrCodeVerify = new QrCodeVerifyModel { Code = "123-456" },
             PageContext = new PageContext { HttpContext = http }
@@ -376,7 +476,7 @@ public class RazorValidationTests
             DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
         }));
         ScopeContext.InitializeForTest(services);
-        using var users = CreateUserManager();
+        using var users = CreateEnrollmentManager();
         var signIn = CreateSignInManager(users);
         var user = new SampleUser { Id = "user", Email = "user@example.test" };
         users.GetUserAsync(Arg.Any<ClaimsPrincipal>()).Returns(user);
@@ -397,7 +497,7 @@ public class RazorValidationTests
             ], IdentityConstants.ApplicationScheme))
         };
         http.Features.Set<IScopedLog>(log);
-        var page = new EnableAuthenticator(signIn, users, services.GetRequiredService<IOptions<AuthorizationOptions>>(), claims)
+        var page = new EnableAuthenticator(signIn, services.GetRequiredService<IOptions<AuthorizationOptions>>(), claims)
         {
             QrCodeVerify = new QrCodeVerifyModel { Code = "123-456" },
             PageContext = new PageContext { HttpContext = http }

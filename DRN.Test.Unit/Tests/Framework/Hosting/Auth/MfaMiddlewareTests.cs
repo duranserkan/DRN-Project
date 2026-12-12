@@ -1,3 +1,4 @@
+using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Middlewares;
@@ -7,7 +8,10 @@ using DRN.Framework.Utils.Scope;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Options;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.Auth;
 
@@ -138,6 +142,37 @@ public class MfaMiddlewareTests
     }
 
     [Theory]
+    [DataInlineUnit("/LOGIN", "/login", "/logout", StatusCodes.Status401Unauthorized)]
+    [DataInlineUnit("/LOGOUT", "/login", "/logout", StatusCodes.Status401Unauthorized)]
+    [DataInlineUnit("/LOGIN", "~/login?source=app", "/logout", StatusCodes.Status401Unauthorized)]
+    [DataInlineUnit("/LOGOUT", "/login", "/logout#done", StatusCodes.Status401Unauthorized)]
+    [DataInlineUnit("/dashboard", "/login", "/logout", StatusCodes.Status302Found)]
+    public async Task Redirection_Should_Snapshot_Pages_And_Exclude_Login_And_Logout_Ignoring_Case(
+        DrnTestContextUnit context, string path, string login, string logout, int expectedStatus)
+    {
+        context.ServiceCollection.AddAuthorization();
+        var evaluator = Substitute.For<IPolicyEvaluator>();
+        evaluator.AuthenticateAsync(Arg.Any<AuthorizationPolicy>(), Arg.Any<HttpContext>())
+            .Returns(AuthenticateResult.NoResult());
+        context.ServiceCollection.AddSingleton(evaluator);
+        var http = new DefaultHttpContext { RequestServices = context, Request = { Path = path } };
+        SelectPolicy(http, "Cookies");
+        HashSet<string> pages = ["/Login", "/Logout", "/Dashboard"];
+        var options = PageOptions(pages, login);
+        options.Value.MfaRedirection.LogoutUrl = logout;
+        var middleware = new MfaRedirectionMiddleware(Unauthorized, options);
+
+        pages.Should().HaveCount(3);
+        pages.Clear();
+        options.Value.MfaRedirection.LoginUrl = "/changed";
+        await middleware.InvokeAsync(http);
+
+        http.Response.StatusCode.Should().Be(expectedStatus);
+        if (expectedStatus == StatusCodes.Status302Found)
+            http.Response.Headers.Location.ToString().Should().StartWith("/login?");
+    }
+
+    [Theory]
     [DataInlineUnit(true)]
     [DataInlineUnit(false)]
     public async Task Redirection_Should_Use_Policy_Selected_Principal_Instead_Of_Cookie_Exemption(
@@ -159,10 +194,6 @@ public class MfaMiddlewareTests
         var scopedUser = ScopedUser.FromClaimsPrincipal(cookiePrincipal);
         scopedUser.SetExemption("Cookies", cookiePrincipal);
         ScopeContext.InitializeForTest(context, scopedUser: scopedUser);
-        var options = new MfaRedirectionOptions();
-        options.MapFromConfig(new MfaRedirectionConfig(
-            mfaSetupUrl: "/mfa-setup", mfaLoginUrl: "/mfa-login", loginUrl: "/login",
-            logoutUrl: "/logout", appPages: ["/app/dashboard"]));
         var http = new DefaultHttpContext
         {
             RequestServices = ScopeContext.Services, User = cookiePrincipal, Request = { Path = "/app/dashboard" }
@@ -172,9 +203,13 @@ public class MfaMiddlewareTests
             ? [new ExemptionProof("CustomApiKey", selectedPrincipal)]
             : [new ExemptionProof("Cookies", cookiePrincipal)]);
         var nextCalled = false;
-        var middleware = new MfaRedirectionMiddleware(_ => { nextCalled = true; return Task.CompletedTask; });
+        var middleware = new MfaRedirectionMiddleware(_ =>
+        {
+            nextCalled = true;
+            return Task.CompletedTask;
+        }, PageOptions(["/app/dashboard"]));
 
-        await middleware.InvokeAsync(http, options);
+        await middleware.InvokeAsync(http);
 
         await evaluator.Received(1).AuthenticateAsync(
             Arg.Is<AuthorizationPolicy>(policy => policy.AuthenticationSchemes.Contains("CustomApiKey")), http);
@@ -206,17 +241,64 @@ public class MfaMiddlewareTests
         http.Request.PathBase = pathBase;
         http.Request.Path = "/swagger";
         SelectPolicy(http, "Cookies");
-        var options = new MfaRedirectionOptions();
-        options.MapFromConfig(new MfaRedirectionConfig(
-            "/mfa-setup", "/mfa-login", "/login", "/logout", ["/swagger"]));
         var nextCalled = false;
-        var middleware = new MfaRedirectionMiddleware(_ => { nextCalled = true; return Task.CompletedTask; });
+        var middleware = new MfaRedirectionMiddleware(_ =>
+        {
+            nextCalled = true;
+            return Task.CompletedTask;
+        }, PageOptions(["/swagger"]));
 
-        await middleware.InvokeAsync(http, options);
+        await middleware.InvokeAsync(http);
 
         nextCalled.Should().BeFalse();
         http.Response.StatusCode.Should().Be(StatusCodes.Status302Found);
         http.Response.Headers.Location.ToString().Should().Be(expectedLocation);
+    }
+
+    [Theory]
+    [DataInlineUnit(MfaClaimValues.MfaInProgress, "~/verify", "/verify", "/app/verify")]
+    [DataInlineUnit(MfaClaimValues.MfaInProgress, "/verify?step=2", "/verify", "/app/verify?step=2")]
+    [DataInlineUnit(MfaClaimValues.MfaInProgress, "~/verify%20code", "/verify%20code", "/app/verify%20code")]
+    [DataInlineUnit(MfaClaimValues.MfaSetupRequired, "~/set%20up?step=1#code", "/set up", "/app/set%20up?step=1#code")]
+    [DataInlineUnit(MfaClaimValues.MfaSetupRequired, "~", "/", "/app/")]
+    public async Task Pending_Mfa_Should_Redirect_Once_And_Allow_The_Destination(
+        DrnTestContextUnit context, string state, string destination, string path, string expectedLocation)
+    {
+        var user = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimConventions.AuthenticationMethod, state)], "Cookies"));
+        var evaluator = Substitute.For<IPolicyEvaluator>();
+        evaluator.AuthenticateAsync(Arg.Any<AuthorizationPolicy>(), Arg.Any<HttpContext>())
+            .Returns(AuthenticateResult.Success(new AuthenticationTicket(user, "Cookies")));
+        context.ServiceCollection.AddSingleton(evaluator).AddAuthorization();
+        var options = PageOptions(["/dashboard", path]);
+        if (state == MfaClaimValues.MfaInProgress)
+            options.Value.MfaRedirection.MfaLoginUrl = destination;
+        else
+            options.Value.MfaRedirection.MfaSetupUrl = destination;
+
+        var middleware = new MfaRedirectionMiddleware(http =>
+        {
+            http.Response.StatusCode = StatusCodes.Status204NoContent;
+            return Task.CompletedTask;
+        }, options);
+        var initial = new DefaultHttpContext
+        {
+            RequestServices = context, User = user, Request = { PathBase = "/app", Path = "/dashboard" }
+        };
+        SelectPolicy(initial, "Cookies");
+        await middleware.InvokeAsync(initial);
+        initial.Response.StatusCode.Should().Be(StatusCodes.Status302Found);
+        initial.Response.Headers.Location.ToString().Should().Be(expectedLocation);
+
+        var target = new DefaultHttpContext
+        {
+            RequestServices = context, User = user, Request = { PathBase = "/app", Path = PathString.FromUriComponent(path) }
+        };
+        SelectPolicy(target, "Cookies");
+        await middleware.InvokeAsync(target);
+        await evaluator.Received(1).AuthenticateAsync(Arg.Any<AuthorizationPolicy>(), target);
+        target.Response.StatusCode.Should().Be(StatusCodes.Status204NoContent);
+        target.Response.Headers.Location.ToString().Should().BeEmpty();
     }
 
     [Theory]
@@ -238,16 +320,9 @@ public class MfaMiddlewareTests
         http.Request.Path = "/swagger";
         http.Request.QueryString = new QueryString(query);
         SelectPolicy(http, "Cookies");
-        var options = new MfaRedirectionOptions();
-        options.MapFromConfig(new MfaRedirectionConfig(
-            "/mfa-setup", "/mfa-login", loginUrl, "/logout", ["/swagger"]));
-        var middleware = new MfaRedirectionMiddleware(ctx =>
-        {
-            ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            return Task.CompletedTask;
-        });
+        var middleware = new MfaRedirectionMiddleware(Unauthorized, PageOptions(["/swagger"], loginUrl));
 
-        await middleware.InvokeAsync(http, options);
+        await middleware.InvokeAsync(http);
 
         http.Response.StatusCode.Should().Be(StatusCodes.Status302Found);
         var location = http.Response.Headers.Location.ToString();
@@ -256,6 +331,102 @@ public class MfaMiddlewareTests
         location[..separator].Should().Be(expectedLoginUrl);
         QueryHelpers.ParseQuery(location[separator..])[DrnRedirection.ReturnUrl].ToString()
             .Should().Be(pathBase + "/swagger" + query);
+    }
+
+    [Fact]
+    public async Task Disabled_Navigation_Should_Preserve_The_Challenge_Even_With_All_Destinations()
+    {
+        var options = PageOptions(["/dashboard"]);
+        options.Value.MfaRedirection.Enabled = false;
+        var middleware = new MfaRedirectionMiddleware(Unauthorized, options);
+        var http = new DefaultHttpContext { Request = { Path = "/dashboard" } };
+
+        await middleware.InvokeAsync(http);
+
+        http.Response.StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
+        http.Response.Headers.Location.ToString().Should().BeEmpty();
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Navigation_Should_Skip_Known_Apis_And_Unmatched_Requests(bool api)
+    {
+        var http = new DefaultHttpContext { Request = { Path = "/dashboard" } };
+        if (api)
+            http.SetEndpoint(new Endpoint(Unauthorized, new EndpointMetadataCollection(new ApiControllerAttribute()), "api"));
+        var middleware = new MfaRedirectionMiddleware(Unauthorized, PageOptions(["/dashboard"]));
+
+        await middleware.InvokeAsync(http);
+
+        http.Response.StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
+        http.Response.Headers.Location.ToString().Should().BeEmpty();
+    }
+
+    [Theory]
+    [DataInlineUnit]
+    public async Task Navigation_Should_Leave_A_Started_Challenge_Intact(DrnTestContextUnit context)
+    {
+        context.ServiceCollection.AddAuthorization();
+        var evaluator = Substitute.For<IPolicyEvaluator>();
+        evaluator.AuthenticateAsync(Arg.Any<AuthorizationPolicy>(), Arg.Any<HttpContext>()).Returns(AuthenticateResult.NoResult());
+        context.ServiceCollection.AddSingleton(evaluator);
+        var http = new DefaultHttpContext { RequestServices = context, Request = { Path = "/dashboard" } };
+        SelectPolicy(http, "Cookies");
+        var response = Substitute.For<IHttpResponseFeature>();
+        response.Headers.Returns(new HeaderDictionary());
+        http.Features.Set(response);
+        var middleware = new MfaRedirectionMiddleware(request =>
+        {
+            response.HasStarted.Returns(true);
+            return Unauthorized(request);
+        }, PageOptions(["/dashboard"]));
+
+        await middleware.InvokeAsync(http);
+
+        http.Response.StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
+        http.Response.Headers.Location.ToString().Should().BeEmpty();
+    }
+
+    [Theory]
+    [DataInlineUnit("", null)]
+    [DataInlineUnit(MfaClaimValues.MfaInProgress, "/mfa-login")]
+    [DataInlineUnit(MfaClaimValues.MfaSetupRequired, "/mfa-setup")]
+    public async Task Policy_Exemption_Should_Leave_Other_Requirements_To_Authorization_And_Keep_Pending_Restrictions(
+        DrnTestContextUnit context, string state, string? redirect)
+    {
+        context.ServiceCollection.AddAuthorization();
+        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimConventions.AuthenticationMethod, state)], "Cookies"));
+        var evaluator = Substitute.For<IPolicyEvaluator>();
+        evaluator.AuthenticateAsync(Arg.Any<AuthorizationPolicy>(), Arg.Any<HttpContext>())
+            .Returns(AuthenticateResult.Success(new AuthenticationTicket(user, "Cookies")));
+        context.ServiceCollection.AddSingleton(evaluator);
+        var http = new DefaultHttpContext { RequestServices = context, User = user, Request = { Path = "/dashboard" } };
+        var policy = new AuthorizationPolicyBuilder("Cookies").RequireRole("Admin").AddRequirements(new MfaExemptRequirement()).Build();
+        http.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(policy), "exempt"));
+        var middleware = new MfaRedirectionMiddleware(request =>
+        {
+            request.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return Task.CompletedTask;
+        }, PageOptions(["/dashboard"]));
+
+        await middleware.InvokeAsync(http);
+
+        http.Response.StatusCode.Should().Be(redirect == null ? StatusCodes.Status403Forbidden : StatusCodes.Status302Found);
+        http.Response.Headers.Location.ToString().Should().Be(redirect ?? string.Empty);
+    }
+
+    private static IOptions<DrnPageOptions> PageOptions(IReadOnlyCollection<string> pages, string loginUrl = "/login") =>
+        Options.Create(new DrnPageOptions
+        {
+            AppPages = pages,
+            MfaRedirection = { Enabled = true, MfaSetupUrl = "/mfa-setup", MfaLoginUrl = "/mfa-login", LoginUrl = loginUrl, LogoutUrl = "/logout" }
+        });
+
+    private static Task Unauthorized(HttpContext context)
+    {
+        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        return Task.CompletedTask;
     }
 
     private static void SelectPolicy(HttpContext context, string scheme)

@@ -1,3 +1,6 @@
+@using DRN.Framework.Hosting
+@using Microsoft.Extensions.Options
+@inject IOptions<DrnPageOptions> PageOptions
 <!DOCTYPE html>
 <html lang="@CultureInfo.CurrentUICulture.Name" data-bs-theme="light">
 
@@ -24,7 +27,10 @@ They automatically resolve the correct script and stylesheet paths for both deve
     <title>@ViewData[Get.ViewDataKeys.Title] - @ScopeContext.Settings.ApplicationName</title>
     <link rel="canonical" href="@Microsoft.AspNetCore.Http.Extensions.UriHelper.BuildAbsolute(Context.Request.Scheme, Context.Request.Host, Context.Request.PathBase, Context.Request.Path)"/>
     <meta name="drn-app-base" content="@Url.Content("~/")"/>
-    <link href="~/images/100.jpeg" rel="icon" type="image/x-icon"/>
+    @if (PageOptions.Value.FaviconUrl is { } faviconUrl)
+    {
+        <link href="@Url.Content("~" + faviconUrl)" rel="icon"/>
+    }
 
     <!-- Preload -->
     @*https://icons.getbootstrap.com/#usage*@

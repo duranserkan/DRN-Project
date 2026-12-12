@@ -164,9 +164,14 @@ public class MfaRevocationTests
         using var client = application.CreateClient(new() { AllowAutoRedirect = false });
         using var scope = application.Services.CreateScope();
         var manager = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
-        var (user, credentials, _) = await PageTestHelper.CreateMfaUserAsync(manager);
-        if (!enrolled)
-            (await manager.SetTwoFactorEnabledAsync(user, false)).Succeeded.Should().BeTrue();
+        var credentials = CredentialsProvider.GenerateCredentials();
+        if (enrolled)
+            await PageTestHelper.CreateMfaUserAsync(manager, credentials);
+        else
+        {
+            var user = await PageTestHelper.CreateConfirmedUserAsync(manager, credentials.EmailAddress, credentials.Password);
+            (await manager.GetAuthenticatorKeyAsync(user)).Should().BeNullOrEmpty();
+        }
 
         var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Login);
         using var form = new FormUrlEncodedContent(new Dictionary<string, string>
@@ -183,6 +188,16 @@ public class MfaRevocationTests
         clock.UtcNow = issuedAt.AddMinutes(4);
         using var active = await client.GetAsync(partialPage);
         active.StatusCode.Should().Be(HttpStatusCode.OK);
+        if (!enrolled)
+        {
+            // Initializing the key rotates the stamp. Its replacement cookie must keep the original deadline.
+            using var verify = application.Services.CreateScope();
+            var users = verify.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var account = await users.FindByEmailAsync(credentials.EmailAddress);
+            (await users.GetAuthenticatorKeyAsync(account!)).Should().NotBeNullOrEmpty();
+            using var retry = await client.GetAsync(partialPage);
+            retry.StatusCode.Should().Be(HttpStatusCode.OK);
+        }
         clock.UtcNow = issuedAt.AddMinutes(5).AddSeconds(1);
         using var expired = await client.GetAsync(partialPage);
         expired.StatusCode.Should().Be(HttpStatusCode.SeeOther);

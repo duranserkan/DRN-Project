@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using DRN.Framework.EntityFramework.Context.Identity;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Http;
@@ -7,8 +8,10 @@ using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
 using Sample.Domain.SampleIdentity.Users;
 using Sample.Hosted.Controllers.User;
+using Sample.Hosted.Pages.User.Management;
 using Sample.Infra.Databases.SampleIdentity;
 
 namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
@@ -59,9 +62,13 @@ public class FactorManagementTests
     }
 
     [Theory]
-    [DataInline(false)]
-    [DataInline(true)]
-    public async Task Recovery_Code_Failure_Should_Keep_Enrollment_And_Previous_Codes(DrnTestContext context, bool regenerate)
+    [DataInline(false, false, false)]
+    [DataInline(true, false, false)]
+    [DataInline(false, true, false)]
+    [DataInline(true, true, false)]
+    [DataInline(true, true, true)]
+    public async Task Recovery_Code_Failure_Should_Keep_Enrollment_And_Previous_Codes(
+        DrnTestContext context, bool regenerate, bool browser, bool cancel)
     {
         var services = await CreateServicesAsync(context);
         using var scope = services.CreateScope();
@@ -83,24 +90,45 @@ public class FactorManagementTests
         store.AfterCodes = () =>
         {
             codesStaged = true;
+            if (cancel) throw new OperationCanceledException();
             FailWrite();
         };
-        var request = regenerate
-            ? new TwoFactorRequest { ResetRecoveryCodes = true }
-            : new TwoFactorRequest { Enable = true, TwoFactorCode = TotpUtils.GenerateTotpCode(key) };
-
-        var result = await controller.TwoFactorAuth(request);
-
-        codesStaged.Should().BeTrue();
-        if (regenerate)
-            result.Should().BeOfType<ValidationProblem>().Which.ProblemDetails.Errors.Should().ContainKey("RecoveryCodeGenerationFailed");
+        if (browser)
+        {
+            var page = ActivatorUtilities.CreateInstance<EnableAuthenticator>(scope.ServiceProvider);
+            page.PageContext = new PageContext { HttpContext = controller.HttpContext };
+            page.QrCodeVerify = new QrCodeVerifyModel { Code = TotpUtils.GenerateTotpCode(key) };
+            if (cancel)
+            {
+                Func<Task> submit = () => page.OnPostVerifyAsync();
+                await submit.Should().ThrowAsync<OperationCanceledException>();
+            }
+            else
+            {
+                (await page.OnPostVerifyAsync()).Should().BeOfType<PageResult>();
+                page.SetupCompleted.Should().Be(!regenerate);
+                page.HasRecoveryCodes.Should().BeFalse();
+                page.ModelState.IsValid.Should().Be(!regenerate);
+                controller.User.Identity!.IsAuthenticated.Should().Be(regenerate);
+            }
+        }
         else
         {
-            var response = result.Should().BeOfType<Ok<TwoFactorResponse>>().Which.Value!;
-            response.IsTwoFactorEnabled.Should().BeTrue();
-            response.RecoveryCodes.Should().BeNull();
-            response.RecoveryCodesLeft.Should().Be(0);
+            var request = regenerate
+                ? new TwoFactorRequest { ResetRecoveryCodes = true }
+                : new TwoFactorRequest { Enable = true, TwoFactorCode = TotpUtils.GenerateTotpCode(key) };
+            var result = await controller.TwoFactorAuth(request);
+            if (regenerate)
+                result.Should().BeOfType<ValidationProblem>().Which.ProblemDetails.Errors.Should().ContainKey("RecoveryCodeGenerationFailed");
+            else
+            {
+                var response = result.Should().BeOfType<Ok<TwoFactorResponse>>().Which.Value!;
+                response.IsTwoFactorEnabled.Should().BeTrue();
+                response.RecoveryCodes.Should().BeNull();
+                response.RecoveryCodesLeft.Should().Be(0);
+            }
         }
+        codesStaged.Should().BeTrue();
         (await scope.ServiceProvider.GetRequiredService<SampleIdentityContext>().SaveChangesAsync()).Should().Be(0);
         using var verify = services.CreateScope();
         var persisted = verify.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();

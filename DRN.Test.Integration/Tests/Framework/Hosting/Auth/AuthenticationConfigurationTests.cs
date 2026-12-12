@@ -1,3 +1,4 @@
+using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Identity;
@@ -22,15 +23,67 @@ public class AuthenticationConfigurationTests
         const string missingPage = "/Missing/ConfirmationResult";
         var application = context.ApplicationContext.CreateApplication<AuthenticationConfigurationTestProgram>(builder =>
             builder.ConfigureServices(services =>
-                services.Configure<IdentityConfirmationOptions>(options => options.ResultPage = missingPage)));
+                services.Configure<DrnPageOptions>(options => options.Confirmation.ResultPage = missingPage)));
 
         using var client = application.CreateClient();
         using var response = await client.GetAsync(AuthenticationConfigurationTestProgram.Root + "/anonymous");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        application.Services.GetRequiredService<IOptions<IdentityConfirmationOptions>>().Value.ResultPage.Should().Be(missingPage);
-        application.Services.GetServices<IDrnStartupCheck>().OfType<IdentityConfirmationViewStartupCheck>().Should().BeEmpty();
+        application.Services.GetRequiredService<IOptions<DrnPageOptions>>().Value.Confirmation.ResultPage.Should().Be(missingPage);
+        application.Services.GetServices<IDrnStartupCheck>().OfType<IdentityConfirmationStartupCheck>().Should().BeEmpty();
         application.Services.GetServices<IHostedService>().OfType<IdentityEmailStartupValidation>().Should().BeEmpty();
+    }
+
+    [Theory]
+    [IsolatedHostingData(true)]
+    [IsolatedHostingData(false)]
+    public async Task Mfa_Navigation_Without_Identity_Should_Only_Redirect_Configured_Paths(DrnTestContext context, bool enabled)
+    {
+        using var testEnvironment = TestEnvironment.SetTestContextEnabledScope(true);
+        context.AddToConfiguration(AuthenticationConfigurationTestProgram.ModeKey, "single");
+        const string page = AuthenticationConfigurationTestProgram.Root + "/protected";
+        const string apiPath = AuthenticationConfigurationTestProgram.Root + "/api";
+        const string exemptPath = AuthenticationConfigurationTestProgram.Root + "/exempt";
+        var application = context.ApplicationContext.CreateApplication<AuthenticationConfigurationTestProgram>(builder =>
+            builder.ConfigureServices(services =>
+            {
+                services.Configure<DrnPageOptions>(options =>
+                {
+                    options.MfaRedirection.Enabled = enabled;
+                    options.MfaRedirection.MfaSetupUrl = "/setup";
+                    options.MfaRedirection.MfaLoginUrl = "/challenge";
+                    options.MfaRedirection.LoginUrl = "/login";
+                    options.MfaRedirection.LogoutUrl = "/logout";
+                });
+                services.PostConfigure<DrnPageOptions>(options => options.AppPages = [page, apiPath, exemptPath]);
+            }));
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
+        client.DefaultRequestHeaders.Add(AuthenticationConfigurationTestProgram.CredentialHeader, "plain");
+
+        using var browser = await client.GetAsync(page);
+        browser.StatusCode.Should().Be(enabled ? HttpStatusCode.SeeOther : HttpStatusCode.Forbidden);
+        (browser.Headers.Location?.OriginalString).Should().Be(enabled ? "/login" : null);
+        browser.Headers.Contains("X-Protected-Endpoint").Should().BeFalse();
+
+        using var api = await client.GetAsync(AuthenticationConfigurationTestProgram.Root + "/fallback");
+        api.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        api.Headers.Location.Should().BeNull();
+        api.Headers.Contains("X-Protected-Endpoint").Should().BeFalse();
+
+        using var collision = await client.GetAsync(apiPath);
+        collision.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        collision.Headers.Location.Should().BeNull();
+        collision.Headers.Contains("X-Protected-Endpoint").Should().BeFalse();
+
+        using var exempt = await client.GetAsync(exemptPath);
+        exempt.StatusCode.Should().Be(HttpStatusCode.OK);
+        exempt.Headers.Contains("X-Protected-Endpoint").Should().BeTrue();
+
+        client.DefaultRequestHeaders.Remove(AuthenticationConfigurationTestProgram.CredentialHeader);
+        using var challenge = await client.GetAsync(apiPath);
+        challenge.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        challenge.Headers.Location.Should().BeNull();
+        challenge.Headers.Contains("X-Protected-Endpoint").Should().BeFalse();
     }
 
     [Theory]
