@@ -20,6 +20,8 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
     : SignInManager<TUser>(userManager, contextAccessor, claimsFactory, optionsAccessor, logger, schemes, confirmation)
     where TUser : class
 {
+    private const string RecoveryCodeStage = "RecoveryCode";
+
     protected DrnSignInManager(DrnSignInManagerServices<TUser> services, ILogger<DrnSignInManager<TUser>> logger)
         : this(services.Users, services.Accessor, services.ClaimsFactory, services.Options, logger, services.Schemes, services.Confirmation, services.Claims) { }
 
@@ -139,14 +141,14 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
         var user = await GetTwoFactorAuthenticationUserAsync();
         if (user == null)
         {
-            await this.LogSignInFailureAsync(user: null, "RecoveryCode", "missing_two_factor_session");
+            await this.LogSignInFailureAsync(user: null, RecoveryCodeStage, "missing_two_factor_session");
             return SignInResult.Failed;
         }
 
         if (await PreSignInCheck(user) is { } error)
         {
             if (!error.IsLockedOut)
-                await this.LogSignInResultFailureAsync(user, "RecoveryCode", error);
+                await this.LogSignInResultFailureAsync(user, RecoveryCodeStage, error);
             return error;
         }
 
@@ -194,9 +196,9 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
 
         // Identity resets the stored count when the lockout threshold is reached.
         if (lockedOut)
-            await this.LogSignInFailureWithCountAsync(user, "RecoveryCode", "invalid_credentials", Options.Lockout.MaxFailedAccessAttempts);
+            await this.LogSignInFailureWithCountAsync(user, RecoveryCodeStage, "invalid_credentials", Options.Lockout.MaxFailedAccessAttempts);
         else
-            await this.LogSignInFailureAsync(user, "RecoveryCode", "invalid_credentials");
+            await this.LogSignInFailureAsync(user, RecoveryCodeStage, "invalid_credentials");
         await this.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "failed", "recovery_code_failed", LogLevel.Warning);
         return lockedOut ? await LockedOut(user) : SignInResult.Failed;
     }

@@ -19,8 +19,6 @@ namespace DRN.Framework.Hosting.Identity;
 public abstract class EnableAuthenticatorPageModel<TUser>(SignInManager<TUser> signInManager,
     IOptions<AuthorizationOptions> authorization, AuthenticationClaimConfig claims) : PageModel where TUser : class
 {
-    private static readonly Uri TotpBaseUri = new UriBuilder("otpauth", "totp").Uri;
-
     protected abstract string LoginPageName { get; }
     protected abstract string LogoutPageName { get; }
 
@@ -60,6 +58,12 @@ public abstract class EnableAuthenticatorPageModel<TUser>(SignInManager<TUser> s
         if (!verify || !ModelState.IsValid)
             return await LoadSharedKeyAndQrCodeUriAsync(user);
 
+        return await VerifyAndEnableAsync(user);
+    }
+
+    private async Task<IActionResult> VerifyAndEnableAsync(TUser user)
+    {
+        var userManager = signInManager.UserManager;
         var verificationCode = IdentityMfaPolicy.NormalizeAuthenticatorCode(QrCodeVerify.Code);
         var is2FaTokenValid = await userManager.VerifyTwoFactorTokenAsync(user, userManager.Options.Tokens.AuthenticatorTokenProvider, verificationCode);
 
@@ -144,7 +148,7 @@ public abstract class EnableAuthenticatorPageModel<TUser>(SignInManager<TUser> s
     {
         var services = HttpContext.RequestServices;
         var issuer = services.GetService<IAppSettings>()?.ApplicationName ?? services.GetRequiredService<IHostEnvironment>().ApplicationName;
-        return TotpBaseUri
+        return IdentityMfaPolicy.TotpBaseUri
             .AppendPathSegment($"{issuer}:{accountLabel}")
             .SetQueryParam("secret", secret)
             .SetQueryParam("issuer", issuer)

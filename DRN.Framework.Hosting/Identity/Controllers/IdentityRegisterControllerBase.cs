@@ -42,6 +42,8 @@ internal sealed class ConfirmationEmailQueryAttribute : Attribute, IAsyncAlwaysR
 public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
     where TUser : class, new()
 {
+    private const string FailedOutcome = "failed";
+
     private SignInManager<TUser> SignInManager => HttpContext.RequestServices.GetRequiredService<SignInManager<TUser>>();
     private IUserStore<TUser> UserStore => HttpContext.RequestServices.GetRequiredService<IUserStore<TUser>>();
 
@@ -100,7 +102,7 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
         {
             // Creation has committed. A caller can retry through ResendConfirmationEmail.
         }
-        await users.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "failed",
+        await users.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, FailedOutcome,
             "registration_dispatch_failed", LogLevel.Warning, HttpContext);
     }
 
@@ -117,7 +119,7 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
 
         if (!confirmed)
         {
-            await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "failed",
+            await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, FailedOutcome,
                 changingEmail ? "email_change_failed" : "email_confirmation_failed", LogLevel.Warning, HttpContext);
         }
         else if (changingEmail)
@@ -127,17 +129,7 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
         }
         else
         {
-            // Confirmation has committed. A delivery failure can be retried through Forgot.
-            try
-            {
-                var sender = HttpContext.RequestServices.GetRequiredService<IEmailSender<TUser>>();
-                await IdentityPasswordRecovery.SendCodeAsync(HttpContext, signInManager.UserManager, sender, user!);
-            }
-            catch (Exception)
-            {
-                AuthAuditLogging.LogEvent(signInManager.Logger, subjectId: null, HostingLogEvents.IdentityRecovery,
-                    "failed", "password_reset_dispatch_failed", LogLevel.Warning, HttpContext);
-            }
+            await SendInitialPasswordCodeAsync(signInManager, user!);
         }
 
         if (IdentityConfirmationViews.ForBrowser(HttpContext) is { } views)
@@ -154,11 +146,26 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
             catch (Exception) when (confirmed)
             {
                 AuthAuditLogging.LogEvent(signInManager.Logger, subjectId: null, HostingLogEvents.IdentityRecovery,
-                    "failed", "confirmation_view_failed", LogLevel.Warning, HttpContext);
+                    FailedOutcome, "confirmation_view_failed", LogLevel.Warning, HttpContext);
             }
         }
 
         return confirmed ? TypedResults.Text("Thank you for confirming your email.") : TypedResults.Unauthorized();
+    }
+
+    private async Task SendInitialPasswordCodeAsync(SignInManager<TUser> signInManager, TUser user)
+    {
+        // Confirmation has committed. A delivery failure can be retried through Forgot.
+        try
+        {
+            var sender = HttpContext.RequestServices.GetRequiredService<IEmailSender<TUser>>();
+            await IdentityPasswordRecovery.SendCodeAsync(HttpContext, signInManager.UserManager, sender, user);
+        }
+        catch (Exception)
+        {
+            AuthAuditLogging.LogEvent(signInManager.Logger, subjectId: null, HostingLogEvents.IdentityRecovery,
+                FailedOutcome, "password_reset_dispatch_failed", LogLevel.Warning, HttpContext);
+        }
     }
 
     private async Task<(bool Confirmed, TUser? User)> TryConfirmEmailAsync(UserManager<TUser> userManager, string userId, string code, string? changedEmail)

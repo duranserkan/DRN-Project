@@ -538,6 +538,8 @@ For retained accounts, use `ResendConfirmationEmail` to send a fresh link to the
 
 After each cookie sign-in, including initial MFA setup, send a same-origin GET to the management controller's `GetAntiforgeryToken` action. Keep the antiforgery cookie and send the returned `requestToken` in the header named by `headerName` (default `RequestVerificationToken`) on `PostInfo` and `TwoFactorAuth`. The response disables caching. The action requires the `IdentityMfaPolicy.BrowserEnrollment` policy and an enabled antiforgery header.
 
+When present, `Sec-Fetch-Site` must be `same-origin` and `Origin` must match the request scheme and host, including the port. Empty, repeated or mismatched values return HTTP 403. Overrides must forward both bound values to `base.GetAntiforgeryToken(fetchSite, origin)`.
+
 Missing or invalid antiforgery tokens return HTTP 400. The bearer exemption requires bearer authentication for the authorized subject and issuer. A bearer header alone does not exempt a cookie request.
 
 Display `TwoFactorResponse.SharedKey` before enabling MFA. It is empty after enrollment. Send `Enable = true` with the authenticator code. Including `ResetRecoveryCodes = true` in that request returns 400. Enrollment can succeed without recovery codes. To request a new set, sign in with MFA and send `ResetRecoveryCodes = true` separately. A failed reset returns `RecoveryCodeGenerationFailed`.

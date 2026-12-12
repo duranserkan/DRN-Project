@@ -1,4 +1,3 @@
-using System.Reflection;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Middlewares;
@@ -19,12 +18,8 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
 
     internal static void Register<TProgram>(IServiceCollection services, Action<DrnPageOptions> configure)
     {
-        var collection = typeof(TProgram).Assembly.GetCustomAttribute<HostedPagesAttribute<TProgram>>();
-        if (collection != null)
-        {
-            var paths = collection.Pages;
+        if (HostedPagesAttribute<TProgram>.GetProgramPages() is { } paths)
             services.Configure<DrnPageOptions>(options => options.AppPages = paths);
-        }
 
         services.AddSingleton<IConfigureOptions<DrnPageOptions>, DrnPageConfigurator>();
         services.Configure(configure);
@@ -85,21 +80,38 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
         var byPath = routes.ToLookup(route => route.Page.RelativePath, StringComparer.Ordinal);
         foreach (var (option, page, model) in selections)
         {
-            if (!page.IsConfigured || page.Name == null) continue;
+            if (page is not { IsConfigured: true, Name: { } name }) continue;
 
-            var path = $"/Pages{page.Name}.cshtml";
+            var path = $"/Pages{name}.cshtml";
             if (!byPath.Contains(path))
-                throw new ConfigurationException($"Configured {option} '{page.Name}' could not be found at '{path}'.");
+                throw new ConfigurationException($"Configured {option} '{name}' could not be found at '{path}'.");
 
             var declaredModel = GetModel(byPath[path].First().Page, viewEngine, option);
             if (declaredModel != null && !model.IsAssignableFrom(declaredModel))
                 throw new ConfigurationException(
-                    $"Configured {option} '{page.Name}' uses model '{declaredModel.Name}', which must derive from '{model.Name}'.");
+                    $"Configured {option} '{name}' uses model '{declaredModel.Name}', which must derive from '{model.Name}'.");
         }
 
         selections.RemoveAll(selection => selection.Page.IsConfigured);
 
+        var candidates = DiscoverCandidates(byPath, viewEngine);
+
         // Multiple MVC candidates remain unset until the host chooses one or the mapped routes disambiguate them.
+        foreach (var (option, page, model) in selections)
+        {
+            var matches = candidates.Where(candidate => model.IsAssignableFrom(candidate.Model)).Take(2).ToArray();
+            if (mapped != null && matches.Length > 1)
+                throw new ConfigurationException(
+                    $"Both '{matches[0].Name}' and '{matches[1].Name}' use {model.Name}. Set {option} in ConfigurePages to choose a page or null to disable it.");
+            page.Name = matches.Length == 1 ? matches[0].Name : null;
+        }
+
+        ResolveMfaRoutes(pages.MfaRedirection, candidates, mapped);
+    }
+
+    private static List<PageCandidate> DiscoverCandidates(
+        ILookup<string, (PageActionDescriptor Page, string? Template)> byPath, Lazy<IRazorViewEngine?> viewEngine)
+    {
         var candidates = new List<PageCandidate>();
         foreach (var group in byPath)
         {
@@ -113,17 +125,12 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
                 candidates.Add(new(name, declaredModel, StaticPaths(group.Select(route => route.Template))));
         }
 
-        foreach (var (option, page, model) in selections)
-        {
-            var matches = candidates.Where(candidate => model.IsAssignableFrom(candidate.Model)).Take(2).ToArray();
-            if (mapped != null && matches.Length > 1)
-                throw new ConfigurationException(
-                    $"Both '{matches[0].Name}' and '{matches[1].Name}' use {model.Name}. Set {option} in ConfigurePages to choose a page or null to disable it.");
-            page.Name = matches.Length == 1 ? matches[0].Name : null;
-        }
+        return candidates;
+    }
 
+    private static void ResolveMfaRoutes(MfaRedirectionConfig navigation, List<PageCandidate> candidates, IReadOnlyList<Endpoint>? mapped)
+    {
         // Redirects need browser paths. The other options use Razor names for server-side rendering.
-        var navigation = pages.MfaRedirection;
         var mfa = navigation.DiscoveredRoutes ??= new();
         mfa.Setup = FindRoute(candidates, typeof(EnableAuthenticatorPageModel<>), mapped, out var setupConflict);
         mfa.Challenge = FindRoute(candidates, typeof(LoginWith2FaPageModel<>), mapped, out var challengeConflict);

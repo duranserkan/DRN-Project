@@ -49,7 +49,7 @@ public class OrdersContext : DrnContext<OrdersContext>
 |---|---|
 | Identity and lifecycle | Tracking assigns missing internal IDs. Saving initializes external identity, conversion operations, timestamps, and lifecycle hooks. Queried entities support ID operations. An assigned ID does not prove persistence. |
 | ID conversion | Entity and repository `ToSecure` / `ToPlain` are idempotent. |
-| JSON models | `IEntityWithModel<T>.Model` maps to `jsonb`. |
+| JSON models | Both DRN contexts require `IEntityWithModel<T>.Model` on the first mapped Source-Known entity exposing it publicly. The `jsonb` column defaults to `model` and is nullable in TPH when only a derived type maps the document. Use `ComplexProperty(e => e.Model).ToJson("payload")` for a custom column and leave `[Owned]` off document types. |
 | Identity naming | ASP.NET Core Identity tables and columns use `snake_case`, including `user_passkeys` (`IdentitySchemaVersions.Version3+` required). Resolve duplicates before enforcing unique `users.normalized_email`. |
 | Protected Identity stores | Use `AddDrnEntityFrameworkStores<TContext>()` in `DRN.Framework.EntityFramework.Context.Identity` (`where TContext : DbContext, IDrnContextIdentity`). Derive from `IdentityUserContext` or, with roles, `IdentityDbContext`. Match the builder's user and role types and use the default Identity entities. Keep `DrnAppFeatures:SeedKey` stable across processes. Confirm access to another factor before upgrading. Plaintext recovery codes must be regenerated. |
 | Inheritance | TPH/TPT/TPC mappings share root keys and properties. Each concrete entity retains its own entity-type metadata. |

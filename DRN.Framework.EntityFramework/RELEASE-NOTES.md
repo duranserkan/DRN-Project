@@ -5,6 +5,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 ### Breaking Changes
 
 - Requires .NET 11.
+- **JSON models.** Both DRN contexts now track `IEntityWithModel<TModel>.Model` as a required complex property on the entity. Replace custom `OwnsOne` mappings with `ComplexProperty` and remove `[Owned]` from document types. The `jsonb` column defaults to `model`. Use `ToJson("payload")` to keep a custom column named `payload`.
 - **Identity schema.** `DrnContextIdentity` requires Identity schema v3 or later. Resolve duplicate normalized emails before adding the unique `EmailIndex`. Migrate to add `user_passkeys`. Rolling back drops stored passkeys.
 - **Column widths.** Check phone numbers (256 characters) and login and token keys (128) before [applying the migration](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.EntityFramework/README.md#identity-naming-conventions). Keep oversized columns as unrestricted `text` and regenerate the unapplied migration and snapshot. Never truncate login keys.
 - **Recovery codes.** Verify authenticator access before switching to protected stores. Existing authenticator keys work, but users must replace plaintext recovery codes after upgrading.

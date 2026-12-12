@@ -8,10 +8,12 @@ using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -23,6 +25,23 @@ public sealed class AntiforgeryTokenResponse
 
     [Sensitive]
     public required string RequestToken { get; init; }
+}
+
+[AttributeUsage(AttributeTargets.Parameter)]
+internal sealed class FromSingleHeaderAttribute : FromHeaderAttribute, IBinderTypeProviderMetadata
+{
+    public Type BinderType => typeof(SingleHeaderModelBinder);
+}
+
+internal sealed class SingleHeaderModelBinder : IModelBinder
+{
+    public Task BindModelAsync(ModelBindingContext bindingContext)
+    {
+        // Only absence is optional. Keep empty and repeated values distinct from a missing header.
+        if (bindingContext.HttpContext.Request.Headers.TryGetValue(bindingContext.FieldName, out var values))
+            bindingContext.Result = ModelBindingResult.Success(values is [string value] ? value : string.Empty);
+        return Task.CompletedTask;
+    }
 }
 
 [AttributeUsage(AttributeTargets.Method)]
@@ -55,12 +74,14 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(AntiforgeryTokenResponse), StatusCodes.Status200OK)]
-    public virtual IResult GetAntiforgeryToken()
+    public virtual IResult GetAntiforgeryToken(
+        [FromSingleHeader(Name = "Sec-Fetch-Site")] string? fetchSite,
+        [FromSingleHeader(Name = "Origin")] string? origin)
     {
-        if (Request.Headers.TryGetValue("Sec-Fetch-Site", out var site) && site != "same-origin")
+        if (fetchSite != null && fetchSite != "same-origin")
             return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
-        if (Request.Headers.TryGetValue("Origin", out var origin) &&
-            !string.Equals(origin.ToString(), $"{Request.Scheme}://{Request.Host.ToUriComponent()}", StringComparison.OrdinalIgnoreCase))
+        if (origin != null &&
+            !string.Equals(origin, $"{Request.Scheme}://{Request.Host.ToUriComponent()}", StringComparison.OrdinalIgnoreCase))
             return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
 
         var tokens = HttpContext.RequestServices.GetRequiredService<IAntiforgery>().GetAndStoreTokens(HttpContext);
@@ -122,7 +143,7 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
         return await CreateFactorResponseAsync(signInManager, user, tfaRequest.ForgetMachine, recoveryCodes, generateInitialCodes);
     }
 
-    private static IResult? ValidateRecoveryReset(TwoFactorRequest request, bool enabled, bool supported)
+    private static ValidationProblem? ValidateRecoveryReset(TwoFactorRequest request, bool enabled, bool supported)
     {
         if (!request.ResetRecoveryCodes) return null;
         if (request.Enable == true)

@@ -155,7 +155,7 @@ Domain types live in `DRN.Framework.SharedKernel.Domain`. Persistence integratio
 
 - **`SourceKnownEntity`**: Holds internal identity, external identity, domain events, and audit timestamps.
 - **`AggregateRoot`**: Marker class for DDD aggregate roots.
-- **`AggregateRoot<TModel>`**: Adds a writable `Model` through `IEntityWithModel<TModel>`, where `TModel : class`. `Model` starts as `null!` and must be populated by the application.
+- **`SourceKnownEntity<TModel>` and `AggregateRoot<TModel>`** add a writable `Model` through `IEntityWithModel<TModel>`, where `TModel : class`. Assign it before saving. DRN contexts map it as a [complex JSON value](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.EntityFramework/README.md#json-models).
 
 Entity and aggregate base constructors accept an optional internal `long id = 0`.
 
