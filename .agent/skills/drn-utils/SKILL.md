@@ -23,7 +23,7 @@ For DI and classification Roslyn diagnostics (`DRNDEPENDENCYINJECTION*`, `DRNCLA
 
 ### Nexus Keys
 
-Set `NexusAppSettings:AppId` (0 to 127) and `AppInstanceId` (0 to 63) explicitly. Concurrent generators in a partition need distinct instance IDs. Exactly one default key is required. Only Development derives a missing default from the seed. Each key must decode to 32 bytes using `Utf8`, `Hex`, `Base64` or `Base64UrlEncoded`. Enable `UseSourceKnownIdKeyFallback` for reads during routine rotation. Remove compromised keys.
+Set `NexusAppSettings:AppId` (0 to 127) and `AppInstanceId` (0 to 63) explicitly. Concurrent generators in a partition need distinct instance IDs. Exactly one default key is required. Only Development derives a missing default from the seed. Each key must decode to 32 bytes using `Utf8`, `Hex`, `Base64` or `Base64UrlEncoded`. During routine rotation, retain the previous key as a non-default key and enable `UseSourceKnownIdKeyFallback` so existing IDs remain valid. Remove compromised keys.
 
 ## ID Generation
 

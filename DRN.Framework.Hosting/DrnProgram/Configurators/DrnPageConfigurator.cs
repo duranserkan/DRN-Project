@@ -154,7 +154,8 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
 
         var candidate = matches[0];
         var path = candidate.Paths[0];
-        var url = new PathString(path).ToUriComponent();
+        // Route literals are decoded text. PathString preserves existing percent escapes.
+        var url = new PathString(path.Replace("%", "%25")).ToUriComponent();
         if (mapped == null)
             return candidates.Any(page => page != candidate && page.Paths.Contains(path, StringComparer.OrdinalIgnoreCase)) ? null : url;
 

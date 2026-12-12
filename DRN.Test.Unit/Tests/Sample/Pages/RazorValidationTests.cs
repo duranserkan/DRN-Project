@@ -202,6 +202,7 @@ public class RazorValidationTests
     [DataInlineUnit("missing-key-store")]
     [DataInlineUnit("unsupported")]
     [DataInlineUnit("existing")]
+    [DataInlineUnit("count-failed")]
     [DataInlineUnit("unsupported-replacement")]
     public async Task Enrollment_Should_Respect_Account_And_Store_Boundaries(DrnTestContextUnit services, string scenario)
     {
@@ -218,9 +219,11 @@ public class RazorValidationTests
         var http = new DefaultHttpContext { RequestServices = services, User = principal };
         users.GetUserAsync(principal).Returns(scenario == "missing-user" ? null : user);
         users.SupportsUserAuthenticatorKey.Returns(scenario != "missing-key-store");
-        users.SupportsUserTwoFactorRecoveryCodes.Returns(scenario == "existing");
+        users.SupportsUserTwoFactorRecoveryCodes.Returns(scenario is "existing" or "count-failed");
         users.GetTwoFactorEnabledAsync(user).Returns(enabled);
-        users.CountRecoveryCodesAsync(user).Returns(2);
+        users.CountRecoveryCodesAsync(user).Returns(scenario == "count-failed"
+            ? Task.FromException<int>(ExceptionFor.Validation("Count unavailable"))
+            : Task.FromResult(2));
         users.VerifyTwoFactorTokenAsync(user, users.Options.Tokens.AuthenticatorTokenProvider, "123456").Returns(true);
         users.SetTwoFactorEnabledAsync(user, true).Returns(IdentityResult.Success);
         var page = new EnableAuthenticator(manager, Options.Create(new AuthorizationOptions()), claims)
@@ -237,10 +240,16 @@ public class RazorValidationTests
             result.Should().BeOfType<StatusCodeResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
         else
             result.Should().BeOfType<PageResult>();
-        var completed = scenario is "unsupported" or "existing";
+        var completed = scenario is "unsupported" or "existing" or "count-failed";
         page.SetupCompleted.Should().Be(completed);
         page.HasRecoveryCodes.Should().BeFalse();
         await users.Received(completed ? 1 : 0).SetTwoFactorEnabledAsync(user, true);
+        if (scenario is "existing" or "count-failed")
+            Received.InOrder(() =>
+            {
+                _ = users.SetTwoFactorEnabledAsync(user, true);
+                _ = users.CountRecoveryCodesAsync(user);
+            });
         await manager.Received(completed ? 1 : 0).SignOutAsync();
         await users.DidNotReceive().GenerateNewTwoFactorRecoveryCodesAsync(Arg.Any<SampleUser>(), Arg.Any<int>());
         await users.DidNotReceive().GetAuthenticatorKeyAsync(Arg.Any<SampleUser>());

@@ -495,12 +495,14 @@ For custom authentication policies, use `AddDrnIdentityApiEndpoints<AppUser>()`.
 
 With `AddDrnIdentityApiEndpoints`, choose the registrations your host needs. `AddDrnIdentity` includes both by default.
 
-| Registration | Behavior |
-|---|---|
-| `AddConfirmedEmailAuthentication<AppUser>()` | Require confirmed email for sign-in and active credentials. |
-| `AddDrnIdentityMfaPolicies()` | Register enrollment and challenge policies and enforce fixed expiry on restricted cookies. |
+| Removed `DrnIdentityOptions` member | Replacement registration | Behavior |
+|---|---|---|
+| `RequireConfirmedEmail` | `AddConfirmedEmailAuthentication<AppUser>()` | Require confirmed email for sign-in and active credentials. |
+| `EnableMfaPolicies` | `AddDrnIdentityMfaPolicies()` | Register enrollment and challenge policies and enforce fixed expiry on restricted cookies. |
+| `IdentityApiScheme` | `AddDrnIdentityMfaPolicies(identityApiScheme)` | Use a custom scheme for API enrollment. |
+| `DefaultIdentityApiScheme` | `AddDrnIdentityMfaPolicies()` | Omit the argument to accept cookies and bearer tokens for API enrollment. |
 
-Pass `identityApiScheme` to `AddDrnIdentityMfaPolicies` for a custom API enrollment scheme. The default accepts cookies and bearer tokens. Browser enrollment and challenges use application cookies.
+Choose one MFA registration. Browser enrollment and challenges use application cookies.
 
 Use `ConfigureApplicationCookie` for callbacks or a scoped `EventsType`. DRN validates the security stamp before custom callbacks. Register a custom `ISecurityStampValidator` before DRN Identity or its confirmed-email and MFA policies. Replacing required cookie events in a later `PostConfigure` fails startup.
 

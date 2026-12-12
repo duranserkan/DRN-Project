@@ -104,21 +104,24 @@ public class DrnPageOptionsTests
         pages.NotFoundPage.Should().BeNull();
     }
 
-    [Fact]
-    public void Mfa_Should_Discover_Browser_Routes_Without_Enabling_Navigation()
+    [Theory]
+    [DataInlineUnit("enroll", "/enroll")]
+    [DataInlineUnit("/enroll team", "/enroll%20team")]
+    [DataInlineUnit("/enroll%20team", "/enroll%2520team")]
+    public void Mfa_Should_Discover_Browser_Routes_Without_Enabling_Navigation(string template, string expectedUrl)
     {
         using var settings = SettingsProvider.Development();
         var services = new ServiceCollection();
         services.AddDrnHosting(new DrnProgramSwaggerOptions(), settings.Configuration);
         RouteEndpoint[] endpoints =
         [
-            Page<EnableAuthenticator>("/Security/Setup", "enroll"),
+            Page<EnableAuthenticator>("/Security/Setup", template),
             Page<IdentityChallenge>("/Security/Verify", "/doğrulama")
         ];
         AddMvcPages(services, endpoints);
         DrnPageConfigurator.Register<DrnPageOptionsTests>(services, pages =>
         {
-            pages.MfaRedirection.MfaSetupUrl.Should().Be("/enroll");
+            pages.MfaRedirection.MfaSetupUrl.Should().Be(expectedUrl);
             pages.MfaRedirection.MfaLoginUrl.Should().Be("/do%C4%9Frulama");
             pages.MfaRedirection.Enabled.Should().BeFalse();
         });
@@ -127,7 +130,7 @@ public class DrnPageOptionsTests
 
         DrnPageConfigurator.ResolvePages(provider, endpoints);
 
-        mfa.MfaSetupUrl.Should().Be("/enroll");
+        mfa.MfaSetupUrl.Should().Be(expectedUrl);
         mfa.MfaLoginUrl.Should().Be("/do%C4%9Frulama");
         mfa.Enabled.Should().BeFalse();
     }
