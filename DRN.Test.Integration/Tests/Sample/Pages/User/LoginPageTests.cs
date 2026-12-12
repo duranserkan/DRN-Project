@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net.Http.Json;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -24,6 +25,9 @@ public class LoginPageTests
         var sender = Substitute.For<IEmailSender<SampleUser>>();
         var firstAttempt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var retryLink = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? resetCode = null;
+        sender.SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), Arg.Any<string>(), Arg.Do<string>(code => resetCode = code))
+            .Returns(Task.CompletedTask);
         sender.SendConfirmationLinkAsync(Arg.Any<SampleUser>(), Arg.Any<string>(), Arg.Any<string>())
             .Returns(call =>
             {
@@ -43,8 +47,6 @@ public class LoginPageTests
         using var registration = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["Input.Email"] = credentials.EmailAddress,
-            ["Input.Password"] = credentials.Password,
-            ["Input.ConfirmPassword"] = credentials.Password,
             ["__RequestVerificationToken"] = token
         });
         using var registered = await client.PostAsync(Get.Page.User.Register, registration);
@@ -54,7 +56,7 @@ public class LoginPageTests
         var slotWait = Stopwatch.StartNew();
         while (queue.AvailableSlots != initialSlots && slotWait.Elapsed < TimeSpan.FromSeconds(10))
             await Task.Delay(25, TestContext.Current.CancellationToken);
-        queue.AvailableSlots.Should().Be(initialSlots, "login retries coalesce until the registration send releases its slot");
+        queue.AvailableSlots.Should().Be(initialSlots, "confirmation requests coalesce until the registration send releases its slot");
         await sender.Received(1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
 
         if (failFirstDelivery)
@@ -62,16 +64,10 @@ public class LoginPageTests
             using var retryPage = await client.GetAsync(Get.Page.User.Login);
             (await retryPage.Content.ReadAsStringAsync()).Should().Contain("If you still need a confirmation link, you can request another.");
         }
-        token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Login);
-        using var login = new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["Input.Email"] = credentials.EmailAddress,
-            ["Input.Password"] = credentials.Password,
-            ["__RequestVerificationToken"] = token
-        });
-        using var blocked = await client.PostAsync(Get.Page.User.Login, login);
-        blocked.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await blocked.Content.ReadAsStringAsync()).Should().Contain("Confirmation is required to log in. Please confirm your email.");
+        var identity = Get.Endpoint.User.Identity;
+        using var retry = await client.PostAsJsonAsync(identity.RegisterController.ResendConfirmationEmail.RoutePattern,
+            new ResendConfirmationEmailRequest { Email = credentials.EmailAddress });
+        retry.StatusCode.Should().Be(HttpStatusCode.OK);
         var deliveredLink = await retryLink.Task.WaitAsync(TimeSpan.FromSeconds(10));
         await sender.Received(2).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
         var link = new Uri(WebUtility.HtmlDecode(deliveredLink));
@@ -79,6 +75,16 @@ public class LoginPageTests
         confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
         confirmed.Content.Headers.ContentType!.MediaType.Should().Be("text/plain");
         (await confirmed.Content.ReadAsStringAsync()).Should().Be("Thank you for confirming your email.");
+        using var reset = await client.PostAsJsonAsync(identity.PasswordController.Reset.RoutePattern,
+            new ResetPasswordRequest { Email = credentials.EmailAddress, NewPassword = credentials.Password, ResetCode = resetCode! });
+        reset.StatusCode.Should().Be(HttpStatusCode.OK);
+        token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Login);
+        using var login = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Input.Email"] = credentials.EmailAddress,
+            ["Input.Password"] = credentials.Password,
+            ["__RequestVerificationToken"] = token
+        });
         using var afterConfirmation = await client.PostAsync(Get.Page.User.Login, login);
         afterConfirmation.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         afterConfirmation.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Management.EnableAuthenticator);
@@ -94,12 +100,16 @@ public class LoginPageTests
             Email = $"lockout-{Guid.NewGuid():N}@example.com",
             Password = CredentialsProvider.Credentials.Password
         };
+        int failureLimit;
         using (var seed = context.ApplicationContext.GetCreatedApplication<SampleProgram>()!.Services.CreateScope())
-            await PageTestHelper.CreateConfirmedUserAsync(seed.ServiceProvider.GetRequiredService<UserManager<SampleUser>>(),
-                registerRequest.Email, registerRequest.Password);
+        {
+            var seedUsers = seed.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            failureLimit = seedUsers.Options.Lockout.MaxFailedAccessAttempts;
+            await PageTestHelper.CreateConfirmedUserAsync(seedUsers, registerRequest.Email, registerRequest.Password);
+        }
 
         var antiforgeryToken = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Login);
-        for (var i = 0; i < 3; i++)
+        for (var i = 0; i < failureLimit; i++)
         {
             var form = new FormUrlEncodedContent(new Dictionary<string, string>
             {
@@ -191,7 +201,7 @@ public class LoginPageTests
         using var lockoutPage = await client.GetAsync(Get.Page.User.Lockout);
         lockoutPage.StatusCode.Should().Be(HttpStatusCode.OK);
         var lockoutHtml = await lockoutPage.Content.ReadAsStringAsync();
-        lockoutHtml.Should().Contain("1 minute").And.NotContain("1 minutes");
+        lockoutHtml.Should().Contain("5 minutes");
 
         // Lockout signed out the partial MFA principal, so acquire a fresh anonymous antiforgery token.
         token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Login);

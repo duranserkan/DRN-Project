@@ -1,3 +1,4 @@
+using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity;
@@ -29,7 +30,17 @@ public class SampleProgram : DrnProgramBase<SampleProgram>, IDrnProgram
             Get.Page.User.LoginWith2Fa, Get.Page.User.Login,
             Get.Page.User.Logout, Get.Page.All);
 
-    protected override void ConfigureEmailConfirmation(IdentityConfirmationOptions options)
-        => options.Subject = "Confirm your email address for Sample";
+    protected override void ConfigurePages(DrnPageOptions options)
+    {
+        options.FaviconUrl = "/images/100.jpeg";
+        options.ServerErrorPage = Get.Page.Root.SomethingWentWrong;
+        options.NotFoundPage = Get.Page.Root.NotFound;
+        options.BadRequestPage = Get.Page.Root.BadRequest;
+    }
 
+    protected override void ConfigureIdentityOptions(DrnIdentityOptions options)
+    {
+        options.EmailConfirmation.Subject = "Confirm your email address for Sample";
+        options.EmailConfirmation.ResultPage = Get.Page.User.ConfirmationResult;
+    }
 }

@@ -1,0 +1,27 @@
+@page
+@model Sample.Hosted.Pages.User.ResendConfirmationEmailModel
+@{
+    var title = Model.ResendRequested ? "Check your inbox" : "Resend confirmation email";
+    ViewData[Get.ViewDataKeys.MainContentLayoutOptions] = Get.LayoutOptions.Centered(title);
+    string AriaInvalid(string field) => ViewData.ModelState[field]?.Errors.Count > 0 ? "true" : "false";
+}
+
+@if (Model.ResendRequested)
+{
+    <output role="status" class="d-block my-4 text-body-secondary">If this address belongs to an account that still needs confirmation, check your inbox for a new link.</output>
+    <a class="btn btn-primary px-3 py-2" asp-page="@Get.Page.User.Login">Continue to sign in</a>
+}
+else
+{
+    <p class="my-4 text-body-secondary">Enter the email address you used to register.</p>
+    <form method="post" asp-page="@Get.Page.User.ResendConfirmationEmail" class="text-start">
+        <div asp-validation-summary="All" class="text-danger" role="alert"></div>
+        <div class="form-floating mb-3">
+            <input asp-for="Email" type="email" class="form-control" placeholder="name@example.com" autocomplete="email" required aria-describedby="email-error"
+                   aria-invalid="@AriaInvalid(Html.NameFor(m => m.Email))" />
+            <label asp-for="Email"></label>
+            <span asp-validation-for="Email" id="email-error" class="text-danger"></span>
+        </div>
+        <button type="submit" class="btn btn-primary w-100">Send confirmation email</button>
+    </form>
+}

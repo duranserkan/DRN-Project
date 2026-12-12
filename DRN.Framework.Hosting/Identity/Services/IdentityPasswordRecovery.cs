@@ -2,10 +2,12 @@
 
 using System.Text;
 using System.Text.Encodings.Web;
+using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Utils.Logging;
 using DRN.Framework.Utils.Scope;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Logging;
 
 namespace DRN.Framework.Hosting.Identity.Services;
 
@@ -22,12 +24,18 @@ public static class IdentityPasswordRecovery
         ArgumentNullException.ThrowIfNull(users);
         ArgumentNullException.ThrowIfNull(sender);
         if (string.IsNullOrWhiteSpace(email)) return;
-        var warning = await DeliverCodeAsync(context, users, sender, email);
-        if (warning is { } deliveryWarning)
-        {
-            try { GetLog(context)?.AddWarning(deliveryWarning.GetMessage(isRecovery: true)); }
-            catch (Exception) { /* Recovery acknowledgements must survive a failing diagnostic sink. */ }
-        }
+        RecordDeliveryWarning(context, await DeliverCodeAsync(context, users, sender, email));
+    }
+
+    /// <summary>Dispatches a password reset code for an already-loaded confirmed user without re-querying the store.</summary>
+    public static async Task SendCodeAsync<TUser>(HttpContext context, UserManager<TUser> users, IEmailSender<TUser> sender, TUser user)
+        where TUser : class
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(users);
+        ArgumentNullException.ThrowIfNull(sender);
+        ArgumentNullException.ThrowIfNull(user);
+        RecordDeliveryWarning(context, await DeliverCodeForUserAsync(context, users, sender, user));
     }
 
     internal static async Task<IdentityEmailDeliveryWarning?> DeliverCodeAsync<TUser>(
@@ -35,11 +43,22 @@ public static class IdentityPasswordRecovery
         where TUser : class
     {
         var user = await FindConfirmedUserAsync(users, email);
-        if (user == null) return null;
+        return user == null ? null : await DeliverCodeForUserAsync(context, users, sender, user);
+    }
+
+    private static async Task<IdentityEmailDeliveryWarning?> DeliverCodeForUserAsync<TUser>(
+        HttpContext context, UserManager<TUser> users, IEmailSender<TUser> sender, TUser user)
+        where TUser : class
+    {
+        if (!await users.IsEmailConfirmedAsync(user))
+            return null;
 
         var recipient = await users.GetEmailAsync(user);
         if (string.IsNullOrEmpty(recipient))
+        {
+            await users.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "failed", "password_reset_dispatch_failed", LogLevel.Warning, context);
             return IdentityEmailDeliveryWarning.MissingStoredEmail;
+        }
 
         var token = await users.GeneratePasswordResetTokenAsync(user);
         var code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token));
@@ -47,34 +66,60 @@ public static class IdentityPasswordRecovery
         try
         {
             await IdentityEmailDelivery.SendAsync(context, () => sender.SendPasswordResetCodeAsync(user, recipient, HtmlEncoder.Default.Encode(code)));
+            await users.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "dispatched", "password_reset_dispatched", LogLevel.Information, context);
             return null;
         }
         catch (SmtpDeliveryException ex)
         {
+            await users.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "failed", "password_reset_dispatch_failed", LogLevel.Warning, context);
             return ex.GetDeliveryWarning(GetLog(context));
         }
     }
 
-    public static async Task<IdentityResult> ResetAsync<TUser>(UserManager<TUser> users, string? email, string? resetCode, string newPassword)
+    private static void RecordDeliveryWarning(HttpContext context, IdentityEmailDeliveryWarning? warning)
+    {
+        if (warning is not { } deliveryWarning) return;
+        try { GetLog(context)?.AddWarning(deliveryWarning.GetMessage(isRecovery: true)); }
+        catch (Exception) { /* Recovery acknowledgements must survive a failing diagnostic sink. */ }
+    }
+
+    public static async Task<IdentityResult> ResetAsync<TUser>(UserManager<TUser> users, string? email, string? resetCode,
+        string newPassword, HttpContext? httpContext = null)
         where TUser : class
     {
         ArgumentNullException.ThrowIfNull(users);
         ArgumentNullException.ThrowIfNull(newPassword);
         if (!IdentityApiHelper.IsValidEmail(email) || string.IsNullOrWhiteSpace(resetCode) || resetCode.Length > MaxResetCodeLength)
-            return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
+            return await FailAsync(null);
         if (newPassword.Length > MaxNewPasswordLength)
-            return IdentityResult.Failed(new IdentityError { Code = "PasswordTooLong", Description = $"Passwords must be at most {MaxNewPasswordLength} characters." });
+            return await FailAsync(null, IdentityResult.Failed(new IdentityError
+            {
+                Code = "PasswordTooLong",
+                Description = $"Passwords must be at most {MaxNewPasswordLength} characters."
+            }));
         var user = await FindConfirmedUserAsync(users, email);
-        if (user == null) return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
+        if (user == null)
+            return await FailAsync(null);
 
         try
         {
             var token = Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(resetCode));
-            return await users.ResetPasswordAsync(user, token, newPassword);
+            var result = await users.ResetPasswordAsync(user, token, newPassword);
+            if (!result.Succeeded)
+                return await FailAsync(user, result);
+
+            await users.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "completed", "password_reset_completed", LogLevel.Information, httpContext);
+            return result;
         }
         catch (FormatException)
         {
-            return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
+            return await FailAsync(user);
+        }
+
+        async Task<IdentityResult> FailAsync(TUser? target, IdentityResult? failure = null)
+        {
+            await users.LogIdentityEventAsync(target, HostingLogEvents.IdentityRecovery, "failed", "password_reset_failed", LogLevel.Warning, httpContext);
+            return failure ?? IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
         }
     }
 

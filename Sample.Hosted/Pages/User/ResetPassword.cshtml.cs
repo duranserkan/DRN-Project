@@ -16,7 +16,7 @@ public class ResetPasswordModel(UserManager<SampleUser> users) : PageModel
     {
         if (!ModelState.IsValid) return Page();
 
-        var result = await IdentityPasswordRecovery.ResetAsync(users, Input.Email, Input.ResetCode, Input.NewPassword);
+        var result = await IdentityPasswordRecovery.ResetAsync(users, Input.Email, Input.ResetCode, Input.NewPassword, HttpContext);
         if (result.Succeeded) return RedirectToPage(Get.Page.User.Login);
 
         foreach (var error in result.Errors)

@@ -1,6 +1,8 @@
+using DRN.Framework.EntityFramework.Context.Identity;
 using DRN.Nexus.Hosted;
 using DRN.Nexus.Hosted.Settings;
 using DRN.Nexus.Domain.NexusIdentity.Users;
+using DRN.Nexus.Infra.Databases.NexusIdentity;
 using DRN.Framework.Hosting.Identity;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
@@ -16,18 +18,15 @@ public class NexusModuleTests
         DrnTestContextUnit context, bool customSender, IAppSettings settings)
     {
         context.ServiceCollection.AddNexusHostedServices(settings);
+        context.ServiceCollection.Should().Contain(descriptor =>
+            descriptor.ServiceType == typeof(IUserStore<NexusUser>) &&
+            descriptor.ImplementationType == typeof(DrnProtectedUserStore<NexusUser, IdentityRole, NexusIdentityContext, string>));
         if (customSender)
-        {
-            context.ServiceCollection.AddSingleton(new SmtpEmailSettings
-            {
-                FromAddress = "noreply@example.test", Host = "smtp.example.test", Port = 587
-            });
             context.ServiceCollection.AddSingleton(Substitute.For<IEmailSender<NexusUser>>());
-        }
 
         Func<Task> validate = () => IdentityEmailDelivery.ValidateAsync<NexusUser>(context);
         if (!customSender)
-            await validate.Should().ThrowAsync<ConfigurationException>().WithMessage("*Smtp:FromAddress*");
+            await validate.Should().ThrowAsync<ConfigurationException>().WithMessage("*email sender*");
         else
             await validate.Should().NotThrowAsync();
     }
@@ -53,6 +52,7 @@ public class NexusModuleTests
         second.SignIn.RequireConfirmedEmail.Should().BeTrue();
         second.SignIn.RequireConfirmedPhoneNumber.Should().Be(requirePhone);
         second.Password.RequiredLength.Should().Be(8);
-        second.Lockout.MaxFailedAccessAttempts.Should().Be(3);
+        second.Lockout.MaxFailedAccessAttempts.Should().Be(5);
+        second.Lockout.DefaultLockoutTimeSpan.Should().Be(TimeSpan.FromMinutes(5));
     }
 }

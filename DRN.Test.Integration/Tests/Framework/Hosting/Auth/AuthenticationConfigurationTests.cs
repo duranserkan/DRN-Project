@@ -1,15 +1,38 @@
 using DRN.Framework.Hosting.Auth.Policies;
+using DRN.Framework.Hosting.DrnProgram;
+using DRN.Framework.Hosting.Identity;
 using DRN.Test.Integration.Helpers;
 using DRN.Test.Utils.Hosting.Auth;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
 namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 
 public class AuthenticationConfigurationTests
 {
+    [Theory]
+    [IsolatedHostingData]
+    public async Task Startup_Without_Identity_Should_Skip_Confirmation_Validation(DrnTestContext context)
+    {
+        using var testEnvironment = TestEnvironment.SetTestContextEnabledScope(true);
+        const string missingPage = "/Missing/ConfirmationResult";
+        var application = context.ApplicationContext.CreateApplication<AuthenticationConfigurationTestProgram>(builder =>
+            builder.ConfigureServices(services =>
+                services.Configure<IdentityConfirmationOptions>(options => options.ResultPage = missingPage)));
+
+        using var client = application.CreateClient();
+        using var response = await client.GetAsync(AuthenticationConfigurationTestProgram.Root + "/anonymous");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        application.Services.GetRequiredService<IOptions<IdentityConfirmationOptions>>().Value.ResultPage.Should().Be(missingPage);
+        application.Services.GetServices<IDrnStartupCheck>().OfType<IdentityConfirmationViewStartupCheck>().Should().BeEmpty();
+        application.Services.GetServices<IHostedService>().OfType<IdentityEmailStartupValidation>().Should().BeEmpty();
+    }
+
     [Theory]
     [IsolatedHostingData("implicit", 0, null)]
     [IsolatedHostingData("services-only", 0, null)]
@@ -41,7 +64,7 @@ public class AuthenticationConfigurationTests
         scope.ServiceProvider.GetRequiredService<IAuthenticationService>().Should().NotBeNull();
         scope.ServiceProvider.GetService<ISecurityStampValidator>().Should().BeNull();
         scope.ServiceProvider.GetRequiredService<IOptions<SecurityStampValidatorOptions>>().Value.OnRefreshingPrincipal
-            .Should().NotBeNull();
+            .Should().BeNull();
         var authorization = application.Services.GetRequiredService<IOptions<AuthorizationOptions>>().Value;
         authorization.DefaultPolicy.Requirements.Should().Contain(requirement => requirement is MfaRequirement);
         authorization.FallbackPolicy!.Requirements.Should().Contain(requirement => requirement is MfaRequirement);

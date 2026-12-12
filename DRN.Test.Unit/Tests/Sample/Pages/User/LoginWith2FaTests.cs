@@ -1,3 +1,4 @@
+using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Utils.Auth.MFA;
 using static DRN.Test.Unit.Tests.Framework.Hosting.Identity.IdentityUnitTestSupport;
 using Microsoft.AspNetCore.Authentication;
@@ -8,6 +9,7 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Sample.Hosted.Pages.User;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
@@ -88,15 +90,42 @@ public class LoginWith2FaTests
     {
         using var userManager = CreateUserManager();
         var signInManager = CreateSignInManager(userManager);
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(LogLevel.Warning).Returns(true);
+        signInManager.Logger = logger;
         signInManager.GetTwoFactorAuthenticationUserAsync().Returns((SampleUser?)null);
+        userManager.GetUserId(Arg.Is<ClaimsPrincipal>(principal => principal.Identity != null && principal.Identity.IsAuthenticated)).Returns("user-1");
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
         var context = CreateMfaInProgressContext("user-1");
+        signInManager.When(x => x.SignOutAsync()).Do(_ => context.User = new ClaimsPrincipal(new ClaimsIdentity()));
+        context.Features.Set<IScopedLog>(log);
         var model = new LoginWith2Fa(signInManager) { PageContext = new PageContext { HttpContext = context } };
 
         var result = await model.OnPostAsync();
 
         result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be("/User/Login");
         await signInManager.Received(1).SignOutAsync();
+        userManager.Received(1).GetUserId(Arg.Is<ClaimsPrincipal>(principal => principal.Identity != null && principal.Identity.IsAuthenticated));
         context.Response.Headers.SetCookie.ToString().Should().Contain("InvalidCodeAttempts=;");
+        log.HasWarning.Should().BeFalse();
+        log.EventId.Should().Be(HostingLogEvents.IdentitySignInFailed.Id);
+        log.EventOutcome.Should().Be("failed");
+        log.EventReason.Should().Be("missing_two_factor_session");
+        var logs = log.GetLogs();
+        logs["IdentitySignInFailureStage"].Should().Be("TwoFactor");
+        logs["IdentityAuditUserId"].Should().Be("user-1");
+        ((List<object>)logs["AdditionalEvents"]).Should().Equal(
+            new ScopeEvent(HostingLogEvents.IdentityRevocation, "forced", "expired_two_factor_sign_out"));
+        var signInFailedCall = logger.ReceivedCalls().Should().ContainSingle(call =>
+            call.GetMethodInfo().Name == nameof(ILogger.Log) &&
+            Equals(call.GetArguments()[0], LogLevel.Warning) &&
+            Equals(call.GetArguments()[1], HostingLogEvents.IdentitySignInFailed)).Which;
+        signInFailedCall.GetArguments()[2]!.ToString().Should().Contain("for user user-1 at stage TwoFactor");
+        logger.ReceivedCalls().Should().ContainSingle(call =>
+            call.GetMethodInfo().Name == nameof(ILogger.Log) &&
+            Equals(call.GetArguments()[0], LogLevel.Warning) &&
+            Equals(call.GetArguments()[1], HostingLogEvents.IdentityRevocation));
     }
 
     [Fact]
@@ -104,14 +133,21 @@ public class LoginWith2FaTests
     {
         using var userManager = CreateUserManager();
         var signInManager = CreateSignInManager(userManager);
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(LogLevel.Warning).Returns(true);
+        signInManager.Logger = logger;
         var otherUser = new SampleUser { Id = "user-2" };
         signInManager.GetTwoFactorAuthenticationUserAsync().Returns(otherUser);
         userManager.GetUserId(Arg.Any<ClaimsPrincipal>()).Returns("user-1");
         userManager.GetUserIdAsync(otherUser).Returns("user-2");
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        var context = CreateMfaInProgressContext("user-1");
+        context.Features.Set<IScopedLog>(log);
 
         var model = new LoginWith2Fa(signInManager)
         {
-            PageContext = new PageContext { HttpContext = CreateMfaInProgressContext("user-1") }
+            PageContext = new PageContext { HttpContext = context }
         };
 
         var result = await model.OnPostAsync();
@@ -119,20 +155,37 @@ public class LoginWith2FaTests
         var forbid = result.Should().BeOfType<ForbidResult>().Which;
         forbid.AuthenticationSchemes.Should().Contain(IdentityConstants.ApplicationScheme);
         await signInManager.DidNotReceive().SignOutAsync();
+        log.HasWarning.Should().BeFalse();
+        log.EventId.Should().Be(HostingLogEvents.IdentitySignInFailed.Id);
+        log.EventOutcome.Should().Be("failed");
+        log.EventReason.Should().Be("account_mismatch");
+        var logs = log.GetLogs();
+        logs["IdentityAuditUserId"].Should().Be("user-2");
+        logs["IdentitySignInFailureStage"].Should().Be("TwoFactor");
+        logger.ReceivedCalls().Should().ContainSingle(call =>
+            call.GetMethodInfo().Name == nameof(ILogger.Log) &&
+            Equals(call.GetArguments()[0], LogLevel.Warning) &&
+            Equals(call.GetArguments()[1], HostingLogEvents.IdentitySignInFailed));
     }
 
     [Fact]
-    public async Task OnPostAsync_When_LockedOut_Should_Clear_Cookie_SignOut_And_Redirect_To_Lockout()
+    public async Task OnPostAsync_When_LockedOut_Should_Clear_Cookie_SignOut_Audit_And_Redirect_To_Lockout()
     {
         using var userManager = CreateUserManager();
         var signInManager = CreateSignInManager(userManager);
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(LogLevel.Warning).Returns(true);
+        signInManager.Logger = logger;
         var user = new SampleUser { Id = "user-1" };
         signInManager.GetTwoFactorAuthenticationUserAsync().Returns(user);
         userManager.GetUserId(Arg.Any<ClaimsPrincipal>()).Returns("user-1");
         userManager.GetUserIdAsync(user).Returns("user-1");
         signInManager.TwoFactorAuthenticatorSignInAsync("123456", false, false).Returns(IdentitySignInResult.LockedOut);
 
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
         var context = CreateMfaInProgressContext("user-1");
+        context.Features.Set<IScopedLog>(log);
         var model = new LoginWith2Fa(signInManager)
         {
             Login2FaModel = new Login2FaModel { TwoFactorCode = "123456" },
@@ -144,6 +197,92 @@ public class LoginWith2FaTests
         result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be("/User/Lockout");
         await signInManager.Received(1).SignOutAsync();
         context.Response.Headers.SetCookie.ToString().Should().Contain("InvalidCodeAttempts=;");
+        log.EventId.Should().Be(HostingLogEvents.IdentityRevocation.Id);
+        log.EventOutcome.Should().Be("forced");
+        log.EventReason.Should().Be("lockout_sign_out");
+        log.GetLogs()["IdentityAuditUserId"].Should().Be("user-1");
+        logger.ReceivedCalls().Should().ContainSingle(call =>
+            call.GetMethodInfo().Name == nameof(ILogger.Log) &&
+            Equals(call.GetArguments()[0], LogLevel.Warning) &&
+            Equals(call.GetArguments()[1], HostingLogEvents.IdentityRevocation));
+    }
+
+    [Theory]
+    [DataInlineUnit(false, "Authenticator", "Invalid authenticator code.", null)]
+    [DataInlineUnit(false, "Authenticator", "Invalid authenticator code.", "1")]
+    [DataInlineUnit(true, "RecoveryCode", "Invalid recovery code.", null)]
+    [DataInlineUnit(true, "RecoveryCode", "Invalid recovery code.", "1")]
+    public async Task OnPostAsync_When_SecondFactor_Fails_Should_Audit_Stage_And_Track_Invalid_Attempt(
+        bool useRecoveryCode, string expectedStage, string expectedError, string? existingAttemptCookie)
+    {
+        using var userManager = CreateUserManager();
+        var signInManager = CreateSignInManager(userManager);
+        var user = new SampleUser { Id = "user-1" };
+        signInManager.GetTwoFactorAuthenticationUserAsync().Returns(user);
+        userManager.GetUserId(Arg.Any<ClaimsPrincipal>()).Returns(user.Id);
+        userManager.GetUserIdAsync(user).Returns(user.Id);
+        signInManager.TwoFactorAuthenticatorSignInAsync("123456", false, false).Returns(IdentitySignInResult.Failed);
+        signInManager.TwoFactorRecoveryCodeSignInAsync("bad-code").Returns(IdentitySignInResult.Failed);
+
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        var context = CreateMfaInProgressContext(user.Id);
+        if (existingAttemptCookie != null)
+            context.Request.Headers.Cookie = $"InvalidCodeAttempts={existingAttemptCookie}";
+        context.Features.Set<IScopedLog>(log);
+        var model = new LoginWith2Fa(signInManager)
+        {
+            Login2FaModel = new Login2FaModel
+            {
+                UseRecoveryCode = useRecoveryCode,
+                TwoFactorCode = useRecoveryCode ? "bad-code" : "123456"
+            },
+            PageContext = new PageContext { HttpContext = context }
+        };
+
+        var result = await model.OnPostAsync();
+
+        result.Should().BeOfType<PageResult>();
+        var errors = model.ModelState[string.Empty]!.Errors.Select(error => error.ErrorMessage).ToArray();
+        errors.Should().Contain(expectedError);
+        if (existingAttemptCookie != null)
+            errors.Should().Contain("Invalid code again? Try logging out and back in.");
+        else
+            errors.Should().ContainSingle();
+        log.EventId.Should().Be(HostingLogEvents.IdentitySignInFailed.Id);
+        log.EventOutcome.Should().Be("failed");
+        log.EventReason.Should().Be("invalid_credentials");
+        var logs = log.GetLogs();
+        logs["IdentitySignInFailureStage"].Should().Be(expectedStage);
+        logs["IdentityAuditUserId"].Should().Be(user.Id);
+    }
+
+    [Theory]
+    [DataInlineUnit("12345")]
+    [DataInlineUnit("1234567")]
+    [DataInlineUnit("12345!")]
+    [DataInlineUnit("12-34-5")]
+    public async Task OnPostAsync_Should_Validate_Normalized_Authenticator_Code_Before_SignIn(string invalidCode)
+    {
+        using var users = CreateUserManager();
+        var signIn = CreateSignInManager(users);
+        var user = new SampleUser { Id = "user-1" };
+        signIn.GetTwoFactorAuthenticationUserAsync().Returns(user);
+        users.GetUserId(Arg.Any<ClaimsPrincipal>()).Returns(user.Id);
+        users.GetUserIdAsync(user).Returns(user.Id);
+        var page = new LoginWith2Fa(signIn)
+        {
+            Login2FaModel = new Login2FaModel { UseRecoveryCode = false, TwoFactorCode = invalidCode },
+            PageContext = new PageContext { HttpContext = CreateMfaInProgressContext(user.Id) },
+            Url = CreateUrlHelper()
+        };
+
+        var result = await page.OnPostAsync();
+
+        result.Should().BeOfType<PageResult>();
+        page.ModelState["Login2FaModel.TwoFactorCode"]!.Errors.Should().ContainSingle()
+            .Which.ErrorMessage.Should().Be("Enter a 6-character authenticator code, or select \"Use a recovery code\".");
+        await signIn.DidNotReceiveWithAnyArgs().TwoFactorAuthenticatorSignInAsync(default!, default, default);
     }
 
     [Theory]
@@ -199,6 +338,30 @@ public class LoginWith2FaTests
             result.Should().BeOfType<LocalRedirectResult>().Which.Url.Should().Be(expectedLocalRedirect);
         else
             result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be("/Home");
+    }
+
+    [Theory]
+    [DataInlineUnit("abcde-fghij")]
+    [DataInlineUnit("  abcde-fghij  ")]
+    public async Task Recovery_SignIn_Should_Trim_Whitespace_And_Preserve_The_Code_Separator(string submittedCode)
+    {
+        using var users = CreateUserManager();
+        var signIn = CreateSignInManager(users);
+        var user = new SampleUser { Id = "user-1" };
+        signIn.GetTwoFactorAuthenticationUserAsync().Returns(user);
+        users.GetUserId(Arg.Any<ClaimsPrincipal>()).Returns(user.Id);
+        users.GetUserIdAsync(user).Returns(user.Id);
+        signIn.TwoFactorRecoveryCodeSignInAsync("abcde-fghij").Returns(IdentitySignInResult.Success);
+        var page = new LoginWith2Fa(signIn)
+        {
+            Login2FaModel = new Login2FaModel { UseRecoveryCode = true, TwoFactorCode = submittedCode },
+            PageContext = new PageContext { HttpContext = CreateMfaInProgressContext(user.Id) },
+            Url = CreateUrlHelper()
+        };
+
+        (await page.OnPostAsync()).Should().BeOfType<RedirectToPageResult>();
+        await signIn.Received(1).TwoFactorRecoveryCodeSignInAsync("abcde-fghij");
+        await signIn.DidNotReceiveWithAnyArgs().TwoFactorAuthenticatorSignInAsync(default!, default, default);
     }
 
     private static DefaultHttpContext CreateContext(string? cookieValue)

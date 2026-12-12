@@ -3,13 +3,14 @@
 using System.Security.Claims;
 using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Auth.Policies;
+using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Utils.Auth.MFA;
-using DRN.Framework.Utils.Scope;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.BearerToken;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Identity.Controllers;
@@ -17,84 +18,160 @@ namespace DRN.Framework.Hosting.Identity.Controllers;
 internal static class IdentityLoginDefaults
 {
     public const string InvalidLoginMessage = "Invalid email or password.";
+    public const int MaxRecoveryCodeLength = 64;
     public static readonly TimeSpan MfaSetupCredentialLifetime = TimeSpan.FromMinutes(5);
 }
 
 [ApiController]
 [AllowAnonymous]
-public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where TUser : IdentityUser
+public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where TUser : class
 {
-    private readonly SignInManager<TUser> _signInManager;
-    private readonly TimeProvider _timeProvider;
-    private readonly IOptionsMonitor<BearerTokenOptions> _bearerTokenOptions;
-    private readonly IOptions<AuthorizationOptions> _authorizationOptions;
-    private readonly AuthenticationClaimConfig _claimConfig;
-
-    protected IdentityLoginControllerBase()
-    {
-        var sp = ScopeContext.Services;
-        _signInManager = sp.GetRequiredService<SignInManager<TUser>>();
-        _timeProvider = sp.GetRequiredService<TimeProvider>();
-        _bearerTokenOptions = sp.GetRequiredService<IOptionsMonitor<BearerTokenOptions>>();
-        _authorizationOptions = sp.GetRequiredService<IOptions<AuthorizationOptions>>();
-        _claimConfig = sp.GetService<AuthenticationClaimConfig>() ?? AuthenticationClaimConfig.Default;
-    }
+    private SignInManager<TUser> SignInManager => HttpContext.RequestServices.GetRequiredService<SignInManager<TUser>>();
+    private TimeProvider TimeProvider => HttpContext.RequestServices.GetRequiredService<TimeProvider>();
+    private IOptionsMonitor<BearerTokenOptions> BearerTokenOptions => HttpContext.RequestServices.GetRequiredService<IOptionsMonitor<BearerTokenOptions>>();
+    private IOptions<AuthorizationOptions> AuthorizationOptions => HttpContext.RequestServices.GetRequiredService<IOptions<AuthorizationOptions>>();
+    private AuthenticationClaimConfig ClaimConfig => HttpContext.RequestServices.GetService<AuthenticationClaimConfig>() ?? AuthenticationClaimConfig.Default;
 
     [HttpPost(nameof(Login))]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(AccessTokenResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     public virtual async Task<IResult> Login([FromBody] LoginRequest login, [FromQuery] bool? useCookies, [FromQuery] bool? useSessionCookies)
     {
+        if (!ModelState.IsValid)
+            return TypedResults.ValidationProblem(new ValidationProblemDetails(ModelState).Errors);
+
+        var signInManager = SignInManager;
         var useCookieScheme = useCookies == true || useSessionCookies == true;
         var isPersistent = useCookies == true && useSessionCookies != true;
-        _signInManager.AuthenticationScheme = useCookieScheme ? IdentityConstants.ApplicationScheme : IdentityConstants.BearerScheme;
+        var targetScheme = useCookieScheme ? IdentityConstants.ApplicationScheme : IdentityConstants.BearerScheme;
+        var isMfaEnforced = MfaAuthorization.IsMfaEnforced(AuthorizationOptions.Value);
+        // Never select the bearer scheme before two-factor verification when MFA is enforced,
+        // because BearerTokenHandler writes the token body directly during SignInAsync and has no sign-out handler.
+        signInManager.AuthenticationScheme = isMfaEnforced && !useCookieScheme
+            ? IdentityConstants.ApplicationScheme
+            : targetScheme;
 
-        var isMfaEnforced = MfaAuthorization.IsMfaEnforced(_authorizationOptions.Value);
-        TUser? user = null;
-        if (isMfaEnforced)
+        var user = !string.IsNullOrEmpty(login.Email)
+            ? await signInManager.UserManager.FindByEmailAsync(login.Email)
+              ?? await signInManager.UserManager.FindByNameAsync(login.Email)
+            : null;
+        if (user == null)
         {
-            user = await _signInManager.UserManager.FindByEmailAsync(login.Email);
-            if (user == null)
-                return TypedResults.Problem(IdentityLoginDefaults.InvalidLoginMessage, statusCode: StatusCodes.Status401Unauthorized);
-
-            var isTwoFactorEnabled = await _signInManager.UserManager.GetTwoFactorEnabledAsync(user);
-            if (!isTwoFactorEnabled)
-                return await SignInForMfaSetupAsync(user, login.Password, useCookieScheme);
+            await signInManager.LogSignInFailureAsync(user: null, "Password", "unknown_account", HttpContext);
+            return TypedResults.Problem(IdentityLoginDefaults.InvalidLoginMessage, statusCode: StatusCodes.Status401Unauthorized);
         }
 
-        var result = user != null
-            ? await _signInManager.PasswordSignInAsync(user, login.Password, isPersistent, lockoutOnFailure: true)
-            : await _signInManager.PasswordSignInAsync(login.Email, login.Password, isPersistent, lockoutOnFailure: true);
-        if (result.RequiresTwoFactor)
+        if (isMfaEnforced)
         {
+            var isTwoFactorEnabled = await signInManager.UserManager.GetTwoFactorEnabledAsync(user);
+            if (!isTwoFactorEnabled)
+                return await SignInForMfaSetupAsync(signInManager, user, login.Password, useCookieScheme);
+
+            if (signInManager is not DrnSignInManager<TUser>)
+            {
+                if ((await signInManager.UserManager.GetValidTwoFactorProvidersAsync(user)).Count == 0)
+                {
+                    await signInManager.LogSignInFailureAsync(user, "Password", "not_allowed", HttpContext);
+                    return TypedResults.Problem(IdentityLoginDefaults.InvalidLoginMessage, statusCode: StatusCodes.Status401Unauthorized);
+                }
+
+                if (await signInManager.IsTwoFactorClientRememberedAsync(user))
+                {
+                    await signInManager.ForgetTwoFactorClientAsync();
+                    await signInManager.LogSignInFailureAsync(user, "Password", "mfa_required", HttpContext);
+                    return TypedResults.Problem(IdentityLoginDefaults.InvalidLoginMessage, statusCode: StatusCodes.Status401Unauthorized);
+                }
+            }
+        }
+
+        var result = await signInManager.PasswordSignInAsync(user, login.Password, isPersistent, lockoutOnFailure: true);
+        var stage = "Password";
+        var enteredTwoFactorChallenge = result.RequiresTwoFactor;
+        if (enteredTwoFactorChallenge)
+        {
+            signInManager.AuthenticationScheme = targetScheme;
             if (!string.IsNullOrEmpty(login.TwoFactorCode))
-                result = await _signInManager.TwoFactorAuthenticatorSignInAsync(login.TwoFactorCode, isPersistent, rememberClient: !isMfaEnforced && isPersistent);
+            {
+                stage = "Authenticator";
+                result = await signInManager.TwoFactorAuthenticatorSignInAsync(login.TwoFactorCode, isPersistent, rememberClient: !isMfaEnforced && isPersistent);
+            }
             else if (!string.IsNullOrEmpty(login.TwoFactorRecoveryCode))
-                result = await _signInManager.TwoFactorRecoveryCodeSignInAsync(login.TwoFactorRecoveryCode);
+            {
+                stage = "RecoveryCode";
+                if (login.TwoFactorRecoveryCode.Length > IdentityLoginDefaults.MaxRecoveryCodeLength)
+                {
+                    await SignOutPendingTwoFactorAsync();
+                    await signInManager.LogSignInFailureAsync(user, stage, "invalid_credentials", HttpContext);
+                    return TypedResults.Problem(IdentityLoginDefaults.InvalidLoginMessage, statusCode: StatusCodes.Status401Unauthorized);
+                }
+
+                result = await signInManager.TwoFactorRecoveryCodeSignInAsync(login.TwoFactorRecoveryCode);
+            }
+            else
+            {
+                stage = "TwoFactor";
+                await SignOutPendingTwoFactorAsync();
+                await signInManager.LogSignInFailureAsync(user, stage, "missing_second_factor", HttpContext);
+                return TypedResults.Problem(IdentityLoginDefaults.InvalidLoginMessage, statusCode: StatusCodes.Status401Unauthorized);
+            }
         }
 
         if (!result.Succeeded)
+        {
+            if (enteredTwoFactorChallenge)
+                await SignOutPendingTwoFactorAsync();
+            if (signInManager is not DrnSignInManager<TUser>)
+                await signInManager.LogSignInResultFailureAsync(user, stage, result, HttpContext);
             return TypedResults.Problem(IdentityLoginDefaults.InvalidLoginMessage, statusCode: StatusCodes.Status401Unauthorized);
+        }
+
+        if (isMfaEnforced && !enteredTwoFactorChallenge)
+        {
+            if (signInManager.AuthenticationScheme == IdentityConstants.ApplicationScheme &&
+                !HttpContext.Response.HasStarted &&
+                HttpContext.RequestServices?.GetService<IAuthenticationService>() is { } authenticationService &&
+                await CanSignOutApplicationSchemeAsync())
+                await authenticationService.SignOutAsync(HttpContext, IdentityConstants.ApplicationScheme, properties: null);
+            await signInManager.LogSignInFailureAsync(user, stage, "mfa_required", HttpContext);
+            return TypedResults.Problem(IdentityLoginDefaults.InvalidLoginMessage, statusCode: StatusCodes.Status401Unauthorized);
+        }
 
         // The signInManager already produced the needed response in the form of a cookie or bearer token.
         return TypedResults.Empty;
     }
 
-    private async Task<IResult> SignInForMfaSetupAsync(TUser user, string password, bool useCookieScheme)
+    private async Task<bool> CanSignOutApplicationSchemeAsync()
     {
-        var passwordCheck = await _signInManager.CheckPasswordSignInAsync(user, password, lockoutOnFailure: true);
-        if (!passwordCheck.Succeeded)
-            return TypedResults.Problem(IdentityLoginDefaults.InvalidLoginMessage, statusCode: StatusCodes.Status401Unauthorized);
-
-        var expiresUtc = _timeProvider.GetUtcNow().Add(IdentityLoginDefaults.MfaSetupCredentialLifetime);
-        return useCookieScheme
-            ? await IssueSetupCookieAsync(user, expiresUtc)
-            : await IssueSetupBearerTokenAsync(user, expiresUtc);
+        var schemes = HttpContext.RequestServices?.GetService<IAuthenticationSchemeProvider>();
+        return schemes == null || await schemes.GetSchemeAsync(IdentityConstants.ApplicationScheme) != null;
     }
 
-    private async Task<IResult> IssueSetupCookieAsync(TUser user, DateTimeOffset expiresUtc)
+    private async Task SignOutPendingTwoFactorAsync()
     {
-        await _signInManager.SignInAsync(user, new AuthenticationProperties
+        if (HttpContext.RequestServices?.GetService<IAuthenticationService>() is { } authenticationService)
+            await authenticationService.SignOutAsync(HttpContext, IdentityConstants.TwoFactorUserIdScheme, properties: null);
+    }
+
+    private async Task<IResult> SignInForMfaSetupAsync(SignInManager<TUser> signInManager, TUser user, string password, bool useCookieScheme)
+    {
+        var passwordCheck = await signInManager.CheckPasswordSignInAsync(user, password, lockoutOnFailure: true);
+        if (!passwordCheck.Succeeded)
+        {
+            if (signInManager is not DrnSignInManager<TUser>)
+                await signInManager.LogSignInResultFailureAsync(user, "Password", passwordCheck, HttpContext);
+            return TypedResults.Problem(IdentityLoginDefaults.InvalidLoginMessage, statusCode: StatusCodes.Status401Unauthorized);
+        }
+
+        var expiresUtc = TimeProvider.GetUtcNow().Add(IdentityLoginDefaults.MfaSetupCredentialLifetime);
+        return useCookieScheme
+            ? await IssueSetupCookieAsync(signInManager, user, expiresUtc)
+            : await IssueSetupBearerTokenAsync(signInManager, user, expiresUtc);
+    }
+
+    private static async Task<IResult> IssueSetupCookieAsync(SignInManager<TUser> signInManager, TUser user, DateTimeOffset expiresUtc)
+    {
+        await signInManager.SignInAsync(user, new AuthenticationProperties
         {
             AllowRefresh = false,
             ExpiresUtc = expiresUtc,
@@ -104,9 +181,9 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
         return TypedResults.Empty;
     }
 
-    private async Task<IResult> IssueSetupBearerTokenAsync(TUser user, DateTimeOffset expiresUtc)
+    private async Task<IResult> IssueSetupBearerTokenAsync(SignInManager<TUser> signInManager, TUser user, DateTimeOffset expiresUtc)
     {
-        var principal = await _signInManager.CreateUserPrincipalAsync(user);
+        var principal = await signInManager.CreateUserPrincipalAsync(user);
         if (principal.Identity is not ClaimsIdentity identity)
             throw new InvalidOperationException("The user principal must contain a claims identity.");
 
@@ -116,7 +193,7 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
             AllowRefresh = false,
             ExpiresUtc = expiresUtc
         }, $"{IdentityConstants.BearerScheme}:AccessToken");
-        var protector = _bearerTokenOptions.Get(IdentityConstants.BearerScheme).BearerTokenProtector;
+        var protector = BearerTokenOptions.Get(IdentityConstants.BearerScheme).BearerTokenProtector;
 
         return TypedResults.Ok(new AccessTokenResponse
         {
@@ -129,31 +206,48 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
     [HttpPost(nameof(Refresh))]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(AccessTokenResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     public virtual async Task<IResult> Refresh([FromBody] RefreshRequest refreshRequest)
     {
-        var refreshTokenProtector = _bearerTokenOptions.Get(IdentityConstants.BearerScheme).RefreshTokenProtector;
-        var refreshTicket = refreshTokenProtector.Unprotect(refreshRequest.RefreshToken);
+        if (!ModelState.IsValid)
+            return TypedResults.ValidationProblem(new ValidationProblemDetails(ModelState).Errors);
+
+        var signInManager = SignInManager;
+        var claimConfig = ClaimConfig;
+        var refreshTokenProtector = BearerTokenOptions.Get(IdentityConstants.BearerScheme).RefreshTokenProtector;
+        var refreshTicket = string.IsNullOrEmpty(refreshRequest.RefreshToken)
+            ? null
+            : refreshTokenProtector.Unprotect(refreshRequest.RefreshToken);
 
         // MFA-02: Stamp changes reject the next refresh; existing access tokens expire independently.
         // Cookie interval and recovery-operation boundaries are documented/tested in MfaRevocationTests.
         // Reject the /refresh attempt with a 401 if the token expired or the security stamp validation fails
         if (refreshTicket?.Properties.ExpiresUtc is not { } expiresUtc ||
-            _timeProvider.GetUtcNow() >= expiresUtc ||
-            !MfaPrincipal.HasSingleAccount(refreshTicket.Principal, _claimConfig, requireSubject: true) ||
+            TimeProvider.GetUtcNow() >= expiresUtc ||
+            !MfaPrincipal.HasSingleAccount(refreshTicket.Principal, claimConfig, requireSubject: true) ||
             MfaPrincipal.IsRestricted(refreshTicket.Principal) ||
-            await _signInManager.ValidateSecurityStampAsync(refreshTicket.Principal) is not { } user)
+            await signInManager.ValidateSecurityStampAsync(refreshTicket.Principal) is not { } user)
+        {
+            await signInManager.LogIdentityEventAsync(user: null, HostingLogEvents.IdentityRevocation, "rejected", "refresh_invalid", LogLevel.Warning, HttpContext);
             return TypedResults.Challenge();
+        }
 
         // Apply the same email, phone and account confirmation rules as sign-in.
-        if (!await _signInManager.CanSignInAsync(user) ||
+        if (!await signInManager.CanSignInAsync(user) ||
             !await ConfirmedEmailAuthentication.IsTicketCurrentAsync(HttpContext.RequestServices, user, refreshTicket.Principal))
+        {
+            await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation, "rejected", "refresh_not_allowed", LogLevel.Warning, HttpContext);
             return TypedResults.Challenge();
+        }
 
-        var newPrincipal = await _signInManager.CreateUserPrincipalAsync(user);
+        var newPrincipal = await signInManager.CreateUserPrincipalAsync(user);
         // Existing auth_time is preserved without renewal-time promotion. Verified MFA time/assurance
         // checks are opt-in through MfaPrincipal; provider evidence issuance remains MFA-07.
-        if (!MfaClaimPreservation.Preserve(refreshTicket.Principal, newPrincipal, _claimConfig))
+        if (!MfaClaimPreservation.Preserve(refreshTicket.Principal, newPrincipal, claimConfig))
+        {
+            await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation, "rejected", "refresh_evidence_mismatch", LogLevel.Warning, HttpContext);
             return TypedResults.Challenge();
+        }
 
         return TypedResults.SignIn(newPrincipal, authenticationScheme: IdentityConstants.BearerScheme);
     }

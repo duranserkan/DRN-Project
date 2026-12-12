@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Identity;
 using Sample.Hosted.Settings;
 
@@ -12,6 +13,15 @@ public class IdentityConfigTests
     {
         var config = new IdentityConfig { InitialSystemAdminEmail = configured };
         config.InitialSystemAdminEmail.Should().Be(expected);
+        if (expected != null)
+        {
+            IsInitialAdminEmail(config, "  operator@example.test  ").Should().BeTrue();
+            IsInitialAdminEmail(config, "other@example.test").Should().BeFalse();
+        }
+        else
+        {
+            IsInitialAdminEmail(config, "operator@example.test").Should().BeFalse();
+        }
     }
 
     [Theory]
@@ -47,9 +57,12 @@ public class IdentityConfigTests
         firstHostOptions.Password.RequiredLength = 32;
         firstHostOptions.User.RequireUniqueEmail = false;
 
-        secondHostOptions.Lockout.MaxFailedAccessAttempts.Should().Be(3);
-        secondHostOptions.Lockout.DefaultLockoutTimeSpan.Should().Be(TimeSpan.FromMinutes(1));
+        secondHostOptions.Lockout.MaxFailedAccessAttempts.Should().Be(5);
+        secondHostOptions.Lockout.DefaultLockoutTimeSpan.Should().Be(TimeSpan.FromMinutes(5));
         secondHostOptions.Password.RequiredLength.Should().Be(IdentitySettings.MinPasswordLength);
         secondHostOptions.User.RequireUniqueEmail.Should().BeTrue();
     }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "IsInitialAdminEmail")]
+    private static extern bool IsInitialAdminEmail(IdentityConfig config, string? email);
 }

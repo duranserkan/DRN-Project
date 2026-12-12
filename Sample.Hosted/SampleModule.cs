@@ -1,10 +1,10 @@
 using DRN.Framework.SharedKernel.Extensions;
-using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Middlewares.ApiErrors;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
 using DRN.Framework.Utils.Settings;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Identity;
 using Sample.Application;
@@ -22,12 +22,13 @@ public static class SampleModule
 {
     public static IServiceCollection AddSampleHostedServices(this IServiceCollection services, IAppSettings settings)
     {
-        var securitySettings = new AppSecuritySettings(settings.Features ?? throw ExceptionFor.Configuration("DrnAppFeatures configuration is required for security settings."));
+        if (settings.Features is null)
+            throw ExceptionFor.Configuration("DrnAppFeatures configuration is required for security settings.");
         services
             .AddSampleInfraServices()
             .AddSampleApplicationServices()
             .Configure<FormOptions>(options => options.MultipartBodyLengthLimit = 1000 * 1024) // size limit
-            .AddConfirmedIdentityApiEndpoints<SampleUser, SampleSignInManager>(Get.Endpoint.User.Identity.RegisterController.ConfirmEmail);
+            .AddDrnIdentity<SampleUser, SampleSignInManager>();
         services.AddOptions<IdentityOptions>().Configure<IdentityConfig>((options, config) =>
         {
             options.SignIn.RequireConfirmedAccount = config.RequireConfirmedAccount;
@@ -40,13 +41,6 @@ public static class SampleModule
         {
             options.PathPrefixes = ["/Api"];
             options.HandleHtmxRequests = true;
-        });
-        services.Configure<DrnPageOptions>(options =>
-        {
-            options.FaviconUrl = "/images/100.jpeg";
-            options.ServerErrorPage = Get.Page.Root.SomethingWentWrong;
-            options.NotFoundPage = Get.Page.Root.NotFound;
-            options.BadRequestPage = Get.Page.Root.BadRequest;
         });
         services.AddAuthorizationBuilder()
             .AddPolicy(Get.Policy.QaApi, policy => policy
@@ -67,10 +61,17 @@ public static class SampleModule
 
         //https://learn.microsoft.com/en-us/aspnet/core/security/data-protection/configuration/overview
         //https://www.nuget.org/packages/Microsoft.AspNetCore.DataProtection.EntityFrameworkCore/
-        services.AddDataProtection()
+        var protection = services.AddDataProtection()
             .PersistKeysToDbContext<DrnDataProtectionContext>()
-            .SetApplicationName(settings.GetAppSpecificName("DataProtection"))
-            .AddKeyManagementOptions(options => options.XmlEncryptor = new SampleXmlEncryptor(securitySettings));
+            .SetApplicationName(settings.GetAppSpecificName("DataProtection"));
+        var thumbprint = settings.GetValue<string>("DataProtection:CertificateThumbprint")?.Trim();
+        if (!string.IsNullOrEmpty(thumbprint))
+            protection.ProtectKeysWithCertificate(thumbprint);
+        else
+        {
+            services.AddOptions<KeyManagementOptions>()
+                .Configure<IAppSecuritySettings>((options, securitySettings) => options.XmlEncryptor = new SampleXmlEncryptor(securitySettings));
+        }
 
         //.AddPersonalDataProtection<>()
         services.AddServicesWithAttributes();

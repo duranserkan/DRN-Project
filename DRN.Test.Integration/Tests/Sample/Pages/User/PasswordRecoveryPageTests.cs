@@ -181,7 +181,7 @@ public partial class PasswordRecoveryPageTests
     [DataInline("/User/Register")]
     [DataInline("/User/ForgotPassword")]
     [DataInline("/System/Setup")]
-    [DataInline("/ResendConfirmationEmail")]
+    [DataInline("/User/ResendConfirmationEmail")]
     public async Task Identity_Page_Exception_Models_Should_Include_The_Buffered_Form(DrnTestContext context, string viewPath)
     {
         var application = await context.ApplicationContext.CreateApplicationAndBindDependenciesAsync<SampleProgram>();

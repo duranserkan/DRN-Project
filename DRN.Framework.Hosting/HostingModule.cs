@@ -38,6 +38,7 @@ public static class HostingModule
         });
         sc.AddLogging();
         sc.AddEndpointsApiExplorer();
+        sc.AddHttpContextAccessor();
 
         sc.AddServicesWithAttributes();
         sc.AddProblemDetails();

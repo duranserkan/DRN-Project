@@ -8,7 +8,7 @@
 }
 
 <form method="post" class="text-start">
-    <p>We'll send you a link to confirm your email before you sign in.</p>
+    <p>Confirm your email, then <a asp-page="@Get.Page.User.ResetPassword">enter the emailed code</a> to choose your password.</p>
     @if (IdentityOptions.Value.SignIn.RequireConfirmedPhoneNumber)
     {
         <p>This site also requires a confirmed phone number to sign in.</p>
@@ -18,16 +18,6 @@
         <input asp-for="Input.Email" class="form-control" type="email" placeholder="name@example.com" autocomplete="email"/>
         <label asp-for="Input.Email"></label>
         <span asp-validation-for="Input.Email" class="text-danger"></span>
-    </div>
-    <div class="form-floating mb-3">
-        <input asp-for="Input.Password" type="password" class="form-control" placeholder="Password" autocomplete="new-password"/>
-        <label asp-for="Input.Password"></label>
-        <span asp-validation-for="Input.Password" class="text-danger"></span>
-    </div>
-    <div class="form-floating mb-3">
-        <input asp-for="Input.ConfirmPassword" type="password" class="form-control" placeholder="Password" autocomplete="new-password"/>
-        <label asp-for="Input.ConfirmPassword"></label>
-        <span asp-validation-for="Input.ConfirmPassword" class="text-danger"></span>
     </div>
     <button type="submit" class="btn btn-primary w-100">Register</button>
 </form>

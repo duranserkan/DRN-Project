@@ -169,11 +169,6 @@ public class InitialSetupTests
                 [requirePhone ? "Input.Email" : "Email"] = submittedEmail,
                 ["__RequestVerificationToken"] = token
             };
-            if (requirePhone)
-            {
-                fields["Input.Password"] = credentials.Password;
-                fields["Input.ConfirmPassword"] = credentials.Password;
-            }
             using var form = new FormUrlEncodedContent(fields);
             using var registered = await client.PostAsync(page, form);
             registered.StatusCode.Should().Be(HttpStatusCode.SeeOther);
@@ -191,18 +186,13 @@ public class InitialSetupTests
         var confirmationLink = await confirmation.Task.WaitAsync(TimeSpan.FromSeconds(10));
         using var confirmed = await client.GetAsync(new Uri(WebUtility.HtmlDecode(confirmationLink)).PathAndQuery);
         confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
-        if (configured)
-        {
-            resetCode.Should().NotBeNullOrEmpty();
-            using var previous = await client.PostAsJsonAsync(loginUrl, login);
-            previous.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-            login = new LoginRequest { Email = credentials.EmailAddress, Password = CredentialsProvider.GenerateCredentials().Password };
-            using var reset = await client.PostAsJsonAsync(identity.PasswordController.Reset.RoutePattern,
-                new ResetPasswordRequest { Email = login.Email, ResetCode = resetCode!, NewPassword = login.Password });
-            reset.StatusCode.Should().Be(HttpStatusCode.OK);
-        }
-        else
-            resetCode.Should().BeNull();
+        resetCode.Should().NotBeNullOrEmpty();
+        using var previous = await client.PostAsJsonAsync(loginUrl, login);
+        previous.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        login = new LoginRequest { Email = credentials.EmailAddress, Password = CredentialsProvider.GenerateCredentials().Password };
+        using var reset = await client.PostAsJsonAsync(identity.PasswordController.Reset.RoutePattern,
+            new ResetPasswordRequest { Email = login.Email, ResetCode = resetCode!, NewPassword = login.Password });
+        reset.StatusCode.Should().Be(HttpStatusCode.OK);
 
         using var scope = app.Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();

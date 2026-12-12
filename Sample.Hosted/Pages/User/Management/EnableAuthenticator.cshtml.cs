@@ -1,6 +1,8 @@
 using System.ComponentModel.DataAnnotations;
+using System.Security.Claims;
 using System.Text;
 using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Hosting.Logging;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth;
 using Flurl;
@@ -13,6 +15,7 @@ using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 namespace Sample.Hosted.Pages.User.Management;
 
 [Authorize(IdentityMfaPolicy.BrowserEnrollment)]
+[ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
 public class EnableAuthenticator(SignInManager<SampleUser> signInManager, UserManager<SampleUser> userManager,
     IOptions<AuthorizationOptions> authorization, AuthenticationClaimConfig claims) : PageModel
 {
@@ -26,6 +29,8 @@ public class EnableAuthenticator(SignInManager<SampleUser> signInManager, UserMa
     [Sensitive(false, Justification = "Recovery code availability flag.")]
     public bool HasRecoveryCodes => RecoveryCodes.Length > 0;
     public bool SetupCompleted { get; private set; }
+    [Sensitive(false, Justification = "Authenticator enrollment status flag.")]
+    public bool AuthenticatorEnabled { get; private set; }
 
     public async Task<IActionResult> OnGetAsync()
     {
@@ -33,7 +38,8 @@ public class EnableAuthenticator(SignInManager<SampleUser> signInManager, UserMa
         if (user == null)
             return this.ReturnLogoutPage();
 
-        if (!await CanManageAsync(user))
+        AuthenticatorEnabled = await userManager.GetTwoFactorEnabledAsync(user);
+        if (!CanManage(AuthenticatorEnabled))
             return Forbid(IdentityConstants.ApplicationScheme);
 
         return await LoadSharedKeyAndQrCodeUriAsync(user);
@@ -45,7 +51,8 @@ public class EnableAuthenticator(SignInManager<SampleUser> signInManager, UserMa
         if (user == null)
             return this.ReturnLogoutPage();
 
-        if (!await CanManageAsync(user))
+        AuthenticatorEnabled = await userManager.GetTwoFactorEnabledAsync(user);
+        if (!CanManage(AuthenticatorEnabled))
             return Forbid(IdentityConstants.ApplicationScheme);
 
         if (!ModelState.IsValid)
@@ -56,30 +63,56 @@ public class EnableAuthenticator(SignInManager<SampleUser> signInManager, UserMa
 
         if (!is2FaTokenValid)
         {
+            await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityFactorChanged, "failed",
+                "setup_verification_failed", LogLevel.Warning, HttpContext);
             ModelState.AddModelError($"{nameof(QrCodeVerify)}.{nameof(QrCodeVerify.Code)}", "Verification code is invalid.");
             return await LoadSharedKeyAndQrCodeUriAsync(user);
         }
 
-        var enableResult = await userManager.SetTwoFactorEnabledAsync(user, true);
+        var enableResult = AuthenticatorEnabled ? IdentityResult.Success : await userManager.SetTwoFactorEnabledAsync(user, true);
         if (!enableResult.Succeeded)
         {
             this.AddIdentityErrors(enableResult, "Unable to enable two-factor authentication. Please try again.");
             return await LoadSharedKeyAndQrCodeUriAsync(user);
         }
+        if (!AuthenticatorEnabled)
+            await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityFactorChanged, "enabled",
+                "authenticator_enabled", LogLevel.Information, HttpContext);
 
-        var recoveryCodes = await userManager.GenerateNewTwoFactorRecoveryCodesAsync(user, 10);
-        RecoveryCodes = recoveryCodes?.ToArray() ?? [];
+        var recoveryCodes = (await userManager.GenerateNewTwoFactorRecoveryCodesAsync(user, 10))?.ToArray();
+        if (recoveryCodes is not { Length: > 0 })
+        {
+            RecoveryCodes = [];
+            await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "failed",
+                "recovery_codes_generation_failed", LogLevel.Warning, HttpContext);
+            if (AuthenticatorEnabled)
+            {
+                ModelState.AddModelError(string.Empty, "Unable to generate recovery codes. Please try again.");
+                return Page();
+            }
+        }
+        else
+        {
+            RecoveryCodes = recoveryCodes;
+            await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "generated",
+                AuthenticatorEnabled ? "recovery_codes_regenerated" : "recovery_codes_generated",
+                LogLevel.Information, HttpContext);
+        }
         SetupCompleted = true;
 
         await signInManager.SignOutAsync();
+        HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity());
+        await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation, "forced",
+            AuthenticatorEnabled ? "recovery_codes_sign_out" : "enrollment_sign_out",
+            LogLevel.Information, HttpContext);
 
         return Page();
     }
 
-    private async Task<bool> CanManageAsync(SampleUser user)
+    private bool CanManage(bool authenticatorEnabled)
     {
         var enforced = MfaAuthorization.IsMfaEnforced(authorization.Value);
-        return IdentityMfaPolicy.CanManage(User, await userManager.GetTwoFactorEnabledAsync(user), enforced, claims);
+        return IdentityMfaPolicy.CanManage(User, authenticatorEnabled, enforced, claims);
     }
 
     public string GenerateQrCodeImageAsBase64()
@@ -94,12 +127,16 @@ public class EnableAuthenticator(SignInManager<SampleUser> signInManager, UserMa
 
     private async Task<IActionResult> LoadSharedKeyAndQrCodeUriAsync(SampleUser user)
     {
+        if (AuthenticatorEnabled) return Page();
+
         var unformattedKey = await userManager.GetAuthenticatorKeyAsync(user);
         if (string.IsNullOrEmpty(unformattedKey))
         {
             var reset = await userManager.ResetAuthenticatorKeyAsync(user);
             if (!reset.Succeeded)
                 return StatusCode(StatusCodes.Status503ServiceUnavailable);
+            await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityFactorChanged, "generated",
+                "shared_key_generated", LogLevel.Information, HttpContext);
 
             unformattedKey = await userManager.GetAuthenticatorKeyAsync(user);
 

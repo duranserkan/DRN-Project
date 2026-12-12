@@ -33,7 +33,7 @@ public class DrnExceptionHandlerTests
             Response = { Body = body, StatusCode = StatusCodes.Status503ServiceUnavailable }
         };
         context.Request.Headers.Accept = "text/html";
-        pageUtils.RenderPageAsync("/Pages/Errors/Server.cshtml", Arg.Any<ServerErrorPageModel>(), context)
+        pageUtils.RenderPageAsync("/Pages/Errors/Server.cshtml", Arg.Any<Action<ServerErrorPageModel>>(), context)
             .Returns(_ => renderingFails
                 ? Task.FromException<string>(new InvalidOperationException("private-render-error"))
                 : Task.FromResult("<h1>Safe error</h1>"));
@@ -53,7 +53,7 @@ public class DrnExceptionHandlerTests
         (await reader.ReadToEndAsync()).Should().Contain(expectHtml ? "Safe error" : "safe-reference")
             .And.NotContain("private-original-error").And.NotContain("private-render-error");
         await pageUtils.Received(page == null ? 0 : 1).RenderPageAsync(
-            Arg.Any<string>(), Arg.Any<ServerErrorPageModel>(), context);
+            Arg.Any<string>(), Arg.Any<Action<ServerErrorPageModel>>(), context);
         await exceptionUtils.DidNotReceive().CreateErrorPageModelAsync(context, exception);
     }
 

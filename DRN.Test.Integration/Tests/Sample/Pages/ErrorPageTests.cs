@@ -248,38 +248,27 @@ public class ErrorPageTests
     }
 
     [Theory]
-    [DataInline("Development", true)]
-    [DataInline("Development", false)]
-    [DataInline("Staging", true)]
-    [DataInline("Staging", false)]
-    [DataInline("Production", true)]
-    [DataInline("Production", false)]
+    [DataInline("Development")]
+    [DataInline("Staging")]
+    [DataInline("Production")]
     public async Task Status_Page_Rendering_Failure_Should_Preserve_Status_And_Use_Redacted_Fallback(
-        DrnTestContext context, string environment, bool missingPage)
+        DrnTestContext context, string environment)
     {
         context.AddToConfiguration("Environment", environment);
         context.AddToConfiguration("AllowedHosts", "localhost");
         var pageUtils = Substitute.For<IPageUtils>();
-        pageUtils.RenderPageAsync(Arg.Any<string>(), Arg.Any<BadRequestPageModel>(), Arg.Any<HttpContext>())
+        pageUtils.RenderPageAsync(Arg.Any<string>(), Arg.Any<Action<BadRequestPageModel>>(), Arg.Any<HttpContext>())
             .Returns(_ => Task.FromException<string>(new InvalidOperationException(SensitiveMessage)));
-        pageUtils.RenderPageAsync(Arg.Any<string>(), Arg.Any<NotFoundPageModel>(), Arg.Any<HttpContext>())
+        pageUtils.RenderPageAsync(Arg.Any<string>(), Arg.Any<Action<NotFoundPageModel>>(), Arg.Any<HttpContext>())
             .Returns(_ => Task.FromException<string>(new InvalidOperationException(SensitiveMessage)));
-        pageUtils.RenderPageAsync(Arg.Any<string>(), Arg.Any<ServerErrorPageModel>(), Arg.Any<HttpContext>())
+        pageUtils.RenderPageAsync(Arg.Any<string>(), Arg.Any<Action<ServerErrorPageModel>>(), Arg.Any<HttpContext>())
             .Returns(_ => Task.FromException<string>(new InvalidOperationException(SensitiveMessage)));
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services =>
             {
                 PageTestHelper.AddStubEmailSender(services);
                 services.Configure<MvcOptions>(options => options.Filters.Add(new ErrorProbeFilter()));
-                if (missingPage)
-                    services.PostConfigure<DrnPageOptions>(options =>
-                    {
-                        options.NotFoundPage = "/Errors/Missing";
-                        options.BadRequestPage = "/Errors/Missing";
-                        options.ServerErrorPage = "/Errors/Missing";
-                    });
-                else
-                    services.AddSingleton(pageUtils);
+                services.AddSingleton(pageUtils);
             }));
         await context.ContainerContext.BindExternalDependenciesAsync();
         using var client = application.CreateClient(new()
@@ -301,15 +290,41 @@ public class ErrorPageTests
                 .Be($"{status} {(int)status} TraceId: error-page-test-reference");
         }
 
-        if (!missingPage)
+        await pageUtils.Received(1).RenderPageAsync(
+            Arg.Any<string>(), Arg.Any<Action<BadRequestPageModel>>(), Arg.Any<HttpContext>());
+        await pageUtils.Received(1).RenderPageAsync(
+            Arg.Any<string>(), Arg.Any<Action<NotFoundPageModel>>(), Arg.Any<HttpContext>());
+        await pageUtils.Received(1).RenderPageAsync(
+            Arg.Any<string>(), Arg.Any<Action<ServerErrorPageModel>>(), Arg.Any<HttpContext>());
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task Missing_Configured_Error_Page_Should_Fail_Fast_At_Startup(DrnTestContext context)
+    {
+        context.AddToConfiguration("Environment", "Production");
+        context.AddToConfiguration("AllowedHosts", "localhost");
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
+            builder.ConfigureServices(services =>
+            {
+                PageTestHelper.AddStubEmailSender(services);
+                services.PostConfigure<DrnPageOptions>(options =>
+                {
+                    options.NotFoundPage = "/Errors/Missing";
+                    options.BadRequestPage = "/Errors/Missing";
+                    options.ServerErrorPage = "/Errors/Missing";
+                });
+            }));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+
+        Action createClient = () => _ = application.CreateClient(new()
         {
-            await pageUtils.Received(1).RenderPageAsync(
-                Arg.Any<string>(), Arg.Any<BadRequestPageModel>(), Arg.Any<HttpContext>());
-            await pageUtils.Received(1).RenderPageAsync(
-                Arg.Any<string>(), Arg.Any<NotFoundPageModel>(), Arg.Any<HttpContext>());
-            await pageUtils.Received(1).RenderPageAsync(
-                Arg.Any<string>(), Arg.Any<ServerErrorPageModel>(), Arg.Any<HttpContext>());
-        }
+            AllowAutoRedirect = false,
+            BaseAddress = new Uri("https://localhost")
+        });
+
+        createClient.Should().Throw<ConfigurationException>()
+            .WithMessage("*'/Errors/Missing'*could not be found*");
     }
 
     private sealed class ErrorProbeFilter : IAsyncPageFilter

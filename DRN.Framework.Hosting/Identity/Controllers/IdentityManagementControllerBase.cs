@@ -2,29 +2,24 @@
 
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Endpoints;
-using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Hosting.Identity.Services;
-using DRN.Framework.Utils.Scope;
+using DRN.Framework.Hosting.Logging;
+using DRN.Framework.SharedKernel.Attributes;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Identity.Controllers;
 
 [ApiController]
 public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
-    where TUser : IdentityUser, new()
+    where TUser : class
 {
-    private readonly SignInManager<TUser> _signInManager;
-    private readonly IIdentityConfirmationService _confirmationService;
-
-    protected IdentityManagementControllerBase()
-    {
-        var sp = ScopeContext.Services;
-        _signInManager = sp.GetRequiredService<SignInManager<TUser>>();
-        _confirmationService = sp.GetRequiredService<IIdentityConfirmationService>();
-    }
+    private SignInManager<TUser> SignInManager => HttpContext.RequestServices.GetRequiredService<SignInManager<TUser>>();
+    private IIdentityConfirmationService ConfirmationService => HttpContext.RequestServices.GetRequiredService<IIdentityConfirmationService>();
 
     [Sensitive(false, Justification = "Email confirmation endpoint descriptor.")]
     public abstract ApiEndpoint EmailEndpoint { get; }
@@ -39,22 +34,27 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
     public virtual async Task<IResult> TwoFactorAuth([FromBody] TwoFactorRequest tfaRequest)
     {
         if (!ModelState.IsValid)
-            return TypedResults.BadRequest();
+            return TypedResults.ValidationProblem(new ValidationProblemDetails(ModelState).Errors);
 
-        var userManager = _signInManager.UserManager;
+        var signInManager = SignInManager;
+        var userManager = signInManager.UserManager;
         if (await userManager.GetUserAsync(User) is not { } user)
             return TypedResults.NotFound();
 
-        // TODO(MFA-01): Require fresh, replay-resistant verification of an enrolled factor
-        // before disabling/replacing it or regenerating recovery codes; preserve the initial enrollment flow.
-        // The factor and its MFA proof must belong to the final authorized account.
         var isTwoFactorEnabled = await userManager.GetTwoFactorEnabledAsync(user);
         var mfaConfig = HttpContext.RequestServices.GetService<AuthenticationClaimConfig>() ?? AuthenticationClaimConfig.Default;
         var enforced = MfaAuthorization.IsMfaEnforced(HttpContext.RequestServices.GetRequiredService<IOptions<AuthorizationOptions>>().Value);
         if (!IdentityMfaPolicy.CanManage(User, isTwoFactorEnabled, enforced, mfaConfig))
             return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
 
-        var error = await UpdateTwoFactorSettingsAsync(userManager, user, tfaRequest);
+        // TODO(MFA-01): Require fresh, replay-resistant verification of an enrolled factor
+        // before disabling/replacing it or regenerating recovery codes; preserve the initial enrollment flow.
+        // The factor and its MFA proof must belong to the final authorized account.
+        var willBeEnabled = !tfaRequest.ResetSharedKey && (tfaRequest.Enable ?? isTwoFactorEnabled);
+        if (tfaRequest.ResetRecoveryCodes && !willBeEnabled)
+            return IdentityApiHelper.CreateValidationProblem("RequiresEnrollment", "Enable the authenticator before generating recovery codes.");
+
+        var error = await UpdateTwoFactorSettingsAsync(signInManager, userManager, user, tfaRequest, isTwoFactorEnabled);
         if (error != null)
             return error;
 
@@ -65,16 +65,42 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
         {
             var recoveryCodesEnumerable = await userManager.GenerateNewTwoFactorRecoveryCodesAsync(user, 10);
             recoveryCodes = recoveryCodesEnumerable?.ToArray();
+            if (recoveryCodes is { Length: > 0 })
+            {
+                await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "generated",
+                    tfaRequest.ResetRecoveryCodes ? "recovery_codes_regenerated" : "recovery_codes_generated",
+                    LogLevel.Information, HttpContext);
+            }
+            else
+            {
+                recoveryCodes = null;
+                await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "failed",
+                    "recovery_codes_generation_failed", LogLevel.Warning, HttpContext);
+                if (tfaRequest.ResetRecoveryCodes)
+                    return IdentityApiHelper.CreateValidationProblem("RecoveryCodeGenerationFailed", "Unable to generate recovery codes.");
+            }
         }
 
         if (tfaRequest.ForgetMachine)
-            await _signInManager.ForgetTwoFactorClientAsync();
-
-        var key = await userManager.GetAuthenticatorKeyAsync(user);
-        if (string.IsNullOrEmpty(key))
         {
-            await userManager.ResetAuthenticatorKeyAsync(user);
+            await signInManager.ForgetTwoFactorClientAsync();
+            await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityFactorChanged,
+                "forgotten", "two_factor_client_forgotten", LogLevel.Information, HttpContext);
+        }
+
+        var enabled = await userManager.GetTwoFactorEnabledAsync(user);
+        string? key = null;
+        if (!enabled)
+        {
             key = await userManager.GetAuthenticatorKeyAsync(user);
+            if (string.IsNullOrEmpty(key))
+            {
+                var reset = await userManager.ResetAuthenticatorKeyAsync(user);
+                if (!reset.Succeeded) return IdentityApiHelper.CreateValidationProblem(reset);
+                await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityFactorChanged,
+                    "generated", "shared_key_generated", LogLevel.Information, HttpContext);
+                key = await userManager.GetAuthenticatorKeyAsync(user);
+            }
 
             if (string.IsNullOrEmpty(key))
                 throw new NotSupportedException("The user manager must produce an authenticator key after reset.");
@@ -82,15 +108,16 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
 
         return TypedResults.Ok(new TwoFactorResponse
         {
-            SharedKey = key,
+            SharedKey = key ?? string.Empty,
             RecoveryCodes = recoveryCodes,
             RecoveryCodesLeft = recoveryCodes?.Length ?? await userManager.CountRecoveryCodesAsync(user),
-            IsTwoFactorEnabled = await userManager.GetTwoFactorEnabledAsync(user),
-            IsMachineRemembered = await _signInManager.IsTwoFactorClientRememberedAsync(user)
+            IsTwoFactorEnabled = enabled,
+            IsMachineRemembered = await signInManager.IsTwoFactorClientRememberedAsync(user)
         });
     }
 
-    private static async Task<IResult?> UpdateTwoFactorSettingsAsync(UserManager<TUser> userManager, TUser user, TwoFactorRequest tfaRequest)
+    private async Task<IResult?> UpdateTwoFactorSettingsAsync(SignInManager<TUser> signInManager, UserManager<TUser> userManager,
+        TUser user, TwoFactorRequest tfaRequest, bool isTwoFactorEnabled)
     {
         if (tfaRequest.Enable == true)
         {
@@ -103,18 +130,101 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
                     "No 2fa token was provided by the request. A valid 2fa token is required to enable 2fa.");
 
             if (!await userManager.VerifyTwoFactorTokenAsync(user, userManager.Options.Tokens.AuthenticatorTokenProvider, tfaRequest.TwoFactorCode))
+            {
+                await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityFactorChanged,
+                    "failed", "setup_verification_failed", LogLevel.Warning, HttpContext);
                 return IdentityApiHelper.CreateValidationProblem("InvalidTwoFactorCode",
                     "The 2fa token provided by the request was invalid. A valid 2fa token is required to enable 2fa.");
+            }
 
-            await userManager.SetTwoFactorEnabledAsync(user, true);
+            if (!isTwoFactorEnabled)
+            {
+                var enable = await userManager.SetTwoFactorEnabledAsync(user, true);
+                if (!enable.Succeeded) return IdentityApiHelper.CreateValidationProblem(enable);
+                await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityFactorChanged,
+                    "enabled", "authenticator_enabled", LogLevel.Information, HttpContext);
+            }
         }
         else if (tfaRequest.Enable == false || tfaRequest.ResetSharedKey)
-            await userManager.SetTwoFactorEnabledAsync(user, false);
+        {
+            var reset = await DisableTwoFactorAsync(userManager, user);
+            if (!reset.Succeeded) return IdentityApiHelper.CreateValidationProblem(reset);
+            await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityFactorChanged,
+                tfaRequest.ResetSharedKey ? "reset" : "disabled",
+                tfaRequest.ResetSharedKey ? "shared_key_reset" : "authenticator_disabled",
+                LogLevel.Warning, HttpContext);
 
-        if (tfaRequest.ResetSharedKey)
-            await userManager.ResetAuthenticatorKeyAsync(user);
+            if (isTwoFactorEnabled && await ShouldSignOutApplicationCookieAsync(userManager, user))
+            {
+                await signInManager.SignOutAsync();
+                await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation,
+                    "forced", "two_factor_disabled_sign_out", LogLevel.Warning, HttpContext);
+            }
+        }
 
         return null;
+    }
+
+    private async Task<bool> ShouldSignOutApplicationCookieAsync(UserManager<TUser> userManager, TUser user)
+    {
+        var authService = HttpContext.RequestServices?.GetService<IAuthenticationService>();
+        if (authService == null)
+            return false;
+
+        var schemes = HttpContext.RequestServices?.GetService<IAuthenticationSchemeProvider>();
+        if (schemes == null || await schemes.GetSchemeAsync(IdentityConstants.BearerScheme) != null)
+        {
+            var bearer = await authService.AuthenticateAsync(HttpContext, IdentityConstants.BearerScheme);
+            if (bearer?.Succeeded == true)
+                return false;
+        }
+
+        if (schemes == null || await schemes.GetSchemeAsync(IdentityConstants.ApplicationScheme) != null)
+        {
+            var cookie = await authService.AuthenticateAsync(HttpContext, IdentityConstants.ApplicationScheme);
+            if (cookie is not { Succeeded: true, Principal: not null })
+                return false;
+
+            var currentUserId = await userManager.GetUserIdAsync(user);
+            var cookieUserId = userManager.GetUserId(cookie.Principal);
+            return !string.IsNullOrEmpty(currentUserId) &&
+                   string.Equals(currentUserId, cookieUserId, StringComparison.Ordinal);
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Disables two-factor authentication, clears stored recovery codes, and resets the authenticator key through <see cref="UserManager{TUser}"/>.
+    /// </summary>
+    protected virtual async Task<IdentityResult> DisableTwoFactorAsync(UserManager<TUser> userManager, TUser user)
+    {
+        var store = HttpContext.RequestServices?.GetService<IUserStore<TUser>>();
+        if (store is IUserAuthenticatorKeyStore<TUser> authKeyStore)
+        {
+            await authKeyStore.SetAuthenticatorKeyAsync(user, userManager.GenerateNewAuthenticatorKey(), HttpContext.RequestAborted);
+            if (store is IUserTwoFactorRecoveryCodeStore<TUser> recoveryStore)
+                await recoveryStore.ReplaceCodesAsync(user, [], HttpContext.RequestAborted);
+
+            return await userManager.SetTwoFactorEnabledAsync(user, false);
+        }
+
+        var resetKey = await userManager.ResetAuthenticatorKeyAsync(user);
+        if (!resetKey.Succeeded)
+            return resetKey;
+
+        if (userManager.SupportsUserTwoFactorRecoveryCodes)
+        {
+            var cleared = await userManager.GenerateNewTwoFactorRecoveryCodesAsync(user, 0);
+            if (cleared == null)
+                return IdentityResult.Failed(new IdentityError
+                {
+                    Code = "RecoveryCodeClearFailed",
+                    Description = "Unable to clear two-factor recovery codes."
+                });
+        }
+
+        return await userManager.SetTwoFactorEnabledAsync(user, false);
     }
 
     [HttpGet(nameof(GetInfo))]
@@ -123,7 +233,7 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     public virtual async Task<IResult> GetInfo()
     {
-        var userManager = _signInManager.UserManager;
+        var userManager = SignInManager.UserManager;
         if (await userManager.GetUserAsync(User) is not { } user)
             return TypedResults.NotFound();
 
@@ -137,9 +247,10 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
     public virtual async Task<IResult> PostInfo([FromBody] InfoRequest infoRequest)
     {
         if (!ModelState.IsValid)
-            return TypedResults.BadRequest();
+            return TypedResults.ValidationProblem(new ValidationProblemDetails(ModelState).Errors);
 
-        var userManager = _signInManager.UserManager;
+        var signInManager = SignInManager;
+        var userManager = signInManager.UserManager;
         if (await userManager.GetUserAsync(User) is not { } user)
         {
             return TypedResults.NotFound();
@@ -163,6 +274,8 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
             {
                 return IdentityApiHelper.CreateValidationProblem(changePasswordResult);
             }
+            await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation,
+                "completed", "password_changed", LogLevel.Information, HttpContext);
         }
 
         if (!string.IsNullOrEmpty(infoRequest.NewEmail))
@@ -170,7 +283,11 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
             var email = await userManager.GetEmailAsync(user);
 
             if (email != infoRequest.NewEmail && await CanSendEmailChangeAsync(infoRequest.NewEmail))
-                await _confirmationService.SendConfirmationEmailAsync(user, userManager, HttpContext, EmailEndpoint, infoRequest.NewEmail, isChange: true);
+            {
+                await ConfirmationService.SendConfirmationEmailAsync(user, userManager, HttpContext, EmailEndpoint, infoRequest.NewEmail, isChange: true);
+                await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation,
+                    "initiated", "email_change_requested", LogLevel.Information, HttpContext);
+            }
         }
 
         return TypedResults.Ok(await IdentityApiHelper.CreateInfoResponseAsync(user, userManager));

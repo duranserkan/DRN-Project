@@ -8,6 +8,11 @@ using Sample.Hosted.Settings;
 
 namespace Sample.Hosted.Identity;
 
+internal readonly record struct RegistrationResult(IdentityResult IdentityResult, bool QueueUnavailable = false)
+{
+    internal bool Succeeded => !QueueUnavailable && IdentityResult.Succeeded;
+}
+
 [Scoped<InitialAdminRegistration>]
 public sealed class InitialAdminRegistration(IdentityConfig config, IUserAdminRepository admins, UserManager<SampleUser> users,
     IEmailSender<SampleUser> sender)
@@ -21,46 +26,31 @@ public sealed class InitialAdminRegistration(IdentityConfig config, IUserAdminRe
     internal async Task<bool> IsReservedAsync(string? email, CancellationToken cancellationToken) =>
         config.IsInitialAdminEmail(email) && !await admins.IsInitialSetupCompleteAsync(cancellationToken);
 
-    internal async Task<IdentityResult> RegisterAsync(HttpContext context, string email, string password)
+    internal async Task<RegistrationResult> RegisterAsync(HttpContext context, string email)
     {
         if (!IdentityApiHelper.IsValidEmail(email))
-            return IdentityResult.Failed(users.ErrorDescriber.InvalidEmail(email));
+            return new(IdentityResult.Failed(users.ErrorDescriber.InvalidEmail(email)));
 
-        IdentityEmailDelivery.ReserveCallerAdmission(context);
+        if (IdentityEmailDelivery.ReserveCallerAdmission(context) == IdentityEmailAdmission.QueueUnavailable)
+            return new(IdentityResult.Failed(), QueueUnavailable: true);
+
+        if (await IsReservedAsync(email, context.RequestAborted) && await TrySendInstructionsAsync(context, email))
+            return new(IdentityResult.Success);
+
         var user = new SampleUser { UserName = email, Email = email };
-        if (await IsReservedAsync(email, context.RequestAborted))
-        {
-            var validation = await ValidatePasswordAsync(user, password);
-            if (!validation.Succeeded) return validation;
-            if (await TrySendInstructionsAsync(context, email)) return IdentityResult.Success;
-        }
-
-        var created = await admins.CreateRegistrationAsync(user, password, context.RequestAborted);
+        var created = await admins.CreateRegistrationAsync(user, context.RequestAborted);
         if (!created.Succeeded)
         {
             var duplicate = created.Errors.Any() && created.Errors.All(error =>
                 error.Code == nameof(IdentityErrorDescriber.DuplicateEmail) || error.Code == nameof(IdentityErrorDescriber.DuplicateUserName));
-            return duplicate ? IdentityResult.Success : created;
+            return new(duplicate ? IdentityResult.Success : created);
         }
 
         var recipient = await users.GetEmailAsync(user);
         if (string.IsNullOrEmpty(recipient))
-            return IdentityResult.Failed(new IdentityError { Code = "MissingEmail", Description = "Users must have an email." });
+            return new(IdentityResult.Failed(new IdentityError { Code = "MissingEmail", Description = "Users must have an email." }));
         QueueInstructions(context, recipient, passwordReset: false);
-        return IdentityResult.Success;
-    }
-
-    private async Task<IdentityResult> ValidatePasswordAsync(SampleUser candidate, string password)
-    {
-        List<IdentityError>? errors = null;
-        foreach (var validator in users.PasswordValidators)
-        {
-            var result = await validator.ValidateAsync(users, candidate, password);
-            if (result.Succeeded) continue;
-            errors ??= [];
-            errors.AddRange(result.Errors);
-        }
-        return errors == null ? IdentityResult.Success : IdentityResult.Failed([.. errors]);
+        return new(IdentityResult.Success);
     }
 
     internal async Task<bool> TrySendInstructionsAsync(HttpContext context, string email)
@@ -125,13 +115,23 @@ public sealed class InitialAdminRegistration(IdentityConfig config, IUserAdminRe
             return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
 
         if (await users.IsEmailConfirmedAsync(user)) return null;
-        var email = await users.GetEmailAsync(user);
-        // The legacy setup could grant the role before confirmation and the migration preserves that existing membership.
-        if (!await IsReservedAsync(email, context.RequestAborted) && !await users.IsInRoleAsync(user, UserRoles.SystemAdmin)) return null;
-        if (changingEmail || email == null) return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
-        var result = await admins.ConfirmInitialUserAsync(user, code, context.RequestAborted);
+        if (changingEmail || await users.GetEmailAsync(user) == null)
+            return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
+        var result = await admins.ConfirmRegistrationAsync(user, code, context.RequestAborted);
         if (result.Succeeded)
-            await IdentityPasswordRecovery.SendCodeAsync(context, users, sender, email);
+        {
+            try
+            {
+                await IdentityPasswordRecovery.SendCodeAsync(context, users, sender, user);
+            }
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested ||
+                context.RequestServices?.GetService<IHostApplicationLifetime>()?.ApplicationStopping.IsCancellationRequested == true)
+            {
+                // Email confirmation has already committed; do not turn a post-commit disconnect or host shutdown into a 500 failure.
+                RecordFailure(context, "PasswordReset",
+                    context.RequestAborted.IsCancellationRequested ? "ClientDisconnected" : "HostStopping");
+            }
+        }
         return result;
     }
 }

@@ -2,12 +2,14 @@ using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Services;
+using DRN.Framework.Hosting.Logging;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
+using IdentitySignInResult = Microsoft.AspNetCore.Identity.SignInResult;
 using Sample.Hosted.Extensions;
 
 namespace Sample.Hosted.Pages.User;
@@ -42,7 +44,7 @@ public class LoginModel(
 
         var user = await userManager.FindByEmailAsync(Input.Email);
         if (user == null)
-            return ReturnInvalidAttempt();
+            return await FailLoginAsync(user: null, "Password", "unknown_account");
 
         if (!await signInManager.CanSignInAsync(user))
             return await HandleDisallowedSignInAsync(user);
@@ -55,9 +57,9 @@ public class LoginModel(
         if (result.IsLockedOut)
             return RedirectToPage(Get.Page.User.Lockout);
         if (result.Succeeded)
-            return await CompletePasswordLoginAsync(enforceMfa);
+            return await CompletePasswordLoginAsync(user, enforceMfa);
         if (!result.RequiresTwoFactor)
-            return ReturnInvalidAttempt();
+            return await FailLoginAsync(user, result);
 
         await signInManager.SignInAsync(user, PageModelExtensions.CreatePartialMfaCookieProperties(timeProvider), MfaClaimValues.MfaInProgress);
 
@@ -71,17 +73,20 @@ public class LoginModel(
         if (passwordCheck.IsLockedOut)
             return RedirectToPage(Get.Page.User.Lockout);
         if (!passwordCheck.Succeeded)
-            return ReturnInvalidAttempt();
+            return await FailLoginAsync(user, passwordCheck);
 
         return await this.RedirectToEnableAuthenticator(signInManager, user, timeProvider);
     }
 
-    private async Task<IActionResult> CompletePasswordLoginAsync(bool enforceMfa)
+    private async Task<IActionResult> CompletePasswordLoginAsync(SampleUser user, bool enforceMfa)
     {
         if (!enforceMfa)
             return Url.IsLocalUrl(Input.ReturnUrl) ? LocalRedirect(Input.ReturnUrl) : RedirectToPage(Get.Page.Root.Home);
 
+        await signInManager.LogSignInFailureAsync(user, "TwoFactor", "mfa_required", HttpContext);
         await signInManager.SignOutAsync();
+        await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation, "forced",
+            "mfa_required_sign_out", LogLevel.Warning, HttpContext);
         HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity());
         return ReturnInvalidAttempt();
     }
@@ -100,11 +105,13 @@ public class LoginModel(
     private async Task<IActionResult> HandleDisallowedSignInAsync(SampleUser user)
     {
         if (await userManager.IsLockedOutAsync(user))
-            return RedirectToPage(Get.Page.User.Lockout);
+            return await RedirectToLockoutAsync(user);
 
         var passwordValid = await userManager.CheckPasswordAsync(user, Input.Password);
         if (!passwordValid)
             return await RecordInvalidPasswordAsync(user);
+
+        await signInManager.LogSignInFailureAsync(user, "Password", "not_allowed", HttpContext);
 
         var signIn = signInManager.Options.SignIn;
         List<string> missingConfirmations = [];
@@ -153,10 +160,30 @@ public class LoginModel(
         {
             var failed = await userManager.AccessFailedAsync(user);
             if (failed.Succeeded && await userManager.IsLockedOutAsync(user))
-                return RedirectToPage(Get.Page.User.Lockout);
+                return await RedirectToLockoutAsync(user);
         }
 
+        return await FailLoginAsync(user, "Password", "invalid_credentials");
+    }
+
+    private async Task<IActionResult> FailLoginAsync(SampleUser? user, string stage, string reason)
+    {
+        await signInManager.LogSignInFailureAsync(user, stage, reason, HttpContext);
         return ReturnInvalidAttempt();
+    }
+
+    private async Task<IActionResult> FailLoginAsync(SampleUser user, IdentitySignInResult result)
+    {
+        if (signInManager is not DrnSignInManager<SampleUser>)
+            await signInManager.LogSignInResultFailureAsync(user, "Password", result, HttpContext);
+        return ReturnInvalidAttempt();
+    }
+
+    private async Task<IActionResult> RedirectToLockoutAsync(SampleUser user)
+    {
+        await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityAccountLockedOut,
+            "locked_out", "account_locked_out", LogLevel.Warning, HttpContext);
+        return RedirectToPage(Get.Page.User.Lockout);
     }
 
     private PageResult ReturnInvalidAttempt()

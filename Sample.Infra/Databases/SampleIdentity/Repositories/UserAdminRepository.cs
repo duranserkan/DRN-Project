@@ -1,5 +1,6 @@
 using DRN.Framework.Utils.DependencyInjection.Attributes;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using Sample.Domain.SampleIdentity.Users;
 
@@ -14,12 +15,12 @@ public class UserAdminRepository(UserManager<SampleUser> userManager, RoleManage
     public Task<bool> IsInitialSetupCompleteAsync(CancellationToken cancellationToken = default) =>
         identityContext.Set<InitialAdminSetup>().AnyAsync(cancellationToken);
 
-    public async Task<IdentityResult> CreateRegistrationAsync(SampleUser user, string password, CancellationToken cancellationToken = default)
+    public async Task<IdentityResult> CreateRegistrationAsync(SampleUser user, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            return await userManager.CreateAsync(user, password);
+            return await userManager.CreateAsync(user);
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException
                { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "UserNameIndex", TableName: "users" })
@@ -37,7 +38,8 @@ public class UserAdminRepository(UserManager<SampleUser> userManager, RoleManage
         await using var transaction = await identityContext.Database.BeginTransactionAsync(cancellationToken);
         await LockSetupAsync(cancellationToken);
         if (await IsInitialSetupCompleteAsync(cancellationToken)) return null;
-        if (await userManager.FindByEmailAsync(email) is { } existing) return existing;
+        var existing = await userManager.FindByEmailAsync(email) ?? await userManager.FindByNameAsync(email);
+        if (existing != null) return existing;
 
         var user = new SampleUser { UserName = email, Email = email };
         EnsureSucceeded(await userManager.CreateAsync(user));
@@ -45,45 +47,129 @@ public class UserAdminRepository(UserManager<SampleUser> userManager, RoleManage
         return user;
     }
 
-    public async Task<IdentityResult> ConfirmInitialUserAsync(SampleUser user, string code, CancellationToken cancellationToken = default)
+    public async Task<IdentityResult> ConfirmRegistrationAsync(SampleUser user, string code, CancellationToken cancellationToken = default)
     {
+        if (await userManager.IsEmailConfirmedAsync(user))
+            return IdentityResult.Failed(userManager.ErrorDescriber.InvalidToken());
+
         await using var transaction = await identityContext.Database.BeginTransactionAsync(cancellationToken);
-        await LockSetupAsync(cancellationToken);
-        var clearCredentials = !await userManager.IsEmailConfirmedAsync(user) &&
-                               (!await IsInitialSetupCompleteAsync(cancellationToken) || await userManager.IsInRoleAsync(user, UserRoles.SystemAdmin));
-        // Identity checks the token and the store concurrency stamp before accepting the address.
-        var confirmed = await userManager.ConfirmEmailAsync(user, code);
-        if (!confirmed.Succeeded) return confirmed;
-        if (clearCredentials)
+        try
         {
-            var cleared = await ClearUnconfirmedCredentialsAsync(user, cancellationToken);
-            if (!cleared.Succeeded) return cleared;
+            // Identity checks the token and the store concurrency stamp before accepting the address.
+            var confirmed = await userManager.ConfirmEmailAsync(user, code);
+            if (!confirmed.Succeeded)
+            {
+                await RollbackAndResetStateAsync(transaction, user, reloadUser: true);
+                return confirmed;
+            }
+
+            var finalized = await HasUnconfirmedCredentialsAsync(user, cancellationToken)
+                ? await ClearUnconfirmedCredentialsAsync(user, cancellationToken)
+                : await userManager.UpdateSecurityStampAsync(user);
+            if (!finalized.Succeeded)
+            {
+                await RollbackAndResetStateAsync(transaction, user, reloadUser: true);
+                return finalized;
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            return IdentityResult.Success;
         }
-        await transaction.CommitAsync(cancellationToken);
-        return IdentityResult.Success;
+        catch (Exception)
+        {
+            await RollbackAndResetStateAsync(transaction, user, reloadUser: false);
+            throw;
+        }
     }
+
+    private async Task<bool> HasUnconfirmedCredentialsAsync(SampleUser user, CancellationToken cancellationToken) =>
+        user.PasswordHash != null ||
+        user.TwoFactorEnabled ||
+        user.PhoneNumber != null ||
+        user.PhoneNumberConfirmed ||
+        await identityContext.UserRoles.AnyAsync(role => role.UserId == user.Id, cancellationToken) ||
+        await identityContext.UserClaims.AnyAsync(
+            claim => claim.UserId == user.Id && claim.ClaimType != UserClaims.InitialAdminCredentialGeneration, cancellationToken) ||
+        await identityContext.UserTokens.AnyAsync(token => token.UserId == user.Id, cancellationToken) ||
+        await identityContext.UserLogins.AnyAsync(login => login.UserId == user.Id, cancellationToken) ||
+        await identityContext.UserPasskeys.AnyAsync(passkey => passkey.UserId == user.Id, cancellationToken);
 
     private async Task<IdentityResult> ClearUnconfirmedCredentialsAsync(SampleUser user, CancellationToken cancellationToken)
     {
+        user.PasswordHash = null;
         user.TwoFactorEnabled = false;
         user.PhoneNumber = null;
         user.PhoneNumberConfirmed = false;
-        var cleared = await userManager.RemovePasswordAsync(user);
+        var cleared = await userManager.UpdateSecurityStampAsync(user);
         if (!cleared.Succeeded) return cleared;
         await identityContext.UserTokens.Where(token => token.UserId == user.Id).ExecuteDeleteAsync(cancellationToken);
         await identityContext.UserLogins.Where(login => login.UserId == user.Id).ExecuteDeleteAsync(cancellationToken);
-        if (identityContext.Model.FindEntityType(typeof(IdentityUserPasskey<string>)) != null)
-            await identityContext.UserPasskeys.Where(passkey => passkey.UserId == user.Id).ExecuteDeleteAsync(cancellationToken);
+        await identityContext.UserPasskeys.Where(passkey => passkey.UserId == user.Id).ExecuteDeleteAsync(cancellationToken);
 
-        // Older deployments could issue tickets to unconfirmed users. The new generation survives normal MFA enrollment.
-        await identityContext.UserClaims.Where(claim => claim.UserId == user.Id && claim.ClaimType == UserClaims.InitialAdminCredentialGeneration)
-            .ExecuteDeleteAsync(cancellationToken);
+        // Older deployments could issue tickets to unconfirmed users. Clear unconfirmed claims and rotate the generation
+        // while preserving existing UserRoles for legacy unconfirmed SystemAdmin upgrades.
+        await identityContext.UserClaims.Where(claim => claim.UserId == user.Id).ExecuteDeleteAsync(cancellationToken);
+        DetachTrackedAuthEntries(user.Id);
         identityContext.UserClaims.Add(new IdentityUserClaim<string>
         {
             UserId = user.Id, ClaimType = UserClaims.InitialAdminCredentialGeneration, ClaimValue = Guid.NewGuid().ToString("N")
         });
         await identityContext.SaveChangesAsync(cancellationToken);
         return IdentityResult.Success;
+    }
+
+    private async Task RollbackAndResetStateAsync(IDbContextTransaction transaction, SampleUser user, bool reloadUser)
+    {
+        try
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            // Keep the primary failure intact if rollback fails on a broken connection.
+            reloadUser = false;
+        }
+
+        DetachTrackedAuthEntries(user.Id);
+
+        var userEntry = identityContext.Entry(user);
+        if (userEntry.State == EntityState.Detached)
+            return;
+
+        if (reloadUser)
+        {
+            try
+            {
+                await userEntry.ReloadAsync(CancellationToken.None);
+                return;
+            }
+            catch (Exception)
+            {
+                // Fall back to detaching so callers do not observe uncommitted edits.
+            }
+        }
+
+        userEntry.State = EntityState.Detached;
+    }
+
+    private void DetachTrackedAuthEntries(string userId)
+    {
+        foreach (var entry in identityContext.ChangeTracker.Entries<IdentityUserToken<string>>()
+                     .Where(entry => entry.Entity.UserId == userId)
+                     .ToArray())
+            entry.State = EntityState.Detached;
+        foreach (var entry in identityContext.ChangeTracker.Entries<IdentityUserLogin<string>>()
+                     .Where(entry => entry.Entity.UserId == userId)
+                     .ToArray())
+            entry.State = EntityState.Detached;
+        foreach (var entry in identityContext.ChangeTracker.Entries<IdentityUserClaim<string>>()
+                     .Where(entry => entry.Entity.UserId == userId)
+                     .ToArray())
+            entry.State = EntityState.Detached;
+        foreach (var entry in identityContext.ChangeTracker.Entries<IdentityUserPasskey<string>>()
+                     .Where(entry => entry.Entity.UserId == userId)
+                     .ToArray())
+            entry.State = EntityState.Detached;
     }
 
     public async Task<bool> IsCredentialCurrentAsync(SampleUser user, string? generation, CancellationToken cancellationToken = default) =>
