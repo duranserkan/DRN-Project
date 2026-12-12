@@ -1,5 +1,7 @@
 using DRN.Framework.Hosting.Controllers;
 using DRN.Framework.Hosting.DrnProgram;
+using DRN.Framework.Hosting.DrnProgram.Configurators;
+using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.Hosting.Middlewares.ApiErrors;
 using DRN.Framework.SharedKernel.Json;
 using DRN.Framework.Utils.DependencyInjection;
@@ -17,6 +19,17 @@ public static class HostingModule
         //https://learn.microsoft.com/en-us/dotnet/core/extensions/options
         sc.Configure<HostOptions>(configuration.GetSection("HostOptions"));
         sc.AddOptions<DrnPageOptions>()
+            .Configure<IServiceProvider>((pages, services) =>
+                pages.MfaRedirection.CookiePaths = new(() => DrnSecurityConfigurator.GetApplicationCookiePaths(services)))
+            // DrnProgramBase validates discovered destinations once routing has been finalized.
+            .Validate(options => !options.MfaRedirection.Enabled || options.MfaRedirection.DiscoveredRoutes != null || options.MfaRedirection.HasMfaDestinations,
+                MfaRedirectionConfig.MissingDestinationsMessage)
+            .Validate(options => !options.MfaRedirection.Enabled || options.MfaRedirection.HasAccountPaths,
+                MfaRedirectionConfig.MissingPathsMessage)
+            .Validate(options => options.AppPages != null && options.AppPages.All(DrnPageOptions.IsValidAppPage),
+                "AppPages must contain application paths such as / or /Dashboard, without a query or fragment.")
+            .Validate(options => !options.MfaRedirection.Enabled || options.MfaRedirection.GetRedirectPaths(options.AppPages ?? []).Any(),
+                "MfaRedirection requires at least one path in AppPages other than login and logout.")
             .Validate(options => DrnPageOptions.IsValidFaviconUrl(options.FaviconUrl),
                 "FaviconUrl must be an application-root-relative asset path, such as /images/icon.svg, or null.")
             .Validate(options => DrnPageOptions.IsValidPageName(options.BadRequestPage),

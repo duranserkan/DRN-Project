@@ -1,6 +1,6 @@
 using System.Net.Http.Json;
 using System.Xml.Linq;
-using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Test.Integration.Tests.Sample.Controller.Helpers;
@@ -22,7 +22,7 @@ public class MailpitIdentityDeliveryTests
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
         {
             if (redirectOnSuccess)
-                services.Configure<IdentityConfirmationOptions>(options => options.SuccessRedirectUrl = Get.Page.User.Login);
+                services.Configure<DrnPageOptions>(options => options.Confirmation.SuccessRedirectUrl = Get.Page.User.Login);
         }));
         await context.ContainerContext.BindExternalDependenciesAsync();
         application.Server.PreserveExecutionContext = true;

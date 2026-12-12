@@ -19,7 +19,7 @@ namespace DRN.Framework.Hosting.Identity.Controllers;
 
 internal static class IdentityLoginDefaults
 {
-    public const string PasswordStage = "Password";
+    public const string PrimaryFactorStage = "Password";
     public const string InvalidLoginMessage = "Invalid email or password.";
     public const int MaxRecoveryCodeLength = 64;
     public static readonly TimeSpan MfaSetupCredentialLifetime = TimeSpan.FromMinutes(5);
@@ -58,7 +58,7 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
         var user = await FindAccountAsync(signInManager.UserManager, login.Email, isMfaEnforced);
         if (user == null)
         {
-            await signInManager.LogSignInFailureAsync(user: null, IdentityLoginDefaults.PasswordStage, "unknown_account", HttpContext);
+            await signInManager.LogSignInFailureAsync(user: null, IdentityLoginDefaults.PrimaryFactorStage, "unknown_account", HttpContext);
             return InvalidLogin();
         }
 
@@ -75,7 +75,7 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
         if (!result.Succeeded)
         {
             if (signInManager is not DrnSignInManager<TUser>)
-                await signInManager.LogSignInResultFailureAsync(user, IdentityLoginDefaults.PasswordStage, result, HttpContext);
+                await signInManager.LogSignInResultFailureAsync(user, IdentityLoginDefaults.PrimaryFactorStage, result, HttpContext);
             return InvalidLogin();
         }
 
@@ -90,7 +90,7 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
             HttpContext.RequestServices?.GetService<IAuthenticationService>() is { } authenticationService &&
             await CanSignOutApplicationSchemeAsync())
             await authenticationService.SignOutAsync(HttpContext, IdentityConstants.ApplicationScheme, properties: null);
-        await signInManager.LogSignInFailureAsync(user, IdentityLoginDefaults.PasswordStage, "mfa_required", HttpContext);
+        await signInManager.LogSignInFailureAsync(user, IdentityLoginDefaults.PrimaryFactorStage, "mfa_required", HttpContext);
         return InvalidLogin();
     }
 
@@ -109,12 +109,12 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
 
         if ((await manager.UserManager.GetValidTwoFactorProvidersAsync(user)).Count == 0)
         {
-            await manager.LogSignInFailureAsync(user, IdentityLoginDefaults.PasswordStage, "not_allowed", HttpContext);
+            await manager.LogSignInFailureAsync(user, IdentityLoginDefaults.PrimaryFactorStage, "not_allowed", HttpContext);
             return InvalidLogin();
         }
         if (!await manager.IsTwoFactorClientRememberedAsync(user)) return null;
         await manager.ForgetTwoFactorClientAsync();
-        await manager.LogSignInFailureAsync(user, IdentityLoginDefaults.PasswordStage, "mfa_required", HttpContext);
+        await manager.LogSignInFailureAsync(user, IdentityLoginDefaults.PrimaryFactorStage, "mfa_required", HttpContext);
         return InvalidLogin();
     }
 
@@ -170,7 +170,7 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
         if (!passwordCheck.Succeeded)
         {
             if (signInManager is not DrnSignInManager<TUser>)
-                await signInManager.LogSignInResultFailureAsync(user, IdentityLoginDefaults.PasswordStage, passwordCheck, HttpContext);
+                await signInManager.LogSignInResultFailureAsync(user, IdentityLoginDefaults.PrimaryFactorStage, passwordCheck, HttpContext);
             return InvalidLogin();
         }
 

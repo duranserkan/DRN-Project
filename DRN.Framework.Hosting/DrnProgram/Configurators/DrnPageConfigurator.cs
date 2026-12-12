@@ -1,0 +1,201 @@
+using System.Reflection;
+using DRN.Framework.Hosting.Endpoints;
+using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Hosting.Middlewares;
+using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
+using DRN.Framework.SharedKernel;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.AspNetCore.Mvc.Razor;
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
+using Microsoft.Extensions.Options;
+
+namespace DRN.Framework.Hosting.DrnProgram.Configurators;
+
+internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigureOptions<DrnPageOptions>
+{
+    private readonly Lazy<DrnPageOptions> _defaults = new(() => DiscoverDefaults(provider));
+
+    internal static void Register<TProgram>(IServiceCollection services, Action<DrnPageOptions> configure)
+    {
+        var collection = typeof(TProgram).Assembly.GetCustomAttribute<HostedPagesAttribute<TProgram>>();
+        if (collection != null)
+        {
+            var paths = collection.Pages;
+            services.Configure<DrnPageOptions>(options => options.AppPages = paths);
+        }
+
+        services.AddSingleton<IConfigureOptions<DrnPageOptions>, DrnPageConfigurator>();
+        services.Configure(configure);
+    }
+
+    public void Configure(DrnPageOptions options) => options.UseDefaults(_defaults.Value);
+
+    private static DrnPageOptions DiscoverDefaults(IServiceProvider services)
+    {
+        var defaults = new DrnPageOptions();
+        var mvc = services.GetService<IActionDescriptorCollectionProvider>();
+        var descriptors = mvc?.ActionDescriptors.Items.OfType<PageActionDescriptor>() ?? [];
+        Resolve(services, defaults, descriptors.Select(page => (page, GetTemplate(page))), mapped: null);
+        return defaults;
+    }
+
+    internal static PageEndpoint[] ResolvePages(IServiceProvider services, IReadOnlyList<Endpoint> endpoints)
+    {
+        var mappedPages = PageEndpoint.Collect(endpoints);
+        var pages = services.GetService<IOptions<DrnPageOptions>>()?.Value;
+        if (pages == null) return mappedPages;
+
+        var routes = mappedPages.SelectMany(page => page.Endpoints.Select(route => (page.ActionDescriptor, GetTemplate(route))));
+        Resolve(services, pages, routes, endpoints);
+        if (pages.MfaRedirection.Enabled && !pages.MfaRedirection.HasMfaDestinations)
+            throw new ConfigurationException(MfaRedirectionConfig.MissingDestinationsMessage);
+        return mappedPages;
+    }
+
+    private static string? GetTemplate(PageActionDescriptor page) =>
+        page.AttributeRouteInfo is { SuppressLinkGeneration: false, SuppressPathMatching: false } route ? route.Template : null;
+
+    private static string? GetTemplate(RouteEndpoint route) =>
+        route.Metadata.GetMetadata<ISuppressLinkGenerationMetadata>()?.SuppressLinkGeneration == true || !MatchesGet(route)
+            ? null : route.RoutePattern.RawText;
+
+    private static bool MatchesGet(RouteEndpoint route) =>
+        route.Metadata.GetMetadata<ISuppressMatchingMetadata>()?.SuppressMatching != true &&
+        (route.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods is not { Count: > 0 } methods ||
+         methods.Contains(HttpMethods.Get, StringComparer.OrdinalIgnoreCase));
+
+    private static void Resolve(IServiceProvider services, DrnPageOptions pages,
+        IEnumerable<(PageActionDescriptor Page, string? Template)> routes, IReadOnlyList<Endpoint>? mapped)
+    {
+        var selections = new List<(string Option, RazorPageSelection Page, Type Model)>
+        {
+            (nameof(pages.BadRequestPage), pages.BadRequest, typeof(BadRequestPageModel)),
+            (nameof(pages.NotFoundPage), pages.NotFound, typeof(NotFoundPageModel)),
+            (nameof(pages.ServerErrorPage), pages.ServerError, typeof(ServerErrorPageModel))
+        };
+
+        // Resolving the view service here would recursively request the page options being configured.
+        if (services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(IdentityConfirmationViews)))
+            selections.Add(($"{nameof(pages.Confirmation)}.{nameof(pages.Confirmation.ResultPage)}",
+                pages.Confirmation.Result, typeof(ConfirmationResultModel)));
+
+        var viewEngine = new Lazy<IRazorViewEngine?>(() => services.GetService<IRazorViewEngine>());
+        var byPath = routes.ToLookup(route => route.Page.RelativePath, StringComparer.Ordinal);
+        foreach (var (option, page, model) in selections)
+        {
+            if (!page.IsConfigured || page.Name == null) continue;
+
+            var path = $"/Pages{page.Name}.cshtml";
+            if (!byPath.Contains(path))
+                throw new ConfigurationException($"Configured {option} '{page.Name}' could not be found at '{path}'.");
+
+            var declaredModel = GetModel(byPath[path].First().Page, viewEngine, option);
+            if (declaredModel != null && !model.IsAssignableFrom(declaredModel))
+                throw new ConfigurationException(
+                    $"Configured {option} '{page.Name}' uses model '{declaredModel.Name}', which must derive from '{model.Name}'.");
+        }
+
+        selections.RemoveAll(selection => selection.Page.IsConfigured);
+
+        // Multiple MVC candidates remain unset until the host chooses one or the mapped routes disambiguate them.
+        var candidates = new List<PageCandidate>();
+        foreach (var group in byPath)
+        {
+            var path = group.Key;
+            if (!path.StartsWith("/Pages/", StringComparison.Ordinal) || !path.EndsWith(".cshtml", StringComparison.Ordinal))
+                continue;
+
+            var name = path["/Pages".Length..^".cshtml".Length];
+            if (!DrnPageOptions.IsValidPageName(name)) continue;
+            if (GetModel(group.First().Page, viewEngine) is { } declaredModel)
+                candidates.Add(new(name, declaredModel, StaticPaths(group.Select(route => route.Template))));
+        }
+
+        foreach (var (option, page, model) in selections)
+        {
+            var matches = candidates.Where(candidate => model.IsAssignableFrom(candidate.Model)).Take(2).ToArray();
+            if (mapped != null && matches.Length > 1)
+                throw new ConfigurationException(
+                    $"Both '{matches[0].Name}' and '{matches[1].Name}' use {model.Name}. Set {option} in ConfigurePages to choose a page or null to disable it.");
+            page.Name = matches.Length == 1 ? matches[0].Name : null;
+        }
+
+        // Redirects need browser paths. The other options use Razor names for server-side rendering.
+        var navigation = pages.MfaRedirection;
+        var mfa = navigation.DiscoveredRoutes ??= new();
+        mfa.Setup = FindRoute(candidates, typeof(EnableAuthenticatorPageModel<>), mapped, out var setupConflict);
+        mfa.Challenge = FindRoute(candidates, typeof(LoginWith2FaPageModel<>), mapped, out var challengeConflict);
+        if (!navigation.Enabled) return;
+        if (setupConflict != null && navigation.MfaSetupUrl == null)
+            throw AmbiguousRoute(nameof(navigation.MfaSetupUrl), setupConflict);
+        if (challengeConflict != null && navigation.MfaLoginUrl == null)
+            throw AmbiguousRoute(nameof(navigation.MfaLoginUrl), challengeConflict);
+    }
+
+    private static ConfigurationException AmbiguousRoute(string option, string path) =>
+        new($"Multiple endpoints accept GET at '{path}'. Set MfaRedirection.{option} to a unique browser path in ConfigurePages.");
+
+    private sealed record PageCandidate(string Name, Type Model, string[] Paths);
+
+    private static string[] StaticPaths(IEnumerable<string?> templates) => templates.OfType<string>()
+        .Where(template => !template.Contains('{') && !template.Contains('}'))
+        .Select(template => template.StartsWith('/') ? template : "/" + template)
+        .Where(DrnPageOptions.IsValidAppPage)
+        .DistinctBy(path => path.TrimEnd('/'), StringComparer.OrdinalIgnoreCase).ToArray();
+
+    private static string? FindRoute(List<PageCandidate> candidates, Type pageModel,
+        IReadOnlyList<Endpoint>? mapped, out string? conflict)
+    {
+        conflict = null;
+        var matches = candidates.Where(page => DerivesFrom(page.Model, pageModel)).Take(2).ToArray();
+        if (matches.Length != 1 || matches[0].Paths.Length != 1) return null;
+
+        var candidate = matches[0];
+        var path = candidate.Paths[0];
+        // Route literals are decoded text. PathString preserves existing percent escapes.
+        var url = new PathString(path.Replace("%", "%25")).ToUriComponent();
+        if (mapped == null)
+            return candidates.Any(page => page != candidate && page.Paths.Contains(path, StringComparer.OrdinalIgnoreCase)) ? null : url;
+
+        // Routing evaluates each selector, including inbound-only aliases of the same page.
+        var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var matchCount = mapped.OfType<RouteEndpoint>()
+            .Where(route => MatchesLiteral(route.RoutePattern, segments) && MatchesGet(route))
+            .Take(2).Count();
+        if (matchCount > 1) conflict = path;
+        return matchCount == 1 ? url : null;
+    }
+
+    private static bool MatchesLiteral(RoutePattern pattern, string[] segments)
+    {
+        if (pattern.PathSegments.Count != segments.Length) return false;
+        for (var i = 0; i < segments.Length; i++)
+            if (pattern.PathSegments[i].Parts is not [RoutePatternLiteralPart part] ||
+                !part.Content.Equals(segments[i], StringComparison.OrdinalIgnoreCase))
+                return false;
+        return true;
+    }
+
+    private static bool DerivesFrom(Type model, Type genericModel)
+    {
+        for (var current = model; current != null; current = current.BaseType)
+            if (current.IsGenericType && current.GetGenericTypeDefinition() == genericModel)
+                return true;
+        return false;
+    }
+
+    private static Type? GetModel(PageActionDescriptor descriptor, Lazy<IRazorViewEngine?> viewEngine, string? option = null)
+    {
+        if (descriptor is CompiledPageActionDescriptor { ModelTypeInfo: { } model })
+            return model.AsType();
+
+        if (viewEngine.Value is not { } engine) return null;
+        var path = descriptor.RelativePath;
+        var view = engine.GetView(null, path, isMainPage: true).View;
+        if (view == null && option != null)
+            throw new ConfigurationException($"Configured {option} could not be resolved by the Razor view engine at '{path}'.");
+        return view is RazorView { RazorPage: Page page } ? PageUtils.GetDeclaredModelType(page) : null;
+    }
+}

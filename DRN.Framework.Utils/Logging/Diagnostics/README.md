@@ -1,6 +1,12 @@
 # Diagnostic redaction and grouping
 
-Use `IScopedLog` for private diagnostic context. Scoped logs capture bounded, detached values once. `GetLogs()`, `LogScoped()`, and `ToString()` redact explicitly classified values. Sensitive values remain in scope memory until the scope is released. [Scope events](../../README.md#scope-events) retain their contents without redaction.
+## TL;DR
+
+- [Classify model properties](#declare-sensitive-data) and [dictionary entries](#dictionary-classifications) before capture. Keep private data out of [scope events](../../README.md#scope-events), which bypass redaction.
+- `IScopedLog` captures a bounded snapshot once. Sensitive values can remain in memory until the scope ends. `GetLogs()`, `LogScoped()` and `ToString()` redact classified values.
+- Check [capture limits](#supported-capture-and-limits) for truncated data and [reconstruct split records](#emission-and-reconstruction) by group ID.
+
+## Runtime behavior
 
 Runtime capture does not match property names, keys, configured paths, URL segments, query names, or form names. Backend name matching belongs to compiler analysis. Explicit `[Sensitive]`, `[Personal]`, other non-None Microsoft classifications, dictionary classifications, and `[IgnoreLog]` remain effective at runtime.
 
@@ -183,3 +189,10 @@ Delivery is best effort and not atomic. Compare received record IDs with `Relate
 Scoped logs, Hosting request diagnostics, Flurl diagnostics, startup reports, developer-page copies, and browser reports retain bounded capture. Explicit classifications protect server models. Backend runtime does not infer classifications from names. Scope events bypass sanitization, including custom sanitizers. Keep them safe to log.
 
 Original exceptions and HttpContext remain available to filters and DiagnosticSource subscribers, which own their export policies. Arbitrary direct logger calls, historical logs, and unclassified sensitive values are not automatically protected.
+
+---
+
+Documented with the assistance of [DiSC OS](https://github.com/duranserkan/DRN-Project/blob/develop/.agent/rules/DiSCOS.md)
+
+---
+**Semper Progressivus: Always Progressive**

@@ -301,19 +301,22 @@ public class ErrorPageTests
 
     [Theory]
     [DataInline]
-    public async Task Missing_Configured_Error_Page_Should_Fail_Fast_At_Startup(DrnTestContext context)
+    public async Task Startup_Should_Expose_Page_Defaults_And_Reject_A_Missing_Override(DrnTestContext context)
     {
         context.AddToConfiguration("Environment", "Production");
         context.AddToConfiguration("AllowedHosts", "localhost");
+        string?[]? defaults = null;
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services =>
             {
                 PageTestHelper.AddStubEmailSender(services);
                 services.PostConfigure<DrnPageOptions>(options =>
                 {
+                    defaults ??= [options.BadRequestPage, options.NotFoundPage, options.ServerErrorPage,
+                        options.Confirmation.ResultPage, options.MfaRedirection.LoginUrl, options.MfaRedirection.LogoutUrl,
+                        options.MfaRedirection.MfaSetupUrl, options.MfaRedirection.MfaLoginUrl];
+                    options.MfaRedirection.Enabled.Should().BeTrue();
                     options.NotFoundPage = "/Errors/Missing";
-                    options.BadRequestPage = "/Errors/Missing";
-                    options.ServerErrorPage = "/Errors/Missing";
                 });
             }));
         await context.ContainerContext.BindExternalDependenciesAsync();
@@ -325,7 +328,10 @@ public class ErrorPageTests
         });
 
         createClient.Should().Throw<ConfigurationException>()
-            .WithMessage("*'/Errors/Missing'*could not be found*");
+            .WithMessage("*NotFoundPage*'/Errors/Missing'*could not be found*");
+        defaults.Should().Equal(Get.Page.Root.BadRequest, Get.Page.Root.NotFound, Get.Page.Root.SomethingWentWrong,
+            Get.Page.User.ConfirmationResult, Get.Page.User.Login, Get.Page.User.Logout,
+            Get.Page.User.Management.EnableAuthenticator, Get.Page.User.LoginWith2Fa);
     }
 
     private sealed class ErrorProbeFilter : IAsyncPageFilter

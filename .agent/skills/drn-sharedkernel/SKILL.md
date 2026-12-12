@@ -1,7 +1,7 @@
 ---
 name: drn-sharedkernel
 description: "DRN domain primitives, Source-Known identity and time, repository and service contracts, pagination, exceptions, and attributes."
-last-updated: 2026-12-04
+last-updated: 2026-12-12
 difficulty: intermediate
 ---
 
@@ -48,14 +48,14 @@ Configure the epoch and minimum UTC through `SourceKnownGenerationTime.Initializ
 ### Pagination
 
 - `PaginationRequest.From()` defaults to 10 items, max 100, ascending. Bind flat first-page query or JSON inputs via `PaginationOptions` and `PaginationRequest.DefaultWith(options)`.
-- Changing page size, effective max (capped at 1,000), or direction resets to page one with a fresh cursor. Jumps advance at most 10 pages.
+- Changing page size, effective max (capped at 1,000), or direction resets the cursor to page one. `PaginationRequest.From(resultInfo, jumpTo: n)` limits movement to 10 pages in either direction. Direct `resultInfo.RequestPage(n)` has no such limit.
 - Refresh detects a next page from an extra fetched row without a total or caller hint. Null JSON `PageSize` or `PageCursor` members fall back to defaults.
 - Use `PaginateAsync` for interactive pages, `PaginateAllAsync` for streaming, and `ToModel(...)` for projection.
 
 ## Exceptions, JSON, And Paths
 
 - Create semantic exceptions through `ExceptionFor` factories. Custom subclasses inherit status, and direct `DrnException` subclasses default to 500. [Hosting error handling](../drn-hosting/SKILL.md#error-responses)
-- Use `JsonConventions.DefaultOptions` (Web defaults, string enums and `Int64`, camelCase, trailing commas, max depth 32). Invalid `long`/`long?` values produce a conversion error that omits the submitted input.
+- `JsonConventions.DefaultOptions` uses camelCase, string enums, trailing commas and max depth 32. It writes `long` values as numbers within JavaScript's safe integer range and strings outside it. Conversion errors omit the submitted input.
 - Use `GetPathWithinDirectory()` to reject parent traversal and symbolic links. It accepts missing child paths while checking existing ancestors for symlinks. [Utils app data](../drn-utils/SKILL.md#registration-and-configuration)
 
 ## Attributes

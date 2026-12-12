@@ -8,6 +8,21 @@ public static class ApplicationUrlExtensions
     /// </summary>
     public static string ApplicationUrl(this HttpRequest request, string path)
     {
+        var resolved = ResolveApplicationUrl(path);
+        return resolved == null ? path : request.PathBase.ToUriComponent().TrimEnd('/') + resolved;
+    }
+
+    internal static string? GetApplicationPath(string? url)
+    {
+        if (url == null || ResolveApplicationUrl(url) is not { } resolved)
+            return null;
+
+        var suffix = resolved.AsSpan().IndexOfAny('?', '#');
+        return PathString.FromUriComponent(suffix < 0 ? resolved : resolved[..suffix]).Value;
+    }
+
+    private static string? ResolveApplicationUrl(string path)
+    {
         var resolved = path;
         if (path == "~")
             resolved = "/";
@@ -15,8 +30,8 @@ public static class ApplicationUrlExtensions
             resolved = path[1..];
 
         if (!resolved.StartsWith('/') || resolved.StartsWith("//", StringComparison.Ordinal) || resolved.StartsWith("/\\", StringComparison.Ordinal))
-            return path;
+            return null;
 
-        return request.PathBase.ToUriComponent().TrimEnd('/') + resolved;
+        return resolved;
     }
 }

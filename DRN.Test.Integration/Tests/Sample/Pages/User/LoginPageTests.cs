@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using Sample.Domain.SampleIdentity.Users;
@@ -93,6 +94,51 @@ public class LoginPageTests
 
     [Theory]
     [DataInline]
+    public async Task Recovery_Code_Replacement_Should_End_The_Local_Session_When_SignOut_Is_Forwarded(DrnTestContext context)
+    {
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
+            builder.ConfigureServices(services => services.ConfigureApplicationCookie(cookie =>
+                cookie.ForwardSignOut = IdentityConstants.ExternalScheme)));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        application.Server.PreserveExecutionContext = true;
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
+        using var scope = application.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var (user, credentials, key) = await PageTestHelper.CreateMfaUserAsync(users);
+        var recoveryCode = (await users.GenerateNewTwoFactorRecoveryCodesAsync(user, 1))!.Single();
+        using var login = await PageTestHelper.PostFormAsync(client, Get.Page.User.Login, new()
+        {
+            ["Input.Email"] = credentials.EmailAddress,
+            ["Input.Password"] = credentials.Password
+        });
+        login.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        using var challenge = await PageTestHelper.PostFormAsync(client, login.Headers.Location!.OriginalString, new()
+        {
+            ["Login2FaModel.UseRecoveryCode"] = "true",
+            ["Login2FaModel.TwoFactorCode"] = recoveryCode
+        });
+        challenge.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        var info = Get.Endpoint.User.Identity.ManagementController.GetInfo.RoutePattern!;
+        using var before = await client.GetAsync(info);
+        before.StatusCode.Should().Be(HttpStatusCode.OK);
+        var enrollment = Get.Page.User.Management.EnableAuthenticator;
+        var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, enrollment);
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["QrCodeVerify.Code"] = TotpUtils.GenerateTotpCode(key),
+            ["__RequestVerificationToken"] = token
+        });
+        using var replacement = await client.PostAsync(enrollment + "?handler=Verify", form);
+        replacement.StatusCode.Should().Be(HttpStatusCode.OK);
+        replacement.Headers.CacheControl!.NoStore.Should().BeTrue();
+        (await replacement.Content.ReadAsStringAsync()).Should().Contain("Save these recovery codes");
+        using var after = await client.GetAsync(info);
+        after.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        after.Headers.Location.Should().BeNull();
+    }
+
+    [Theory]
+    [DataInline]
     public async Task Login_Page_Should_Record_Failed_Password_Attempts_For_Lockout(DrnTestContext context)
     {
         using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
@@ -165,6 +211,14 @@ public class LoginPageTests
             (await ReadFailureCountAsync(application.Services, email)).Should().Be(attempt - 1);
 
             token = await PageTestHelper.GetAntiforgeryTokenAsync(client, challengePath);
+            if (attempt == 1)
+            {
+                using var tokenOnly = new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = token });
+                var queryOnly = QueryHelpers.AddQueryString(challengePath, "Login2FaModel.TwoFactorCode", "abcdef");
+                using var queryResponse = await client.PostAsync(queryOnly, tokenOnly);
+                queryResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+                (await ReadFailureCountAsync(application.Services, email)).Should().Be(0);
+            }
             using var challengeForm = new FormUrlEncodedContent(new Dictionary<string, string>
             {
                 // Pass the page's length validation without risking a valid TOTP collision.
@@ -175,7 +229,9 @@ public class LoginPageTests
             if (attempt < failureLimit)
             {
                 challengeResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-                (await challengeResponse.Content.ReadAsStringAsync()).Should().Contain("Invalid authenticator code.");
+                challengeResponse.Headers.CacheControl!.NoStore.Should().BeTrue();
+                (await challengeResponse.Content.ReadAsStringAsync()).Should().Contain("Invalid authenticator code.")
+                    .And.NotContain("value=\"abcdef\"");
                 (await ReadFailureCountAsync(application.Services, email)).Should().Be(attempt);
             }
             else

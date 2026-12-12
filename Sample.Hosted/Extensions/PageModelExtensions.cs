@@ -27,23 +27,16 @@ public static class PageModelExtensions
         return pageModel.RedirectToPage(Get.Page.User.Management.EnableAuthenticator);
     }
 
-    internal static string NormalizeAuthenticatorCode(string code) => code.Replace(" ", string.Empty).Replace("-", string.Empty);
-
     public static IActionResult ReturnPageWithUserRegisterErrors(this PageModel model, IdentityResult result)
     {
         model.AddIdentityErrors(result);
         return model.Page();
     }
 
-    internal static void AddIdentityErrors(this PageModel model, IdentityResult result, string? fallback = null)
+    internal static void AddIdentityErrors(this PageModel model, IdentityResult result)
     {
-        var added = false;
         foreach (var error in result.Errors)
-        {
             model.ModelState.AddModelError(string.Empty, error.Description);
-            added = true;
-        }
-        if (!added && fallback != null) model.ModelState.AddModelError(string.Empty, fallback);
     }
 
     public static IActionResult ReturnLogoutPage(this PageModel pageModel) => pageModel.RedirectToPage(Get.Page.User.Logout);

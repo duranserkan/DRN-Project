@@ -43,13 +43,8 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
 {
     private SignInManager<TUser> SignInManager => HttpContext.RequestServices.GetRequiredService<SignInManager<TUser>>();
 
-    private async Task<TUser?> GetAccountAsync(UserManager<TUser> users)
-    {
-        var claims = HttpContext.RequestServices.GetRequiredService<AuthenticationClaimConfig>();
-        var subject = IdentityMfaPolicy.AccountSubject(User, claims);
-        if (subject == null || await users.GetUserAsync(User) is not { } user) return null;
-        return await users.GetUserIdAsync(user) == subject.Value ? user : null;
-    }
+    private Task<TUser?> GetAccountAsync(UserManager<TUser> users) =>
+        IdentityMfaPolicy.GetAccountAsync(users, User, HttpContext.RequestServices.GetRequiredService<AuthenticationClaimConfig>());
 
     [Sensitive(false, Justification = "Email confirmation endpoint descriptor.")]
     public abstract ApiEndpoint EmailEndpoint { get; }
@@ -119,7 +114,7 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
         string[]? recoveryCodes = null;
         if (tfaRequest.ResetRecoveryCodes || generateInitialCodes)
         {
-            recoveryCodes = await GenerateRecoveryCodesAsync(signInManager, user, tfaRequest.ResetRecoveryCodes);
+            recoveryCodes = await IdentityMfaPolicy.GenerateRecoveryCodesAsync(HttpContext, signInManager, user, tfaRequest.ResetRecoveryCodes);
             if (recoveryCodes == null && tfaRequest.ResetRecoveryCodes)
                 return IdentityApiHelper.CreateValidationProblem("RecoveryCodeGenerationFailed", "Unable to generate recovery codes.");
         }
@@ -136,33 +131,6 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
         if (!enabled || request.Enable == false || request.ResetSharedKey)
             return IdentityApiHelper.CreateValidationProblem("RequiresEnrollment", "Enable the authenticator before generating recovery codes.");
         return supported ? null : IdentityApiHelper.CreateValidationProblem("RecoveryCodesUnavailable", "This store does not support recovery codes.");
-    }
-
-    private async Task<string[]?> GenerateRecoveryCodesAsync(SignInManager<TUser> signInManager, TUser user, bool regenerate)
-    {
-        string[]? codes = null;
-        try
-        {
-            codes = (await signInManager.UserManager.GenerateNewTwoFactorRecoveryCodesAsync(user, 10))?.ToArray();
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            // The caller reports explicit reset failure separately from a committed enrollment.
-        }
-        finally
-        {
-            if (codes is not { Length: > 0 } && HttpContext.RequestServices.GetService<IUserStore<TUser>>() is IStagedIdentityStore<TUser> store)
-                store.DiscardChanges(user);
-        }
-        if (codes is { Length: > 0 })
-        {
-            await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "generated",
-                regenerate ? "recovery_codes_regenerated" : "recovery_codes_generated", LogLevel.Information, HttpContext);
-            return codes;
-        }
-        await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "failed",
-            "recovery_codes_generation_failed", LogLevel.Warning, HttpContext);
-        return null;
     }
 
     private async Task<IResult> CreateFactorResponseAsync(SignInManager<TUser> signInManager, TUser user, bool forgetMachine,

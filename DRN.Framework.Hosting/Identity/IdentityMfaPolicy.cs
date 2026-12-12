@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Identity;
 
@@ -32,6 +33,66 @@ public static class IdentityMfaPolicy
     public const string BrowserEnrollment = "IdentityBrowserMfaEnrollment";
     public const string Challenge = "IdentityMfaChallenge";
     private const string CompositeScheme = "Identity.BearerAndApplication";
+
+    internal static string NormalizeAuthenticatorCode(string code) => code.Replace(" ", string.Empty).Replace("-", string.Empty);
+
+    internal static async Task SignOutBrowserAsync<TUser>(HttpContext http, SignInManager<TUser> manager) where TUser : class
+    {
+        var options = http.RequestServices?.GetService<IOptionsMonitor<CookieAuthenticationOptions>>()?.Get(IdentityConstants.ApplicationScheme);
+        if (options?.ForwardSignOut == null && options?.ForwardDefault == null && options?.ForwardDefaultSelector == null &&
+            manager.AuthenticationScheme == IdentityConstants.ApplicationScheme)
+        {
+            await manager.SignOutAsync();
+            if (manager is not DrnSignInManager<TUser>) DrnSignInManager<TUser>.ClearPrincipal(http);
+            return;
+        }
+
+        // Forced revocation targets the local ticket even when an ordinary logout is forwarded.
+        ArgumentNullException.ThrowIfNull(http.RequestServices);
+        await IdentityApplicationCookieEvents.SignOutApplicationLocallyAsync(http);
+        DrnSignInManager<TUser>.ClearPrincipal(http);
+        var schemes = http.RequestServices.GetRequiredService<IAuthenticationSchemeProvider>();
+        if (await schemes.GetSchemeAsync(IdentityConstants.ExternalScheme) != null)
+            await http.SignOutAsync(IdentityConstants.ExternalScheme);
+        if (await schemes.GetSchemeAsync(IdentityConstants.TwoFactorUserIdScheme) != null)
+            await http.SignOutAsync(IdentityConstants.TwoFactorUserIdScheme);
+    }
+
+    internal static async Task<TUser?> GetAccountAsync<TUser>(UserManager<TUser> users, ClaimsPrincipal principal,
+        AuthenticationClaimConfig claims) where TUser : class
+    {
+        var subject = AccountSubject(principal, claims);
+        if (subject == null || await users.GetUserAsync(principal) is not { } user) return null;
+        return await users.GetUserIdAsync(user) == subject.Value ? user : null;
+    }
+
+    internal static async Task<string[]?> GenerateRecoveryCodesAsync<TUser>(HttpContext http,
+        SignInManager<TUser> manager, TUser user, bool regenerate) where TUser : class
+    {
+        string[]? codes = null;
+        try
+        {
+            codes = (await manager.UserManager.GenerateNewTwoFactorRecoveryCodesAsync(user, 10))?.ToArray();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // A committed enrollment still succeeds. An explicit replacement must report failure.
+        }
+        finally
+        {
+            if (codes is not { Length: > 0 } && http.RequestServices.GetService<IUserStore<TUser>>() is IStagedIdentityStore<TUser> store)
+                store.DiscardChanges(user);
+        }
+        if (codes is { Length: > 0 })
+        {
+            await manager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "generated",
+                regenerate ? "recovery_codes_regenerated" : "recovery_codes_generated", LogLevel.Information, http);
+            return codes;
+        }
+        await manager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "failed",
+            "recovery_codes_generation_failed", LogLevel.Warning, http);
+        return null;
+    }
 
     /// <param name="services">The services containing ASP.NET Core Identity authentication.</param>
     /// <param name="identityApiScheme">The cookie/bearer composite registered by AddIdentityApiEndpoints, or an application-owned equivalent.</param>

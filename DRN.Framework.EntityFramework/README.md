@@ -14,18 +14,24 @@
 
 > Convention-based Entity Framework Core integration with automatic configuration, migrations, and Source-Known entity lifecycle support.
 
-SharedKernel checks public readable model properties for [data classification](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md#compile-time-classification).
+## TL;DR
 
-[DRN conventions](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/CONVENTIONS.md) require concrete application contexts to implement `IDrnContext`. See [specialized contexts](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/CONVENTION-DIAGNOSTICS.md#drnpersistence007-implement-the-application-persistence-context-contract) and [scaffolding](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/SCAFFOLDING.md).
+1. Define a [context and entity](#quickstart-beginner) and register the context assembly.
+2. Configure the [connection](#connection-string-resolution-by-environment) and [migrations](#context-specific-migrations) for each environment.
+3. Use [prototype mode](#prototype-mode) only with disposable data. **Recreation deletes the entire database.**
 
 ## Features
 
-- `DrnContext<TContext>` provides attribute-based registration, model conventions, and design-time migration support.
-- Source-Known entities receive internal IDs during tracking and external identity and lifecycle initialization before saving.
-- `SourceKnownRepository<TContext, TEntity>` provides validated lookups, query filters, cancellation scopes, and cursor pagination.
-- Startup validation can apply migrations in Development and Staging. Prototype mode can recreate a disposable Development database.
+| Component | Behavior |
+|---|---|
+| `DrnContext<TContext>` | Attribute-based registration, model conventions and design-time migrations |
+| Source-Known entities | Internal IDs during tracking, external identity and lifecycle hooks before saving |
+| `SourceKnownRepository<TContext, TEntity>` | Validated lookups, filters, cancellation scopes and cursor pagination |
+| Startup | Optional automatic migration in Development and Staging. Apply Production migrations manually. |
 
-Production auto-migration and domain-event publishing are not implemented by this package.
+Your application is responsible for publishing collected domain events. SharedKernel checks public readable model properties for [data classification](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md#compile-time-classification).
+
+[DRN conventions](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/CONVENTIONS.md) require concrete application contexts to implement `IDrnContext`. See [specialized contexts](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/CONVENTION-DIAGNOSTICS.md#drnpersistence007-implement-the-application-persistence-context-contract) and [scaffolding](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.SharedKernel/SCAFFOLDING.md).
 
 ## Table of Contents
 
@@ -136,7 +142,7 @@ builder.Services.AddServicesWithAttributes(typeof(AppContext).Assembly);
 
 Assign distinct `AppInstanceId` values to concurrent instances generating IDs for the same application. Zero is valid. Staging and Production also require private seed and Nexus key configuration. See [Utils configuration](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/README.md#configuration).
 
-`DRN.Framework.Hosting` runs startup validation automatically. Migration and seeding follow the environment settings described below. Standalone hosts must integrate the framework startup validation lifecycle explicitly.
+`DRN.Framework.Hosting` runs startup validation automatically. In a standalone host, call `await provider.ValidateServicesAddedByAttributesAsync()` on the built service provider. Migration and seeding follow the environment settings below.
 
 Configure a connection using [Connection String Resolution by Environment](#connection-string-resolution-by-environment). The named key for this example is `ConnectionStrings:AppContext`. Use the additional imports in [Global Usings](#global-usings) for the examples below. Each example is an alternative or extension, not a second declaration to add to the same project.
 
@@ -512,11 +518,18 @@ Filters do not authorize tracked writes. Validate ownership and access before ad
 
 ### Validation
 
-Repositories validate the target entity's declared `(EntityType, AppId)` before querying, including secondary partitions. `GetEntityId<TOtherEntity>` uses that entity's declaration. `validate: false` skips validation; nullable inputs preserve null.
+Repositories check the parsed ID's validity and the target entity's declared `(EntityType, AppId)` before querying, including secondary partitions. `GetEntityId<TOtherEntity>` uses that entity's declaration.
 
-All `GetEntityId`, `GetEntityIds` and `GetEntityIdsAsEnumerable` overloads accept non-nullable `SourceKnownEntityIdFormat format = SourceKnownEntityIdFormat.ConfiguredDefault`, including generic and nullable-ID forms on `ISourceKnownRepository<TEntity>`. ConfiguredDefault selects the ID utility's immutable `DefaultFormat`; explicit Secure, Plain or Auto overrides it. Helpers forward the format to parsing, then validate the parsed record's validity and identity. `validate: false` still parses with the selected format but returns the result without throwing for invalid IDs or mismatched identity. Undefined formats always throw, even for null IDs or empty batches. Enumerable helpers check the format at the call and parse IDs only during enumeration.
+All `GetEntityId`, `GetEntityIds` and `GetEntityIdsAsEnumerable` overloads on `ISourceKnownRepository<TEntity>` accept a non-nullable `SourceKnownEntityIdFormat`, including generic and nullable-ID forms. `ConfiguredDefault` selects the ID utility's immutable `DefaultFormat`. Override it with `Secure`, `Plain` or `Auto` (both forms).
 
-GUID-input `GetAsync`, `GetOrDefaultAsync` and `DeleteAsync` enforce DefaultFormat during parsing. Pass an explicit format to override it; accepting both GUID formats requires Auto. For deletion, use `DeleteAsync(ids, format)` with a GUID collection; the GUID params overload uses ConfiguredDefault. Parsed-record reads and deletes have no format parameter: they accept either representation and check stored validity and identity without reauthenticating the GUID. Pass only trusted internal records; untrusted GUIDs must go through parsing. Entity-input Add/Create/Delete operations also have no format parameter.
+| Input or operation | Behavior |
+|---|---|
+| Nullable IDs and empty batches | Null IDs stay null. Undefined formats always throw, even for null IDs or empty batches. |
+| `validate: false` | Still parses with the selected format. Returns the result without throwing for an invalid ID or mismatched identity. |
+| `GetEntityIdsAsEnumerable` | Checks the format immediately and parses IDs during enumeration. |
+| GUID reads and deletes | `GetAsync`, `GetOrDefaultAsync` and `DeleteAsync` use the default unless overridden. For deletion, pass a GUID collection to `DeleteAsync(ids, format)`. The GUID `params` overload uses `ConfiguredDefault`. |
+| Parsed records | Reads and deletes accept either form and check stored validity and identity without reauthenticating the GUID. Pass only trusted records. Parse external GUIDs first. |
+| Entity inputs | Add, create and delete take no format parameter. |
 
 Secure-only defaults block direct plaintext MAC guessing. Keep `Plain`/`Auto` overrides under application control. Conversion helpers use `Auto`, so validate external GUIDs with the endpoint's required format before conversion or record-input operations. See [the security rationale](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/README.md#parse--validation).
 

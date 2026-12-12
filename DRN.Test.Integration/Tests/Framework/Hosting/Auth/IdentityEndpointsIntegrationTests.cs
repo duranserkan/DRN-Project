@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
 using DRN.Framework.EntityFramework.Context.Identity;
+using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Controllers;
@@ -316,7 +317,7 @@ public class IdentityEndpointsIntegrationTests
         {
             services.AddSingleton<IStartupFilter>(new PathBaseStartupFilter(pathBase));
             if (!customResultPage)
-                services.PostConfigure<IdentityConfirmationOptions>(options => options.ResultPage = null);
+                services.PostConfigure<DrnPageOptions>(options => options.Confirmation.ResultPage = null);
         }));
         await context.ContainerContext.BindExternalDependenciesAsync();
         using var client = application.CreateClient(new() { AllowAutoRedirect = false });

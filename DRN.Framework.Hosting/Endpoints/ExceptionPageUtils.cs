@@ -15,8 +15,8 @@ public class ExceptionPageAccessor(IEndpointAccessor accessor) : IExceptionPageA
     public const string CompilationExceptionPageName = "CompilationExceptionPage";
     public const string CompilationExceptionPagePath = $"/Areas/Developer/Pages/{CompilationExceptionPageName}.cshtml";
 
-    public PageEndpoint RuntimeExceptionPage { get; } = accessor.PageEndpointByPaths[RuntimeExceptionPagePath];
-    public PageEndpoint CompilationExceptionPage { get; } = accessor.PageEndpointByPaths[CompilationExceptionPagePath];
+    public PageEndpoint RuntimeExceptionPage => accessor.PageEndpointByPaths[RuntimeExceptionPagePath];
+    public PageEndpoint CompilationExceptionPage => accessor.PageEndpointByPaths[CompilationExceptionPagePath];
 
     public static bool IsExceptionPage(string? path)
     {

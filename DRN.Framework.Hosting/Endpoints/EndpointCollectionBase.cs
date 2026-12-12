@@ -2,7 +2,6 @@ using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Extensions;
 using DRN.Framework.Utils.Extensions;
 using Microsoft.AspNetCore.Mvc.Controllers;
-using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Routing;
 
 namespace DRN.Framework.Hosting.Endpoints;
@@ -12,17 +11,16 @@ namespace DRN.Framework.Hosting.Endpoints;
 internal static class EndpointCatalog<TProgram>
     where TProgram : DrnProgramBase<TProgram>, IDrnProgram, new()
 {
-    private static bool _triggered;
+    private static volatile bool _triggered;
     private static readonly SemaphoreSlim StartupLock = new(1, 1);
 
     public static DrnEndpointSource EndpointSource { get; private set; } = new();
-    public static IReadOnlyList<Endpoint> Endpoints { get; private set; } = [];
-    public static IReadOnlyList<PageEndpoint> PageEndpoints { get; private set; } = [];
+    public static IReadOnlyList<Endpoint> Endpoints => EndpointSource.Endpoints;
     public static IReadOnlyList<ApiEndpoint> ApiEndpoints { get; private set; } = [];
 
     /// <summary>
-    /// Assuming that all instances of the program will have the same endpoints so that we can initialize this once.
-    /// There may be exceptions, but we consider it a bad practice and don't support it.
+    /// Typed controller accessors require identical controller mappings across hosts of one program.
+    /// The current host owns its Razor page mappings separately.
     /// </summary>
     [SuppressMessage("SonarQube", "S2589", Justification = "Another caller can publish the endpoint catalog while this caller waits for StartupLock.")]
     internal static void SetEndpointDataSource(IEndpointHelper endpointHelper, EndpointCollection<TProgram>? collection)
@@ -34,29 +32,15 @@ internal static class EndpointCatalog<TProgram>
         {
             if (_triggered) return;
 
-            Endpoints = endpointHelper.EndpointDataSource.Endpoints;
-            EndpointSource = new DrnEndpointSource(endpointHelper.EndpointDataSource);
-
-            PageEndpoints = InitializePageEndpoints();
-            ApiEndpoints = collection?.Bind(EndpointSource) ?? [];
+            var source = new DrnEndpointSource(endpointHelper.EndpointDataSource);
+            ApiEndpoints = collection?.Bind(source) ?? [];
+            EndpointSource = source;
             _triggered = true;
         }
         finally
         {
             StartupLock.Release();
         }
-    }
-
-    private static PageEndpoint[] InitializePageEndpoints()
-    {
-        var pageEndpoints = Endpoints
-            .Where(e => e is RouteEndpoint { RoutePattern.RawText: not null }
-                        && e.Metadata.GetMetadata<PageActionDescriptor>() is not null)
-            .Cast<RouteEndpoint>()
-            .GroupBy(e => e.Metadata.GetMetadata<PageActionDescriptor>()!.RelativePath)
-            .Select(g => new PageEndpoint(g.ToArray()));
-
-        return pageEndpoints.ToArray();
     }
 }
 

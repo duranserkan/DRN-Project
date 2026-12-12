@@ -6,10 +6,8 @@ using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Extensions;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Middlewares;
-using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
 using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.Hosting.Utils.Vite;
-using DRN.Framework.SharedKernel;
 using DRN.Framework.Utils.Configurations;
 using DRN.Framework.Utils.DependencyInjection;
 using DRN.Framework.Utils.Extensions;
@@ -20,8 +18,6 @@ using Microsoft.AspNetCore.HostFiltering;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Hosting;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.Razor;
-using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.ResponseCaching;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
@@ -278,16 +274,10 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
         var services = applicationBuilder.Services;
         services.AddSingleton(ConfigureAuthenticationClaims());
         services.AddDrnHosting(DrnProgramSwaggerOptions, appSettings.Configuration);
-        services.Configure<DrnPageOptions>(ConfigurePages);
+        DrnPageConfigurator.Register<TProgram>(services, ConfigurePages);
         services.Configure<DrnIdentityOptions>(ConfigureIdentityOptions);
         services.AddSingleton<IEndpointAccessor>(sp =>
-        {
-            var endpointHelper = sp.GetRequiredService<IEndpointHelper>();
-            var endpoints = EndpointCatalog<TProgram>.Endpoints;
-            var pageEndpoints = EndpointCatalog<TProgram>.PageEndpoints;
-            var apiEndpoints = EndpointCatalog<TProgram>.ApiEndpoints;
-            return new EndpointAccessor(endpointHelper, endpoints, apiEndpoints, pageEndpoints, typeof(TProgram));
-        });
+            new EndpointAccessor(sp.GetRequiredService<IEndpointHelper>(), [], [], [], typeof(TProgram)));
 
         services.AddResponseCaching(ConfigureResponseCachingOptions);
         var mvcBuilder = services.AddMvc(ConfigureMvcOptions);
@@ -553,11 +543,11 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
     /// </summary>
     /// <remarks>
     /// Runs after authentication, scoped-user projection, and post-auth rate limiting. Call base to retain configured MFA
-    /// exemption/redirection middleware; their default null hooks add none. Authorization may select another scheme later,
+    /// exemption and redirection middleware. Both are optional. Authorization may select another scheme later,
     /// so this stage must not substitute its current identity for the final authorization decision.
     /// </remarks>
     protected virtual void ConfigureApplicationPostAuthentication(WebApplication application, IAppSettings appSettings) =>
-        DrnSecurityConfigurator.ConfigureMfa(application, ConfigureMFAExemption, ConfigureMFARedirection);
+        DrnSecurityConfigurator.ConfigureMfa(application, ConfigureMFAExemption);
 
     /// <summary>
     /// Override to add middleware that should run only after authorization allows a request to continue.
@@ -659,20 +649,20 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
         DrnRateLimitConfigurator.ConfigurePostAuthRateLimiterOptions(options, serviceProvider);
 
     /// <summary>
-    /// Override to opt a browser application into MFA enrollment and challenge page navigation.
+    /// Configure browser error pages, the favicon, email confirmation responses and optional MFA navigation.
     /// </summary>
     /// <remarks>
-    /// Return null to omit the redirection middleware, for example for an API using challenge/forbid responses.
-    /// Supply setup, challenge, login, and logout URLs plus the page allowlist to redirect.
-    /// This hook configures navigation; it neither registers authentication schemes nor replaces endpoint authorization.
+    /// Inspect generated identities, provisional MVC defaults and application cookie paths here.
+    /// Mapping can change inferred defaults. Explicit assignments stay fixed, including copied preview values.
+    /// Options callbacks can run more than once. Use fixed request paths for AppPages and avoid side effects.
+    /// Assign a Razor name to override discovery or null to disable rendering. Null MFA URLs restore inference.
+    /// Set MfaRedirection.Enabled to use browser redirects for MFA. Override individual routes as needed.
+    /// Page settings do not register Identity or change endpoint authorization.
     /// </remarks>
-    protected virtual MfaRedirectionConfig? ConfigureMFARedirection() => null;
-
-    /// <summary>Configure application-owned browser error pages and Swagger favicon for this host.</summary>
     protected virtual void ConfigurePages(DrnPageOptions options) { }
 
     /// <summary>
-    /// Configure grouped ASP.NET Core Identity options (email confirmation, result page/redirects, resend queue, and renewal).
+    /// Configure ASP.NET Core Identity, confirmation email delivery, the resend queue and cookie renewal.
     /// Applied only when the host registers DRN Identity services.
     /// </summary>
     protected virtual void ConfigureIdentityOptions(DrnIdentityOptions options) { }
@@ -770,8 +760,8 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
     /// Override to validate mapped routes at startup, for example to reject missing endpoint metadata before serving requests.
     /// </summary>
     /// <remarks>
-    /// Call base before checks that depend on DRN's typed endpoint collection; it finalizes routing data sources
-    /// and binds that collection, except for temporary applications. Runs after pipeline construction and before service validation.
+    /// Call base to check final page mappings and bind endpoint accessors, except for temporary applications.
+    /// Runs after pipeline construction and before service validation.
     /// </remarks>
     protected virtual void ValidateEndpoints(WebApplication application, IAppSettings appSettings)
     {
@@ -780,66 +770,11 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
         // We don't know if user code called UseEndpoints(), so we will call it just in case, UseEndpoints() will ignore duplicate DataSources
         application.UseEndpoints(_ => { });
         var helper = application.Services.GetRequiredService<IEndpointHelper>();
+        var endpoints = helper.EndpointDataSource.Endpoints;
+        var pages = DrnPageConfigurator.ResolvePages(application.Services, endpoints);
         EndpointCatalog<TProgram>.SetEndpointDataSource(helper, ConfigureEndpointCollection());
-        ValidateConfiguredPages(application.Services);
-    }
-
-    private static void ValidateConfiguredPages(IServiceProvider services)
-    {
-        var pageEndpointsByPath = EndpointCatalog<TProgram>.PageEndpoints
-            .ToDictionary(p => p.ActionDescriptor.RelativePath, p => p, StringComparer.Ordinal);
-        var viewEngine = services.GetService<IRazorViewEngine>();
-
-        var pageOptions = services.GetService<IOptions<DrnPageOptions>>()?.Value;
-        if (pageOptions != null)
-        {
-            ValidateConfiguredPage(pageEndpointsByPath, viewEngine, nameof(DrnPageOptions.BadRequestPage),
-                pageOptions.BadRequestPage, typeof(BadRequestPageModel));
-            ValidateConfiguredPage(pageEndpointsByPath, viewEngine, nameof(DrnPageOptions.NotFoundPage),
-                pageOptions.NotFoundPage, typeof(NotFoundPageModel));
-            ValidateConfiguredPage(pageEndpointsByPath, viewEngine, nameof(DrnPageOptions.ServerErrorPage),
-                pageOptions.ServerErrorPage, typeof(ServerErrorPageModel));
-        }
-
-        if (services.GetService<RegistrationEmailQueue>() != null)
-        {
-            var confirmationResultPage = services.GetService<IOptions<IdentityConfirmationOptions>>()?.Value.ResultPage;
-            ValidateConfiguredPage(pageEndpointsByPath, viewEngine,
-                $"{nameof(DrnIdentityOptions.EmailConfirmation)}.{nameof(IdentityConfirmationOptions.ResultPage)}",
-                confirmationResultPage, typeof(ConfirmationResultModel));
-        }
-    }
-
-    private static void ValidateConfiguredPage(
-        Dictionary<string, PageEndpoint> pageEndpointsByPath,
-        IRazorViewEngine? viewEngine,
-        string optionName,
-        string? pageName,
-        Type requiredModelType)
-    {
-        if (string.IsNullOrWhiteSpace(pageName)) return;
-
-        var pagePath = $"/Pages{pageName}.cshtml";
-        if (!pageEndpointsByPath.TryGetValue(pagePath, out var pageEndpoint))
-            throw new ConfigurationException($"Configured {optionName} '{pageName}' could not be found at '{pagePath}'.");
-
-        Type? declaredModelType = null;
-        if (pageEndpoint.ActionDescriptor is CompiledPageActionDescriptor { ModelTypeInfo: { } modelTypeInfo })
-        {
-            declaredModelType = modelTypeInfo.AsType();
-        }
-        else if (viewEngine != null)
-        {
-            var viewResult = viewEngine.GetView(null, pagePath, isMainPage: true);
-            if (viewResult.View == null)
-                throw new ConfigurationException($"Configured {optionName} '{pageName}' could not be resolved by the Razor view engine at '{pagePath}'.");
-            if (viewResult.View is RazorView { RazorPage: Page razorPage })
-                declaredModelType = PageUtils.GetDeclaredModelType(razorPage);
-        }
-
-        if (declaredModelType != null && !requiredModelType.IsAssignableFrom(declaredModelType))
-            throw new ConfigurationException(
-                $"Configured {optionName} '{pageName}' uses model '{declaredModelType.Name}', which must derive from '{requiredModelType.Name}'.");
+        if (application.Services.GetService<IEndpointAccessor>() is EndpointAccessor accessor)
+            accessor.Bind(endpoints, EndpointCatalog<TProgram>.ApiEndpoints, pages);
     }
 
     /// <summary>

@@ -2,7 +2,6 @@ using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity;
-using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.Utils.Logging;
 using DRN.Framework.Utils.Settings;
 
@@ -25,22 +24,12 @@ public class SampleProgram : DrnProgramBase<SampleProgram>, IDrnProgram
         options.AuthorizationPolicy = Get.Policy.SwaggerAccess;
     }
 
-    protected override MfaRedirectionConfig ConfigureMFARedirection()
-        => new(Get.Page.User.Management.EnableAuthenticator,
-            Get.Page.User.LoginWith2Fa, Get.Page.User.Login,
-            Get.Page.User.Logout, Get.Page.All);
-
     protected override void ConfigurePages(DrnPageOptions options)
     {
         options.FaviconUrl = "/images/100.jpeg";
-        options.ServerErrorPage = Get.Page.Root.SomethingWentWrong;
-        options.NotFoundPage = Get.Page.Root.NotFound;
-        options.BadRequestPage = Get.Page.Root.BadRequest;
+        options.MfaRedirection.Enabled = true;
     }
 
     protected override void ConfigureIdentityOptions(DrnIdentityOptions options)
-    {
-        options.EmailConfirmation.Subject = "Confirm your email address for Sample";
-        options.EmailConfirmation.ResultPage = Get.Page.User.ConfirmationResult;
-    }
+        => options.EmailConfirmation.Subject = "Confirm your email address for Sample";
 }

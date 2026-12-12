@@ -29,7 +29,13 @@ public class DrnProgramSwaggerOptions
         ConfigureSwaggerUIOptionsAction?.Invoke(options);
         options.RoutePrefix = ValidateRoutePrefix(options.RoutePrefix, "Swagger UI");
         SwaggerUIPathPrefix = new PathString("/" + options.RoutePrefix);
-        options.HeadContent += pageOptions?.GetFaviconHeadContent(options.RoutePrefix);
+        if (pageOptions?.FaviconUrl is { } faviconUrl)
+        {
+            if (!DrnPageOptions.IsValidFaviconUrl(faviconUrl))
+                throw new ConfigurationException("FaviconUrl must be an application-root-relative asset path, such as /images/icon.svg.");
+            var parents = string.Concat(Enumerable.Repeat("../", options.RoutePrefix.Split('/').Length));
+            options.HeadContent += $"<link rel=\"icon\" href=\"{parents}{faviconUrl.TrimStart('/')}\">";
+        }
     }
 
     public bool AddSwagger { get; set; }

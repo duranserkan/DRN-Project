@@ -624,6 +624,8 @@ public class IdentityPagesUnitTests
         var http = new DefaultHttpContext { RequestServices = services, User = principal };
         var ticket = new AuthenticationTicket(principal, IdentityConstants.ApplicationScheme);
         authentication.AuthenticateAsync(http, ticket.AuthenticationScheme).Returns(AuthenticateResult.Success(ticket));
+        users.SupportsUserTwoFactor.Returns(true);
+        users.SupportsUserAuthenticatorKey.Returns(true);
         users.SupportsUserSecurityStamp.Returns(true);
         users.GetUserAsync(principal).Returns(user);
         users.GetUserIdAsync(user).Returns(user.Id);
@@ -644,7 +646,7 @@ public class IdentityPagesUnitTests
             AuthenticationClaimConfig.Default) { Context = http };
         users.ResetAuthenticatorKeyAsync(user).Returns(scenario == "different-user-after-reset"
             ? IdentityResult.Success : IdentityResult.Failed(users.ErrorDescriber.ConcurrencyFailure()));
-        var page = new EnableAuthenticator(manager, users, CreateAuthorizationOptions(true), AuthenticationClaimConfig.Default)
+        var page = new EnableAuthenticator(manager, CreateAuthorizationOptions(true), AuthenticationClaimConfig.Default)
         {
             PageContext = new PageContext { HttpContext = http }
         };
@@ -667,9 +669,22 @@ public class IdentityPagesUnitTests
     }
 
     [Fact]
-    public void EnableAuthenticator_Should_Disable_Response_Caching()
+    public void Mfa_Pages_Should_Inherit_The_Restricted_Identity_Policies()
     {
-        var responseCache = typeof(EnableAuthenticator).GetCustomAttribute<ResponseCacheAttribute>();
+        var enrollment = typeof(EnableAuthenticator).GetCustomAttribute<AuthorizeAttribute>();
+        var challenge = typeof(LoginWith2Fa).GetCustomAttribute<AuthorizeAttribute>();
+
+        (enrollment?.Policy).Should().Be(IdentityMfaPolicy.BrowserEnrollment);
+        (challenge?.Policy).Should().Be(IdentityMfaPolicy.Challenge);
+    }
+
+    [Theory]
+    [DataInlineUnit(typeof(EnableAuthenticator), nameof(EnableAuthenticator.QrCodeVerify))]
+    [DataInlineUnit(typeof(LoginWith2Fa), nameof(LoginWith2Fa.Login2FaModel))]
+    public void Mfa_Pages_Should_Require_Form_Input_And_Disable_Response_Caching(Type page, string property)
+    {
+        page.GetProperty(property)!.GetCustomAttribute<FromFormAttribute>().Should().NotBeNull();
+        var responseCache = page.GetCustomAttribute<ResponseCacheAttribute>();
 
         responseCache.Should().NotBeNull();
         responseCache!.Duration.Should().Be(0);
@@ -769,7 +784,7 @@ public class IdentityPagesUnitTests
     public void Sample_Identity_PageModels_Should_Initialize_Bound_Inputs_NonNull()
     {
         var register = new RegisterModel(null!);
-        var authenticator = new EnableAuthenticator(null!, null!, CreateAuthorizationOptions(true), AuthenticationClaimConfig.Default);
+        var authenticator = new EnableAuthenticator(null!, CreateAuthorizationOptions(true), AuthenticationClaimConfig.Default);
         var profileEdit = new ProfileEditModel(Substitute.For<IUserProfileService>(), null!);
         var profilePicture = new ProfilePictureModel(Substitute.For<IProfilePictureService>(), null!, null!);
 
