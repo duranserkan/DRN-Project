@@ -16,6 +16,8 @@ In Development, `GetLogs(redact: false)` returns an unredacted view. Other envir
 
 ## Declare sensitive data
 
+Keep verified opaque account, entity and correlation IDs visible for troubleshooting. Check what each ID represents. Classify IDs that contain personal data or grant access, including session tokens. Preserve any stricter contract or classification. A GUID alone does not establish that a value is safe to log.
+
 ```csharp
 public sealed class VerifyRequest
 {

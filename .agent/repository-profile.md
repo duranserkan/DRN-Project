@@ -71,7 +71,7 @@ Sample and Nexus require unique, confirmed email (phone opt-in) and protect MFA 
 - DI/config: use DRN attributes, not manual duplicates (`overview-drn-framework`, `drn-utils`).
 - `DRN.Framework.SharedKernel/CONVENTIONS.md` owns DDD layers, multipart org aliases, optional modules, and root namespaces. Infer context destinations from the owner folder.
 - Identity/contracts: require explicit `NexusAppSettings:AppId` and `AppInstanceId` everywhere (`0` is valid). Use Source-Known IDs. Contract DTOs derive from `Dto` and map via `SourceKnownEntity.ToDto()`. Public HTTP endpoints use `*Request`/`*Response` with `Guid` IDs, never `Dto` or entities (`drn-sharedkernel`, `drn-utils`).
-- IDs: apply `[Sensitive]` or `[Personal]` only when required by a contract, classification rule, or reviewed use case.
+- IDs: keep verified opaque IDs visible unless a contract or classification requires protection. See [ID logging examples](skills/drn-utils/SKILL.md#scoped-logging-and-classification). For queued Identity mail, join `OriginCorrelationId` to the request's `CorrelationId` and preserve the worker scope ID.
 - Runtime access: prefer `[UnsafeAccessor]` for compile-time types and reflection only for dynamic types.
 - Hosting: `drn-hosting` owns typed roots, `ConfigureEndpointCollection`, `ConfigureIdentityOptions`, automatic Razor detection, static-file headers, and `robots.txt` revalidation.
 - Logging: use `IScopedLog` for request/operation diagnostics and `ILogger` for bootstrap, scope flushing, or audits (`AuthAuditLogging`). Avoid duplicating request logs in audits. Apps own dynamic classification, with no backend name-based redaction fallback.

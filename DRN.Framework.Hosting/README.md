@@ -632,9 +632,9 @@ All instances need the same transactional Identity database, stable seed and syn
 
 Registration, resends, password recovery and email changes accept one email address of up to 256 characters. Registration and resends use the unconfirmed account's stored address. Only confirmed accounts receive password reset codes. Email changes send a link to the proposed address if it is available. A security-stamp change before dispatch invalidates a queued email change on stores that support stamps. A new request for the same address can proceed while the invalidated request is still pending.
 
-`Register`, `ResendConfirmationEmail`, `Forgot` and email changes through `PostInfo` acknowledge requests before delivery. Duplicate registrations and suppressed messages receive the same acknowledgement. A full queue at admission returns HTTP 503 before account creation or a combined password change. Delivery failures leave committed account changes in place. Retry missing mail after a failure or restart.
+`Register`, `ResendConfirmationEmail`, `Forgot` and email changes through `PostInfo` acknowledge requests before delivery. Duplicate registrations and suppressed messages receive the same acknowledgement. A full or closed queue at admission returns HTTP 503 before account creation or a combined password change. Delivery failures leave committed account changes in place. Retry missing mail after a failure or restart.
 
-The queue holds 128 requests per host. In each one-minute window, the first 1,024 client IPs each receive five requests. All additional IPs share five requests until the window resets. A suppressed registration does not create an account. First-time email confirmation sends the password setup code without charging this IP quota again. Queue capacity, tenant checks and recipient cooldowns still apply. Configure trusted proxies so the host sees the correct IP.
+The 128 slots per host cover reservations, queued messages and active deliveries. In each one-minute window, the first 1,024 client IPs each receive five requests. All additional IPs share five requests until the window resets. A registration suppressed at admission does not create an account. First-time email confirmation queues the password setup code without charging this IP quota again. Queue capacity, tenant checks and recipient cooldowns still apply. Configure trusted proxies so the host sees the correct IP.
 
 Matching requests coalesce while pending and for one minute after successful delivery. Registration, password recovery and email changes have separate cooldowns. Email changes match only for the same account, destination and security stamp. Delivery times out after 30 seconds by default. Use `EmailConfirmation.ResendDeliveryTimeout` to adjust it. A sender that ignores cancellation can still deliver a message later.
 
@@ -644,7 +644,15 @@ Set `EmailConfirmation.ResendTenantRouteParameter` for tenants sharing a host an
 
 Both DRN Identity registrations include the queue and confirmation service. Other hosts can call `IdentityEmailDelivery.RegisterResendQueue(services)` with a user store, sender and named confirmation route. Use `QueuePasswordResetCode<TUser>` or `QueueRegistrationInstructions<TUser>` for custom flows. Reserve caller capacity with `ReserveCallerAdmission` before account checks when a request can finish without sending mail.
 
-Custom registration flows should acquire and dispose `IdentityEmailDelivery.ReserveRegistration(context)` before writing. Return the normal acknowledgement without creating an account when `Suppressed` is true. After a write, the queue overloads with `out bool suppressed` let you audit suppressed instructions without changing the public response. Check `SmtpDeliveryStage`, `SmtpStatusCode` and `IdentityMailSuppressionReason` for delivery issues.
+In custom registration flows, call `using var reservation = IdentityEmailDelivery.ReserveRegistration(context);` before writing. Keep the reservation alive through the write and the call to `QueueRegistrationInstructions` on the same request. Return HTTP 503 for `QueueUnavailable`. If `Suppressed` is true, return the normal acknowledgement without creating an account. Disposal releases any unused slot.
+
+Check the request log's `IdentityMailSuppressionReason` for caller limits, missing tenants and recipient cooldowns. A registration cooldown can suppress mail after account creation without emitting a separate audit event. Custom flows can use the queue overloads with `out bool suppressed` to audit that outcome without changing the public response.
+
+When `PostInfo` queues an email change, a recipient cooldown produces `email_change_suppressed`. A queue rejection or exception produces `email_change_dispatch_failed` and records the reason in `IdentityMailFailure`. For later SMTP failures, check `SmtpDeliveryStage` and `SmtpStatusCode` when available.
+
+Match a delivery warning's `OriginCorrelationId` to the originating request's `CorrelationId`. The worker keeps its own scope ID. When pending requests coalesce, the first request supplies the origin. Hosts without a request log feature have no origin ID.
+
+Email-change warnings include the stored account ID as `ChangeUserId`. Use opaque, nonsecret IDs in custom stores. The queue omits IDs containing `@` to avoid exposing addresses. It cannot detect other personal data embedded in IDs. Keep recipient addresses and security stamps out of logs.
 
 Confirmation responses disable caching and referrer sharing. A configured page or redirect applies only when `Accept` explicitly lists `text/html` with the highest positive priority. A tie qualifies. A wildcard alone does not.
 
@@ -745,9 +753,15 @@ These `HostingLogEvents` support log filters and alerts. Authorization events (`
 | `IdentitySignInFailed` | 7404 | Sign-in failure (`failed` + stage, reason, attempt count). |
 | `IdentityAccountLockedOut` | 7405 | Account lockout (`locked_out` / `account_locked_out`). |
 | `IdentityFactorChanged` | 7406 | Authenticator enable, disable, key reset/generation, setup failure, or client forget. |
-| `IdentityRecovery` | 7407 | Recovery-code generation/redemption/failure, password-reset dispatch/completion/failure, and email confirmation/change failure (`email_confirmation_failed`, `email_change_failed`). |
-| `IdentityRevocation` | 7408 | Bearer refresh rejection, password change, email-change request/completion (`email_change_requested`, `email_changed`), explicit sign-out, or forced sign-out. |
+| `IdentityRecovery` | 7407 | Recovery-code generation/redemption/failure, password-reset dispatch/completion/failure, registration dispatch failure (`registration_dispatch_failed`) and email confirmation/change failure (`email_confirmation_failed`, `email_change_failed`). |
+| `IdentityRevocation` | 7408 | Bearer refresh rejection, password change, email changes (`email_change_requested`, `email_change_suppressed`, `email_change_dispatch_failed`, `email_changed`), explicit sign-out, or forced sign-out. |
 | `IdentitySignInSucceeded` | 7409 | Completed two-factor or recovery-code sign-in. |
+
+Use the event's `UserId` to identify its account. Identity events use `"unknown"` when no unambiguous subject is available and `"unavailable"` when the ID lookup fails. MFA authorization events can use `null`. Exclude all three from account correlation. Use opaque account IDs that cannot collide with these placeholders.
+
+The scoped log retains the first verified audit ID in `IdentityAuditUserId`, even if an earlier event had no subject. `User_Id` records the account from default authentication before policy selection. Either can differ from the account targeted by a later event. Correlate events with `CorrelationId` and the W3C `TraceId` when present.
+
+A failed password reset can identify a stored account without proving who submitted the request. Pass only a loaded account's ID or an unambiguous authenticated subject to explicit `AuthAuditLogging` overloads. Never substitute submitted addresses, tokens or form values.
 
 Filter by [logger category and event ID](#logging-conventions). An MFA denial uses `mfa_required`. A sign-in storage failure produces one `IdentitySignInFailed` event with the affected stage and reason `verification_unavailable`. Transactional sign-in emits `IdentityAccountLockedOut` only after commit. Check `IdentityAuditCaptureUnavailable` for incomplete data. Request logs can contain identifiers, so set retention accordingly.
 
@@ -1016,7 +1030,9 @@ Use actual `drn.rate_limiting.rejections` with action `limit` to identify limite
 
 Do not compare one-second traffic to `TokensPerPeriod / ReplenishmentSeconds` to declare a limit exceeded. Token buckets allow bursts up to their available capacity and replenish on their configured schedule. Fleet-wide or cross-partition traffic is not one bucket's usage. Limiter leases remain the source of truth, including custom rules and algorithms; use `Retry-After` only when the rejecting lease supplies it.
 
-By default, rate-limit-specific IP and partition fields are written as deterministic keyed hashes with a `blake3-keyed:` prefix. This supports correlation but does not anonymize the complete request log; standard request and user fields may still contain raw identifiers. Treat logs as sensitive, and enable `PlainText` only for controlled development or a dedicated encrypted audit sink.
+Rejection logs use deterministic keyed hashes with a `blake3-keyed:` prefix for IP and partition fields by default. Use an opaque key ID or a keyed hash for API key quotas. Never log raw API keys or other credentials. `PlainText` writes the partition value directly to the request log. Use it only for nonsecret partitions in controlled development or a dedicated encrypted audit sink.
+
+Redacted diagnostics for `RateLimitRuleResult` mask `PartitionKey` and skip the native `Partition` that also holds the key. Development's unredacted log viewer can show `PartitionKey`. Standard request and user fields may also contain raw identifiers. Treat logs as sensitive.
 
 #### Overriding Defaults
 

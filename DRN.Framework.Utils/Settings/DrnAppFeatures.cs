@@ -190,7 +190,8 @@ public enum RateLimitPartitionLogMode
     KeyedHash,
 
     /// <summary>
-    /// Log the raw partition value. Use only for controlled development or dedicated audit sinks.
+    /// Log the raw partition value. Never use this mode with API keys or other credentials.
+    /// Limit it to nonsecret partitions in controlled development or a dedicated encrypted audit sink.
     /// </summary>
     PlainText
 }

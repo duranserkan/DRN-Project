@@ -493,7 +493,7 @@ Changing `SeedKey` changes app-specific names, rate-limit keyed hashes, MFA secr
 | `MaxRequestBufferingSize` | `int` | `0` (→ 30,000) | Maximum request body size to buffer in bytes. Values below 10,000 are ignored; 0 uses the 30,000-byte default. |
 | `ClientErrorMaxRequestBodyBytes` | `int` | `3600` | Maximum request body size in bytes for Hosting's browser error report action. Must be positive. |
 | `DrnRateLimit.Disabled` | `bool` | `false` | Disables both pre-auth and post-auth DRN Hosting rate limiting layers. |
-| `DrnRateLimit.PartitionLogMode` | `RateLimitPartitionLogMode` | `KeyedHash` | Controls rejected IP/partition logging. `KeyedHash` logs deterministic keyed hashes for correlation; `PlainText` logs raw values and should be limited to controlled development or dedicated audit sinks. |
+| `DrnRateLimit.PartitionLogMode` | `RateLimitPartitionLogMode` | `KeyedHash` | `KeyedHash` hashes rejected IPs and partitions for correlation. `PlainText` logs raw values. Use it only for nonsecret partitions in controlled development or a dedicated encrypted audit sink. Never log credentials. |
 | `DrnRateLimit.TokenLimit` | `int` | `250` | Token bucket burst capacity. Must be positive. |
 | `DrnRateLimit.ReplenishmentSeconds` | `int` | `60` | Token replenishment period in seconds. Must be positive. |
 | `DrnRateLimit.TokensPerPeriod` | `int` | `250` | Tokens added per replenishment period. Must be positive. |

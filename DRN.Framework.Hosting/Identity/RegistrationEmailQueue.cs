@@ -16,8 +16,11 @@ namespace DRN.Framework.Hosting.Identity;
 
 // Traversing Type exposes assembly paths and can exhaust the capture budget before the account ID.
 internal sealed record RegistrationEmailKey([property: IgnoreLog] Type UserType, HostString Host, string? PathBase, string? Tenant,
-    [property: Personal] string NormalizedEmail, bool IsRecovery, string? ChangeUserId = null)
+    [property: Personal] string NormalizedEmail, bool IsRecovery, [property: IgnoreLog] string? StoreUserId = null)
 {
+    // Custom stores can use an email address as the lookup key.
+    public string? ChangeUserId => StoreUserId?.Contains('@') == true ? null : StoreUserId;
+
     // Include the stamp in record equality without printing it in the generated ToString.
     [Sensitive] internal string? SecurityStamp { get; init; }
 }
@@ -26,6 +29,7 @@ internal abstract class RegistrationEmailRequest(HttpRequest origin, string emai
 {
     [Personal] internal string Email { get; } = email;
     internal RegistrationEmailKey Key { get; } = key;
+    internal RegistrationEmailDiagnostics Diagnostics { get; init; }
     internal string Scheme { get; } = origin.Scheme;
     internal PathString Path { get; } = origin.Path;
     internal PathString PathBase { get; } = origin.PathBase;
@@ -34,6 +38,19 @@ internal abstract class RegistrationEmailRequest(HttpRequest origin, string emai
     internal RequestCulture Culture { get; } = new(CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture);
 
     internal abstract Task<IdentityEmailDeliveryWarning?> DeliverAsync(HttpContext context);
+}
+
+internal readonly record struct RegistrationEmailDiagnostics(string? OriginCorrelationId, string? ChangeUserId)
+{
+    internal void AddTo(IScopedLog log)
+    {
+        try
+        {
+            if (OriginCorrelationId != null) log.Add(nameof(OriginCorrelationId), OriginCorrelationId);
+            if (ChangeUserId != null) log.Add(nameof(ChangeUserId), ChangeUserId);
+        }
+        catch (Exception) { /* A diagnostic provider must not prevent delivery. */ }
+    }
 }
 
 internal sealed class RegistrationEmailQueue
@@ -131,6 +148,7 @@ internal sealed class RegistrationEmailQueue
         suppressed = false;
         var origin = context.Request;
         var key = CreateKey(typeof(TUser), context, email, endpoint == null, changeUserId, stamp);
+        var correlationId = GetOriginCorrelationId(context);
         string? suppression;
         lock (_gate)
         {
@@ -143,7 +161,10 @@ internal sealed class RegistrationEmailQueue
                 suppression = "RecipientCooldown";
             if (suppression == null)
             {
-                var request = new Request<TUser>(this, origin, email, endpoint, key);
+                var request = new Request<TUser>(this, origin, email, endpoint, key)
+                {
+                    Diagnostics = new(correlationId, key.ChangeUserId)
+                };
                 var queued = reservation?.Slot?.TryEnqueue(request) ?? Requests.TryEnqueue(request);
                 if (!queued) return false;
                 if (caller != null) RecordCallerAdmission(caller);
@@ -154,6 +175,16 @@ internal sealed class RegistrationEmailQueue
         suppressed = true;
         LogAdmission(context, suppression);
         return true;
+    }
+
+    private static string? GetOriginCorrelationId(HttpContext context)
+    {
+        try
+        {
+            var id = context.Features.Get<IScopedLog>()?.CorrelationId;
+            return string.IsNullOrWhiteSpace(id) ? null : id;
+        }
+        catch (Exception) { return null; }
     }
 
     internal static void LogAdmission(HttpContext context, string reason, bool failed = false)
@@ -228,7 +259,7 @@ internal sealed class RegistrationEmailQueue
                     owner.MarkDelivered(Key);
                 return result.Warning;
             }
-            if (Key.ChangeUserId is { } id)
+            if (Key.StoreUserId is { } id)
             {
                 await DeliverChangeAsync(context, users, id);
                 return null;
@@ -293,15 +324,18 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
         }
     }
 
-    private Task ReportTimeoutAsync(RegistrationEmailRequest _, TimeoutException deadline)
+    private Task ReportTimeoutAsync(RegistrationEmailRequest request, TimeoutException deadline)
     {
         // Keep draining even if a log provider blocks synchronously.
         if (_timeoutWarning.IsCompleted)
-            _timeoutWarning = Task.Run(() => LogWarningAsync(TimeoutWarning, deadline));
+        {
+            var diagnostics = request.Diagnostics;
+            _timeoutWarning = Task.Run(() => LogWarningAsync(diagnostics, TimeoutWarning, deadline));
+        }
         return Task.CompletedTask;
     }
 
-    private async Task LogWarningAsync(string warning, Exception? exception = null)
+    private async Task LogWarningAsync(RegistrationEmailDiagnostics diagnostics, string warning, Exception? exception = null)
     {
         try
         {
@@ -310,6 +344,7 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
             await using var scope = scopes.CreateAsyncScope();
             if (scope.ServiceProvider.GetService<IScopedLog>() is { } log)
             {
+                diagnostics.AddTo(log);
                 log.AddWarning(warning, exception);
                 logger.LogScoped(log);
                 return;
@@ -320,12 +355,19 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
             // A host's scoped diagnostics may require a request. Use the worker logger below.
         }
 
-        LogFallbackWarning(warning, exception);
+        LogFallbackWarning(diagnostics, warning, exception);
     }
 
-    private void LogFallbackWarning(string warning, Exception? exception = null)
+    private void LogFallbackWarning(RegistrationEmailDiagnostics diagnostics, string warning, Exception? exception = null)
     {
-        try { logger.LogWarning(exception, "{DeliveryWarning}", warning); }
+        try
+        {
+            if (diagnostics == default)
+                logger.LogWarning(exception, "{DeliveryWarning}", warning);
+            else
+                logger.LogWarning(exception, "{DeliveryWarning} OriginCorrelationId={OriginCorrelationId} ChangeUserId={ChangeUserId}",
+                    warning, diagnostics.OriginCorrelationId, diagnostics.ChangeUserId);
+        }
         catch (Exception)
         {
             // Keep processing the queue even when the fallback provider fails.
@@ -346,7 +388,7 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
         catch (Exception)
         {
             // Host stores, diagnostic providers, and async disposers can include private data in exceptions.
-            await LogWarningAsync(DeliveryFailureWarning);
+            await LogWarningAsync(request.Diagnostics, DeliveryFailureWarning);
         }
     }
 
@@ -384,7 +426,11 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
     private async Task DeliverAndLogAsync(RegistrationEmailRequest request, HttpContext http)
     {
         var log = http.RequestServices.GetService<IScopedLog>();
-        if (log != null) http.Features.Set(log);
+        if (log != null)
+        {
+            http.Features.Set(log);
+            request.Diagnostics.AddTo(log);
+        }
         IdentityEmailDeliveryWarning? warning;
         try
         {
@@ -397,7 +443,7 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
         if (warning is { } deliveryWarning)
         {
             var message = deliveryWarning.GetMessage(request.Key.IsRecovery);
-            if (log == null) LogFallbackWarning(message);
+            if (log == null) LogFallbackWarning(request.Diagnostics, message);
             else log.AddWarning(message);
         }
         if (log?.HasWarning == true) logger.LogScoped(log);

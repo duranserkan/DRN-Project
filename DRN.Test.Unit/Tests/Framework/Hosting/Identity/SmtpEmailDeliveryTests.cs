@@ -30,7 +30,7 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 public class SmtpEmailDeliveryTests
 {
     [Fact]
-    public void Email_Change_Capture_Should_Keep_The_Account_Id_But_Protect_The_Recipient_And_Stamp()
+    public void Email_Change_Capture_Should_Keep_The_Opaque_Account_Id_And_Protect_The_Recipient_And_Stamp()
     {
         var key = new RegistrationEmailKey(typeof(SampleUser), new HostString("example.test"), null, "tenant-1",
             "PRIVATE@EXAMPLE.TEST", false, "account-42") { SecurityStamp = "stamp-probe" };
@@ -39,9 +39,15 @@ public class SmtpEmailDeliveryTests
 
         var fields = JsonSerializer.SerializeToElement(capture.Value);
         fields.GetProperty("ChangeUserId").GetString().Should().Be("account-42");
+        fields.TryGetProperty("StoreUserId", out _).Should().BeFalse();
         fields.GetProperty("Tenant").GetString().Should().Be("tenant-1");
         fields.GetProperty("NormalizedEmail").GetString().Should().Be(DiagnosticSanitizer.Redacted);
         fields.TryGetProperty("SecurityStamp", out _).Should().BeFalse();
+
+        var customKey = key with { StoreUserId = "private-id@example.test" };
+        customKey.ChangeUserId.Should().BeNull();
+        JsonSerializer.Serialize(DiagnosticTestSupport.Policy().Capture("Delivery", customKey).Value)
+            .Should().NotContain("private-id@example.test");
     }
 
     [Theory]
@@ -584,7 +590,9 @@ public class SmtpEmailDeliveryTests
         http.Request.RouteValues["controller"] = "Register";
         http.Request.RouteValues["action"] = "ResendConfirmationEmail";
         const string email = "pending@example.test";
+        log.CorrelationId.Returns("first-request");
         queue.TryEnqueue<IdentityUser>(http, email, endpoint).Should().BeTrue();
+        log.CorrelationId.Returns("later-request");
         http.Request.RouteValues.Clear();
         http.Request.RouteValues["page"] = "/User/ResendConfirmationEmail";
         http.Request.RouteValues["tenant"] = "east";
@@ -602,6 +610,7 @@ public class SmtpEmailDeliveryTests
         var items = new List<(string?, string)>();
         await queue.Requests.RunAsync((request, _) =>
         {
+            request.Diagnostics.OriginCorrelationId.Should().Be(items.Count == 0 ? "first-request" : "later-request");
             items.Add((request.Key.Tenant, request.Email));
             return Task.CompletedTask;
         }, Timeout.InfiniteTimeSpan);
@@ -917,9 +926,13 @@ public class SmtpEmailDeliveryTests
         try
         {
             var http = new DefaultHttpContext { RequestServices = provider };
+            var origin = Substitute.For<IScopedLog>();
+            origin.CorrelationId.Returns("timeout-origin");
+            http.Features.Set(origin);
             http.Request.Host = new HostString("first.example.test");
             IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(http, email, endpoint);
             var stalled = await first.Task.WaitAsync(limit);
+            origin.CorrelationId.Returns("next-origin");
             if (!stopDuringDelivery)
             {
                 http.Request.Host = new HostString("second.example.test");
@@ -938,10 +951,11 @@ public class SmtpEmailDeliveryTests
                     releaseDiagnostics.TrySetException(new InvalidOperationException("Diagnostic disposer failed."));
                 }
                 var warning = await workerLog.TimeoutWarning.Task.WaitAsync(limit);
+                warning.Should().Contain("timeout-origin").And.NotContain("next-origin");
                 if (diagnosticFailure == "scoped")
                     warning.Should().Contain(nameof(TimeoutException));
                 else
-                    warning.Should().Be("Queued email delivery timed out.");
+                    warning.Should().StartWith("Queued email delivery timed out.");
             }
             var stopping = worker.StopAsync(shutdown.Token);
             if (stopDuringDelivery)
@@ -971,7 +985,9 @@ public class SmtpEmailDeliveryTests
     [Fact]
     public async Task Standard_Host_Worker_Should_Resolve_Each_Store_With_Its_Origin_And_Continue_After_A_Delivery_Failure()
     {
+        using var settings = SettingsProvider.Development();
         var services = new ServiceCollection().AddLogging();
+        services.AddScoped<IScopedLog>(_ => new ScopedLog(settings));
         var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
         IdentityEmailDelivery.RegisterFallback<IdentityUser>(services);
         services.AddIdentityCore<IdentityUser>();
@@ -989,12 +1005,14 @@ public class SmtpEmailDeliveryTests
         var firstDelivery = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var received = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var capturedContexts = new List<ExecutionContext>();
+        var deliveryLogs = new List<IReadOnlyDictionary<string, object>>();
         var confirmation = Substitute.For<IIdentityConfirmationService>();
         confirmation.SendConfirmationEmailAsync(Arg.Any<IdentityUser>(), Arg.Any<UserManager<IdentityUser>>(), Arg.Any<HttpContext>(), endpoint, email)
             .Returns(call =>
             {
                 var user = call.Arg<IdentityUser>();
                 capturedContexts.Add(ExecutionContext.Capture()!);
+                deliveryLogs.Add(call.Arg<HttpContext>().Features.Get<IScopedLog>()!.GetLogs());
                 if (user.Id == "first.example.test")
                 {
                     firstStarted.SetResult(call.Arg<HttpContext>().RequestAborted);
@@ -1011,11 +1029,14 @@ public class SmtpEmailDeliveryTests
         try
         {
             var http = new DefaultHttpContext { RequestServices = provider };
+            var originLog = new ScopedLog(settings);
+            http.Features.Set<IScopedLog>(originLog);
             foreach (var host in new[] { "first.example.test", "second.example.test" })
             {
                 http.Request.Host = new HostString(host);
                 IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(http, email, endpoint)
                     .Should().Be(IdentityEmailAdmission.Acknowledged);
+                http.Features.Set<IScopedLog>(null);
             }
             var limit = TimeSpan.FromSeconds(10);
             var active = await firstStarted.Task.WaitAsync(limit);
@@ -1031,6 +1052,9 @@ public class SmtpEmailDeliveryTests
             active.IsCancellationRequested.Should().BeFalse();
             var accessor = provider.GetRequiredService<IHttpContextAccessor>();
             capturedContexts.Should().HaveCount(2);
+            deliveryLogs[0]["OriginCorrelationId"].Should().Be(originLog.CorrelationId);
+            deliveryLogs[0]["CorrelationId"].Should().NotBe(originLog.CorrelationId);
+            deliveryLogs[1].Should().NotContainKey("OriginCorrelationId");
             foreach (var captured in capturedContexts)
                 ExecutionContext.Run(captured, _ => accessor.HttpContext.Should().BeNull(), null);
             await confirmation.Received(1).SendConfirmationEmailAsync(Arg.Is<IdentityUser>(user => user.Id == "first.example.test"),
@@ -1041,6 +1065,33 @@ public class SmtpEmailDeliveryTests
             firstDelivery.TrySetResult();
             await worker.StopAsync(CancellationToken.None);
         }
+    }
+
+    [Fact]
+    public async Task Change_Delivery_Failure_Should_Link_The_Origin_And_Account_Without_Logging_The_Recipient_Or_Stamp()
+    {
+        var queue = new RegistrationEmailQueue();
+        var http = new DefaultHttpContext();
+        var origin = Substitute.For<IScopedLog>();
+        origin.CorrelationId.Returns("change-origin");
+        http.Features.Set(origin);
+        var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
+        queue.TryEnqueue<IdentityUser>(http, "private@example.test", endpoint, "account-42", "stamp-probe", out _)
+            .Should().BeTrue();
+        queue.Requests.Complete();
+
+        // Missing UserManager triggers the worker's fallback warning without an SMTP connection.
+        await using var provider = new ServiceCollection().BuildServiceProvider();
+        var logger = new DeliveryTestLogger();
+        var factory = Substitute.For<ILoggerFactory>();
+        factory.CreateLogger(Arg.Any<string>()).Returns(logger);
+        using var worker = new RegistrationEmailWorker(queue, provider.GetRequiredService<IServiceScopeFactory>(),
+            factory.CreateLogger<RegistrationEmailWorker>(), new HttpContextAccessor(), Options.Create(new IdentityConfirmationOptions()));
+        await worker.StartAsync(CancellationToken.None);
+        await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+
+        logger.Messages.Should().ContainSingle().Which.Should().Contain("change-origin").And.Contain("account-42")
+            .And.NotContain("private@example.test").And.NotContain("stamp-probe");
     }
 
     [Fact]

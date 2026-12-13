@@ -34,6 +34,18 @@ Set `NexusAppSettings:AppId` (0 to 127) and `AppInstanceId` (0 to 63) explicitly
 ## Scoped Logging And Classification
 
 - Use `IScopedLog` for operation diagnostics with code-owned metric names. A scoped log owns a `CorrelationId` and captures a W3C `TraceId` only when an active activity exists. Copies retain the destination's correlation and primary event.
+- Keep verified opaque IDs visible unless a contract or classification requires protection. Check each ID's source and purpose.
+
+  | Example | Log directly? | Reason |
+  |---|---|---|
+  | `UserId = 550e8400-e29b-41d4-a716-446655440000` | Yes | Verified opaque account ID |
+  | `OrderId = 184297` | Yes | Stored order reference that grants no access |
+  | `CorrelationId = a83f24b1...` | Yes | Server-generated diagnostic ID |
+  | `UserId = john@example.com` | No | Reveals an email address |
+  | `SessionId = abc123...` | No | Can grant session access |
+  | `PasswordResetToken = xyz...` | No | Authorizes a password reset |
+
+- Carry the origin correlation ID separately from the worker's scope ID. Exclude it from deduplication keys and include it in timeout and fallback logs.
 - **Scope events**: `WithEvent(ScopeEvent)` retains 1 primary and up to 8 additional events (counting omitted events in `OmittedEventCount`). Event payloads bypass sanitization and diagnostic byte budgets, so supply safe data only.
 - **Explicit runtime classification**: Scoped logs redact explicitly classified `[Sensitive]`, `[Personal]`, derived, interface-inherited, and dictionary values within capture budgets (`DiagnosticLogOptions` under `DiagnosticLogging`). Compiler name checks and browser rules do not redact backend values at runtime. Unredacted `ScopedLog.GetLogs(redact: false)` is allowed in Development only.
 - **Grouped overflow (v0.11.0)**: `LogScoped` keeps fitting diagnostics in one record and splits larger sanitized diagnostics into correlated parent/child `json-text` records (`DiagnosticGroupId`, `RelatedLogRecordIds`, `PayloadEncoding: "json-text"`). `ToString()` returns one snapshot with sanitized diagnostics and retained events.
