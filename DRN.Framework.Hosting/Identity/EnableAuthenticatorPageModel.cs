@@ -87,9 +87,10 @@ public abstract class EnableAuthenticatorPageModel<TUser>(SignInManager<TUser> s
                 "authenticator_enabled", LogLevel.Information, HttpContext);
         }
 
-        if (CanGenerateCodes && (AuthenticatorEnabled || await NeedsInitialRecoveryCodesAsync(user)))
+        if (CanGenerateCodes)
         {
-            RecoveryCodes = await IdentityMfaPolicy.GenerateRecoveryCodesAsync(HttpContext, signInManager, user, AuthenticatorEnabled) ?? [];
+            var (codes, _) = await IdentityMfaPolicy.IssueRecoveryCodesAsync(HttpContext, signInManager, user, AuthenticatorEnabled);
+            RecoveryCodes = codes ?? [];
             if (AuthenticatorEnabled && !HasRecoveryCodes)
             {
                 ModelState.AddModelError(string.Empty, "Unable to generate recovery codes. Please try again.");
@@ -103,21 +104,6 @@ public abstract class EnableAuthenticatorPageModel<TUser>(SignInManager<TUser> s
             LogLevel.Information, HttpContext);
 
         return Page();
-    }
-
-    private async Task<bool> NeedsInitialRecoveryCodesAsync(TUser user)
-    {
-        try
-        {
-            return await signInManager.UserManager.CountRecoveryCodesAsync(user) == 0;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            // Preserve any existing codes when the store cannot confirm that none remain.
-            await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "failed",
-                "recovery_codes_count_failed", LogLevel.Warning, HttpContext);
-            return false;
-        }
     }
 
     private async Task<IActionResult> LoadSharedKeyAndQrCodeUriAsync(TUser user)

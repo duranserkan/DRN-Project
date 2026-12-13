@@ -542,7 +542,9 @@ When present, `Sec-Fetch-Site` must be `same-origin` and `Origin` must match the
 
 Missing or invalid antiforgery tokens return HTTP 400. The bearer exemption requires bearer authentication for the authorized subject and issuer. A bearer header alone does not exempt a cookie request.
 
-Display `TwoFactorResponse.SharedKey` before enabling MFA. It is empty after enrollment. Send `Enable = true` with the authenticator code. Including `ResetRecoveryCodes = true` in that request returns 400. Enrollment can succeed without recovery codes. To request a new set, sign in with MFA and send `ResetRecoveryCodes = true` separately. A failed reset returns `RecoveryCodeGenerationFailed`.
+Display `TwoFactorResponse.SharedKey` before enabling MFA. It is empty after enrollment. Send `Enable = true` with the authenticator code. Including `ResetRecoveryCodes = true` in that request returns 400.
+
+Check `IsTwoFactorEnabled` to confirm enrollment. Enrollment can succeed without issuing new recovery codes. If the store cannot count existing codes, `TwoFactorAuth` preserves them and reports `RecoveryCodesLeft = 0` as a fallback. To request a new set, sign in with MFA and send `ResetRecoveryCodes = true` separately. A failed reset returns `RecoveryCodeGenerationFailed`.
 
 Disabling or resetting an enrolled factor rotates the key and invalidates recovery codes. Cookie requests clear the matching local session even with `ForwardSignOut`. Bearer requests leave browser cookies alone.
 

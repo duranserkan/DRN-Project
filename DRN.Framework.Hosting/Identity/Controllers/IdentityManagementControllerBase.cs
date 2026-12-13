@@ -123,24 +123,24 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
         if (ValidateRecoveryReset(tfaRequest, isTwoFactorEnabled, userManager.SupportsUserTwoFactorRecoveryCodes) is { } problem)
             return problem;
 
-        var enrolling = !isTwoFactorEnabled && tfaRequest.Enable == true;
-        var generateInitialCodes = enrolling && userManager.SupportsUserTwoFactorRecoveryCodes &&
-                                   await userManager.CountRecoveryCodesAsync(user) == 0;
         var error = await UpdateTwoFactorSettingsAsync(signInManager, userManager, user, tfaRequest, isTwoFactorEnabled);
         if (error != null)
             return error;
 
         // TODO(MFA-03): Define lost-factor and administrative recovery controls, attempt limits,
         // single-use recovery credentials, and out-of-band notifications for factor changes.
+        var checkInitialCodes = !isTwoFactorEnabled && tfaRequest.Enable == true && userManager.SupportsUserTwoFactorRecoveryCodes;
         string[]? recoveryCodes = null;
-        if (tfaRequest.ResetRecoveryCodes || generateInitialCodes)
+        int? recoveryCodesLeft = null;
+        if (tfaRequest.ResetRecoveryCodes || checkInitialCodes)
         {
-            recoveryCodes = await IdentityMfaPolicy.GenerateRecoveryCodesAsync(HttpContext, signInManager, user, tfaRequest.ResetRecoveryCodes);
+            (recoveryCodes, recoveryCodesLeft) = await IdentityMfaPolicy.IssueRecoveryCodesAsync(
+                HttpContext, signInManager, user, tfaRequest.ResetRecoveryCodes);
             if (recoveryCodes == null && tfaRequest.ResetRecoveryCodes)
                 return IdentityApiHelper.CreateValidationProblem("RecoveryCodeGenerationFailed", "Unable to generate recovery codes.");
         }
 
-        return await CreateFactorResponseAsync(signInManager, user, tfaRequest.ForgetMachine, recoveryCodes, generateInitialCodes);
+        return await CreateFactorResponseAsync(signInManager, user, tfaRequest.ForgetMachine, recoveryCodes, recoveryCodesLeft);
     }
 
     private static ValidationProblem? ValidateRecoveryReset(TwoFactorRequest request, bool enabled, bool supported)
@@ -155,7 +155,7 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
     }
 
     private async Task<IResult> CreateFactorResponseAsync(SignInManager<TUser> signInManager, TUser user, bool forgetMachine,
-        string[]? recoveryCodes, bool generatedInitialCodes)
+        string[]? recoveryCodes, int? recoveryCodesLeft)
     {
         var userManager = signInManager.UserManager;
         if (forgetMachine)
@@ -174,14 +174,13 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
             key = provision.Key;
         }
 
-        var count = recoveryCodes?.Length ?? 0;
-        if (recoveryCodes == null && !generatedInitialCodes && userManager.SupportsUserTwoFactorRecoveryCodes)
-            count = await userManager.CountRecoveryCodesAsync(user);
+        if (recoveryCodesLeft == null && userManager.SupportsUserTwoFactorRecoveryCodes)
+            recoveryCodesLeft = await userManager.CountRecoveryCodesAsync(user);
         return TypedResults.Ok(new TwoFactorResponse
         {
             SharedKey = key ?? string.Empty,
             RecoveryCodes = recoveryCodes,
-            RecoveryCodesLeft = count,
+            RecoveryCodesLeft = recoveryCodesLeft ?? 0,
             IsTwoFactorEnabled = enabled,
             IsMachineRemembered = await signInManager.IsTwoFactorClientRememberedAsync(user)
         });

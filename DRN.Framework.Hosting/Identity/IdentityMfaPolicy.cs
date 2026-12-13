@@ -73,7 +73,30 @@ public static class IdentityMfaPolicy
         return await users.GetUserIdAsync(user) == subject.Value ? user : null;
     }
 
-    internal static async Task<string[]?> GenerateRecoveryCodesAsync<TUser>(HttpContext http,
+    internal static async Task<(string[]? Codes, int Count)> IssueRecoveryCodesAsync<TUser>(HttpContext http,
+        SignInManager<TUser> manager, TUser user, bool regenerate) where TUser : class
+    {
+        if (!regenerate)
+        {
+            try
+            {
+                var count = await manager.UserManager.CountRecoveryCodesAsync(user);
+                if (count != 0) return (null, count);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Enrollment is committed. Never replace codes when the store cannot confirm that none remain.
+                await manager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "failed",
+                    "recovery_codes_count_failed", LogLevel.Warning, http);
+                return (null, 0);
+            }
+        }
+
+        var codes = await GenerateRecoveryCodesAsync(http, manager, user, regenerate);
+        return (codes, codes?.Length ?? 0);
+    }
+
+    private static async Task<string[]?> GenerateRecoveryCodesAsync<TUser>(HttpContext http,
         SignInManager<TUser> manager, TUser user, bool regenerate) where TUser : class
     {
         string[]? codes = null;
