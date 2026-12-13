@@ -46,6 +46,43 @@ public class DrnProtectedUserStoreTests
     [Theory]
     [DataInlineUnit(true)]
     [DataInlineUnit(false)]
+    public async Task Protected_Stores_Should_Reject_Email_Ids_Only_On_Creation(bool withRoles)
+    {
+        var options = new DbContextOptionsBuilder<TestDrnIdentityContext>();
+        DbContextConventions.UpdateDbContextOptionsBuilder<TestDrnIdentityContext>(options);
+        using var db = new TestDrnIdentityContext(options.Options);
+        using var protector = new DrnIdentityMfaSecretProtector(CreateSecuritySettings());
+        using IUserStore<IdentityUser> store = withRoles
+            ? new DrnProtectedUserStore<IdentityUser, IdentityRole, TestDrnIdentityContext, string>(db, protector) { AutoSaveChanges = false }
+            : new DrnProtectedUserOnlyStore<IdentityUser, TestDrnIdentityContext, string>(db, protector) { AutoSaveChanges = false };
+        var token = TestContext.Current.CancellationToken;
+        const string email = "login@example.test";
+        var legacy = new IdentityUser(email) { Id = "other+account@example.test", Email = email };
+
+        var result = await store.CreateAsync(legacy, token);
+
+        result.Succeeded.Should().BeFalse();
+        var error = result.Errors.Should().ContainSingle().Which;
+        error.Code.Should().Be("InvalidUserId");
+        error.Description.Should().NotContain(legacy.Id).And.NotContain(email);
+        db.Entry(legacy).State.Should().Be(EntityState.Detached);
+
+        var account = new IdentityUser(email) { Email = email };
+        var id = account.Id;
+        Guid.TryParse(id, out _).Should().BeTrue();
+        (await store.CreateAsync(account, token)).Succeeded.Should().BeTrue();
+        account.Id.Should().Be(id);
+        db.Entry(account).State.Should().Be(EntityState.Added);
+
+        db.ChangeTracker.Clear();
+        db.Attach(legacy);
+        (await store.UpdateAsync(legacy, token)).Succeeded.Should().BeTrue();
+        db.Entry(legacy).State.Should().Be(EntityState.Modified);
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
     public async Task Protected_Stores_Should_Validate_Arguments_Cancellation_And_Disposal(bool withRoles)
     {
         using var db = new TestDrnIdentityContext(new DbContextOptionsBuilder<TestDrnIdentityContext>().Options);

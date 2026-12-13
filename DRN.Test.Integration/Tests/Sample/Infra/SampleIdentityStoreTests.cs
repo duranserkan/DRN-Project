@@ -13,6 +13,31 @@ public class SampleIdentityStoreTests
 {
     [Theory]
     [DataInline]
+    public async Task Registration_Should_Reject_Email_As_Id_And_Keep_The_Guid_For_Email_Lookups(DrnTestContext context)
+    {
+        context.ServiceCollection.AddSampleInfraServices();
+        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        using var scope = context.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var email = CredentialsProvider.GenerateCredentials().EmailAddress;
+        var rejected = await users.CreateAsync(new SampleUser { Id = email, UserName = email, Email = email });
+        rejected.Succeeded.Should().BeFalse();
+        rejected.Errors.Should().ContainSingle().Which.Code.Should().Be("InvalidUserId");
+
+        var account = new SampleUser { UserName = email, Email = email };
+        var id = account.Id;
+        Guid.TryParse(id, out _).Should().BeTrue();
+        (await users.CreateAsync(account)).Succeeded.Should().BeTrue();
+
+        using var verify = context.CreateScope();
+        var persisted = verify.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        (await persisted.FindByIdAsync(email)).Should().BeNull();
+        (await persisted.FindByEmailAsync(email))!.Id.Should().Be(id);
+        (await persisted.FindByNameAsync(email))!.Id.Should().Be(id);
+    }
+
+    [Theory]
+    [DataInline]
     public async Task Store_Should_Reject_Duplicate_Normalized_Email_Even_With_A_Different_UserName(DrnTestContext context)
     {
         context.ServiceCollection.AddSampleInfraServices();

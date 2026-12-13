@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Net.Mail;
 using System.Security.Cryptography;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
@@ -32,7 +33,7 @@ public class DrnProtectedUserStore<TUser, TRole, TContext, TKey>(
     public void DiscardChanges(TUser user) => DrnProtectedUserStoreHelper.DiscardChanges(Context, user);
 
     public override Task<IdentityResult> CreateAsync(TUser user, CancellationToken cancellationToken = default) =>
-        DrnProtectedUserStoreHelper.SaveAsync<TUser, TKey>(Context, user, ErrorDescriber, base.CreateAsync, cancellationToken);
+        DrnProtectedUserStoreHelper.CreateAsync<TUser, TKey>(this, Context, user, ErrorDescriber, base.CreateAsync, cancellationToken);
 
     public override Task<IdentityResult> UpdateAsync(TUser user, CancellationToken cancellationToken = default)
     {
@@ -112,7 +113,7 @@ public class DrnProtectedUserOnlyStore<TUser, TContext, TKey>(
     public void DiscardChanges(TUser user) => DrnProtectedUserStoreHelper.DiscardChanges(Context, user);
 
     public override Task<IdentityResult> CreateAsync(TUser user, CancellationToken cancellationToken = default) =>
-        DrnProtectedUserStoreHelper.SaveAsync<TUser, TKey>(Context, user, ErrorDescriber, base.CreateAsync, cancellationToken);
+        DrnProtectedUserStoreHelper.CreateAsync<TUser, TKey>(this, Context, user, ErrorDescriber, base.CreateAsync, cancellationToken);
 
     public override Task<IdentityResult> UpdateAsync(TUser user, CancellationToken cancellationToken = default)
     {
@@ -281,6 +282,21 @@ internal static class DrnProtectedUserStoreHelper
         {
             return IdentityResult.Failed(errors.ConcurrencyFailure());
         }
+    }
+
+    internal static async Task<IdentityResult> CreateAsync<TUser, TKey>(IUserStore<TUser> store, DbContext context, TUser user,
+        IdentityErrorDescriber errors, Func<TUser, CancellationToken, Task<IdentityResult>> create, CancellationToken cancellationToken)
+        where TUser : IdentityUser<TKey> where TKey : IEquatable<TKey>
+    {
+        var id = await store.GetUserIdAsync(user, cancellationToken).ConfigureAwait(false);
+        if (id?.Contains('@') == true && MailAddress.TryCreate(id, out _))
+            return IdentityResult.Failed(new IdentityError
+            {
+                Code = "InvalidUserId",
+                Description = "An email address cannot be used as an account ID."
+            });
+
+        return await SaveAsync<TUser, TKey>(context, user, errors, create, cancellationToken).ConfigureAwait(false);
     }
 
     internal static async Task<IdentityResult> SaveAsync<TUser, TKey>(DbContext context, TUser user, IdentityErrorDescriber errors,
