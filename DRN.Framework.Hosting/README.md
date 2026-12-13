@@ -507,7 +507,7 @@ The `DrnDefaults` pipeline requires secure cookies outside Development. Standalo
 
 In a `DrnProgramBase` host, mark the login and logout Razor page models with `[IdentityLoginPage]` and `[IdentityLogoutPage]` from `DRN.Framework.Hosting.Identity`. Use `AccessDeniedPageModel` or a subclass for access denied. Each destination needs one model and one linkable static GET path under `Pages/`. The markers select destinations only. Set anonymous access explicitly where required. Missing, ambiguous or parameterized-only destinations keep the Identity defaults. Startup rejects an inferred path that becomes ambiguous or disappears during endpoint mapping.
 
-Use `ApplicationCookie.Configure` in `ConfigureIdentityOptions` to override defaults, or call `services.ConfigureApplicationCookie` after registration for final host settings. Use application paths without a deployment prefix. MFA navigation reads the resulting login and logout paths.
+Use `ApplicationCookie.Configure` in `ConfigureIdentityOptions` to override defaults, or call `services.ConfigureApplicationCookie` after registration for final host settings. Startup skips the mapped page check for each `LoginPath`, `LogoutPath` or `AccessDeniedPath` you set explicitly, even when it matches the discovered path. Use application paths without a deployment prefix. MFA navigation reads the resulting login and logout paths.
 
 Inferred cookie paths match the decoded request path for `ReturnUrl` handling. A literal `sign%20in` route matches `/sign%20in` on the server and redirects browsers to `/sign%2520in`. A space in `sign in` produces `/sign%20in` in the browser.
 

@@ -136,7 +136,7 @@ public class DrnPageOptionsTests
     [Theory]
     [DataInlineUnit(false)]
     [DataInlineUnit(true)]
-    public void A_Conflicting_Mapped_Login_Should_Require_A_Different_Cookie_Path(bool overridden)
+    public void A_Conflicting_Mapped_Login_Should_Require_An_Explicit_Cookie_Path(bool overridden)
     {
         var services = new ServiceCollection();
         var login = Page<LoginModel>("/User/Login", "sign-in");
@@ -155,6 +155,39 @@ public class DrnPageOptionsTests
             resolve.Should().NotThrow();
         else
             resolve.Should().Throw<ConfigurationException>().WithMessage("*LoginPath*sign-in*");
+    }
+
+    [Theory]
+    [DataInlineUnit((string?)null)]
+    [DataInlineUnit(nameof(CookieAuthenticationOptions.LoginPath))]
+    [DataInlineUnit(nameof(CookieAuthenticationOptions.LogoutPath))]
+    [DataInlineUnit(nameof(CookieAuthenticationOptions.AccessDeniedPath))]
+    public void Only_Inferred_Cookie_Paths_Should_Require_Mapped_Pages(string? inferredOption)
+    {
+        var services = new ServiceCollection();
+        AddMvcPages(services, [
+            Page<LoginModel>("/User/Login", "/sign-in"),
+            Page<LogoutModel>("/User/Logout", "/sign-out"),
+            Page<AccessDeniedPageModel>("/AccessDenied", "/denied")
+        ]);
+        DrnPageConfigurator.Register<DrnPageOptionsTests>(services, _ => { });
+        services.AddDrnIdentity<IdentityUser>(identity => identity.ApplicationCookie.Configure = cookie =>
+        {
+            if (inferredOption != nameof(cookie.LoginPath)) cookie.LoginPath = "/sign-in";
+        });
+        services.ConfigureApplicationCookie(cookie =>
+        {
+            if (inferredOption != nameof(cookie.LogoutPath)) cookie.LogoutPath = "/sign-out";
+            if (inferredOption != nameof(cookie.AccessDeniedPath)) cookie.AccessDeniedPath = "/denied";
+        });
+        using var provider = services.BuildServiceProvider();
+
+        Action resolve = () => DrnPageConfigurator.ResolvePages(provider, []);
+
+        if (inferredOption == null)
+            resolve.Should().NotThrow();
+        else
+            resolve.Should().Throw<ConfigurationException>().WithMessage($"*{inferredOption}*");
     }
 
     [Theory]

@@ -17,10 +17,17 @@ internal static class DrnApplicationCookieConfigurator
 {
     internal static void Register(IServiceCollection services)
     {
-        services.AddSingleton(provider => provider.GetService<DrnPageConfigurator>()?.CookiePaths ?? new IdentityCookiePaths());
+        services.AddSingleton(provider =>
+        {
+            if (provider.GetService<DrnPageConfigurator>()?.CookiePaths is not { } paths) return new IdentityCookiePaths();
+            return new IdentityCookiePaths(Copy(paths.Login), Copy(paths.Logout), Copy(paths.AccessDenied));
+        });
         services.AddOptions<CookieAuthenticationOptions>(IdentityConstants.ApplicationScheme)
             .Configure<IServiceProvider>(Configure)
             .PostConfigure<IServiceProvider>(PostConfigure);
+
+        // Give each inferred path its own string so ValidateMappedPaths can recognize a host override using the same literal.
+        static PathString Copy(PathString path) => path.HasValue ? new PathString(new string(path.Value.AsSpan())) : path;
     }
 
     private static void Configure(CookieAuthenticationOptions cookie, IServiceProvider services)
@@ -84,7 +91,7 @@ internal static class DrnApplicationCookieConfigurator
 
         static void Validate(string option, PathString actual, PathString discovered, PathString final)
         {
-            if (discovered.HasValue && actual == discovered && discovered != final)
+            if (discovered.HasValue && ReferenceEquals(actual.Value, discovered.Value) && discovered != final)
                 throw new ConfigurationException($"Inferred {option} '{discovered}' no longer identifies a unique GET page. Set {option} in ConfigureApplicationCookie.");
         }
     }

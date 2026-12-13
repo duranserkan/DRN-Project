@@ -54,7 +54,7 @@ public class AppSettingsExtensionsTests
 
         var name = settings.GetCookieName("Preferences");
         var http = new DefaultHttpContext();
-        http.Response.Cookies.Append(name, "value");
+        http.Response.Cookies.Append(name, "value", new CookieOptions { Secure = true });
 
         SetCookieHeaderValue.Parse(http.Response.Headers.SetCookie.Single()!).Name.Value.Should().Be(name);
         name.Should().Be(settings.GetCookieName("Preferences"));
