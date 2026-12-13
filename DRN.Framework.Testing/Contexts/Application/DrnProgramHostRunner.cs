@@ -9,13 +9,35 @@ using DRN.Framework.Utils.Logging;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace DRN.Framework.Testing.Contexts.Application;
 
 internal static class DrnProgramHostRunner<TProgram> where TProgram : DrnProgramBase<TProgram>, IDrnProgram, new()
 {
+    internal static async Task DiscoverServicesAsync(DrnTestContext testContext, Action<IWebHostBuilder>? configureHost)
+    {
+        using var configuration = new ConfigurationManager();
+        configuration.AddDrnSettings(typeof(TProgram).GetAssemblyName(), []);
+        configuration.AddConfiguration(testContext.BuildConfigurationRoot(), shouldDisposeConfiguration: true);
+        configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [DrnDevelopmentSettings.GetKey(nameof(DrnDevelopmentSettings.TemporaryApplication))] = "true"
+        });
+        using var settings = new AppSettings(configuration);
+        var (_, builder) = await DrnProgramBase<TProgram>.CreateApplicationBuilder([], settings, new ScopedLog(settings));
+        using var builderConfiguration = builder.Configuration;
+        builderConfiguration.AddConfiguration(configuration);
+        builder.Logging.ClearProviders();
+        if (string.IsNullOrEmpty(ApplicationContextHelper.ResolveWebRootPath(typeof(TProgram))))
+            builder.Services.AddSingleton<IViteManifest, EmptyViteManifest>();
+        configureHost?.Invoke(builder.WebHost);
+        testContext.ServiceCollection.Add(builder.Services);
+    }
+
     public static IHost BuildHost(
         DrnTestContext testContext,
         List<Action<IConfigurationBuilder>> hostConfigs,

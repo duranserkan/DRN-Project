@@ -224,7 +224,7 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
         return application;
     }
 
-    private static async Task<(TProgram program, WebApplicationBuilder applicationBuilder)> CreateApplicationBuilder(
+    internal static async Task<(TProgram program, WebApplicationBuilder applicationBuilder)> CreateApplicationBuilder(
         string[]? args,
         IAppSettings appSettings,
         IScopedLog scopeLog,

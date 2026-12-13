@@ -57,22 +57,8 @@ public sealed class ApplicationContext(DrnTestContext testContext) : IDisposable
         _initialServiceDescriptors ??= testContext.ServiceCollection.ToArray();
         var initialServiceDescriptors = _initialServiceDescriptors;
 
-        // Add program services to drnTestContext
-        using (var tempApplicationFactory = new DrnWebApplicationFactory<TEntryPoint>(testContext, true, webHostBuilder =>
-               {
-                   // only need service collection descriptors, so ValidateServicesAddedByAttributes should not fail test at this stage
-                   var configuration = testContext.BuildConfigurationRoot();
-                   webHostBuilder.UseConfiguration(configuration);
-                   webHostBuilder.UseSetting(DrnDevelopmentSettings.GetKey(nameof(DrnDevelopmentSettings.SkipValidation)), "true");
-                   webHostBuilder.UseSetting(DrnDevelopmentSettings.GetKey(nameof(DrnDevelopmentSettings.TemporaryApplication)), "true");
-                   webHostBuilder.ConfigureLogging(logging => logging.ClearProviders());
-
-                   webHostConfigurator?.Invoke(webHostBuilder);
-                   webHostBuilder.ConfigureServices(services => testContext.ServiceCollection.Add(services));
-               }))
-        {
-            _ = tempApplicationFactory.Server; // To trigger webHostBuilder action
-        }
+        // Binding needs the registrations, but startup checks need the bound dependencies.
+        DrnProgramHostRunner<TEntryPoint>.DiscoverServicesAsync(testContext, webHostConfigurator).GetAwaiter().GetResult();
 
         // register action to pass test context configuration to web application.
         // This will be triggered when TestServer or HttpClient requested until then further configurations can be added to test context configuration
