@@ -21,6 +21,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 ### Bug Fixes
 
 - Isolated PostgreSQL startup retries once when Docker assigns a busy host port to an unnamed, non-reusable container.
+- `CreateApplication` accepts `UseContentRoot` overrides and exposes the program's web-root files during service discovery. Host configurators can read test settings through `GetSetting` during both discovery and startup.
 
 ## Version 0.10.0
 

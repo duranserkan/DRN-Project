@@ -58,7 +58,7 @@ public sealed class ApplicationContext(DrnTestContext testContext) : IDisposable
         var initialServiceDescriptors = _initialServiceDescriptors;
 
         // Binding needs the registrations, but startup checks need the bound dependencies.
-        DrnProgramHostRunner<TEntryPoint>.DiscoverServicesAsync(testContext, webHostConfigurator).GetAwaiter().GetResult();
+        DrnWebApplicationFactory<TEntryPoint>.DiscoverServicesAsync(testContext, webHostConfigurator).GetAwaiter().GetResult();
 
         // register action to pass test context configuration to web application.
         // This will be triggered when TestServer or HttpClient requested until then further configurations can be added to test context configuration

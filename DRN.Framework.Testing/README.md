@@ -323,6 +323,7 @@ or infrastructure module, then use `EnsureDatabaseAsync` to create the schema di
 `ApplicationContext` synchronizes `DrnTestContext` service collections and configuration with `DrnWebApplicationFactory<TProgram>`.
 
 - **Entry Point Constraints**: Hosted programs must satisfy `where TProgram : DrnProgramBase<TProgram>, IDrnProgram, new()`.
+- **Host configuration**: `CreateApplication<TProgram>` applies the configurator during service discovery and again when starting the host. In both phases, `builder.GetSetting(key)` reads the test settings available at that point. `UseContentRoot` overrides the content root. The program's resolved `wwwroot` remains available through `WebRootFileProvider` in both phases.
 - **Concurrent Multi-App Hosting**: Supports running multiple distinct applications concurrently (e.g. `SampleProgram` and `NexusProgram`) in a single test context.
 - **Single Instance Per Type Lifecycle**: Manages one active instance per application type. Re-creating the same entry point type (via `CreateApplication` or `CreateClientAsync`) disposes and replaces only that specific instance.
 - **Factory & Client Access**:

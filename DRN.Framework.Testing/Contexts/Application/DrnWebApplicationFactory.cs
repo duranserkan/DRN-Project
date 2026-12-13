@@ -41,6 +41,24 @@ public class DrnWebApplicationFactory<TEntryPoint> : WebApplicationFactory<TEntr
         _webHostConfigurator?.Invoke(builder);
     }
 
+    internal static async Task DiscoverServicesAsync(DrnTestContext context, Action<IWebHostBuilder>? configureHost)
+    {
+        var host = new DrnProgramHostBuilder<TEntryPoint>(context);
+        var webRootPath = ApplicationContextHelper.ResolveWebRootPath(typeof(TEntryPoint));
+        var configuration = context.BuildConfigurationRoot();
+        using var configurationOwner = configuration as IDisposable;
+        if (configureHost != null)
+            host.ConfigureWebHost(builder =>
+            {
+                if (!string.IsNullOrEmpty(webRootPath))
+                    builder.UseWebRoot(webRootPath);
+                builder.UseConfiguration(configuration);
+                configureHost(builder);
+            });
+
+        await host.DiscoverServicesAsync(webRootPath, configuration);
+    }
+
     protected override IHostBuilder? CreateHostBuilder()
     {
         var entryPointType = typeof(TEntryPoint);
@@ -140,6 +158,9 @@ public class DrnWebApplicationFactory<TEntryPoint> : WebApplicationFactory<TEntr
             _configureContainerActions.Add((builder, _) => builder.Host.ConfigureContainer(configureDelegate));
             return this;
         }
+
+        public Task DiscoverServicesAsync(string webRootPath, IConfiguration configuration) => DrnProgramHostRunner<TProgram>
+            .DiscoverServicesAsync(context, webRootPath, configuration, _configureHostConfigs, _configureAppConfigs, _configureServices, Properties);
 
         public IHost Build() => DrnProgramHostRunner<TProgram>
             .BuildHost(context, _configureHostConfigs, _configureAppConfigs, _configureServices, _configureContainerActions, Properties);

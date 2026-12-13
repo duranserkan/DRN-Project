@@ -18,11 +18,21 @@ namespace DRN.Framework.Testing.Contexts.Application;
 
 internal static class DrnProgramHostRunner<TProgram> where TProgram : DrnProgramBase<TProgram>, IDrnProgram, new()
 {
-    internal static async Task DiscoverServicesAsync(DrnTestContext testContext, Action<IWebHostBuilder>? configureHost)
+    internal static async Task DiscoverServicesAsync(
+        DrnTestContext testContext,
+        string webRootPath,
+        IConfiguration testConfiguration,
+        List<Action<IConfigurationBuilder>> hostConfigs,
+        List<Action<HostBuilderContext, IConfigurationBuilder>> appConfigs,
+        List<Action<HostBuilderContext, IServiceCollection>> servicesConfigs,
+        IDictionary<object, object> properties)
     {
         using var configuration = new ConfigurationManager();
         configuration.AddDrnSettings(typeof(TProgram).GetAssemblyName(), []);
-        configuration.AddConfiguration(testContext.BuildConfigurationRoot(), shouldDisposeConfiguration: true);
+        configuration.AddConfiguration(testConfiguration);
+        foreach (var hostConfig in hostConfigs)
+            hostConfig(configuration);
+
         configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             [DrnDevelopmentSettings.GetKey(nameof(DrnDevelopmentSettings.TemporaryApplication))] = "true"
@@ -32,10 +42,44 @@ internal static class DrnProgramHostRunner<TProgram> where TProgram : DrnProgram
         using var builderConfiguration = builder.Configuration;
         builderConfiguration.AddConfiguration(configuration);
         builder.Logging.ClearProviders();
-        if (string.IsNullOrEmpty(ApplicationContextHelper.ResolveWebRootPath(typeof(TProgram))))
-            builder.Services.AddSingleton<IViteManifest, EmptyViteManifest>();
-        configureHost?.Invoke(builder.WebHost);
+        using var webRootProvider = ConfigureWebRoot(builder, webRootPath);
+        var contentRoot = ResolveContentRoot(configuration);
+        using var contentRootProvider = Directory.Exists(contentRoot) ? new PhysicalFileProvider(contentRoot) : null;
+        builder.Environment.ContentRootPath = contentRoot;
+        builder.Environment.ContentRootFileProvider = (IFileProvider?)contentRootProvider ?? new NullFileProvider();
+
+        var hostContext = new HostBuilderContext(properties)
+        {
+            Configuration = builderConfiguration,
+            HostingEnvironment = builder.Environment
+        };
+        foreach (var appConfig in appConfigs)
+            appConfig(hostContext, builderConfiguration);
+        foreach (var configureServices in servicesConfigs)
+            configureServices(hostContext, builder.Services);
+
         testContext.ServiceCollection.Add(builder.Services);
+    }
+
+    private static string ResolveContentRoot(IConfiguration configuration)
+    {
+        var configuredRoot = configuration[HostDefaults.ContentRootKey];
+        return string.IsNullOrEmpty(configuredRoot) ? AppContext.BaseDirectory : Path.GetFullPath(configuredRoot);
+    }
+
+    private static PhysicalFileProvider? ConfigureWebRoot(WebApplicationBuilder builder, string webRootPath)
+    {
+        if (string.IsNullOrEmpty(webRootPath))
+        {
+            builder.Services.AddSingleton<IViteManifest, EmptyViteManifest>();
+            return null;
+        }
+
+        var provider = new PhysicalFileProvider(webRootPath);
+        builder.Environment.WebRootPath = webRootPath;
+        builder.Environment.WebRootFileProvider = provider;
+        builder.WebHost.UseWebRoot(webRootPath);
+        return provider;
     }
 
     public static IHost BuildHost(
@@ -54,13 +98,9 @@ internal static class DrnProgramHostRunner<TProgram> where TProgram : DrnProgram
             hostConfig(configBuilder);
 
         var webRootPath = ApplicationContextHelper.ResolveWebRootPath(typeof(TProgram));
-        var hasWebRoot = !string.IsNullOrEmpty(webRootPath);
 
         var initialConfiguration = configBuilder.Build();
-        var configuredContentRoot = initialConfiguration[HostDefaults.ContentRootKey];
-        var contentRootPath = string.IsNullOrEmpty(configuredContentRoot)
-            ? AppContext.BaseDirectory
-            : Path.GetFullPath(configuredContentRoot);
+        var contentRootPath = ResolveContentRoot(initialConfiguration);
 
         var contentRootFileProvider = Directory.Exists(contentRootPath)
             ? (IFileProvider)new PhysicalFileProvider(contentRootPath)
@@ -94,16 +134,7 @@ internal static class DrnProgramHostRunner<TProgram> where TProgram : DrnProgram
                 scopeLog: scopedLog,
                 configureBuilder: applicationBuilder =>
                 {
-                    if (hasWebRoot)
-                    {
-                        applicationBuilder.Environment.WebRootPath = webRootPath;
-                        applicationBuilder.Environment.WebRootFileProvider = new PhysicalFileProvider(webRootPath);
-                        applicationBuilder.WebHost.UseWebRoot(webRootPath);
-                    }
-                    else
-                    {
-                        applicationBuilder.Services.AddSingleton<IViteManifest, EmptyViteManifest>();
-                    }
+                    ConfigureWebRoot(applicationBuilder, webRootPath);
 
                     applicationBuilder.Environment.ContentRootPath = contentRootPath;
                     applicationBuilder.Environment.ContentRootFileProvider = contentRootFileProvider;

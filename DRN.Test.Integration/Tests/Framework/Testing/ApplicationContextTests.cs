@@ -603,6 +603,44 @@ public class ApplicationContextTests
 
     [Theory]
     [DataInline]
+    public void Host_Configurator_Should_Read_Test_Settings_During_Discovery_And_Startup(DrnTestContext context)
+    {
+        const string key = "ApplicationContextTests:RegistrationMode";
+        context.AddToConfiguration(key, "custom");
+        var observedSettings = new List<string?>();
+
+        var application = context.ApplicationContext.CreateApplication<TemporaryLifecycleProgram>(builder =>
+            observedSettings.Add(builder.GetSetting(key)));
+
+        observedSettings.Should().Equal("custom");
+        _ = application.Server;
+        observedSettings.Should().Equal("custom", "custom");
+    }
+
+    [Theory]
+    [DataInline]
+    public void Discovery_Should_Honor_Content_Root_And_Expose_The_Host_Web_Root(DrnTestContext context)
+    {
+        var contentRoot = Path.GetFullPath("..", AppContext.BaseDirectory);
+        var observedFiles = new List<string?>();
+        var application = context.ApplicationContext.CreateApplication<SecondaryWebRootProgram>(builder =>
+            builder.UseContentRoot(contentRoot).ConfigureServices((host, _) =>
+            {
+                var environment = host.HostingEnvironment;
+                environment.ContentRootPath.Should().Be(contentRoot);
+                var file = environment.WebRootFileProvider.GetFileInfo("test-asset.txt");
+                file.Exists.Should().BeTrue();
+                observedFiles.Add(file.PhysicalPath);
+            }));
+
+        observedFiles.Should().ContainSingle();
+        var hostedEnvironment = application.Services.GetRequiredService<IWebHostEnvironment>();
+        hostedEnvironment.ContentRootPath.Should().Be(contentRoot);
+        observedFiles.Should().Equal(Enumerable.Repeat(Path.Combine(hostedEnvironment.WebRootPath, "test-asset.txt"), 2));
+    }
+
+    [Theory]
+    [DataInline]
     public async Task ApplicationContext_Should_Apply_Resolved_WebRoot_To_Secondary_Program(DrnTestContext context)
     {
         SecondaryWebRootProgram.Reset();
