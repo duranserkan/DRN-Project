@@ -18,6 +18,9 @@ namespace DRN.Framework.Testing.Contexts.Application;
 
 internal static class DrnProgramHostRunner<TProgram> where TProgram : DrnProgramBase<TProgram>, IDrnProgram, new()
 {
+    internal static bool IsDefaultEntryPoint => typeof(TProgram).Assembly.EntryPoint?.DeclaringType == typeof(TProgram);
+    internal static readonly string TemporaryApplicationKey = DrnDevelopmentSettings.GetKey(nameof(DrnDevelopmentSettings.TemporaryApplication));
+
     internal static async Task DiscoverServicesAsync(
         DrnTestContext testContext,
         string webRootPath,
@@ -33,38 +36,56 @@ internal static class DrnProgramHostRunner<TProgram> where TProgram : DrnProgram
         foreach (var hostConfig in hostConfigs)
             hostConfig(configuration);
 
-        configuration.AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            [DrnDevelopmentSettings.GetKey(nameof(DrnDevelopmentSettings.TemporaryApplication))] = "true"
-        });
+        var hostContext = CreateHostContext(configuration, webRootPath, properties);
+        using var contentRootProvider = hostContext.HostingEnvironment.ContentRootFileProvider as IDisposable;
+        // Secondary programs bind app settings before registration. The native entry point replays callbacks at Build().
+        if (!IsDefaultEntryPoint)
+            foreach (var appConfig in appConfigs)
+                appConfig(hostContext, configuration);
+
+        // An application configuration source must not turn discovery into a real startup.
+        configuration.AddInMemoryCollection(new Dictionary<string, string?> { [TemporaryApplicationKey] = "true" });
         using var settings = new AppSettings(configuration);
         var (_, builder) = await DrnProgramBase<TProgram>.CreateApplicationBuilder([], settings, new ScopedLog(settings));
         using var builderConfiguration = builder.Configuration;
         builderConfiguration.AddConfiguration(configuration);
         builder.Logging.ClearProviders();
         using var webRootProvider = ConfigureWebRoot(builder, webRootPath);
-        var contentRoot = ResolveContentRoot(configuration);
-        using var contentRootProvider = Directory.Exists(contentRoot) ? new PhysicalFileProvider(contentRoot) : null;
-        builder.Environment.ContentRootPath = contentRoot;
-        builder.Environment.ContentRootFileProvider = (IFileProvider?)contentRootProvider ?? new NullFileProvider();
-
-        var hostContext = new HostBuilderContext(properties)
-        {
-            Configuration = builderConfiguration,
-            HostingEnvironment = builder.Environment
-        };
-        foreach (var appConfig in appConfigs)
-            appConfig(hostContext, builderConfiguration);
+        ApplyContentRoot(builder, hostContext);
+        if (IsDefaultEntryPoint)
+            foreach (var appConfig in appConfigs)
+                appConfig(hostContext, builderConfiguration);
         foreach (var configureServices in servicesConfigs)
             configureServices(hostContext, builder.Services);
 
         testContext.ServiceCollection.Add(builder.Services);
     }
 
-    private static string ResolveContentRoot(IConfiguration configuration)
+    private static HostBuilderContext CreateHostContext(IConfiguration configuration, string webRootPath, IDictionary<object, object> properties)
     {
         var configuredRoot = configuration[HostDefaults.ContentRootKey];
-        return string.IsNullOrEmpty(configuredRoot) ? AppContext.BaseDirectory : Path.GetFullPath(configuredRoot);
+        var contentRoot = string.IsNullOrEmpty(configuredRoot) ? AppContext.BaseDirectory : Path.GetFullPath(configuredRoot);
+        return new HostBuilderContext(properties)
+        {
+            Configuration = configuration,
+            HostingEnvironment = new HostEnvironment
+            {
+                ApplicationName = typeof(TProgram).Assembly.GetName().Name ?? string.Empty,
+                EnvironmentName = configuration["Environment"] ?? nameof(AppEnvironment.Development),
+                ContentRootPath = contentRoot,
+                ContentRootFileProvider = Directory.Exists(contentRoot) ? new PhysicalFileProvider(contentRoot) : new NullFileProvider(),
+                WebRootPath = webRootPath
+            }
+        };
+    }
+
+    private static void ApplyContentRoot(WebApplicationBuilder builder, HostBuilderContext hostContext)
+    {
+        builder.Environment.ContentRootPath = hostContext.HostingEnvironment.ContentRootPath;
+        builder.Environment.ContentRootFileProvider = hostContext.HostingEnvironment.ContentRootFileProvider;
+        builder.WebHost.UseContentRoot(builder.Environment.ContentRootPath);
+        hostContext.HostingEnvironment = builder.Environment;
+        hostContext.Configuration = builder.Configuration;
     }
 
     private static PhysicalFileProvider? ConfigureWebRoot(WebApplicationBuilder builder, string webRootPath)
@@ -100,24 +121,7 @@ internal static class DrnProgramHostRunner<TProgram> where TProgram : DrnProgram
         var webRootPath = ApplicationContextHelper.ResolveWebRootPath(typeof(TProgram));
 
         var initialConfiguration = configBuilder.Build();
-        var contentRootPath = ResolveContentRoot(initialConfiguration);
-
-        var contentRootFileProvider = Directory.Exists(contentRootPath)
-            ? (IFileProvider)new PhysicalFileProvider(contentRootPath)
-            : new NullFileProvider();
-
-        var hostContext = new HostBuilderContext(properties)
-        {
-            Configuration = initialConfiguration,
-            HostingEnvironment = new HostEnvironment
-            {
-                ApplicationName = typeof(TProgram).Assembly.GetName().Name ?? string.Empty,
-                EnvironmentName = initialConfiguration["Environment"] ?? nameof(AppEnvironment.Development),
-                ContentRootPath = contentRootPath,
-                ContentRootFileProvider = contentRootFileProvider,
-                WebRootPath = webRootPath
-            }
-        };
+        var hostContext = CreateHostContext(initialConfiguration, webRootPath, properties);
 
         foreach (var appConfig in appConfigs)
             appConfig(hostContext, configBuilder);
@@ -136,12 +140,7 @@ internal static class DrnProgramHostRunner<TProgram> where TProgram : DrnProgram
                 {
                     ConfigureWebRoot(applicationBuilder, webRootPath);
 
-                    applicationBuilder.Environment.ContentRootPath = contentRootPath;
-                    applicationBuilder.Environment.ContentRootFileProvider = contentRootFileProvider;
-                    applicationBuilder.WebHost.UseContentRoot(contentRootPath);
-
-                    hostContext.HostingEnvironment = applicationBuilder.Environment;
-                    hostContext.Configuration = applicationBuilder.Configuration;
+                    ApplyContentRoot(applicationBuilder, hostContext);
 
                     applicationBuilder.Configuration.AddConfiguration(configuration);
                     applicationBuilder.WebHost.UseTestServer();

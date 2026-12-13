@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using DRN.Framework.Hosting.DrnProgram;
+using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.Testing.Contexts.Application;
 using DRN.Framework.Utils.Models.Sample;
 using DRN.Nexus.Hosted;
@@ -606,15 +607,61 @@ public class ApplicationContextTests
     public void Host_Configurator_Should_Read_Test_Settings_During_Discovery_And_Startup(DrnTestContext context)
     {
         const string key = "ApplicationContextTests:RegistrationMode";
+        var temporaryKey = DrnDevelopmentSettings.GetKey(nameof(DrnDevelopmentSettings.TemporaryApplication));
         context.AddToConfiguration(key, "custom");
-        var observedSettings = new List<string?>();
+        context.AddToConfiguration(temporaryKey, "false");
+        var observedSettings = new List<(string? Mode, string? Temporary)>();
 
         var application = context.ApplicationContext.CreateApplication<TemporaryLifecycleProgram>(builder =>
-            observedSettings.Add(builder.GetSetting(key)));
+            observedSettings.Add((builder.GetSetting(key), builder.GetSetting(temporaryKey))));
 
-        observedSettings.Should().Equal("custom");
+        observedSettings.Should().Equal(("custom", "true"));
+        context.AddToConfiguration(key, "bound");
         _ = application.Server;
-        observedSettings.Should().Equal("custom", "custom");
+        observedSettings.Should().Equal(("custom", "true"), ("bound", "false"));
+    }
+
+    [Theory]
+    [DataInline(true)]
+    [DataInline(false)]
+    public void Secondary_Program_Should_Apply_App_Configuration_Before_Registration_In_Both_Phases(
+        DrnTestContext context, bool disabled)
+    {
+        const string key = "DrnAppFeatures:DrnRateLimit:Disabled";
+        context.AddToConfiguration(key, (!disabled).ToString());
+        var calls = 0;
+        var application = context.ApplicationContext.CreateApplication<SecondaryWebRootProgram>(builder =>
+            builder.ConfigureAppConfiguration((_, configuration) =>
+            {
+                calls++;
+                configuration.AddInMemoryCollection(new Dictionary<string, string?> { [key] = disabled.ToString() });
+            }));
+
+        calls.Should().Be(1);
+        context.ServiceCollection.Any(service => service.ServiceType == typeof(DrnPreAuthRateLimiter)).Should().Be(!disabled);
+        application.Services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(DrnPreAuthRateLimiter)).Should().Be(!disabled);
+        calls.Should().Be(2);
+    }
+
+    [Theory]
+    [DataInline]
+    public void Discovery_Should_Use_The_Factory_Content_Root_By_Default(DrnTestContext context)
+    {
+        var roots = new List<string?>();
+        var application = context.ApplicationContext.CreateApplication<SecondaryWebRootProgram>(builder =>
+        {
+            roots.Add(builder.GetSetting(WebHostDefaults.ContentRootKey));
+            builder.ConfigureServices((host, _) =>
+            {
+                var environment = host.HostingEnvironment;
+                environment.ContentRootPath.Should().Be(roots.Last());
+                environment.ContentRootFileProvider.GetFileInfo("wwwroot/test-asset.txt").Exists.Should().BeTrue();
+            });
+        });
+
+        roots.Should().ContainSingle();
+        var hosted = application.Services.GetRequiredService<IWebHostEnvironment>();
+        roots.Should().Equal(hosted.ContentRootPath, hosted.ContentRootPath);
     }
 
     [Theory]
