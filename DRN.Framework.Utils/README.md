@@ -197,7 +197,13 @@ For DRN Hosting rate limiting, use `HybridCache` to cache tenant plan, feature f
 
 ### Attribute-Based Registration
 
-`AddServicesWithAttributes()` scans the calling assembly by default. Pass an `Assembly` argument to scan another assembly. Lifetime discovery includes visible, concrete classes. Attribute definitions are in [LifetimeAttribute.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/DependencyInjection/Attributes/LifetimeAttribute.cs).
+Call `services.AddServicesWithAttributes()` in the module that owns the services. Rebuild each C# module with the SharedKernel analyzer and build targets to bind direct calls to that module's assembly at compile time. The scan stays in the module even when the JIT inlines its registration method.
+
+Method group delegates, calls emitted by other source generators and builds without the SharedKernel tooling use [runtime caller detection](https://learn.microsoft.com/en-us/dotnet/api/system.reflection.assembly.getcallingassembly#remarks). Inlining can change the detected caller. Pass an explicit assembly for a fixed target in those cases or to scan another assembly.
+
+Service discovery still uses [`Assembly.GetTypes()`](https://learn.microsoft.com/en-us/dotnet/api/system.reflection.assembly.gettypes). For trimmed and Native AOT deployments, the generator alone does not preserve the types or constructors that registration needs.
+
+Lifetime discovery includes visible, concrete classes. Attribute definitions are in [LifetimeAttribute.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/DependencyInjection/Attributes/LifetimeAttribute.cs).
 
 | Attribute | Lifetime | Usage |
 |-----------|----------|-------|

@@ -30,6 +30,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### Bug Fixes
 
+- Rebuild C# modules with the SharedKernel tooling so direct `AddServicesWithAttributes()` calls scan their own assembly even when the JIT inlines the module method.
 - Configuration summaries hide named MFA seeds, the SMTP host, username and sender address when raw values are disabled.
 - Invalid first-cursor errors report the supplied `FirstId`.
 - `MfaPrincipal.IsPhishingResistant` rejects a claim mapping that accepts every ordinary MFA value for the same claim type.

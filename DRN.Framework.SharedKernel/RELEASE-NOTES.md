@@ -22,6 +22,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### Bug Fixes
 
+- The C# source generator and build targets bind direct `AddServicesWithAttributes()` calls to the assembly containing the call. Explicit assembly arguments keep their selected target.
 - Invalid JSON `long` and `long?` values no longer appear in conversion errors.
 - Entity diagnostics detect collisions across transitive references and invalid constants in nullable casts. Incomplete attribute declarations no longer interrupt analysis, and invalid repository initializers produce one report.
 - Refresh detects a next page without a known total. JSON `null` for `PageSize` or `PageCursor` selects the default.

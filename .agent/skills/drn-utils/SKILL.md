@@ -13,7 +13,7 @@ For DI and classification Roslyn diagnostics (`DRNDEPENDENCYINJECTION*`, `DRNCLA
 
 ## Registration And Configuration
 
-- Register each module through a public static `*Module` class calling `services.AddServicesWithAttributes()` for its own assembly (`DRN.Framework.Utils.DependencyInjection`). Apply `[Scoped<T>]`, `[Transient<T>]`, `[Singleton<T>]`, keyed, or `[HostedService]` attributes (`DRN.Framework.Utils.DependencyInjection.Attributes`).
+- Register each module through a public static `*Module` class calling `services.AddServicesWithAttributes()` directly (`DRN.Framework.Utils.DependencyInjection`). The SharedKernel generator binds the module assembly at compile time. Use an explicit assembly for other targets or when caller detection is unreliable without the generator. Apply `[Scoped<T>]`, `[Transient<T>]`, `[Singleton<T>]`, keyed, or `[HostedService]` attributes (`DRN.Framework.Utils.DependencyInjection.Attributes`).
 - **Transient lifetime enforcement (v0.11.0)**: Implementations of `IDomainService` and `ISourceKnownService<TEntity>` must use a transient lifetime (such as `[Transient<IOrderService>]`). Non-transient bindings warn under `DRNDEPENDENCYINJECTION004` and throw `ConfigurationException` at registration time (`LifetimeAttribute.GetLifetime`). Repositories may remain scoped.
 - Attribute registrations default to `TryAdd`, preserving existing bindings. Opt out when registering multiple implementations. Keep registrations idempotent per service collection and validation scoped to the provider being validated.
 - `AddDrnUtils()` supplies `HybridCache` and the system `TimeProvider`. Register a distributed cache first when needed. Use `[Config]` for a section and `[ConfigRoot]` for the root, validating nested options explicitly.

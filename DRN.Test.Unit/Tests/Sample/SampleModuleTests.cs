@@ -10,16 +10,33 @@ using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
+using Sample.Application.Services.SampleIdentity;
 using Sample.Domain.SampleIdentity.Users;
 using Sample.Hosted;
 using Sample.Hosted.Identity;
 using Sample.Infra.Databases.DrnDataProtection;
 using Sample.Infra.Databases.SampleIdentity;
+using Sample.Infra.Databases.SampleIdentity.Repositories;
 
 namespace DRN.Test.Unit.Tests.Sample;
 
 public class SampleModuleTests
 {
+    [Theory]
+    [DataInlineUnit]
+    public void AddSampleHostedServices_Should_Resolve_Identity_Services_Across_Modules(DrnTestContextUnit context)
+    {
+        context.AddToConfiguration("ConnectionStrings", nameof(SampleIdentityContext), "Host=localhost;Database=unused");
+        using var settings = new AppSettings(context.BuildConfigurationRoot());
+        context.ServiceCollection.AddSampleHostedServices(settings);
+
+        using var scope = context.CreateScope();
+        var services = scope.ServiceProvider;
+        services.GetServices<IUserAdminRepository>().Should().ContainSingle().Which.Should().BeOfType<UserAdminRepository>();
+        services.GetServices<InitialAdminRegistration>().Should().ContainSingle();
+        services.GetServices<IUserProfileService>().Should().ContainSingle();
+    }
+
     [Theory]
     [DataInlineUnit(1000 * 1024, true)]
     [DataInlineUnit(1000 * 1024 + 1, false)]

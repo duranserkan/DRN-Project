@@ -22,6 +22,7 @@ public abstract class LifetimeAttribute(ServiceLifetime serviceLifetime, Type se
 
     public static LifetimeAttribute GetLifetime(Type type)
     {
+        // TODO: Generate fresh lifetime attributes per container and check transient-only contracts from type symbols.
         var attributes = GetLifetimeAttributes(type, false).ToArray();
         if (attributes.Length == 0)
             attributes = GetLifetimeAttributes(type, true).ToArray();

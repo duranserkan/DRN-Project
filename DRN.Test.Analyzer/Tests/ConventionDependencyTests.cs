@@ -523,6 +523,8 @@ public sealed class ConventionDependencyTests
             .Where(value => value is not null).Should().HaveCount(2);
 
         var targets = XDocument.Load(FindSharedKernelFile("buildTransitive", "DRN.Framework.SharedKernel.targets"));
+        targets.Descendants("InterceptorsNamespaces").Single().Value.Split(';')
+            .Should().Contain(["$(InterceptorsNamespaces)", "DRN.Framework.Utils.DependencyInjection.Generated"]);
         var addAnalyzersTarget = targets.Descendants("Target")
             .Single(target => target.Attribute("Name")?.Value == "DrnSharedKernelAddPackagedAnalyzers");
         addAnalyzersTarget.Descendants("Analyzer").Select(item => item.Attribute("Remove")?.Value)
