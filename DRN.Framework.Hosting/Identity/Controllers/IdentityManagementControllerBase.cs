@@ -2,6 +2,7 @@
 
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Endpoints;
+using DRN.Framework.Hosting.Extensions;
 using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Hosting.RateLimiting;
@@ -73,7 +74,6 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
 
     [HttpGet(nameof(GetAntiforgeryToken))]
     [Authorize(IdentityMfaPolicy.BrowserEnrollment)]
-    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(AntiforgeryTokenResponse), StatusCodes.Status200OK)]
@@ -81,10 +81,7 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
         [FromSingleHeader(Name = "Sec-Fetch-Site")] string? fetchSite,
         [FromSingleHeader(Name = "Origin")] string? origin)
     {
-        if (fetchSite != null && fetchSite != "same-origin")
-            return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
-        if (origin != null &&
-            !string.Equals(origin, $"{Request.Scheme}://{Request.Host.ToUriComponent()}", StringComparison.OrdinalIgnoreCase))
+        if (!Request.HasAllowedOrigin(fetchSite, origin))
             return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
 
         var tokens = HttpContext.RequestServices.GetRequiredService<IAntiforgery>().GetAndStoreTokens(HttpContext);
@@ -344,30 +341,29 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
         var signInManager = SignInManager;
         var userManager = signInManager.UserManager;
         if (await GetAccountAsync(userManager) is not { } user)
-        {
             return TypedResults.NotFound();
-        }
 
-        var changeEmail = !string.IsNullOrEmpty(infoRequest.NewEmail);
-        var changePassword = !string.IsNullOrEmpty(infoRequest.NewPassword);
-        if (changeEmail && !IdentityApiHelper.IsValidAccountEmail(infoRequest.NewEmail!, userManager.Options))
-            return IdentityApiHelper.CreateValidationProblem(IdentityResult.Failed(userManager.ErrorDescriber.InvalidEmail(infoRequest.NewEmail!)));
-        if ((changeEmail || changePassword) && await VerifyPasswordAsync(signInManager, user, infoRequest) is { } error)
+        var email = string.IsNullOrEmpty(infoRequest.NewEmail) ? null : infoRequest.NewEmail;
+        var password = string.IsNullOrEmpty(infoRequest.NewPassword) ? null : infoRequest.NewPassword;
+        if (email != null && !IdentityApiHelper.IsValidAccountEmail(email, userManager.Options))
+            return IdentityApiHelper.CreateValidationProblem(IdentityResult.Failed(userManager.ErrorDescriber.InvalidEmail(email)));
+        if ((email != null || password != null) && await VerifyPasswordAsync(signInManager, user, infoRequest) is { } error)
             return error;
 
-        using var reservation = changeEmail ? IdentityEmailDelivery.ReserveRegistration(HttpContext) : null;
+        using var reservation = email == null ? null : IdentityEmailDelivery.ReserveRegistration(HttpContext);
         if (reservation?.Admission == IdentityEmailAdmission.QueueUnavailable)
             return TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable);
-        var sendChange = reservation is { Suppressed: false } && await CanSendEmailChangeAsync(infoRequest.NewEmail!);
-        if (changePassword)
+        if (email != null && (reservation!.Suppressed || !await CanSendEmailChangeAsync(email)))
+            email = null;
+
+        if (password != null)
         {
-            var result = await userManager.ChangePasswordAsync(user, infoRequest.OldPassword!, infoRequest.NewPassword!);
+            var result = await userManager.ChangePasswordAsync(user, infoRequest.OldPassword!, password);
             if (!result.Succeeded) return IdentityApiHelper.CreateValidationProblem(result);
             await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation,
                 "completed", "password_changed", LogLevel.Information, HttpContext);
         }
-        if (sendChange)
-            await QueueEmailChangeAsync(signInManager, user, infoRequest.NewEmail!);
+        if (email != null) await QueueEmailChangeAsync(signInManager, user, email);
 
         return TypedResults.Ok(await IdentityApiHelper.CreateInfoResponseAsync(user, userManager));
     }
@@ -380,6 +376,7 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
         if (request.OldPassword.Length > limit || request.NewPassword is { Length: > limit })
             return IdentityApiHelper.CreateValidationProblem("PasswordTooLong", $"Passwords must be at most {limit} characters.");
 
+        // ChangePasswordAsync verifies the password but does not count failures toward lockout.
         var verified = await manager.CheckPasswordSignInAsync(user, request.OldPassword, lockoutOnFailure: true);
         if (verified.Succeeded) return null;
         await manager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation, "rejected", "account_update_denied", LogLevel.Warning, HttpContext);

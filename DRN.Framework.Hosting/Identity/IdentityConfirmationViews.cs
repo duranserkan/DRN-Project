@@ -1,5 +1,7 @@
+using System.Text.Encodings.Web;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Extensions;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 
@@ -13,6 +15,27 @@ internal sealed class IdentityConfirmationViews(IOptions<DrnPageOptions> pageOpt
         _confirmation.ResultPage != null ||
         _confirmation.SuccessRedirectUrl != null ||
         _confirmation.FailureRedirectUrl != null;
+
+    internal static IResult ConfirmationForm(HttpContext context, string action, string userId, string code, string? changedEmail)
+    {
+        var tokens = context.RequestServices.GetRequiredService<IAntiforgery>().GetAndStoreTokens(context);
+        if (tokens.RequestToken == null) return TypedResults.BadRequest();
+        var change = context.Request.Query.ContainsKey(nameof(changedEmail));
+        var title = change ? "Confirm your new email address" : "Confirm your email address";
+        var address = change ? Hidden(nameof(changedEmail), changedEmail ?? "") : "";
+        var html = $"""
+            <html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/>
+            <meta name="referrer" content="no-referrer"/><title>{title}</title></head>
+            <body><main><h1>{title}</h1><p>Continue only if you requested this change. Otherwise, close this page.</p>
+            <form method="post" action="{HtmlEncoder.Default.Encode(action)}">
+            {Hidden(tokens.FormFieldName, tokens.RequestToken)}{Hidden(nameof(userId), userId)}{Hidden(nameof(code), code)}{address}
+            <button type="submit">Confirm email address</button></form></main></body></html>
+            """;
+        return TypedResults.Content(html, "text/html; charset=utf-8");
+
+        static string Hidden(string name, string value) =>
+            $"<input type=\"hidden\" name=\"{HtmlEncoder.Default.Encode(name)}\" value=\"{HtmlEncoder.Default.Encode(value)}\"/>";
+    }
 
     internal static IdentityConfirmationViews? ForBrowser(HttpContext context)
     {

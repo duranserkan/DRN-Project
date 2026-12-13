@@ -19,14 +19,6 @@ using IdentitySignInResult = Microsoft.AspNetCore.Identity.SignInResult;
 
 namespace DRN.Framework.Hosting.Identity.Controllers;
 
-internal static class IdentityLoginDefaults
-{
-    public const string PrimaryFactorStage = "Password";
-    public const string InvalidLoginMessage = "Invalid email or password.";
-    public const int MaxRecoveryCodeLength = 64;
-    public static readonly TimeSpan MfaSetupCredentialLifetime = TimeSpan.FromMinutes(5);
-}
-
 [ApiController]
 [AllowAnonymous]
 [IdentityRequest]
@@ -73,7 +65,8 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
         if (isMfaEnforced && await CheckMfaRequirementsAsync(signInManager, user, login.Password, useCookieScheme) is { } response)
             return response;
 
-        var result = await DrnSignInManager<TUser>.BeginInlineLoginAsync(HttpContext, signInManager, user, login.Password, isPersistent);
+        var result = await TwoFactorCookieServices.RunAsync(HttpContext,
+            () => signInManager.PasswordSignInAsync(user, login.Password, isPersistent, lockoutOnFailure: true));
         if (result.RequiresTwoFactor)
         {
             signInManager.AuthenticationScheme = targetScheme;
@@ -250,9 +243,7 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
         // Refresh checks the stamp and lockout even in standalone hosts without the built-in session validator.
         if (!await signInManager.CanSignInAsync(user) ||
             (signInManager.UserManager.SupportsUserLockout && await signInManager.UserManager.IsLockedOutAsync(user)) ||
-            !await ConfirmedEmailAuthentication.IsTicketCurrentAsync(
-                HttpContext.RequestServices.GetServices<IConfirmedEmailTicketValidator<TUser>>()
-                    .Where(validator => validator is not IdentitySessionValidator<TUser>), user, refreshTicket.Principal))
+            !await ConfirmedEmailAuthentication.ValidateHostTicketsAsync(HttpContext.RequestServices, user, refreshTicket.Principal))
         {
             await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation, "rejected", "refresh_not_allowed", LogLevel.Warning, HttpContext);
             return TypedResults.Challenge();

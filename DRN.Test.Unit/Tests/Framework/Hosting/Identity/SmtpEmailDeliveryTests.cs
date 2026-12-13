@@ -320,25 +320,6 @@ public class SmtpEmailDeliveryTests
     }
 
     [Theory]
-    [DataInlineUnit(-2L, 30_000, 30_000)]
-    [DataInlineUnit(0L, 30_000, 30_000)]
-    [DataInlineUnit(1L, 1, 1)]
-    [DataInlineUnit(15_000L, 15_000, 15_000)]
-    [DataInlineUnit((long)int.MaxValue + 1L, (long)int.MaxValue + 1L, int.MaxValue)]
-    [DataInlineUnit(4294967295L, 30_000, 30_000)]
-    [DataInlineUnit(null, 30_000, 30_000)]
-    public void SmtpEmailSender_ResolveDeliveryTimeout_Should_Clamp_And_Fallback_Out_Of_Range_Values(
-        long? configuredMilliseconds, long expectedDeadlineMilliseconds, int expectedSmtpMilliseconds)
-    {
-        var configured = configuredMilliseconds.HasValue ? TimeSpan.FromMilliseconds(configuredMilliseconds.Value) : (TimeSpan?)null;
-
-        var (deadline, smtpTimeoutMilliseconds) = SmtpEmailSender.ResolveDeliveryTimeout(configured);
-
-        deadline.TotalMilliseconds.Should().Be(expectedDeadlineMilliseconds);
-        smtpTimeoutMilliseconds.Should().Be(expectedSmtpMilliseconds);
-    }
-
-    [Theory]
     [DataInlineUnit("application/json;q=0.9, text/html;q=0.9", true)]
     [DataInlineUnit("application/json;q=0.9, text/html;q=0.8", false)]
     [DataInlineUnit("text/html;q=0", false)]
@@ -478,7 +459,8 @@ public class SmtpEmailDeliveryTests
     [DataInlineUnit("recipient@example.org\t")]
     public async Task Invalid_Recipients_Should_Fail_Before_Connect_With_Sanitized_Diagnostics(string recipient)
     {
-        var sender = new SmtpEmailSender(new SmtpEmailSettings { FromAddress = "noreply@localhost" });
+        var sender = new SmtpEmailSender(new SmtpEmailSettings { FromAddress = "noreply@localhost" },
+            new HttpContextAccessor(), TimeSpan.FromSeconds(30));
         Func<Task> send = () => sender.SendEmailAsync(recipient, "Confirmation", "private link");
         var error = await send.Should().ThrowAsync<SmtpDeliveryException>().WithMessage("Identity email delivery failed.");
         error.Which.Stage.Should().Be(SmtpDeliveryStage.Compose);
@@ -500,9 +482,10 @@ public class SmtpEmailDeliveryTests
         };
         var accessor = Substitute.For<IHttpContextAccessor>();
         accessor.HttpContext.Returns(httpContext);
-        var sender = new SmtpEmailSender(new SmtpEmailSettings(), accessor, applicationStopping: lifetime.ApplicationStopping);
+        var sender = new SmtpEmailSender(new SmtpEmailSettings(), accessor, TimeSpan.FromSeconds(30));
         Func<Task> send = () => IdentityEmailDelivery.SendAsync(httpContext,
-            () => sender.SendEmailAsync("recipient@example.org", "Confirmation", "link"));
+            () => cancelRequest ? sender.SendEmailAsync("recipient@example.org", "Confirmation", "link")
+                : Task.FromCanceled(lifetime.ApplicationStopping));
         await send.Should().ThrowAsync<OperationCanceledException>();
     }
 

@@ -13,6 +13,18 @@ public static class MfaPrincipal
     public static bool IsRestricted(ClaimsPrincipal? principal) =>
         HasState(principal, MfaClaimValues.MfaSetupRequired) || HasState(principal, MfaClaimValues.MfaInProgress);
 
+    // State can come from any authenticated identity, including a secondary issuer.
+    internal static bool HasScopedState(IScopedUser user, string state) =>
+        user.AuthenticationMethodClaim?.Claims.Any(claim => claim.Value == state) == true;
+
+    internal static bool IsCompleted(IScopedUser user, AuthenticationClaimConfig config, out bool eligible)
+    {
+        if (user is not ScopedUser scoped) return IsCompleted(user.Principal, config, out eligible);
+        eligible = scoped.HasSingleAccount(config) && !HasScopedState(user, MfaClaimValues.MfaSetupRequired) &&
+                   !HasScopedState(user, MfaClaimValues.MfaInProgress);
+        return eligible && user.FindClaimGroup(config.Mfa.ClaimType)?.Claims.Any(config.Mfa.Matches) == true;
+    }
+
     public static bool IsCompleted(ClaimsPrincipal? principal, AuthenticationClaimConfig config) =>
         IsCompleted(principal, config, out _);
 
@@ -94,11 +106,16 @@ public static class MfaPrincipal
     }
 
     /// <summary>Multiple authenticated identities must identify the same subject and issuer.</summary>
-    public static bool HasSingleAccount(ClaimsPrincipal principal, AuthenticationClaimConfig? config = null, bool requireSubject = false)
+    public static bool HasSingleAccount(ClaimsPrincipal principal, AuthenticationClaimConfig? config = null, bool requireSubject = false) =>
+        HasSingleAccount(principal, config ?? AuthenticationClaimConfig.Default, requireSubject, out _);
+
+    internal static Claim? AccountSubject(ClaimsPrincipal principal, AuthenticationClaimConfig config) =>
+        HasSingleAccount(principal, config, requireSubject: true, out var subject) ? subject : null;
+
+    internal static bool HasSingleAccount(ClaimsPrincipal principal, AuthenticationClaimConfig config, bool requireSubject, out Claim? subject)
     {
-        config ??= AuthenticationClaimConfig.Default;
         ClaimsIdentity? first = null;
-        Claim? subject = null;
+        subject = null;
         foreach (var identity in principal.Identities)
         {
             if (!identity.IsAuthenticated)

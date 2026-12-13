@@ -117,8 +117,8 @@ public static class IdentityEmailDelivery
             if (smtp != null && (smtp.Enabled || (required && !string.IsNullOrWhiteSpace(smtp.Host))))
             {
                 smtp.Validate(IsDevelopment(provider));
-                return new SmtpEmailSender(smtp, provider.GetService<IHttpContextAccessor>(),
-                    provider.GetService<IOptions<IdentityConfirmationOptions>>());
+                return new SmtpEmailSender(smtp, provider.GetRequiredService<IHttpContextAccessor>(),
+                    provider.GetRequiredService<IOptions<IdentityConfirmationOptions>>().Value.ResendDeliveryTimeout);
             }
             if (required)
                 throw ExceptionFor.Configuration("Configure SMTP or register an Identity email sender before requiring email confirmation.");

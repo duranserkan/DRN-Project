@@ -165,6 +165,7 @@ public partial class IdentityControllersUnitTests
 
         await IdentityPasswordRecovery.SendCodeAsync(http, userManager, emailSender, "CALLER@EXAMPLE.COM");
         await IdentityPasswordRecovery.SendCodeAsync(http, userManager, emailSender, "unknown@example.com");
+        await userManager.Received(1).IsEmailConfirmedAsync(user);
 
         if (http.Features.Get<IScopedLog>() is { } requestLog)
         {

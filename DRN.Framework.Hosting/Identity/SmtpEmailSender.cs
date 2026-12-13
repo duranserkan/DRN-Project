@@ -2,7 +2,6 @@ using DRN.Framework.Utils.Logging;
 using DRN.Framework.Utils.Logging.Diagnostics;
 using MailKit.Net.Smtp;
 using Microsoft.AspNetCore.Identity.UI.Services;
-using Microsoft.Extensions.Options;
 using MimeKit;
 
 namespace DRN.Framework.Hosting.Identity;
@@ -33,98 +32,81 @@ public sealed class SmtpDeliveryException : InvalidOperationException
     }
 }
 
-internal sealed class SmtpEmailSender(SmtpEmailSettings settings, IHttpContextAccessor? httpContext = null,
-    IOptions<IdentityConfirmationOptions>? confirmationOptions = null, CancellationToken applicationStopping = default) : IEmailSender
+internal sealed class SmtpEmailSender(SmtpEmailSettings settings, IHttpContextAccessor httpContext, TimeSpan timeout) : IEmailSender
 {
-    private const int DefaultDeliveryTimeoutMilliseconds = 30_000;
-
-    internal static (TimeSpan Deadline, int SmtpTimeoutMilliseconds) ResolveDeliveryTimeout(TimeSpan? configuredTimeout)
-    {
-        var timeout = configuredTimeout ?? TimeSpan.FromMilliseconds(DefaultDeliveryTimeoutMilliseconds);
-        if (timeout.TotalMilliseconds is < 1 or > uint.MaxValue - 1)
-            timeout = TimeSpan.FromMilliseconds(DefaultDeliveryTimeoutMilliseconds);
-        var smtpTimeoutMilliseconds = (int)Math.Clamp(timeout.TotalMilliseconds, 1, int.MaxValue);
-        return (timeout, smtpTimeoutMilliseconds);
-    }
-
     public Task SendEmailAsync(string email, string subject, string htmlMessage) =>
         SendMultipartAsync(email, subject, htmlMessage, null);
 
     internal async Task SendMultipartAsync(string email, string subject, string htmlMessage, string? plainText)
     {
-        var accepted = false;
-        var requestAborted = httpContext?.HttpContext?.RequestAborted ?? default;
-        var (timeout, smtpTimeoutMilliseconds) = ResolveDeliveryTimeout(confirmationOptions?.Value.ResendDeliveryTimeout);
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(requestAborted, applicationStopping);
+        var requestAborted = httpContext.HttpContext?.RequestAborted ?? default;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(requestAborted);
         deadline.CancelAfter(timeout);
-        var token = deadline.Token;
+        requestAborted.ThrowIfCancellationRequested();
+        using var message = new MimeMessage();
         try
         {
-            token.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(email) || email.Any(char.IsControl) ||
                 !MailboxAddress.TryParse(email, out var recipient) ||
                 !string.IsNullOrEmpty(recipient.Name) || recipient.Route.Count != 0 || recipient.Address != email)
                 throw new SmtpDeliveryException(SmtpDeliveryStage.Compose);
 
-            using var message = new MimeMessage();
             message.From.Add(MailboxAddress.Parse(settings.FromAddress));
             message.To.Add(recipient);
             message.Subject = subject;
             message.Body = new BodyBuilder { HtmlBody = htmlMessage, TextBody = plainText }.ToMessageBody();
-
-            for (var attempt = 0; ; attempt++)
-            {
-                try
-                {
-                    using var smtp = new SmtpClient { Timeout = smtpTimeoutMilliseconds };
-                    await DeliverAsync(SmtpDeliveryStage.Connect, () => smtp.ConnectAsync(settings.Host, settings.Port, settings.Security, token), requestAborted);
-                    if (!string.IsNullOrWhiteSpace(settings.Username))
-                        await DeliverAsync(SmtpDeliveryStage.Authenticate, () => smtp.AuthenticateAsync(settings.Username, settings.Password!, token), requestAborted);
-                    await DeliverAsync(SmtpDeliveryStage.Send, () => smtp.SendAsync(new SmtpSendRequest(message), token), requestAborted);
-                    accepted = true;
-                    await smtp.DisconnectAsync(true, token);
-                    return;
-                }
-                catch (SmtpDeliveryException ex) when (!accepted && attempt < 2 && ex.Status is >= 400 and < 500)
-                {
-                    // Retry only an explicit temporary rejection. A lost connection can follow acceptance.
-                    var delay = TimeSpan.FromSeconds(1 << attempt);
-                    await DeliverAsync(ex.Stage, () => Task.Delay(delay, token), requestAborted);
-                }
-            }
-        }
-        catch (Exception) when (accepted)
-        {
-            // The relay accepted the message before QUIT. Reporting failure can trigger duplicate mail.
-        }
-        catch (OperationCanceledException) when (requestAborted.IsCancellationRequested || applicationStopping.IsCancellationRequested)
-        {
-            throw;
         }
         catch (Exception ex) when (ex is not SmtpDeliveryException)
         {
-            // Transport and MIME errors can include recipients or server-echoed message content.
+            // MIME errors can include the recipient or message content.
             throw new SmtpDeliveryException(SmtpDeliveryStage.Compose);
         }
+        await DeliverAsync(message, deadline.Token, requestAborted);
     }
 
-    private async Task DeliverAsync(SmtpDeliveryStage stage, Func<Task> operation, CancellationToken requestAborted)
+    private async Task DeliverAsync(MimeMessage message, CancellationToken token, CancellationToken requestAborted)
     {
-        try
+        var stage = SmtpDeliveryStage.Connect;
+        for (var attempt = 0; ; attempt++)
         {
-            await operation();
-        }
-        catch (OperationCanceledException) when (requestAborted.IsCancellationRequested || applicationStopping.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (SmtpCommandException ex)
-        {
-            throw new SmtpDeliveryException(stage, (int)ex.StatusCode);
-        }
-        catch (Exception)
-        {
-            throw new SmtpDeliveryException(stage);
+            var accepted = false;
+            try
+            {
+                if (attempt > 0) await Task.Delay(TimeSpan.FromSeconds(attempt), token);
+                stage = SmtpDeliveryStage.Connect;
+                using var smtp = new SmtpClient { Timeout = (int)Math.Min(timeout.TotalMilliseconds, int.MaxValue) };
+                await smtp.ConnectAsync(settings.Host, settings.Port, settings.Security, token);
+                if (!string.IsNullOrWhiteSpace(settings.Username))
+                {
+                    stage = SmtpDeliveryStage.Authenticate;
+                    await smtp.AuthenticateAsync(settings.Username, settings.Password!, token);
+                }
+                stage = SmtpDeliveryStage.Send;
+                await smtp.SendAsync(new SmtpSendRequest(message), token);
+                accepted = true;
+                await smtp.DisconnectAsync(true, token);
+                return;
+            }
+            catch (Exception) when (accepted)
+            {
+                // A failed disconnect cannot undo delivery.
+                return;
+            }
+            catch (OperationCanceledException) when (requestAborted.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (SmtpCommandException ex)
+            {
+                // Only an explicit temporary rejection is safe to retry.
+                var status = (int)ex.StatusCode;
+                if (attempt >= 2 || status is < 400 or >= 500)
+                    throw new SmtpDeliveryException(stage, status);
+            }
+            catch (Exception)
+            {
+                throw new SmtpDeliveryException(stage);
+            }
         }
     }
 }

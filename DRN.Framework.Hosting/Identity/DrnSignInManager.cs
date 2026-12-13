@@ -1,7 +1,6 @@
 using System.Security.Claims;
 using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Auth.Policies;
-using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Utils.Auth.MFA;
@@ -32,22 +31,6 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
     private readonly AsyncLocal<TUser?> _partialPasswordCheck = new();
     private readonly AsyncLocal<PendingTwoFactorSignIn?> _twoFactorAttempt = new();
     private (TUser User, string? LoginProvider)? _pendingChallenge;
-
-    internal static async Task<SignInResult> BeginInlineLoginAsync(HttpContext http, SignInManager<TUser> manager,
-        TUser user, string password, bool persistent)
-    {
-        // Identity caches the pending user for this request. A browser challenge cookie is only for multi-request login.
-        var services = http.RequestServices;
-        http.RequestServices = new TwoFactorServices(services, null);
-        try
-        {
-            return await manager.PasswordSignInAsync(user, password, persistent, lockoutOnFailure: true);
-        }
-        finally
-        {
-            http.RequestServices = services;
-        }
-    }
 
     private bool IsMfaEnforced => MfaAuthorization.IsMfaEnforced(
         Context.RequestServices.GetRequiredService<IOptions<AuthorizationOptions>>().Value);
@@ -226,28 +209,13 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
             return SignInResult.Failed;
         }
         var authenticator = provider == Options.Tokens.AuthenticatorTokenProvider || provider == TokenOptions.DefaultAuthenticatorProvider;
-        // The verified hook and final ticket must run only after the attempt commits.
+        // Keep the challenge until verification commits.
+        Task<SignInResult> VerifyAsync() => TwoFactorCookieServices.RunAsync(Context, verify, _twoFactorAttempt.Value!.SignOuts);
         var result = await CompleteTwoFactorSignInAsync(() => RunAttemptAsync(user, stage, VerifyAsync, authenticator: authenticator));
         if (result.Succeeded)
             await this.LogIdentityEventAsync(user, HostingLogEvents.IdentitySignInSucceeded, "completed",
                 authenticator ? "authenticator_sign_in" : "second_factor_sign_in");
         return result;
-
-        async Task<SignInResult> VerifyAsync()
-        {
-            // Identity's private completion method signs out through HttpContext before requesting the ticket.
-            var http = Context;
-            var services = http.RequestServices;
-            http.RequestServices = new TwoFactorServices(services, _twoFactorAttempt.Value!);
-            try
-            {
-                return await verify();
-            }
-            finally
-            {
-                http.RequestServices = services;
-            }
-        }
     }
 
     public override async Task<SignInResult> TwoFactorRecoveryCodeSignInAsync(string recoveryCode)
@@ -402,38 +370,6 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
         return result;
     }
 
-    private sealed class TwoFactorServices(IServiceProvider services, PendingTwoFactorSignIn? attempt)
-        : IServiceProvider, IAuthenticationService
-    {
-        private IAuthenticationService Authentication => services.GetRequiredService<IAuthenticationService>();
-
-        public object? GetService(Type serviceType) =>
-            serviceType == typeof(IAuthenticationService) ? this : services.GetService(serviceType);
-
-        public Task SignOutAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
-        {
-            if (attempt == null || (scheme != IdentityConstants.TwoFactorUserIdScheme && scheme != IdentityConstants.ExternalScheme))
-                return Authentication.SignOutAsync(context, scheme, properties);
-
-            attempt.SignOuts.Add(() => Authentication.SignOutAsync(context, scheme, properties));
-            return Task.CompletedTask;
-        }
-
-        public Task<AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme) =>
-            Authentication.AuthenticateAsync(context, scheme);
-
-        public Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) =>
-            Authentication.ChallengeAsync(context, scheme, properties);
-
-        public Task ForbidAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) =>
-            Authentication.ForbidAsync(context, scheme, properties);
-
-        public Task SignInAsync(HttpContext context, string? scheme, ClaimsPrincipal principal, AuthenticationProperties? properties) =>
-            attempt == null && scheme == IdentityConstants.TwoFactorUserIdScheme
-                ? Task.CompletedTask
-                : Authentication.SignInAsync(context, scheme, principal, properties);
-    }
-
     private sealed class PendingTwoFactorSignIn
     {
         private Func<Task>? _issueTicket;
@@ -531,10 +467,10 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
             UserManager.GetUserId(principal) != await UserManager.GetUserIdAsync(user) ||
             await ValidateSecurityStampAsync(principal) is not { } currentUser ||
             await PreSignInCheck(currentUser) != null ||
-            !await ConfirmedEmailAuthentication.IsTicketCurrentAsync(Context.RequestServices, currentUser, principal))
+            !await ConfirmedEmailAuthentication.ValidateHostTicketsAsync(Context.RequestServices, currentUser, principal))
             return;
 
-        _refreshPrincipal.Value = new ClaimsPrincipal(principal.Identities.Select(identity => identity.Clone()));
+        _refreshPrincipal.Value = MfaClaimPreservation.CopyPrincipal(principal);
         try
         {
             await base.RefreshSignInAsync(currentUser);

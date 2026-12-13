@@ -45,7 +45,7 @@ public static class IdentityPasswordRecovery
         HttpContext context, UserManager<TUser> users, IEmailSender<TUser> sender, string email)
         where TUser : class
     {
-        var user = await FindConfirmedUserAsync(users, email);
+        var user = await users.FindByEmailAsync(email);
         return user == null ? default : await DeliverCodeForUserAsync(context, users, sender, user);
     }
 

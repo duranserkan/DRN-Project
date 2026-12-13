@@ -180,6 +180,9 @@ public partial class DrnSignInManagerTests
     public async Task SignOutAsync_Should_Reset_HttpContext_User_And_ScopedUser_To_Anonymous()
     {
         using var fixture = new SignInFixture(AuthenticationClaimConfig.Default);
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        fixture.Http.Features.Set<IScopedLog>(log);
         var authenticated = new ClaimsPrincipal(new ClaimsIdentity(
         [
             new Claim(ClaimTypes.NameIdentifier, fixture.User.Id),
@@ -198,6 +201,10 @@ public partial class DrnSignInManagerTests
         fixture.ScopedUser.Authenticated.Should().BeFalse();
         fixture.ScopedUser.Id.Should().BeNull();
         fixture.ScopedUser.Principal.Should().BeSameAs(fixture.Http.User);
+        log.EventId.Should().Be(HostingLogEvents.IdentityRevocation.Id);
+        log.EventOutcome.Should().Be("completed");
+        log.EventReason.Should().Be("sign_out");
+        log.GetLogs()["IdentityAuditUserId"].Should().Be(fixture.User.Id);
     }
 
     [Theory]

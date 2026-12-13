@@ -35,9 +35,8 @@ internal sealed class DrnPipelineConfigurator
         application.Use((HttpContext context, RequestDelegate next) =>
         {
             RequestBufferingState.TryEnableBuffering(context, appSettings.Features);
-            return next(context);
+            return HttpScopeMiddleware.CaptureRoutedQueryAsync(context, next);
         });
-        application.Use(HttpScopeMiddleware.CaptureRoutedQueryAsync);
 
         if (!appSettings.Features.RateLimit.Disabled)
             application.UseMiddleware<PreAuthRateLimitingMiddleware>();

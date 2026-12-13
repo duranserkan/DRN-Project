@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using System.Security.Claims;
 using System.Text.Json.Serialization;
+using DRN.Framework.Utils.Auth.MFA;
 using DRN.Framework.Utils.Extensions;
 
 namespace DRN.Framework.Utils.Auth;
@@ -9,6 +10,7 @@ namespace DRN.Framework.Utils.Auth;
 public class ScopedUser(AuthenticationClaimConfig? claimConfig) : IScopedUser
 {
     private readonly AuthenticationClaimConfig _claimConfig = claimConfig ?? AuthenticationClaimConfig.Default;
+    private bool _hasSingleAccount;
 
     public ScopedUser() : this(null) { }
 
@@ -100,56 +102,71 @@ public class ScopedUser(AuthenticationClaimConfig? claimConfig) : IScopedUser
         return claimValue.TryParse<TValue>(out var result) ? result : defaultValue;
     }
 
+    internal bool HasSingleAccount(AuthenticationClaimConfig config) =>
+        ReferenceEquals(config.Subject, _claimConfig.Subject) ? _hasSingleAccount :
+            Principal != null && MfaPrincipal.HasSingleAccount(Principal, config);
+
     internal void SetUser(ClaimsPrincipal user)
     {
         Principal = user;
         ResetDerivedState();
 
-        Authenticated = AuthenticationFor.IsAuthenticated(user);
+        var authenticatedIdentities = user.Identities.Where(AuthenticationFor.IsAuthenticated).ToArray();
+        Authenticated = authenticatedIdentities.Length != 0;
         if (!Authenticated) return;
 
-        var authenticatedIdentities = user.Identities.Where(AuthenticationFor.IsAuthenticated).ToArray();
         PrimaryIdentity = user.Identity as ClaimsIdentity;
         if (!AuthenticationFor.IsAuthenticated(PrimaryIdentity))
             PrimaryIdentity = authenticatedIdentities[0];
 
-        var claimsDictionary = new Dictionary<string, HashSet<Claim>>(ClaimTypeComparer);
-        foreach (var identity in authenticatedIdentities)
-        {
-            foreach (var claim in identity.Claims)
-                if (claimsDictionary.TryGetValue(claim.Type, out var claimsByType))
-                    claimsByType.Add(claim);
-                else
-                    claimsDictionary.Add(claim.Type, [claim]);
-        }
-
-
-        ClaimsByType = claimsDictionary.ToFrozenDictionary(pair => pair.Key, pair => new ClaimGroup(pair.Value, PrimaryIdentity!), ClaimTypeComparer);
-        var subject = SubjectClaims.Find(PrimaryIdentity!, _claimConfig);
-        // Keep the validated subject; the general claim groups intentionally ignore type casing.
+        _hasSingleAccount = MfaPrincipal.HasSingleAccount(user, _claimConfig, requireSubject: false, out var subject);
+        if (PrimaryIdentity != authenticatedIdentities[0]) subject = SubjectClaims.Find(PrimaryIdentity!, _claimConfig);
         IdClaim = subject == null ? null : new ClaimGroup(new HashSet<Claim> { subject }, PrimaryIdentity!);
-        NameClaim = FindMappedClaimGroup(_claimConfig.Name, scalar: true);
-        EmailClaim = FindMappedClaimGroup(_claimConfig.Email, scalar: true);
-        AmrClaim = FindClaimGroup(ClaimConventions.AuthenticationMethodReference);
-        AuthenticationMethodClaim = FindClaimGroup(ClaimConventions.AuthenticationMethod);
-        RoleClaim = FindMappedClaimGroup(_claimConfig.Roles);
+        IndexClaims(authenticatedIdentities, PrimaryIdentity!);
     }
 
-    private ClaimGroup? FindMappedClaimGroup(AuthenticationClaimConfig.ClaimMapping mapping, bool scalar = false)
+    private void IndexClaims(ClaimsIdentity[] identities, ClaimsIdentity primary)
     {
-        var identities = scalar ? [PrimaryIdentity!] : Principal!.Identities.Where(AuthenticationFor.IsAuthenticated);
-        var claims = identities
-            .SelectMany(identity => identity.Claims)
-            .Where(claim => mapping.Accepts(claim.Type)).ToHashSet();
+        var claimsDictionary = new Dictionary<string, HashSet<Claim>>(ClaimTypeComparer);
+        HashSet<Claim> names = [];
+        HashSet<Claim> emails = [];
+        HashSet<Claim> roles = [];
+        foreach (var identity in identities)
+        {
+            foreach (var claim in identity.Claims)
+            {
+                if (claimsDictionary.TryGetValue(claim.Type, out var group))
+                    group.Add(claim);
+                else
+                    claimsDictionary.Add(claim.Type, [claim]);
+
+                // Mapped types are case-sensitive even though general lookups ignore casing.
+                if (_claimConfig.Roles.Accepts(claim.Type)) roles.Add(claim);
+                if (identity != primary) continue;
+                if (_claimConfig.Name.Accepts(claim.Type)) names.Add(claim);
+                if (_claimConfig.Email.Accepts(claim.Type)) emails.Add(claim);
+            }
+        }
+
+        ClaimsByType = claimsDictionary.ToFrozenDictionary(pair => pair.Key, pair => new ClaimGroup(pair.Value, primary), ClaimTypeComparer);
+        NameClaim = ScalarClaim(names, primary);
+        EmailClaim = ScalarClaim(emails, primary);
+        AmrClaim = FindClaimGroup(ClaimConventions.AuthenticationMethodReference);
+        AuthenticationMethodClaim = FindClaimGroup(ClaimConventions.AuthenticationMethod);
+        RoleClaim = roles.Count == 0 ? null : new ClaimGroup(roles, primary);
+    }
+
+    private static ClaimGroup? ScalarClaim(HashSet<Claim> claims, ClaimsIdentity primary)
+    {
         var first = claims.FirstOrDefault();
-        if (scalar && first != null && claims.Any(claim => claim.Value != first.Value || claim.Issuer != first.Issuer))
-            return null;
-        return claims.Count == 0 ? null : new ClaimGroup(claims, PrimaryIdentity!);
+        return first != null && claims.All(claim => claim.Value == first.Value && claim.Issuer == first.Issuer)
+            ? new ClaimGroup(claims, primary) : null;
     }
 
     private void ResetDerivedState()
     {
         Authenticated = false;
+        _hasSingleAccount = false;
         PrimaryIdentity = null;
         Exemption = null;
         ClaimsByType = DefaultClaimsByType;

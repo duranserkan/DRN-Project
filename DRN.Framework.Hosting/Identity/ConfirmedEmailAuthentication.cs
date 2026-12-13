@@ -1,11 +1,9 @@
 using System.Globalization;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Logging;
-using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -21,14 +19,15 @@ public interface IConfirmedEmailTicketValidator<TUser> where TUser : class
     Task<bool> IsCurrentAsync(TUser user, ClaimsPrincipal principal);
 }
 
-internal sealed class IdentitySessionValidator<TUser>(UserManager<TUser> users) : IConfirmedEmailTicketValidator<TUser> where TUser : class
+internal sealed class IdentitySessionValidator<TUser>(SignInManager<TUser> signIn) : IConfirmedEmailTicketValidator<TUser> where TUser : class
 {
     public async Task<bool> IsCurrentAsync(TUser user, ClaimsPrincipal principal)
     {
+        var users = signIn.UserManager;
         if (users.SupportsUserLockout && await users.IsLockedOutAsync(user)) return false;
         if (!users.SupportsUserSecurityStamp) return true;
         var stamp = principal.FindFirstValue(users.Options.ClaimsIdentity.SecurityStampClaimType);
-        return !string.IsNullOrEmpty(stamp) && stamp == await users.GetSecurityStampAsync(user);
+        return !string.IsNullOrEmpty(stamp) && await signIn.ValidateSecurityStampAsync(user, stamp);
     }
 }
 
@@ -37,7 +36,6 @@ public static class ConfirmedEmailAuthentication
     /// <summary>Require confirmed email for sign-in and previously issued Identity credentials.</summary>
     public static IServiceCollection AddConfirmedEmailAuthentication<TUser>(this IServiceCollection services) where TUser : class
     {
-        IdentityApplicationCookieEvents.ValidateHandlerContract();
         ApplicationCookieStampValidator.Register(services);
         services.AddOptions<IdentityOptions>()
             .Configure(options => options.SignIn.RequireConfirmedEmail = true)
@@ -64,6 +62,11 @@ public static class ConfirmedEmailAuthentication
 
     internal static Task<bool> IsTicketCurrentAsync<TUser>(IServiceProvider services, TUser user, ClaimsPrincipal principal) where TUser : class =>
         IsTicketCurrentAsync(services.GetServices<IConfirmedEmailTicketValidator<TUser>>(), user, principal);
+
+    // Both refresh paths have already validated the stamp and checked lockout through Identity.
+    internal static Task<bool> ValidateHostTicketsAsync<TUser>(IServiceProvider services, TUser user, ClaimsPrincipal principal) where TUser : class =>
+        IsTicketCurrentAsync(services.GetServices<IConfirmedEmailTicketValidator<TUser>>()
+            .Where(validator => validator is not IdentitySessionValidator<TUser>), user, principal);
 
     internal static async Task<bool> IsTicketCurrentAsync<TUser>(IEnumerable<IConfirmedEmailTicketValidator<TUser>> validators,
         TUser user, ClaimsPrincipal principal) where TUser : class
@@ -130,7 +133,7 @@ internal sealed class ApplicationCookieStampValidator(
         var issued = context.Principal;
         var pending = context.Options.Events is IdentityApplicationCookieEvents { EnforceFixedMfaDeadline: true } &&
                       issued != null && MfaPrincipal.IsRestricted(issued)
-            ? new ClaimsPrincipal(issued.Identities.Select(identity => identity.Clone()))
+            ? MfaClaimPreservation.CopyPrincipal(issued)
             : null;
         var previous = features.Get<CookieValidatePrincipalContext>();
         features.Set(context);
@@ -192,15 +195,6 @@ internal sealed class ApplicationCookieStampValidator(
 internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEvents
 {
     private const string SessionStart = ".drn.session-start";
-
-    internal static void ValidateHandlerContract()
-    {
-        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-        var handler = typeof(CookieAuthenticationHandler);
-        if (handler.GetMethod("RequestRefresh", flags, [typeof(AuthenticationTicket), typeof(ClaimsPrincipal)])?.ReturnType != typeof(void) ||
-            handler.GetMethod("HandleSignOutAsync", flags, [typeof(AuthenticationProperties)])?.ReturnType != typeof(Task))
-            throw new InvalidOperationException("This ASP.NET Core cookie handler is incompatible with DRN Identity ticket renewal.");
-    }
 
     private static readonly object DeferredSlidingRenewalKey = new();
     private static readonly object ExplicitCookieWriteKey = new();
@@ -434,25 +428,18 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
 
 internal sealed class IssuedCookie<TUser> where TUser : class
 {
-    private readonly record struct ClaimSnapshot(string Type, string Value, string ValueType, string Issuer, string OriginalIssuer,
-        KeyValuePair<string, string>[]? Properties);
-    private sealed record IdentitySnapshot(
-        [property: Sensitive(false, Justification = "ClaimsIdentity authentication scheme name, not credential material.")] string? AuthenticationType,
-        string NameClaimType, string RoleClaimType, [property: Sensitive] string? BootstrapContext,
-        [property: Sensitive] ClaimSnapshot[] Claims, IdentitySnapshot? Actor);
-
     private readonly ClaimsPrincipal _original;
     private readonly string? _issuedUserId;
     private readonly IConfirmedEmailTicketValidator<TUser>[] _validators;
-    private readonly IdentitySnapshot[]? _issuedIdentities;
+    private readonly ClaimsPrincipal? _snapshot;
 
     private IssuedCookie(ClaimsPrincipal original, string? issuedUserId, IConfirmedEmailTicketValidator<TUser>[] validators, bool snapshotOriginal)
     {
         _original = original;
         _issuedUserId = issuedUserId;
         _validators = validators;
-        // Host events can replace identities or edit claims in place. Snapshot claims without binary ticket serialization.
-        _issuedIdentities = validators.Length > 0 || snapshotOriginal ? SnapshotIdentities(original) : null;
+        // Host callbacks can replace the principal or edit its claims in place.
+        if (validators.Length > 0 || snapshotOriginal) _snapshot = MfaClaimPreservation.CopyPrincipal(original);
     }
 
     internal static void Capture(PrincipalContext<CookieAuthenticationOptions> context)
@@ -469,16 +456,8 @@ internal sealed class IssuedCookie<TUser> where TUser : class
     internal static ClaimsPrincipal? GetOriginalForSlidingRenewal(CookieValidatePrincipalContext context)
     {
         var cookie = context.HttpContext.Features.Get<IssuedCookie<TUser>>();
-        if (cookie == null || context.Principal == null)
-            return null;
-
-        if (ReferenceEquals(cookie._original, context.Principal) &&
-            (cookie._issuedIdentities == null || MatchesSnapshot(cookie._issuedIdentities, context.Principal)))
-            return null;
-
-        return cookie._issuedIdentities != null
-            ? MaterializeSnapshot(cookie._issuedIdentities)
-            : cookie._original;
+        return cookie != null && context.Principal != null && cookie.HasChanged(context.Principal)
+            ? cookie._snapshot ?? cookie._original : null;
     }
 
     internal static async Task<bool> ValidateAsync(CookieValidatePrincipalContext context)
@@ -509,127 +488,36 @@ internal sealed class IssuedCookie<TUser> where TUser : class
             issuedUser = originalUser;
         }
 
-        if (_validators.Length > 0 && _issuedIdentities != null &&
-            (!ReferenceEquals(_original, principal) || !MatchesSnapshot(_issuedIdentities, principal)))
-        {
-            var issuedPrincipal = MaterializeSnapshot(_issuedIdentities);
-            if (!await ConfirmedEmailAuthentication.IsTicketCurrentAsync(_validators, issuedUser, issuedPrincipal))
-                return false;
-        }
+        // Keep the copy for sliding renewal isolated from host validators.
+        if (_validators.Length > 0 && _snapshot != null && HasChanged(principal) &&
+            !await ConfirmedEmailAuthentication.IsTicketCurrentAsync(_validators, issuedUser, MfaClaimPreservation.CopyPrincipal(_snapshot)))
+            return false;
 
         return await ConfirmedEmailAuthentication.IsTicketCurrentAsync(_validators, currentUser, principal);
     }
 
-    private static IdentitySnapshot[] SnapshotIdentities(ClaimsPrincipal principal) =>
-        principal.Identities.Select(identity => SnapshotIdentity(identity, null)).ToArray();
-
-    private static IdentitySnapshot SnapshotIdentity(ClaimsIdentity identity, HashSet<ClaimsIdentity>? visited)
+    private bool HasChanged(ClaimsPrincipal principal)
     {
-        IdentitySnapshot? actorSnapshot = null;
-        if (identity.Actor is { } actor)
-        {
-            visited ??= [with(ReferenceEqualityComparer.Instance)];
-            visited.Add(identity);
-            if (!visited.Contains(actor))
-                actorSnapshot = SnapshotIdentity(actor, visited);
-        }
-
-        return new IdentitySnapshot(
-            identity.AuthenticationType,
-            identity.NameClaimType,
-            identity.RoleClaimType,
-            identity.BootstrapContext as string,
-            identity.Claims.Select(claim => new ClaimSnapshot(
-                claim.Type, claim.Value, claim.ValueType, claim.Issuer, claim.OriginalIssuer,
-                claim.Properties.Count == 0 ? null : claim.Properties.ToArray())).ToArray(),
-            actorSnapshot);
-    }
-
-    private static bool MatchesSnapshot(IdentitySnapshot[] snapshots, ClaimsPrincipal principal)
-    {
-        var index = 0;
+        if (!ReferenceEquals(_original, principal)) return true;
+        if (_snapshot == null) return false;
+        using var issued = _snapshot.Identities.GetEnumerator();
         foreach (var identity in principal.Identities)
-        {
-            if (index >= snapshots.Length || !MatchesIdentity(snapshots[index++], identity, null))
-                return false;
-        }
-
-        return index == snapshots.Length;
+            if (!issued.MoveNext() || !MatchesIdentity(issued.Current, identity)) return true;
+        return issued.MoveNext();
     }
 
-    private static bool MatchesIdentity(IdentitySnapshot snapshot, ClaimsIdentity identity, HashSet<ClaimsIdentity>? visited)
+    private static bool MatchesIdentity(ClaimsIdentity issued, ClaimsIdentity current)
     {
-        if (!string.Equals(snapshot.AuthenticationType, identity.AuthenticationType, StringComparison.Ordinal) ||
-            !string.Equals(snapshot.NameClaimType, identity.NameClaimType, StringComparison.Ordinal) ||
-            !string.Equals(snapshot.RoleClaimType, identity.RoleClaimType, StringComparison.Ordinal) ||
-            !string.Equals(snapshot.BootstrapContext, identity.BootstrapContext as string, StringComparison.Ordinal))
+        if (issued.AuthenticationType != current.AuthenticationType || issued.NameClaimType != current.NameClaimType ||
+            issued.RoleClaimType != current.RoleClaimType || !Equals(issued.BootstrapContext, current.BootstrapContext))
             return false;
 
-        var claimIndex = 0;
-        foreach (var claim in identity.Claims)
-        {
-            if (claimIndex >= snapshot.Claims.Length)
-                return false;
+        using var claims = issued.Claims.GetEnumerator();
+        foreach (var claim in current.Claims)
+            if (!claims.MoveNext() || !MfaClaimPreservation.MatchesClaim(claims.Current, claim)) return false;
 
-            var expected = snapshot.Claims[claimIndex++];
-            if (!string.Equals(expected.Type, claim.Type, StringComparison.Ordinal) ||
-                !string.Equals(expected.Value, claim.Value, StringComparison.Ordinal) ||
-                !string.Equals(expected.ValueType, claim.ValueType, StringComparison.Ordinal) ||
-                !string.Equals(expected.Issuer, claim.Issuer, StringComparison.Ordinal) ||
-                !string.Equals(expected.OriginalIssuer, claim.OriginalIssuer, StringComparison.Ordinal) ||
-                !PropertiesMatch(expected.Properties, claim.Properties))
-                return false;
-        }
-
-        if (claimIndex != snapshot.Claims.Length)
-            return false;
-
-        if (snapshot.Actor == null)
-            return identity.Actor == null;
-        if (identity.Actor == null)
-            return false;
-
-        visited ??= [with(ReferenceEqualityComparer.Instance)];
-        visited.Add(identity);
-        return !visited.Contains(identity.Actor) && MatchesIdentity(snapshot.Actor, identity.Actor, visited);
-    }
-
-    private static bool PropertiesMatch(KeyValuePair<string, string>[]? expected, IDictionary<string, string> actual)
-    {
-        if (expected == null)
-            return actual.Count == 0;
-        if (expected.Length != actual.Count)
-            return false;
-
-        foreach (var pair in expected)
-            if (!actual.TryGetValue(pair.Key, out var value) || !string.Equals(value, pair.Value, StringComparison.Ordinal))
-                return false;
-
-        return true;
-    }
-
-    private static ClaimsPrincipal MaterializeSnapshot(IdentitySnapshot[] snapshots) =>
-        new(snapshots.Select(MaterializeIdentity));
-
-    private static ClaimsIdentity MaterializeIdentity(IdentitySnapshot snapshot)
-    {
-        var identity = new ClaimsIdentity(
-            snapshot.Claims.Select(MaterializeClaim),
-            snapshot.AuthenticationType,
-            snapshot.NameClaimType,
-            snapshot.RoleClaimType) { BootstrapContext = snapshot.BootstrapContext };
-        if (snapshot.Actor != null)
-            identity.Actor = MaterializeIdentity(snapshot.Actor);
-        return identity;
-    }
-
-    private static Claim MaterializeClaim(ClaimSnapshot snapshot)
-    {
-        var claim = new Claim(snapshot.Type, snapshot.Value, snapshot.ValueType, snapshot.Issuer, snapshot.OriginalIssuer);
-        if (snapshot.Properties != null)
-            foreach (var pair in snapshot.Properties)
-                claim.Properties[pair.Key] = pair.Value;
-        return claim;
+        if (claims.MoveNext()) return false;
+        return issued.Actor == null ? current.Actor == null : current.Actor != null && MatchesIdentity(issued.Actor, current.Actor);
     }
 }
 

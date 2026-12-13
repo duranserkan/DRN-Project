@@ -19,10 +19,12 @@ internal sealed class PendingMfaRequirement : MfaExemptRequirement
 
 internal sealed class PendingMfaHandler : IAuthorizationHandler
 {
+    internal static bool Denies(ClaimsPrincipal user, IEnumerable<IAuthorizationRequirement> requirements) =>
+        MfaPrincipal.IsRestricted(user) && !requirements.Contains(PendingMfaRequirement.Instance);
+
     public Task HandleAsync(AuthorizationHandlerContext context)
     {
-        if (MfaPrincipal.IsRestricted(context.User) && !context.Requirements.Any(r => r is PendingMfaRequirement))
-            context.Fail();
+        if (Denies(context.User, context.Requirements)) context.Fail();
         return Task.CompletedTask;
     }
 }
@@ -104,11 +106,8 @@ public static class IdentityMfaPolicy
 
     internal static Claim? AccountSubject(ClaimsPrincipal principal, AuthenticationClaimConfig claims)
     {
-        if (!MfaPrincipal.HasSingleAccount(principal, claims, requireSubject: true))
-            return null;
-
         // Identity uses the first native claim, even on an unauthenticated identity. External principals may supply only an alias.
-        var subject = SubjectClaims.Find(principal.Identities.First(identity => identity.IsAuthenticated), claims);
+        var subject = MfaPrincipal.AccountSubject(principal, claims);
         if (subject == null) return null;
         var selected = principal.FindFirst(claims.Subject.Type) ?? principal.FindFirst(subject.Type);
         return SameAccount(subject, selected) ? subject : null;

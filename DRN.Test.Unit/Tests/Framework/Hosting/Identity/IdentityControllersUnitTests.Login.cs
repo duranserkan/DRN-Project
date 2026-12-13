@@ -103,7 +103,7 @@ public partial class IdentityControllersUnitTests
         var validator = Substitute.For<IConfirmedEmailTicketValidator<SampleUser>>();
         var accepting = Substitute.For<IConfirmedEmailTicketValidator<SampleUser>>();
         accepting.IsCurrentAsync(Arg.Any<SampleUser>(), Arg.Any<ClaimsPrincipal>()).Returns(true);
-        services.ServiceCollection.AddSingleton<IConfirmedEmailTicketValidator<SampleUser>>(new IdentitySessionValidator<SampleUser>(userManager));
+        services.ServiceCollection.AddSingleton<IConfirmedEmailTicketValidator<SampleUser>>(new IdentitySessionValidator<SampleUser>(signInManager));
         services.ServiceCollection.AddSingleton(rejectingValidatorFirst ? validator : accepting);
         services.ServiceCollection.AddSingleton(rejectingValidatorFirst ? accepting : validator);
         services.ServiceCollection.AddSingleton(signInManager);

@@ -784,7 +784,9 @@ Canonical types govern issuance, `NameClaimType` and `RoleClaimType`. Aliases le
 
 ### MFA completion and assurance
 
-Scoped users, `MfaFor`, `MfaPrincipal`, and Hosting authorization share the same config without requiring Identity services. Setup/pending credentials cannot prove MFA; multiple authenticated identities must agree on subject and issuer.
+Scoped users, `MfaFor`, `MfaPrincipal`, and Hosting authorization share the same config without requiring Identity services. Setup and pending credentials cannot prove MFA. Multiple authenticated identities must agree on subject and issuer.
+
+`MfaFor` and `ScopeContext.MFACompleted` read the claims captured by `ScopedUser`. For a ticket under validation or a principal modified after capture, use `MfaPrincipal` with that principal directly.
 
 The default subject mapping retains single-identity subjectless completion and same-object proof compatibility, including equivalent copies of the default mapping. Custom subject mappings, stronger assurance, Identity operations, and renewal require account evidence. Evaluate the final authorized `User` for account-security decisions.
 

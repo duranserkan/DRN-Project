@@ -1,7 +1,6 @@
 // This file is licensed to you under the MIT license.
 
 using System.Text;
-using System.Text.Encodings.Web;
 using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity.Services;
@@ -32,7 +31,6 @@ internal sealed class ConfirmationEmailQueryAttribute : Attribute, IAsyncAlwaysR
     public async Task OnAuthorizationAsync(AuthorizationFilterContext context)
     {
         var http = context.HttpContext;
-        IdentityConfirmationViews.SetConfirmationHeaders(http);
         if (HttpMethods.IsPost(http.Request.Method) && !await ValidConfirmationFormAsync(http))
             context.Result = new BadRequestResult();
     }
@@ -145,26 +143,10 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public virtual Task<IResult> ConfirmEmail([FromQuery] string userId, [FromQuery] string code, [FromQuery] string? changedEmail)
     {
-        IdentityConfirmationViews.SetConfirmationHeaders(HttpContext);
-        var tokens = HttpContext.RequestServices.GetRequiredService<IAntiforgery>().GetAndStoreTokens(HttpContext);
         var action = Url.Action(nameof(ApplyConfirmation));
-        if (action == null || !Url.IsLocalUrl(action) || tokens.RequestToken == null)
+        if (action == null || !Url.IsLocalUrl(action))
             return Task.FromResult<IResult>(TypedResults.BadRequest());
-        var change = Request.Query.ContainsKey(nameof(changedEmail));
-        var title = change ? "Confirm your new email address" : "Confirm your email address";
-        var address = change ? Hidden(nameof(changedEmail), changedEmail ?? "") : "";
-        var html = $"""
-            <html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/>
-            <meta name="referrer" content="no-referrer"/><title>{title}</title></head>
-            <body><main><h1>{title}</h1><p>Continue only if you requested this change. Otherwise, close this page.</p>
-            <form method="post" action="{HtmlEncoder.Default.Encode(action)}">
-            {Hidden(tokens.FormFieldName, tokens.RequestToken)}{Hidden(nameof(userId), userId)}{Hidden(nameof(code), code)}{address}
-            <button type="submit">Confirm email address</button></form></main></body></html>
-            """;
-        return Task.FromResult<IResult>(TypedResults.Content(html, "text/html; charset=utf-8"));
-
-        static string Hidden(string name, string value) =>
-            $"<input type=\"hidden\" name=\"{HtmlEncoder.Default.Encode(name)}\" value=\"{HtmlEncoder.Default.Encode(value)}\"/>";
+        return Task.FromResult(IdentityConfirmationViews.ConfirmationForm(HttpContext, action, userId, code, changedEmail));
     }
 
     [HttpPost(nameof(ConfirmEmail))]
@@ -175,11 +157,10 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public virtual async Task<IResult> ApplyConfirmation([FromForm] string userId, [FromForm] string code, [FromForm] string? changedEmail)
     {
-        IdentityConfirmationViews.SetConfirmationHeaders(HttpContext);
         var signInManager = SignInManager;
         var (confirmed, user) = await TryConfirmEmailAsync(signInManager.UserManager, userId, code, changedEmail);
         var changingEmail = !string.IsNullOrEmpty(changedEmail) ||
-                            (!confirmed && Request.HasFormContentType && (await Request.ReadFormAsync()).ContainsKey(nameof(changedEmail)));
+                            (!confirmed && HttpContext.Features.Get<IFormFeature>()?.Form?.ContainsKey(nameof(changedEmail)) == true);
 
         if (!confirmed)
         {
@@ -219,7 +200,6 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
 
     private async Task SendInitialPasswordCodeAsync(SignInManager<TUser> signInManager, TUser user)
     {
-        // Confirmation has committed. A delivery failure can be retried through Forgot.
         try
         {
             var email = await signInManager.UserManager.GetEmailAsync(user);

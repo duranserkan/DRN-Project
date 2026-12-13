@@ -89,7 +89,7 @@ public static partial class IdentityManagerLogging
         var reason = result switch
         {
             { RequiresTwoFactor: true } => "missing_second_factor",
-            _ when user == null && stage == "Password" => "unknown_account",
+            _ when user == null && stage == IdentityLoginDefaults.PrimaryFactorStage => "unknown_account",
             _ when user == null => "missing_two_factor_session",
             { IsNotAllowed: true } => "not_allowed",
             _ => "invalid_credentials"

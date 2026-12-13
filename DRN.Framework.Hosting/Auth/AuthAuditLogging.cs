@@ -141,25 +141,8 @@ public static class AuthAuditLogging
         }
     }
 
-    internal static string? ExtractSubject(ClaimsPrincipal? principal, AuthenticationClaimConfig? claimConfig)
-    {
-        if (principal == null)
-            return null;
-
-        var config = claimConfig ?? AuthenticationClaimConfig.Default;
-        if (!MfaPrincipal.HasSingleAccount(principal, config, requireSubject: true))
-            return null;
-
-        foreach (var identity in principal.Identities)
-        {
-            if (!identity.IsAuthenticated)
-                continue;
-            if (SubjectClaims.Find(identity, config) is { } claim)
-                return NormalizeUserId(claim.Value);
-        }
-
-        return null;
-    }
+    internal static string? ExtractSubject(ClaimsPrincipal? principal, AuthenticationClaimConfig? claimConfig) =>
+        principal == null ? null : MfaPrincipal.AccountSubject(principal, claimConfig ?? AuthenticationClaimConfig.Default)?.Value;
 
     private static string? GetCurrentW3CTraceId() =>
         Activity.Current is { IdFormat: ActivityIdFormat.W3C, TraceId: var traceId } && traceId != default

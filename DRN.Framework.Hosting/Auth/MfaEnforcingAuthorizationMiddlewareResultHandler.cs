@@ -1,7 +1,6 @@
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Logging;
-using DRN.Framework.Utils.Auth.MFA;
 using DRN.Framework.Utils.Logging;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.Extensions.Logging;
@@ -24,8 +23,7 @@ public sealed class MfaEnforcingAuthorizationMiddlewareResultHandler(
     {
         var decision = await SynchronizePolicyProofsAsync(context, policy);
 
-        if (authorizeResult.Succeeded && MfaPrincipal.IsRestricted(context.User) &&
-            !policy.Requirements.Any(requirement => requirement is PendingMfaRequirement))
+        if (authorizeResult.Succeeded && PendingMfaHandler.Denies(context.User, policy.Requirements))
         {
             var denial = PolicyAuthorizationResult.Forbid();
             Audit(context, denial, "mfa_required");

@@ -40,6 +40,7 @@ internal sealed class RegistrationEmailQueue
     private const int Capacity = 128;
     private const int CallerLimit = 5;
     private const int MaxCallersPerWindow = 1024;
+    private static readonly TimeSpan RecipientCooldown = TimeSpan.FromMinutes(1);
     private static readonly HashSet<string> MvcRouteSelectors = [with(StringComparer.OrdinalIgnoreCase), "controller", "action", "area", "page", "handler"];
     private readonly TimeProvider _clock;
     private readonly string? _tenantRouteParameter;
@@ -52,6 +53,7 @@ internal sealed class RegistrationEmailQueue
 
     private int _reserved;
     private long _windowStart;
+    private bool AtCapacity => _pending.Count + _reserved >= Capacity;
     internal BoundedWorkQueue<RegistrationEmailRequest> Requests { get; }
 
     public RegistrationEmailQueue(IOptions<IdentityConfirmationOptions>? options = null, TimeProvider? clock = null)
@@ -72,7 +74,7 @@ internal sealed class RegistrationEmailQueue
         IdentityMailReservation reservation;
         lock (_gate)
         {
-            var full = _pending.Count + _reserved >= Capacity;
+            var full = AtCapacity;
             var admission = full ? IdentityEmailAdmission.QueueUnavailable : IdentityEmailAdmission.Acknowledged;
             var reason = full ? null : ReserveSubmission(context);
             var hold = holdSlot && !full && reason == null;
@@ -86,9 +88,9 @@ internal sealed class RegistrationEmailQueue
 
     private string? ReserveSubmission(HttpContext context)
     {
-        var reason = AdmitCaller(RateLimitPartitionKeys.GetPreAuthPartitionKey(context));
-        if (_tenantRouteParameter != null && string.IsNullOrWhiteSpace(Convert.ToString(context.Request.RouteValues[_tenantRouteParameter],
-                CultureInfo.InvariantCulture))) return "MissingTenant";
+        var reason = CheckCallerAdmission(context, out var partition);
+        if (reason == null) RecordCallerAdmission(partition);
+        if (_tenantRouteParameter != null && string.IsNullOrWhiteSpace(GetTenant(context.Request))) return "MissingTenant";
         return reason;
     }
 
@@ -106,7 +108,7 @@ internal sealed class RegistrationEmailQueue
         return reservation;
     }
 
-    private string? CheckCallerAdmission(string caller, out string partition)
+    private string? CheckCallerAdmission(HttpContext context, out string partition)
     {
         if (_clock.GetElapsedTime(_windowStart) >= TimeSpan.FromMinutes(1))
         {
@@ -114,6 +116,7 @@ internal sealed class RegistrationEmailQueue
             _windowStart = _clock.GetTimestamp();
         }
         // Keep every active IP counter. Additional IPs share one bounded allowance until the window resets.
+        var caller = RateLimitPartitionKeys.GetPreAuthPartitionKey(context);
         partition = _callerAdmissions.Count >= MaxCallersPerWindow && !_callerAdmissions.ContainsKey(caller)
             ? "overflow" : caller;
         return _callerAdmissions.GetValueOrDefault(partition) >= CallerLimit ? "CallerLimit" : null;
@@ -121,13 +124,6 @@ internal sealed class RegistrationEmailQueue
 
     private void RecordCallerAdmission(string caller) =>
         _callerAdmissions[caller] = _callerAdmissions.GetValueOrDefault(caller) + 1;
-
-    private string? AdmitCaller(string caller)
-    {
-        var suppression = CheckCallerAdmission(caller, out var partition);
-        if (suppression == null) RecordCallerAdmission(partition);
-        return suppression;
-    }
 
     internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint? endpoint) where TUser : class =>
         TryEnqueue<TUser>(context, email, endpoint, null, null, out _);
@@ -145,10 +141,10 @@ internal sealed class RegistrationEmailQueue
         lock (_gate)
         {
             var reservation = TakeReservation(context);
-            if (_pending.Count + _reserved >= Capacity || reservation?.Admission == IdentityEmailAdmission.QueueUnavailable) return false;
+            if (AtCapacity || reservation?.Admission == IdentityEmailAdmission.QueueUnavailable) return false;
             if (_pending.Contains(key)) return true;
             suppression = ResolveSuppression(context, key.Tenant, reservation, initialPassword, out var caller);
-            if (suppression == null && _recent.TryGetValue(key, out var sent) && _clock.GetElapsedTime(sent) < TimeSpan.FromMinutes(1))
+            if (suppression == null && _recent.TryGetValue(key, out var sent) && _clock.GetElapsedTime(sent) < RecipientCooldown)
                 suppression = "RecipientCooldown";
             if (suppression == null)
             {
@@ -174,7 +170,7 @@ internal sealed class RegistrationEmailQueue
         lock (_gate)
         {
             // Admissions and pending slots bound deliveries. An IP can have several active recipient cooldowns.
-            while (_deliveryOrder.TryPeek(out var oldest) && _clock.GetElapsedTime(_recent[oldest]) >= TimeSpan.FromMinutes(1))
+            while (_deliveryOrder.TryPeek(out var oldest) && _clock.GetElapsedTime(_recent[oldest]) >= RecipientCooldown)
                 _recent.Remove(_deliveryOrder.Dequeue());
             if (_recent.TryAdd(key, _clock.GetTimestamp())) _deliveryOrder.Enqueue(key);
         }
@@ -183,8 +179,7 @@ internal sealed class RegistrationEmailQueue
     private RegistrationEmailKey CreateKey(Type userType, HttpContext context, string email, bool isRecovery, string? changeUserId, string? stamp)
     {
         var origin = context.Request;
-        var tenant = _tenantRouteParameter == null ? GetRoutePartition(origin.RouteValues) :
-            Convert.ToString(origin.RouteValues[_tenantRouteParameter], CultureInfo.InvariantCulture);
+        var tenant = GetTenant(origin);
         var normalizer = context.RequestServices?.GetService<ILookupNormalizer>();
         var normalizedEmail = normalizer == null ? email.Normalize().ToUpperInvariant() : normalizer.NormalizeEmail(email) ?? email;
         var prefix = origin.PathBase.Value;
@@ -199,8 +194,12 @@ internal sealed class RegistrationEmailQueue
         if (reservation != null) return reservation.Suppression;
         // Registration already charged the caller. Only a verified first confirmation triggers this follow-up.
         if (initialPassword) return null;
-        return CheckCallerAdmission(RateLimitPartitionKeys.GetPreAuthPartitionKey(context), out caller);
+        return CheckCallerAdmission(context, out caller);
     }
+
+    private string? GetTenant(HttpRequest request) => _tenantRouteParameter == null
+        ? GetRoutePartition(request.RouteValues)
+        : Convert.ToString(request.RouteValues[_tenantRouteParameter], CultureInfo.InvariantCulture);
 
     private static string? GetRoutePartition(RouteValueDictionary values)
     {

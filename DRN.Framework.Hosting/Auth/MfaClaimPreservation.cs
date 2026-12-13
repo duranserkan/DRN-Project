@@ -8,6 +8,9 @@ public static class MfaClaimPreservation
 {
     private const string AuthenticationTime = AuthClaimTypes.AuthenticationTime;
 
+    internal static ClaimsPrincipal CopyPrincipal(ClaimsPrincipal principal) =>
+        new(principal.Identities.Select(identity => identity.Clone()));
+
     public static bool Preserve(ClaimsPrincipal source, ClaimsPrincipal target, AuthenticationClaimConfig config)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -96,13 +99,11 @@ public static class MfaClaimPreservation
     }
 
     private static bool HasEquivalentClaim(ClaimsIdentity target, Claim claim) =>
-        target.Claims.Any(existing =>
-            existing.Type == claim.Type &&
-            existing.Value == claim.Value &&
-            existing.ValueType == claim.ValueType &&
-            existing.Issuer == claim.Issuer &&
-            existing.OriginalIssuer == claim.OriginalIssuer &&
-            ArePropertiesEqual(existing, claim));
+        target.Claims.Any(existing => MatchesClaim(existing, claim));
+
+    internal static bool MatchesClaim(Claim left, Claim right) =>
+        left.Type == right.Type && left.Value == right.Value && left.ValueType == right.ValueType &&
+        left.Issuer == right.Issuer && left.OriginalIssuer == right.OriginalIssuer && ArePropertiesEqual(left, right);
 
     private static bool ArePropertiesEqual(Claim a, Claim b) =>
         a.Properties.Count == b.Properties.Count &&

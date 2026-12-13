@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Claims;
 using System.Text;
 using DRN.Framework.Hosting;
@@ -20,6 +21,7 @@ using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 
+[SuppressMessage("ReSharper", "AccessToDisposedClosure")]
 public class IdentityConfirmationEndpointTests
 {
     [Theory]

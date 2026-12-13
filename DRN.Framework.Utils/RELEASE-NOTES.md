@@ -23,6 +23,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### Changed
 
+- `MfaFor` and `ScopeContext.MFACompleted` use the scoped user's claim snapshot. Use `MfaPrincipal` to evaluate later changes to a principal.
 - Default limits rose from 1,000 to 2,500 tokens per minute before authentication and from 100 to 250 afterward.
 - Each scope retains one primary event and up to eight more. `OmittedEventCount` reports excess events. Event contents bypass redaction and byte limits.
 - Added MailKit 5.1.0 and `Microsoft.Extensions.Compliance.Redaction` 11.1.0.

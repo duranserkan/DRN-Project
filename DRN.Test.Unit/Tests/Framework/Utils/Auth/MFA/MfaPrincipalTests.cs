@@ -54,6 +54,9 @@ public class MfaPrincipalTests
         string scenario, ClaimsPrincipal principal, AuthenticationClaimConfig config, bool expected)
     {
         MfaPrincipal.IsCompleted(principal, config).Should().Be(expected, scenario);
+        var user = new ScopedUser(config);
+        user.SetUser(principal);
+        MfaPrincipal.IsCompleted(user, config, out _).Should().Be(expected, scenario);
     }
 
     public static IEnumerable<object[]> CompletionCases()
@@ -66,6 +69,7 @@ public class MfaPrincipalTests
             Identity("Password", "pwd"), Identity(null, MfaClaimValues.Amr)]), config, false];
         yield return ["authenticated secondary identity", new ClaimsPrincipal([
             Identity("Password", "pwd"), Identity("Federated", MfaClaimValues.Amr)]), config, true];
+        yield return ["wrong marker casing", new ClaimsPrincipal(new ClaimsIdentity([new Claim("AMR", "mfa")], "cookie")), config, false];
 
         var setup = new ClaimsIdentity([new Claim(ClaimConventions.AuthenticationMethod, MfaClaimValues.MfaSetupRequired)]);
         yield return ["unauthenticated setup is ignored", new ClaimsPrincipal([

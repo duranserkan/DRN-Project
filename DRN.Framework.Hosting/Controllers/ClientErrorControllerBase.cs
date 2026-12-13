@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using DRN.Framework.Hosting.Extensions;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Logging;
 using DRN.Framework.Utils.Logging.Diagnostics;
@@ -30,10 +31,9 @@ public abstract class ClientErrorControllerBase(IScopedLog scopedLog, IDiagnosti
         if (string.IsNullOrWhiteSpace(ScopeContext.UserId))
             return Forbid();
 
-        if (Request.Headers.TryGetValue("Sec-Fetch-Site", out var site) && site.ToString() != "same-origin")
-            return Forbid();
-        if (Request.Headers.TryGetValue("Origin", out var origin) &&
-            !string.Equals(origin.ToString(), $"{Request.Scheme}://{Request.Host.ToUriComponent()}", StringComparison.OrdinalIgnoreCase))
+        var fetchSite = Request.Headers.TryGetValue("Sec-Fetch-Site", out var site) ? site.ToString() : null;
+        var origin = Request.Headers.TryGetValue("Origin", out var value) ? value.ToString() : null;
+        if (!Request.HasAllowedOrigin(fetchSite, origin))
             return Forbid();
 
         if (payload is null || string.IsNullOrWhiteSpace(payload.Message))

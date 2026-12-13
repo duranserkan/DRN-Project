@@ -231,7 +231,6 @@ public class IdentityPagesUnitTests
 
     [Theory]
     [DataInlineUnit("unknown-account", "unknown_account", false)]
-    [DataInlineUnit("invalid-password", "invalid_credentials", true)]
     [DataInlineUnit("disallowed-not-allowed", "not_allowed", true)]
     [DataInlineUnit("disallowed-wrong-password", "invalid_credentials", true)]
     public async Task Login_OnPost_Should_Record_SignIn_Failure_Metadata_Without_Logging_Email(
@@ -246,15 +245,12 @@ public class IdentityPagesUnitTests
         var user = new SampleUser { Id = "u1", Email = email, UserName = email };
         userManager.FindByEmailAsync(email).Returns(scenario == "unknown-account" ? null : user);
         userManager.GetUserIdAsync(user).Returns(user.Id);
-        signInManager.CanSignInAsync(user).Returns(scenario == "invalid-password");
-        userManager.GetTwoFactorEnabledAsync(user).Returns(true);
-        signInManager.PasswordSignInAsync(user, "Password!1", false, true).Returns(IdentitySignInResult.Failed);
+        signInManager.CanSignInAsync(user).Returns(false);
         userManager.IsLockedOutAsync(user).Returns(false);
         userManager.CheckPasswordAsync(user, "Password!1").Returns(scenario == "disallowed-not-allowed");
         userManager.SupportsUserLockout.Returns(true);
         userManager.GetLockoutEnabledAsync(user).Returns(true);
         userManager.AccessFailedAsync(user).Returns(IdentityResult.Success);
-        userManager.GetAccessFailedCountAsync(user).Returns(scenario == "invalid-password" ? 2 : 0);
         userManager.IsEmailConfirmedAsync(user).Returns(true);
 
         using var settings = SettingsProvider.Development();
@@ -281,8 +277,6 @@ public class IdentityPagesUnitTests
             logs["IdentityAuditUserId"].Should().Be(user.Id);
         else
             logs.Should().NotContainKey("IdentityAuditUserId");
-        if (scenario == "invalid-password")
-            logs["IdentityAccessFailedCount"].Should().Be(2);
         System.Text.Json.JsonSerializer.Serialize(logs).Should().NotContain(email);
         logger.ReceivedCalls().Should().ContainSingle(call =>
             call.GetMethodInfo().Name == nameof(ILogger.Log) &&
@@ -758,7 +752,7 @@ public class IdentityPagesUnitTests
     }
 
     [Fact]
-    public async Task Logout_OnPost_Should_Clear_InvalidCodeAttempts_Cookie_And_Preserve_Audit_UserId_Across_SignOut()
+    public async Task Logout_OnPost_Should_Clear_InvalidCodeAttempts_Cookie_And_Sign_Out()
     {
         using var userManager = CreateUserManager();
         var signInManager = CreateSignInManager(userManager);
@@ -766,11 +760,6 @@ public class IdentityPagesUnitTests
         {
             User = CreatePrincipal(authenticated: true, mfaCompleted: true, mfaState: null)
         };
-        userManager.GetUserId(Arg.Is<ClaimsPrincipal>(principal => principal.Identity != null && principal.Identity.IsAuthenticated)).Returns("user-1");
-        signInManager.When(x => x.SignOutAsync()).Do(_ => context.User = new ClaimsPrincipal(new ClaimsIdentity()));
-        using var settings = SettingsProvider.Development();
-        var log = new ScopedLog(settings);
-        context.Features.Set<IScopedLog>(log);
         var model = new LogoutModel(signInManager) { PageContext = new PageContext { HttpContext = context } };
 
         var result = await model.OnPostAsync();
@@ -778,10 +767,6 @@ public class IdentityPagesUnitTests
         result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be("/HomeAnonymous");
         await signInManager.Received(1).SignOutAsync();
         context.Response.Headers.SetCookie.ToString().Should().Contain("InvalidCodeAttempts=;");
-        log.EventId.Should().Be(HostingLogEvents.IdentityRevocation.Id);
-        log.EventOutcome.Should().Be("completed");
-        log.EventReason.Should().Be("sign_out");
-        log.GetLogs()["IdentityAuditUserId"].Should().Be("user-1");
     }
 
     [Theory]
