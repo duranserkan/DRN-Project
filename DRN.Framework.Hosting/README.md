@@ -253,7 +253,16 @@ Swagger UI resolves its default document URL from the configured OpenAPI route a
 
 The browser-tab title defaults to the API title and version, for example `DRN Sample (v1)`. Set `Title` to override it. Swagger UI preserves Swashbuckle's default caching behavior. `ConfigureSwaggerUIOptionsAction` can override `DocumentTitle`, `CacheLifetime` and the route prefix. Set `CacheLifetime = null` in that callback to disable UI caching explicitly. Prefixes accept nonempty segments of ASCII letters, digits, hyphens and underscores. Surrounding slashes are trimmed. Root mounts are rejected.
 
-Set `DrnPageOptions.FaviconUrl` to a host-served application-root-relative image path, such as `/images/icon.svg`, to customize the Swagger UI tab icon. Deployment prefixes and nested UI routes are preserved. Remote URLs, query strings and traversal segments are rejected. Null keeps the default icon. Layouts can inject `IOptions<DrnPageOptions>` and resolve the configured path with `Url.Content("~" + faviconUrl)`.
+Set `DrnPageOptions.FaviconUrl` to a local asset such as `/images/icon.svg` or `~/images/icon.svg` to customize the Swagger UI tab icon. Both forms read back as `/images/icon.svg`. Omit the deployment prefix. Swagger UI preserves it even under nested routes. Remote URLs, query strings and traversal segments are rejected. Null keeps the default icon.
+
+In a Razor layout, import the [DRN TagHelpers](#razor-taghelpers) and inject `IOptions<DrnPageOptions>` as `PageOptions`. The configured icon receives the deployment prefix automatically.
+
+```razor
+@if (PageOptions.Value.FaviconUrl is { } faviconUrl)
+{
+    <link rel="icon" href="@faviconUrl"/>
+}
+```
 
 Swagger documents pagination cursors, counts and `PaginationResultModel<T>` responses. Query schemas omit calculated fields, preserve prefixes and mark defaulted inputs as optional. JSON bodies keep their required members. Document application-specific page sizes and jump limits in `EndpointDescription`.
 
@@ -342,11 +351,12 @@ Keep routes independent of deployment prefixes. Under `/gateway`, the route `/Ap
 |---|---|
 | Razor Pages navigation | Prefer `asp-page` and `RedirectToPage`. |
 | Razor URLs | Use `~/...` in `href`, `src`, `action`, `formaction`, and HTMX request attributes. Import `@addTagHelper *, DRN.Framework.Hosting` for `ApplicationUrlTagHelper`. |
+| Razor assets | Slash-prefixed paths are application-relative by default. Use `drn-asset="false"` for an asset served from the origin root. |
 | C# URL generation | Use MVC page/action routing or request-aware `LinkGenerator`. Use `Url.Content("~/...")` for application-relative paths. |
 | Endpoint accessors | Import `DRN.Framework.Hosting.Extensions` and use `Url.Endpoint(Get.Endpoint.QA.Tag.GetAsync, new { id })`. |
-| Configured destinations | Use `Request.ApplicationUrl(path)` from `DRN.Framework.Hosting.Extensions` for application-owned `/...`, `~/...`, or `~` root paths, such as MFA destinations. Queries and fragments are retained. Other URLs are unchanged. |
+| Configured paths | Use `Request.ApplicationUrl(path)` from `DRN.Framework.Hosting.Extensions` for application-owned `/...`, `~/...`, or `~` root paths, including assets and MFA destinations. Queries and fragments are retained. Other URLs are unchanged. |
 
-Validate return URLs with `Url.IsLocalUrl` and redirect unchanged. Never pass resolved URLs through `ApplicationUrl`. Deployment prefixes and route segments are separate, even when both are `/api`. Literal `/...` HTML and JavaScript URLs remain origin-root-relative.
+Validate return URLs with `Url.IsLocalUrl` and redirect unchanged. Never pass resolved URLs through `ApplicationUrl`. Deployment prefixes and route segments are separate, even when both are `/api`. A leading `/` refers to the origin root in JavaScript, navigation links and form actions. See [Razor TagHelpers](#razor-taghelpers) for asset handling.
 
 Configure local MFA destinations without the deployment prefix. Redirects add `PathBase` and preserve the destination's query and fragment. Only a login redirect triggered by a downstream HTTP 401 adds the original public path and query as `ReturnUrl`.
 
@@ -1254,6 +1264,7 @@ Without the DRN directive, Vite resolution, CSP nonces, HTMX CSRF headers, activ
 
 | TagHelper | Target | Purpose |
 | :--- | :--- | :--- |
+| `AssetUrlTagHelper` | `link[href]`, `script[src]`, `img[src]`, `audio[src]`, `video[src]`, `video[poster]`, `source[src]`, `track[src]` | Applies the deployment prefix to local slash-prefixed paths. Use `drn-asset="false"` to opt out on an element. |
 | `ViteScriptTagHelper` | `<script src="buildwww/...">` or `<script src="node_modules/...">` | Resolves Vite manifest entries and adds subresource integrity (SRI). |
 | `ViteLinkTagHelper` | `<link href="buildwww/...">` or `<link href="node_modules/...">` | Resolves Vite manifest entries for CSS assets, adds SRI. |
 | `NonceTagHelper` | `<script>`, `<style>`, `<link>`, `<iframe>` | Automatically injects the request-specific CSP nonce. |
@@ -1264,6 +1275,18 @@ Without the DRN directive, Vite resolution, CSP nonces, HTMX CSRF headers, activ
 | `PageAnchorAspPageTagHelper` | `<a asp-page="...">` | Adds `active fw-bold` and `aria-current="page"` when the link matches the current page. |
 | `PageAnchorHrefTagHelper` | `<a href="...">` | On Razor Pages, adds `active fw-bold` and `aria-current="page"` when the resolved root-relative href path matches the public request path, including custom routes and deployment prefixes. Ignores queries and fragments. Absolute, protocol-relative, fragment-only, and relative links are not marked active. Use `asp-page` for page-identity matching. |
 | `ScriptDefaultsTagHelper` | `<script>` | Modern defaults: `defer` for external scripts, `type="module"` for inline scripts. Opt-out via `defer="false"` or explicit `type`. |
+
+Under `/gateway`, both `/images/logo.svg` and `~/images/logo.svg` render as `/gateway/images/logo.svg`. An existing deployment prefix is preserved on a whole segment boundary. Use `~/gateway/logo.svg` if the application's own asset directory is also named `gateway`. The configured favicon is always an application path. Relative paths, external URLs, protocol-relative URLs and data URLs stay unchanged. For a `srcset` list, resolve each application path separately.
+
+```razor
+<img src="/images/logo.svg" alt="Logo"/>
+<video src="/media/intro.mp4" poster="/images/intro.jpg" controls></video>
+<link rel="stylesheet" href="/shared/site.css" drn-asset="false"/>
+```
+
+`drn-asset="false"` keeps `/shared/site.css` at the origin root and skips Vite lookup for that element. Razor still resolves an explicit `~/` path. The attribute is omitted from rendered HTML.
+
+Vite script and link helpers and `ViteManifest.GetManifestItem` accept `buildwww/` and `node_modules/` entries with an optional `/` or `~/` prefix. For example, `/buildwww/app/ts/appPreload.ts`, `~/buildwww/app/ts/appPreload.ts` and `buildwww/app/ts/appPreload.ts` use the same manifest entry. The rendered URL includes the request's deployment prefix once. Icon links (`rel="icon"`) starting with `/` or `~/` always refer to static files.
 
 `CsrfTokenTagHelper` supplies tokens; it does not enable server-side validation for controller or minimal endpoints. Preserve Razor Pages' antiforgery conventions and configure appropriate validation for cookie-authenticated state-changing endpoints.
 

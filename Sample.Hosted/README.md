@@ -74,7 +74,11 @@ Use `Get.Csp.SelfPolicy`, `Get.Csp.InlinePolicy` and `Get.Csp.SwaggerPolicy` for
 
 Sample's PageFor and EndpointFor declarations are generated automatically from `SampleProgram` under `Sample.Hosted.Helpers`. `Helpers/AccessorDeclarations.cs` contains compatibility overrides only. Controllers use the `Get.Route` templates in [Helpers/RouteFor.cs](Helpers/RouteFor.cs), for example `[Route(Get.Route.QA)]`. The templates preserve MVC's `[controller]` token. The generator infers legacy route metadata from those declarations. Authored partials retain compatibility page destinations. `SampleProgram.ConfigureEndpointCollection` supplies `Get.Endpoint` for startup binding. Add ordinary local controllers or Razor pages without adding handwritten accessor leaves. Use `Url.Endpoint` to generate request-aware URLs. See [automatic hosted accessors](../DRN.Framework.Hosting/README.md#automatic-hosted-accessors) for exclusions, diagnostics and output ownership.
 
-`Get.Page.Asset.FaviconUrl` supplies the default favicon for Razor pages and Swagger UI. Asset paths stay outside `Get.Page.All` and the MFA redirect list.
+Page, endpoint and asset helpers use slash-prefixed paths without a deployment prefix. Pass page identities to `asp-page`. Assets stay outside `Get.Page.All` and the MFA redirect list.
+
+`SampleProgram` sets `DrnPageOptions.FaviconUrl` from `Get.Page.Asset.FaviconUrl` (`/images/100.jpeg`). The configured favicon works directly in `<link rel="icon" href="@Get.Page.Asset.FaviconUrl"/>`. The shared layout reads the option so it also honors overrides and `null`. Razor and Swagger UI accept both `/images/icon.svg` and `~/images/icon.svg`.
+
+The [Razor asset helper](../DRN.Framework.Hosting/README.md#razor-taghelpers) automatically applies the deployment prefix to `<img src="/images/100.jpeg" alt=""/>` and other local assets. Use `drn-asset="false"` for origin-root files. To resolve an application path in C#, use `Request.ApplicationUrl(path)` in an `@page` file or `Context.Request.ApplicationUrl(path)` in a shared view.
 
 Use `Get.Claim`, `Get.Role` and `Get.RateLimit` during a request. Each lookup reads the current user. Missing or malformed account and tenant IDs yield `null` for the corresponding ID and rate-limit partition. Use `Get.ViewDataKeys` and `Get.TempDataKeys` for Razor keys. Each call to `Get.LayoutOptions.Full` or `Get.LayoutOptions.Centered` creates fresh page options.
 

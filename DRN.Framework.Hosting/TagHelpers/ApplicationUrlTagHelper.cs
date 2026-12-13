@@ -8,6 +8,7 @@ namespace DRN.Framework.Hosting.TagHelpers;
 /// <summary>Resolves explicit ~/ application URLs, including HTMX request attributes.</summary>
 [HtmlTargetElement(Attributes = "href")]
 [HtmlTargetElement(Attributes = "src")]
+[HtmlTargetElement("video", Attributes = "poster")]
 [HtmlTargetElement(Attributes = "action")]
 [HtmlTargetElement(Attributes = "formaction")]
 [HtmlTargetElement(Attributes = "hx-get")]

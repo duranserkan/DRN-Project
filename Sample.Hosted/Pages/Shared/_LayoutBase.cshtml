@@ -29,7 +29,7 @@ They automatically resolve the correct script and stylesheet paths for both deve
     <meta name="drn-app-base" content="@Url.Content("~/")"/>
     @if (PageOptions.Value.FaviconUrl is { } faviconUrl)
     {
-        <link href="@Url.Content("~" + faviconUrl)" rel="icon"/>
+        <link href="@faviconUrl" rel="icon"/>
     }
 
     <!-- Preload -->

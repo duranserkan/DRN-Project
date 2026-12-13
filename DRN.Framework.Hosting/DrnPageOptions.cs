@@ -26,8 +26,16 @@ public class DrnPageOptions
     /// </summary>
     public IReadOnlyCollection<string> AppPages { get; set; } = [];
 
-    /// <summary>Application-root-relative icon for Swagger UI and layouts that use this setting.</summary>
-    public string? FaviconUrl { get; set; }
+    /// <summary>
+    /// Icon for Swagger UI and layouts. Omit the deployment prefix.
+    /// Both <c>~/images/icon.svg</c> and <c>/images/icon.svg</c> read back as <c>/images/icon.svg</c>.
+    /// Null leaves the icon unset.
+    /// </summary>
+    public string? FaviconUrl
+    {
+        get;
+        set => field = value?.StartsWith("~/", StringComparison.Ordinal) == true ? value[1..] : value;
+    }
 
     /// <summary>Browser responses for email confirmation when DRN confirmation services are registered.</summary>
     public ConfirmationPageOptions Confirmation { get; } = new();

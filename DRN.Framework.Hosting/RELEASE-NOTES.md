@@ -6,6 +6,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 - Requires .NET 11. The accessor generator requires a .NET 10 or newer compiler host with Roslyn 5.12.
 - **Reverse proxies.** DRN trusts one loopback hop and processes only forwarded client IP, protocol and prefix by default. Set `ForwardedHeaders:KnownIPNetworks` or `KnownProxies` and adjust `ForwardLimit` for your proxy chain. Preserve `Host` or enable `XForwardedHost` with strict `AllowedHosts`.
+- **Razor assets.** Slash-prefixed URLs on `link`, `script`, `img`, `audio`, `video`, `source` and `track` now include the deployment prefix by default. Set `drn-asset="false"` for origin-root assets. Use `~/` to disambiguate an asset directory that matches the deployment prefix.
 - **Identity setup.** Replace `AddIdentityApiEndpoints<TUser>()` with `AddDrnIdentity<TUser>()` for DRN claims and MFA renewal. Full registration requires Identity schema v3 or later and confirmed email. Move renewal and stamp overrides to `ConfigureIdentityOptions` under `options.Renewal`.
 - **Custom Identity hosts.** With `AddDrnIdentityApiEndpoints<TUser>()`, replace `RequireConfirmedEmail` and `EnableMfaPolicies` with `AddConfirmedEmailAuthentication<TUser>()` and `AddDrnIdentityMfaPolicies()`, respectively. Pass the former `IdentityApiScheme` value to the MFA registration or omit it for the `DefaultIdentityApiScheme` behavior.
 - **Login.** `Login` uses email exclusively when the store supports it. Before upgrading, correct stored addresses that fail `IdentityApiHelper.IsValidEmail`, including confirmed accounts. Invalid addresses block login, recovery and confirmation. Both DRN registrations require `RequireUniqueEmail = true`. Resolve duplicate normalized emails and add a unique index.
@@ -45,6 +46,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 - **Browser errors.** Configure 400, 404 and 5xx pages with `ConfigurePages`. Use `AccessDeniedPageModel` and `PreserveAccessDeniedRequestId()` for 403 redirects. `ClientErrorControllerBase` accepts authenticated reports and logs URL origins only. Defaults are 3,600 bytes and five reports per user per minute with rate limiting enabled.
 - **HTMX.** `HttpResponse.SendToast` emits `showToast` while preserving other `HX-Trigger` events.
 - **Swagger.** Set `AddSwaggerUI = false` to serve documents alone. Customize the tab icon with `DrnPageOptions.FaviconUrl`. Schemas describe pagination and 400 Problem Details.
+- **Asset paths.** The configured favicon accepts `/images/icon.svg` or `~/images/icon.svg`. Vite script and link helpers and `ViteManifest.GetManifestItem` accept `buildwww/` and `node_modules/` entries with an optional `/` or `~/` prefix.
 - **Static files.** Use `DrnStaticFileHeaderOptions` to set or remove headers by exact path.
 
 ### Changed
