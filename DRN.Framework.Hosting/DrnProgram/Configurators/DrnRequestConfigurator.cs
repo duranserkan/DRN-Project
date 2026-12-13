@@ -1,4 +1,5 @@
 using System.Net;
+using DRN.Framework.Hosting.Extensions;
 using DRN.Framework.SharedKernel;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.HostFiltering;
@@ -100,7 +101,7 @@ internal static class DrnRequestConfigurator
         {
             var cookieRequestCultureProvider = new CookieRequestCultureProvider
             {
-                CookieName = appSettings.GetAppSpecificName("Culture")
+                CookieName = appSettings.GetCookieName("Culture")
             };
 
             options.RequestCultureProviders.Clear();

@@ -36,8 +36,10 @@ public class SwaggerUiOptionsTests
         generator.SwaggerGeneratorOptions.SwaggerDocs["v2"].Title.Should().Be("Configured API");
     }
 
-    [Fact]
-    public void UI_Callback_Should_Override_Defaults_And_Preserve_Explicit_Document_Url()
+    [Theory]
+    [DataInlineUnit("/images/icon.svg")]
+    [DataInlineUnit("~/images/icon.svg")]
+    public void UI_Should_Preserve_The_Explicit_Document_Url_And_Resolve_The_Favicon_Under_Nested_Routes(string faviconUrl)
     {
         var calls = 0;
         var options = new DrnProgramSwaggerOptions
@@ -56,8 +58,10 @@ public class SwaggerUiOptionsTests
             }
         };
         var ui = new SwaggerUIOptions();
-        options.ConfigureSwaggerUI(ui, new DrnPageOptions { FaviconUrl = "/images/icon.svg" });
+        var pages = new DrnPageOptions { FaviconUrl = faviconUrl };
+        options.ConfigureSwaggerUI(ui, pages);
 
+        pages.FaviconUrl.Should().Be("/images/icon.svg");
         OpenApiDocumentEndpoints.ConfigureSwaggerDocumentUrl(ui, options).Should().BeFalse();
         calls.Should().Be(1);
         ui.DocumentTitle.Should().Be("Custom title");
@@ -67,6 +71,12 @@ public class SwaggerUiOptionsTests
     }
 
     [Theory]
+    [DataInlineUnit("~")]
+    [DataInlineUnit("~/")]
+    [DataInlineUnit("~~/images/icon.svg")]
+    [DataInlineUnit("~//example.com/icon.svg")]
+    [DataInlineUnit("~/images/../icon.svg")]
+    [DataInlineUnit("~/images/icon.svg?size=32")]
     [DataInlineUnit("//example.com/icon.svg")]
     [DataInlineUnit("/images/../icon.svg")]
     [DataInlineUnit("/images/icon.svg?size=32")]

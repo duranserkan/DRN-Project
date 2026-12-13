@@ -26,6 +26,10 @@ Razor page folders represent navigation. Identity views and their page models re
 
 ### Identity and the v0.11 upgrade
 
+Sample uses [Hosting's application cookie defaults](../DRN.Framework.Hosting/README.md#application-cookie-defaults). The login and logout page markers and `AccessDeniedPageModel` supply `/User/Login`, `/User/Logout` and `/AccessDenied`.
+
+Sample limits each multipart form section to 1,000 KiB. Server and proxy request limits still apply. Profile pictures retain a 100 KiB file limit and a 110 KiB total request limit.
+
 Every account needs a confirmed email to sign in, including in Development. After registering locally, open the [Sample Mailpit inbox](http://127.0.0.1:6825), open the email titled **Confirm your email address for Sample**, and follow its **clicking here** confirmation link. Use the code in the second email at **Enter the emailed code to set your password**. API clients send only `email` to `Register`, then submit `email`, `resetCode` and `newPassword` to `Reset` after confirmation. Existing confirmed accounts keep their passwords.
 
 To recover a password, open **Forgot password?** on the login page and submit the account email. The form uses the shared resend queue and acknowledges the request before account lookup or delivery. If the queue is full, the form returns HTTP 503 and you can retry later. Only confirmed accounts receive a code. Select **Enter the emailed code**, enter the email and code, and enter the new password twice. A successful reset returns you to login. Sign in with the new password and complete the usual MFA challenge or enrollment.
@@ -64,7 +68,19 @@ If a registration link is invalid or expired, choose **Resend confirmation email
 
 QA aggregates use `Entity` names under `Sample.Domain.QA.<AggregateName>`, with repository interfaces beside them. The QA `UserEntity` is separate from the authentication `SampleUser` in `Sample.Domain.SampleIdentity.Users`. Identity persistence uses `Sample.Infra.Databases.SampleIdentity`, and key-ring storage uses `Sample.Infra.Databases.DrnDataProtection`. Historical migration models retain their original type-name strings. `DrnDataProtectionContext` and its ASP.NET-owned `DataProtectionKeys` property carry narrow DRNOWNERSHIP003 and DRNPERSISTENCE008 exceptions because `IDataProtectionKeyContext` persists infrastructure key-ring state without Domain aggregates.
 
-Sample's PageFor and EndpointFor declarations are generated automatically from `SampleProgram` under `Sample.Hosted.Helpers`. `Helpers/AccessorDeclarations.cs` contains compatibility overrides only. Controllers reuse the handwritten templates in `Controllers/ControllerRoutes.cs`, including MVC's `[controller]` token. The generator infers legacy route metadata from those declarations. Authored partials retain compatibility page destinations. `Get.Page` and `Get.Endpoint` use the inherited typed singletons. `SampleProgram.ConfigureEndpointCollection` supplies the endpoint singleton for startup binding. Add ordinary local controllers or Razor pages without adding handwritten accessor leaves. Use `Url.Endpoint` to generate request-aware URLs. See [automatic hosted accessors](../DRN.Framework.Hosting/README.md#automatic-hosted-accessors) for exclusions, diagnostics and output ownership.
+[Helpers/_Get.cs](Helpers/_Get.cs) lists all Sample helper groups. Use `Get.Page` and `Get.Endpoint` for the generated collections and `Get.PackageVersions` for the cached versions displayed on the home page.
+
+Use `Get.Csp.SelfPolicy`, `Get.Csp.InlinePolicy` and `Get.Csp.SwaggerPolicy` for Hosting's Content Security Policy names.
+
+Sample's PageFor and EndpointFor declarations are generated automatically from `SampleProgram` under `Sample.Hosted.Helpers`. `Helpers/AccessorDeclarations.cs` contains compatibility overrides only. Controllers use the `Get.Route` templates in [Helpers/RouteFor.cs](Helpers/RouteFor.cs), for example `[Route(Get.Route.QA)]`. The templates preserve MVC's `[controller]` token. The generator infers legacy route metadata from those declarations. Authored partials retain compatibility page destinations. `SampleProgram.ConfigureEndpointCollection` supplies `Get.Endpoint` for startup binding. Add ordinary local controllers or Razor pages without adding handwritten accessor leaves. Use `Url.Endpoint` to generate request-aware URLs. See [automatic hosted accessors](../DRN.Framework.Hosting/README.md#automatic-hosted-accessors) for exclusions, diagnostics and output ownership.
+
+Page, endpoint and asset helpers use slash-prefixed paths without a deployment prefix. Pass page identities to `asp-page`. Assets stay outside `Get.Page.All` and the MFA redirect list.
+
+`SampleProgram` sets `DrnPageOptions.FaviconUrl` from `Get.Page.Asset.FaviconUrl` (`/images/100.jpeg`). The configured favicon works directly in `<link rel="icon" href="@Get.Page.Asset.FaviconUrl"/>`. The shared layout reads the option so it also honors overrides and `null`. Razor and Swagger UI accept both `/images/icon.svg` and `~/images/icon.svg`.
+
+The [Razor asset helper](../DRN.Framework.Hosting/README.md#razor-taghelpers) automatically applies the deployment prefix to `<img src="/images/100.jpeg" alt=""/>` and other local assets. Use `drn-asset="false"` for origin-root files. To resolve an application path in C#, use `Request.ApplicationUrl(path)` in an `@page` file or `Context.Request.ApplicationUrl(path)` in a shared view.
+
+Use `Get.Claim`, `Get.Role` and `Get.RateLimit` during a request. Each lookup reads the current user. Missing or malformed account and tenant IDs yield `null` for the corresponding ID and rate-limit partition. Use `Get.ViewDataKeys` and `Get.TempDataKeys` for Razor keys. Each call to `Get.LayoutOptions.Full` or `Get.LayoutOptions.Centered` creates fresh page options.
 
 The Sample host exposes three controllers under `/Api/Diagnostics`. Browser errors are reported to `POST /Api/Diagnostics/ClientError/Report`. Use `GET /Api/Diagnostics/WeatherForecast` for a local smoke check, `GET /Api/Diagnostics/WeatherForecast/Nexus` for a forecast through Nexus, and `GET /Api/Diagnostics/NexusStatus` for upstream status. Typed callers use `Get.Endpoint.Diagnostics.ClientError`, `Get.Endpoint.Diagnostics.WeatherForecast`, and `Get.Endpoint.Diagnostics.NexusStatus`.
 
@@ -120,7 +136,7 @@ Endpoints return explicit Contract responses (`CategoryResponse` and `TagRespons
 
 ## Error pages and API failures
 
-The sample provides anonymous, non-cacheable `/BadRequest` (400), `/AccessDenied` (403), `/NotFound` (404), and `/SomethingWentWrong` (500) pages. Viewers without diagnostic access receive redacted HTML server errors with the original 5xx status and a request reference, including in Development. HTML bad-request and not-found responses preserve 400 and 404. API failures for all 4xx and 5xx statuses use [Problem Details JSON](../DRN.Framework.Hosting/README.md#api-failure-responses) with a `requestId` in every environment. The sample configures `/Api` to identify unmatched API routes.
+The sample provides anonymous, non-cacheable `/BadRequest` (400), `/AccessDenied` (403), `/NotFound` (404), and `/SomethingWentWrong` (500) pages. Viewers without diagnostic access receive redacted HTML server errors with the original 5xx status and a request reference, including in Development. HTML bad-request and not-found responses preserve 400 and 404. API failures for all 4xx and 5xx statuses use [Problem Details JSON](../DRN.Framework.Hosting/README.md#api-failure-responses) with a `requestId` in every environment. The sample uses `Get.Route.ApiPrefix` (`/Api`) to identify unmatched API requests under the same prefix as its controllers.
 
 Each error page displays recovery guidance and a request reference for support. Cookie-authentication redirects to `/AccessDenied` preserve the denied request's reference for the next visit. Direct visits use the page request's reference. Browser authentication redirects to login for 401 responses.
 

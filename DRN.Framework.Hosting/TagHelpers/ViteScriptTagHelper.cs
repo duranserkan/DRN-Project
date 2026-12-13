@@ -1,6 +1,6 @@
+using DRN.Framework.Hosting.Extensions;
 using DRN.Framework.Hosting.Utils.Vite;
 using Microsoft.AspNetCore.Mvc.Rendering;
-using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.AspNetCore.Razor.TagHelpers;
 
@@ -25,21 +25,21 @@ public class ViteScriptTagHelper(IViteManifest viteManifest) : TagHelper
         if (Src == null)
             return;
 
-        if (!ViteManifest.IsViteOrigin(Src))
+        if (AssetUrlTagHelper.IsOptedOut(context) || ViteManifest.GetSourceEntryName(Src) is not { } entryName)
         {
             output.Attributes.Insert(0, new TagHelperAttribute(SrcAttributeName, Src));
             return;
         }
 
-        var manifestItem = viteManifest.GetManifestItem(Src);
-        if (manifestItem?.Path == null)
+        var manifestItem = viteManifest.GetManifestItem(entryName);
+        if (manifestItem == null)
         {
             output.TagName = null;
-            output.Content.SetHtmlContent($"<!-- Vite entry '{Src}' not found -->");
+            output.Content.SetHtmlContent("<!-- Vite entry '").Append(Src).AppendHtml("' not found -->");
             return;
         }
 
-        var path = new UrlHelper(ViewContext).Content($"~{manifestItem.BrowserPath}");
+        var path = ViewContext.HttpContext.Request.ApplicationUrl(manifestItem.BrowserPath);
         output.Attributes.Insert(0, new TagHelperAttribute(SrcAttributeName, path));
         output.Attributes.Add(IntegrityAttributeName, manifestItem.Integrity);
     }

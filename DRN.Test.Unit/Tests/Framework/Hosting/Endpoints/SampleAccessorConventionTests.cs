@@ -1,9 +1,27 @@
+using DRN.Framework.Hosting.Endpoints;
+using Sample.Hosted.Helpers;
 using Sample.Hosted.Helpers.EndpointFor;
+using Sample.Hosted.Helpers.PageFor;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.Endpoints;
 
 public class SampleAccessorConventionTests
 {
+    [Theory]
+    [DataInlineUnit(Get.Csp.SelfPolicy, CspFor.CspPolicySelf)]
+    [DataInlineUnit(Get.Csp.InlinePolicy, CspFor.CspPolicyInline)]
+    [DataInlineUnit(Get.Csp.SwaggerPolicy, CspFor.CspPolicySwagger)]
+    public void Sample_Csp_Constants_Should_Match_Hosting_Policy_Names(string samplePolicy, string hostingPolicy)
+        => samplePolicy.Should().Be(hostingPolicy);
+
+    [Fact]
+    public void Get_Should_Reuse_The_Generated_Collections_And_Cached_Package_Versions()
+    {
+        Get.Page.Should().BeSameAs(SamplePageFor.PageCollection);
+        Get.Endpoint.Should().BeSameAs(SampleEndpointFor.EndpointCollection);
+        Get.PackageVersions.Should().BeSameAs(PackageVersions.Instance);
+    }
+
     [Fact]
     public void Sample_Accessors_Should_Preserve_Paths_Types_And_Legacy_Routes()
     {

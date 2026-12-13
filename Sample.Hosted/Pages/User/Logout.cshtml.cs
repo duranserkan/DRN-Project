@@ -6,6 +6,7 @@ using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 namespace Sample.Hosted.Pages.User;
 
 [AllowAnonymous]
+[IdentityLogoutPage]
 public class LogoutModel(SignInManager<SampleUser> signInManager) : PageModel
 {
     public IActionResult OnGet()

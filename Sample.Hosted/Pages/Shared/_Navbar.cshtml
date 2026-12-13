@@ -20,7 +20,7 @@
                     <a class="nav-link" asp-page="@Get.Page.Root.Home">Home</a>
                 </li>
                 <li class="nav-item" authorized-only policy-only="@Get.Policy.SwaggerAccess">
-                    <a class="nav-link" href="~@Get.Page.Root.Swagger" target="_blank">Swagger</a>
+                    <a class="nav-link" href="@Context.Request.ApplicationUrl(Get.Page.Root.Swagger)" target="_blank">Swagger</a>
                 </li>
                 @if (showPreview || showHtmx)
                 {

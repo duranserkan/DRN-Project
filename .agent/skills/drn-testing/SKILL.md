@@ -1,7 +1,7 @@
 ---
 name: drn-testing
 description: "Choose DRN test types under Duran's Testing Technique (DTT), data attributes, contexts, fixtures, and MTP entry points."
-last-updated: 2026-12-12
+last-updated: 2026-12-13
 difficulty: intermediate
 ---
 
@@ -54,12 +54,12 @@ Use `SettingsProvider.Development()` for AppId 0 or `Development<TApp>()` for a 
 |---|---|---|
 | `DrnTestContextUnit` | Unit tests without containers or host startup | `ServiceCollection`, `GetRequiredService<T>()`, `BuildConfigurationRoot()`, `GetData()`, `MethodContext.GetTempPath()`, `GetTempPath()`, `ValidateServicesAsync()` |
 | `DrnTestContext` | Integration tests | All unit capabilities plus `ContainerContext`, `ApplicationContext`, `FlurlHttpTest` |
-| `ContainerContext` | Real dependencies | `Postgres.ApplyMigrationsAsync()`, `Postgres.Isolated`, `RabbitMq`, `BindExternalDependenciesAsync()` |
+| `ContainerContext` | Real dependencies | `Postgres.ApplyMigrationsAsync()`, `Postgres.Shared`, `Postgres.Isolated`, `RabbitMq`, `BindExternalDependenciesAsync()` |
 | `ApplicationContext` | API and E2E tests | `CreateClientAsync<T>()`, `CreateClientForServiceAsync<T>()`, `CreateApplicationAndBindDependenciesAsync<T>()`, `MapAddress<T>()`, `ApplicationContextRouterHandler`, debugger-gated `Xunit.TestContext.Current.TestOutputHelper` logging |
 | `FlurlHttpTest` | Outbound HTTP mocks | `ForCallsTo(...).RespondWithJson(...)`, `ShouldHaveCalled(...)` |
 
 - `DrnTestContext` owns its providers. `ApplicationContext` hosts one active factory per application type and routes service calls in memory. Re-creating a type replaces only its instance and routes using current configuration. Failed factory shutdown retries during disposal.
-- `CreateClientAsync<TProgram>()` and `CreateApplicationAndBindDependenciesAsync<TProgram>()` start shared PostgreSQL even with no registered contexts. Use `CreateApplication<TProgram>()` for a factory with application-owned dependency setup.
+- `CreateClientAsync<TProgram>()` and `CreateApplicationAndBindDependenciesAsync<TProgram>()` start the default shared PostgreSQL container even with no registered contexts. Use `CreateApplication<TProgram>()` for a factory with application-owned dependency setup.
 - `CreateClientAsync<TProgram>()` defaults to HTTP. Use `https: true` for HTTPS. Explicit `clientOptions` take precedence. Pass `outputHelper`, `clientOptions` and `additionalAddresses` by name when omitting `https`.
 - Start RabbitMQ and Mailpit explicitly. Call `ContainerContext.Mailpit.StartAsync()` before creating the host for an isolated, loopback SMTP inbox. Use `WaitForMessageAsync`, `GetMessagesAsync`, `GetMessageAsync`, and `ClearAsync` on the returned inbox. The Testing README owns port and image configuration.
 
@@ -73,6 +73,18 @@ public async Task Health_endpoint_succeeds(DrnTestContext context, string route)
     response.EnsureSuccessStatusCode();
 }
 ```
+
+### PostgreSQL containers
+
+| Database sharing | Call on `context.ContainerContext` |
+|---|---|
+| Default database for the test process | `Postgres.ApplyMigrationsAsync()` |
+| Separate database for one test group | `Postgres.Shared.ApplyMigrationsAsync(key)` |
+| Fresh database for each test | `Postgres.Isolated.ApplyMigrationsAsync()` |
+
+Reuse a stable, nonblank, case-sensitive key per group. Each key keeps one container and its migration history for the test process. A unique key per test leaves every container running until the process exits. Use `Postgres.Isolated` for per-test cleanup.
+
+For a hosted test, call `CreateApplication<TProgram>()`, await `context.ContainerContext.BindExternalDependenciesAsync(key)`, then call `CreateClient()` on that factory. `CreateClientAsync<TProgram>()` binds the default database.
 
 ## WebApplicationFactory Entry Points
 

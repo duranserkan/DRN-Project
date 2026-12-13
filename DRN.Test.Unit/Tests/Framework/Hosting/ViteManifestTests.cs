@@ -20,7 +20,14 @@ public class ViteManifestTests
         ViteManifest.IsViteOrigin("node_modules/vue/dist/vue.js").Should().BeTrue();
         ViteManifest.IsViteOrigin("BUILDWWW/app.css").Should().BeTrue();
         ViteManifest.IsViteOrigin("NODE_MODULES/react/index.js").Should().BeTrue();
+        ViteManifest.IsViteOrigin("/buildwww/app.css").Should().BeTrue();
+        ViteManifest.IsViteOrigin("/node_modules/react/index.js").Should().BeTrue();
+        ViteManifest.IsViteOrigin("~/buildwww/app.css").Should().BeTrue();
+        ViteManifest.IsViteOrigin("~/node_modules/react/index.js").Should().BeTrue();
 
+        ViteManifest.IsViteOrigin("~/images/icon.svg").Should().BeFalse();
+        ViteManifest.IsViteOrigin("~//buildwww/app.css").Should().BeFalse();
+        ViteManifest.IsViteOrigin("//buildwww/app.css").Should().BeFalse();
         ViteManifest.IsViteOrigin("/wwwroot/static/main.js").Should().BeFalse();
         ViteManifest.IsViteOrigin("/app/static/main.js").Should().BeFalse();
         ViteManifest.IsViteOrigin("/assets/styles.css").Should().BeFalse();
@@ -61,6 +68,8 @@ public class ViteManifestTests
         worker.Path.Should().Be("/app/worker.js");
         worker.BrowserPath.Should().Be("/app/worker.js.br");
         worker.Integrity.Should().Be("sha256-1NVXzfSuJNRNtBDa7nGdcQMIPCr0f7f4i5zoLNzdJ/c=");
+        manifest.GetManifestItem("/buildwww/app/js/app.js?worker").Should().BeSameAs(worker);
+        manifest.GetManifestItem("~/buildwww/app/js/app.js?worker").Should().BeSameAs(worker);
 
         url.Should().NotBeNull();
         url.Path.Should().Be("/app/url.js");

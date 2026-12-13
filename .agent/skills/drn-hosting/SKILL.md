@@ -7,9 +7,7 @@ difficulty: advanced
 
 # DRN.Framework.Hosting
 
-Use the installed `DRN.Framework.Hosting` README and XML docs for full signatures and defaults. [Locate the package](../overview-drn-framework/SKILL.md#documentation-and-source-references)
-
-For `DRNHOSTING001`/`002`, `DRNAUTHORIZATION001`, and contract diagnostics, see [DRN Roslyn](../drn-roslyn/SKILL.md).
+Check the [installed package](../overview-drn-framework/SKILL.md#documentation-and-source-references) README and XML docs. See [DRN Roslyn](../drn-roslyn/SKILL.md) for diagnostics.
 
 ## DrnProgramBase Pattern
 
@@ -26,7 +24,7 @@ For `DRNHOSTING001`/`002`, `DRNAUTHORIZATION001`, and contract diagnostics, see 
 
 MFA is enforced globally (including role and named-policy endpoints). Use `[AllowAnonymous]` for public routes and `AuthPolicy.MfaExempt` for authenticated access without MFA.
 
-- `AddDrnIdentity<TUser>()` requires confirmed email and global MFA. Set `ConfigureIdentity`, `EmailConfirmation` and `Renewal` in `ConfigureIdentityOptions`. With `AddDrnIdentityApiEndpoints<TUser>()` opt into `AddConfirmedEmailAuthentication<TUser>()` and `AddDrnIdentityMfaPolicies()`. Both queue mail and require unique email. Standalone hosts supply `SmtpEmailSettings` or a sender and name confirmation `EmailEndpoint.EndpointName`. Cookie clients call `GetAntiforgeryToken` after sign-in or setup for management POSTs. Preserve stamp checks and local revocation.
+- `AddDrnIdentity<TUser>()` requires confirmed email and MFA. In `ConfigureIdentityOptions` customize `ConfigureIdentity`, `EmailConfirmation`, `Renewal` and `ApplicationCookie.Configure` (24h default). Mark unique login/logout pages with `[IdentityLoginPage]` and `[IdentityLogoutPage]`. With `AddDrnIdentityApiEndpoints<TUser>()` opt into `AddConfirmedEmailAuthentication<TUser>()` and `AddDrnIdentityMfaPolicies()`. Both queue mail and require unique email. Standalone hosts supply `SmtpEmailSettings` or a sender and name confirmation `EmailEndpoint.EndpointName`. Cookie clients call `GetAntiforgeryToken` after sign-in or setup for management POSTs. Preserve stamp checks and local revocation.
 - Require unused `TwoFactorCode` for enrolled changes. Use `IIdentityAttemptStore<TUser>` and lockout. Sign-in and factor changes own the transaction. See Hosting README for cutover.
 - **SMTP and confirmation UI** accept a bare `Smtp:FromAddress` such as `accounts@example.org`. Staging and Production require a non-local DNS domain and encrypted relay when `Smtp:Enabled = true` or DRN's fallback `SmtpEmailSender` is active. Custom non-SMTP senders need no SMTP config. Development Mailpit and test inboxes supply `noreply@localhost`. Use `DrnPageOptions.Confirmation` for `ResultPage` (`ConfirmationResultModel` and a resolvable `IPageUtils`) and local `SuccessRedirectUrl`/`FailureRedirectUrl` overrides. Apps own the views and use `ResendConfirmationEmailPageModel<TUser>` for resends.
 - **Provider-neutral / OIDC (Keycloak)**: Core Hosting needs no ASP.NET Identity. Use multi-value + `TrustedIssuers` `MfaClaimConfig` in `ConfigureAuthenticationClaims()`, `IMfaChallengeHandler` (`true` owns response, `false` falls back) for MFA-only step-up challenges, `[NoReferrer]` (`INoReferrerMetadata`), public `MfaClaimPreservation`, and `AuthAuditLogging`. `MfaRequirement` is a `sealed record` (compose separate `IAuthorizationRequirement` types instead of subclassing). External MFA claims require a validating handler.
@@ -35,7 +33,7 @@ MFA is enforced globally (including role and named-policy endpoints). Use `[Allo
 
 ### GDPR And Consent
 
-`DrnDefaults` withholds non-essential cookies until consent. Apps own script activation, category preferences, and `IsEssential` flags.
+`DrnDefaults` withholds nonessential cookies until consent. Apps own scripts, category preferences and `IsEssential`. Name cookies with `settings.GetCookieName(purpose)`.
 
 ### Swagger And Developer Tool Authorization
 
@@ -48,7 +46,7 @@ MFA is enforced globally (including role and named-policy endpoints). Use `[Allo
 - **Source-Known controllers**: Use `SourceKnownReadOnlyController<TEntity, TResponse>`, `SourceKnownController<TEntity, TResponse, TCreateRequest>`, or `SourceKnownWriteOnlyController<TEntity, TResponse, TCreateRequest>` (protected `Service`/`Repository`, virtual `CreateEntityAsync`).
 - `DRNAUTHORIZATION001` requires nonblank named policies on exposed Source-Known actions. Keep resource checks in app code. Disable inherited actions with `[NonAction]` (`IgnoreApi` only hides OpenAPI). SPA APIs use bearer-only schemes. Cookie APIs require antiforgery.
 - **Automatic hosted accessors**: SDK Web hosts generate `<ProgramStem>EndpointFor` and `<ProgramStem>PageFor` under `<ProgramNamespace>.Helpers` (`App*` for `Program`). Return `EndpointCollection<TProgram>` from `ConfigureEndpointCollection()` and pair with `PageCollection`. Inject `IEndpointAccessor` for lookups. Customize via partials and `[AccessorGroup]`, `[AccessorController]`, `[AccessorMember]`, `[EndpointAction]`. Keep `Get` facades and route constants handwritten. Controller accessors require `ControllerBase` (`DRNHOSTING001`).
-- Use MVC routing, `Url.Endpoint`, `LinkGenerator.GetUriByEndpoint`, `~/` (`ApplicationUrlTagHelper`), `Url.Content`, and `Request.ApplicationUrl` to preserve `PathBase`. Never cache request URLs or auth results statically. [Razor conventions](../frontend-razor/SKILL.md)
+- Start paths with `/`. Assets honor `PathBase` unless `drn-asset="false"`. Use MVC, `Url.Endpoint`, `LinkGenerator.GetUriByEndpoint`, `~/`, `Url.Content` or `Request.ApplicationUrl`. Never cache request URLs or auth results statically. [Razor](../frontend-razor/SKILL.md)
 - `IPageUtils.RenderPageAsync` (instance or `Action<TModel>` overload) initializes `PageContext` and `ViewData` before callbacks, disposes framework-created models on exit (`IAsyncDisposable`/`IDisposable`) without disposing caller-supplied models, preserves `TraceIdentifier`, `PathBase`, and nonce via `parentContext`, supports `_ViewStart`/layouts/links for unmatched requests, and disposes its child DI scope asynchronously.
 
 ## Error Responses
@@ -58,7 +56,7 @@ Map status from the caught exception (not its name, inner exception, or Problem 
 - **Status mapping**: `DrnException` keeps status (default 500). Flurl keeps 400-499, 503, 504 (others -> 502). `BadHttpRequestException` keeps `StatusCode` (default 400). Others return 500. Preserve cancellation/aborts and never replace a started response.
 - **API Problem Details**: API 400-599 responses emit `application/problem+json` with `JsonConventions.DefaultOptions`. Unmatched API routes/405s use `DrnApiErrorOptions.PathPrefixes` (default empty). `requestId` is `HttpContext.TraceIdentifier`. `instance` defaults to `PathBase + Path`. Leave `Type` unset for routine failures and never expose CLR names, routes, or request data. `ScopeContext.Problem` supplies missing public fields. `[DisableDrnProblemDetails]` opts out.
 - **HTMX requests**: Enable `DrnApiErrorOptions.HandleHtmxRequests` (default `false`) for HTMX Problem Details while preserving redirects, auth, opt-outs, and custom bodies. Razor `Page()` returns HTML. `ObjectResult` with `ValidationProblemDetails(ModelState)` returns JSON at 400/422. [Browser Problem Details](../drn-buildwww-libraries/SKILL.md#problem-details-consumer)
-- **Browser pages.** `ConfigurePages` sees unique MVC defaults for `BadRequestPageModel`, `NotFoundPageModel`, `ServerErrorPageModel` and, with confirmation services, `ConfirmationResultModel`. Startup checks final mappings. Assign a name to choose a page or null to disable it. Set `FaviconUrl` as needed. Keep error pages anonymous and uncached. Override `OnInitialize()` for page data. Use `AccessDeniedPageModel` and `CookieAuthenticationEvents.PreserveAccessDeniedRequestId()` for 403 references.
+- **Browser pages.** `ConfigurePages` discovers unique `BadRequestPageModel`, `NotFoundPageModel`, `ServerErrorPageModel` and, with confirmation services, `ConfirmationResultModel`. Startup checks mappings. Name a page or set null to disable it. `FaviconUrl` normalizes `~/` to `/`. Keep errors anonymous and uncached. Override `OnInitialize()` for page data. `AddDrnIdentity` discovers `AccessDeniedPageModel` in DRN hosts and preserves 403 references with MVC TempData.
 - **Development diagnostics**: Detailed pages/JSON require completed MFA plus `SystemAdmin` or `TestPagesAccess=true`, honor `DeveloperExceptionAccess.Policy`, and send `Cache-Control: no-store`. Use `[DeveloperExceptionPreview]`, `DeveloperExceptionAccess.AllowsAsync`, and `ExceptionPageAccessor.IsExceptionPage(path)`.
 
 ## Rate Limiting, Toasts, And Browser Error Reports

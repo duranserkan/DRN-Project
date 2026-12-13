@@ -7,6 +7,6 @@ namespace Sample.Hosted.Controllers.Diagnostics;
 /// <summary>
 /// Receives client-side JavaScript error reports.
 /// </summary>
-[Route(ControllerRoutes.Diagnostics)]
+[Route(Get.Route.Diagnostics)]
 public class ClientErrorController(IScopedLog scopedLog, IDiagnosticSanitizer sanitizer)
     : ClientErrorControllerBase(scopedLog, sanitizer);

@@ -120,6 +120,55 @@ public class ContainerSettingsTests
     }
 
     [Fact]
+    public void Shared_Postgres_Should_Resolve_One_Lazy_Container_Per_Case_Sensitive_Key()
+    {
+        var defaultContainer = PostgresSharedContext.GetOrAdd(PostgresSharedContext.DefaultKey).Container;
+        var named = PostgresSharedContext.GetOrAdd("orders").Container;
+
+        defaultContainer.Should().BeSameAs(PostgresContext.Container);
+        named.Should().NotBeSameAs(defaultContainer);
+        named.Should().BeSameAs(PostgresSharedContext.GetOrAdd("orders").Container);
+        named.Should().NotBeSameAs(PostgresSharedContext.GetOrAdd("Orders").Container);
+        named.IsValueCreated.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Shared_Postgres_Should_Replace_A_Failed_Build_And_Keep_The_Replacement()
+    {
+        const string key = "invalid-postgres-digest";
+        var failed = PostgresSharedContext.GetOrAdd(key, new PostgresContainerSettings { Digest = "sha256:1234" });
+        var build = () => failed.Container.Value;
+
+        build.Should().Throw<ArgumentException>().WithMessage("*image checksum*");
+        var replacement = PostgresSharedContext.GetOrAdd(key, new PostgresContainerSettings());
+        replacement.Should().NotBeSameAs(failed);
+
+        build.Should().Throw<ArgumentException>();
+        PostgresSharedContext.GetOrAdd(key).Should().BeSameAs(replacement);
+        replacement.Container.IsValueCreated.Should().BeFalse();
+    }
+
+    [Theory]
+    [DataInlineUnit((string?)null)]
+    [DataInlineUnit("")]
+    [DataInlineUnit(" \t")]
+    public void Shared_Postgres_Should_Reject_Blank_Keys(string? key)
+    {
+        var resolve = () => PostgresSharedContext.GetOrAdd(key!);
+
+        resolve.Should().Throw<ArgumentException>().WithParameterName("key");
+    }
+
+    [Fact]
+    public void Named_Postgres_Should_Reject_Docker_Reuse_Across_Test_Runs()
+    {
+        var settings = new PostgresContainerSettings { Reuse = true };
+        var resolve = () => PostgresSharedContext.GetOrAdd("reusable", settings);
+
+        resolve.Should().Throw<ArgumentException>().WithParameterName("settings");
+    }
+
+    [Fact]
     public void PostgresContainerSettings_GetImageTag_Should_Pin_Default_Image_By_Digest()
     {
         var image = new PostgresContainerSettings().GetImageTag();

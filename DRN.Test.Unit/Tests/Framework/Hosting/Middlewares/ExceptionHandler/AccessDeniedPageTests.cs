@@ -1,13 +1,65 @@
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Microsoft.Extensions.Options;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.Middlewares.ExceptionHandler;
 
 public class AccessDeniedPageTests
 {
+    [Theory]
+    [DataInlineUnit(true, false, true, false, 1)]
+    [DataInlineUnit(true, true, true, false, 1)]
+    [DataInlineUnit(false, false, true, false, 0)]
+    [DataInlineUnit(true, false, false, false, 0)]
+    [DataInlineUnit(true, false, true, true, 0)]
+    public async Task Identity_Should_Preserve_Denied_References_Once_When_TempData_Is_Available(
+        bool automatic, bool manual, bool hasTempData, bool startResponse, int saves)
+    {
+        var factory = Substitute.For<ITempDataDictionaryFactory>();
+        var tempData = Substitute.For<ITempDataDictionary>();
+        var services = new ServiceCollection();
+        if (hasTempData) services.AddSingleton(factory);
+        services.AddDrnIdentity<IdentityUser>(identity => identity.ApplicationCookie.PreserveAccessDeniedRequestId = automatic);
+        var response = Substitute.For<IHttpResponseFeature>();
+        response.Headers.Returns(new HeaderDictionary());
+        var calls = 0;
+        services.ConfigureApplicationCookie(cookie =>
+        {
+            cookie.Events.OnRedirectToAccessDenied = context =>
+            {
+                calls++;
+                context.Response.Redirect(context.RedirectUri);
+                if (startResponse) response.HasStarted.Returns(true);
+                return Task.CompletedTask;
+            };
+            if (manual) cookie.Events.PreserveAccessDeniedRequestId();
+        });
+        await using var provider = services.BuildServiceProvider();
+        Dictionary<object, object?> items = [];
+        var http = new DefaultHttpContext { RequestServices = provider, TraceIdentifier = "denied-reference", Items = items };
+        http.Features.Set(response);
+        factory.GetTempData(http).Returns(tempData);
+        var scheme = new AuthenticationScheme(IdentityConstants.ApplicationScheme, null, typeof(CookieAuthenticationHandler));
+        var options = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme.Name);
+
+        await options.Events.RedirectToAccessDenied(new RedirectContext<CookieAuthenticationOptions>(
+            http, scheme, options, new AuthenticationProperties(), "/gateway/denied"));
+
+        calls.Should().Be(1);
+        http.Response.StatusCode.Should().Be(StatusCodes.Status302Found);
+        http.Response.Headers.Location.ToString().Should().Be("/gateway/denied");
+        factory.Received(saves).GetTempData(http);
+        tempData.Received(saves).Save();
+        if (saves > 0)
+            tempData.Received()[AccessDeniedPageModel.RequestIdTempDataKey] = "denied-reference";
+    }
+
     [Theory]
     [DataInlineUnit(302)]
     [DataInlineUnit(403)]

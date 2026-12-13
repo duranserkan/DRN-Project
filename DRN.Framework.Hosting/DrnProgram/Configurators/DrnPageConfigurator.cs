@@ -14,26 +14,30 @@ namespace DRN.Framework.Hosting.DrnProgram.Configurators;
 
 internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigureOptions<DrnPageOptions>
 {
-    private readonly Lazy<DrnPageOptions> _defaults = new(() => DiscoverDefaults(provider));
+    private readonly Lazy<(DrnPageOptions Pages, IdentityCookiePaths Cookies)> _defaults = new(() => DiscoverDefaults(provider));
+
+    // MFA reads the final cookie options. Cookie discovery must never resolve IOptions<DrnPageOptions> in return.
+    internal IdentityCookiePaths CookiePaths => _defaults.Value.Cookies;
 
     internal static void Register<TProgram>(IServiceCollection services, Action<DrnPageOptions> configure)
     {
         if (HostedPagesAttribute<TProgram>.GetProgramPages() is { } paths)
             services.Configure<DrnPageOptions>(options => options.AppPages = paths);
 
-        services.AddSingleton<IConfigureOptions<DrnPageOptions>, DrnPageConfigurator>();
+        services.AddSingleton<DrnPageConfigurator>();
+        services.AddSingleton<IConfigureOptions<DrnPageOptions>>(sp => sp.GetRequiredService<DrnPageConfigurator>());
         services.Configure(configure);
     }
 
-    public void Configure(DrnPageOptions options) => options.UseDefaults(_defaults.Value);
+    public void Configure(DrnPageOptions options) => options.UseDefaults(_defaults.Value.Pages);
 
-    private static DrnPageOptions DiscoverDefaults(IServiceProvider services)
+    private static (DrnPageOptions Pages, IdentityCookiePaths Cookies) DiscoverDefaults(IServiceProvider services)
     {
         var defaults = new DrnPageOptions();
         var mvc = services.GetService<IActionDescriptorCollectionProvider>();
         var descriptors = mvc?.ActionDescriptors.Items.OfType<PageActionDescriptor>() ?? [];
-        Resolve(services, defaults, descriptors.Select(page => (page, GetTemplate(page))), mapped: null);
-        return defaults;
+        var cookies = Resolve(services, defaults, descriptors.Select(page => (page, GetTemplate(page))), mapped: null);
+        return (defaults, cookies);
     }
 
     internal static PageEndpoint[] ResolvePages(IServiceProvider services, IReadOnlyList<Endpoint> endpoints)
@@ -43,7 +47,8 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
         if (pages == null) return mappedPages;
 
         var routes = mappedPages.SelectMany(page => page.Endpoints.Select(route => (page.ActionDescriptor, GetTemplate(route))));
-        Resolve(services, pages, routes, endpoints);
+        var cookies = Resolve(services, pages, routes, endpoints);
+        DrnApplicationCookieConfigurator.ValidateMappedPaths(services, cookies);
         if (pages.MfaRedirection.Enabled && !pages.MfaRedirection.HasMfaDestinations)
             throw new ConfigurationException(MfaRedirectionConfig.MissingDestinationsMessage);
         return mappedPages;
@@ -61,7 +66,7 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
         (route.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods is not { Count: > 0 } methods ||
          methods.Contains(HttpMethods.Get, StringComparer.OrdinalIgnoreCase));
 
-    private static void Resolve(IServiceProvider services, DrnPageOptions pages,
+    private static IdentityCookiePaths Resolve(IServiceProvider services, DrnPageOptions pages,
         IEnumerable<(PageActionDescriptor Page, string? Template)> routes, IReadOnlyList<Endpoint>? mapped)
     {
         var selections = new List<(string Option, RazorPageSelection Page, Type Model)>
@@ -107,6 +112,13 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
         }
 
         ResolveMfaRoutes(pages.MfaRedirection, candidates, mapped);
+        return new IdentityCookiePaths(
+            CookiePath(model => model.IsDefined(typeof(IdentityLoginPageAttribute), inherit: true)),
+            CookiePath(model => model.IsDefined(typeof(IdentityLogoutPageAttribute), inherit: true)),
+            CookiePath(typeof(AccessDeniedPageModel).IsAssignableFrom));
+
+        PathString CookiePath(Func<Type, bool> matches) =>
+            FindRoute(candidates, matches, mapped, out _) ?? PathString.Empty;
     }
 
     private static List<PageCandidate> DiscoverCandidates(
@@ -132,14 +144,20 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
     {
         // Redirects need browser paths. The other options use Razor names for server-side rendering.
         var mfa = navigation.DiscoveredRoutes ??= new();
-        mfa.Setup = FindRoute(candidates, typeof(EnableAuthenticatorPageModel<>), mapped, out var setupConflict);
-        mfa.Challenge = FindRoute(candidates, typeof(LoginWith2FaPageModel<>), mapped, out var challengeConflict);
+        mfa.Setup = FindMfaRoute(typeof(EnableAuthenticatorPageModel<>), out var setupConflict);
+        mfa.Challenge = FindMfaRoute(typeof(LoginWith2FaPageModel<>), out var challengeConflict);
         if (!navigation.Enabled) return;
         if (setupConflict != null && navigation.MfaSetupUrl == null)
             throw AmbiguousRoute(nameof(navigation.MfaSetupUrl), setupConflict);
         if (challengeConflict != null && navigation.MfaLoginUrl == null)
             throw AmbiguousRoute(nameof(navigation.MfaLoginUrl), challengeConflict);
+
+        string? FindMfaRoute(Type model, out string? conflict) =>
+            FindRoute(candidates, type => DerivesFrom(type, model), mapped, out conflict) is { } path ? ToBrowserUrl(path) : null;
     }
+
+    // Route literals are decoded text. PathString otherwise treats a literal %HH as an existing escape.
+    internal static string ToBrowserUrl(PathString path) => new PathString(path.Value?.Replace("%", "%25")).ToUriComponent();
 
     private static ConfigurationException AmbiguousRoute(string option, string path) =>
         new($"Multiple endpoints accept GET at '{path}'. Set MfaRedirection.{option} to a unique browser path in ConfigurePages.");
@@ -152,19 +170,21 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
         .Where(DrnPageOptions.IsValidAppPage)
         .DistinctBy(path => path.TrimEnd('/'), StringComparer.OrdinalIgnoreCase).ToArray();
 
-    private static string? FindRoute(List<PageCandidate> candidates, Type pageModel,
+    private static PathString? FindRoute(List<PageCandidate> candidates, Func<Type, bool> matchesModel,
         IReadOnlyList<Endpoint>? mapped, out string? conflict)
     {
         conflict = null;
-        var matches = candidates.Where(page => DerivesFrom(page.Model, pageModel)).Take(2).ToArray();
+        var matches = candidates.Where(page => matchesModel(page.Model)).Take(2).ToArray();
         if (matches.Length != 1 || matches[0].Paths.Length != 1) return null;
 
         var candidate = matches[0];
         var path = candidate.Paths[0];
-        // Route literals are decoded text. PathString preserves existing percent escapes.
-        var url = new PathString(path.Replace("%", "%25")).ToUriComponent();
         if (mapped == null)
-            return candidates.Any(page => page != candidate && page.Paths.Contains(path, StringComparer.OrdinalIgnoreCase)) ? null : url;
+        {
+            if (candidates.Any(page => page != candidate && page.Paths.Contains(path, StringComparer.OrdinalIgnoreCase)))
+                return null;
+            return new PathString(path);
+        }
 
         // Routing evaluates each selector, including inbound-only aliases of the same page.
         var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
@@ -172,7 +192,8 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
             .Where(route => MatchesLiteral(route.RoutePattern, segments) && MatchesGet(route))
             .Take(2).Count();
         if (matchCount > 1) conflict = path;
-        return matchCount == 1 ? url : null;
+        if (matchCount != 1) return null;
+        return new PathString(path);
     }
 
     private static bool MatchesLiteral(RoutePattern pattern, string[] segments)

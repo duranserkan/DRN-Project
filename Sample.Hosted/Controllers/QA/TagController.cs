@@ -5,7 +5,7 @@ using Sample.Domain.QA.Tag;
 
 namespace Sample.Hosted.Controllers.QA;
 
-[Route(ControllerRoutes.QA)]
+[Route(Get.Route.QA)]
 [Authorize(Policy = Get.Policy.QaApi)]
 public class TagController(ITagService service)
     : SourceKnownController<TagEntity, TagResponse, TagPostRequest>(service)

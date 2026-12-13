@@ -30,6 +30,7 @@ public class ViteManifest(IWebHostEnvironment environment) : IViteManifest
 
     public ViteManifestItem? GetManifestItem(string entryName)
     {
+        entryName = GetSourceEntryName(entryName) ?? entryName;
         ViteManifestItem? entry;
         var cache = _manifestCache;
         if (cache != null)
@@ -56,9 +57,19 @@ public class ViteManifest(IWebHostEnvironment environment) : IViteManifest
         return cache != null ? cache.Values : Array.Empty<ViteManifestItem>();
     }
 
-    public static bool IsViteOrigin(string path) =>
-        path.StartsWith(ViteBuildOutputPrefix, StringComparison.OrdinalIgnoreCase) ||
-        path.StartsWith(NodeModulesPrefix, StringComparison.OrdinalIgnoreCase);
+    public static bool IsViteOrigin(string path) => GetSourceEntryName(path) != null;
+
+    internal static string? GetSourceEntryName(string path)
+    {
+        if (path.StartsWith("~/", StringComparison.Ordinal))
+            path = path[2..];
+        else if (path.StartsWith('/'))
+            path = path[1..];
+
+        var isSource = path.StartsWith(ViteBuildOutputPrefix, StringComparison.OrdinalIgnoreCase) ||
+                       path.StartsWith(NodeModulesPrefix, StringComparison.OrdinalIgnoreCase);
+        return isSource ? path : null;
+    }
 
     private void EnsureManifest()
     {

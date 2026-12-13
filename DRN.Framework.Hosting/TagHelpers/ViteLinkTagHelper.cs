@@ -1,6 +1,6 @@
+using DRN.Framework.Hosting.Extensions;
 using DRN.Framework.Hosting.Utils.Vite;
 using Microsoft.AspNetCore.Mvc.Rendering;
-using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.AspNetCore.Razor.TagHelpers;
 
@@ -25,21 +25,23 @@ public class ViteLinkTagHelper(IViteManifest viteManifest) : TagHelper
         if (Href == null)
             return;
 
-        if (!ViteManifest.IsViteOrigin(Href))
+        // Rooted icon paths can point to static files even under a Vite source directory.
+        if (AssetUrlTagHelper.IsOptedOut(context) || ViteManifest.GetSourceEntryName(Href) is not { } entryName ||
+            (entryName != Href && AssetUrlTagHelper.IsIconLink(output)))
         {
             output.Attributes.Insert(0, new TagHelperAttribute(HrefAttributeName, Href));
             return;
         }
 
-        var manifestItem = viteManifest.GetManifestItem(Href);
-        if (manifestItem?.Path == null)
+        var manifestItem = viteManifest.GetManifestItem(entryName);
+        if (manifestItem == null)
         {
             output.TagName = null;
-            output.Content.SetHtmlContent($"<!-- Vite entry '{Href}' not found -->");
+            output.Content.SetHtmlContent("<!-- Vite entry '").Append(Href).AppendHtml("' not found -->");
             return;
         }
 
-        var path = new UrlHelper(ViewContext).Content($"~{manifestItem.BrowserPath}");
+        var path = ViewContext.HttpContext.Request.ApplicationUrl(manifestItem.BrowserPath);
         output.Attributes.Insert(0, new TagHelperAttribute(HrefAttributeName, path));
         output.Attributes.Add(IntegrityAttributeName, manifestItem.Integrity);
     }

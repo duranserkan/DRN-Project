@@ -67,5 +67,7 @@ public class PagerForTests
         Get.Page.Root.HomeAnonymous.Should().Be("/HomeAnonymous");
         Get.Page.Root.Root.Should().Be("/");
         Get.Page.Root.Swagger.Should().Be("/Swagger");
+        Get.Page.Asset.FaviconUrl.Should().Be("/images/100.jpeg");
+        Get.Page.All.Should().NotContain(Get.Page.Asset.FaviconUrl);
     }
 }

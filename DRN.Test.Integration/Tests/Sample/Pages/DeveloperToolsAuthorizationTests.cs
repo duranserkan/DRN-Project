@@ -55,7 +55,7 @@ public class DeveloperToolsAuthorizationTests
             {
                 PageTestHelper.AddStubEmailSender(services);
                 services.AddSingleton<IStartupFilter>(new PathBaseStartupFilter(pathBase));
-                services.PostConfigure<DrnPageOptions>(options => options.FaviconUrl = "/images/test-icon.svg");
+                services.PostConfigure<DrnPageOptions>(options => options.FaviconUrl = "~/images/test-icon.svg");
                 if (previewScheme != null)
                     services.PostConfigure<AuthorizationOptions>(options => options.AddPolicy(Get.Policy.DeveloperException, policy =>
                         policy.AddAuthenticationSchemes(previewScheme).RequireClaim(HostPreviewGrant)

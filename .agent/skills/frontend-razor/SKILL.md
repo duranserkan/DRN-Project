@@ -85,6 +85,7 @@ Group repeated identifiers (page paths, endpoint names, authorization policy nam
 ```
 
 - Resolve URLs through Tag Helpers, MVC URL generation, request-aware `LinkGenerator`, a profile-declared endpoint helper, or explicit `~/` paths.
+- In `@page` files, use `Request` or `HttpContext`. Layouts and partial views expose `Context.Request`.
 - Match UI visibility checks to endpoint authorization (including resource-based policies). UI visibility never replaces server-side authorization.
 - Place named presentation decisions on the view model or a request-scoped service (properties for cheap state checks, methods for arguments or generated content):
 

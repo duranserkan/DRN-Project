@@ -1,4 +1,5 @@
 using System.Text;
+using DRN.Framework.Hosting.Utils;
 using Microsoft.Net.Http.Headers;
 
 namespace DRN.Framework.Hosting.DrnProgram;
@@ -19,9 +20,8 @@ public sealed class DrnStaticFileHeaderRule
         if (!IsValidPath(path))
             throw new ArgumentException("Use an absolute local path without a query, fragment, wildcard or control characters.", nameof(path));
         ArgumentException.ThrowIfNullOrWhiteSpace(headerName);
-        foreach (var c in headerName.AsSpan())
-            if (!char.IsAsciiLetterOrDigit(c) && !"!#$%&'*+-.^_`|~".Contains(c))
-                throw new ArgumentException("Use a valid HTTP header name.", nameof(headerName));
+        if (!HttpToken.IsValid(headerName))
+            throw new ArgumentException("Use a valid HTTP header name.", nameof(headerName));
         ArgumentNullException.ThrowIfNull(value);
         foreach (var c in value.AsSpan())
             if (c == '\u007f' || c < ' ' && c != '\t')

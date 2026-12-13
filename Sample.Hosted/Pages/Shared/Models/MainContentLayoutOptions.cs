@@ -2,25 +2,6 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace Sample.Hosted.Pages.Shared.Models;
 
-public class LayoutOptionsFor
-{
-    public MainContentLayoutOptions Full(string title) =>
-        new()
-        {
-            Title = title
-        };
-
-    public MainContentLayoutOptions Centered(string title) =>
-        new()
-        {
-            Title = title,
-            CenterVertically = true,
-            CenterHorizontally = true,
-            ColumnSize = BootstrapColumnSize.Six,
-            TextAlignment = BootstrapTextAlignment.TextCenter,
-        };
-}
-
 public class MainContentLayoutOptions
 {
     public string Title { get; set; } = string.Empty;
