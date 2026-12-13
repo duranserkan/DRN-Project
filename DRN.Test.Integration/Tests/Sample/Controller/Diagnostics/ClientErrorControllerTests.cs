@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using DRN.Framework.Hosting.Controllers;
+using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Controller.Helpers;
 
 namespace DRN.Test.Integration.Tests.Sample.Controller.Diagnostics;
@@ -12,15 +13,14 @@ public class ClientErrorControllerTests
     {
         context.AddToConfiguration("DrnAppFeatures:DrnRateLimit:Disabled", "false");
         var inbox = await context.ContainerContext.Mailpit.StartAsync();
-        using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
+        var clock = new MfaTestClock();
+        using var client = await clock.CreateClientAsync<SampleProgram>(context);
+        var endpoints = AuthenticationEndpoints.ForSample(inbox, clock);
         const string path = "/Api/Diagnostics/ClientError/Report";
         var payload = new ClientErrorPayload { Message = "Browser test error", ClientErrorId = new string('a', 32) };
         using var anonymous = await client.PostAsJsonAsync(path, payload);
         anonymous.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
-        var identity = Get.Endpoint.User.Identity;
-        var endpoints = new AuthenticationEndpoints(inbox, identity.LoginController.Login.RoutePattern!,
-            identity.RegisterController.Register.RoutePattern!, identity.ManagementController.TwoFactorAuth.RoutePattern!, identity.PasswordController.Reset.RoutePattern!);
         await AuthenticationHelper.AuthenticateClientAsync(client, CredentialsProvider.GenerateCredentials(), endpoints);
         for (var index = 0; index < 5; index++)
         {

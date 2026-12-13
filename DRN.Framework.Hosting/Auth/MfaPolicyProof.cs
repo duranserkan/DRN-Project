@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.Authentication;
 
 namespace DRN.Framework.Hosting.Auth;
 
+internal enum MfaDecision { Required, Completed, SchemeExempt }
+
 /// <summary>Request-local evidence from schemes selected by the effective endpoint policy.</summary>
 internal static class MfaPolicyProof
 {
@@ -62,6 +64,16 @@ internal static class MfaPolicyProof
         context.Items.TryGetValue(ProofKey, out var value) && value is IReadOnlyList<(string, ExemptionProof)> proofs ? proofs : [];
 
     internal static bool IsSatisfied(HttpContext? context, ClaimsPrincipal user, AuthenticationClaimConfig config, MfaExemptionOptions options) =>
-        MfaPrincipal.IsCompleted(user, config) || context != null && Get(context).Any(proof =>
-            MfaAuthorization.IsMfaSatisfied(user, config, options, proof.Proof.Scheme, proof.Proof.Principal));
+        Evaluate(context, user, config, options) != MfaDecision.Required;
+
+    internal static MfaDecision Evaluate(HttpContext? context, ClaimsPrincipal user, AuthenticationClaimConfig config, MfaExemptionOptions options)
+    {
+        if (MfaPrincipal.IsCompleted(user, config, out var eligible)) return MfaDecision.Completed;
+        if (!eligible || context == null) return MfaDecision.Required;
+
+        foreach (var (_, proof) in Get(context))
+            if (MfaAuthorization.MatchesExemption(user, config, options, proof.Scheme, proof.Principal))
+                return MfaDecision.SchemeExempt;
+        return MfaDecision.Required;
+    }
 }

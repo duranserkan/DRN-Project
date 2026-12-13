@@ -123,6 +123,14 @@ public class LoginPageTests
         before.StatusCode.Should().Be(HttpStatusCode.OK);
         var enrollment = Get.Page.User.Management.EnableAuthenticator;
         var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, enrollment);
+        using var reused = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["QrCodeVerify.Code"] = recoveryCode, ["__RequestVerificationToken"] = token
+        });
+        using var denied = await client.PostAsync(enrollment + "?handler=Verify", reused);
+        denied.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await denied.Content.ReadAsStringAsync()).Should().NotContain("Save these recovery codes");
+        (await ReadFailureCountAsync(application.Services, credentials.EmailAddress)).Should().Be(1);
         using var form = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["QrCodeVerify.Code"] = TotpUtils.GenerateTotpCode(key),
@@ -132,6 +140,7 @@ public class LoginPageTests
         replacement.StatusCode.Should().Be(HttpStatusCode.OK);
         replacement.Headers.CacheControl!.NoStore.Should().BeTrue();
         (await replacement.Content.ReadAsStringAsync()).Should().Contain("Save these recovery codes");
+        (await ReadFailureCountAsync(application.Services, credentials.EmailAddress)).Should().Be(0);
         using var after = await client.GetAsync(info);
         after.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         after.Headers.Location.Should().BeNull();

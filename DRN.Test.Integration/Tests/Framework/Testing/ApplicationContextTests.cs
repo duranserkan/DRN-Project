@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using DRN.Framework.Testing.Contexts.Application;
 using DRN.Framework.Utils.Models.Sample;
 using DRN.Nexus.Hosted;
+using DRN.Test.Integration.Tests.Sample.Controller.Helpers;
 using DRN.Test.Utils.Hosting;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -22,6 +23,27 @@ namespace DRN.Test.Integration.Tests.Framework.Testing;
 
 public class ApplicationContextTests
 {
+    [Theory]
+    [DataInline]
+    public async Task Startup_Should_Bind_Both_Identity_Routes_And_Seed_Usable_Sessions_Before_The_First_Test_Host(DrnTestContext context)
+    {
+        context.ApplicationContext.GetCreatedApplications().Should().BeEmpty();
+        var sampleInfo = Get.Endpoint.User.Identity.ManagementController.GetInfo.RoutePattern;
+        var nexusInfo = NexusGet.Endpoint.User.Identity.ManagementController.GetInfo.RoutePattern;
+        sampleInfo.Should().NotBeNullOrWhiteSpace();
+        nexusInfo.Should().NotBeNullOrWhiteSpace();
+
+        using var sample = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
+        await AuthenticationHelper<SampleProgram>.AuthenticateClientAsync(sample);
+        using var sampleResponse = await sample.GetAsync(sampleInfo);
+        sampleResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var nexus = await context.ApplicationContext.CreateClientAsync<NexusProgram>();
+        await AuthenticationHelper<NexusProgram>.AuthenticateClientAsync(nexus);
+        using var nexusResponse = await nexus.GetAsync(nexusInfo);
+        nexusResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
     [Theory]
     [DataInline("https://custom.example:8443/api/", "https://custom.example:8443/api/resource")]
     [DataInline("http://custom.example:8080/api", "http://custom.example:8080/resource")]

@@ -60,10 +60,6 @@ public static class TotpUtils
     /// Note: Verification is stateless and does not prevent code reuse within the allowed drift window.
     /// Callers must track the last accepted counter or code per user to enforce single-use validation.
     /// </summary>
-    [SuppressMessage("Security", "CA5350:Do Not Use Weak Cryptographic Algorithms",
-        Justification = "RFC 6238 authenticator interoperability requires the HMAC-SHA1 profile.")]
-    [SuppressMessage("SonarQube", "S4790",
-        Justification = "RFC 6238 authenticator interoperability requires the HMAC-SHA1 profile.")]
     public static bool VerifyTotpCode(
         string sharedKey,
         string code,
@@ -80,20 +76,31 @@ public static class TotpUtils
             throw new ArgumentOutOfRangeException(nameof(allowedTimeStepDrift), allowedTimeStepDrift,
                 $"Allowed time-step drift must be between 0 and {MaxAllowedTimeStepDrift}.");
 
-        if (code.Length != digits || code.Any(character => character is < '0' or > '9'))
-            return false;
+        var counter = timestamp.ToUnixTimeSeconds() / timeStepSeconds;
+        return MatchingSteps(sharedKey, code, counter, allowedTimeStepDrift, digits) != 0;
+    }
 
+    internal static bool IsValidCode(string code, int digits = DefaultDigits) =>
+        code.Length == digits && !code.AsSpan().ContainsAnyExceptInRange('0', '9');
+
+    // Bit zero is the oldest step. Retain all matches, including collisions, for replay accounting.
+    [SuppressMessage("Security", "CA5350:Do Not Use Weak Cryptographic Algorithms",
+        Justification = "RFC 6238 authenticator interoperability requires the HMAC-SHA1 profile.")]
+    [SuppressMessage("SonarQube", "S4790",
+        Justification = "RFC 6238 authenticator interoperability requires the HMAC-SHA1 profile.")]
+    internal static int MatchingSteps(string sharedKey, string code, long currentCounter, int drift, int digits = DefaultDigits)
+    {
+        if (!IsValidCode(code, digits)) return 0;
         var secret = DecodeSharedKey(sharedKey);
         try
         {
-            var currentCounter = timestamp.ToUnixTimeSeconds() / timeStepSeconds;
             Span<byte> providedCode = stackalloc byte[8];
             Span<byte> candidateCode = stackalloc byte[8];
             Encoding.ASCII.GetBytes(code, providedCode);
 
             using var hmac = new HMACSHA1(secret);
-            var verified = false;
-            for (var offset = -allowedTimeStepDrift; offset <= allowedTimeStepDrift; offset++)
+            var matches = 0;
+            for (var offset = -drift; offset <= drift; offset++)
             {
                 var counter = currentCounter + offset;
                 if (counter < 0)
@@ -102,10 +109,11 @@ public static class TotpUtils
                 var candidate = ComputeTotpCode(hmac, counter, digits);
                 if (!candidate.TryFormat(candidateCode[..digits], out var written, GetDigitFormat(digits), CultureInfo.InvariantCulture) || written != digits)
                     throw new InvalidOperationException("Unable to format the TOTP candidate.");
-                verified |= CryptographicOperations.FixedTimeEquals(providedCode[..digits], candidateCode[..digits]);
+                if (CryptographicOperations.FixedTimeEquals(providedCode[..digits], candidateCode[..digits]))
+                    matches |= 1 << (offset + drift);
             }
 
-            return verified;
+            return matches;
         }
         finally
         {

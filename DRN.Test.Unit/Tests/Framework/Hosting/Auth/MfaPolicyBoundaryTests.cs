@@ -56,6 +56,27 @@ public class MfaPolicyBoundaryTests
     }
 
     [Fact]
+    public void Policy_Decisions_Recheck_Changes_To_The_Same_Principal()
+    {
+        var options = new MfaExemptionOptions();
+        options.MapFromConfig(new MfaExemptionConfig { ExemptAuthSchemes = ["key"] });
+        var user = Principal("key", "user");
+        var identity = user.Identities.Single();
+        var http = new DefaultHttpContext { User = user };
+        MfaPolicyProof.Set(http, [new ExemptionProof("key", Principal("key", "user"))]);
+        MfaDecision Evaluate() => MfaPolicyProof.Evaluate(http, user, AuthenticationClaimConfig.Default, options);
+
+        Evaluate().Should().Be(MfaDecision.SchemeExempt);
+        identity.AddClaim(new Claim("amr", "mfa"));
+        Evaluate().Should().Be(MfaDecision.Completed);
+        identity.AddClaim(new Claim(ClaimConventions.AuthenticationMethod, MfaClaimValues.MfaInProgress));
+        Evaluate().Should().Be(MfaDecision.Required);
+        identity.RemoveClaim(identity.FindAll(ClaimConventions.AuthenticationMethod).Single());
+        user.AddIdentity(Principal("key", "other").Identities.Single());
+        Evaluate().Should().Be(MfaDecision.Required);
+    }
+
+    [Fact]
     public async Task Completed_Mfa_Does_Not_Require_Exemption_Proof()
     {
         var user = Principal("cookie", "user", completed: true);

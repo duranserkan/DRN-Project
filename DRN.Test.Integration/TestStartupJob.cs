@@ -1,6 +1,7 @@
 using DRN.Framework.Testing.Contexts.Postgres;
 using DRN.Framework.Testing.Contexts.Startup;
 using DRN.Nexus.Hosted;
+using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Controller.Helpers;
 
 namespace DRN.Test.Integration;
@@ -24,15 +25,11 @@ public class TestStartupJob : ITestStartupJob
         var methodInfo = typeof(TestStartupJob).GetMethod(nameof(SetSampleTestUser), BindingFlag.InstanceNonPublic)!;
         using var testContext = context.CreateNewContext(methodInfo);
         var inbox = await testContext.ContainerContext.Mailpit.StartAsync();
-        var sampleClient = await testContext.ApplicationContext.CreateClientAsync<SampleProgram>();
 
-        var identity = Sample.Hosted.Helpers.Get.Endpoint.User.Identity;
-        var endpoints = new AuthenticationEndpoints(inbox,
-            identity.LoginController.Login.RoutePattern!,
-            identity.RegisterController.Register.RoutePattern!,
-            identity.ManagementController.TwoFactorAuth.RoutePattern!, identity.PasswordController.Reset.RoutePattern!);
-
-        await AuthenticationHelper<SampleProgram>.AuthenticateClientAsync(sampleClient, endpoints);
+        // Startup binds controller routes. Capture their strings only after the host starts.
+        var clock = new MfaTestClock();
+        using var sampleClient = await clock.CreateClientAsync<SampleProgram>(testContext);
+        await AuthenticationHelper<SampleProgram>.AuthenticateClientAsync(sampleClient, AuthenticationEndpoints.ForSample(inbox, clock));
     }
 
     private async Task SetNexusTestUser(StartupContext context)
@@ -40,13 +37,14 @@ public class TestStartupJob : ITestStartupJob
         var methodInfo = typeof(TestStartupJob).GetMethod(nameof(SetNexusTestUser), BindingFlag.InstanceNonPublic)!;
         using var testContext = context.CreateNewContext(methodInfo);
         var inbox = await testContext.ContainerContext.Mailpit.StartAsync();
-        var nexusClient = await testContext.ApplicationContext.CreateClientAsync<NexusProgram>();
 
+        var clock = new MfaTestClock();
+        using var nexusClient = await clock.CreateClientAsync<NexusProgram>(testContext);
         var identity = Nexus.Hosted.Helpers.Get.Endpoint.User.Identity;
         var endpoints = new AuthenticationEndpoints(inbox,
             identity.LoginController.Login.RoutePattern!,
             identity.RegisterController.Register.RoutePattern!,
-            identity.ManagementController.TwoFactorAuth.RoutePattern!, identity.PasswordController.Reset.RoutePattern!);
+            identity.ManagementController.TwoFactorAuth.RoutePattern!, identity.PasswordController.Reset.RoutePattern!, clock.Next);
 
         await AuthenticationHelper<NexusProgram>.AuthenticateClientAsync(nexusClient, endpoints);
     }

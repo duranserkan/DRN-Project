@@ -1,6 +1,5 @@
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Logging;
-using DRN.Framework.Utils.Auth.MFA;
 using DRN.Framework.Utils.Logging;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.Extensions.Logging;
@@ -21,7 +20,7 @@ public sealed class MfaEnforcingAuthorizationMiddlewareResultHandler(
 
     public async Task HandleAsync(RequestDelegate next, HttpContext context, AuthorizationPolicy policy, PolicyAuthorizationResult authorizeResult)
     {
-        await SynchronizePolicyProofsAsync(context, policy);
+        var decision = await SynchronizePolicyProofsAsync(context, policy);
 
         if (_mfaNotEnforced)
         {
@@ -34,23 +33,23 @@ public sealed class MfaEnforcingAuthorizationMiddlewareResultHandler(
             var isMfaFailure = IsMfaFailure(authorizeResult);
             Audit(context, authorizeResult, isMfaFailure ? "mfa_required" : "authorization");
             if (isMfaFailure && authorizeResult.Forbidden &&
-                !MfaPolicyProof.IsSatisfied(context, context.User, _claimConfig, _exemptionOptions) &&
+                decision == MfaDecision.Required &&
                 await TryHandleMfaChallengeAsync(context, policy, authorizeResult))
                 return;
         }
-        else if (await EnforceMfaAsync(next, context, policy, authorizeResult))
+        else if (decision != MfaDecision.Completed && await EnforceMfaAsync(next, context, policy, authorizeResult, decision))
             return;
 
         await _defaultHandler.HandleAsync(next, context, policy, authorizeResult);
     }
 
-    private async Task<bool> EnforceMfaAsync(RequestDelegate next, HttpContext context, AuthorizationPolicy policy, PolicyAuthorizationResult success)
+    private async Task<bool> EnforceMfaAsync(RequestDelegate next, HttpContext context, AuthorizationPolicy policy,
+        PolicyAuthorizationResult success, MfaDecision decision)
     {
         var exempt = MfaAuthorization.IsPolicyMfaExempt(policy);
-        if (exempt || MfaPolicyProof.IsSatisfied(context, context.User, _claimConfig, _exemptionOptions))
+        if (exempt || decision == MfaDecision.SchemeExempt)
         {
-            if (!MfaPrincipal.IsCompleted(context.User, _claimConfig))
-                Audit(context, success, exempt ? "policy_exemption" : "scheme_exemption");
+            Audit(context, success, exempt ? "policy_exemption" : "scheme_exemption");
             return false;
         }
 
@@ -68,7 +67,7 @@ public sealed class MfaEnforcingAuthorizationMiddlewareResultHandler(
             ? handler.TryHandleChallengeAsync(context, policy, result)
             : Task.FromResult(false);
 
-    private async Task SynchronizePolicyProofsAsync(HttpContext context, AuthorizationPolicy policy)
+    private async Task<MfaDecision> SynchronizePolicyProofsAsync(HttpContext context, AuthorizationPolicy policy)
     {
         // Bind evidence to the evaluated policy before projecting it, including on exempt policies.
         var proofs = MfaPolicyProof.Get(context);
@@ -79,13 +78,19 @@ public sealed class MfaEnforcingAuthorizationMiddlewareResultHandler(
             MfaPolicyProof.SetSelected(context, proofs);
         }
 
-        if (context.RequestServices.GetService<IScopedUser>() is ScopedUser scopedUser)
+        var scopedUser = context.RequestServices.GetService<IScopedUser>() as ScopedUser;
+        scopedUser?.SetUser(context.User);
+        if (_mfaNotEnforced && (scopedUser == null || proofs.Count != 1)) return MfaDecision.Required;
+
+        var decision = MfaPolicyProof.Evaluate(context, context.User, _claimConfig, _exemptionOptions);
+        if (scopedUser != null && proofs.Count == 1 && decision != MfaDecision.Required)
         {
-            scopedUser.SetUser(context.User);
-            if (proofs.Count == 1 && MfaAuthorization.IsMfaSatisfied(context.User, _claimConfig, _exemptionOptions,
-                    proofs[0].Proof.Scheme, proofs[0].Proof.Principal))
-                scopedUser.SetExemption(proofs[0].Proof.Scheme, proofs[0].Proof.Principal);
+            var proof = proofs[0].Proof;
+            if (decision == MfaDecision.SchemeExempt || MfaAuthorization.MatchesExemption(context.User, _claimConfig,
+                    _exemptionOptions, proof.Scheme, proof.Principal))
+                scopedUser.SetExemption(proof.Scheme, proof.Principal);
         }
+        return decision;
     }
 
     private static bool IsMfaFailure(PolicyAuthorizationResult result)

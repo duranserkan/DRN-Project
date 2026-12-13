@@ -5,6 +5,24 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Middlewares;
 
 public class RequestBufferingStateTests
 {
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Credential_Bodies_Should_Be_Omitted_Even_When_Routing_Follows_Buffering(bool routeFirst)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Post;
+        context.Request.ContentType = "application/x-www-form-urlencoded";
+        context.Request.Body = new MemoryStream("code=probe"u8.ToArray());
+        context.Request.ContentLength = context.Request.Body.Length;
+        var endpoint = new Endpoint(null, new EndpointMetadataCollection(new SensitiveRequestBodyAttribute()), "credential");
+        if (routeFirst) context.SetEndpoint(endpoint);
+        var state = RequestBufferingState.TryEnableBuffering(context, new DrnAppFeatures());
+        state.IsBuffered.Should().Be(!routeFirst);
+        context.SetEndpoint(endpoint);
+        (await RequestBufferingState.ReadBodyAsync(context)).Should().Be("[Request body omitted]");
+    }
+
     [Fact]
     public void ReadBodyAsync_Should_Preserve_Single_Context_Overload()
     {

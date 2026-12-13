@@ -263,7 +263,7 @@ public class LoginWith2FaTests
     [DataInlineUnit("1234567")]
     [DataInlineUnit("12345!")]
     [DataInlineUnit("12-34-5")]
-    public async Task OnPostAsync_Should_Validate_Normalized_Authenticator_Code_Before_SignIn(string invalidCode)
+    public async Task OnPostAsync_Should_Send_Malformed_Authenticator_Attempts_To_Identity_Once(string invalidCode)
     {
         using var users = CreateUserManager();
         var signIn = CreateSignInManager(users);
@@ -277,13 +277,14 @@ public class LoginWith2FaTests
             PageContext = new PageContext { HttpContext = CreateMfaInProgressContext(user.Id) },
             Url = CreateUrlHelper()
         };
+        signIn.TwoFactorAuthenticatorSignInAsync(Arg.Any<string>(), false, false).Returns(IdentitySignInResult.Failed);
 
         var result = await page.OnPostAsync();
 
         result.Should().BeOfType<PageResult>();
-        page.ModelState["Login2FaModel.TwoFactorCode"]!.Errors.Should().ContainSingle()
-            .Which.ErrorMessage.Should().Be("Enter a 6-character authenticator code, or select \"Use a recovery code\".");
-        await signIn.DidNotReceiveWithAnyArgs().TwoFactorAuthenticatorSignInAsync(default!, default, default);
+        page.ModelState[string.Empty]!.Errors.Should().ContainSingle()
+            .Which.ErrorMessage.Should().Be("Invalid authenticator code.");
+        await signIn.Received(1).TwoFactorAuthenticatorSignInAsync(Arg.Any<string>(), false, false);
     }
 
     [Theory]
@@ -314,7 +315,7 @@ public class LoginWith2FaTests
     [DataInlineUnit("123456", "~/orders?view=open", null, "~/orders?view=open")]
     [DataInlineUnit("123456", "//example.test", null, null)]
     [DataInlineUnit("123456", "/\\example.test", null, null)]
-    public async Task OnPostAsync_Should_Strip_Spaces_And_Hyphens_And_Validate_ReturnUrl(
+    public async Task OnPostAsync_Should_Forward_The_Code_To_Identity_And_Validate_ReturnUrl(
         string submittedCode, string? formReturnUrl, string? queryReturnUrl, string? expectedLocalRedirect)
     {
         using var userManager = CreateUserManager();
@@ -323,7 +324,7 @@ public class LoginWith2FaTests
         signInManager.GetTwoFactorAuthenticationUserAsync().Returns(user);
         userManager.GetUserId(Arg.Any<ClaimsPrincipal>()).Returns("user-1");
         userManager.GetUserIdAsync(user).Returns("user-1");
-        signInManager.TwoFactorAuthenticatorSignInAsync("123456", true, false).Returns(IdentitySignInResult.Success);
+        signInManager.TwoFactorAuthenticatorSignInAsync(submittedCode, true, false).Returns(IdentitySignInResult.Success);
 
         var model = new LoginWith2Fa(signInManager)
         {
@@ -334,7 +335,7 @@ public class LoginWith2FaTests
 
         var result = await model.OnPostAsync(queryReturnUrl);
 
-        await signInManager.Received(1).TwoFactorAuthenticatorSignInAsync("123456", true, false);
+        await signInManager.Received(1).TwoFactorAuthenticatorSignInAsync(submittedCode, true, false);
         if (expectedLocalRedirect != null)
             result.Should().BeOfType<LocalRedirectResult>().Which.Url.Should().Be(expectedLocalRedirect);
         else

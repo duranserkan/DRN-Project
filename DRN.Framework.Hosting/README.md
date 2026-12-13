@@ -518,7 +518,7 @@ Use `ResendConfirmationEmail` before confirmation or `Forgot` afterwards if a me
 
 Custom registration flows can use `IdentityApiHelper.IsValidAccountEmail` before account creation and `GetPublicRegistrationResult` to prepare the response. Duplicate identifiers alone receive the usual acknowledgement. Other validation errors remain visible. Send registration mail only when account creation succeeds.
 
-Confirmed email changes update the username and email together. Use a scoped `IStagedIdentityStore<TUser>` shared with the user manager for this operation and for factor removal. Implement `DiscardChanges` so a later save cannot persist a failed write. Custom stores with their own transactions can override `ConfirmAccountEmailAsync` and `DisableTwoFactorAsync`.
+Confirmed email changes update the username and email together. The default email change and factor removal implementations require a scoped `IStagedIdentityStore<TUser>` shared with the user manager. Implement `DiscardChanges` so a later save cannot persist a failed write. Custom stores can override `ConfirmAccountEmailAsync` and `DisableTwoFactorAsync` to provide atomic writes. For an enrolled account, the removal override runs after [fresh proof](#fresh-authenticator-proof) inside the store's verification transaction. Disable MFA, rotate the key and clear recovery codes together.
 
 ##### Upgrading pending registrations
 
@@ -542,13 +542,33 @@ When present, `Sec-Fetch-Site` must be `same-origin` and `Origin` must match the
 
 Missing or invalid antiforgery tokens return HTTP 400. The bearer exemption requires bearer authentication for the authorized subject and issuer. A bearer header alone does not exempt a cookie request.
 
-Display `TwoFactorResponse.SharedKey` before enabling MFA. It is empty after enrollment. Send `Enable = true` with the authenticator code. Including `ResetRecoveryCodes = true` in that request returns 400.
+Display `TwoFactorResponse.SharedKey` before enabling MFA. It is empty after enrollment. Send `Enable = true` with the code from the new key in `TwoFactorCode`. Including `ResetRecoveryCodes = true` in that request returns 400.
 
-Check `IsTwoFactorEnabled` to confirm enrollment. Enrollment can succeed without issuing new recovery codes. If the store cannot count existing codes, `TwoFactorAuth` preserves them and reports `RecoveryCodesLeft = 0` as a fallback. To request a new set, sign in with MFA and send `ResetRecoveryCodes = true` separately. A failed reset returns `RecoveryCodeGenerationFailed`.
+Check `IsTwoFactorEnabled` to confirm enrollment. Enrollment can succeed without issuing new recovery codes. If counting fails and the transaction can continue, `TwoFactorAuth` preserves existing codes and reports `RecoveryCodesLeft = 0`. A database error while counting or generating codes fails the whole attempt. If initial issuance fails, enrollment can continue only when the store confirms that no new codes were saved.
 
-Disabling or resetting an enrolled factor rotates the key and invalidates recovery codes. Cookie requests clear the matching local session even with `ForwardSignOut`. Bearer requests leave browser cookies alone.
+To request a new set, sign in with MFA and send `ResetRecoveryCodes = true` with an unused authenticator code. If verification succeeds but the store rejects replacement, `TwoFactorAuth` returns `RecoveryCodeGenerationFailed`. The transaction rolls back and the previous codes remain valid.
 
-`IdentityPasswordControllerBase.Forgot` and `Reset` allow anonymous requests. Additional actions follow their own policies. [Detailed diagnostics](#request-body-buffering) can expose buffered form values, including codes and passwords.
+Disabling or resetting an enrolled factor rotates the key and invalidates recovery codes. Cookie requests clear the matching local session even with `ForwardSignOut`. Bearer requests leave browser cookies alone. If the store rejects a factor change, the transaction rolls back the key, enrollment, recovery codes and failed-attempt count together. The session stays active.
+
+##### Fresh authenticator proof
+
+For both Sample and Nexus, send a new six-digit `TwoFactorCode` in the same `TwoFactorAuth` request as `Enable = false`, `ResetSharedKey = true` or `ResetRecoveryCodes = true` for an enrolled account. Use the current authenticator. A completed session, renewed cookie, refreshed bearer token, original authentication time or recovery code cannot supply this proof. A status request with an empty object and forgetting a remembered client need no extra code.
+
+Missing proof returns HTTP 400 with `RequiresTwoFactor`. Rejected proof returns HTTP 400 with `InvalidTwoFactorCode`. Login keeps its generic HTTP 401 response. Never include a code in a URL or log. After a timeout, check status and use a new code for any retry.
+
+Each committed verification spends the code across enrollment, login, changes and direct Identity authenticator verification. Wait for the next code before another operation. DRN accepts 30-second steps with two steps of drift in either direction. Distinct unused steps can arrive out of order. A server clock behind the last recorded verification step must catch up. Clock rollback, corrupt replay state and failed recovery-code writes deny verification without adding a failed guess.
+
+Identity applies the account's failed-attempt limit across password, authenticator and recovery login, enrollment and management. DRN defaults to five failures and a five-minute lockout. A submitted malformed, invalid, expired or reused authenticator code counts once. Missing input, rejected request combinations and attempts during lockout do not extend it. Correct passwords during mandatory MFA setup or challenge preserve the count. Successful sign-in or fresh management or enrollment verification clears it. Keep lockout enabled with a positive threshold and duration. DRN rejects authenticator verification when account lockout is unavailable. Limit abusive traffic separately and monitor repeated failures and lockouts. A stolen session can still cause lockout.
+
+Use the DRN Identity registrations with a scoped `IIdentityAttemptStore<TUser>`, such as the [protected EF stores](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.EntityFramework/README.md#protected-identity-stores-adddrnentityframeworkstores). The request, user manager and authenticator provider must share the same store instance. An unavailable attempt store or disabled account lockout blocks authenticator verification without charging a failed guess.
+
+DRN owns the default authenticator provider and any custom name selected for it. A custom name must be unused. Do not replace the provider or wrap verification in another transaction. Start sign-in and factor changes outside an active store attempt. DRN rejects nested sign-in and fresh-proof operations. A direct `VerifyTwoFactorTokenAsync` check consumes a valid code. Do not call it before sign-in.
+
+All instances need the same transactional Identity database, stable seed and synchronized clocks. No additional schema migration is needed on the current Identity schema. Before enabling traffic, drain all old writers and allow at least 150 seconds plus clock skew after the last old verification. Older builds have no replay history. Do the same after restoring older state. Rolling back to a stateless build removes replay protection.
+
+**Lost authenticator.** Each saved recovery code allows one sign-in. Even with codes remaining, users need their current authenticator to enroll a replacement or generate new codes. Password reset leaves MFA in place. Plan an audited recovery process before deployment. DRN has no built-in lost-factor recovery workflow yet (MFA-03). Passkeys (MFA-05) and provider-specific OIDC integration (MFA-07) remain deferred.
+
+`IdentityPasswordControllerBase.Forgot` and `Reset` allow anonymous requests. Additional actions follow their own policies. DRN omits the login API, MFA management API and both MFA page bodies from [detailed diagnostics](#request-body-buffering). Other buffered forms can expose codes and passwords.
 
 #### Queued email
 
@@ -666,7 +686,7 @@ These `HostingLogEvents` support log filters and alerts. Authorization events (`
 | `IdentityRecovery` | 7407 | Recovery-code generation/redemption/failure, password-reset dispatch/completion/failure, and email confirmation/change failure (`email_confirmation_failed`, `email_change_failed`). |
 | `IdentityRevocation` | 7408 | Bearer refresh rejection, password change, email-change request/completion (`email_change_requested`, `email_changed`), explicit sign-out, or forced sign-out. |
 
-Filter by [logger category and event ID](#logging-conventions). An MFA denial uses `mfa_required`. Check `IdentityAuditCaptureUnavailable` for incomplete data. Request logs can contain identifiers, so set retention accordingly.
+Filter by [logger category and event ID](#logging-conventions). An MFA denial uses `mfa_required`. A sign-in storage failure produces one `IdentitySignInFailed` event with the affected stage and reason `verification_unavailable`. Transactional sign-in emits `IdentityAccountLockedOut` only after commit. Check `IdentityAuditCaptureUnavailable` for incomplete data. Request logs can contain identifiers, so set retention accordingly.
 
 #### Identity Revocation Contract
 
@@ -691,7 +711,7 @@ With global MFA enabled, password login without an enrolled factor issues a five
 *   **Cookie requests**: Return an empty HTTP 200 response and set a non-persistent cookie with refresh disabled.
 *   **Bearer requests**: Return an HTTP 200 `AccessTokenResponse` containing the setup access token, `ExpiresIn = 300`, and an empty `RefreshToken`.
 
-Use `IdentityManagementControllerBase.TwoFactorAuth` to retrieve a shared key and enroll with a valid code. If key creation returns `InvalidToken`, sign in again. If it replaces the setup cookie, keep the new cookie until enrollment completes. The original deadline and restrictions still apply. Then call `Login` with the password and an authenticator or recovery code to complete MFA.
+Use `IdentityManagementControllerBase.TwoFactorAuth` to retrieve a shared key and enroll with a valid code. If key creation returns `InvalidToken`, sign in again. A replacement setup cookie is issued only after the new key commits. Keep it until enrollment completes. The original deadline and restrictions still apply. Then call `Login` with the password and an authenticator or recovery code to complete MFA.
 
 Setup and challenge credentials work only with their respective Identity policies, even when global MFA is disabled.
 
@@ -706,6 +726,8 @@ After password verification, the [Sample login page](https://github.com/duranser
 - **Enrollment.** When MFA is enforced and the user has no factor, require a successful `CheckPasswordSignInAsync` before issuing the restricted cookie with `MfaClaimValues.MfaSetupRequired`.
 - **Challenge.** When `PasswordSignInAsync` returns `RequiresTwoFactor`, keep Identity's pending two-factor session and issue the restricted cookie with `MfaClaimValues.MfaInProgress` for the same account. The API `Login` endpoint clears that pending session if the second factor is missing.
 
+MFA navigation uses one enrollment destination and one challenge destination per host. Multiple paths in `AppPages` can redirect to the same destination. If several pages serve the same step, select one with `MfaSetupUrl` or `MfaLoginUrl`.
+
 For each model, `DrnProgramBase` looks for one page under `Pages` with a single static URL that supports link generation and GET requests. Startup checks for competing literal GET paths, including inbound-only aliases of the same page, Areas and non-page endpoints. Routes that differ only by case or a trailing slash can conflict. Remove duplicate routes or supply an explicit unambiguous URL when navigation is enabled. Parameterized routes, including optional parameters, require a concrete URL unless there is also a unique static route.
 
 | Page model | What the application supplies |
@@ -715,7 +737,7 @@ For each model, `DrnProgramBase` looks for one page under `Pages` with a single 
 
 Both pages require antiforgery-protected form posts for codes and disable response caching. Keep the code input blank on a failed submission. The enrollment base constructor takes `SignInManager<TUser>`, `IOptions<AuthorizationOptions>` and `AuthenticationClaimConfig`. Use the sign-in manager's user manager for account operations. The authenticator issuer comes from `IAppSettings.ApplicationName` or, when DRN settings are absent, `IHostEnvironment.ApplicationName`.
 
-Enrollment and successful recovery code replacement sign the user out locally, even if ordinary logout is forwarded. Sign in again after an expired challenge or lockout. Check `SetupCompleted` separately from `HasRecoveryCodes`. Initial enrollment keeps any existing recovery codes and can succeed without issuing new ones. Offer replacement only when `CanGenerateCodes` is true. Failed replacement shows a retry error and does not report completion.
+Enrollment and successful recovery code replacement sign the user out locally, even if ordinary logout is forwarded. Wait for a new code to sign in again. Sign in again after an expired challenge or lockout. Check `SetupCompleted` separately from `HasRecoveryCodes`. Initial enrollment keeps any existing recovery codes and can succeed without issuing new ones. Offer replacement only when `CanGenerateCodes` is true. Post an unused authenticator code in `QrCodeVerify.Code` for [fresh proof](#fresh-authenticator-proof). Failed replacement shows a retry error and does not report completion.
 
 For the challenge page, override the three Razor page names. A successful sign-in uses a local return URL when available and falls back to `HomePageName`.
 
@@ -735,7 +757,7 @@ Override `OnInvalidCode()` for additional feedback and `OnChallengeEnded()` to c
 
 #### Remaining MFA work
 
-Hosts must provide their own fresh verification for sensitive changes, lost-factor recovery, passkey support and provider-specific OIDC integration.
+DRN requires [fresh authenticator proof](#fresh-authenticator-proof) for changes to an enrolled factor and recovery code replacement. Hosts must enforce fresh verification for other sensitive operations. Lost-factor recovery, passkeys and provider-specific OIDC integration remain application responsibilities.
 
 #### Disabling global MFA
 

@@ -606,6 +606,65 @@ public class IdentityPagesUnitTests
     }
 
     [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Provisioning_Should_Publish_The_Replacement_Cookie_And_Audit_Only_After_Commit(bool failCommit)
+    {
+        var store = Substitute.For<IIdentityAttemptStore<SampleUser>>();
+        using var users = CreateUserManagerWithStore(store);
+        var manager = CreateSignInManager(users);
+        var user = new SampleUser { Id = "user-1" };
+        var original = CreatePrincipal(true, false, MfaClaimValues.MfaSetupRequired);
+        var replacement = CreatePrincipal(true, false, null);
+        var properties = new AuthenticationProperties { AllowRefresh = false, ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(5) };
+        var ticket = new AuthenticationTicket(original, properties, IdentityConstants.ApplicationScheme);
+        var authentication = Substitute.For<IAuthenticationService>();
+        using var services = new ServiceCollection().AddSingleton(authentication).AddSingleton(AuthenticationClaimConfig.Default)
+            .AddSingleton<IUserStore<SampleUser>>(store).BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = services, User = original };
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        http.Features.Set<IScopedLog>(log);
+        authentication.AuthenticateAsync(http, ticket.AuthenticationScheme).Returns(AuthenticateResult.Success(ticket));
+        users.SupportsUserSecurityStamp.Returns(true);
+        users.GetUserIdAsync(user).Returns(user.Id);
+        users.GetAuthenticatorKeyAsync(user).Returns((string?)null, "NEWKEY");
+        users.ResetAuthenticatorKeyAsync(user).Returns(IdentityResult.Success);
+        manager.ValidateSecurityStampAsync(original).Returns(user);
+        manager.CreateUserPrincipalAsync(user).Returns(CreatePrincipal(true, false, null), replacement);
+
+        var prepared = false;
+        var publishedBeforeCommit = false;
+        store.ExecuteAttemptAsync(user, Arg.Any<Func<Task<(IdentityResult Result, string? Key)>>>(), Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                var result = await call.Arg<Func<Task<(IdentityResult Result, string? Key)>>>()();
+                prepared = result.Result.Succeeded && result.Key == "NEWKEY";
+                publishedBeforeCommit = log.Event != null ||
+                    authentication.ReceivedCalls().Any(item => item.GetMethodInfo().Name == nameof(IAuthenticationService.SignInAsync));
+                if (failCommit) throw new InvalidOperationException("Commit failed.");
+                return result;
+            });
+
+        var provision = await IdentityMfaPolicy.GetOrCreateAuthenticatorKeyAsync(http, manager, user);
+
+        prepared.Should().BeTrue();
+        publishedBeforeCommit.Should().BeFalse();
+        provision.Result.Succeeded.Should().Be(!failCommit);
+        log.EventReason.Should().Be(failCommit ? "authenticator_provisioning_unavailable" : "shared_key_generated");
+        if (failCommit)
+        {
+            provision.Key.Should().BeNull();
+            await authentication.DidNotReceiveWithAnyArgs().SignInAsync(default!, default, default!, default);
+            return;
+        }
+
+        provision.Key.Should().Be("NEWKEY");
+        MfaPrincipal.HasState(replacement, MfaClaimValues.MfaSetupRequired).Should().BeTrue();
+        await authentication.Received(1).SignInAsync(http, ticket.AuthenticationScheme, replacement, properties);
+    }
+
+    [Theory]
     [DataInlineUnit("stale-stamp")]
     [DataInlineUnit("different-issuer")]
     [DataInlineUnit("different-user")]
@@ -614,12 +673,13 @@ public class IdentityPagesUnitTests
     public async Task EnableAuthenticator_Should_Sign_Out_Only_Rejected_Setup_Sessions(string scenario)
     {
         using var users = CreateUserManager();
+        var store = ConfigureFactorAttempts(users);
         var user = new SampleUser { Id = "user-1" };
         var principal = CreatePrincipal(true, false, MfaClaimValues.MfaSetupRequired);
         var options = new IdentityOptions();
         ((ClaimsIdentity)principal.Identity!).AddClaim(new Claim(options.ClaimsIdentity.SecurityStampClaimType, "issued"));
         var authentication = Substitute.For<IAuthenticationService>();
-        using var services = new ServiceCollection().AddSingleton(authentication)
+        using var services = new ServiceCollection().AddSingleton(authentication).AddSingleton<IUserStore<SampleUser>>(store)
             .AddSingleton(AuthenticationClaimConfig.Default).BuildServiceProvider();
         var http = new DefaultHttpContext { RequestServices = services, User = principal };
         var ticket = new AuthenticationTicket(principal, IdentityConstants.ApplicationScheme);

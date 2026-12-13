@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Text;
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Logging;
+using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.SharedKernel.Attributes;
 using Flurl;
 using Microsoft.AspNetCore.Identity;
@@ -15,6 +16,7 @@ namespace DRN.Framework.Hosting.Identity;
 
 /// <summary>Razor Page for authenticator enrollment and recovery code replacement. Render the QR code in the application.</summary>
 [Authorize(IdentityMfaPolicy.BrowserEnrollment)]
+[SensitiveRequestBody]
 [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
 public abstract class EnableAuthenticatorPageModel<TUser>(SignInManager<TUser> signInManager,
     IOptions<AuthorizationOptions> authorization, AuthenticationClaimConfig claims) : PageModel where TUser : class
@@ -55,54 +57,28 @@ public abstract class EnableAuthenticatorPageModel<TUser>(SignInManager<TUser> s
 
         if (AuthenticatorEnabled && !CanGenerateCodes)
             return Page();
-        if (!verify || !ModelState.IsValid)
-            return await LoadSharedKeyAndQrCodeUriAsync(user);
+        if (!verify) return await LoadSharedKeyAndQrCodeUriAsync(user);
+        var malformedCode = !string.IsNullOrEmpty(QrCodeVerify.Code) && QrCodeVerify.Code.Length is < 6 or > 7;
+        if (!ModelState.IsValid && !malformedCode) return Page();
 
-        return await VerifyAndEnableAsync(user);
-    }
-
-    private async Task<IActionResult> VerifyAndEnableAsync(TUser user)
-    {
-        var userManager = signInManager.UserManager;
-        var verificationCode = IdentityMfaPolicy.NormalizeAuthenticatorCode(QrCodeVerify.Code);
-        var is2FaTokenValid = await userManager.VerifyTwoFactorTokenAsync(user, userManager.Options.Tokens.AuthenticatorTokenProvider, verificationCode);
-
-        if (!is2FaTokenValid)
+        var change = AuthenticatorEnabled ? FactorChange.ReplaceRecoveryCodes : FactorChange.Enroll;
+        var result = await IdentityFactorProof.ApplyAsync(HttpContext, signInManager, user, QrCodeVerify.Code, change);
+        if (result.Status != FactorChangeStatus.Applied)
         {
-            await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityFactorChanged, "failed",
-                "setup_verification_failed", LogLevel.Warning, HttpContext);
-            ModelState.AddModelError($"{nameof(QrCodeVerify)}.{nameof(QrCodeVerify.Code)}", "Verification code is invalid.");
-            return await LoadSharedKeyAndQrCodeUriAsync(user);
-        }
-
-        if (!AuthenticatorEnabled)
-        {
-            var enableResult = await userManager.SetTwoFactorEnabledAsync(user, true);
-            if (!enableResult.Succeeded)
-            {
-                ModelState.AddModelError(string.Empty, "Unable to enable two-factor authentication. Please try again.");
-                return await LoadSharedKeyAndQrCodeUriAsync(user);
-            }
-            await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityFactorChanged, "enabled",
-                "authenticator_enabled", LogLevel.Information, HttpContext);
-        }
-
-        if (CanGenerateCodes)
-        {
-            var (codes, _) = await IdentityMfaPolicy.IssueRecoveryCodesAsync(HttpContext, signInManager, user, AuthenticatorEnabled);
-            RecoveryCodes = codes ?? [];
-            if (AuthenticatorEnabled && !HasRecoveryCodes)
-            {
+            if (result.Status == FactorChangeStatus.ReplacementFailed)
                 ModelState.AddModelError(string.Empty, "Unable to generate recovery codes. Please try again.");
-                return Page();
-            }
+            else if (result.Status == FactorChangeStatus.WriteFailed)
+                ModelState.AddModelError(string.Empty, "Unable to enable two-factor authentication. Please try again.");
+            else
+                ModelState.AddModelError($"{nameof(QrCodeVerify)}.{nameof(QrCodeVerify.Code)}", "Verification code is invalid.");
+            return Page();
         }
-        await IdentityMfaPolicy.SignOutBrowserAsync(HttpContext, signInManager);
+        RecoveryCodes = result.RecoveryCodes ?? [];
         SetupCompleted = true;
+        await IdentityMfaPolicy.SignOutBrowserAsync(HttpContext, signInManager);
         await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation, "forced",
             AuthenticatorEnabled ? "recovery_codes_sign_out" : "enrollment_sign_out",
             LogLevel.Information, HttpContext);
-
         return Page();
     }
 
@@ -134,7 +110,7 @@ public abstract class EnableAuthenticatorPageModel<TUser>(SignInManager<TUser> s
     {
         var services = HttpContext.RequestServices;
         var issuer = services.GetService<IAppSettings>()?.ApplicationName ?? services.GetRequiredService<IHostEnvironment>().ApplicationName;
-        return IdentityMfaPolicy.TotpBaseUri
+        return IdentityAuthenticatorSetup.TotpBaseUri
             .AppendPathSegment($"{issuer}:{accountLabel}")
             .SetQueryParam("secret", secret)
             .SetQueryParam("issuer", issuer)

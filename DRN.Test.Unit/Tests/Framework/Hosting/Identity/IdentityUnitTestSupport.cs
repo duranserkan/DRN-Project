@@ -1,3 +1,5 @@
+using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Utils.Auth;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -8,15 +10,48 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 
 internal static class IdentityUnitTestSupport
 {
-    internal static UserManager<SampleUser> CreateUserManager(IdentityOptions? options = null,
-        params IPasswordValidator<SampleUser>[] passwordValidators) => Substitute.For<UserManager<SampleUser>>(
-        Substitute.For<IUserStore<SampleUser>>(), Options.Create(options ?? new IdentityOptions()), new PasswordHasher<SampleUser>(),
-        Array.Empty<IUserValidator<SampleUser>>(), passwordValidators,
-        new UpperInvariantLookupNormalizer(), new IdentityErrorDescriber(), Substitute.For<IServiceProvider>(),
-        NullLogger<UserManager<SampleUser>>.Instance);
+    internal static IIdentityAttemptStore<SampleUser> ConfigureFactorAttempts(UserManager<SampleUser> users)
+    {
+        var store = (IIdentityAttemptStore<SampleUser>)users.ServiceProvider.GetRequiredService<IUserStore<SampleUser>>();
+        var active = false;
+        store.IsAttemptActive.Returns(_ => active);
+        store.ExecuteAttemptAsync(Arg.Any<SampleUser>(), Arg.Any<Func<Task<FactorChangeResult>>>(), Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                active = true;
+                try { return await call.Arg<Func<Task<FactorChangeResult>>>()(); }
+                finally { active = false; }
+            });
+        store.ExecuteAttemptAsync(Arg.Any<SampleUser>(), Arg.Any<Func<Task<(IdentityResult Result, string? Key)>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<Func<Task<(IdentityResult Result, string? Key)>>>()());
+        users.SupportsUserLockout.Returns(true);
+        users.GetLockoutEnabledAsync(Arg.Any<SampleUser>()).Returns(true);
+        users.AccessFailedAsync(Arg.Any<SampleUser>()).Returns(IdentityResult.Success);
+        users.ResetAccessFailedCountAsync(Arg.Any<SampleUser>()).Returns(IdentityResult.Success);
+        return store;
+    }
 
-    internal static SignInManager<SampleUser> CreateSignInManager(UserManager<SampleUser> users) => Substitute.For<SignInManager<SampleUser>>(
-        users, Substitute.For<IHttpContextAccessor>(), Substitute.For<IUserClaimsPrincipalFactory<SampleUser>>(),
-        Options.Create(new IdentityOptions()), NullLogger<SignInManager<SampleUser>>.Instance,
-        Substitute.For<IAuthenticationSchemeProvider>(), Substitute.For<IUserConfirmation<SampleUser>>());
+    internal static UserManager<SampleUser> CreateUserManager(IdentityOptions? options = null,
+        params IPasswordValidator<SampleUser>[] passwordValidators) =>
+        CreateUserManagerWithStore(Substitute.For<IIdentityAttemptStore<SampleUser>>(), options, passwordValidators);
+
+    internal static UserManager<SampleUser> CreateUserManagerWithStore(IUserStore<SampleUser> store, IdentityOptions? options = null,
+        params IPasswordValidator<SampleUser>[] passwordValidators)
+    {
+        var services = Substitute.For<IServiceProvider>();
+        services.GetService(typeof(IUserStore<SampleUser>)).Returns(store);
+        return Substitute.For<UserManager<SampleUser>>(store, Options.Create(options ?? new IdentityOptions()), new PasswordHasher<SampleUser>(),
+            Array.Empty<IUserValidator<SampleUser>>(), passwordValidators, new UpperInvariantLookupNormalizer(), new IdentityErrorDescriber(),
+            services, NullLogger<UserManager<SampleUser>>.Instance);
+    }
+
+    internal static SignInManager<SampleUser> CreateSignInManager(UserManager<SampleUser> users)
+    {
+        users.Options.Tokens.ProviderMap[users.Options.Tokens.AuthenticatorTokenProvider] =
+            new TokenProviderDescriptor(typeof(DrnAuthenticatorTokenProvider<SampleUser>));
+        return Substitute.For<SignInManager<SampleUser>>(
+            users, Substitute.For<IHttpContextAccessor>(), Substitute.For<IUserClaimsPrincipalFactory<SampleUser>>(),
+            Options.Create(new IdentityOptions()), NullLogger<SignInManager<SampleUser>>.Instance,
+            Substitute.For<IAuthenticationSchemeProvider>(), Substitute.For<IUserConfirmation<SampleUser>>());
+    }
 }

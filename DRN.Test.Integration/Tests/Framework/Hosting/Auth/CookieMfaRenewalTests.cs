@@ -5,8 +5,12 @@ using DRN.Framework.Utils.Auth;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.Data;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using Sample.Hosted.Controllers.User;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
@@ -55,6 +59,8 @@ public class CookieMfaRenewalTests
         var email = $"cookie-mfa-{Guid.NewGuid():N}@example.com";
         var user = new SampleUser { UserName = email, Email = email, EmailConfirmed = true };
         (await userManager.CreateAsync(user)).Succeeded.Should().BeTrue();
+        (await userManager.ResetAuthenticatorKeyAsync(user)).Succeeded.Should().BeTrue();
+        (await userManager.SetTwoFactorEnabledAsync(user, true)).Succeeded.Should().BeTrue();
 
         var principal = await signInManager.CreateUserPrincipalAsync(user);
         principal.HasClaim(config.Mfa.ClaimType, config.Mfa.ClaimValue).Should().BeFalse();
@@ -117,5 +123,10 @@ public class CookieMfaRenewalTests
         authenticationTime.Issuer.Should().Be("trusted-issuer");
         MfaAuthorization.IsMfaSatisfied(renewed, config, new MfaExemptionOptions(), null, null)
             .Should().BeTrue();
+        httpContext.User = renewed;
+        var controller = new SampleIdentityManagementController { ControllerContext = new ControllerContext { HttpContext = httpContext } };
+        var rejected = await controller.TwoFactorAuth(new TwoFactorRequest { ResetSharedKey = true });
+        rejected.Should().BeOfType<ValidationProblem>().Which.ProblemDetails.Errors.Should().ContainKey("RequiresTwoFactor");
+        (await userManager.GetTwoFactorEnabledAsync(user)).Should().BeTrue();
     }
 }

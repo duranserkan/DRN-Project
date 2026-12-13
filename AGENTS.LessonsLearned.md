@@ -57,3 +57,21 @@ Keep internal helpers internal. Preserve global reference access for unrelated c
 ### Source To Update
 
 Project reference metadata and test imports own assembly disambiguation. Recheck both when changing friend access or linked sources.
+
+## 4. Check failures on both sides of a database save
+
+### Case
+
+A save can update the database and clear tracked changes before a callback reports failure. Returning a failure result can still commit those writes.
+
+### General Rule
+
+Trace failed return values and exceptions through the transaction owner. Verify rollback from a fresh context. Test failures after saving and loss of commit acknowledgement separately.
+
+### Decision Boundary
+
+Retry setup when safe. Repeat a non-idempotent operation only when the previous outcome is known or the operation can detect duplicates.
+
+### Source To Update
+
+The transaction contract owns retry and rollback guarantees. Database tests should cover each failure boundary.
