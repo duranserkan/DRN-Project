@@ -431,11 +431,12 @@ public class IdentityPagesUnitTests
     }
 
     [Theory]
-    [DataInlineUnit("", false, false)]
-    [DataInlineUnit("operator@example.test", true, false)]
-    [DataInlineUnit("other@example.test", false, true)]
-    public async Task Setup_Should_Acknowledge_Even_An_Unconfigured_Address_Or_Completed_Setup(
-        string configuredEmail, bool completed, bool formOpen)
+    [DataInlineUnit("", "operator@example.test", false, false, null)]
+    [DataInlineUnit("operator@example.test", "operator@example.test", true, false, "operator@example.test")]
+    [DataInlineUnit("other@example.test", "operator@example.test", false, true, null)]
+    [DataInlineUnit("  Operator@example.test  ", "  operator@example.test  ", false, true, "Operator@example.test")]
+    public async Task Setup_Should_Acknowledge_All_Addresses_And_Look_Up_Only_The_Configured_Match(
+        string configuredEmail, string submittedEmail, bool completed, bool formOpen, string? expectedLookup)
     {
         using var users = CreateUserManager();
         var admins = Substitute.For<IUserAdminRepository>();
@@ -445,7 +446,7 @@ public class IdentityPagesUnitTests
         var http = new DefaultHttpContext { RequestServices = provider };
         var model = new SetupModel(initialAdmin)
         {
-            Email = "operator@example.test",
+            Email = submittedEmail,
             PageContext = new PageContext { HttpContext = http },
             TempData = new TempDataDictionary(http, Substitute.For<ITempDataProvider>())
         };
@@ -456,9 +457,50 @@ public class IdentityPagesUnitTests
             (await model.OnGetAsync()).Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.Root.Home);
         (await model.OnPostAsync()).Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.User.Login);
         model.TempData[Get.TempDataKeys.StatusMessage].Should().Be(SetupReceipt);
-        await admins.Received(completed ? 1 : 0).GetOrCreateInitialUserAsync("operator@example.test");
+        if (expectedLookup == null)
+            await admins.DidNotReceiveWithAnyArgs().GetOrCreateInitialUserAsync(default!);
+        else
+            await admins.Received(1).GetOrCreateInitialUserAsync(expectedLookup);
         await admins.DidNotReceiveWithAnyArgs().CreateRegistrationAsync(default!);
         await admins.DidNotReceiveWithAnyArgs().GrantInitialSystemAdminAsync(default!);
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Setup_Should_Keep_The_Queue_Suppression_Reason_Without_Reporting_Failure(bool confirmed)
+    {
+        const string email = "operator@example.test";
+        using var users = CreateUserManager();
+        var user = new SampleUser { Email = email };
+        var admins = Substitute.For<IUserAdminRepository>();
+        admins.GetOrCreateInitialUserAsync(email).Returns(user);
+        users.GetEmailAsync(user).Returns(email);
+        users.IsEmailConfirmedAsync(user).Returns(confirmed);
+        var initialAdmin = new InitialAdminRegistration(new IdentityConfig { InitialSystemAdminEmail = email }, admins, users);
+        var queue = new RegistrationEmailQueue();
+        using var provider = new ServiceCollection().AddSingleton(queue).BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = provider };
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        http.Features.Set<IScopedLog>(log);
+        queue.MarkDelivered(new RegistrationEmailKey(typeof(SampleUser), http.Request.Host, http.Request.PathBase.Value,
+            string.Empty, email.ToUpperInvariant(), confirmed));
+
+        var model = new SetupModel(initialAdmin)
+        {
+            Email = email,
+            PageContext = new PageContext { HttpContext = http },
+            TempData = new TempDataDictionary(http, Substitute.For<ITempDataProvider>())
+        };
+
+        (await model.OnPostAsync()).Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.User.Login);
+        model.TempData[Get.TempDataKeys.StatusMessage].Should().Be(SetupReceipt);
+
+        var logs = log.GetLogs();
+        logs["IdentityMailSuppressionReason"].Should().Be("RecipientCooldown");
+        logs.Should().NotContainKey("RegistrationFailure");
+        log.HasWarning.Should().BeFalse();
     }
 
     [Theory]
@@ -472,7 +514,6 @@ public class IdentityPagesUnitTests
         var config = new IdentityConfig { InitialSystemAdminEmail = storeFailure ? email : null };
         var initialAdmin = new InitialAdminRegistration(config, admins, users);
         var queue = new RegistrationEmailQueue();
-        queue.Requests.Complete();
         using var provider = new ServiceCollection().AddSingleton(queue).BuildServiceProvider();
         var http = new DefaultHttpContext { RequestServices = provider };
         using var settings = SettingsProvider.Development();
@@ -489,7 +530,12 @@ public class IdentityPagesUnitTests
         }
         else
         {
-            admins.CreateRegistrationAsync(Arg.Any<SampleUser>()).Returns(IdentityResult.Success);
+            admins.CreateRegistrationAsync(Arg.Any<SampleUser>()).Returns(_ =>
+            {
+                // The worker stops after admission and the account write can no longer be undone.
+                queue.Requests.Complete();
+                return IdentityResult.Success;
+            });
             users.GetEmailAsync(Arg.Any<SampleUser>()).Returns(email);
             var model = new RegisterModel(initialAdmin)
             {
@@ -510,14 +556,18 @@ public class IdentityPagesUnitTests
     }
 
     [Theory]
-    [DataInlineUnit]
-    public async Task Register_Page_And_Api_Should_Return_503_Before_Creating_User_When_Queue_Is_At_Capacity(DrnTestContextUnit services)
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Register_Page_And_Api_Should_Return_503_Before_Creating_User_When_Queue_Is_Closed_Or_Full(
+        DrnTestContextUnit services, bool closed)
     {
         using var users = CreateUserManager();
         var queue = new RegistrationEmailQueue();
         var endpoint = Get.Endpoint.User.Identity.RegisterController.ConfirmEmail;
         var fillContext = new DefaultHttpContext();
-        for (var i = 1; i <= 128; i++)
+        if (closed) queue.Requests.Complete();
+        var capacity = queue.Requests.AvailableSlots;
+        for (var i = 1; !closed && i <= capacity; i++)
         {
             fillContext.Connection.RemoteIpAddress = System.Net.IPAddress.Parse($"198.51.100.{i}");
             queue.TryEnqueue<SampleUser>(fillContext, $"queued-{i}@example.test", endpoint).Should().BeTrue();
@@ -620,10 +670,10 @@ public class IdentityPagesUnitTests
 
         var prepared = false;
         var publishedBeforeCommit = false;
-        store.ExecuteAttemptAsync(user, Arg.Any<Func<Task<(IdentityResult Result, string? Key)>>>(), Arg.Any<CancellationToken>())
+        store.ExecuteAttemptAsync(user, Arg.Any<Func<Task<AuthenticatorProvision>>>(), Arg.Any<CancellationToken>())
             .Returns(async call =>
             {
-                var result = await call.Arg<Func<Task<(IdentityResult Result, string? Key)>>>()();
+                var result = await call.Arg<Func<Task<AuthenticatorProvision>>>()();
                 prepared = result.Result.Succeeded && result.Key == "NEWKEY";
                 publishedBeforeCommit = log.Event != null ||
                     authentication.ReceivedCalls().Any(item => item.GetMethodInfo().Name == nameof(IAuthenticationService.SignInAsync));

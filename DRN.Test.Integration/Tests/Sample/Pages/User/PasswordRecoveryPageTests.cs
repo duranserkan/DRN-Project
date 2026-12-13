@@ -105,25 +105,20 @@ public partial class PasswordRecoveryPageTests
         var challengePage = await client.GetStringAsync(challenge);
         challengePage.Should().Contain($"href=\"{pathBase + Get.Page.User.Logout}\"")
             .And.NotContain($"href=\"{pathBase + Get.Page.User.Profile.Details}\"");
-        var challengeToken = PageTestHelper.ReadAntiforgeryToken(challengePage);
-        using var challengeForm = new FormUrlEncodedContent(new Dictionary<string, string>
+        using var signedIn = await PageTestHelper.PostFormAsync(client, challenge, new()
         {
-            ["Login2FaModel.TwoFactorCode"] = TotpUtils.GenerateTotpCode(authenticatorKey), ["__RequestVerificationToken"] = challengeToken
-        });
-        using var signedIn = await client.PostAsync(challenge, challengeForm);
+            ["Login2FaModel.TwoFactorCode"] = TotpUtils.GenerateTotpCode(authenticatorKey)
+        }, PageTestHelper.ReadAntiforgeryToken(challengePage));
         signedIn.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         signedIn.Headers.Location!.OriginalString.Should().Be(pathBase + Get.Page.Root.Home);
         using var profile = await client.GetAsync(pathBase + Get.Page.User.Profile.Details);
         profile.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        async Task<HttpResponseMessage> PostPasswordAsync(string password)
-        {
-            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        Task<HttpResponseMessage> PostPasswordAsync(string password) =>
+            PageTestHelper.PostFormAsync(client, loginPath, new()
             {
-                ["Input.Email"] = credentials.EmailAddress, ["Input.Password"] = password, ["__RequestVerificationToken"] = loginToken
-            });
-            return await client.PostAsync(loginPath, form);
-        }
+                ["Input.Email"] = credentials.EmailAddress, ["Input.Password"] = password
+            }, loginToken);
     }
 
     [Theory]
@@ -191,11 +186,7 @@ public partial class PasswordRecoveryPageTests
         html.Should().Contain($"action=\"{path}\"");
         foreach (var name in fields.Keys)
             html.Should().Contain($"name=\"{name}\"");
-        using var form = new FormUrlEncodedContent(new Dictionary<string, string>(fields)
-        {
-            ["__RequestVerificationToken"] = PageTestHelper.ReadAntiforgeryToken(html)
-        });
-        return await client.PostAsync(path, form);
+        return await PageTestHelper.PostFormAsync(client, path, fields, PageTestHelper.ReadAntiforgeryToken(html));
     }
 
     [Theory]
@@ -233,28 +224,31 @@ public partial class PasswordRecoveryPageTests
     }
 
     [Theory]
-    [DataInline]
-    public async Task Unmarked_Page_Should_Allow_Text_Body_And_Query_Capture(DrnTestContext context)
+    [DataInline("/HomeAnonymous", false)]
+    [DataInline("/User/ResetPassword", true)]
+    public async Task Routed_Page_Should_Control_Text_Body_And_Query_Capture(
+        DrnTestContext context, string viewPath, bool sensitive)
     {
         var application = await context.ApplicationContext.CreateApplicationAndBindDependenciesAsync<SampleProgram>();
         var route = application.Services.GetRequiredService<IEndpointAccessor>().Endpoints.OfType<RouteEndpoint>().First(endpoint =>
-            endpoint.Metadata.GetMetadata<PageActionDescriptor>()?.ViewEnginePath == "/HomeAnonymous");
+            endpoint.Metadata.GetMetadata<PageActionDescriptor>()?.ViewEnginePath == viewPath);
         using var scope = application.Services.CreateScope();
         using var body = new MemoryStream("fixture"u8.ToArray());
         var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
         http.SetEndpoint(route);
-        http.Request.Path = "/";
+        http.Request.Path = "/" + route.RoutePattern.RawText!.TrimStart('/');
         http.Request.QueryString = new QueryString("?page=1");
         http.Request.Method = HttpMethods.Post;
         http.Request.ContentType = "text/plain";
         http.Request.ContentLength = body.Length;
         http.Request.Body = body;
         var settings = application.Services.GetRequiredService<IAppSettings>();
-        RequestBufferingState.TryEnableBuffering(http, settings.Features).IsBuffered.Should().BeTrue();
+        RequestBufferingState.TryEnableBuffering(http, settings.Features).IsBuffered.Should().Be(!sensitive);
 
         var model = await scope.ServiceProvider.GetRequiredService<IExceptionUtils>().CreateErrorPageModelAsync(http, new InvalidOperationException("failure"));
-        model.RequestBody.Should().Be("fixture");
-        model.Query.QueryString.Should().Be("?page=1");
+        model.RequestBody.Should().Be(sensitive ? "[Request body omitted]" : "fixture");
+        model.Query.QueryString.Should().Be(sensitive ? string.Empty : "?page=1");
+        if (sensitive) model.Query.Queries.Should().BeEmpty();
     }
 
     private static string ReadLink(string html, string label) => WebUtility.HtmlDecode(

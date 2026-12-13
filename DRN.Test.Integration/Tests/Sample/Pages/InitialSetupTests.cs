@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
@@ -38,6 +39,8 @@ public class InitialSetupTests
             builder.ConfigureServices(services => PageTestHelper.AddStubEmailSender(services, sender)));
         await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
         using var client = app.CreateClient(new() { AllowAutoRedirect = false, BaseAddress = new Uri("https://localhost") });
+        var queue = app.Services.GetRequiredService<RegistrationEmailQueue>();
+        var initialSlots = queue.Requests.AvailableSlots;
         string previousConfirmation;
         ClaimsPrincipal previousPrincipal;
         using (var seed = app.Services.CreateScope())
@@ -71,9 +74,7 @@ public class InitialSetupTests
         {
             foreach (var email in new[] { "unrelated@example.test", credentials.EmailAddress })
             {
-                var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.System.Setup);
-                using var form = new FormUrlEncodedContent(new Dictionary<string, string> { ["Email"] = email, ["__RequestVerificationToken"] = token });
-                using var submitted = await client.PostAsync(Get.Page.System.Setup, form);
+                using var submitted = await PageTestHelper.PostFormAsync(client, Get.Page.System.Setup, new() { ["Email"] = email });
                 submitted.StatusCode.Should().Be(HttpStatusCode.SeeOther);
                 submitted.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Login);
                 using var acknowledgement = await client.GetAsync(submitted.Headers.Location);
@@ -99,14 +100,15 @@ public class InitialSetupTests
         (await manager.CountRecoveryCodesAsync(user)).Should().Be(alreadyConfirmed ? 1 : 0);
         (await manager.GetLoginsAsync(user)).Count.Should().Be(alreadyConfirmed ? 1 : 0);
         await AssertPreviousTicketsAsync(scope.ServiceProvider, previousPrincipal, alreadyConfirmed);
-        await PageTestHelper.DrainRegistrationEmailWorkerAsync(app.Services);
-        await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
         if (!alreadyConfirmed)
         {
+            await PageTestHelper.WaitForRegistrationEmailSlotsAsync(queue, initialSlots);
+            await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
             using var replay = await PageTestHelper.ConfirmEmailAsync(client, previousConfirmation);
             replay.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-            await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
         }
+        await PageTestHelper.DrainRegistrationEmailWorkerAsync(app.Services);
+        await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
     }
 
     private static async Task AssertPreviousTicketsAsync(IServiceProvider services, ClaimsPrincipal principal, bool stillCurrent)
@@ -172,14 +174,10 @@ public class InitialSetupTests
         if (configured && useCookies)
         {
             var page = requirePhone ? Get.Page.User.Register : Get.Page.System.Setup;
-            var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, page);
-            var fields = new Dictionary<string, string>
+            using var registered = await PageTestHelper.PostFormAsync(client, page, new()
             {
-                [requirePhone ? "Input.Email" : "Email"] = submittedEmail,
-                ["__RequestVerificationToken"] = token
-            };
-            using var form = new FormUrlEncodedContent(fields);
-            using var registered = await client.PostAsync(page, form);
+                [requirePhone ? "Input.Email" : "Email"] = submittedEmail
+            });
             registered.StatusCode.Should().Be(HttpStatusCode.SeeOther);
             registered.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Login);
         }

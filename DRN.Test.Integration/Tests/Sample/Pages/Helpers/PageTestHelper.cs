@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Xml.Linq;
 using DRN.Framework.Hosting.Identity;
@@ -66,6 +67,15 @@ internal static class PageTestHelper
         return $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}";
     }
 
+    internal static async Task WaitForRegistrationEmailSlotsAsync(RegistrationEmailQueue queue, int initialSlots)
+    {
+        var wait = Stopwatch.StartNew();
+        while (queue.Requests.AvailableSlots != initialSlots && wait.Elapsed < TimeSpan.FromSeconds(10))
+            await Task.Delay(25, TestContext.Current.CancellationToken);
+        queue.Requests.AvailableSlots.Should().Be(initialSlots, "pending messages coalesce until delivery releases its slot");
+        queue.Requests.CanEnqueue.Should().BeTrue();
+    }
+
     internal static async Task DrainRegistrationEmailWorkerAsync(IServiceProvider services)
     {
         services.GetRequiredService<RegistrationEmailQueue>().Requests.Complete();
@@ -73,11 +83,12 @@ internal static class PageTestHelper
         await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
     }
 
-    internal static async Task<HttpResponseMessage> PostFormAsync(HttpClient client, string path, Dictionary<string, string> fields)
+    internal static async Task<HttpResponseMessage> PostFormAsync(HttpClient client, string path, Dictionary<string, string> fields,
+        string? antiforgeryToken = null)
     {
         var values = new Dictionary<string, string>(fields)
         {
-            ["__RequestVerificationToken"] = await GetAntiforgeryTokenAsync(client, path)
+            ["__RequestVerificationToken"] = antiforgeryToken ?? await GetAntiforgeryTokenAsync(client, path)
         };
         using var form = new FormUrlEncodedContent(values);
         return await client.PostAsync(path, form);
@@ -129,17 +140,11 @@ internal static class PageTestHelper
     public static async Task<string> GetAntiforgeryTokenAsync(HttpClient client, string pagePath)
     {
         using var response = await client.GetAsync(pagePath);
-        var html = await response.Content.ReadAsStringAsync();
-        if (!response.IsSuccessStatusCode)
-        {
-            const int responseLimit = 4096;
-            var excerpt = html.Length <= responseLimit ? html : html[..responseLimit] + " [truncated]";
-            response.IsSuccessStatusCode.Should().BeTrue(
-                "GET {0} must succeed before extracting an antiforgery token, but returned HTTP {1} ({2}). Response: {3}",
-                response.RequestMessage?.RequestUri?.ToString() ?? pagePath,
-                (int)response.StatusCode, response.ReasonPhrase, excerpt);
-        }
-        return ReadAntiforgeryToken(html);
+        // Confirmation links and form bodies carry credentials.
+        response.IsSuccessStatusCode.Should().BeTrue(
+            "GET {0} must succeed before extracting an antiforgery token, but returned HTTP {1}",
+            response.RequestMessage?.RequestUri?.AbsolutePath, (int)response.StatusCode);
+        return ReadAntiforgeryToken(await response.Content.ReadAsStringAsync());
     }
 
     public static string ReadAntiforgeryToken(string html)
