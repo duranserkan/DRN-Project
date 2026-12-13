@@ -55,10 +55,7 @@ public class PostgresContextIsolated(DrnTestContext testContext)
     {
         var container = await StartAsync(settings);
         var dbContexts = PostgresContext.SetConnectionStrings(DrnTestContext, container);
-        var dbContext = Array.Find(dbContexts, d => d.GetType() == typeof(TContext));
-        ArgumentNullException.ThrowIfNull(dbContext);
-
-        await dbContext.Database.EnsureCreatedAsync();
+        await PostgresContext.EnsureDatabaseAsync(dbContexts, typeof(TContext));
 
         return container;
     }

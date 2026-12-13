@@ -1,4 +1,3 @@
-using System.Runtime.ExceptionServices;
 using DRN.Framework.EntityFramework;
 using DRN.Framework.EntityFramework.Context;
 using DRN.Framework.SharedKernel.Extensions;
@@ -15,19 +14,14 @@ namespace DRN.Framework.Testing.Contexts.Postgres;
 
 public class PostgresContext(DrnTestContext testContext)
 {
-    private static readonly SemaphoreSlim ContainerLock = new(1, 1);
-    private static readonly SemaphoreSlim MigrationLock = new(1, 1);
-    private static readonly List<Type> MigratedDbContextTypes = [with(capacity: 10)];
-
     public DrnTestContext DrnTestContext { get; } = testContext;
+    public PostgresSharedContext Shared { get; } = new(testContext);
     public PostgresContextIsolated Isolated { get; } = new(testContext);
 
-    public static Lazy<PostgreSqlContainer> Container { get; } = new(() => BuildContainer(PostgresContainerSettings));
-
+    public static Lazy<PostgreSqlContainer> Container => PostgresSharedContext.GetOrAdd(PostgresSharedContext.DefaultKey).Container;
 
     /// <summary>
-    /// Update before container creation. StartAsync and ApplyMigrationsAsync methods initialize the container.
-    /// Updated settings after the container initialized will not be reflected on container.
+    /// Configure the default shared container before its first use.
     /// </summary>
     public static PostgresContainerSettings PostgresContainerSettings { get; set; } = new();
 
@@ -49,81 +43,12 @@ public class PostgresContext(DrnTestContext testContext)
         return container;
     }
 
-    /// <summary>
-    ///  This is container instance is shared and Ryuk the Resource Reaper will remove it after all tests run
-    /// </summary>
-    public static async Task<PostgreSqlContainer> StartAsync()
-    {
-        await ContainerLock.WaitAsync();
-        try
-        {
-            if (Container.Value.StartedTime != default) 
-                return Container.Value;
-            
-            await Container.Value.StartAsync();
-            
-            return Container.Value;
-        }
-        finally
-        {
-            ContainerLock.Release();
-        }
-    }
+    /// <summary>Starts the default shared container for this test run.</summary>
+    public static Task<PostgreSqlContainer> StartAsync() =>
+        PostgresSharedContext.GetOrAdd(PostgresSharedContext.DefaultKey).StartAsync();
 
-    /// <summary>
-    ///  This is container instance is shared and Ryuk the Resource Reaper will remove it after all tests run
-    /// </summary>
-    public async Task<PostgreSqlContainer> ApplyMigrationsAsync()
-    {
-        var container = await StartAsync();
-
-        await MigrationLock.WaitAsync();
-        try
-        {
-            Exception? migrationException = null;
-            try
-            {
-                var dbContexts = SetConnectionStrings(DrnTestContext, container);
-                var toBeMigratedDbContextTypes = dbContexts.Select(x => x.GetType()).Except(MigratedDbContextTypes).ToArray();
-                var toBeMigratedDbContexts = dbContexts.Where(dbContext => toBeMigratedDbContextTypes.Contains(dbContext.GetType())).ToArray();
-
-                foreach (var toBeMigratedDbContext in toBeMigratedDbContexts)
-                    await toBeMigratedDbContext.Database.MigrateAsync();
-
-                MigratedDbContextTypes.AddRange(toBeMigratedDbContextTypes);
-            }
-            catch (Exception ex)
-            {
-                migrationException = ex;
-            }
-
-            Exception? disposalException = null;
-            try
-            {
-                // Migration DbContexts belong to a temporary provider. Do not retain it alongside the test host.
-                await DrnTestContext.DisposeOwnedServiceProviderAsync();
-            }
-            catch (Exception ex)
-            {
-                disposalException = ex;
-            }
-
-            if (migrationException != null && disposalException != null)
-                throw new AggregateException(migrationException, disposalException);
-
-            if (migrationException != null)
-                ExceptionDispatchInfo.Capture(migrationException).Throw();
-
-            if (disposalException != null)
-                ExceptionDispatchInfo.Capture(disposalException).Throw();
-
-            return container;
-        }
-        finally
-        {
-            MigrationLock.Release();
-        }
-    }
+    /// <summary>Binds registered contexts to the default shared container and applies their migrations.</summary>
+    public Task<PostgreSqlContainer> ApplyMigrationsAsync() => Shared.ApplyMigrationsAsync(PostgresSharedContext.DefaultKey);
 
     public static DbContext[] SetConnectionStrings(DrnTestContext testContext, PostgreSqlContainer container)
     {
@@ -152,6 +77,13 @@ public class PostgresContext(DrnTestContext testContext)
         return dbContexts;
     }
 
+    internal static Task EnsureDatabaseAsync(DbContext[] dbContexts, Type contextType)
+    {
+        var dbContext = Array.Find(dbContexts, context => context.GetType() == contextType);
+        ArgumentNullException.ThrowIfNull(dbContext);
+
+        return dbContext.Database.EnsureCreatedAsync();
+    }
 
     public static DbContextCollection GetDbContextCollection(IServiceCollection serviceCollection)
     {

@@ -33,10 +33,11 @@ public sealed class ContainerContext(DrnTestContext testContext) : IDisposable
         }
     }
 
-    public async Task BindExternalDependenciesAsync()
-    {
-        await TestContext.ContainerContext.Postgres.ApplyMigrationsAsync();
-    }
+    public Task BindExternalDependenciesAsync() => Postgres.ApplyMigrationsAsync();
+
+    /// <summary>Bind registered database contexts to a shared PostgreSQL container for this test run.</summary>
+    public Task BindExternalDependenciesAsync(string postgresKey, PostgresContainerSettings? settings = null) =>
+        Postgres.Shared.ApplyMigrationsAsync(postgresKey, settings);
 
     public void Dispose()
     {

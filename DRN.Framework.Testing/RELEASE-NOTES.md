@@ -10,6 +10,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### New Features
 
+- Share a PostgreSQL container across tests with `ContainerContext.Postgres.Shared.ApplyMigrationsAsync("orders")` or `ContainerContext.BindExternalDependenciesAsync("orders")`. Each key keeps its container and migration history for the test run. Existing calls use `PostgresSharedContext.DefaultKey`.
 - Start an isolated Mailpit inbox with `ContainerContext.Mailpit.StartAsync()`. Use `WaitForMessageAsync` to wait for delivery, then read or clear messages. Development hosts can reuse an inbox through `LaunchExternalDependenciesAsync`.
 
 ### Changed

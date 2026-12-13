@@ -204,7 +204,24 @@ Numeric Source-Known IDs can be negative. Their sign does not indicate validity.
 
 Register the application's infrastructure module before binding. Discovery selects registered `DbContext` service types marked with `DrnContextServiceRegistrationAttribute`. Inheriting from `DrnContext` alone does not register a context for discovery.
 
-Binding starts the shared PostgreSQL container on demand and injects named connection strings. Shared migrations run once per discovered context type. Each binding refreshes the connection strings and disables Npgsql pooling so closed operations release physical sessions.
+Binding starts PostgreSQL on demand and injects named connection strings. Each binding refreshes the connection strings and disables Npgsql pooling so closed operations release physical sessions.
+
+#### Share a container by key
+
+Use the same key in tests that should share a database. Each nonblank, case-sensitive key gets one container per test process. Disposing a `DrnTestContext` leaves shared containers running until the test run ends. Let Testcontainers clean them up. Use [isolated containers](#isolated-containers) when each test needs a fresh database.
+
+```csharp
+context.ServiceCollection.AddSampleInfraServices();
+var postgres = context.ContainerContext.Postgres;
+var container = await postgres.Shared.ApplyMigrationsAsync("orders");
+var qaContext = context.GetRequiredService<QAContext>();
+```
+
+- `Postgres.Shared.StartAsync("orders")` starts or retrieves the container without binding any contexts.
+- `Postgres.Shared.ApplyMigrationsAsync("orders")` and `ContainerContext.BindExternalDependenciesAsync("orders")` bind the current test. Migrations run once per registered context type per key, even when tests bind concurrently.
+- `Postgres.Shared.EnsureDatabaseAsync<QAContext>("qa-prototype")` creates a schema without migrations. Reserve a separate key for [one prototype context](#rapid-prototyping-no-migrations).
+
+The existing `PostgresContext.Container`, `PostgresContext.StartAsync()`, `Postgres.ApplyMigrationsAsync()` and parameterless binding use `PostgresSharedContext.DefaultKey` (`"default"`).
 
 ### RabbitMQ Container
 
@@ -242,8 +259,9 @@ await inbox.ClearAsync();
 
 ### Advanced Container Configuration
 
-For per-test customization, pass `PostgresContainerSettings` to an isolated container. Set
-`PostgresContext.PostgresContainerSettings` only for a process-wide shared default, before the shared container is first initialized.
+Set `PostgresContext.PostgresContainerSettings` before the default shared container is initialized. Other keys use fresh `PostgresContainerSettings` defaults. To customize a key, pass settings on first use, for example `await postgres.Shared.StartAsync("orders", new PostgresContainerSettings { Database = "orders" })`. Later calls reuse the original settings. Named containers require `Reuse = false` so Docker cannot reuse them across test runs.
+
+For per-test customization, pass `PostgresContainerSettings` to an isolated container.
 
 ```csharp
 [Theory]
@@ -301,7 +319,7 @@ or infrastructure module, then use `EnsureDatabaseAsync` to create the schema di
 - **In-Memory Routing**: `ApplicationContextRouterHandler` routes outbound calls made through the configured `IInternalRequest`, `IExternalRequest`, and `IHttpClientFactory` handlers. Requests with no matching route throw `InvalidOperationException`.
 - **Custom DNS & Aliases**: Use `CreateClientForServiceAsync<TProgram>("service-alias")` or `ApplicationContext.MapAddress<TProgram>("service-alias")` for custom service routing.
 - **HTTPS Client Option**: `CreateClientAsync<TProgram>` has one signature with an optional first parameter, `bool https = false`. Use `https: true` for `https://localhost`; omitted or false defaults to `http://localhost`. Explicit `clientOptions` take precedence over the flag and remain unchanged. Use named arguments when supplying `outputHelper`, `clientOptions`, or `additionalAddresses` without the flag.
-- **Automatic binding** runs `ContainerContext.BindExternalDependenciesAsync()` in both `CreateClientAsync<TProgram>()` and `CreateApplicationAndBindDependenciesAsync<TProgram>()`. It starts shared PostgreSQL before [discovering contexts to migrate](#postgresql-container). For manual binding, call `CreateApplication<TProgram>()` first, then `await context.ContainerContext.BindExternalDependenciesAsync();` before creating the client.
+- **Automatic binding** runs `ContainerContext.BindExternalDependenciesAsync()` in both `CreateClientAsync<TProgram>()` and `CreateApplicationAndBindDependenciesAsync<TProgram>()`. It starts the default shared PostgreSQL container before [discovering contexts to migrate](#postgresql-container). To [select a key](#share-a-container-by-key), call `CreateApplication<TProgram>()` first, then `await context.ContainerContext.BindExternalDependenciesAsync("orders");` before creating the client from that factory.
 - **Test Output Logging**: Captures application lifecycle logs only when a debugger is attached and `Xunit.TestContext.Current.TestOutputHelper` is available.
 - **Environment Isolation**: `TestEnvironment.DrnTestContextEnabled = true` prevents local development provisioning during integration tests.
 

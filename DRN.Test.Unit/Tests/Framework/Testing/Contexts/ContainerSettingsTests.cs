@@ -120,6 +120,39 @@ public class ContainerSettingsTests
     }
 
     [Fact]
+    public void Shared_Postgres_Should_Resolve_One_Lazy_Container_Per_Case_Sensitive_Key()
+    {
+        var defaultContainer = PostgresSharedContext.GetOrAdd(PostgresSharedContext.DefaultKey).Container;
+        var named = PostgresSharedContext.GetOrAdd("orders").Container;
+
+        defaultContainer.Should().BeSameAs(PostgresContext.Container);
+        named.Should().NotBeSameAs(defaultContainer);
+        named.Should().BeSameAs(PostgresSharedContext.GetOrAdd("orders").Container);
+        named.Should().NotBeSameAs(PostgresSharedContext.GetOrAdd("Orders").Container);
+        named.IsValueCreated.Should().BeFalse();
+    }
+
+    [Theory]
+    [DataInlineUnit((string?)null)]
+    [DataInlineUnit("")]
+    [DataInlineUnit(" \t")]
+    public void Shared_Postgres_Should_Reject_Blank_Keys(string? key)
+    {
+        var resolve = () => PostgresSharedContext.GetOrAdd(key!);
+
+        resolve.Should().Throw<ArgumentException>().WithParameterName("key");
+    }
+
+    [Fact]
+    public void Named_Postgres_Should_Reject_Docker_Reuse_Across_Test_Runs()
+    {
+        var settings = new PostgresContainerSettings { Reuse = true };
+        var resolve = () => PostgresSharedContext.GetOrAdd("reusable", settings);
+
+        resolve.Should().Throw<ArgumentException>().WithParameterName("settings");
+    }
+
+    [Fact]
     public void PostgresContainerSettings_GetImageTag_Should_Pin_Default_Image_By_Digest()
     {
         var image = new PostgresContainerSettings().GetImageTag();
