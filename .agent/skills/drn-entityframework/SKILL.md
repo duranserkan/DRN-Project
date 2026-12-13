@@ -65,7 +65,7 @@ Concurrent ID generators in the same partition need distinct `AppInstanceId` val
 | Production or Staging | Explicit `ConnectionStrings:{ContextName}`. Development keys are ignored. |
 | Local Development with Testcontainers | Enable `LaunchExternalDependencies` and invoke the launch hook. `PostgresContainerSettings` supplies container settings. |
 | Containerized Development | `DrnContextDevelopmentConnection` builds the connection from `postgres-password` and `DrnContext_Dev*` settings. |
-| Integration tests | Bind `ContainerContext.Postgres` to the test application. Start RabbitMQ explicitly when needed. |
+| Integration tests | Choose a [default, keyed or isolated PostgreSQL container](../drn-testing/SKILL.md#postgresql-containers). Use `Postgres.Shared.ApplyMigrationsAsync(key)` for a test group. Start RabbitMQ explicitly when needed. |
 
 In Development, an explicit named connection takes precedence. Without a named connection or development password, resolution fails.
 

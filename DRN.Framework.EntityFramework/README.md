@@ -1095,6 +1095,8 @@ public async Task Integration_Test(DrnTestContext context)
 }
 ```
 
+The example uses the default shared database. To share a separate database within a test group, replace the migration call with `await context.ContainerContext.Postgres.Shared.ApplyMigrationsAsync("orders");`. See the [Testing guide to default, keyed and isolated PostgreSQL containers](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Testing/README.md#postgresql-container).
+
 Container connections are injected automatically. These tests use [PostgresContainerSettings](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Testing/Contexts/Postgres/PostgresContainerSettings.cs), not `DrnContext_Dev*` settings. See [Seeding](#seeding) for helper callbacks and the shared migration skip behavior.
 
 ---
