@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Logging;
+using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Identity;
@@ -13,6 +14,7 @@ namespace DRN.Framework.Hosting.Identity;
 
 /// <summary>Razor Page for completing a pending Identity sign-in with an authenticator or recovery code.</summary>
 [Authorize(IdentityMfaPolicy.Challenge)]
+[SensitiveRequestBody]
 [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
 public abstract class LoginWith2FaPageModel<TUser>(SignInManager<TUser> signInManager) : PageModel where TUser : class
 {
@@ -63,11 +65,12 @@ public abstract class LoginWith2FaPageModel<TUser>(SignInManager<TUser> signInMa
             return Forbid(IdentityConstants.ApplicationScheme);
         }
 
-        if (!ModelState.IsValid)
+        var malformedAuthenticator = !Login2FaModel.UseRecoveryCode && !string.IsNullOrEmpty(Login2FaModel.TwoFactorCode) &&
+                                     Login2FaModel.TwoFactorCode.Length is < 6 or > 64;
+        if (!ModelState.IsValid && !malformedAuthenticator)
             return Page();
 
         var result = await VerifyCodeAsync();
-        if (result == null) return Page();
         if (result.Succeeded)
         {
             OnChallengeEnded();
@@ -82,21 +85,13 @@ public abstract class LoginWith2FaPageModel<TUser>(SignInManager<TUser> signInMa
         return await HandleFailureAsync(pendingUser, result);
     }
 
-    private async Task<IdentitySignInResult?> VerifyCodeAsync()
+    private async Task<IdentitySignInResult> VerifyCodeAsync()
     {
         if (Login2FaModel.UseRecoveryCode)
             return await signInManager.TwoFactorRecoveryCodeSignInAsync(Login2FaModel.TwoFactorCode.Trim());
 
-        var authenticatorCode = IdentityMfaPolicy.NormalizeAuthenticatorCode(Login2FaModel.TwoFactorCode);
-        if (authenticatorCode.Length != 6 || !authenticatorCode.All(char.IsAsciiLetterOrDigit))
-        {
-            ModelState.AddModelError($"{nameof(Login2FaModel)}.{nameof(Login2FaModel.TwoFactorCode)}",
-                "Enter a 6-character authenticator code, or select \"Use a recovery code\".");
-            return null;
-        }
-
-        return await signInManager.TwoFactorAuthenticatorSignInAsync(
-            authenticatorCode, Login2FaModel.RememberMe, rememberClient: false);
+        return await DrnAuthenticatorTokenProvider<TUser>.SignInAsync(
+            signInManager, Login2FaModel.TwoFactorCode, Login2FaModel.RememberMe, rememberClient: false);
     }
 
     private async Task<IActionResult> HandleFailureAsync(TUser pendingUser, IdentitySignInResult result)

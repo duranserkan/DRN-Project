@@ -5,6 +5,7 @@ using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Hosting.Logging;
+using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.BearerToken;
@@ -37,6 +38,7 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
     private AuthenticationClaimConfig ClaimConfig => HttpContext.RequestServices.GetService<AuthenticationClaimConfig>() ?? AuthenticationClaimConfig.Default;
 
     [HttpPost(nameof(Login))]
+    [SensitiveRequestBody]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(AccessTokenResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
@@ -127,7 +129,8 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
         if (!string.IsNullOrEmpty(login.TwoFactorCode))
         {
             stage = "Authenticator";
-            result = await manager.TwoFactorAuthenticatorSignInAsync(login.TwoFactorCode, isPersistent, rememberClient: !enforceMfa && isPersistent);
+            result = await DrnAuthenticatorTokenProvider<TUser>.SignInAsync(manager, login.TwoFactorCode, isPersistent,
+                rememberClient: !enforceMfa && isPersistent);
         }
         else if (login.TwoFactorRecoveryCode is { Length: > 0 and <= IdentityLoginDefaults.MaxRecoveryCodeLength } code)
         {

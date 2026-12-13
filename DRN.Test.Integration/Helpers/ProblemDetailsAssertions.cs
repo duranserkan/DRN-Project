@@ -4,6 +4,12 @@ namespace DRN.Test.Integration.Helpers;
 
 internal static class ProblemDetailsAssertions
 {
+    internal static async Task AssertValidationErrorAsync(HttpResponseMessage response, string key)
+    {
+        using var problem = await ReadProblemAsync(response, 400);
+        problem.RootElement.GetProperty("errors").GetProperty(key).GetArrayLength().Should().BeGreaterThan(0);
+    }
+
     // The caller owns the returned document. The default instance excludes request queries.
     internal static async Task<JsonDocument> ReadProblemAsync(HttpResponseMessage response, int status, string? expectedInstance = null)
     {

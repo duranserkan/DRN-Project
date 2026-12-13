@@ -102,7 +102,11 @@ internal sealed class MfaPipelineTestAuthHandler(
                 claims.Add(new Claim(MfaPipelineTestValues.MfaClaimType, MfaPipelineTestValues.MfaClaimValue));
                 break;
             case MfaPipelineTestValues.ConflictingSubjectCredential:
-                claims.Add(new Claim(AuthClaimTypes.Subject, "different-user"));
+                claims.Add(new Claim(MfaPipelineTestValues.SubjectClaimType, "different-user"));
+                claims.Add(new Claim(MfaPipelineTestValues.MfaClaimType, MfaPipelineTestValues.MfaClaimValue));
+                break;
+            case MfaPipelineTestValues.CompletedWithoutRoleCredential:
+                claims.RemoveAll(claim => claim.Type == ClaimTypes.Role);
                 claims.Add(new Claim(MfaPipelineTestValues.MfaClaimType, MfaPipelineTestValues.MfaClaimValue));
                 break;
             case MfaPipelineTestValues.CompletedCredential:
@@ -150,4 +154,5 @@ public static class MfaPipelineTestValues
     public const string SetupCredential = "setup";
     public const string SetupAndCompletedCredential = "setup-and-completed";
     public const string CompletedCredential = "completed";
+    public const string CompletedWithoutRoleCredential = "completed-without-role";
 }

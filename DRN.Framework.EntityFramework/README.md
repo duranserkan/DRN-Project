@@ -346,6 +346,12 @@ services.AddIdentityCore<AppUser>()
 
 Registration replaces the default EF user store and preserves custom stores. DRN stores implement `IStagedIdentityStore<TUser>` for atomic account and token updates. They encrypt authenticator keys and hash recovery codes.
 
+Both protected stores implement `IIdentityAttemptStore<TUser>`. Use the scoped store and a clean relational context without an ambient or enclosing transaction. PostgreSQL serializes attempts for the same account. Avoid unrelated work inside verification. Each account uses at most one replay marker in `user_tokens` under provider `DRN.Identity` and name `AuthenticatorSteps`. It tracks spent time steps and contains no codes. Re-encrypting the same secret preserves spent steps, including changes to Base32 case or padding. Rotating the secret clears the marker in the same save. Keep this row with the account during backups and replication.
+
+With `EnableRetryOnFailure()`, EF can retry transaction setup and account locking. Once verification starts, DRN never repeats the decision automatically. If commit confirmation is lost, the operation may have taken effect. Check account status before retrying with a fresh code.
+
+Sample and Nexus need no extra migration for replay protection on the existing Identity schema. Use one writable Identity database per application across all its instances. Keep clocks synchronized and the application seed stable. Drain every old instance and wait at least 150 seconds plus maximum clock skew after the last old verification before opening traffic. Apply the same wait after a restore that loses recent markers. Mixed deployments and rollback to a stateless verifier cannot guarantee single use. Verify authenticator access and account lockout eligibility before upgrading.
+
 Standalone hosts must register `IAppSecuritySettings`. Keep `DrnAppFeatures:SeedKey` private, stable and identical across processes. Changing it invalidates protected keys and codes.
 
 When upgrading, verify access to an authenticator first. Existing authenticator keys remain readable. Plaintext recovery codes no longer work or count toward the remaining total. Generate new codes after the upgrade.

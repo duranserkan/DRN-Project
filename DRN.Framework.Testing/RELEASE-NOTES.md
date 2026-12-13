@@ -17,6 +17,10 @@ Not every version includes changes, features or bug fixes. This project can incr
 - RabbitMQ now defaults to `4.4.1-management-alpine`.
 - Blank image names and tags use the defaults in effect when you created the settings. PostgreSQL clones retain the original image pin. Invalid digests fail before launch.
 
+### Bug Fixes
+
+- Isolated PostgreSQL startup retries once when Docker assigns a busy host port to an unnamed, non-reusable container.
+
 ## Version 0.10.0
 
 ### Breaking Changes

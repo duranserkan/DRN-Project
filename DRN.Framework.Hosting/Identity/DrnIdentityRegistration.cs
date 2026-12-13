@@ -49,6 +49,8 @@ public static class DrnIdentityRegistration
         where TUser : class, new() where TSignInManager : DrnSignInManager<TUser>
     {
         services.AddAntiforgery();
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddScoped<DrnAuthenticatorTokenProvider<TUser>>();
         services.AddIdentityApiEndpoints<TUser>(options =>
         {
             options.User.RequireUniqueEmail = true;
@@ -65,6 +67,18 @@ public static class DrnIdentityRegistration
         services.AddOptions<IdentityOptions>()
             .Configure<IOptions<DrnIdentityOptions>>((options, drnOptions) => drnOptions.Value.ConfigureIdentity?.Invoke(options))
             .PostConfigure<AuthenticationClaimConfig>(DrnSecurityConfigurator.ConfigureIdentityClaims)
+            .PostConfigure(options =>
+            {
+                var name = options.Tokens.AuthenticatorTokenProvider;
+                if (name != TokenOptions.DefaultAuthenticatorProvider && options.Tokens.ProviderMap.ContainsKey(name))
+                    throw new InvalidOperationException("The authenticator provider name is already in use.");
+                var provider = new TokenProviderDescriptor(typeof(DrnAuthenticatorTokenProvider<TUser>));
+                options.Tokens.ProviderMap[TokenOptions.DefaultAuthenticatorProvider] = provider;
+                options.Tokens.ProviderMap[name] = provider;
+            })
+            .Validate(DrnAuthenticatorTokenProvider<TUser>.IsConfigured, "DRN Identity requires single-use authenticator verification.")
+            .Validate(options => options.Lockout.MaxFailedAccessAttempts > 0 && options.Lockout.DefaultLockoutTimeSpan > TimeSpan.Zero,
+                "DRN Identity requires a positive lockout threshold and duration.")
             .Validate(options => options.User.RequireUniqueEmail, "DRN Identity requires unique email addresses for sign-in.")
             .ValidateOnStart();
         services.AddOptions<SecurityStampValidatorOptions>()

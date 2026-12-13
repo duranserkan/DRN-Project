@@ -824,6 +824,8 @@ ScopeContext.Data.SetParameter("page-size", 50);
 
 Verification is stateless: callers must enforce atomic per-account replay protection and attempt limits before accepting authentication. Bounded clock drift does not prevent code reuse. The utility does not issue MFA claims. See [TotpUtils.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Auth/MFA/TotpUtils.cs) for parameter validation details.
 
+Use DRN Identity for interactive verification. It uses the Identity two-step drift allowance and consumes a valid code once across all operations. A custom `IIdentityAttemptStore<TUser>` must serialize attempts for the same account, refresh account and factor data, reject changed credentials and commit before returning success. Invoke the verification callback at most once. Roll back and propagate callback exceptions, including failures after a save. Sign-in and factor changes own the transaction. Nested token verification for that user joins it. Reserve the `DRN.Identity` / `AuthenticatorSteps` token for spent steps. Preserve it when re-encrypting the same secret and remove it atomically when rotating the secret. Keep account lockout enabled. Both DRN protected EF stores implement this contract.
+
 ## Data Utilities
 
 ### App Data Roots (`IAppData`)

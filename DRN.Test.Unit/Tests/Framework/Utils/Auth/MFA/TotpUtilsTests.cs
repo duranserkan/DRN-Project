@@ -10,6 +10,62 @@ public class TotpUtilsTests
     //             https://www.rfc-editor.org/rfc/rfc4648.html#section-6
     private const string Rfc6238Sha1SharedKeyBase32 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
 
+    [Fact]
+    public void Replay_Window_Should_Keep_Counter_Positions_At_The_Epoch_And_The_Last_Timestamp()
+    {
+        var epoch = DateTimeOffset.UnixEpoch;
+        var code = TotpUtils.GenerateTotpCode(Rfc6238Sha1SharedKeyBase32, epoch);
+        AuthenticatorReplay.Consume(Rfc6238Sha1SharedKeyBase32, code, epoch, null).Should().Be("0:4");
+        AuthenticatorReplay.Consume(Rfc6238Sha1SharedKeyBase32, code, epoch.AddSeconds(60), "0:4").Should().BeNull();
+
+        var last = DateTimeOffset.MaxValue;
+        var finalCode = TotpUtils.GenerateTotpCode(Rfc6238Sha1SharedKeyBase32, last);
+        var marker = AuthenticatorReplay.Consume(Rfc6238Sha1SharedKeyBase32, finalCode, last, null);
+        marker.Should().NotBeNull();
+        AuthenticatorReplay.Consume(Rfc6238Sha1SharedKeyBase32, finalCode, last, marker).Should().BeNull();
+    }
+
+    [Fact]
+    public void Authenticator_Should_Spend_All_Five_Steps_Independently_And_Reject_Reuse_After_Window_Moves()
+    {
+        var now = DateTimeOffset.FromUnixTimeSeconds(1_111_111_109);
+        string? state = null;
+        foreach (var offset in new[] { 2, -2, 0, -1, 1 })
+        {
+            var code = TotpUtils.GenerateTotpCode(Rfc6238Sha1SharedKeyBase32, now.AddSeconds(offset * 30));
+            state = AuthenticatorReplay.Consume(Rfc6238Sha1SharedKeyBase32, code, now, state);
+            state.Should().NotBeNull();
+            AuthenticatorReplay.Consume(Rfc6238Sha1SharedKeyBase32, code, now, state).Should().BeNull();
+        }
+        var newest = TotpUtils.GenerateTotpCode(Rfc6238Sha1SharedKeyBase32, now.AddSeconds(60));
+        AuthenticatorReplay.Consume(Rfc6238Sha1SharedKeyBase32, newest, now.AddSeconds(30), state).Should().BeNull();
+        AuthenticatorReplay.Consume(Rfc6238Sha1SharedKeyBase32, newest, now.AddSeconds(120), state).Should().BeNull();
+        var next = TotpUtils.GenerateTotpCode(Rfc6238Sha1SharedKeyBase32, now.AddSeconds(90));
+        AuthenticatorReplay.Consume(Rfc6238Sha1SharedKeyBase32, next, now, state).Should().BeNull();
+        AuthenticatorReplay.Consume(Rfc6238Sha1SharedKeyBase32, next, now.AddSeconds(30), state).Should().NotBeNull();
+    }
+
+    [Theory]
+    [DataInlineUnit("")]
+    [DataInlineUnit("corrupt")]
+    [DataInlineUnit("37037036:0")]
+    [DataInlineUnit("37037036:32")]
+    [DataInlineUnit("37037037:1")]
+    public void Authenticator_Should_Reject_Corrupt_State_And_Clock_Rollback(string marker)
+    {
+        var now = DateTimeOffset.FromUnixTimeSeconds(1_111_111_109);
+        AuthenticatorReplay.Consume(Rfc6238Sha1SharedKeyBase32, "081804", now, null).Should().NotBeNull();
+        var consume = () => AuthenticatorReplay.Consume(Rfc6238Sha1SharedKeyBase32, "081804", now, marker);
+        consume.Should().Throw<InvalidOperationException>();
+    }
+
+    [Fact]
+    public void Authenticator_Should_Report_An_Unavailable_Clock_Before_The_Epoch()
+    {
+        var consume = () => AuthenticatorReplay.Consume(Rfc6238Sha1SharedKeyBase32, "081804", DateTimeOffset.UnixEpoch.AddTicks(-1), null);
+        consume.Should().Throw<InvalidOperationException>();
+    }
+
     [Theory]
     [DataInlineUnit(6, "081804")]
     [DataInlineUnit(7, "7081804")]

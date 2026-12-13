@@ -1,7 +1,7 @@
 ---
 name: drn-utils
 description: "DRN utilities for DI, configuration, scoped diagnostics, HTTP, Source-Known IDs, cancellation, and MFA."
-last-updated: 2026-12-12
+last-updated: 2026-12-13
 difficulty: intermediate
 ---
 
@@ -58,7 +58,7 @@ Set `NexusAppSettings:AppId` (0 to 127) and `AppInstanceId` (0 to 63) explicitly
 - `MfaFor.MfaCompleted` uses `MfaPrincipal.IsCompleted`. It rejects restricted states and requires a matching MFA claim. The default mapping permits one authenticated identity without a subject. Multiple authenticated identities must agree on subject and issuer. Check account evidence separately. See “MFA completion and assurance” in the Utils README.
 - `IsRecent` and `IsPhishingResistant` require a subject and evidence on the same identity from an explicitly trusted issuer. The default `auth_time` measures authentication age. For recent MFA, use a verified MFA timestamp. Map phishing resistance to a distinct assurance claim. [Hosting MFA](../drn-hosting/SKILL.md#security-features)
 - `[Singleton<IIdentityMfaSecretProtector>]` (`DrnIdentityMfaSecretProtector`) protects stored authenticator keys (`ae1:`, AES-256-GCM with `userId` AAD) and recovery codes (`mac1:`, length-framed BLAKE3 keyed MAC) using `IAppSecuritySettings` without requiring ASP.NET Core Data Protection. Keep `DrnAppFeatures:SeedKey` stable and identical across processes accessing the Identity database.
-- `TotpUtils` defaults to 6 digits, 30-second steps, and 1 step of drift. Verification is stateless, so callers must enforce atomic per-account replay protection and attempt limits.
+- `TotpUtils` defaults to 6 digits, 30-second steps and 1 step of drift. It is stateless. Interactive DRN Identity uses 2 steps of drift and `IIdentityAttemptStore<TUser>` for atomic single use and account limits. Use a controlled clock and distinct codes in tests.
 - Use stream hashing for large inputs, bounded stream reads (10 MB default), strict RFC 4648 `Base32Encoding`, `JpegValidator`, `Type.GetPropertiesOfType<T>`, and `Aes256` (safe for concurrent portable operations on .NET 11).
 - `RecurringAction` runs synchronous callbacks. Use `RecurringActionAsync` for async work with token-aware callbacks. `Stop()` requests cancellation without waiting, while async restart and disposal wait for active work.
 - Use `BoundedWorkQueue<T>` for on-demand background work with a limit on queued and active items. The Utils README covers deadlines, consumer shutdown, and draining.

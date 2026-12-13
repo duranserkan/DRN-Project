@@ -1,14 +1,20 @@
+using System.Data.Common;
 using System.Security.Claims;
 using DRN.Framework.EntityFramework.Context.Identity;
 using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Utils.Auth.MFA;
+using DRN.Framework.Utils.Logging;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
+using DRN.Test.Utils.Testing;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Sample.Domain.SampleIdentity.Users;
 using Sample.Hosted.Controllers.User;
 using Sample.Hosted.Pages.User.Management;
@@ -16,8 +22,99 @@ using Sample.Infra.Databases.SampleIdentity;
 
 namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 
-public class FactorManagementTests
+public partial class FactorManagementTests
 {
+    [Theory]
+    [DataInline("disable", false)]
+    [DataInline("reset", false)]
+    [DataInline("enroll", false)]
+    [DataInline("enroll", true)]
+    [DataInline("initial-codes", false)]
+    [DataInline("initial-codes", true)]
+    public async Task Failed_Factor_Write_After_Save_Should_Roll_Back_The_Entire_Attempt(
+        DrnTestContext context, string operation, bool browser)
+    {
+        var services = await CreateServicesAsync(context);
+        using var scope = services.CreateScope();
+        var provider = scope.ServiceProvider;
+        var users = provider.GetRequiredService<UserManager<SampleUser>>();
+        var database = provider.GetRequiredService<SampleIdentityContext>();
+        var store = (InterruptibleStore)provider.GetRequiredService<IUserStore<SampleUser>>();
+        var enrolled = operation is "disable" or "reset";
+        var (user, key) = await CreateSetupUserAsync(users);
+        string? saved = null;
+        if (enrolled)
+        {
+            (await users.SetTwoFactorEnabledAsync(user, true)).Succeeded.Should().BeTrue();
+            saved = (await users.GenerateNewTwoFactorRecoveryCodesAsync(user, 1))!.Single();
+        }
+        (await users.AccessFailedAsync(user)).Succeeded.Should().BeTrue();
+        var stamp = user.SecurityStamp;
+        var version = user.ConcurrencyStamp;
+        var controller = await CreateControllerAsync(provider, user);
+        var log = provider.GetRequiredService<IScopedLog>();
+        controller.HttpContext.Features.Set(log);
+        var codesStaged = false;
+        var failedAfterSave = false;
+        store.AfterCodes = () => codesStaged = true;
+        void FailAfterSave(object? sender, SavedChangesEventArgs args)
+        {
+            if (user.TwoFactorEnabled == enrolled || operation == "initial-codes" && !codesStaged) return;
+            failedAfterSave = true;
+            throw new DbUpdateConcurrencyException("Factor update failed after save.");
+        }
+
+        var proof = CurrentCode(services, key);
+        database.SavedChanges += FailAfterSave;
+        if (browser)
+        {
+            var page = CreateEnrollmentPage(controller, proof);
+            (await page.OnPostVerifyAsync()).Should().BeOfType<PageResult>();
+            page.ModelState.IsValid.Should().BeFalse();
+            page.SetupCompleted.Should().BeFalse();
+            page.HasRecoveryCodes.Should().BeFalse();
+        }
+        else
+        {
+            var request = new TwoFactorRequest
+            {
+                Enable = operation == "reset" ? null : !enrolled,
+                ResetSharedKey = operation == "reset", TwoFactorCode = proof, ForgetMachine = true
+            };
+            var result = await controller.TwoFactorAuth(request);
+            if (operation == "initial-codes")
+                AssertUnavailable(result);
+            else
+                result.Should().BeOfType<ValidationProblem>().Which.ProblemDetails.Errors
+                    .Should().ContainKey(users.ErrorDescriber.ConcurrencyFailure().Code);
+        }
+        database.SavedChanges -= FailAfterSave;
+        failedAfterSave.Should().BeTrue();
+        controller.User.Identity!.IsAuthenticated.Should().BeTrue();
+        controller.Response.Headers.SetCookie.ToString().Should().BeEmpty();
+        log.EventId.Should().Be(HostingLogEvents.IdentityFactorChanged.Id);
+        log.EventOutcome.Should().Be("failed");
+        log.EventReason.Should().Be(operation switch
+        {
+            "initial-codes" => "authenticator_verification_unavailable",
+            "enroll" => "authenticator_enrollment_write_failed",
+            _ => "authenticator_removal_write_failed"
+        });
+        (await database.SaveChangesAsync()).Should().Be(0);
+
+        using var verify = services.CreateScope();
+        var persisted = verify.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var account = (await persisted.FindByIdAsync(user.Id))!;
+        account.TwoFactorEnabled.Should().Be(enrolled);
+        account.SecurityStamp.Should().Be(stamp);
+        account.ConcurrencyStamp.Should().Be(version);
+        account.AccessFailedCount.Should().Be(1);
+        ((await persisted.GetAuthenticatorKeyAsync(account)) == key).Should().BeTrue();
+        (await persisted.GetAuthenticationTokenAsync(account, AuthenticatorReplay.Provider, AuthenticatorReplay.Name)).Should().BeNull();
+        (await persisted.CountRecoveryCodesAsync(account)).Should().Be(enrolled ? 1 : 0);
+        if (saved != null) (await persisted.RedeemTwoFactorRecoveryCodeAsync(account, saved)).Succeeded.Should().BeTrue();
+    }
+
     [Theory]
     [DataInline("after-key")]
     [DataInline("cancel-after-codes")]
@@ -34,19 +131,35 @@ public class FactorManagementTests
         var controller = await CreateControllerAsync(scope.ServiceProvider, user, cancellation.Token);
         var store = (InterruptibleStore)scope.ServiceProvider.GetRequiredService<IUserStore<SampleUser>>();
         var database = scope.ServiceProvider.GetRequiredService<SampleIdentityContext>();
-        static void InterruptSave(object? sender, Microsoft.EntityFrameworkCore.SavingChangesEventArgs args) => FailWrite();
+        var interrupted = false;
+        void Interrupt()
+        {
+            interrupted = true;
+            FailWrite();
+        }
+        void InterruptSave(object? sender, Microsoft.EntityFrameworkCore.SavingChangesEventArgs args)
+        {
+            if (!user.TwoFactorEnabled) Interrupt();
+        }
         if (interruption == "after-key")
-            store.AfterKey = FailWrite;
+            store.AfterKey = Interrupt;
         else if (interruption == "cancel-after-codes")
             store.AfterCodes = cancellation.Cancel;
         else
             database.SavingChanges += InterruptSave;
 
-        Func<Task> remove = () => controller.TwoFactorAuth(new TwoFactorRequest { Enable = false });
+        var request = new TwoFactorRequest { Enable = false, TwoFactorCode = CurrentCode(services, key) };
         if (interruption == "cancel-after-codes")
+        {
+            Func<Task> remove = () => controller.TwoFactorAuth(request);
             await remove.Should().ThrowAsync<OperationCanceledException>();
+            cancellation.IsCancellationRequested.Should().BeTrue();
+        }
         else
-            await remove.Should().ThrowAsync<InvalidOperationException>().WithMessage("Interrupted factor write.");
+        {
+            AssertUnavailable(await controller.TwoFactorAuth(request));
+            interrupted.Should().BeTrue();
+        }
 
         database.SavingChanges -= InterruptSave;
         (await database.SaveChangesAsync(CancellationToken.None)).Should().Be(0);
@@ -62,156 +175,61 @@ public class FactorManagementTests
     }
 
     [Theory]
-    [DataInline(false, false, false)]
-    [DataInline(true, false, false)]
-    [DataInline(false, true, false)]
-    [DataInline(true, true, false)]
-    [DataInline(true, true, true)]
-    public async Task Recovery_Code_Failure_Should_Keep_Enrollment_And_Previous_Codes(
-        DrnTestContext context, bool regenerate, bool browser, bool cancel)
+    [DataInline]
+    public async Task Stale_Setup_Scope_Cannot_Read_The_Key_After_Enrollment(DrnTestContext context)
     {
         var services = await CreateServicesAsync(context);
-        using var scope = services.CreateScope();
-        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        using var setup = services.CreateScope();
+        var users = setup.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var (user, _) = await CreateSetupUserAsync(users);
+        var stale = await CreateControllerAsync(setup.ServiceProvider, user);
+        using var enrollment = services.CreateScope();
+        var manager = enrollment.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var current = (await manager.FindByIdAsync(user.Id))!;
+        var key = (await manager.GetAuthenticatorKeyAsync(current))!;
+        var controller = await CreateControllerAsync(enrollment.ServiceProvider, current);
+        var enabled = await controller.TwoFactorAuth(new TwoFactorRequest { Enable = true, TwoFactorCode = CurrentCode(services, key) });
+        enabled.Should().BeOfType<Ok<TwoFactorResponse>>();
+        AssertUnavailable(await stale.TwoFactorAuth(new TwoFactorRequest()));
+    }
+
+    private static TestTimeProvider CreateClock() => new(DateTimeOffset.FromUnixTimeSeconds(1_800_000_000));
+
+    private static string CurrentCode(IServiceProvider services, string key) =>
+        TotpUtils.GenerateTotpCode(key, services.GetRequiredService<TimeProvider>().GetUtcNow());
+
+    private static async Task<(SampleUser User, string Key)> CreateSetupUserAsync(UserManager<SampleUser> users)
+    {
         var credentials = CredentialsProvider.GenerateCredentials();
         var user = await PageTestHelper.CreateConfirmedUserAsync(users, credentials.EmailAddress, credentials.Password);
         (await users.ResetAuthenticatorKeyAsync(user)).Succeeded.Should().BeTrue();
-        var key = (await users.GetAuthenticatorKeyAsync(user))!;
-        string? previousCode = null;
-        if (regenerate)
-        {
-            (await users.SetTwoFactorEnabledAsync(user, true)).Succeeded.Should().BeTrue();
-            previousCode = (await users.GenerateNewTwoFactorRecoveryCodesAsync(user, 1))!.Single();
-        }
-        var stamp = user.SecurityStamp;
-        var controller = await CreateControllerAsync(scope.ServiceProvider, user);
-        var store = (InterruptibleStore)scope.ServiceProvider.GetRequiredService<IUserStore<SampleUser>>();
-        var codesStaged = false;
-        store.AfterCodes = () =>
-        {
-            codesStaged = true;
-            if (cancel) throw new OperationCanceledException();
-            FailWrite();
-        };
-        if (browser)
-        {
-            var page = ActivatorUtilities.CreateInstance<EnableAuthenticator>(scope.ServiceProvider);
-            page.PageContext = new PageContext { HttpContext = controller.HttpContext };
-            page.QrCodeVerify = new QrCodeVerifyModel { Code = TotpUtils.GenerateTotpCode(key) };
-            if (cancel)
-            {
-                Func<Task> submit = () => page.OnPostVerifyAsync();
-                await submit.Should().ThrowAsync<OperationCanceledException>();
-            }
-            else
-            {
-                (await page.OnPostVerifyAsync()).Should().BeOfType<PageResult>();
-                page.SetupCompleted.Should().Be(!regenerate);
-                page.HasRecoveryCodes.Should().BeFalse();
-                page.ModelState.IsValid.Should().Be(!regenerate);
-                controller.User.Identity!.IsAuthenticated.Should().Be(regenerate);
-            }
-        }
-        else
-        {
-            var request = regenerate
-                ? new TwoFactorRequest { ResetRecoveryCodes = true }
-                : new TwoFactorRequest { Enable = true, TwoFactorCode = TotpUtils.GenerateTotpCode(key) };
-            var result = await controller.TwoFactorAuth(request);
-            if (regenerate)
-                result.Should().BeOfType<ValidationProblem>().Which.ProblemDetails.Errors.Should().ContainKey("RecoveryCodeGenerationFailed");
-            else
-            {
-                var response = result.Should().BeOfType<Ok<TwoFactorResponse>>().Which.Value!;
-                response.IsTwoFactorEnabled.Should().BeTrue();
-                response.RecoveryCodes.Should().BeNull();
-                response.RecoveryCodesLeft.Should().Be(0);
-            }
-        }
-        codesStaged.Should().BeTrue();
-        (await scope.ServiceProvider.GetRequiredService<SampleIdentityContext>().SaveChangesAsync()).Should().Be(0);
-        using var verify = services.CreateScope();
-        var persisted = verify.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
-        var account = (await persisted.FindByIdAsync(user.Id))!;
-        account.TwoFactorEnabled.Should().BeTrue();
-        (account.SecurityStamp != stamp).Should().Be(!regenerate);
-        (await persisted.GetAuthenticatorKeyAsync(account)).Should().Be(key);
-        (await persisted.CountRecoveryCodesAsync(account)).Should().Be(regenerate ? 1 : 0);
-        if (previousCode != null)
-            (await persisted.RedeemTwoFactorRecoveryCodeAsync(account, previousCode)).Succeeded.Should().BeTrue();
+        return (user, (await users.GetAuthenticatorKeyAsync(user))!);
     }
 
-    [Theory]
-    [DataInline]
-    public async Task Recovery_Code_Count_Failure_Should_Persist_Api_Enrollment_And_Keep_The_Previous_Code(DrnTestContext context)
+    private static EnableAuthenticator CreateEnrollmentPage(SampleIdentityManagementController controller, string proof)
     {
-        var services = await CreateServicesAsync(context);
-        using var scope = services.CreateScope();
-        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
-        var credentials = CredentialsProvider.GenerateCredentials();
-        var user = await PageTestHelper.CreateConfirmedUserAsync(users, credentials.EmailAddress, credentials.Password);
-        (await users.ResetAuthenticatorKeyAsync(user)).Succeeded.Should().BeTrue();
-        var key = (await users.GetAuthenticatorKeyAsync(user))!;
-        var previousCode = (await users.GenerateNewTwoFactorRecoveryCodesAsync(user, 1))!.Single();
-        var controller = await CreateControllerAsync(scope.ServiceProvider, user);
-        var store = (InterruptibleStore)scope.ServiceProvider.GetRequiredService<IUserStore<SampleUser>>();
-        store.BeforeCount = () => throw new InvalidOperationException("Recovery code count unavailable.");
-
-        var result = await controller.TwoFactorAuth(new TwoFactorRequest
-        {
-            Enable = true, TwoFactorCode = TotpUtils.GenerateTotpCode(key)
-        });
-
-        var response = result.Should().BeOfType<Ok<TwoFactorResponse>>().Which.Value!;
-        response.IsTwoFactorEnabled.Should().BeTrue();
-        response.RecoveryCodes.Should().BeNull();
-        response.RecoveryCodesLeft.Should().Be(0);
-        using var verify = services.CreateScope();
-        var persisted = verify.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
-        var account = (await persisted.FindByIdAsync(user.Id))!;
-        account.TwoFactorEnabled.Should().BeTrue();
-        (await persisted.CountRecoveryCodesAsync(account)).Should().Be(1);
-        (await persisted.RedeemTwoFactorRecoveryCodeAsync(account, previousCode)).Succeeded.Should().BeTrue();
+        var page = ActivatorUtilities.CreateInstance<EnableAuthenticator>(controller.HttpContext.RequestServices);
+        page.PageContext = new PageContext { HttpContext = controller.HttpContext };
+        page.QrCodeVerify = new QrCodeVerifyModel { Code = proof };
+        return page;
     }
 
-    [Theory]
-    [DataInline]
-    public async Task Concurrent_Disable_And_Reset_Should_Persist_Only_The_Winning_Key(DrnTestContext context)
-    {
-        using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
-        var services = context.ApplicationContext.GetCreatedApplication<SampleProgram>()!.Services;
-        using var first = services.CreateScope();
-        using var second = services.CreateScope();
-        var users = first.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
-        var (user, _, key) = await PageTestHelper.CreateMfaUserAsync(users);
-        var code = (await users.GenerateNewTwoFactorRecoveryCodesAsync(user, 1))!.Single();
-        var stamp = user.SecurityStamp;
-        // Both requests start from the same concurrency stamp in independent EF contexts.
-        var other = (await second.ServiceProvider.GetRequiredService<UserManager<SampleUser>>().FindByIdAsync(user.Id))!;
-        var disable = await CreateControllerAsync(first.ServiceProvider, user);
-        var reset = await CreateControllerAsync(second.ServiceProvider, other);
+    private static Task<IServiceProvider> CreateServicesAsync(DrnTestContext context) =>
+        CreateFactorServicesAsync(context, CreateClock(), roleless: false, interruptible: true);
 
-        var results = await Task.WhenAll(disable.TwoFactorAuth(new TwoFactorRequest { Enable = false }),
-            reset.TwoFactorAuth(new TwoFactorRequest { ResetSharedKey = true }));
-
-        var winner = results.OfType<Ok<TwoFactorResponse>>().Should().ContainSingle().Which.Value!;
-        var failure = results.OfType<ValidationProblem>().Should().ContainSingle().Which;
-        failure.ProblemDetails.Errors.Should().ContainKey(nameof(IdentityErrorDescriber.ConcurrencyFailure));
-        winner.SharedKey.Should().NotBeNullOrEmpty().And.NotBe(key);
-        using var verify = services.CreateScope();
-        var persisted = verify.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
-        var account = (await persisted.FindByIdAsync(user.Id))!;
-        account.TwoFactorEnabled.Should().BeFalse();
-        account.SecurityStamp.Should().NotBe(stamp);
-        (await persisted.GetAuthenticatorKeyAsync(account)).Should().Be(winner.SharedKey);
-        (await persisted.CountRecoveryCodesAsync(account)).Should().Be(0);
-        (await persisted.RedeemTwoFactorRecoveryCodeAsync(account, code)).Succeeded.Should().BeFalse();
-    }
-
-    private static async Task<IServiceProvider> CreateServicesAsync(DrnTestContext context)
+    private static async Task<IServiceProvider> CreateFactorServicesAsync(DrnTestContext context, TestTimeProvider clock,
+        bool roleless, bool interruptible = false, AttemptGate? gate = null)
     {
         var app = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
-            services.Replace(ServiceDescriptor.Scoped<IUserStore<SampleUser>, InterruptibleStore>())));
+        {
+            services.AddSingleton<TimeProvider>(clock);
+            gate?.Register(services);
+            if (interruptible)
+                services.Replace(ServiceDescriptor.Scoped<IUserStore<SampleUser>, InterruptibleStore>());
+            else if (roleless)
+                services.Replace(ServiceDescriptor.Scoped<IUserStore<SampleUser>,
+                    DrnProtectedUserOnlyStore<SampleUser, SampleIdentityContext, string>>());
+        }));
         await context.ContainerContext.BindExternalDependenciesAsync();
         return app.Services;
     }
@@ -229,19 +247,45 @@ public class FactorManagementTests
         return new SampleIdentityManagementController { ControllerContext = new ControllerContext { HttpContext = signIn.Context } };
     }
 
+    private static void AssertUnavailable(IResult result) =>
+        result.Should().BeOfType<StatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+
     private static void FailWrite() => throw new InvalidOperationException("Interrupted factor write.");
+
+    private sealed class TransactionTimeouts : DbTransactionInterceptor
+    {
+        internal bool BeforeStart { get; set; }
+        internal bool AfterCommit { get; set; }
+
+        public override ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(DbConnection connection,
+            TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result, CancellationToken cancellationToken = default)
+        {
+            if (!BeforeStart) return new(result);
+            BeforeStart = false;
+            throw new TimeoutException("Transaction setup timed out.");
+        }
+
+        public override Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData,
+            CancellationToken cancellationToken = default)
+        {
+            if (!AfterCommit) return Task.CompletedTask;
+            AfterCommit = false;
+            throw new TimeoutException("Commit acknowledgement was lost.");
+        }
+    }
 
     private sealed class InterruptibleStore(SampleIdentityContext context, IIdentityMfaSecretProtector protector)
         : DrnProtectedUserStore<SampleUser, IdentityRole, SampleIdentityContext, string>(context, protector)
     {
         internal Action? AfterKey { get; set; }
         internal Action? AfterCodes { get; set; }
-        internal Action? BeforeCount { get; set; }
+        internal Func<Task>? BeforeCountAsync { get; set; }
+        internal Func<Task>? AfterCodesAsync { get; set; }
 
-        public override Task<int> CountCodesAsync(SampleUser user, CancellationToken cancellationToken)
+        public override async Task<int> CountCodesAsync(SampleUser user, CancellationToken cancellationToken)
         {
-            BeforeCount?.Invoke();
-            return base.CountCodesAsync(user, cancellationToken);
+            if (BeforeCountAsync != null) await BeforeCountAsync();
+            return await base.CountCodesAsync(user, cancellationToken);
         }
 
         public override async Task SetAuthenticatorKeyAsync(SampleUser user, string key, CancellationToken cancellationToken)
@@ -254,6 +298,7 @@ public class FactorManagementTests
         {
             await base.ReplaceCodesAsync(user, recoveryCodes, cancellationToken);
             AfterCodes?.Invoke();
+            if (AfterCodesAsync != null) await AfterCodesAsync();
         }
     }
 }

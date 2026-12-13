@@ -13,11 +13,16 @@ public static class MfaPrincipal
     public static bool IsRestricted(ClaimsPrincipal? principal) =>
         HasState(principal, MfaClaimValues.MfaSetupRequired) || HasState(principal, MfaClaimValues.MfaInProgress);
 
-    public static bool IsCompleted(ClaimsPrincipal? principal, AuthenticationClaimConfig config)
+    public static bool IsCompleted(ClaimsPrincipal? principal, AuthenticationClaimConfig config) =>
+        IsCompleted(principal, config, out _);
+
+    internal static bool IsCompleted(ClaimsPrincipal? principal, AuthenticationClaimConfig config, out bool eligible)
     {
         ArgumentNullException.ThrowIfNull(config);
-        return principal != null && !IsRestricted(principal) && HasSingleAccount(principal, config) &&
-               principal.Identities.Any(identity => identity.IsAuthenticated && identity.Claims.Any(config.Mfa.Matches));
+        eligible = false;
+        if (principal == null || IsRestricted(principal) || !HasSingleAccount(principal, config)) return false;
+        eligible = true;
+        return principal.Identities.Any(identity => identity.IsAuthenticated && identity.Claims.Any(config.Mfa.Matches));
     }
 
     /// <summary>Checks completed MFA and recent authentication evidence from an explicitly trusted issuer.</summary>

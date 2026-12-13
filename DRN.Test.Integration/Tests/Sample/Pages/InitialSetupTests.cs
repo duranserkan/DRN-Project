@@ -2,7 +2,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
 using DRN.Framework.Hosting.Identity.Controllers;
-using DRN.Framework.Utils.Auth.MFA;
+using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.BearerToken;
@@ -133,6 +133,7 @@ public class InitialSetupTests
         context.AddToConfiguration("Identity:RequireConfirmedPhoneNumber", requirePhone.ToString());
         var credentials = CredentialsProvider.GenerateCredentials();
         context.AddToConfiguration("Identity:InitialSystemAdminEmail", configured ? $" {credentials.EmailAddress} " : "");
+        var clock = new MfaTestClock();
         var submittedEmail = configured ? credentials.EmailAddress.ToUpperInvariant() : credentials.EmailAddress;
         var sender = Substitute.For<IEmailSender<SampleUser>>();
         var confirmation = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -145,6 +146,7 @@ public class InitialSetupTests
             builder.ConfigureServices(services =>
             {
                 PageTestHelper.AddStubEmailSender(services, sender);
+                clock.Register(services);
                 if (useCookies)
                     services.PostConfigure<SecurityStampValidatorOptions>(options => options.ValidationInterval = TimeSpan.Zero);
             }));
@@ -225,21 +227,21 @@ public class InitialSetupTests
         factor.EnsureSuccessStatusCode();
         var key = (await factor.Content.ReadFromJsonAsync<TwoFactorResponse>())!.SharedKey;
         using var enrolled = await client.PostAsJsonAsync(factorUrl,
-            new TwoFactorRequest { Enable = true, TwoFactorCode = TotpUtils.GenerateTotpCode(key) });
+            new TwoFactorRequest { Enable = true, TwoFactorCode = clock.Next(key) });
         enrolled.EnsureSuccessStatusCode();
         client.DefaultRequestHeaders.Remove("RequestVerificationToken");
         var (_, otherCredentials, otherKey) = await PageTestHelper.CreateMfaUserAsync(users);
         using var other = app.CreateClient(new() { AllowAutoRedirect = false, BaseAddress = new Uri("https://localhost") });
         using var otherLogin = await other.PostAsJsonAsync(loginUrl, new LoginRequest
         {
-            Email = otherCredentials.EmailAddress, Password = otherCredentials.Password, TwoFactorCode = TotpUtils.GenerateTotpCode(otherKey)
+            Email = otherCredentials.EmailAddress, Password = otherCredentials.Password, TwoFactorCode = clock.Next(otherKey)
         });
         otherLogin.StatusCode.Should().Be(HttpStatusCode.OK);
         (await users.GetUsersInRoleAsync(UserRoles.SystemAdmin)).Should().BeEmpty();
 
         var mfaLogin = new LoginRequest
         {
-            Email = credentials.EmailAddress, Password = login.Password, TwoFactorCode = TotpUtils.GenerateTotpCode(key)
+            Email = credentials.EmailAddress, Password = login.Password, TwoFactorCode = clock.Next(key)
         };
         var finalLoginUrl = useCookies ? loginUrl : identity.LoginController.Login.RoutePattern!;
         using var signedIn = await client.PostAsJsonAsync(finalLoginUrl, mfaLogin);
@@ -257,7 +259,7 @@ public class InitialSetupTests
 
         using var laterSignIn = await client.PostAsJsonAsync(finalLoginUrl, new LoginRequest
         {
-            Email = credentials.EmailAddress, Password = login.Password, TwoFactorCode = TotpUtils.GenerateTotpCode(key)
+            Email = credentials.EmailAddress, Password = login.Password, TwoFactorCode = clock.Next(key)
         });
         laterSignIn.EnsureSuccessStatusCode();
         (await TicketHasAdminRoleAsync(laterSignIn, app.Services, useCookies)).Should().BeFalse();

@@ -2,6 +2,9 @@ using System.Buffers;
 
 namespace DRN.Framework.Hosting.Middlewares;
 
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
+internal sealed class SensitiveRequestBodyAttribute : Attribute;
+
 /// <summary>
 /// Manages request body buffering with a size gate to prevent memory/disk exhaustion.
 /// <list type="bullet">
@@ -38,7 +41,7 @@ public class RequestBufferingState
             ? features.MaxRequestBufferingSize
             : DefaultBufferSize;
 
-        if (features.DisableRequestBuffering)
+        if (features.DisableRequestBuffering || context.GetEndpoint()?.Metadata.GetMetadata<SensitiveRequestBodyAttribute>() != null)
         {
             var state = new RequestBufferingState { IsBuffered = false, IsDisabled = true, BufferSizeLimit = maxBufferSize };
             context.Items[Key] = state;
@@ -99,6 +102,10 @@ public class RequestBufferingState
     /// <param name="cancellationToken">The token that cancels the buffered body read.</param>
     public static async Task<string> ReadBodyAsync(HttpContext context, CancellationToken cancellationToken)
     {
+        // Routing may have selected the credential endpoint after buffering started.
+        if (context.GetEndpoint()?.Metadata.GetMetadata<SensitiveRequestBodyAttribute>() != null)
+            return "[Request body omitted]";
+
         if (!context.Items.TryGetValue(Key, out var obj) || obj is not RequestBufferingState state)
             return "[Request body not captured: buffering state not initialized]";
 

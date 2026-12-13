@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Identity;
+using DRN.Test.Integration.Helpers;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 using DRN.Test.Integration.Tests.Sample.Controller.Helpers;
 
@@ -11,12 +12,9 @@ public class ProfilePictureControllerTests
     public async Task Profile_Picture_Should_Return_Image_With_User_Id_And_Reject_No_User_Id_Route(DrnTestContext context)
     {
         var inbox = await context.ContainerContext.Mailpit.StartAsync();
-        var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
-        var identity = Get.Endpoint.User.Identity;
-        var endpoints = new AuthenticationEndpoints(inbox,
-            identity.LoginController.Login.RoutePattern!,
-            identity.RegisterController.Register.RoutePattern!,
-            identity.ManagementController.TwoFactorAuth.RoutePattern!, identity.PasswordController.Reset.RoutePattern!);
+        var clock = new MfaTestClock();
+        using var client = await clock.CreateClientAsync<SampleProgram>(context);
+        var endpoints = AuthenticationEndpoints.ForSample(inbox, clock);
         var currentCredentials = CredentialsProvider.GenerateCredentials();
         var currentUser = await AuthenticationHelper.AuthenticateClientAsync(client, currentCredentials, endpoints);
         using var scope = context.CreateScope();

@@ -110,9 +110,10 @@ public class RazorValidationTests
             "This email is already registered.", "Choose a longer password.");
     }
 
-    private static UserManager<SampleUser> CreateEnrollmentManager()
+    private static UserManager<SampleUser> CreateEnrollmentManager(IServiceCollection services)
     {
         var users = CreateUserManager();
+        services.AddSingleton<IUserStore<SampleUser>>(ConfigureFactorAttempts(users));
         users.SupportsUserTwoFactor.Returns(true);
         users.SupportsUserAuthenticatorKey.Returns(true);
         users.SupportsUserTwoFactorRecoveryCodes.Returns(true);
@@ -120,24 +121,37 @@ public class RazorValidationTests
         return users;
     }
 
-    [Theory]
-    [DataInlineUnit]
-    public async Task Rejected_Authenticator_Code_Should_Target_The_Field_Without_Changing_Mfa(DrnTestContextUnit services)
+    private static UserManager<SampleUser> CreateEnforcedEnrollmentManager(DrnTestContextUnit services)
     {
-        var claims = AuthenticationClaimConfig.Default;
-        services.ServiceCollection.AddSingleton(claims);
+        var users = CreateEnrollmentManager(services.ServiceCollection);
+        services.ServiceCollection.AddSingleton(AuthenticationClaimConfig.Default);
         services.ServiceCollection.AddSingleton(Options.Create(new AuthorizationOptions
         {
             DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
         }));
         ScopeContext.InitializeForTest(services);
-        using var users = CreateEnrollmentManager();
+        return users;
+    }
+
+    private static SignInManager<SampleUser> CreateEnrollmentSignInManager(UserManager<SampleUser> users)
+    {
         var signIn = CreateSignInManager(users);
+        signIn.CanSignInAsync(Arg.Any<SampleUser>()).Returns(true);
+        return signIn;
+    }
+
+    [Theory]
+    [DataInlineUnit]
+    public async Task Rejected_Authenticator_Code_Should_Target_The_Field_Without_Changing_Mfa(DrnTestContextUnit services)
+    {
+        var claims = AuthenticationClaimConfig.Default;
+        using var users = CreateEnforcedEnrollmentManager(services);
+        var signIn = CreateEnrollmentSignInManager(users);
         var user = new SampleUser { Id = "user", Email = "user@example.test" };
         users.GetUserAsync(Arg.Any<ClaimsPrincipal>()).Returns(user);
         users.GetTwoFactorEnabledAsync(user).Returns(false);
         users.GetAuthenticatorKeyAsync(user).Returns("abcdefghijklmnop");
-        users.VerifyTwoFactorTokenAsync(user, users.Options.Tokens.AuthenticatorTokenProvider, "123456").Returns(false);
+        users.VerifyTwoFactorTokenAsync(user, users.Options.Tokens.AuthenticatorTokenProvider, "123-456").Returns(false);
         var http = new DefaultHttpContext
         {
             RequestServices = services,
@@ -158,7 +172,7 @@ public class RazorValidationTests
         page.ModelState.Keys.Should().Equal("QrCodeVerify.Code");
         page.ModelState["QrCodeVerify.Code"]!.Errors.Should().ContainSingle()
             .Which.ErrorMessage.Should().Be("Verification code is invalid.");
-        await users.Received(1).VerifyTwoFactorTokenAsync(user, users.Options.Tokens.AuthenticatorTokenProvider, "123456");
+        await users.Received(1).VerifyTwoFactorTokenAsync(user, users.Options.Tokens.AuthenticatorTokenProvider, "123-456");
         await users.DidNotReceive().SetTwoFactorEnabledAsync(Arg.Any<SampleUser>(), Arg.Any<bool>());
         await users.DidNotReceive().GenerateNewTwoFactorRecoveryCodesAsync(Arg.Any<SampleUser>(), Arg.Any<int>());
         await signIn.DidNotReceive().SignOutAsync();
@@ -169,7 +183,9 @@ public class RazorValidationTests
     {
         var environment = Substitute.For<IHostEnvironment>();
         environment.ApplicationName.Returns("Standalone");
-        using var services = new ServiceCollection().AddSingleton(environment).BuildServiceProvider();
+        var registrations = new ServiceCollection().AddSingleton(environment);
+        using var users = CreateEnrollmentManager(registrations);
+        using var services = registrations.BuildServiceProvider();
         var claims = new AuthenticationClaimConfig { Subject = new("account-id") };
         var user = new SampleUser { Id = "user" };
         var http = new DefaultHttpContext
@@ -181,7 +197,6 @@ public class RazorValidationTests
                 new Claim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaSetupRequired)
             ], IdentityConstants.ApplicationScheme))
         };
-        using var users = CreateEnrollmentManager();
         users.Options.ClaimsIdentity.UserIdClaimType = claims.Subject.Type;
         users.GetUserAsync(http.User).Returns(user);
         users.GetUserNameAsync(user).Returns("account");
@@ -209,8 +224,8 @@ public class RazorValidationTests
         var claims = AuthenticationClaimConfig.Default;
         var enabled = scenario == "unsupported-replacement";
         var user = new SampleUser { Id = "user" };
-        using var users = CreateEnrollmentManager();
-        var manager = CreateSignInManager(users);
+        using var users = CreateEnrollmentManager(services.ServiceCollection);
+        var manager = CreateEnrollmentSignInManager(users);
         var principal = new ClaimsPrincipal(new ClaimsIdentity([
             new Claim(claims.Subject.Type, scenario == "mismatch" ? "another" : user.Id),
             enabled ? new Claim(claims.Mfa.ClaimType, claims.Mfa.ClaimValue) :
@@ -263,14 +278,8 @@ public class RazorValidationTests
         DrnTestContextUnit services, bool persisted, bool supportsEmail)
     {
         var claims = AuthenticationClaimConfig.Default;
-        services.ServiceCollection.AddSingleton(claims);
-        services.ServiceCollection.AddSingleton(Options.Create(new AuthorizationOptions
-        {
-            DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
-        }));
-        ScopeContext.InitializeForTest(services);
-        using var users = CreateEnrollmentManager();
-        var signIn = CreateSignInManager(users);
+        using var users = CreateEnforcedEnrollmentManager(services);
+        var signIn = CreateEnrollmentSignInManager(users);
         var user = new SampleUser { Id = "user", Email = "user@example.test" };
         users.GetUserAsync(Arg.Any<ClaimsPrincipal>()).Returns(user);
         users.GetTwoFactorEnabledAsync(user).Returns(false);
@@ -321,19 +330,13 @@ public class RazorValidationTests
     public async Task EnableAuthenticator_Should_Not_Generate_Recovery_Codes_Or_SignOut_When_Enable_Fails(DrnTestContextUnit services)
     {
         var claims = AuthenticationClaimConfig.Default;
-        services.ServiceCollection.AddSingleton(claims);
-        services.ServiceCollection.AddSingleton(Options.Create(new AuthorizationOptions
-        {
-            DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
-        }));
-        ScopeContext.InitializeForTest(services);
-        using var users = CreateEnrollmentManager();
-        var signIn = CreateSignInManager(users);
+        using var users = CreateEnforcedEnrollmentManager(services);
+        var signIn = CreateEnrollmentSignInManager(users);
         var user = new SampleUser { Id = "user", Email = "user@example.test" };
         users.GetUserAsync(Arg.Any<ClaimsPrincipal>()).Returns(user);
         users.GetTwoFactorEnabledAsync(user).Returns(false);
         users.GetAuthenticatorKeyAsync(user).Returns("abcdefghijklmnop");
-        users.VerifyTwoFactorTokenAsync(user, users.Options.Tokens.AuthenticatorTokenProvider, "123456").Returns(true);
+        users.VerifyTwoFactorTokenAsync(user, users.Options.Tokens.AuthenticatorTokenProvider, "123 456").Returns(true);
         users.SetTwoFactorEnabledAsync(user, true).Returns(IdentityResult.Failed(new IdentityError { Description = "Store update failed." }));
         var http = new DefaultHttpContext
         {
@@ -365,18 +368,12 @@ public class RazorValidationTests
         DrnTestContextUnit services)
     {
         var claims = AuthenticationClaimConfig.Default;
-        services.ServiceCollection.AddSingleton(claims);
-        services.ServiceCollection.AddSingleton(Options.Create(new AuthorizationOptions
-        {
-            DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
-        }));
-        ScopeContext.InitializeForTest(services);
-        using var users = CreateEnrollmentManager();
-        var signIn = CreateSignInManager(users);
+        using var users = CreateEnforcedEnrollmentManager(services);
+        var signIn = CreateEnrollmentSignInManager(users);
         var user = new SampleUser { Id = "user", Email = "user@example.test" };
         users.GetUserAsync(Arg.Any<ClaimsPrincipal>()).Returns(user);
         users.GetTwoFactorEnabledAsync(user).Returns(true);
-        users.VerifyTwoFactorTokenAsync(user, users.Options.Tokens.AuthenticatorTokenProvider, "123456").Returns(true);
+        users.VerifyTwoFactorTokenAsync(user, users.Options.Tokens.AuthenticatorTokenProvider, "123-456").Returns(true);
         users.GenerateNewTwoFactorRecoveryCodesAsync(user, 10).Returns(["aaaaa-bbbbb", "ccccc-ddddd"]);
         var http = new DefaultHttpContext
         {
@@ -417,14 +414,8 @@ public class RazorValidationTests
         DrnTestContextUnit services, bool nullResult)
     {
         var claims = AuthenticationClaimConfig.Default;
-        services.ServiceCollection.AddSingleton(claims);
-        services.ServiceCollection.AddSingleton(Options.Create(new AuthorizationOptions
-        {
-            DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
-        }));
-        ScopeContext.InitializeForTest(services);
-        using var users = CreateEnrollmentManager();
-        var signIn = CreateSignInManager(users);
+        using var users = CreateEnforcedEnrollmentManager(services);
+        var signIn = CreateEnrollmentSignInManager(users);
         var logger = Substitute.For<ILogger>();
         logger.IsEnabled(LogLevel.Warning).Returns(true);
         signIn.Logger = logger;
@@ -432,7 +423,7 @@ public class RazorValidationTests
         users.GetUserAsync(Arg.Any<ClaimsPrincipal>()).Returns(user);
         users.GetUserIdAsync(user).Returns(user.Id);
         users.GetTwoFactorEnabledAsync(user).Returns(true);
-        users.VerifyTwoFactorTokenAsync(user, users.Options.Tokens.AuthenticatorTokenProvider, "123456").Returns(true);
+        users.VerifyTwoFactorTokenAsync(user, users.Options.Tokens.AuthenticatorTokenProvider, "123-456").Returns(true);
         IEnumerable<string>? emptyResult = nullResult ? null : [];
         users.GenerateNewTwoFactorRecoveryCodesAsync(user, 10).Returns(emptyResult);
         using var settings = SettingsProvider.Development();
@@ -479,19 +470,13 @@ public class RazorValidationTests
         DrnTestContextUnit services)
     {
         var claims = AuthenticationClaimConfig.Default;
-        services.ServiceCollection.AddSingleton(claims);
-        services.ServiceCollection.AddSingleton(Options.Create(new AuthorizationOptions
-        {
-            DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
-        }));
-        ScopeContext.InitializeForTest(services);
-        using var users = CreateEnrollmentManager();
-        var signIn = CreateSignInManager(users);
+        using var users = CreateEnforcedEnrollmentManager(services);
+        var signIn = CreateEnrollmentSignInManager(users);
         var user = new SampleUser { Id = "user", Email = "user@example.test" };
         users.GetUserAsync(Arg.Any<ClaimsPrincipal>()).Returns(user);
         users.GetUserIdAsync(user).Returns(user.Id);
         users.GetTwoFactorEnabledAsync(user).Returns(false);
-        users.VerifyTwoFactorTokenAsync(user, users.Options.Tokens.AuthenticatorTokenProvider, "123456").Returns(true);
+        users.VerifyTwoFactorTokenAsync(user, users.Options.Tokens.AuthenticatorTokenProvider, "123-456").Returns(true);
         users.SetTwoFactorEnabledAsync(user, true).Returns(IdentityResult.Success);
         users.GenerateNewTwoFactorRecoveryCodesAsync(user, 10).Returns((IEnumerable<string>?)null);
         using var settings = SettingsProvider.Development();

@@ -5,7 +5,7 @@ using DRN.Framework.Testing.Contexts.Mailpit;
 using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.SharedKernel.Attributes;
-using DRN.Framework.Utils.Auth.MFA;
+using DRN.Test.Integration.Helpers;
 using Microsoft.AspNetCore.Authentication.BearerToken;
 using Microsoft.AspNetCore.Identity.Data;
 
@@ -75,7 +75,7 @@ public abstract class AuthenticationHelper
         twoFactorResponse.Should().NotBeNull();
         twoFactorResponse!.SharedKey.Should().NotBeNullOrWhiteSpace();
 
-        var twoFactorCode = TotpUtils.GenerateTotpCode(twoFactorResponse.SharedKey);
+        var twoFactorCode = endpoints.NextTotp(twoFactorResponse.SharedKey);
         var enableResponse = await client.PostAsJsonAsync(endpoints.TwoFactorAuthUrl, new TwoFactorRequest
         {
             Enable = true,
@@ -88,7 +88,7 @@ public abstract class AuthenticationHelper
         {
             Email = credentials.EmailAddress,
             Password = credentials.Password,
-            TwoFactorCode = TotpUtils.GenerateTotpCode(twoFactorResponse.SharedKey)
+            TwoFactorCode = endpoints.NextTotp(twoFactorResponse.SharedKey)
         });
         loginResponse.StatusCode.Should().Be(HttpStatusCode.OK);
 
@@ -138,4 +138,13 @@ public abstract class AuthenticationHelper
 
 public record AuthenticationEndpoints(MailpitInbox Inbox, string LoginUrl, string RegisterUrl,
     [property: Sensitive(false, Justification = "Two-factor authentication endpoint URL, not credential material.")] string TwoFactorAuthUrl,
-    string ResetUrl);
+    string ResetUrl, Func<string, string> NextTotp)
+{
+    internal static AuthenticationEndpoints ForSample(MailpitInbox inbox, MfaTestClock clock)
+    {
+        var identity = Get.Endpoint.User.Identity;
+        return new AuthenticationEndpoints(inbox, identity.LoginController.Login.RoutePattern!,
+            identity.RegisterController.Register.RoutePattern!, identity.ManagementController.TwoFactorAuth.RoutePattern!,
+            identity.PasswordController.Reset.RoutePattern!, clock.Next);
+    }
+}

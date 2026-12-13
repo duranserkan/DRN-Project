@@ -27,17 +27,26 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
 
     private readonly AsyncLocal<ClaimsPrincipal?> _refreshPrincipal = new();
     private readonly AsyncLocal<TUser?> _passwordChallengeUser = new();
+    private readonly AsyncLocal<TUser?> _partialPasswordCheck = new();
     private readonly AsyncLocal<PendingTwoFactorSignIn?> _twoFactorAttempt = new();
     private (TUser User, string? LoginProvider)? _pendingChallenge;
 
     private bool IsMfaEnforced => MfaAuthorization.IsMfaEnforced(
         Context.RequestServices.GetRequiredService<IOptions<AuthorizationOptions>>().Value);
 
+    private IIdentityAttemptStore<TUser>? AttemptStore =>
+        UserManager.ServiceProvider.GetService<IUserStore<TUser>>() as IIdentityAttemptStore<TUser>;
+
     public override Task<bool> IsTwoFactorClientRememberedAsync(TUser user) =>
         IsMfaEnforced ? Task.FromResult(false) : base.IsTwoFactorClientRememberedAsync(user);
 
-    public override Task RememberTwoFactorClientAsync(TUser user) =>
-        IsMfaEnforced ? Task.CompletedTask : base.RememberTwoFactorClientAsync(user);
+    public override Task RememberTwoFactorClientAsync(TUser user)
+    {
+        if (IsMfaEnforced) return Task.CompletedTask;
+        if (_twoFactorAttempt.Value is not { } attempt) return base.RememberTwoFactorClientAsync(user);
+        attempt.RememberClient = () => base.RememberTwoFactorClientAsync(user);
+        return Task.CompletedTask;
+    }
 
     public override async Task<SignInResult> PasswordSignInAsync(string userName, string password, bool isPersistent, bool lockoutOnFailure)
     {
@@ -51,27 +60,89 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
         return await PasswordSignInAsync(user, password, isPersistent, lockoutOnFailure);
     }
 
-    public override async Task<SignInResult> CheckPasswordSignInAsync(TUser user, string password, bool lockoutOnFailure)
+    public override Task<SignInResult> CheckPasswordSignInAsync(TUser user, string password, bool lockoutOnFailure) =>
+        RunAttemptAsync(user, "Password", async () =>
+        {
+            if (IsMfaEnforced) _partialPasswordCheck.Value = user;
+            try
+            {
+                return await base.CheckPasswordSignInAsync(user, password, lockoutOnFailure);
+            }
+            finally
+            {
+                _partialPasswordCheck.Value = null;
+            }
+        });
+
+    // Identity normally resets after a valid password for an unenrolled user. Under global
+    // MFA that password grants only setup access and must not replenish enrollment attempts.
+    protected override Task ResetLockout(TUser user) =>
+        ReferenceEquals(_partialPasswordCheck.Value, user) ? Task.CompletedTask : base.ResetLockout(user);
+
+    private async Task<SignInResult> RunAttemptAsync(TUser user, string stage, Func<Task<SignInResult>> attempt,
+        bool authenticator = false, Func<bool>? recoveryCodeRejected = null)
     {
-        var result = await base.CheckPasswordSignInAsync(user, password, lockoutOnFailure);
-        if (!result.Succeeded && !result.IsLockedOut)
-            await this.LogSignInResultFailureAsync(user, "Password", result);
+        SignInResult result;
+        var store = AttemptStore;
+        if (authenticator && (store == null || !UserManager.SupportsUserLockout ||
+            !DrnAuthenticatorTokenProvider<TUser>.IsConfigured(Options) ||
+            UserManager.ServiceProvider.GetService<DrnAuthenticatorTokenProvider<TUser>>()?.UsesStore(store) != true))
+            return await VerificationUnavailableAsync(user, stage);
+        if (store != null)
+        {
+            // Only the transaction owner may publish a sign-in or a challenge.
+            if (store.IsAttemptActive) return await VerificationUnavailableAsync(user, stage);
+            try
+            {
+                result = await store.ExecuteAttemptAsync(user, attempt, Context.RequestAborted);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return await VerificationUnavailableAsync(user, stage);
+            }
+        }
+        else
+            result = await attempt();
+
+        if (recoveryCodeRejected?.Invoke() == true) return await RecordRecoveryFailureAsync(user, result.IsLockedOut);
+        if (result.IsLockedOut && store != null) return await PublishLockoutAsync(user);
+        // A nontransactional recovery store reports its own write failures.
+        if (recoveryCodeRejected == null || result.IsNotAllowed)
+            await this.LogSignInResultFailureAsync(user, stage, result);
         return result;
+    }
+
+    private async Task<SignInResult> VerificationUnavailableAsync(TUser user, string stage)
+    {
+        // The in-memory failure count may reflect a write that just rolled back.
+        await this.LogSignInFailureWithCountAsync(user, stage, "verification_unavailable", null);
+        return SignInResult.Failed;
     }
 
     protected override async Task<SignInResult> SignInOrTwoFactorAsync(TUser user, bool isPersistent,
         string? loginProvider = null, bool bypassTwoFactor = false)
     {
         var enforcePasswordChallenge = loginProvider == null && !bypassTwoFactor && IsMfaEnforced;
-        if (enforcePasswordChallenge && !await IsTwoFactorEnabledAsync(user))
-        {
-            await this.LogSignInFailureAsync(user, "Password", "not_allowed");
-            return SignInResult.NotAllowed;
-        }
-
-        // Keep Identity on its challenge path even if provider availability changes before it issues the ticket.
         if (enforcePasswordChallenge)
+        {
+            bool available;
+            try
+            {
+                available = await IsTwoFactorEnabledAsync(user);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && AttemptStore != null)
+            {
+                return await VerificationUnavailableAsync(user, "Password");
+            }
+            if (!available)
+            {
+                await this.LogSignInFailureAsync(user, "Password", "not_allowed");
+                return SignInResult.NotAllowed;
+            }
+
+            // Keep Identity on its challenge path even if provider availability changes before it issues the ticket.
             _passwordChallengeUser.Value = user;
+        }
         try
         {
             var result = await base.SignInOrTwoFactorAsync(user, isPersistent, loginProvider, bypassTwoFactor);
@@ -85,10 +156,18 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
         }
     }
 
-    public override Task<bool> IsTwoFactorEnabledAsync(TUser user) =>
-        _passwordChallengeUser.Value != null && ReferenceEquals(_passwordChallengeUser.Value, user)
-            ? Task.FromResult(true)
-            : base.IsTwoFactorEnabledAsync(user);
+    public override Task<bool> IsTwoFactorEnabledAsync(TUser user)
+    {
+        if (_passwordChallengeUser.Value is { } challenged && ReferenceEquals(challenged, user))
+            return Task.FromResult(true);
+
+        // Identity checks MFA here only to decide whether to reset lockout. Under mandatory MFA
+        // defer provider discovery to SignInOrTwoFactorAsync, after the password attempt commits.
+        if (_partialPasswordCheck.Value is { } checking && ReferenceEquals(checking, user) && UserManager.SupportsUserTwoFactor)
+            return UserManager.GetTwoFactorEnabledAsync(user);
+
+        return base.IsTwoFactorEnabledAsync(user);
+    }
 
     public override async Task<ClaimsPrincipal> CreateUserPrincipalAsync(TUser user)
     {
@@ -112,26 +191,40 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
         return new ClaimsPrincipal(identities);
     }
 
-    public override async Task<SignInResult> TwoFactorAuthenticatorSignInAsync(string code, bool isPersistent, bool rememberClient)
-    {
-        var result = await CompleteTwoFactorSignInAsync(() => base.TwoFactorAuthenticatorSignInAsync(code, isPersistent, rememberClient));
-        if (!result.Succeeded && !result.IsLockedOut)
-        {
-            var user = await GetTwoFactorAuthenticationUserAsync();
-            await this.LogSignInResultFailureAsync(user, "Authenticator", result);
-        }
-        return result;
-    }
+    public override Task<SignInResult> TwoFactorAuthenticatorSignInAsync(string code, bool isPersistent, bool rememberClient) =>
+        VerifyPendingAsync(Options.Tokens.AuthenticatorTokenProvider, "Authenticator",
+            () => base.TwoFactorAuthenticatorSignInAsync(code, isPersistent, rememberClient));
 
-    public override async Task<SignInResult> TwoFactorSignInAsync(string provider, string code, bool isPersistent, bool rememberClient)
+    public override Task<SignInResult> TwoFactorSignInAsync(string provider, string code, bool isPersistent, bool rememberClient) =>
+        VerifyPendingAsync(provider, provider, () => base.TwoFactorSignInAsync(provider, code, isPersistent, rememberClient));
+
+    private async Task<SignInResult> VerifyPendingAsync(string provider, string stage, Func<Task<SignInResult>> verify)
     {
-        var result = await CompleteTwoFactorSignInAsync(() => base.TwoFactorSignInAsync(provider, code, isPersistent, rememberClient));
-        if (!result.Succeeded && !result.IsLockedOut)
+        var user = await GetTwoFactorAuthenticationUserAsync();
+        if (user == null)
         {
-            var user = await GetTwoFactorAuthenticationUserAsync();
-            await this.LogSignInResultFailureAsync(user, provider, result);
+            await this.LogSignInFailureAsync(user: null, stage, "missing_two_factor_session");
+            return SignInResult.Failed;
         }
-        return result;
+        var authenticator = provider == Options.Tokens.AuthenticatorTokenProvider || provider == TokenOptions.DefaultAuthenticatorProvider;
+        // The verified hook and final ticket must run only after the attempt commits.
+        return await CompleteTwoFactorSignInAsync(() => RunAttemptAsync(user, stage, VerifyAsync, authenticator: authenticator));
+
+        async Task<SignInResult> VerifyAsync()
+        {
+            // Identity's private completion method signs out through HttpContext before requesting the ticket.
+            var http = Context;
+            var services = http.RequestServices;
+            http.RequestServices = new DeferredSignOutServices(services, _twoFactorAttempt.Value!);
+            try
+            {
+                return await verify();
+            }
+            finally
+            {
+                http.RequestServices = services;
+            }
+        }
     }
 
     public override async Task<SignInResult> TwoFactorRecoveryCodeSignInAsync(string recoveryCode)
@@ -145,55 +238,79 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
             return SignInResult.Failed;
         }
 
-        if (await PreSignInCheck(user) is { } error)
+        var invalidCode = false;
+        async Task<SignInResult> VerifyAsync()
         {
-            if (!error.IsLockedOut)
-                await this.LogSignInResultFailureAsync(user, RecoveryCodeStage, error);
-            return error;
+            if (await PreSignInCheck(user) is { } error) return error;
+            var normalizedCode = recoveryCode.Replace(" ", string.Empty);
+            if (UserManager.SupportsUserTwoFactorRecoveryCodes && !string.IsNullOrWhiteSpace(normalizedCode))
+            {
+                var redemption = await UserManager.RedeemTwoFactorRecoveryCodeAsync(user, normalizedCode);
+                if (redemption.Succeeded) return await CompleteRecoveryAsync(user);
+
+                // Identity also returns the account update result when a valid code could not be saved.
+                if (redemption.Errors.ToArray() is not [var rejection] ||
+                    rejection.Code != UserManager.ErrorDescriber.RecoveryCodeRedemptionFailed().Code)
+                    return await RecoveryWriteFailedAsync(user);
+            }
+
+            var lockedOut = false;
+            if (UserManager.SupportsUserLockout && await UserManager.GetLockoutEnabledAsync(user))
+            {
+                var failed = await UserManager.AccessFailedAsync(user);
+                if (!failed.Succeeded) return await RecoveryWriteFailedAsync(user);
+                lockedOut = await UserManager.IsLockedOutAsync(user);
+            }
+            invalidCode = true;
+            return lockedOut ? SignInResult.LockedOut : SignInResult.Failed;
         }
 
-        var normalizedCode = recoveryCode.Replace(" ", string.Empty);
-        if (!UserManager.SupportsUserTwoFactorRecoveryCodes || string.IsNullOrWhiteSpace(normalizedCode) ||
-            !(await UserManager.RedeemTwoFactorRecoveryCodeAsync(user, normalizedCode)).Succeeded)
-            return await RecordRecoveryFailureAsync(user);
+        var result = await CompleteTwoFactorSignInAsync(() =>
+            RunAttemptAsync(user, RecoveryCodeStage, VerifyAsync, recoveryCodeRejected: () => invalidCode));
+        if (result.Succeeded)
+            await this.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "redeemed", "recovery_code_redeemed", LogLevel.Warning);
+        return result;
+    }
 
+    private Task<SignInResult> RecoveryWriteFailedAsync(TUser user)
+    {
+        // A normal return commits the attempt, including any earlier recovery-code write.
+        if (AttemptStore != null)
+            throw new InvalidOperationException("Unable to persist the recovery sign-in attempt.");
+        return VerificationUnavailableAsync(user, RecoveryCodeStage);
+    }
+
+    private async Task<SignInResult> CompleteRecoveryAsync(TUser user)
+    {
         if (UserManager.SupportsUserLockout)
         {
             var resetLockout = await UserManager.ResetAccessFailedCountAsync(user);
             if (!resetLockout.Succeeded)
             {
+                if (AttemptStore != null)
+                    throw new InvalidOperationException("Unable to reset failed recovery sign-in attempts.");
                 await this.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "failed",
                     "recovery_lockout_reset_failed", LogLevel.Warning);
                 return SignInResult.Failed;
             }
         }
 
-        if (_twoFactorAttempt.Value == null)
-            await OnTwoFactorSignInVerifiedAsync(user);
-
         var loginProvider = await GetRecoveryProviderAsync(user);
+        var attempt = _twoFactorAttempt.Value!;
         List<Claim> additionalClaims = [new Claim(AuthClaimTypes.AuthenticationMethods, MfaClaimValues.Amr)];
         if (!string.IsNullOrEmpty(loginProvider))
         {
             additionalClaims.Add(new Claim(ClaimTypes.AuthenticationMethod, loginProvider));
-            await Context.SignOutAsync(IdentityConstants.ExternalScheme);
+            attempt.SignOuts.Add(() => Context.SignOutAsync(IdentityConstants.ExternalScheme));
         }
 
-        await Context.SignOutAsync(IdentityConstants.TwoFactorUserIdScheme);
+        attempt.SignOuts.Add(() => Context.SignOutAsync(IdentityConstants.TwoFactorUserIdScheme));
         await SignInWithClaimsAsync(user, isPersistent: false, additionalClaims);
-        await this.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "redeemed", "recovery_code_redeemed", LogLevel.Warning);
         return SignInResult.Success;
     }
 
-    private async Task<SignInResult> RecordRecoveryFailureAsync(TUser user)
+    private async Task<SignInResult> RecordRecoveryFailureAsync(TUser user, bool lockedOut)
     {
-        var lockedOut = false;
-        if (UserManager.SupportsUserLockout && await UserManager.GetLockoutEnabledAsync(user))
-        {
-            var failed = await UserManager.AccessFailedAsync(user);
-            lockedOut = failed.Succeeded && await UserManager.IsLockedOutAsync(user);
-        }
-
         // Identity resets the stored count when the lockout threshold is reached.
         if (lockedOut)
             await this.LogSignInFailureWithCountAsync(user, RecoveryCodeStage, "invalid_credentials", Options.Lockout.MaxFailedAccessAttempts);
@@ -207,7 +324,6 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
     {
         if (_pendingChallenge is { } challenge)
         {
-            _pendingChallenge = null;
             return ReferenceEquals(challenge.User, user) ? challenge.LoginProvider : null;
         }
 
@@ -218,7 +334,11 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
         return principal.FindFirstValue(ClaimTypes.AuthenticationMethod);
     }
 
-    protected override async Task<SignInResult> LockedOut(TUser user)
+    // Identity invokes this callback inside verification. Defer the audit to the transaction owner.
+    protected override Task<SignInResult> LockedOut(TUser user) =>
+        AttemptStore?.IsAttemptActive == true ? Task.FromResult(SignInResult.LockedOut) : PublishLockoutAsync(user);
+
+    private async Task<SignInResult> PublishLockoutAsync(TUser user)
     {
         await this.LogIdentityEventAsync(user, HostingLogEvents.IdentityAccountLockedOut, "locked_out", "account_locked_out", LogLevel.Warning);
         return await base.LockedOut(user);
@@ -229,7 +349,7 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
         if (_twoFactorAttempt.Value != null)
             return await verify();
 
-        // Identity asks for a ticket inside its verifier. Defer that one write until the verifier returns success.
+        // Publish challenge cleanup and tickets only after the attempt owner reports success.
         var attempt = new PendingTwoFactorSignIn();
         _twoFactorAttempt.Value = attempt;
         SignInResult result;
@@ -243,13 +363,48 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
         }
 
         if (result.Succeeded)
+        {
+            _pendingChallenge = null;
             await attempt.IssueAsync();
+        }
         return result;
+    }
+
+    private sealed class DeferredSignOutServices(IServiceProvider services, PendingTwoFactorSignIn attempt)
+        : IServiceProvider, IAuthenticationService
+    {
+        private IAuthenticationService Authentication => services.GetRequiredService<IAuthenticationService>();
+
+        public object? GetService(Type serviceType) =>
+            serviceType == typeof(IAuthenticationService) ? this : services.GetService(serviceType);
+
+        public Task SignOutAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
+        {
+            if (scheme != IdentityConstants.TwoFactorUserIdScheme && scheme != IdentityConstants.ExternalScheme)
+                return Authentication.SignOutAsync(context, scheme, properties);
+
+            attempt.SignOuts.Add(() => Authentication.SignOutAsync(context, scheme, properties));
+            return Task.CompletedTask;
+        }
+
+        public Task<AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme) =>
+            Authentication.AuthenticateAsync(context, scheme);
+
+        public Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) =>
+            Authentication.ChallengeAsync(context, scheme, properties);
+
+        public Task ForbidAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) =>
+            Authentication.ForbidAsync(context, scheme, properties);
+
+        public Task SignInAsync(HttpContext context, string? scheme, ClaimsPrincipal principal, AuthenticationProperties? properties) =>
+            Authentication.SignInAsync(context, scheme, principal, properties);
     }
 
     private sealed class PendingTwoFactorSignIn
     {
         private Func<Task>? _issueTicket;
+        internal List<Func<Task>> SignOuts { get; } = [];
+        internal Func<Task>? RememberClient { get; set; }
 
         internal void Capture(Func<Task> issueTicket)
         {
@@ -257,8 +412,13 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
                 throw new InvalidOperationException("Identity supplied multiple tickets for one two-factor sign-in.");
         }
 
-        internal Task IssueAsync() =>
-            (_issueTicket ?? throw new InvalidOperationException("Identity did not supply a two-factor ticket."))();
+        internal async Task IssueAsync()
+        {
+            var issue = _issueTicket ?? throw new InvalidOperationException("Identity did not supply a two-factor ticket.");
+            foreach (var signOut in SignOuts) await signOut();
+            if (RememberClient != null) await RememberClient();
+            await issue();
+        }
     }
 
     public override async Task SignInWithClaimsAsync(TUser user, AuthenticationProperties? authenticationProperties,

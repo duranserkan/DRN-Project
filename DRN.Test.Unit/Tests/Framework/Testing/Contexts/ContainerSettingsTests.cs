@@ -96,6 +96,29 @@ public class ContainerSettingsTests
         new MailpitContainerSettings { Digest = custom }.GetImageTag().Should().Be($"{tag}@{custom}");
     }
 
+    [Theory]
+    [DataInlineUnit(0, false, "", true)]
+    [DataInlineUnit(5432, false, "", false)]
+    [DataInlineUnit(0, true, "", false)]
+    [DataInlineUnit(0, false, "named", false)]
+    public void Postgres_Should_Only_Retry_Port_Conflicts_For_Unnamed_Disposable_Containers_With_Assigned_Ports(
+        int port, bool reuse, string name, bool retry)
+    {
+        var settings = new PostgresContainerSettings { HostPort = port, Reuse = reuse, ContainerName = name };
+        const string conflict = "failed to bind host port 0.0.0.0:55141/tcp: address already in use";
+
+        PostgresContextIsolated.CanRetryPortBinding(settings, conflict).Should().Be(retry);
+    }
+
+    [Theory]
+    [DataInlineUnit("failed to bind host port 0.0.0.0:55141/tcp: permission denied")]
+    [DataInlineUnit("container socket: address already in use")]
+    [DataInlineUnit("failed to set up container networking")]
+    public void Postgres_Should_Propagate_Other_Network_Failures(string response)
+    {
+        PostgresContextIsolated.CanRetryPortBinding(new PostgresContainerSettings(), response).Should().BeFalse();
+    }
+
     [Fact]
     public void PostgresContainerSettings_GetImageTag_Should_Pin_Default_Image_By_Digest()
     {

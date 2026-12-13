@@ -1,7 +1,7 @@
 ---
 name: drn-hosting
 description: "Configure DRN hosts, MFA, API errors, rate limits, Razor endpoints, CSP, static assets, and TagHelpers."
-last-updated: 2026-12-12
+last-updated: 2026-12-13
 difficulty: advanced
 ---
 
@@ -26,7 +26,8 @@ For `DRNHOSTING001`/`002`, `DRNAUTHORIZATION001`, and contract diagnostics, see 
 
 MFA is enforced globally (including role and named-policy endpoints). Use `[AllowAnonymous]` for public routes and `AuthPolicy.MfaExempt` for authenticated access without MFA.
 
-- **Identity** uses `AddDrnIdentity<TUser>()` for confirmed email and global MFA. Set `ConfigureIdentity`, `EmailConfirmation` and `Renewal` in `ConfigureIdentityOptions`. For custom policies use `AddDrnIdentityApiEndpoints<TUser>()`, supply mail delivery and opt into `AddConfirmedEmailAuthentication<TUser>()` and `AddDrnIdentityMfaPolicies()` as needed. Both queue mail and require unique email. Standalone hosts register `SmtpEmailSettings` or a sender and name the confirmation route `EmailEndpoint.EndpointName`. Cookie clients call `GetAntiforgeryToken` after sign-in or during setup for management POSTs. Preserve stamp validation and local revocation. See the Hosting README for cookie and upgrade requirements.
+- `AddDrnIdentity<TUser>()` requires confirmed email and global MFA. Set `ConfigureIdentity`, `EmailConfirmation` and `Renewal` in `ConfigureIdentityOptions`. With `AddDrnIdentityApiEndpoints<TUser>()` opt into `AddConfirmedEmailAuthentication<TUser>()` and `AddDrnIdentityMfaPolicies()`. Both queue mail and require unique email. Standalone hosts supply `SmtpEmailSettings` or a sender and name confirmation `EmailEndpoint.EndpointName`. Cookie clients call `GetAntiforgeryToken` after sign-in or setup for management POSTs. Preserve stamp checks and local revocation.
+- Require unused `TwoFactorCode` for enrolled changes. Use `IIdentityAttemptStore<TUser>` and lockout. Sign-in and factor changes own the transaction. See Hosting README for cutover.
 - **SMTP and confirmation UI** accept a bare `Smtp:FromAddress` such as `accounts@example.org`. Staging and Production require a non-local DNS domain and encrypted relay when `Smtp:Enabled = true` or DRN's fallback `SmtpEmailSender` is active. Custom non-SMTP senders need no SMTP config. Development Mailpit and test inboxes supply `noreply@localhost`. Use `DrnPageOptions.Confirmation` for `ResultPage` (`ConfirmationResultModel` and a resolvable `IPageUtils`) and local `SuccessRedirectUrl`/`FailureRedirectUrl` overrides. Apps own the views and use `ResendConfirmationEmailPageModel<TUser>` for resends.
 - **Provider-neutral / OIDC (Keycloak)**: Core Hosting needs no ASP.NET Identity. Use multi-value + `TrustedIssuers` `MfaClaimConfig` in `ConfigureAuthenticationClaims()`, `IMfaChallengeHandler` (`true` owns response, `false` falls back) for MFA-only step-up challenges, `[NoReferrer]` (`INoReferrerMetadata`), public `MfaClaimPreservation`, and `AuthAuditLogging`. `MfaRequirement` is a `sealed record` (compose separate `IAuthorizationRequirement` types instead of subclassing). External MFA claims require a validating handler.
 - Register an effective default or policy-selected auth scheme (exemptions do not select schemes). Attribute-route management/password controllers (`TUser : class`). Show `SharedKey` only during enrollment. Allow anonymous `Forgot`/`Reset`. Queue recovery with `QueuePasswordResetCode<TUser>` and apply via `IdentityPasswordRecovery.ResetAsync`.

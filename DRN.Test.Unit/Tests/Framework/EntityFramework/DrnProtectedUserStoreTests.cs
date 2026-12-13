@@ -19,7 +19,7 @@ public class DrnProtectedUserStoreTests
         new(new DrnAppFeatures { SeedKey = "UnitTestProtectedStoreSeed_1234567890!AaBb" });
 
     [Fact]
-    public void Standalone_Identity_Should_Resolve_The_Protected_Store_And_SignIn_Manager()
+    public async Task Standalone_Identity_Should_Resolve_Protected_Stores_And_Deny_Proof_Without_A_Database()
     {
         var services = new ServiceCollection().AddLogging();
         services.AddDataProtection().UseEphemeralDataProtectionProvider();
@@ -36,6 +36,10 @@ public class DrnProtectedUserStoreTests
         manager.UserManager.SupportsUserAuthenticatorKey.Should().BeTrue();
         scope.ServiceProvider.GetRequiredService<IUserStore<IdentityUser>>()
             .Should().BeOfType<DrnProtectedUserStore<IdentityUser, IdentityRole, TestDrnIdentityContext, string>>();
+        var users = manager.UserManager;
+        DrnAuthenticatorTokenProvider<IdentityUser>.IsConfigured(users.Options).Should().BeTrue();
+        var account = new IdentityUser("offline") { LockoutEnabled = true };
+        (await users.VerifyTwoFactorTokenAsync(account, users.Options.Tokens.AuthenticatorTokenProvider, "123456")).Should().BeFalse();
     }
 
     [Fact]
@@ -80,19 +84,23 @@ public class DrnProtectedUserStoreTests
         var codes = protector.ProtectRecoveryCodes(userId, ["code-a", "code-b"]);
         string? stored = "legacy-1;legacy-2";
         var writes = 0;
+        var user = new IdentityUser { Id = userId };
+        var store = Substitute.For<IUserAuthenticationTokenStore<IdentityUser>>();
+        store.GetTokenAsync(user, "[AspNetUserStore]", "RecoveryCodes", CancellationToken.None).Returns(_ => stored);
 
+        Task<int> CountAsync() => DrnProtectedUserStoreHelper.CountCodesAsync(store, user, protector, CancellationToken.None);
         Task<bool> RedeemAsync(string code) => DrnProtectedUserStoreHelper.RedeemCodeAsync(
-            protector, userId, code, () => Task.FromResult<string?>(stored), remaining =>
+            store, user, protector, userId, code, (_, remaining, _) =>
             {
                 stored = string.Join(';', remaining);
                 writes++;
                 return Task.CompletedTask;
             }, CancellationToken.None);
 
-        DrnProtectedUserStoreHelper.CountCodes(protector, stored).Should().Be(0);
+        (await CountAsync()).Should().Be(0);
         (await RedeemAsync("legacy-1")).Should().BeFalse();
         stored = $"legacy-1;{codes[0]};mac1:invalid;{codes[1]};{codes[0]}";
-        DrnProtectedUserStoreHelper.CountCodes(protector, stored).Should().Be(2);
+        (await CountAsync()).Should().Be(2);
         (await RedeemAsync("legacy-1")).Should().BeFalse();
         (await RedeemAsync("wrong-code")).Should().BeFalse();
         writes.Should().Be(0);
@@ -103,6 +111,81 @@ public class DrnProtectedUserStoreTests
         (await RedeemAsync("code-b")).Should().BeTrue();
         stored.Should().BeEmpty();
         writes.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Disabled_Change_Detection_Should_Not_Let_Unrelated_Edits_Enter_An_Attempt()
+    {
+        var options = new DbContextOptionsBuilder<TestDrnIdentityContext>();
+        DbContextConventions.UpdateDbContextOptionsBuilder<TestDrnIdentityContext>(options);
+        using var db = new TestDrnIdentityContext(options.Options);
+        var attempt = new IdentityAttempt<IdentityUser, string>(db);
+        var other = new IdentityUser("other");
+        db.Attach(other);
+        db.ChangeTracker.AutoDetectChangesEnabled = false;
+        other.AccessFailedCount++;
+
+        var verify = () => attempt.ExecuteAsync(new IdentityUser("alice"), () => Task.FromResult(true), TestContext.Current.CancellationToken);
+
+        await verify.Should().ThrowAsync<InvalidOperationException>().WithMessage("*clean relational unit of work*");
+        db.Entry(other).State.Should().Be(EntityState.Modified);
+        db.ChangeTracker.AutoDetectChangesEnabled.Should().BeFalse();
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public void Replay_Update_Should_Require_An_Unchanged_Tracked_Account_And_Only_Its_Marker(bool autoDetect)
+    {
+        var options = new DbContextOptionsBuilder<TestDrnIdentityContext>();
+        DbContextConventions.UpdateDbContextOptionsBuilder<TestDrnIdentityContext>(options);
+        using var db = new TestDrnIdentityContext(options.Options);
+        db.ChangeTracker.AutoDetectChangesEnabled = autoDetect;
+        var user = new IdentityUser("alice");
+        var marker = new IdentityUserToken<string>
+        {
+            UserId = user.Id, LoginProvider = AuthenticatorReplay.Provider, Name = AuthenticatorReplay.Name, Value = "100:4"
+        };
+        bool OnlyReplay() => DrnProtectedUserStoreHelper.HasOnlyReplayChange(db, user);
+
+        db.Add(marker);
+        OnlyReplay().Should().BeFalse();
+        db.Attach(user);
+        OnlyReplay().Should().BeTrue();
+        new IdentityAttempt<IdentityUser, string>(db).CanSaveReplay(user).Should().BeFalse();
+        db.ChangeTracker.AcceptAllChanges();
+        OnlyReplay().Should().BeFalse();
+        marker.Value = null;
+        OnlyReplay().Should().BeFalse();
+        marker.Value = "101:6";
+        OnlyReplay().Should().BeTrue();
+        user.AccessFailedCount++;
+        OnlyReplay().Should().BeFalse();
+        db.ChangeTracker.AcceptAllChanges();
+        db.Remove(marker);
+        OnlyReplay().Should().BeFalse();
+    }
+
+    [Theory]
+    [DataInlineUnit("other", AuthenticatorReplay.Provider, AuthenticatorReplay.Name)]
+    [DataInlineUnit("alice", "other", AuthenticatorReplay.Name)]
+    [DataInlineUnit("alice", AuthenticatorReplay.Provider, "other")]
+    public void Replay_Update_Should_Reject_Other_Token_Writes_Alone_Or_Mixed_With_A_Marker(
+        string userId, string provider, string name)
+    {
+        var options = new DbContextOptionsBuilder<TestDrnIdentityContext>();
+        DbContextConventions.UpdateDbContextOptionsBuilder<TestDrnIdentityContext>(options);
+        using var db = new TestDrnIdentityContext(options.Options);
+        var user = new IdentityUser { Id = "alice" };
+        db.Attach(user);
+        db.Add(new IdentityUserToken<string> { UserId = userId, LoginProvider = provider, Name = name, Value = "value" });
+        DrnProtectedUserStoreHelper.HasOnlyReplayChange(db, user).Should().BeFalse();
+
+        db.Add(new IdentityUserToken<string>
+        {
+            UserId = user.Id, LoginProvider = AuthenticatorReplay.Provider, Name = AuthenticatorReplay.Name, Value = "100:4"
+        });
+        DrnProtectedUserStoreHelper.HasOnlyReplayChange(db, user).Should().BeFalse();
     }
 
     [Fact]

@@ -43,7 +43,7 @@ public class MfaExemptionOptions
 /// Phase 1:
 /// - ADDRESSED MFA-04 renewal: preserve original account-bound auth_time in cookies and bearer refresh.
 /// - ADDRESSED MFA-06 result-handler auditing: correlated challenge, forbid and effective exemption events.
-/// - DEFERRED MFA-01: fresh, replay-resistant proof before enrolled-factor changes.
+/// - MFA-01: Fresh authenticator proof and single-use verification implemented. Runtime acceptance pending.
 /// Phase 2:
 /// - ADDRESSED MFA-02: revocation contract documented with controlled-clock coverage in MfaRevocationTests.
 /// - ADDRESSED MFA-04 assurance: opt-in MfaPrincipal.IsRecent/IsPhishingResistant; existing Mfa policy unchanged.
@@ -51,8 +51,10 @@ public class MfaExemptionOptions
 ///   Sign-in, lockout, factor, recovery and revocation operations emit audits only where they call the hooks.
 ///   IdentityScopedLoggerProvider captures manager event metadata separately.
 /// Remaining work:
-/// - TODO(MFA-01): Atomic replay prevention, attempt limits and client-compatible factor-management step-up (hook into HostingLogEvents).
-/// - TODO(MFA-03): Lost-factor/admin recovery controls, single-use recovery credentials and notifications (hook into HostingLogEvents).
+/// - TODO(MFA-01): Verify replay, lockout, persistence failures and client behavior across both hosts before release.
+/// - TODO(MFA-03): Add audited administrative recovery with attempt limits and single-use credentials.
+///   Prioritize replacing a lost authenticator. Saved codes grant sign-in only.
+///   Send out-of-band notifications for factor changes.
 /// - TODO(MFA-05): Passkey enrollment/authentication, verified user verification and downgrade-resistant recovery (hook into HostingLogEvents).
 /// - TODO(MFA-07): Provider-specific trusted OIDC mappings, evidence issuance and interoperability tests.
 /// </remarks>
@@ -66,10 +68,14 @@ public static class MfaAuthorization
     public static bool IsMfaSatisfied(ClaimsPrincipal? user, AuthenticationClaimConfig claimConfig, MfaExemptionOptions exemptionOptions,
         string? authenticatedExemptionScheme, ClaimsPrincipal? exemptionPrincipal)
     {
-        if (user == null || MfaPrincipal.IsRestricted(user) || !MfaPrincipal.HasSingleAccount(user, claimConfig))
-            return false;
-        if (MfaPrincipal.IsCompleted(user, claimConfig))
-            return true;
+        if (user == null) return false;
+        return MfaPrincipal.IsCompleted(user, claimConfig, out var eligible) ||
+               eligible && MatchesExemption(user, claimConfig, exemptionOptions, authenticatedExemptionScheme, exemptionPrincipal);
+    }
+
+    internal static bool MatchesExemption(ClaimsPrincipal user, AuthenticationClaimConfig claimConfig,
+        MfaExemptionOptions exemptionOptions, string? authenticatedExemptionScheme, ClaimsPrincipal? exemptionPrincipal)
+    {
         if (string.IsNullOrWhiteSpace(authenticatedExemptionScheme) ||
             !exemptionOptions.ExemptAuthSchemes.Contains(authenticatedExemptionScheme) ||
             exemptionPrincipal == null || MfaPrincipal.IsRestricted(exemptionPrincipal))

@@ -4,10 +4,10 @@ using System.Security.Claims;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Framework.Utils.Scope;
+using DRN.Test.Integration.Helpers;
 using Microsoft.AspNetCore.Http;
 using Sample.Hosted.Controllers.User;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
-using DRN.Test.Utils.Hosting.Auth;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.BearerToken;
 using Microsoft.AspNetCore.Authorization;
@@ -76,6 +76,10 @@ public class BearerMfaEnforcementTests
         ticket.Principal.Identity!.Name.Should().Be(user!.UserName);
         ticket.Principal.FindFirst(config.Subject.Type)!.Value.Should().Be(user.Id);
         ticket.Principal.FindFirst(config.Email.Type)!.Value.Should().Be(email);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.AccessToken);
+        using var reset = await client.PostAsJsonAsync(Get.Endpoint.User.Identity.ManagementController.TwoFactorAuth.RoutePattern,
+            new TwoFactorRequest { ResetRecoveryCodes = true });
+        await ProblemDetailsAssertions.AssertValidationErrorAsync(reset, "RequiresTwoFactor");
     }
 
     [Theory]
@@ -135,52 +139,6 @@ public class BearerMfaEnforcementTests
 
     [Theory]
     [DataInline]
-    public async Task Selected_Credentials_And_Mfa_Configuration_Are_Isolated_Per_Host(DrnTestContext context)
-    {
-        using var userClient = await context.ApplicationContext.CreateClientAsync<NonDefaultExemptSchemeTestProgram>();
-        using var externalClient = await context.ApplicationContext.CreateClientAsync<MfaExemptionPipelineTestProgram>();
-        var externalServices = context.ApplicationContext.GetCreatedApplication<MfaExemptionPipelineTestProgram>()!.Services;
-        externalServices.GetServices<AuthenticationClaimConfig>().Should().ContainSingle();
-        externalServices.GetService<SignInManager<SampleUser>>().Should().BeNull();
-        externalServices.GetService<MfaClaimConfig>().Should().BeNull();
-        externalServices.GetRequiredService<IOptions<SecurityStampValidatorOptions>>().Value.OnRefreshingPrincipal.Should().BeNull();
-        externalServices.GetRequiredService<AuthenticationClaimConfig>().Mfa.ClaimType.Should().Be(MfaPipelineTestValues.MfaClaimType);
-        externalServices.GetRequiredService<AuthenticationClaimConfig>().Subject.Type.Should().Be(MfaPipelineTestValues.SubjectClaimType);
-        externalServices.GetRequiredService<IOptions<IdentityOptions>>().Value.ClaimsIdentity.UserIdClaimType
-            .Should().Be(ClaimTypes.NameIdentifier);
-
-        using var password = new HttpRequestMessage(HttpMethod.Get, NonDefaultExemptValues.CookieRoleProtectedPath);
-        password.Headers.Add(NonDefaultExemptValues.CookieHeader, "password");
-        password.Headers.Add(NonDefaultExemptValues.ApiKeyHeader, "valid-unselected-key");
-        using var rejected = await userClient.SendAsync(password);
-        rejected.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-
-        using var keys = new HttpRequestMessage(HttpMethod.Get, NonDefaultExemptValues.SecondApiKeyProtectedPath);
-        keys.Headers.Add(NonDefaultExemptValues.ApiKeyHeader, "first");
-        keys.Headers.Add(NonDefaultExemptValues.SecondApiKeyHeader, "second");
-        keys.Headers.Add(NonDefaultExemptValues.CookieHeader, "password");
-        using var selected = await userClient.SendAsync(keys);
-        selected.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await selected.Content.ReadAsStringAsync()).Should().Be(NonDefaultExemptValues.SecondApiKeyScheme);
-
-        using var missing = new HttpRequestMessage(HttpMethod.Get, NonDefaultExemptValues.SecondApiKeyProtectedPath);
-        missing.Headers.Add(NonDefaultExemptValues.ApiKeyHeader, "first");
-        using var missingResult = await userClient.SendAsync(missing);
-        missingResult.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-
-        using var external = new HttpRequestMessage(HttpMethod.Get, MfaPipelineTestValues.NamedSchemeProtectedPath);
-        external.Headers.Add(MfaPipelineTestValues.CredentialHeader, MfaPipelineTestValues.CompletedCredential);
-        using var externalResult = await externalClient.SendAsync(external);
-        externalResult.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        using var identity = new HttpRequestMessage(HttpMethod.Get, NonDefaultExemptValues.CookieRoleProtectedPath);
-        identity.Headers.Add(NonDefaultExemptValues.CookieHeader, "completed");
-        using var identityResult = await userClient.SendAsync(identity);
-        identityResult.StatusCode.Should().Be(HttpStatusCode.OK);
-    }
-
-    [Theory]
-    [DataInline]
     public async Task Enforced_Mfa_Login_Should_Not_Disclose_User_Or_Enrollment_State(DrnTestContext context)
     {
         using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
@@ -203,58 +161,11 @@ public class BearerMfaEnforcementTests
     }
 
     [Theory]
-    [DataInline(MfaPipelineTestValues.ProtectedPath, null, HttpStatusCode.Unauthorized)]
-    [DataInline(MfaPipelineTestValues.ProtectedPath, MfaPipelineTestValues.InvalidCredential, HttpStatusCode.Unauthorized)]
-    [DataInline(MfaPipelineTestValues.ProtectedPath, MfaPipelineTestValues.PasswordCredential, HttpStatusCode.OK)]
-    [DataInline(MfaPipelineTestValues.ProtectedPath, MfaPipelineTestValues.SetupCredential, HttpStatusCode.Forbidden)]
-    [DataInline(MfaPipelineTestValues.ProtectedPath, MfaPipelineTestValues.SetupAndCompletedCredential, HttpStatusCode.Forbidden)]
-    [DataInline(MfaPipelineTestValues.ProtectedPath, MfaPipelineTestValues.CompletedCredential, HttpStatusCode.OK)]
-    [DataInline(MfaPipelineTestValues.RoleProtectedPath, null, HttpStatusCode.Unauthorized)]
-    [DataInline(MfaPipelineTestValues.RoleProtectedPath, MfaPipelineTestValues.InvalidCredential, HttpStatusCode.Unauthorized)]
-    [DataInline(MfaPipelineTestValues.RoleProtectedPath, MfaPipelineTestValues.PasswordCredential, HttpStatusCode.OK)]
-    [DataInline(MfaPipelineTestValues.RoleProtectedPath, MfaPipelineTestValues.SetupCredential, HttpStatusCode.Forbidden)]
-    [DataInline(MfaPipelineTestValues.RoleProtectedPath, MfaPipelineTestValues.SetupAndCompletedCredential, HttpStatusCode.Forbidden)]
-    [DataInline(MfaPipelineTestValues.RoleProtectedPath, MfaPipelineTestValues.CompletedCredential, HttpStatusCode.OK)]
-    [DataInline(MfaPipelineTestValues.NamedSchemeProtectedPath, MfaPipelineTestValues.CompletedCredential, HttpStatusCode.OK)]
-    [DataInline(MfaPipelineTestValues.NamedSchemeProtectedPath, MfaPipelineTestValues.InvalidCredential, HttpStatusCode.Unauthorized)]
-    public async Task Default_Role_And_Named_Policies_Should_Enforce_Mfa_And_Selected_Scheme(
-        DrnTestContext context, string path, string? credential, HttpStatusCode expectedStatus)
-    {
-        using var client = await context.ApplicationContext.CreateClientAsync<MfaExemptionPipelineTestProgram>();
-        using var request = new HttpRequestMessage(HttpMethod.Get, path);
-        if (credential != null)
-            request.Headers.Add(MfaPipelineTestValues.CredentialHeader, credential);
-
-        using var response = await client.SendAsync(request);
-        response.StatusCode.Should().Be(expectedStatus);
-        if (path == MfaPipelineTestValues.NamedSchemeProtectedPath && expectedStatus == HttpStatusCode.OK)
-            (await response.Content.ReadAsStringAsync()).Should().Be(MfaPipelineTestValues.NamedAuthenticationScheme);
-    }
-
-    [Theory]
-    [DataInline(NonDefaultExemptValues.CookieRoleProtectedPath, false, true, HttpStatusCode.Unauthorized)]
-    [DataInline(NonDefaultExemptValues.CookieRoleProtectedPath, true, false, HttpStatusCode.OK)]
-    [DataInline(NonDefaultExemptValues.ApiKeyProtectedPath, false, true, HttpStatusCode.OK)]
-    [DataInline(NonDefaultExemptValues.ApiKeyProtectedPath, true, true, HttpStatusCode.OK)]
-    public async Task Non_Default_Exempt_Scheme_Must_Not_Authenticate_Unrelated_Endpoints(
-        DrnTestContext context, string path, bool sendCookie, bool sendApiKey, HttpStatusCode expectedStatus)
-    {
-        using var client = await context.ApplicationContext.CreateClientAsync<NonDefaultExemptSchemeTestProgram>();
-        using var request = new HttpRequestMessage(HttpMethod.Get, path);
-        if (sendCookie)
-            request.Headers.Add(NonDefaultExemptValues.CookieHeader, "cookie-valid");
-        if (sendApiKey)
-            request.Headers.Add(NonDefaultExemptValues.ApiKeyHeader, "api-key-valid");
-
-        using var response = await client.SendAsync(request);
-        response.StatusCode.Should().Be(expectedStatus);
-    }
-
-    [Theory]
     [DataInline]
     public async Task Bearer_Mfa_Flow_Should_Reject_Setup_Token_And_Preserve_Mfa_After_Refresh(DrnTestContext context)
     {
-        using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
+        var clock = new MfaTestClock();
+        using var client = await clock.CreateClientAsync<SampleProgram>(context);
         var identity = Get.Endpoint.User.Identity;
         var loginUrl = identity.LoginController.Login.RoutePattern!;
         var twoFactorUrl = identity.ManagementController.TwoFactorAuth.RoutePattern!;
@@ -292,20 +203,27 @@ public class BearerMfaEnforcementTests
         twoFactor.Should().NotBeNull();
         twoFactor.SharedKey.Should().NotBeNullOrWhiteSpace();
 
+        var firstCode = clock.Next(twoFactor.SharedKey);
         using var enableResponse = await client.PostAsJsonAsync(twoFactorUrl, new TwoFactorRequest
         {
             Enable = true,
-            TwoFactorCode = TotpUtils.GenerateTotpCode(twoFactor.SharedKey)
+            TwoFactorCode = firstCode
         });
         enableResponse.StatusCode.Should().Be(HttpStatusCode.OK);
         (await enableResponse.Content.ReadFromJsonAsync<TwoFactorResponse>())!.SharedKey.Should().BeEmpty();
 
         client.DefaultRequestHeaders.Authorization = null;
+        using var reused = await client.PostAsJsonAsync(loginUrl, new LoginRequest
+        {
+            Email = registerRequest.Email, Password = registerRequest.Password, TwoFactorCode = firstCode
+        });
+        reused.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        var loginCode = clock.Next(twoFactor.SharedKey);
         using var mfaLoginResponse = await client.PostAsJsonAsync(loginUrl, new LoginRequest
         {
             Email = registerRequest.Email,
             Password = registerRequest.Password,
-            TwoFactorCode = TotpUtils.GenerateTotpCode(twoFactor.SharedKey)
+            TwoFactorCode = loginCode
         });
         mfaLoginResponse.StatusCode.Should().Be(HttpStatusCode.OK);
         var mfaToken = await mfaLoginResponse.Content.ReadFromJsonAsync<AccessTokenResponse>();
@@ -340,7 +258,12 @@ public class BearerMfaEnforcementTests
             (await users.CountRecoveryCodesAsync(enrolled)).Should().BeGreaterThan(0);
         }
 
-        using var disabled = await client.PostAsJsonAsync(twoFactorUrl, new TwoFactorRequest { Enable = false });
+        using var missingProof = await client.PostAsJsonAsync(twoFactorUrl, new TwoFactorRequest { Enable = false });
+        await ProblemDetailsAssertions.AssertValidationErrorAsync(missingProof, "RequiresTwoFactor");
+        using var replay = await client.PostAsJsonAsync(twoFactorUrl, new TwoFactorRequest { ResetSharedKey = true, TwoFactorCode = loginCode });
+        await ProblemDetailsAssertions.AssertValidationErrorAsync(replay, "InvalidTwoFactorCode");
+        using var disabled = await client.PostAsJsonAsync(twoFactorUrl,
+            new TwoFactorRequest { Enable = false, TwoFactorCode = clock.Next(twoFactor.SharedKey) });
         disabled.EnsureSuccessStatusCode();
         var nextEnrollment = (await disabled.Content.ReadFromJsonAsync<TwoFactorResponse>())!;
         nextEnrollment.IsTwoFactorEnabled.Should().BeFalse();
@@ -538,59 +461,6 @@ public class BearerMfaEnforcementTests
         protectedRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", refreshedToken.AccessToken);
         using var protectedResponse = await client.SendAsync(protectedRequest);
         protectedResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-    }
-
-    [Theory]
-    [DataInline]
-    public async Task Recovery_Code_Login_Failures_Should_Lock_Out_Account_And_Preserve_Valid_Recovery_Code(DrnTestContext context)
-    {
-        using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
-        var app = context.ApplicationContext.GetCreatedApplication<SampleProgram>()!;
-        var loginUrl = Get.Endpoint.User.Identity.LoginController.Login.RoutePattern!;
-        string userId;
-        TestUserCredentials credentials;
-        string recoveryCode;
-        int failureLimit;
-        using (var seedScope = app.Services.CreateScope())
-        {
-            var manager = seedScope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
-            failureLimit = manager.Options.Lockout.MaxFailedAccessAttempts;
-            failureLimit.Should().Be(5);
-            var (user, userCredentials, _) = await PageTestHelper.CreateMfaUserAsync(manager);
-            userId = user.Id;
-            credentials = userCredentials;
-            recoveryCode = (await manager.GenerateNewTwoFactorRecoveryCodesAsync(user, 1))!.Single();
-        }
-
-        for (var attempt = 1; attempt <= failureLimit; attempt++)
-        {
-            using var failed = await client.PostAsJsonAsync(loginUrl, new LoginRequest
-            {
-                Email = credentials.EmailAddress,
-                Password = credentials.Password,
-                TwoFactorRecoveryCode = "INVALID-CODE"
-            });
-            failed.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-
-            using var checkScope = app.Services.CreateScope();
-            var checkManager = checkScope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
-            var persisted = (await checkManager.FindByIdAsync(userId))!;
-            (await checkManager.IsLockedOutAsync(persisted)).Should().Be(attempt == failureLimit);
-        }
-
-        using var lockedValidAttempt = await client.PostAsJsonAsync(loginUrl, new LoginRequest
-        {
-            Email = credentials.EmailAddress,
-            Password = credentials.Password,
-            TwoFactorRecoveryCode = recoveryCode
-        });
-        lockedValidAttempt.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-
-        using var verifyScope = app.Services.CreateScope();
-        var verifyManager = verifyScope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
-        var lockedUser = (await verifyManager.FindByIdAsync(userId))!;
-        (await verifyManager.IsLockedOutAsync(lockedUser)).Should().BeTrue();
-        (await verifyManager.CountRecoveryCodesAsync(lockedUser)).Should().Be(1);
     }
 
     private static async Task<ClaimsPrincipal> RegisterPrincipalAsync(IServiceProvider services)
