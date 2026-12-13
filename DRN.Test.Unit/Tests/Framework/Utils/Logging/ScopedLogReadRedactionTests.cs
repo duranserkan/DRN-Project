@@ -285,6 +285,38 @@ public class ScopedLogReadRedactionTests
     }
 
     [Fact]
+    public void Scoped_User_Should_Retain_The_Id_Without_Exposing_Personal_Values_Through_Claims()
+    {
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings, Policy());
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim(ClaimTypes.NameIdentifier, "account-42"),
+            new Claim(ClaimTypes.Name, "display-name"),
+            new Claim(ClaimTypes.Email, "private@example.test"),
+            new Claim("token", "private-token")
+        ], "test"));
+        var user = ScopedUser.FromClaimsPrincipal(principal);
+        user.SetExemption("test", principal);
+        user.Name.Should().Be("display-name");
+
+        log.AddProperties("User", user);
+        log.AddProperties<IScopedUser>("Contract", user);
+        log.Add("Nested", user);
+
+        var fields = log.GetLogs();
+        fields["User.Id"].Should().Be("account-42");
+        fields["Contract.Id"].Should().Be("account-42");
+        fields["User.Name"].Should().Be(DiagnosticSanitizer.Redacted);
+        fields["User.NameClaim"].Should().Be(DiagnosticSanitizer.Redacted);
+        fields["Contract.Email"].Should().Be(DiagnosticSanitizer.Redacted);
+        fields["User.PrimaryIdentity"].Should().Be(ScopedLogConventions.IgnoredLogValue);
+        var nested = JsonSerializer.SerializeToElement(fields["Nested"]);
+        nested.GetProperty("Id").GetString().Should().Be("account-42");
+        nested.GetProperty("NameClaim").GetString().Should().Be(DiagnosticSanitizer.Redacted);
+        JsonSerializer.Serialize(fields).Should().NotContain("display-name").And.NotContain("private@example.test").And.NotContain("private-token");
+    }
+
+    [Fact]
     public void Reads_Should_Preserve_Classification_Without_Recapturing_Values_Or_Leaking_To_Logs()
     {
         using var settings = SettingsProvider.Development();
@@ -297,9 +329,12 @@ public class ScopedLogReadRedactionTests
             new DiagnosticKeyClassification("Value", DiagnosticDataKind.Sensitive));
         IScopedUserSummary user = new ScopedUserSummary
         {
+            Id = "summary-42", Name = "private-name",
             ClaimsByType = new Dictionary<string, ClaimGroupSummary> { ["custom"] = new() { Value = "claim-probe" } }
         };
         log.AddProperties("User", user);
+        log.GetLogs()["User.Id"].Should().Be("summary-42");
+        log.GetLogs()["User.Name"].Should().Be(DiagnosticSanitizer.Redacted);
         model.ReadCount.Should().Be(3);
         log.GetLogs()["Flat.Ignored"].Should().Be(ScopedLogConventions.IgnoredLogValue);
         model.Text = "mutation-probe";

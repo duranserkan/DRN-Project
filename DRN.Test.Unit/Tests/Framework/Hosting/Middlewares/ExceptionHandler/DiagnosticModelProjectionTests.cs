@@ -62,11 +62,12 @@ public class DiagnosticModelProjectionTests
         context.Request.ContentType = "text/plain";
         context.Request.ContentLength = bodyBytes.Length;
         context.Request.Body = new MemoryStream(bodyBytes);
-        RequestBufferingState.TryEnableBuffering(context, new DrnAppFeatures());
+        RequestBufferingState.TryEnableBuffering(context, new DrnAppFeatures()).IsBuffered.Should().BeTrue();
         var action = typeof(IdentityRegisterControllerBase<IdentityUser>).GetMethod(nameof(IdentityRegisterControllerBase<IdentityUser>.ConfirmEmail))!;
         var metadata = new EndpointMetadataCollection(Enumerable.Range(1, 32).Cast<object>()
             .Concat(action.DeclaringType!.GetCustomAttributes(true)).Concat(action.GetCustomAttributes(true)));
         context.SetEndpoint(new RouteEndpoint(static _ => Task.CompletedTask, RoutePatternFactory.Parse("/account/verify"), 0, metadata, "test"));
+        (await RequestBufferingState.ReadBodyAsync(context)).Should().Be("[Request body omitted]");
         var host = Substitute.For<IWebHostEnvironment>();
         host.ContentRootFileProvider.Returns(new NullFileProvider());
         var options = Options.Create(new DeveloperExceptionPageOptions());
@@ -172,7 +173,9 @@ public class DiagnosticModelProjectionTests
         context.Request.Headers.Authorization = "Bearer header-probe";
         context.Request.Headers.Cookie = "session=cookie-probe";
         context.Request.RouteValues["token"] = "route-probe";
-        RequestBufferingState.TryEnableBuffering(context, settings.Features);
+        var buffering = RequestBufferingState.TryEnableBuffering(context, settings.Features);
+        buffering.IsBuffered.Should().Be(!formBody);
+        if (formBody) (await RequestBufferingState.ReadBodyAsync(context)).Should().Be("[Request body omitted]");
         var host = Substitute.For<IWebHostEnvironment>();
         host.ContentRootFileProvider.Returns(new NullFileProvider());
         var options = Options.Create(new DeveloperExceptionPageOptions());

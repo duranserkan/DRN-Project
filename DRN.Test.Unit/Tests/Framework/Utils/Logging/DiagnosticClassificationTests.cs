@@ -1,7 +1,9 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using DRN.Framework.SharedKernel.Attributes;
+using DRN.Framework.SharedKernel.Domain;
 using DRN.Framework.Utils.Logging.Diagnostics;
+using DRN.Test.Unit.Tests.Framework.SharedKernel.Domain;
 using Microsoft.Extensions.Logging;
 using static DRN.Test.Unit.Tests.Framework.Utils.Logging.DiagnosticTestSupport;
 
@@ -9,6 +11,48 @@ namespace DRN.Test.Unit.Tests.Framework.Utils.Logging;
 
 public sealed class DiagnosticClassificationTests
 {
+    [Fact]
+    public void Source_Known_Keys_Should_Remain_Traceable_Without_Changing_The_Public_Id()
+    {
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings, Policy());
+        var source = new SourceKnownId(12345, DateTimeOffset.UnixEpoch, 1, 42, 1);
+        var entity = new CustomTestEntity
+        {
+            Id = source.Id,
+            EntityIdSource = new SourceKnownEntityId(source, Guid.NewGuid(), 7, true, false)
+        };
+
+        log.AddProperties("Entity", entity);
+        log.Add("Dto", entity.ToDto());
+
+        var fields = log.GetLogs();
+        fields["Entity.Id"].Should().Be(source.Id);
+        fields["Entity.EntityId"].Should().Be(entity.EntityId);
+        JsonSerializer.SerializeToElement(fields["Dto"]).GetProperty("Id").GetGuid().Should().Be(entity.EntityId);
+        var origin = JsonSerializer.SerializeToElement(fields["Entity.EntityIdSource"]).GetProperty("Source");
+        origin.GetProperty("Id").GetInt64().Should().Be(source.Id);
+        origin.GetProperty("AppId").GetByte().Should().Be(source.AppId);
+        var json = JsonSerializer.SerializeToElement(entity);
+        json.GetProperty("Id").GetGuid().Should().Be(entity.EntityId);
+        json.TryGetProperty("EntityIdSource", out _).Should().BeFalse();
+    }
+
+    // The session ID is a bearer credential. The account ID only correlates operations.
+    private sealed record SessionDetails(string AccountId, [property: Sensitive] string SessionId);
+
+    [Fact]
+    public void Session_Credentials_Should_Stay_Redacted_Alongside_The_Account_Id()
+    {
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings, Policy());
+        log.Add("Access", new SessionDetails("account-42", "bearer-probe"));
+
+        var access = JsonSerializer.SerializeToElement(log.GetLogs()["Access"]);
+        access.GetProperty("AccountId").GetString().Should().Be("account-42");
+        access.GetProperty("SessionId").GetString().Should().Be(DiagnosticSanitizer.Redacted);
+    }
+
     [Fact]
     public void Array_Property_Captures_Should_Preserve_Public_Properties()
     {
