@@ -31,7 +31,7 @@ Under [DRN project conventions](https://github.com/duranserkan/DRN-Project/blob/
 - [DrnProgramBase Deep Dive](#drnprogrambase-deep-dive)
 - [Configuration](#configuration)
 - [Security Features](#security-features)
-  - [Identity registration](#add-drn-identity-to-a-host) · [Sign-in](#registration-and-sign-in) · [Pending accounts](#upgrading-pending-registrations)
+  - [Identity registration](#add-drn-identity-to-a-host) · [Application cookies](#application-cookie-defaults) · [Sign-in](#registration-and-sign-in) · [Pending accounts](#upgrading-pending-registrations)
   - [Email delivery](#queued-email) · [Renewal](#renewal-and-assurance) · [Revocation](#identity-revocation-contract)
   - [Browser security](#browser-security) · [Rate limiting](#rate-limiting)
 - [Source-Known Controllers](#source-known-controllers)
@@ -187,7 +187,7 @@ These hooks register services or customize configuration. Options callbacks run 
 | **Cookies** | `ConfigureCookiePolicy` | Set GDPR consent logic and security attributes for all cookies. |
 | **Cookies** | `ConfigureCookieTempDataProvider` | Configure TempData cookie settings (HttpOnly, IsEssential). |
 | **Pages** | `ConfigurePages` | Configure browser error pages, the favicon, confirmation responses and MFA navigation via `DrnPageOptions`. |
-| **Identity** | `ConfigureIdentityOptions` | Customize password policy, confirmation email delivery and cookie renewal for [DRN Identity](#add-drn-identity-to-a-host). |
+| **Identity** | `ConfigureIdentityOptions` | Customize password policy, confirmation email delivery, [application cookies](#application-cookie-defaults) and renewal. |
 | **Infras.** | `ConfigureStaticFileOptions` | Customize static-file serving and public cache headers. |
 | **Infras.** | `ConfigureForwardedHeadersOptions` | Configure proxy/load-balancer header forwarding. |
 | **Infras.** | `ConfigureRequestLocalizationOptions` | Configure culture providers and supported cultures. |
@@ -488,6 +488,32 @@ Use the same user type in both registrations. See the [protected store requireme
 In a standalone host, add controllers, call `UseAuthentication()` before `UseAuthorization()`, and map the controllers. Give the confirmation route the name in `EmailEndpoint.EndpointName`. For example, use `AccountsController.ConfirmEmail` with `new ApiEndpoint(typeof(AccountsController), nameof(AccountsController.ConfirmEmail))` in both registration and management controllers. Configure `AllowedHosts` and trusted proxies for the public origin and path prefix used in email links.
 
 Use `ConfigureIdentityOptions` or the `AddDrnIdentity` callback to customize these settings. Use `AddDrnIdentity<AppUser, AppSignInManager>()` for a custom sign-in manager.
+
+#### Application cookie defaults
+
+`AddDrnIdentity` sets a 24-hour ticket lifetime for `Identity.Application`. Sliding expiration, `HttpOnly`, essential status and the `ReturnUrl` query parameter retain their ASP.NET Core defaults. With `IAppSettings`, DRN sets the cookie name with [`settings.GetCookieName("Identity")`](#cookies-and-consent) and uses the PascalCase application name for the claims issuer. Changing the cookie name requires existing users to sign in again.
+
+The `DrnDefaults` pipeline requires secure cookies outside Development. Standalone hosts and custom pipelines retain ASP.NET Core's `SameAsRequest` default unless they configure a cookie policy or set `cookie.Cookie.SecurePolicy = CookieSecurePolicy.Always` in `ApplicationCookie.Configure`.
+
+In a `DrnProgramBase` host, mark the login and logout Razor page models with `[IdentityLoginPage]` and `[IdentityLogoutPage]` from `DRN.Framework.Hosting.Identity`. Use `AccessDeniedPageModel` or a subclass for access denied. Each destination needs one model and one linkable static GET path under `Pages/`. The markers select destinations only. Set anonymous access explicitly where required. Missing, ambiguous or parameterized-only destinations keep the Identity defaults. Startup rejects an inferred path that becomes ambiguous or disappears during endpoint mapping.
+
+Use `ApplicationCookie.Configure` in `ConfigureIdentityOptions` to override defaults, or call `services.ConfigureApplicationCookie` after registration for final host settings. Use application paths without a deployment prefix. MFA navigation reads the resulting login and logout paths.
+
+Inferred cookie paths match the decoded request path for `ReturnUrl` handling. A literal `sign%20in` route matches `/sign%20in` on the server and redirects browsers to `/sign%2520in`. A space in `sign in` produces `/sign%20in` in the browser.
+
+```csharp
+protected override void ConfigureIdentityOptions(DrnIdentityOptions options)
+{
+    options.ApplicationCookie.Configure = cookie =>
+    {
+        cookie.LoginPath = "/sign-in";
+        cookie.LogoutPath = "/sign-out";
+        cookie.ExpireTimeSpan = TimeSpan.FromHours(8);
+    };
+}
+```
+
+The lower-level `AddDrnIdentityApiEndpoints` registration leaves these defaults to the host.
 
 #### Custom Identity registration
 
@@ -796,7 +822,19 @@ Standard security headers are injected into responses:
 
 ### Cookies and consent
 
-Cookies use `SameSite=Strict`. `Secure` is `Always` outside Development and `SameAsRequest` in Development. Antiforgery and TempData cookies are `HttpOnly`; the global policy does not force it for client-readable cookies.
+The `DrnDefaults` pipeline sets `SameSite=Strict`. Its global cookie policy sets `Secure` to `Always` outside Development and `SameAsRequest` in Development. Each cookie controls its own `HttpOnly` setting. DRN enables it for antiforgery and TempData cookies.
+
+Use `IAppSettings.GetCookieName` for custom cookies. DRN uses the same extension for Identity, antiforgery, consent and culture cookies.
+
+```csharp
+using DRN.Framework.Hosting.Extensions;
+
+var preferencesCookieName = settings.GetCookieName("Preferences");
+```
+
+Choose a distinct, nonempty HTTP token for each purpose, such as `Preferences` or `Ui.Theme`. The method throws `ArgumentException` for purposes containing spaces, non-ASCII characters or separators such as `=` and `/`.
+
+Application names can contain Unicode. The extension preserves valid cookie names from `GetAppSpecificName` and converts invalid names to stable ASCII names. A blank name from custom settings raises `ConfigurationException`.
 
 `CheckConsentNeeded = true` withholds nonessential response cookies until consent is granted. `ConsentContext` exposes the current request's preferences. Applications decide which scripts need consent and which cookies are essential.
 
@@ -908,14 +946,9 @@ Use `ShortCircuitOnMatch` and lower `Order` for allow/deny rules that must bypas
 
 Dynamic tenant plans belong in rules, not global settings. Rule evaluation is synchronous, so do not perform database, Redis, or `HybridCache` I/O inside `EvaluatePreAuth` / `EvaluatePostAuth`. Load plan data earlier in the request or maintain an in-memory snapshot refreshed in the background. `HybridCache` and `IDistributedCache` can share policy data, but they are not hard distributed counters by themselves.
 
-```csharp
-// Sample.Hosted/Helpers/RateLimitFor.cs
-public class RateLimitFor
-{
-    public string? AccountPartition => Get.Claim.Account.Id == null ? null : $"account:{Get.Claim.Account.Id:N}";
-    public string? TenantPartition => Get.Claim.Tenant.Id == null ? null : $"tenant:{Get.Claim.Tenant.Id:N}";
-}
+Sample's [partition helpers](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Helpers/RateLimitFor.cs) read the current account or tenant ID on each access. A missing or malformed ID returns `null` so the rule can skip that partition.
 
+```csharp
 public class AccountRateLimitRule(DrnAppFeatures features) : ScopedRateLimitRule
 {
     public override RateLimitRuleResult? EvaluatePostAuth(HttpContext context)
@@ -1503,7 +1536,9 @@ The pages allow anonymous access and disable caching. Override `OnInitialize()` 
 
 For other browser response formats, derive from `DrnExceptionHandler`, register it for `IDrnExceptionHandler`, and override `WriteProductionErrorResponseAsync(HttpContext)`. Preserve the HTTP status and omit exception details. Supported API failures use the shared JSON contract described above.
 
-For a 403 page, use `@model DRN.Framework.Hosting.Middlewares.ExceptionHandler.AccessDeniedPageModel` (or a subclass overriding `OnGet()`). It allows anonymous access and disables caching. To preserve the denied request's reference across a cookie redirect, configure the application cookie after registering Identity and assigning other redirect callbacks:
+For a 403 page, use `@model DRN.Framework.Hosting.Middlewares.ExceptionHandler.AccessDeniedPageModel` (or a subclass overriding `OnGet()`). It allows anonymous access and disables caching. With MVC TempData, `AddDrnIdentity` preserves the original request reference automatically. Set `options.ApplicationCookie.PreserveAccessDeniedRequestId = false` in `ConfigureIdentityOptions` to opt out.
+
+For custom Identity registration, configure the application cookie after registering Identity and assigning other redirect callbacks.
 
 ```csharp
 services.ConfigureApplicationCookie(options =>
@@ -1513,7 +1548,7 @@ services.ConfigureApplicationCookie(options =>
 });
 ```
 
-`PreserveAccessDeniedRequestId()` is in the same namespace and requires MVC TempData services. It preserves the existing callback and stores the reference only for 302 redirects, leaving API 401/403 responses unchanged. `AccessDeniedPageModel` returns 403 on GET and consumes the stored reference once. Direct visits otherwise use their own `HttpContext.TraceIdentifier`. This is separate from `DrnPageOptions` status-page rendering. If the cookie scheme uses `EventsType`, call the extension on that events instance instead of `options.Events`.
+`PreserveAccessDeniedRequestId()` is in the same namespace and requires MVC TempData services. It runs the existing callback first and stores the reference only for 302 redirects whose headers are still writable. Started responses and API 401/403 responses remain unchanged. `AccessDeniedPageModel` returns 403 on GET and consumes the stored reference once. Direct visits otherwise use their own `HttpContext.TraceIdentifier`. This is separate from `DrnPageOptions` status-page rendering. If the cookie scheme uses `EventsType`, call the extension on that events instance instead of `options.Events`.
 
 ### Request Body Buffering
 

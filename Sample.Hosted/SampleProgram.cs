@@ -12,7 +12,7 @@ public class SampleProgram : DrnProgramBase<SampleProgram>, IDrnProgram
 {
     public static async Task Main(string[] args) => await RunAsync(args);
 
-    protected override EndpointCollection<SampleProgram> ConfigureEndpointCollection() => SampleEndpointFor.EndpointCollection;
+    protected override EndpointCollection<SampleProgram> ConfigureEndpointCollection() => Get.Endpoint;
 
     protected override Task AddServicesAsync(WebApplicationBuilder builder, IAppSettings appSettings, IScopedLog scopedLog)
         => Task.FromResult(builder.Services.AddSampleHostedServices(appSettings));
@@ -26,7 +26,7 @@ public class SampleProgram : DrnProgramBase<SampleProgram>, IDrnProgram
 
     protected override void ConfigurePages(DrnPageOptions options)
     {
-        options.FaviconUrl = "/images/100.jpeg";
+        options.FaviconUrl = Get.Page.Asset.FaviconUrl;
         options.MfaRedirection.Enabled = true;
     }
 

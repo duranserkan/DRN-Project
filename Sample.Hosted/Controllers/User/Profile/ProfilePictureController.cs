@@ -5,7 +5,7 @@ using Sample.Domain.SampleIdentity.ProfilePictures;
 namespace Sample.Hosted.Controllers.User.Profile;
 
 [ApiController]
-[Route(ControllerRoutes.User)]
+[Route(Helpers.Get.Route.User)]
 [Authorize(AuthPolicy.MfaExempt)]
 public class ProfilePictureController(IProfilePictureRepository ppRepository, IWebHostEnvironment hostingEnvironment) : ControllerBase
 {

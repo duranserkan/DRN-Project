@@ -1,32 +1,22 @@
-using DRN.Framework.Hosting.Endpoints;
-using Sample.Domain.SampleIdentity.Users;
-using Sample.Hosted.Pages.Shared.Models;
-using Sample.Hosted.Settings;
-
 namespace Sample.Hosted.Helpers;
 
-public static class Get
+public static partial class Get
 {
-    public static class Policy
-    {
-        public const string DeveloperException = DeveloperExceptionAccess.Policy;
-        public const string SwaggerAccess = UserClaims.SwaggerAccess;
-        public const string TestPagesAccess = UserClaims.TestPagesAccess;
-        public const string QaApi = IdentitySettings.QaApiPolicy;
-    }
+    public static SamplePageFor Page => SamplePageFor.PageCollection;
+    public static SampleEndpointFor Endpoint => SampleEndpointFor.EndpointCollection;
+    public static PackageVersions PackageVersions => PackageVersions.Instance;
 
-    //PageFor and EndpointFor must be initialized first since they might be referenced from other helpers such as SubNavigationFor
-    public static SamplePageFor Page { get; } = SamplePageFor.PageCollection;
-    public static SampleEndpointFor Endpoint { get; } = SampleEndpointFor.EndpointCollection;
+    // Keep the full Get API discoverable here. Each group defines its members in its own file.
+    public static partial class Route;
+    public static partial class Policy;
+    public static partial class Csp;
 
-    public static CspFor Csp { get; } = new();
-    public static RoleFor Role { get; } = new();
-    public static ClaimFor Claim { get; } = new();
-    public static RateLimitFor RateLimit { get; } = new();
+    public static partial class Role;
+    public static partial class Claim;
+    public static partial class RateLimit;
 
-    public static TempDataKeys TempDataKeys { get; } = new();
-    public static ViewDataKeys ViewDataKeys { get; } = new();
-
-    public static SubNavigationFor SubNavigation { get; } = new();
-    public static LayoutOptionsFor LayoutOptions { get; } = new();
+    public static partial class TempDataKeys;
+    public static partial class ViewDataKeys;
+    public static partial class SubNavigation;
+    public static partial class LayoutOptions;
 }

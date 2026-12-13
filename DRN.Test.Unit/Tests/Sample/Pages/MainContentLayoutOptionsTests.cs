@@ -1,9 +1,24 @@
+using Sample.Hosted.Helpers;
 using Sample.Hosted.Pages.Shared.Models;
 
 namespace DRN.Test.Unit.Tests.Sample.Pages;
 
 public class MainContentLayoutOptionsTests
 {
+    [Fact]
+    public void Page_Layouts_Should_Keep_Mutable_Options_Local_To_Each_Page()
+    {
+        var first = Get.LayoutOptions.Centered("First");
+        first.CenterVertically = false;
+        first.SubNavigation = Get.SubNavigation.ProfileSubNavigationCollection;
+
+        var second = Get.LayoutOptions.Centered("Second");
+        second.Title.Should().Be("Second");
+        second.CenterVertically.Should().BeTrue();
+        second.SubNavigation.Should().BeNull();
+        Get.LayoutOptions.Full("Home").CenterHorizontally.Should().BeFalse();
+    }
+
     [Theory]
     [DataInlineUnit(BootstrapTextAlignment.TextStart, "text-start")]
     [DataInlineUnit(BootstrapTextAlignment.TextCenter, "text-center")]

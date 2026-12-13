@@ -5,7 +5,7 @@ using Sample.Domain.QA.Category;
 
 namespace Sample.Hosted.Controllers.QA;
 
-[Route(ControllerRoutes.QA)]
+[Route(Get.Route.QA)]
 [Authorize(Policy = Get.Policy.QaApi)]
 public class CategoryController(ICategoryService service)
     : SourceKnownController<CategoryEntity, CategoryResponse, CategoryPostRequest>(service)

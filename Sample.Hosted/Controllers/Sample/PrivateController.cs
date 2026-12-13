@@ -4,7 +4,7 @@ using DRN.Framework.Utils.Logging;
 namespace Sample.Hosted.Controllers.Sample;
 
 [ApiController]
-[Route(ControllerRoutes.Sample)]
+[Route(Get.Route.Sample)]
 public class PrivateController(IScopedUser scopedUser, IScopedLog scopedLog) : ControllerBase
 {
     [HttpGet]

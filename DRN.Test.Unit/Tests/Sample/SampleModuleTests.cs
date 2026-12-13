@@ -7,6 +7,7 @@ using DRN.Framework.Utils.Settings;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
 using Sample.Domain.SampleIdentity.Users;
@@ -19,6 +20,31 @@ namespace DRN.Test.Unit.Tests.Sample;
 
 public class SampleModuleTests
 {
+    [Theory]
+    [DataInlineUnit(1000 * 1024, true)]
+    [DataInlineUnit(1000 * 1024 + 1, false)]
+    public async Task Sample_Should_Limit_Multipart_Form_Fields_To_1000_KiB(
+        DrnTestContextUnit context, int bytes, bool accepted, IAppSettings settings)
+    {
+        settings.Features.Returns(new DrnAppFeatures());
+        settings.GetAppSpecificName("DataProtection").Returns("_Sample.DataProtection.Unit");
+        context.ServiceCollection.AddSampleHostedServices(settings);
+
+        using var form = new MultipartFormDataContent();
+        form.Add(new StringContent(new string('x', bytes)), "field");
+        var http = new DefaultHttpContext { FormOptions = context.GetRequiredService<IOptions<FormOptions>>().Value };
+        http.Request.ContentType = form.Headers.ContentType!.ToString();
+        http.Request.Body = await form.ReadAsStreamAsync();
+
+        if (accepted)
+            (await http.Request.ReadFormAsync())["field"].ToString().Length.Should().Be(bytes);
+        else
+        {
+            Func<Task> read = () => http.Request.ReadFormAsync();
+            await read.Should().ThrowAsync<InvalidDataException>();
+        }
+    }
+
     [Fact]
     public void Sample_Should_Keep_The_Bootstrap_Validator_When_A_Host_Validator_Is_Already_Registered()
     {
@@ -64,6 +90,13 @@ public class SampleModuleTests
 
         var cookieOptions = context.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(IdentityConstants.ApplicationScheme);
         cookieOptions.ClaimsIssuer.Should().Be("SampleIssuer");
+        cookieOptions.Cookie.Name.Should().Be("_SampleIssuer.Identity.Unit");
+        cookieOptions.ExpireTimeSpan.Should().Be(TimeSpan.FromHours(24));
+        cookieOptions.SlidingExpiration.Should().BeTrue();
+        cookieOptions.Cookie.HttpOnly.Should().BeTrue();
+        cookieOptions.Cookie.IsEssential.Should().BeTrue();
+        cookieOptions.Cookie.SecurePolicy.Should().Be(CookieSecurePolicy.SameAsRequest);
+        cookieOptions.ReturnUrlParameter.Should().Be("ReturnUrl");
 
         var claimsIssuer = cookieOptions.ClaimsIssuer!;
         var claim = new Claim(ClaimTypes.NameIdentifier, "user-42", ClaimValueTypes.String, claimsIssuer);

@@ -3,6 +3,9 @@ using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.DrnProgram.Configurators;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.AspNetCore.Mvc.Razor;
@@ -17,6 +20,143 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.DrnProgram;
 
 public class DrnPageOptionsTests
 {
+    [Fact]
+    public void Identity_Cookie_Should_Discover_Browser_Paths_Without_Recursing_Through_Page_Options()
+    {
+        using var settings = SettingsProvider.Development();
+        var services = new ServiceCollection();
+        services.AddSingleton<IAppSettings>(settings);
+        services.AddDrnHosting(new DrnProgramSwaggerOptions(), settings.Configuration);
+        RouteEndpoint[] routes =
+        [
+            Page<LoginModel>("/User/Login", "sign in"),
+            Page<LogoutModel>("/User/Logout", "sign%20out"),
+            Page<AccessDeniedPageModel>("/AccessDenied", "forbidden")
+        ];
+        AddMvcPages(services, routes);
+        DrnPageConfigurator.Register<DrnPageOptionsTests>(services, pages =>
+        {
+            pages.MfaRedirection.LoginUrl.Should().Be("/sign%20in");
+            pages.MfaRedirection.LogoutUrl.Should().Be("/sign%2520out");
+        });
+        services.AddDrnIdentity<IdentityUser>();
+        using var provider = services.BuildServiceProvider();
+        DrnPageConfigurator.ResolvePages(provider, routes);
+
+        var cookie = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(IdentityConstants.ApplicationScheme);
+        cookie.LoginPath.Value.Should().Be("/sign in");
+        cookie.LogoutPath.Value.Should().Be("/sign%20out");
+        cookie.AccessDeniedPath.Value.Should().Be("/forbidden");
+    }
+
+    [Theory]
+    [DataInlineUnit(" ", "%20")]
+    [DataInlineUnit("%", "%25")]
+    [DataInlineUnit("%20", "%2520")]
+    public async Task Cookie_Redirects_Should_Round_Trip_Literal_Page_Paths_And_ReturnUrl(string literal, string escaped)
+    {
+        using var settings = SettingsProvider.Development();
+        var services = new ServiceCollection();
+        services.AddSingleton<IAppSettings>(settings);
+        services.AddDrnHosting(new DrnProgramSwaggerOptions(), settings.Configuration);
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        RouteEndpoint[] routes =
+        [
+            Page<LoginModel>("/User/Login", $"sign{literal}in"),
+            Page<LogoutModel>("/User/Logout", $"sign{literal}out"),
+            Page<AccessDeniedPageModel>("/AccessDenied", $"access{literal}denied")
+        ];
+        AddMvcPages(services, routes);
+        DrnPageConfigurator.Register<DrnPageOptionsTests>(services, _ => { });
+        services.AddDrnIdentity<IdentityUser>();
+        await using var provider = services.BuildServiceProvider();
+        DrnPageConfigurator.ResolvePages(provider, routes);
+        var navigation = provider.GetRequiredService<IOptions<DrnPageOptions>>().Value.MfaRedirection;
+        navigation.LoginUrl.Should().Be($"/sign{escaped}in");
+        navigation.LogoutUrl.Should().Be($"/sign{escaped}out");
+
+        var scheme = IdentityConstants.ApplicationScheme;
+        const string returnUrl = "/gateway/orders?search=one%20two&tab=2";
+        using var challengeScope = provider.CreateScope();
+        var challenge = Request(challengeScope);
+        await challenge.ChallengeAsync(scheme);
+        var loginUri = new Uri(challenge.Response.Headers.Location.ToString());
+        loginUri.AbsolutePath.Should().Be($"/gateway/sign{escaped}in");
+
+        using var loginScope = provider.CreateScope();
+        var login = Request(loginScope);
+        login.Request.Path = PathString.FromUriComponent(loginUri.AbsolutePath["/gateway".Length..]);
+        login.Request.QueryString = new QueryString(loginUri.Query);
+        await login.SignInAsync(scheme, new ClaimsPrincipal(new ClaimsIdentity(scheme)));
+        login.Response.Headers.Location.ToString().Should().Be(returnUrl);
+
+        using var logoutScope = provider.CreateScope();
+        var logout = Request(logoutScope);
+        logout.Request.Path = PathString.FromUriComponent(navigation.LogoutUrl!);
+        logout.Request.QueryString = QueryString.Create("ReturnUrl", returnUrl);
+        await logout.SignOutAsync(scheme);
+        logout.Response.Headers.Location.ToString().Should().Be(returnUrl);
+
+        using var deniedScope = provider.CreateScope();
+        var denied = Request(deniedScope);
+        await denied.ForbidAsync(scheme);
+        var deniedUri = new Uri(denied.Response.Headers.Location.ToString());
+        deniedUri.AbsolutePath.Should().Be($"/gateway/access{escaped}denied");
+        deniedUri.Query.Should().Be(loginUri.Query);
+
+        static DefaultHttpContext Request(IServiceScope scope) => new()
+        {
+            RequestServices = scope.ServiceProvider,
+            Request =
+            {
+                Scheme = "https", Host = new HostString("example.test"), PathBase = "/gateway",
+                Path = "/orders", QueryString = new QueryString("?search=one%20two&tab=2")
+            }
+        };
+    }
+
+    [Fact]
+    public void Identity_Cookie_Should_Leave_Ambiguous_Parameterized_And_Unmarked_Pages_Alone()
+    {
+        var services = new ServiceCollection();
+        AddMvcPages(services, [
+            Page<LoginModel>("/First", "first"), Page<LoginModel>("/Second", "second"),
+            Page<LogoutModel>("/Logout", "end/{user}"), Page<CustomNotFoundModel>("/AccessDenied", "denied")
+        ]);
+        DrnPageConfigurator.Register<DrnPageOptionsTests>(services, _ => { });
+        services.AddDrnIdentity<IdentityUser>();
+        using var provider = services.BuildServiceProvider();
+
+        var cookie = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(IdentityConstants.ApplicationScheme);
+        cookie.LoginPath.Value.Should().Be(CookieAuthenticationDefaults.LoginPath.Value);
+        cookie.LogoutPath.Value.Should().Be(CookieAuthenticationDefaults.LogoutPath.Value);
+        cookie.AccessDeniedPath.Value.Should().Be(CookieAuthenticationDefaults.AccessDeniedPath.Value);
+    }
+
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public void A_Conflicting_Mapped_Login_Should_Require_A_Different_Cookie_Path(bool overridden)
+    {
+        var services = new ServiceCollection();
+        var login = Page<LoginModel>("/User/Login", "sign-in");
+        AddMvcPages(services, [login]);
+        DrnPageConfigurator.Register<DrnPageOptionsTests>(services, _ => { });
+        services.AddDrnIdentity<IdentityUser>();
+        if (overridden)
+            services.ConfigureApplicationCookie(cookie => cookie.LoginPath = "/alternate");
+        using var provider = services.BuildServiceProvider();
+        var competitor = new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("sign-in"), 0,
+            new EndpointMetadataCollection(), "other");
+
+        Action resolve = () => DrnPageConfigurator.ResolvePages(provider, [login, competitor]);
+
+        if (overridden)
+            resolve.Should().NotThrow();
+        else
+            resolve.Should().Throw<ConfigurationException>().WithMessage("*LoginPath*sign-in*");
+    }
+
     [Theory]
     [DataInlineUnit(true)]
     [DataInlineUnit(false)]

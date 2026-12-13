@@ -30,6 +30,7 @@ public static class DrnIdentityRegistration
             .ValidateOnStart();
         services.AddConfirmedEmailAuthentication<TUser>();
         services.AddDrnIdentityMfaPolicies();
+        DrnApplicationCookieConfigurator.Register(services);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAuthorizationHandler, RequireMfaHandler>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAuthorizationMiddlewareResultHandler, MfaEnforcingAuthorizationMiddlewareResultHandler>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAuthorizationPolicyProvider, MfaEnforcingAuthorizationPolicyProvider>());

@@ -20,7 +20,6 @@ public static class NexusModule
             .AddNexusInfraServices()
             .AddNexusApplicationServices()
             .Configure<FormOptions>(options => options.MultipartBodyLengthLimit = 1000 * 1024) // size limit
-            //.ConfigureCookieAuthenticationOptions(settings) //todo: update with nexus implementation
             .AddDrnIdentity<NexusUser>();
         //.AddPersonalDataProtection<>() //todo: enable personal data protection
 

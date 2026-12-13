@@ -5,7 +5,7 @@ using DRN.Framework.Utils.Settings;
 namespace Sample.Hosted.Controllers.Sample;
 
 [ApiController]
-[Route(ControllerRoutes.Sample)]
+[Route(Get.Route.Sample)]
 public class ExceptionController(IExceptionUtils exceptionUtils, IAppSettings appSettings) : ControllerBase
 {
     private const string ExceptionMessage = "DrnTest";

@@ -4,14 +4,18 @@ using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.DrnProgram.Configurators;
 using DRN.Framework.Hosting.Endpoints;
+using DRN.Framework.Hosting.Extensions;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Test.Utils.Hosting;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Identity;
@@ -21,6 +25,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
 using NetEscapades.AspNetCore.SecurityHeaders.Infrastructure;
 using NLog.Web;
 
@@ -92,6 +97,79 @@ public class DrnProgramBaseCompositionTests
             program.RenewalCalls.Should().Be(0);
             options.OnRefreshingPrincipal.Should().BeNull();
         }
+    }
+
+    [Fact]
+    public void Application_Cookie_Defaults_Should_Respect_Identity_And_Host_Overrides_And_Leave_Other_Schemes_Alone()
+    {
+        using var settings = SettingsProvider.Development(new { ApplicationName = "Sample" });
+        var services = new ServiceCollection();
+        services.AddSingleton<IAppSettings>(settings);
+        services.AddDrnIdentity<IdentityUser>(identity => identity.ApplicationCookie.Configure = cookie =>
+        {
+            cookie.ExpireTimeSpan.Should().Be(TimeSpan.FromHours(24));
+            cookie.Cookie.Name.Should().Be(settings.GetAppSpecificName("Identity"));
+            cookie.Cookie.Name = "custom";
+            cookie.LoginPath = "/login";
+            cookie.SlidingExpiration = false;
+        });
+        services.ConfigureApplicationCookie(cookie =>
+        {
+            cookie.LoginPath = "/sign-in";
+            cookie.ExpireTimeSpan = TimeSpan.FromMinutes(30);
+        });
+        using var provider = services.BuildServiceProvider();
+        var cookies = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>();
+        var application = cookies.Get(IdentityConstants.ApplicationScheme);
+
+        application.Cookie.Name.Should().Be("custom");
+        application.LoginPath.Value.Should().Be("/sign-in");
+        application.ExpireTimeSpan.Should().Be(TimeSpan.FromMinutes(30));
+        application.SlidingExpiration.Should().BeFalse();
+        application.Events.Should().BeOfType<IdentityApplicationCookieEvents>().Which.EnforceFixedMfaDeadline.Should().BeTrue();
+        var external = cookies.Get(IdentityConstants.ExternalScheme);
+        external.Cookie.Name.Should().Be(IdentityConstants.ExternalScheme);
+        external.ExpireTimeSpan.Should().Be(TimeSpan.FromMinutes(5));
+    }
+
+    [Fact]
+    public async Task Unicode_Application_Names_Should_Allow_Sign_In_And_Keep_Cookie_Names_Distinct()
+    {
+        using var settings = SettingsProvider.Development(new { ApplicationName = "Café" });
+        var services = new ServiceCollection();
+        services.AddSingleton<IAppSettings>(settings);
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        DrnSecurityConfigurator.AddAntiforgery(services, settings);
+        services.AddDrnIdentity<IdentityUser>();
+        await using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        var scheme = IdentityConstants.ApplicationScheme;
+
+        await http.SignInAsync(scheme, new ClaimsPrincipal(new ClaimsIdentity(scheme)));
+
+        var issued = SetCookieHeaderValue.Parse(http.Response.Headers.SetCookie.Single()!);
+        var recreated = provider.GetRequiredService<IOptionsFactory<CookieAuthenticationOptions>>().Create(scheme);
+        issued.Name.Value.Should().Be(recreated.Cookie.Name);
+        recreated.ClaimsIssuer.Should().Be("Café");
+        using var other = SettingsProvider.Development(new { ApplicationName = "Cafè" });
+        issued.Name.Value.Should().NotBe(other.GetCookieName("Identity"));
+
+        var policy = new CookiePolicyOptions();
+        DrnSecurityConfigurator.ConfigureCookiePolicy(policy, settings);
+        var localization = new RequestLocalizationOptions();
+        DrnRequestConfigurator.ConfigureRequestLocalizationOptions(settings)(localization);
+        string?[] names =
+        [
+            issued.Name.Value,
+            provider.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.Cookie.Name,
+            policy.ConsentCookie.Name,
+            localization.RequestCultureProviders.OfType<CookieRequestCultureProvider>().Single().CookieName
+        ];
+        names.Should().Equal(settings.GetCookieName("Identity"), settings.GetCookieName("Antiforgery"),
+            settings.GetCookieName("CookieConsent"), settings.GetCookieName("Culture"));
+        names.Should().OnlyHaveUniqueItems();
+        names.Should().AllSatisfy(name => name.Should().MatchRegex("^[A-Za-z0-9_.-]+$"));
     }
 
     [Fact]
@@ -192,9 +270,10 @@ public class DrnProgramBaseCompositionTests
             policy!.AuthenticationSchemes.Should().Equal("Custom.ApiScheme");
         else
             policy.Should().BeNull();
-        var events = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>()
-            .Get(IdentityConstants.ApplicationScheme).Events;
-        (events is IdentityApplicationCookieEvents).Should().Be(confirmedEmail || mfaPolicies);
+        var cookie = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>()
+            .Get(IdentityConstants.ApplicationScheme);
+        cookie.ExpireTimeSpan.Should().Be(new CookieAuthenticationOptions().ExpireTimeSpan);
+        (cookie.Events is IdentityApplicationCookieEvents).Should().Be(confirmedEmail || mfaPolicies);
     }
 
     [Theory]

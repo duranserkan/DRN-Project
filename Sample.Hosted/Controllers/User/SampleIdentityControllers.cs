@@ -8,13 +8,13 @@ using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace Sample.Hosted.Controllers.User;
 
-[Route(ControllerRoutes.User)]
+[Route(Get.Route.User)]
 public class SampleIdentityLoginController : IdentityLoginControllerBase<SampleUser>;
 
-[Route(ControllerRoutes.User)]
+[Route(Get.Route.User)]
 public class SampleIdentityPasswordController : IdentityPasswordControllerBase<SampleUser>;
 
-[Route(ControllerRoutes.User)]
+[Route(Get.Route.User)]
 public class SampleIdentityManagementController : IdentityManagementControllerBase<SampleUser>
 {
     [Sensitive(false, Justification = "Email confirmation endpoint descriptor.")]
@@ -24,7 +24,7 @@ public class SampleIdentityManagementController : IdentityManagementControllerBa
         !await HttpContext.RequestServices.GetRequiredService<InitialAdminRegistration>().IsReservedAsync(address, HttpContext.RequestAborted);
 }
 
-[Route(ControllerRoutes.User)]
+[Route(Get.Route.User)]
 public class SampleIdentityRegisterController(InitialAdminRegistration initialAdmin) : IdentityRegisterControllerBase<SampleUser>
 {
     [Sensitive(false, Justification = "Email confirmation endpoint descriptor.")]

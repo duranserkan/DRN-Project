@@ -1,30 +1,28 @@
-using System.Diagnostics.CodeAnalysis;
 using Sample.Domain.SampleIdentity.Users;
 
 namespace Sample.Hosted.Helpers;
 
-public class ClaimFor
+public static partial class Get
 {
-    public ProfileClaimFor Profile { get; } = new();
-    public TenantClaimFor Tenant { get; } = new();
-    public AccountClaimFor Account { get; } = new();
-}
+    public static partial class Claim
+    {
+        public static class Profile
+        {
+            public static int PPVersion => ScopeContext.GetClaimParameter<int>(UserClaims.PPVersion);
+            public static bool SlimUi => ScopeContext.IsClaimFlagEnabled(UserClaims.SlimUI);
+        }
 
-[SuppressMessage("SonarQube", "S2325", Justification = "Get.Claim.Profile exposes these request-scoped claim values through an instance.")]
-public class ProfileClaimFor
-{
-    public int PPVersion => ScopeContext.GetClaimParameter<int>(UserClaims.PPVersion);
-    public bool SlimUi => ScopeContext.IsClaimFlagEnabled(UserClaims.SlimUI);
-}
+        public static class Account
+        {
+            public static Guid? Id => ReadId(UserClaims.AccountId);
+        }
 
-public class AccountClaimFor
-{
-    [SuppressMessage("SonarQube", "S2325", Justification = "Get.Claim.Account exposes the current account ID through this instance.")]
-    public Guid? Id => ScopeContext.GetClaimParameter<Guid>(UserClaims.AccountId);
-}
+        public static class Tenant
+        {
+            public static Guid? Id => ReadId(UserClaims.TenantId);
+        }
 
-public class TenantClaimFor
-{
-    [SuppressMessage("SonarQube", "S2325", Justification = "Get.Claim.Tenant exposes the current tenant ID through this instance.")]
-    public Guid? Id => ScopeContext.GetClaimParameter<Guid>(UserClaims.TenantId);
+        private static Guid? ReadId(string claimType) =>
+            Guid.TryParse(ScopeContext.User.GetClaimValue(claimType), out var id) ? id : null;
+    }
 }

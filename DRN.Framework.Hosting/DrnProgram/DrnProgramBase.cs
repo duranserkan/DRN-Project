@@ -662,7 +662,7 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
     protected virtual void ConfigurePages(DrnPageOptions options) { }
 
     /// <summary>
-    /// Configure ASP.NET Core Identity, confirmation email delivery, the resend queue and cookie renewal.
+    /// Configure ASP.NET Core Identity, confirmation email delivery, the resend queue, application cookies and renewal.
     /// Applied only when the host registers DRN Identity services.
     /// </summary>
     protected virtual void ConfigureIdentityOptions(DrnIdentityOptions options) { }

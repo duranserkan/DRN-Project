@@ -13,6 +13,8 @@ public class NavigationItemTests
 
         items.Select(item => item.PageName).Should().Equal(
             Get.Page.User.Profile.Details, Get.Page.User.Profile.Edit, Get.Page.User.Profile.Picture);
+        Get.SubNavigation.ProfileSubNavigationCollection.Items.Should().Equal(items);
+        Get.SubNavigation.DefaultSubNavigationCollection.Items.Single().PageName.Should().Be(Get.Page.Root.Home);
         new SidebarNavigationCollection().Items[0].PageName.Should().Be(Get.Page.Root.Home);
         new SidebarSettingsCollection().Items.Single(item => item.Title == "My Profile")
             .PageName.Should().Be(Get.Page.User.Profile.Details);

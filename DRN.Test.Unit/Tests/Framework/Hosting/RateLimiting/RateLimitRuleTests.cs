@@ -216,6 +216,28 @@ public class RateLimitRuleTests
     }
 
     [Theory]
+    [DataInlineUnit((string?)null)]
+    [DataInlineUnit("")]
+    [DataInlineUnit("invalid")]
+    public void Missing_Or_Invalid_Id_Claims_Should_Skip_Scoped_Partitions(DrnTestContextUnit context, string? value)
+    {
+        var identity = new ClaimsIdentity("Test");
+        if (value != null)
+        {
+            identity.AddClaim(new Claim(AccountIdClaimType, value));
+            identity.AddClaim(new Claim(TenantIdClaimType, value));
+        }
+
+        ScopeContext.InitializeForTest(context, scopedUser: ScopedUser.FromClaimsPrincipal(new ClaimsPrincipal(identity)));
+
+        Get.Claim.Account.Id.Should().BeNull();
+        Get.Claim.Tenant.Id.Should().BeNull();
+        Get.RateLimit.AccountPartition.Should().BeNull();
+        Get.RateLimit.TenantPartition.Should().BeNull();
+        new AccountRateLimitRule(new DrnAppFeatures()).EvaluatePostAuth(new DefaultHttpContext()).Should().BeNull();
+    }
+
+    [Theory]
     [DataInlineUnit]
     public void ScopeContext_InitializeForTest_Should_Reset_AsyncLocal_State(DrnTestContextUnit context)
     {

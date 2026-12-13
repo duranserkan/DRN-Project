@@ -15,6 +15,7 @@ using Sample.Hosted.Extensions;
 namespace Sample.Hosted.Pages.User;
 
 [AllowAnonymous]
+[IdentityLoginPage]
 public class LoginModel(
     SignInManager<SampleUser> signInManager,
     UserManager<SampleUser> userManager,

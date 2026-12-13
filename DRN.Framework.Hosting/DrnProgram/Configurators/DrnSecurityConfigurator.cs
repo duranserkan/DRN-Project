@@ -3,6 +3,7 @@ using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Consent;
 using DRN.Framework.Hosting.Endpoints;
+using DRN.Framework.Hosting.Extensions;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.Utils.Data.Encodings;
@@ -33,7 +34,7 @@ internal static class DrnSecurityConfigurator
     {
         services.AddAntiforgery(options =>
         {
-            options.Cookie.Name = appSettings.GetAppSpecificName("Antiforgery");
+            options.Cookie.Name = appSettings.GetCookieName("Antiforgery");
             options.Cookie.IsEssential = true;
             options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
             options.Cookie.HttpOnly = true;
@@ -173,7 +174,7 @@ internal static class DrnSecurityConfigurator
 
         options.ConsentCookieValue = ConsentCookie.DefaultValue.Encode();
         // The default cookie name (.AspNet.Consent) exposes the server.
-        options.ConsentCookie.Name = appSettings.GetAppSpecificName("CookieConsent");
+        options.ConsentCookie.Name = appSettings.GetCookieName("CookieConsent");
         options.CheckConsentNeeded = _ => true; // User consent is required for non-essential cookies.
     }
 
@@ -209,11 +210,15 @@ internal static class DrnSecurityConfigurator
             return default;
 
         var cookie = services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(IdentityConstants.ApplicationScheme);
-        return (CookiePath(cookie.LoginPath), CookiePath(cookie.LogoutPath));
+        var inferred = services.GetService<IdentityCookiePaths>();
+        return (CookiePath(cookie.LoginPath, inferred?.Login), CookiePath(cookie.LogoutPath, inferred?.Logout));
     }
 
-    private static string? CookiePath(PathString path) =>
-        DrnPageOptions.IsValidAppPage(path.Value) ? path.ToUriComponent() : null;
+    private static string? CookiePath(PathString path, PathString? inferred)
+    {
+        if (!DrnPageOptions.IsValidAppPage(path.Value)) return null;
+        return path == inferred ? DrnPageConfigurator.ToBrowserUrl(path) : path.ToUriComponent();
+    }
 
     internal static void ConfigureMfa(WebApplication application, Func<MfaExemptionConfig?> configureMfaExemption)
     {
