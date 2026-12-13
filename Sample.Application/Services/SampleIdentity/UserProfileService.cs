@@ -19,29 +19,18 @@ public class UserProfileService(UserManager<SampleUser> userManager, IUserProfil
 {
     public async Task<UserProfileEditModel> GetUserProfileEditModelAsync(ClaimsPrincipal principal)
     {
-        var user = await userManager.GetUserAsync(principal);
-        if (user == null)
-            throw ExceptionFor.NotFound($"Unable to load user with Name '{userManager.GetUserId(principal)}'.");
-
-        var result = new UserProfileEditModel
-        {
-            PhoneNumber = user.PhoneNumber ?? string.Empty
-        };
-
-        return result;
+        var user = await GetUserAsync(principal);
+        return new UserProfileEditModel { PhoneNumber = user.PhoneNumber ?? string.Empty };
     }
 
     public async Task<UserProfileEditResult> UpdateUserAsync(UserProfileEditModel editModel, ClaimsPrincipal principal)
     {
-        var user = await userManager.GetUserAsync(principal);
-        if (user == null)
-            throw ExceptionFor.NotFound($"Unable to load user with ID '{userManager.GetUserId(principal)}'.");
-
-        var profileModel = editModel.ToUserProfileModel();
-        var result = await repository.UpdateUserProfileAsync(profileModel, user);
-
-        return result;
+        var user = await GetUserAsync(principal);
+        return await repository.UpdateUserProfileAsync(editModel.ToUserProfileModel(), user);
     }
+
+    private async Task<SampleUser> GetUserAsync(ClaimsPrincipal principal) =>
+        await userManager.GetUserAsync(principal) ?? throw ExceptionFor.NotFound("User not found");
 }
 
 public class UserProfileEditModel
@@ -54,14 +43,9 @@ public class UserProfileEditModel
 
     [Display(Name = "Slim UI")] public bool SlimUI { get; set; }
 
-    public UserProfileModel ToUserProfileModel()
+    public UserProfileModel ToUserProfileModel() => new()
     {
-        var userProfileModel = new UserProfileModel
-        {
-            PhoneNumber = PhoneNumber,
-            SlimUI = SlimUI
-        };
-
-        return userProfileModel;
-    }
+        PhoneNumber = PhoneNumber,
+        SlimUI = SlimUI
+    };
 }

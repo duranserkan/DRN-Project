@@ -35,7 +35,7 @@ public sealed class InitialAdminRegistration(IdentityConfig config, IUserAdminRe
             return new(IdentityResult.Failed(), QueueUnavailable: true);
         if (reservation.Suppressed) return new(IdentityResult.Success);
 
-        if (await IsReservedAsync(email, context.RequestAborted) && await TrySendInstructionsAsync(context, email))
+        if (await TrySendInstructionsAsync(context, email))
             return new(IdentityResult.Success);
 
         var user = new SampleUser { UserName = email, Email = email };
@@ -78,12 +78,11 @@ public sealed class InitialAdminRegistration(IdentityConfig config, IUserAdminRe
     {
         try
         {
-            bool suppressed;
             var admission = passwordReset
-                ? IdentityEmailDelivery.QueuePasswordResetCode<SampleUser>(context, email, out suppressed)
+                ? IdentityEmailDelivery.QueuePasswordResetCode<SampleUser>(context, email)
                 : IdentityEmailDelivery.QueueRegistrationInstructions<SampleUser>(context, email,
-                    Get.Endpoint.User.Identity.RegisterController.ConfirmEmail, out suppressed);
-            if (admission == IdentityEmailAdmission.Acknowledged && !suppressed) return;
+                    Get.Endpoint.User.Identity.RegisterController.ConfirmEmail);
+            if (admission == IdentityEmailAdmission.Acknowledged) return;
         }
         catch (Exception) when (!context.RequestAborted.IsCancellationRequested)
         {

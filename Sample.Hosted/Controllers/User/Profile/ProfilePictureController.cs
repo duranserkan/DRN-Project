@@ -16,7 +16,7 @@ public class ProfilePictureController(IProfilePictureRepository ppRepository, IW
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Get(string userId)
     {
-        if (string.IsNullOrEmpty(ScopeContext.UserId) || !string.Equals(userId, ScopeContext.UserId, StringComparison.Ordinal))
+        if (ScopeContext.UserId is not { Length: > 0 } accountId || userId != accountId)
             return NotFound();
 
         var ppData = await ppRepository.GetProfilePictureAsync(userId);

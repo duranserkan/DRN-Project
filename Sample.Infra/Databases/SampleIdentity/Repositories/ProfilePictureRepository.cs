@@ -11,41 +11,22 @@ public class ProfilePictureRepository(SampleIdentityContext context, IUserClaimR
 {
     public async Task UpdateProfilePictureAsync(ProfilePicture picture, SampleUser user)
     {
-        await using var transaction = await context.Database.BeginTransactionAsync();
-        try
+        var result = await context.UpdateUserAsync(user, UserUpdate.ProfilePicture, async () =>
         {
-            var existingProfilePicture = await context.ProfilePictures.FirstOrDefaultAsync(p => p.UserId == picture.UserId);
-
-            if (existingProfilePicture != null)
-                existingProfilePicture.UpdateImageData(picture.ImageData);
-            else
-                context.ProfilePictures.Add(picture);
-
+            var existing = await GetProfilePictureAsync(picture.UserId);
+            if (existing == null) context.ProfilePictures.Add(picture);
+            else existing.UpdateImageData(picture.ImageData);
             await context.SaveChangesAsync();
+            return await claimRepository.UpdateProfilePictureVersionClaimAsync(user, existing?.Version ?? picture.Version);
+        }, CancellationToken.None);
+        if (result.Succeeded) return;
 
-            var claimResult = await claimRepository.UpdateProfilePictureVersionClaimAsync(user, existingProfilePicture?.Version ?? picture.Version);
-            if (!claimResult.Succeeded)
-            {
-                var failureDetails = string.Join("; ", claimResult.Errors.Select(e => e.Description));
-                var message = string.IsNullOrWhiteSpace(failureDetails)
-                    ? "Failed to update the profile-picture version claim."
-                    : $"Failed to update the profile-picture version claim: {failureDetails}";
-                throw ExceptionFor.Validation(message);
-            }
-
-            await transaction.CommitAsync();
-        }
-        catch (Exception)
-        {
-            await transaction.RollbackAsync();
-            throw;
-        }
+        var details = string.Join("; ", result.Errors.Select(error => error.Description));
+        throw ExceptionFor.Validation(string.IsNullOrWhiteSpace(details)
+            ? "Failed to update the profile-picture version claim."
+            : $"Failed to update the profile-picture version claim: {details}");
     }
 
-    public async Task<ProfilePicture?> GetProfilePictureAsync(string userId)
-    {
-        var existingProfilePicture = await context.ProfilePictures.FirstOrDefaultAsync(p => p.UserId == userId);
-
-        return existingProfilePicture;
-    }
+    public Task<ProfilePicture?> GetProfilePictureAsync(string userId) =>
+        context.ProfilePictures.FirstOrDefaultAsync(p => p.UserId == userId);
 }
