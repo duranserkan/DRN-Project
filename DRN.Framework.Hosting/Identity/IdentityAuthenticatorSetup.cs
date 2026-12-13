@@ -27,26 +27,10 @@ internal static class IdentityAuthenticatorSetup
         var generated = false;
         async Task<(IdentityResult Result, string? Key)> ProvisionAsync()
         {
-            // Recheck enrollment under the account lock before exposing the key.
-            if (await users.GetTwoFactorEnabledAsync(user))
-                return (IdentityResult.Failed(users.ErrorDescriber.InvalidToken()), null);
-            var key = await users.GetAuthenticatorKeyAsync(user);
-            if (!string.IsNullOrEmpty(key)) return (IdentityResult.Success, key);
-            // Only the transaction owner can publish a replacement cookie.
-            if (nested) throw new InvalidOperationException("Cannot provision an authenticator during another attempt.");
-
-            var reset = await InitializeAuthenticatorAsync(http, manager, user);
-            if (!reset.Result.Succeeded)
-            {
-                if (store != null) throw new FactorWriteException(reset.Result);
-                return (reset.Result, null);
-            }
-            key = await users.GetAuthenticatorKeyAsync(user);
-            if (string.IsNullOrEmpty(key))
-                throw new NotSupportedException("The user manager must produce an authenticator key after reset.");
-            generated = true;
-            renewal = reset.Renewal;
-            return (reset.Result, key);
+            var outcome = await ProvisionKeyAsync(http, manager, user, store, nested);
+            generated = outcome.Generated;
+            renewal = outcome.Renewal;
+            return (outcome.Result, outcome.Key);
         }
 
         (IdentityResult Result, string? Key) provision;
@@ -72,6 +56,31 @@ internal static class IdentityAuthenticatorSetup
         if (renewal != null)
             await http.SignInAsync(renewal.AuthenticationScheme, renewal.Principal, renewal.Properties);
         return provision;
+    }
+
+    private static async Task<(IdentityResult Result, string? Key, bool Generated, AuthenticationTicket? Renewal)> ProvisionKeyAsync<TUser>(
+        HttpContext http, SignInManager<TUser> manager, TUser user, IIdentityAttemptStore<TUser>? store, bool nested)
+        where TUser : class
+    {
+        var users = manager.UserManager;
+        // Recheck enrollment under the account lock before exposing the key.
+        if (await users.GetTwoFactorEnabledAsync(user))
+            return (IdentityResult.Failed(users.ErrorDescriber.InvalidToken()), null, false, null);
+        var key = await users.GetAuthenticatorKeyAsync(user);
+        if (!string.IsNullOrEmpty(key)) return (IdentityResult.Success, key, false, null);
+        // Only the transaction owner can publish a replacement cookie.
+        if (nested) throw new InvalidOperationException("Cannot provision an authenticator during another attempt.");
+
+        var reset = await InitializeAuthenticatorAsync(http, manager, user);
+        if (!reset.Result.Succeeded)
+        {
+            if (store != null) throw new FactorWriteException(reset.Result);
+            return (reset.Result, null, false, null);
+        }
+        key = await users.GetAuthenticatorKeyAsync(user);
+        if (string.IsNullOrEmpty(key))
+            throw new NotSupportedException("The user manager must produce an authenticator key after reset.");
+        return (reset.Result, key, true, reset.Renewal);
     }
 
     private static IdentityResult Unavailable() => IdentityResult.Failed(new IdentityError

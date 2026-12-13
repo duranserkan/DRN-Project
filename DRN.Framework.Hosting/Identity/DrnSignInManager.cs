@@ -20,6 +20,7 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
     : SignInManager<TUser>(userManager, contextAccessor, claimsFactory, optionsAccessor, logger, schemes, confirmation)
     where TUser : class
 {
+    private const string PasswordStage = "Password";
     private const string RecoveryCodeStage = "RecoveryCode";
 
     protected DrnSignInManager(DrnSignInManagerServices<TUser> services, ILogger<DrnSignInManager<TUser>> logger)
@@ -53,7 +54,7 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
         var user = await UserManager.FindByNameAsync(userName);
         if (user == null)
         {
-            await this.LogSignInFailureAsync(user: null, "Password", "unknown_account");
+            await this.LogSignInFailureAsync(user: null, PasswordStage, "unknown_account");
             return SignInResult.Failed;
         }
 
@@ -61,7 +62,7 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
     }
 
     public override Task<SignInResult> CheckPasswordSignInAsync(TUser user, string password, bool lockoutOnFailure) =>
-        RunAttemptAsync(user, "Password", async () =>
+        RunAttemptAsync(user, PasswordStage, async () =>
         {
             if (IsMfaEnforced) _partialPasswordCheck.Value = user;
             try
@@ -132,11 +133,11 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
             }
             catch (Exception ex) when (ex is not OperationCanceledException && AttemptStore != null)
             {
-                return await VerificationUnavailableAsync(user, "Password");
+                return await VerificationUnavailableAsync(user, PasswordStage);
             }
             if (!available)
             {
-                await this.LogSignInFailureAsync(user, "Password", "not_allowed");
+                await this.LogSignInFailureAsync(user, PasswordStage, "not_allowed");
                 return SignInResult.NotAllowed;
             }
 
@@ -242,17 +243,7 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
         async Task<SignInResult> VerifyAsync()
         {
             if (await PreSignInCheck(user) is { } error) return error;
-            var normalizedCode = recoveryCode.Replace(" ", string.Empty);
-            if (UserManager.SupportsUserTwoFactorRecoveryCodes && !string.IsNullOrWhiteSpace(normalizedCode))
-            {
-                var redemption = await UserManager.RedeemTwoFactorRecoveryCodeAsync(user, normalizedCode);
-                if (redemption.Succeeded) return await CompleteRecoveryAsync(user);
-
-                // Identity also returns the account update result when a valid code could not be saved.
-                if (redemption.Errors.ToArray() is not [var rejection] ||
-                    rejection.Code != UserManager.ErrorDescriber.RecoveryCodeRedemptionFailed().Code)
-                    return await RecoveryWriteFailedAsync(user);
-            }
+            if (await TryRedeemRecoveryCodeAsync(user, recoveryCode) is { } redemption) return redemption;
 
             var lockedOut = false;
             if (UserManager.SupportsUserLockout && await UserManager.GetLockoutEnabledAsync(user))
@@ -270,6 +261,22 @@ public class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContex
         if (result.Succeeded)
             await this.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "redeemed", "recovery_code_redeemed", LogLevel.Warning);
         return result;
+    }
+
+    private async Task<SignInResult?> TryRedeemRecoveryCodeAsync(TUser user, string recoveryCode)
+    {
+        var normalizedCode = recoveryCode.Replace(" ", string.Empty);
+        if (!UserManager.SupportsUserTwoFactorRecoveryCodes || string.IsNullOrWhiteSpace(normalizedCode))
+            return null;
+
+        var redemption = await UserManager.RedeemTwoFactorRecoveryCodeAsync(user, normalizedCode);
+        if (redemption.Succeeded) return await CompleteRecoveryAsync(user);
+
+        // Only an invalid code should count as a guess. Identity can also return an account update failure.
+        if (redemption.Errors.ToArray() is [var rejection] &&
+            rejection.Code == UserManager.ErrorDescriber.RecoveryCodeRedemptionFailed().Code)
+            return null;
+        return await RecoveryWriteFailedAsync(user);
     }
 
     private Task<SignInResult> RecoveryWriteFailedAsync(TUser user)

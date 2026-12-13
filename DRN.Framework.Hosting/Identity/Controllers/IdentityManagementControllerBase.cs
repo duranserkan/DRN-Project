@@ -139,16 +139,25 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
         {
             result = await IdentityFactorProof.ApplyAsync(HttpContext, signInManager, user, tfaRequest.TwoFactorCode,
                 change.Value, DisableTwoFactorAsync);
-            if (result.Status == FactorChangeStatus.Unavailable)
-                return TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable);
-            if (result.Failure is { } failure)
-                return IdentityApiHelper.CreateValidationProblem(failure);
-            if (result.Status == FactorChangeStatus.ReplacementFailed)
-                return IdentityApiHelper.CreateValidationProblem("RecoveryCodeGenerationFailed", "Unable to generate recovery codes.");
-            if (result.Status != FactorChangeStatus.Applied)
-                return IdentityApiHelper.CreateValidationProblem("InvalidTwoFactorCode", "Unable to verify the authenticator code.");
+            if (GetFactorError(result) is { } error) return error;
         }
 
+        return await CompleteFactorRequestAsync(signInManager, user, tfaRequest, isTwoFactorEnabled, change, result);
+    }
+
+    private static IResult? GetFactorError(FactorChangeResult result) => result switch
+    {
+        { Status: FactorChangeStatus.Unavailable } => TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable),
+        { Failure: { } failure } => IdentityApiHelper.CreateValidationProblem(failure),
+        { Status: FactorChangeStatus.ReplacementFailed } =>
+            IdentityApiHelper.CreateValidationProblem("RecoveryCodeGenerationFailed", "Unable to generate recovery codes."),
+        { Status: FactorChangeStatus.Applied } => null,
+        _ => IdentityApiHelper.CreateValidationProblem("InvalidTwoFactorCode", "Unable to verify the authenticator code.")
+    };
+
+    private async Task<IResult> CompleteFactorRequestAsync(SignInManager<TUser> signInManager, TUser user,
+        TwoFactorRequest tfaRequest, bool isTwoFactorEnabled, FactorChange? change, FactorChangeResult? result)
+    {
         // Do not revoke a client or its session on a failed verification or commit.
         var removing = change is FactorChange.Remove or FactorChange.ResetSetup;
         if (removing)

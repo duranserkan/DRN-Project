@@ -58,6 +58,11 @@ public abstract class EnableAuthenticatorPageModel<TUser>(SignInManager<TUser> s
         if (AuthenticatorEnabled && !CanGenerateCodes)
             return Page();
         if (!verify) return await LoadSharedKeyAndQrCodeUriAsync(user);
+        return await VerifyAsync(user);
+    }
+
+    private async Task<IActionResult> VerifyAsync(TUser user)
+    {
         var malformedCode = !string.IsNullOrEmpty(QrCodeVerify.Code) && QrCodeVerify.Code.Length is < 6 or > 7;
         if (!ModelState.IsValid && !malformedCode) return Page();
 

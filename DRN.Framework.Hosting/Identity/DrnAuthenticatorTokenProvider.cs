@@ -39,19 +39,13 @@ internal sealed class DrnAuthenticatorTokenProvider<TUser>(IUserStore<TUser> sto
         {
             verified = await owner.ExecuteAttemptAsync(user, async () =>
             {
-                if (!await manager.GetLockoutEnabledAsync(user))
-                {
-                    if (!standalone)
-                        throw new InvalidOperationException("Authenticator verification requires account lockout.");
+                if (await manager.GetLockoutEnabledAsync(user))
+                    return await VerifyAsync(manager, user, token, standalone);
+                if (!standalone)
+                    throw new InvalidOperationException("Authenticator verification requires account lockout.");
 
-                    // A read-only rejection can finish normally and keep the caller's account tracked.
-                    unavailable = true;
-                    return false;
-                }
-                if (await manager.IsLockedOutAsync(user)) return false;
-                if (await ConsumeAsync(manager, user, token)) return true;
-                if (standalone && !(await manager.AccessFailedAsync(user)).Succeeded)
-                    throw new InvalidOperationException("Unable to persist the Identity attempt.");
+                // A read-only rejection can finish normally and keep the caller's account tracked.
+                unavailable = true;
                 return false;
             }, CancellationToken.None);
         }
@@ -66,6 +60,15 @@ internal sealed class DrnAuthenticatorTokenProvider<TUser>(IUserStore<TUser> sto
             await manager.LogIdentityEventAsync(user, HostingLogEvents.IdentityFactorChanged, "failed",
                 "authenticator_verification_unavailable", LogLevel.Warning);
         return verified;
+    }
+
+    private async Task<bool> VerifyAsync(UserManager<TUser> manager, TUser user, string token, bool standalone)
+    {
+        if (await manager.IsLockedOutAsync(user)) return false;
+        if (await ConsumeAsync(manager, user, token)) return true;
+        if (standalone && !(await manager.AccessFailedAsync(user)).Succeeded)
+            throw new InvalidOperationException("Unable to persist the Identity attempt.");
+        return false;
     }
 
     private async Task<bool> ConsumeAsync(UserManager<TUser> manager, TUser user, string token)
