@@ -174,7 +174,6 @@ internal static class DrnProtectedUserStoreHelper
 {
     internal const string InternalLoginProvider = "[AspNetUserStore]";
     internal const string RecoveryCodesTokenName = "RecoveryCodes";
-    private const int MaxRecoveryCodeLength = 64;
 
     internal static async Task SetAuthenticatorKeyAsync<TUser, TStore>(TStore store, TUser user, string? rawUserId, string key,
         IIdentityMfaSecretProtector protector, Func<TUser, string, CancellationToken, Task> setProtectedKeyAsync,
@@ -330,7 +329,7 @@ internal static class DrnProtectedUserStoreHelper
         Func<TUser, IEnumerable<string>, CancellationToken, Task> replaceRawCodesAsync,
         CancellationToken cancellationToken) where TUser : class
     {
-        if (code.Length == 0 || code.Length > MaxRecoveryCodeLength)
+        if (code.Length is 0 or > IIdentityMfaSecretProtector.MaxRecoveryCodeLength)
             return false;
 
         var stored = await ReadCodesAsync(store, user, cancellationToken).ConfigureAwait(false);
