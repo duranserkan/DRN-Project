@@ -64,6 +64,9 @@ public class DrnTestContext : IDisposable, IKeyedServiceProvider
     internal Lazy<HttpTest> FlurlHttpTestLazy => _flurlHttpTest;
     internal bool HasOwnedServiceProvider => _ownedServiceProvider != null;
 
+    // All shared PostgreSQL bindings replace this context's configuration and temporary provider.
+    internal SemaphoreSlim PostgresBindingLock { get; } = new(1, 1);
+
     /// <summary>
     /// Creates a service provider from test context service collection
     /// Init this within test method to capture name of the test
@@ -213,6 +216,7 @@ public class DrnTestContext : IDisposable, IKeyedServiceProvider
             if (!ServiceCollection.IsReadOnly) ServiceCollection = [];
         }, exceptions);
         SafeExecute(ContainerContext.Dispose, exceptions);
+        SafeExecute(PostgresBindingLock.Dispose, exceptions);
 
         if (_flurlHttpTest.IsValueCreated)
             SafeExecute(FlurlHttpTest.Dispose, exceptions);

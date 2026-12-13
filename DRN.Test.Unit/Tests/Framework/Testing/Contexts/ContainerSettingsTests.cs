@@ -132,6 +132,22 @@ public class ContainerSettingsTests
         named.IsValueCreated.Should().BeFalse();
     }
 
+    [Fact]
+    public void Shared_Postgres_Should_Replace_A_Failed_Build_And_Keep_The_Replacement()
+    {
+        const string key = "invalid-postgres-digest";
+        var failed = PostgresSharedContext.GetOrAdd(key, new PostgresContainerSettings { Digest = "sha256:1234" });
+        var build = () => failed.Container.Value;
+
+        build.Should().Throw<ArgumentException>().WithMessage("*image checksum*");
+        var replacement = PostgresSharedContext.GetOrAdd(key, new PostgresContainerSettings());
+        replacement.Should().NotBeSameAs(failed);
+
+        build.Should().Throw<ArgumentException>();
+        PostgresSharedContext.GetOrAdd(key).Should().BeSameAs(replacement);
+        replacement.Container.IsValueCreated.Should().BeFalse();
+    }
+
     [Theory]
     [DataInlineUnit((string?)null)]
     [DataInlineUnit("")]

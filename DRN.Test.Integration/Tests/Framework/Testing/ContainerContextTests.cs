@@ -35,6 +35,10 @@ public class ContainerContextPostgresTests
         context.ServiceCollection.AddSampleInfraServices();
         var defaultContainer = await context.ContainerContext.Postgres.ApplyMigrationsAsync();
 
+        var invalid = new PostgresContainerSettings { Digest = "sha256:1234" };
+        Func<Task> start = () => context.ContainerContext.Postgres.Shared.StartAsync(key, invalid);
+        await start.Should().ThrowAsync<ArgumentException>().WithMessage("*image checksum*");
+
         var seedCalls = 0;
         void TrackMigrations(DrnTestContext testContext) =>
             testContext.ServiceCollection.ConfigureDbContext<QAContext>(options => options.UseAsyncSeeding((_, _, _) =>
@@ -70,6 +74,67 @@ public class ContainerContextPostgresTests
         var qaContext = context.GetRequiredService<QAContext>();
         qaContext.Database.GetDbConnection().Database.Should().Be(settings.Database);
         (await qaContext.Database.GetAppliedMigrationsAsync()).Should().NotBeEmpty();
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task Shared_Postgres_Should_Serialize_Bindings_Across_Wrappers_Of_One_Test_Context(DrnTestContext context)
+    {
+        const string key = "container-context-binding";
+        var postgres = context.ContainerContext.Postgres;
+        var other = new PostgresSharedContext(context);
+        context.ServiceCollection.AddSampleInfraServices();
+        var defaultContainer = await postgres.ApplyMigrationsAsync();
+        var namedContainer = await postgres.Shared.StartAsync(key);
+
+        var timeout = TimeSpan.FromSeconds(30);
+        var seeding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.ServiceCollection.ConfigureDbContext<QAContext>(options => options.UseAsyncSeeding(async (db, _, token) =>
+        {
+            seeding.SetResult();
+            await resume.Task.WaitAsync(timeout, token);
+            context.GetRequiredService<QAContext>().Should().BeSameAs(db);
+        }));
+
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var first = postgres.Shared.ApplyMigrationsAsync(key);
+        Task pendingBindings = first;
+        PostgreSqlContainer[] containers;
+        bool completedDuringSeeding;
+        try
+        {
+            // Surface a migration failure before the seed callback instead of waiting for a timeout.
+            var ready = await Task.WhenAny(seeding.Task, first).WaitAsync(timeout, cancellationToken);
+            await ready;
+            seeding.Task.IsCompletedSuccessfully.Should().BeTrue();
+            var second = other.ApplyMigrationsAsync(PostgresSharedContext.DefaultKey);
+            completedDuringSeeding = second.IsCompleted;
+            var bindings = Task.WhenAll(first, second);
+            pendingBindings = bindings;
+            resume.SetResult();
+            containers = await bindings.WaitAsync(timeout, cancellationToken);
+        }
+        catch (Exception testFailure)
+        {
+            // WaitAsync can end before the bindings. Let them finish before xUnit disposes the context.
+            resume.TrySetResult();
+            try
+            {
+                await pendingBindings;
+            }
+            catch (Exception bindingFailure) when (!ReferenceEquals(bindingFailure, testFailure))
+            {
+                throw new AggregateException(testFailure, bindingFailure);
+            }
+
+            throw;
+        }
+
+        completedDuringSeeding.Should().BeFalse();
+        containers[0].Should().BeSameAs(namedContainer);
+        containers[1].Should().BeSameAs(defaultContainer);
+        context.HasOwnedServiceProvider.Should().BeFalse();
     }
 
     [Theory]

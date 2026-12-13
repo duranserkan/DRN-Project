@@ -7,7 +7,7 @@ namespace DRN.Framework.Testing.Contexts.Postgres;
 
 /// <summary>
 /// Shares a PostgreSQL container per nonblank, case-sensitive key for the lifetime of the test process.
-/// The first caller selects the settings. Testcontainers owns cleanup after the run.
+/// The first successful build selects the settings. Testcontainers owns cleanup after the run.
 /// </summary>
 public sealed class PostgresSharedContext(DrnTestContext testContext)
 {
@@ -15,9 +15,6 @@ public sealed class PostgresSharedContext(DrnTestContext testContext)
 
     // Only container state survives the test. Never cache a test context or its service provider here.
     private static readonly ConcurrentDictionary<string, SharedContainer> Containers = new(StringComparer.Ordinal);
-
-    // Different keys still replace the same test's configuration and temporary provider.
-    private readonly SemaphoreSlim _bindingLock = new(1, 1);
 
     internal static SharedContainer GetOrAdd(string key, PostgresContainerSettings? settings = null)
     {
@@ -47,7 +44,7 @@ public sealed class PostgresSharedContext(DrnTestContext testContext)
         var container = await shared.StartAsync();
         if (!bind) return container;
 
-        await _bindingLock.WaitAsync();
+        await testContext.PostgresBindingLock.WaitAsync();
         try
         {
             await PrepareDatabaseAsync(shared, container, ensureCreatedType);
@@ -55,7 +52,7 @@ public sealed class PostgresSharedContext(DrnTestContext testContext)
         }
         finally
         {
-            _bindingLock.Release();
+            testContext.PostgresBindingLock.Release();
         }
     }
 
@@ -86,14 +83,31 @@ public sealed class PostgresSharedContext(DrnTestContext testContext)
             ExceptionDispatchInfo.Capture(setupException).Throw();
     }
 
-    internal sealed class SharedContainer(string key, PostgresContainerSettings? settings)
+    internal sealed class SharedContainer
     {
         private readonly SemaphoreSlim _startLock = new(1, 1);
         private readonly SemaphoreSlim _migrationLock = new(1, 1);
         private readonly HashSet<Type> _migratedTypes = [];
 
-        internal Lazy<PostgreSqlContainer> Container { get; } = new(() =>
-            PostgresContext.BuildContainer(settings ?? (key == DefaultKey ? PostgresContext.PostgresContainerSettings : null)));
+        internal SharedContainer(string key, PostgresContainerSettings? settings)
+        {
+            Container = new(() =>
+            {
+                try
+                {
+                    var defaults = key == DefaultKey ? PostgresContext.PostgresContainerSettings : null;
+                    return PostgresContext.BuildContainer(settings ?? defaults);
+                }
+                catch
+                {
+                    // Lazy caches construction failures. Leave any replacement for the same key intact.
+                    Containers.TryRemove(new(key, this));
+                    throw;
+                }
+            });
+        }
+
+        internal Lazy<PostgreSqlContainer> Container { get; }
 
         internal async Task<PostgreSqlContainer> StartAsync()
         {

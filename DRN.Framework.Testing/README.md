@@ -218,7 +218,7 @@ var qaContext = context.GetRequiredService<QAContext>();
 ```
 
 - `Postgres.Shared.StartAsync("orders")` starts or retrieves the container without binding any contexts.
-- `Postgres.Shared.ApplyMigrationsAsync("orders")` and `ContainerContext.BindExternalDependenciesAsync("orders")` bind the current test. Migrations run once per registered context type per key, even when tests bind concurrently.
+- `Postgres.Shared.ApplyMigrationsAsync("orders")` and `ContainerContext.BindExternalDependenciesAsync("orders")` bind the current test. Migrations run once per registered context type per key, even when tests bind concurrently. Bindings on the same `DrnTestContext` run one at a time across all keys.
 - `Postgres.Shared.EnsureDatabaseAsync<QAContext>("qa-prototype")` creates a schema without migrations. Reserve a separate key for [one prototype context](#rapid-prototyping-no-migrations).
 
 The existing `PostgresContext.Container`, `PostgresContext.StartAsync()`, `Postgres.ApplyMigrationsAsync()` and parameterless binding use `PostgresSharedContext.DefaultKey` (`"default"`).
@@ -259,7 +259,9 @@ await inbox.ClearAsync();
 
 ### Advanced Container Configuration
 
-Set `PostgresContext.PostgresContainerSettings` before the default shared container is initialized. Other keys use fresh `PostgresContainerSettings` defaults. To customize a key, pass settings on first use, for example `await postgres.Shared.StartAsync("orders", new PostgresContainerSettings { Database = "orders" })`. Later calls reuse the original settings. Named containers require `Reuse = false` so Docker cannot reuse them across test runs.
+Set `PostgresContext.PostgresContainerSettings` before the default shared container is initialized. Other keys use fresh `PostgresContainerSettings` defaults. To customize a key, pass settings on first use, for example `await postgres.Shared.StartAsync("orders", new PostgresContainerSettings { Database = "orders" })`. Named containers require `Reuse = false` so Docker cannot reuse them across test runs.
+
+If container construction fails, for example because of an invalid image digest, correct the settings and retry with the same key. Once constructed, the container keeps its settings even if Docker startup or migration fails.
 
 For per-test customization, pass `PostgresContainerSettings` to an isolated container.
 
