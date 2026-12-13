@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Endpoints;
@@ -7,7 +8,13 @@ using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.SharedKernel.Enums;
 using DRN.Framework.Utils.Auth;
+using DRN.Framework.Utils.Logging.Diagnostics;
+using DRN.Test.Unit.Tests.Framework.Utils.Logging;
 using MailKit.Security;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.AspNetCore.DataProtection.Repositories;
+using Microsoft.AspNetCore.DataProtection.XmlEncryption;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.UI.Services;
@@ -22,6 +29,21 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 
 public class SmtpEmailDeliveryTests
 {
+    [Fact]
+    public void Email_Change_Capture_Should_Keep_The_Account_Id_But_Protect_The_Recipient_And_Stamp()
+    {
+        var key = new RegistrationEmailKey(typeof(SampleUser), new HostString("example.test"), null, "tenant-1",
+            "PRIVATE@EXAMPLE.TEST", false, "account-42") { SecurityStamp = "stamp-probe" };
+
+        var capture = DiagnosticTestSupport.Policy().Capture("Delivery", key);
+
+        var fields = JsonSerializer.SerializeToElement(capture.Value);
+        fields.GetProperty("ChangeUserId").GetString().Should().Be("account-42");
+        fields.GetProperty("Tenant").GetString().Should().Be("tenant-1");
+        fields.GetProperty("NormalizedEmail").GetString().Should().Be(DiagnosticSanitizer.Redacted);
+        fields.TryGetProperty("SecurityStamp", out _).Should().BeFalse();
+    }
+
     [Theory]
     [DataInlineUnit(DrnAppFeatures.DefaultSeedKey)]
     [DataInlineUnit(DrnAppFeatures.SampleSeedKey)]
@@ -62,6 +84,33 @@ public class SmtpEmailDeliveryTests
         var check = new IdentityStorageCheck<IdentityUser>(provider);
         Func<Task> validate = () => check.ValidateAsync(TestContext.Current.CancellationToken);
         await validate.Should().ThrowAsync<ConfigurationException>().WithMessage("*Data Protection*");
+    }
+
+    [Theory]
+    [DataInlineUnit("plaintext", "*Data Protection*")]
+    [DataInlineUnit("ephemeral", "*Data Protection*")]
+    [DataInlineUnit("missing-attempts", "*attempt store*")]
+    [DataInlineUnit("missing-staging", "*staged updates*")]
+    public async Task Production_Identity_Should_Reject_Incomplete_Storage(string missing, string expected)
+    {
+        var services = new ServiceCollection();
+        services.Configure<KeyManagementOptions>(keys =>
+        {
+            keys.XmlRepository = Substitute.For<IXmlRepository>();
+            keys.XmlEncryptor = missing == "plaintext" ? new NullXmlEncryptor() : Substitute.For<IXmlEncryptor>();
+        });
+        services.AddSingleton<IDataProtectionProvider>(missing == "ephemeral"
+            ? new EphemeralDataProtectionProvider() : Substitute.For<IDataProtectionProvider>());
+        services.AddScoped<IUserStore<IdentityUser>>(_ => missing switch
+        {
+            "missing-attempts" => Substitute.For<IStagedIdentityStore<IdentityUser>>(),
+            "missing-staging" => Substitute.For<IIdentityAttemptStore<IdentityUser>>(),
+            _ => Substitute.For<IIdentityAttemptStore<IdentityUser>, IStagedIdentityStore<IdentityUser>>()
+        });
+        await using var provider = services.BuildServiceProvider();
+        var check = new IdentityStorageCheck<IdentityUser>(provider);
+        Func<Task> validate = () => check.ValidateAsync(TestContext.Current.CancellationToken);
+        await validate.Should().ThrowAsync<ConfigurationException>().WithMessage(expected);
     }
 
     [Fact]
@@ -406,7 +455,7 @@ public class SmtpEmailDeliveryTests
 
         await using var provider = services.BuildServiceProvider(
             new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = rendererMode != "unresolvable-pageutils" });
-        var startupService = provider.GetServices<IHostedService>().OfType<IdentityEmailStartupValidation>().Single();
+        var startupService = provider.GetServices<IHostedService>().OfType<IdentityConfirmationStartupCheck>().Single();
         var startupCheck = provider.GetServices<IDrnStartupCheck>().OfType<IdentityConfirmationStartupCheck>().Single();
 
         Func<Task> startHostedService = () => startupService.StartAsync(CancellationToken.None);
@@ -518,10 +567,13 @@ public class SmtpEmailDeliveryTests
         type.GetProperty(nameof(SmtpEmailSettings.Password))!.GetCustomAttribute<SensitiveAttribute>()!.IsSensitive.Should().BeTrue();
     }
 
-    [Fact]
-    public async Task Pending_Resends_Should_Coalesce_Within_The_Store_And_Share_One_Caller_Limit()
+    [Theory]
+    [DataInlineUnit("tenant", "east", "west")]
+    [DataInlineUnit(null, "?TENANT=east", "?TENANT=west")]
+    public async Task Pending_Resends_Should_Coalesce_Within_The_Store_And_Share_One_Caller_Limit(
+        string? tenantParameter, string east, string west)
     {
-        var queue = new RegistrationEmailQueue(Options.Create(new IdentityConfirmationOptions { ResendTenantRouteParameter = "tenant" }));
+        var queue = new RegistrationEmailQueue(Options.Create(new IdentityConfirmationOptions { ResendTenantRouteParameter = tenantParameter }));
         var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
         var http = new DefaultHttpContext();
         var log = Substitute.For<IScopedLog>();
@@ -529,8 +581,13 @@ public class SmtpEmailDeliveryTests
         http.Request.Host = new HostString("example.test");
         http.Request.PathBase = "/gateway";
         http.Request.RouteValues["tenant"] = "east";
+        http.Request.RouteValues["controller"] = "Register";
+        http.Request.RouteValues["action"] = "ResendConfirmationEmail";
         const string email = "pending@example.test";
         queue.TryEnqueue<IdentityUser>(http, email, endpoint).Should().BeTrue();
+        http.Request.RouteValues.Clear();
+        http.Request.RouteValues["page"] = "/User/ResendConfirmationEmail";
+        http.Request.RouteValues["tenant"] = "east";
         queue.TryEnqueue<IdentityUser>(http, email.ToUpperInvariant(), endpoint).Should().BeTrue();
         http.Request.RouteValues["tenant"] = "west";
         queue.TryEnqueue<IdentityUser>(http, email, endpoint).Should().BeTrue();
@@ -548,8 +605,8 @@ public class SmtpEmailDeliveryTests
             items.Add((request.Key.Tenant, request.Email));
             return Task.CompletedTask;
         }, Timeout.InfiniteTimeSpan);
-        items.Should().Equal(("east", email), ("west", email), ("west", email), ("west", "four@example.test"),
-            ("west", "five@example.test"), ("west", "other-caller@example.test"));
+        items.Should().Equal((east, email), (west, email), (west, email), (west, "four@example.test"),
+            (west, "five@example.test"), (west, "other-caller@example.test"));
     }
 
     [Fact]
@@ -590,6 +647,36 @@ public class SmtpEmailDeliveryTests
         reservation.Dispose();
         queue.TryEnqueue<IdentityUser>(other, "last@example.test", null).Should().BeTrue();
         queue.ReserveCaller(other).Should().Be(IdentityEmailAdmission.QueueUnavailable);
+    }
+
+    [Fact]
+    public async Task Registration_Should_Only_Reserve_Slots_Already_Returned_To_The_Work_Queue()
+    {
+        var queue = new RegistrationEmailQueue();
+        var http = new DefaultHttpContext();
+        var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
+        var capacity = queue.Requests.AvailableSlots;
+        for (var i = 2; i < capacity; i++)
+            queue.TryQueueInitialPasswordCode<IdentityUser>(http, $"pending-{i}@example.test").Should().BeTrue();
+
+        var registration = new DefaultHttpContext();
+        using var reservation = queue.ReserveRegistration(registration);
+        reservation.Admission.Should().Be(IdentityEmailAdmission.Acknowledged);
+        reservation.Suppressed.Should().BeFalse();
+        var first = true;
+        await queue.Requests.RunAsync((request, _) =>
+        {
+            if (!first) return Task.CompletedTask;
+            first = false;
+            // Model one occupied slot whose pending key has already been removed.
+            queue.Requests.TryEnqueue(request).Should().BeTrue();
+            using var blocked = queue.ReserveRegistration(http);
+            blocked.Admission.Should().Be(IdentityEmailAdmission.QueueUnavailable);
+            queue.TryEnqueue<IdentityUser>(registration, "reserved@example.test", endpoint).Should().BeTrue();
+            queue.Requests.Complete();
+            return Task.CompletedTask;
+        }, Timeout.InfiniteTimeSpan, cancellationToken: TestContext.Current.CancellationToken);
+        queue.Requests.AvailableSlots.Should().Be(capacity);
     }
 
     [Fact]
@@ -636,12 +723,20 @@ public class SmtpEmailDeliveryTests
         var queue = new RegistrationEmailQueue(options);
         var http = new DefaultHttpContext();
         const string email = "owner@example.test";
-        queue.TryQueueInitialPasswordCode<IdentityUser>(http, email).Should().BeFalse();
+        var log = Substitute.For<IScopedLog>();
+        http.Features.Set(log);
+        var capacity = queue.Requests.AvailableSlots;
+        queue.TryQueueInitialPasswordCode<IdentityUser>(http, email).Should().BeTrue();
+        log.Received(1).Add("IdentityMailSuppressionReason", "MissingTenant");
+        queue.Requests.AvailableSlots.Should().Be(capacity);
         http.Request.RouteValues["tenant"] = "one";
         queue.MarkDelivered(new RegistrationEmailKey(typeof(IdentityUser), http.Request.Host, http.Request.PathBase.Value, "one", email.ToUpperInvariant(), true));
-        queue.TryQueueInitialPasswordCode<IdentityUser>(http, email).Should().BeFalse();
+        queue.TryQueueInitialPasswordCode<IdentityUser>(http, email).Should().BeTrue();
+        log.Received(1).Add("IdentityMailSuppressionReason", "RecipientCooldown");
+        queue.Requests.AvailableSlots.Should().Be(capacity);
         http.Request.RouteValues["tenant"] = "two";
         queue.TryQueueInitialPasswordCode<IdentityUser>(http, email).Should().BeTrue();
+        queue.Requests.AvailableSlots.Should().Be(capacity - 1);
     }
 
     [Fact]
@@ -667,6 +762,9 @@ public class SmtpEmailDeliveryTests
         http.Connection.RemoteIpAddress = System.Net.IPAddress.Loopback;
         queue.ReserveCaller(http).Should().Be(IdentityEmailAdmission.Acknowledged);
         queue.TryEnqueue<IdentityUser>(http, "pending@example.test", null).Should().BeTrue();
+        http.Request.RouteValues["page"] = "/User/ForgotPassword";
+        queue.TryEnqueue<IdentityUser>(http, "pending@example.test", null).Should().BeTrue();
+        http.Request.RouteValues.Clear();
         for (var i = 1; i < 5; i++)
         {
             http.Connection.RemoteIpAddress = System.Net.IPAddress.Parse($"192.0.2.{i}");
@@ -697,7 +795,8 @@ public class SmtpEmailDeliveryTests
         queue.Requests.Complete();
         var keys = new List<RegistrationEmailKey>();
         await queue.Requests.RunAsync((request, _) => { keys.Add(request.Key); return Task.CompletedTask; }, Timeout.InfiniteTimeSpan);
-        keys.Select(key => (key.Tenant, key.IsRecovery)).Should().Equal(((string?)null, true), ("?TENANT=east", false), ("?TENANT=east", true), ("?TENANT=west", true));
+        keys.Select(key => (key.Tenant, key.IsRecovery)).Should().Equal(
+            (string.Empty, true), ("?TENANT=east", false), ("?TENANT=east", true), ("?TENANT=west", true));
     }
 
     [Theory]
@@ -813,6 +912,7 @@ public class SmtpEmailDeliveryTests
         await using var provider = services.BuildServiceProvider();
         var worker = provider.GetServices<IHostedService>().OfType<RegistrationEmailWorker>().Single();
         var limit = TimeSpan.FromSeconds(10);
+        using var shutdown = new CancellationTokenSource();
         await worker.StartAsync(CancellationToken.None);
         try
         {
@@ -843,7 +943,18 @@ public class SmtpEmailDeliveryTests
                 else
                     warning.Should().Be("Queued email delivery timed out.");
             }
-            await worker.StopAsync(CancellationToken.None).WaitAsync(limit);
+            var stopping = worker.StopAsync(shutdown.Token);
+            if (stopDuringDelivery)
+            {
+                // The host gives active deliveries a chance to drain before cancelling.
+                stopping.IsCompleted.Should().BeFalse();
+                stalled.RequestAborted.IsCancellationRequested.Should().BeFalse();
+                var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var registration = stalled.RequestAborted.Register(() => cancelled.TrySetResult());
+                await shutdown.CancelAsync();
+                await cancelled.Task.WaitAsync(limit);
+            }
+            await stopping.WaitAsync(limit);
             stalled.RequestAborted.IsCancellationRequested.Should().BeTrue();
             firstDisposed.Task.IsCompleted.Should().BeFalse();
             stalled.RequestServices.GetRequiredService<UserManager<IdentityUser>>().Should().NotBeNull();
@@ -852,7 +963,7 @@ public class SmtpEmailDeliveryTests
         {
             release.TrySetResult();
             releaseDiagnostics.TrySetResult();
-            await worker.StopAsync(CancellationToken.None).WaitAsync(limit);
+            await worker.StopAsync(shutdown.Token).WaitAsync(limit);
         }
         await firstDisposed.Task.WaitAsync(limit);
     }
@@ -874,6 +985,8 @@ public class SmtpEmailDeliveryTests
             store.GetEmailAsync(user, Arg.Any<CancellationToken>()).Returns(email);
             return store;
         });
+        var firstStarted = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstDelivery = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var received = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var capturedContexts = new List<ExecutionContext>();
         var confirmation = Substitute.For<IIdentityConfirmationService>();
@@ -883,7 +996,10 @@ public class SmtpEmailDeliveryTests
                 var user = call.Arg<IdentityUser>();
                 capturedContexts.Add(ExecutionContext.Capture()!);
                 if (user.Id == "first.example.test")
-                    return Task.FromException(new SmtpDeliveryException(SmtpDeliveryStage.Send));
+                {
+                    firstStarted.SetResult(call.Arg<HttpContext>().RequestAborted);
+                    return firstDelivery.Task;
+                }
                 received.TrySetResult(user.Id);
                 return Task.CompletedTask;
             });
@@ -898,11 +1014,21 @@ public class SmtpEmailDeliveryTests
             foreach (var host in new[] { "first.example.test", "second.example.test" })
             {
                 http.Request.Host = new HostString(host);
-                IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(http, email, endpoint);
+                IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(http, email, endpoint)
+                    .Should().Be(IdentityEmailAdmission.Acknowledged);
             }
-            (await received.Task.WaitAsync(TimeSpan.FromSeconds(10))).Should().Be("second.example.test");
-            provider.GetRequiredService<RegistrationEmailQueue>().Requests.Complete();
-            await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+            var limit = TimeSpan.FromSeconds(10);
+            var active = await firstStarted.Task.WaitAsync(limit);
+            var stopping = worker.StopAsync(CancellationToken.None);
+            stopping.IsCompleted.Should().BeFalse();
+            active.IsCancellationRequested.Should().BeFalse();
+            IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(http, "late@example.test", endpoint)
+                .Should().Be(IdentityEmailAdmission.QueueUnavailable);
+            firstDelivery.SetException(new SmtpDeliveryException(SmtpDeliveryStage.Send));
+            (await received.Task.WaitAsync(limit)).Should().Be("second.example.test");
+            await stopping.WaitAsync(limit);
+            worker.ExecuteTask!.IsCompletedSuccessfully.Should().BeTrue();
+            active.IsCancellationRequested.Should().BeFalse();
             var accessor = provider.GetRequiredService<IHttpContextAccessor>();
             capturedContexts.Should().HaveCount(2);
             foreach (var captured in capturedContexts)
@@ -912,6 +1038,7 @@ public class SmtpEmailDeliveryTests
         }
         finally
         {
+            firstDelivery.TrySetResult();
             await worker.StopAsync(CancellationToken.None);
         }
     }

@@ -1,12 +1,8 @@
 // This file is licensed to you under the MIT license.
 
-using System.Text;
-using System.Text.Encodings.Web;
+using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Logging;
-using DRN.Framework.Utils.Logging;
-using DRN.Framework.Utils.Scope;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Logging;
 
 namespace DRN.Framework.Hosting.Identity.Services;
@@ -64,25 +60,25 @@ public static class IdentityPasswordRecovery
         }
 
         var token = await users.GeneratePasswordResetTokenAsync(user);
-        var code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token));
+        var code = IdentityApiHelper.EncodeToken(token);
         context.RequestAborted.ThrowIfCancellationRequested();
         try
         {
-            await IdentityEmailDelivery.SendAsync(context, () => sender.SendPasswordResetCodeAsync(user, recipient, HtmlEncoder.Default.Encode(code)));
+            await IdentityEmailDelivery.SendAsync(context, () => sender.SendPasswordResetCodeAsync(user, recipient, code));
             await users.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "dispatched", "password_reset_dispatched", LogLevel.Information, context);
             return new(true);
         }
         catch (SmtpDeliveryException ex)
         {
             await users.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "failed", "password_reset_dispatch_failed", LogLevel.Warning, context);
-            return new(false, ex.GetDeliveryWarning(GetLog(context)));
+            return new(false, ex.GetDeliveryWarning(AuthAuditLogging.TryGetScopedLog(context)));
         }
     }
 
     private static void RecordDeliveryWarning(HttpContext context, IdentityEmailDeliveryWarning? warning)
     {
         if (warning is not { } deliveryWarning) return;
-        try { GetLog(context)?.AddWarning(deliveryWarning.GetMessage(isRecovery: true)); }
+        try { AuthAuditLogging.TryGetScopedLog(context)?.AddWarning(deliveryWarning.GetMessage(isRecovery: true)); }
         catch (Exception) { /* Recovery acknowledgements must survive a failing diagnostic sink. */ }
     }
 
@@ -100,24 +96,19 @@ public static class IdentityPasswordRecovery
                 Code = "PasswordTooLong",
                 Description = $"Passwords must be at most {MaxNewPasswordLength} characters."
             }));
-        var user = await FindConfirmedUserAsync(users, email);
-        if (user == null)
-            return await FailAsync(null);
-
-        try
-        {
-            var token = Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(resetCode));
-            var result = await users.ResetPasswordAsync(user, token, newPassword);
-            if (!result.Succeeded)
-                return await FailAsync(user, result);
-
-            await users.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "completed", "password_reset_completed", LogLevel.Information, httpContext);
-            return result;
-        }
-        catch (FormatException)
-        {
+        var user = await users.FindByEmailAsync(email);
+        if (user == null || !await users.IsEmailConfirmedAsync(user))
             return await FailAsync(user);
-        }
+
+        var token = IdentityApiHelper.DecodeToken(resetCode);
+        if (token == null) return await FailAsync(user);
+
+        var result = await users.ResetPasswordAsync(user, token, newPassword);
+        if (!result.Succeeded)
+            return await FailAsync(user, result);
+
+        await users.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "completed", "password_reset_completed", LogLevel.Information, httpContext);
+        return result;
 
         async Task<IdentityResult> FailAsync(TUser? target, IdentityResult? failure = null)
         {
@@ -125,12 +116,4 @@ public static class IdentityPasswordRecovery
             return failure ?? IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
         }
     }
-
-    private static async Task<TUser?> FindConfirmedUserAsync<TUser>(UserManager<TUser> users, string email) where TUser : class
-    {
-        var user = await users.FindByEmailAsync(email);
-        return user != null && await users.IsEmailConfirmedAsync(user) ? user : null;
-    }
-
-    private static IScopedLog? GetLog(HttpContext context) => context.Features.Get<IScopedLog>() ?? ScopeContext.Log;
 }

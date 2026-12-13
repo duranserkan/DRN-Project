@@ -43,14 +43,12 @@ internal sealed class IdentityConfirmationViews(IOptions<DrnPageOptions> pageOpt
         if (views is not { HasBrowserResponse: true })
             return null;
 
-        var accepted = context.Request.GetTypedHeaders().Accept?
-            .Where(media => media.Quality.GetValueOrDefault(1) > 0)
-            .ToArray();
-        if (accepted is not { Length: > 0 })
+        var accepted = context.Request.GetTypedHeaders().Accept;
+        if (accepted is not { Count: > 0 })
             return null;
 
         var maxQuality = accepted.Max(media => media.Quality.GetValueOrDefault(1));
-        return accepted.Any(media =>
+        return maxQuality > 0 && accepted.Any(media =>
             media.Quality.GetValueOrDefault(1) >= maxQuality &&
             media.MediaType.Equals("text/html", StringComparison.OrdinalIgnoreCase))
             ? views

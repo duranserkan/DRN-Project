@@ -2,9 +2,11 @@
 
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
+using System.Text;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Identity.Services;
@@ -20,6 +22,20 @@ public static class IdentityApiHelper
     {
         var options = http.RequestServices?.GetService<IOptions<PasswordHasherOptions>>();
         _ = new PasswordHasher<object>(options).HashPassword(new object(), http.TraceIdentifier);
+    }
+
+    internal static string EncodeToken(string token) => WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token));
+
+    internal static string? DecodeToken(string code)
+    {
+        try
+        {
+            return Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(code));
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
     }
 
     public static bool IsValidEmail([NotNullWhen(true)] string? email) =>

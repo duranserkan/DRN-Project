@@ -1,12 +1,10 @@
 // This file is licensed to you under the MIT license.
 
-using System.Text;
 using System.Text.Encodings.Web;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Extensions;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Routing;
-using Microsoft.AspNetCore.WebUtilities;
 
 namespace DRN.Framework.Hosting.Identity.Services;
 
@@ -26,16 +24,15 @@ public class IdentityConfirmationService(IServiceProvider serviceProvider, LinkG
     {
         var emailSender = serviceProvider.GetRequiredService<IEmailSender<TUser>>();
 
-        var code = isChange
+        var token = isChange
             ? await userManager.GenerateChangeEmailTokenAsync(user, email)
             : await userManager.GenerateEmailConfirmationTokenAsync(user);
-        code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(code));
 
         var userId = await userManager.GetUserIdAsync(user);
         var routeValues = new RouteValueDictionary
         {
             ["userId"] = userId,
-            ["code"] = code,
+            ["code"] = IdentityApiHelper.EncodeToken(token),
         };
 
         if (isChange) // This is validated by the /confirmEmail endpoint on change.

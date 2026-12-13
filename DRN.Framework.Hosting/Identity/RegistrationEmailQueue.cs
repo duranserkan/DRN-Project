@@ -14,8 +14,9 @@ using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Identity;
 
-internal sealed record RegistrationEmailKey(Type UserType, HostString Host, string? PathBase, string? Tenant, [property: Personal] string NormalizedEmail,
-    bool IsRecovery, [property: Personal] string? ChangeUserId = null)
+// Traversing Type exposes assembly paths and can exhaust the capture budget before the account ID.
+internal sealed record RegistrationEmailKey([property: IgnoreLog] Type UserType, HostString Host, string? PathBase, string? Tenant,
+    [property: Personal] string NormalizedEmail, bool IsRecovery, string? ChangeUserId = null)
 {
     // Include the stamp in record equality without printing it in the generated ToString.
     [Sensitive] internal string? SecurityStamp { get; init; }
@@ -40,6 +41,7 @@ internal sealed class RegistrationEmailQueue
     private const int Capacity = 128;
     private const int CallerLimit = 5;
     private const int MaxCallersPerWindow = 1024;
+    private static readonly UpperInvariantLookupNormalizer DefaultNormalizer = new();
     private static readonly TimeSpan RecipientCooldown = TimeSpan.FromMinutes(1);
     private static readonly HashSet<string> MvcRouteSelectors = [with(StringComparer.OrdinalIgnoreCase), "controller", "action", "area", "page", "handler"];
     private readonly TimeProvider _clock;
@@ -51,9 +53,7 @@ internal sealed class RegistrationEmailQueue
     private readonly Dictionary<RegistrationEmailKey, long> _recent = [];
     private readonly Queue<RegistrationEmailKey> _deliveryOrder = new();
 
-    private int _reserved;
     private long _windowStart;
-    private bool AtCapacity => _pending.Count + _reserved >= Capacity;
     internal BoundedWorkQueue<RegistrationEmailRequest> Requests { get; }
 
     public RegistrationEmailQueue(IOptions<IdentityConfirmationOptions>? options = null, TimeProvider? clock = null)
@@ -74,29 +74,24 @@ internal sealed class RegistrationEmailQueue
         IdentityMailReservation reservation;
         lock (_gate)
         {
-            var full = AtCapacity;
-            var admission = full ? IdentityEmailAdmission.QueueUnavailable : IdentityEmailAdmission.Acknowledged;
-            var reason = full ? null : ReserveSubmission(context);
-            var hold = holdSlot && !full && reason == null;
-            if (hold) _reserved++;
-            reservation = new IdentityMailReservation(this, admission, reason, hold ? ReleaseReservation : null);
+            reservation = ReserveSubmission(context, holdSlot);
             context.Features.Set(reservation);
         }
-        if (holdSlot && reservation.Suppression != null) LogSuppression(context, reservation.Suppression);
+        if (holdSlot && reservation.Suppression != null) LogAdmission(context, reservation.Suppression);
         return reservation;
     }
 
-    private string? ReserveSubmission(HttpContext context)
+    private IdentityMailReservation ReserveSubmission(HttpContext context, bool holdSlot)
     {
+        if (!Requests.CanEnqueue) return new(this, IdentityEmailAdmission.QueueUnavailable);
         var reason = CheckCallerAdmission(context, out var partition);
         if (reason == null) RecordCallerAdmission(partition);
-        if (_tenantRouteParameter != null && string.IsNullOrWhiteSpace(GetTenant(context.Request))) return "MissingTenant";
-        return reason;
-    }
+        if (_tenantRouteParameter != null && string.IsNullOrWhiteSpace(GetTenant(context.Request))) reason = "MissingTenant";
+        if (!holdSlot || reason != null) return new(this, IdentityEmailAdmission.Acknowledged, reason);
 
-    private void ReleaseReservation()
-    {
-        lock (_gate) _reserved--;
+        return Requests.TryReserve() is { } slot
+            ? new(this, IdentityEmailAdmission.Acknowledged, slot: slot)
+            : new(this, IdentityEmailAdmission.QueueUnavailable);
     }
 
     private IdentityMailReservation? TakeReservation(HttpContext context)
@@ -104,7 +99,6 @@ internal sealed class RegistrationEmailQueue
         var reservation = context.Features.Get<IdentityMailReservation>();
         if (reservation?.Queue != this) return null;
         context.Features.Set<IdentityMailReservation>(null);
-        reservation.Dispose();
         return reservation;
     }
 
@@ -129,7 +123,7 @@ internal sealed class RegistrationEmailQueue
         TryEnqueue<TUser>(context, email, endpoint, null, null, out _);
 
     internal bool TryQueueInitialPasswordCode<TUser>(HttpContext context, string email) where TUser : class =>
-        TryEnqueue<TUser>(context, email, null, null, null, out var suppressed, initialPassword: true) && !suppressed;
+        TryEnqueue<TUser>(context, email, null, null, null, out _, initialPassword: true);
 
     internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint? endpoint,
         string? changeUserId, string? stamp, out bool suppressed, bool initialPassword = false) where TUser : class
@@ -140,28 +134,31 @@ internal sealed class RegistrationEmailQueue
         string? suppression;
         lock (_gate)
         {
-            var reservation = TakeReservation(context);
-            if (AtCapacity || reservation?.Admission == IdentityEmailAdmission.QueueUnavailable) return false;
+            using var reservation = TakeReservation(context);
+            if (reservation?.Admission == IdentityEmailAdmission.QueueUnavailable ||
+                (reservation?.Slot == null && !Requests.CanEnqueue)) return false;
             if (_pending.Contains(key)) return true;
             suppression = ResolveSuppression(context, key.Tenant, reservation, initialPassword, out var caller);
             if (suppression == null && _recent.TryGetValue(key, out var sent) && _clock.GetElapsedTime(sent) < RecipientCooldown)
                 suppression = "RecipientCooldown";
             if (suppression == null)
             {
-                if (!Requests.TryEnqueue(new Request<TUser>(this, origin, email, endpoint, key))) return false;
+                var request = new Request<TUser>(this, origin, email, endpoint, key);
+                var queued = reservation?.Slot?.TryEnqueue(request) ?? Requests.TryEnqueue(request);
+                if (!queued) return false;
                 if (caller != null) RecordCallerAdmission(caller);
                 _pending.Add(key);
                 return true;
             }
         }
         suppressed = true;
-        LogSuppression(context, suppression);
+        LogAdmission(context, suppression);
         return true;
     }
 
-    private static void LogSuppression(HttpContext context, string reason)
+    internal static void LogAdmission(HttpContext context, string reason, bool failed = false)
     {
-        try { context.Features.Get<IScopedLog>()?.Add("IdentityMailSuppressionReason", reason); }
+        try { context.Features.Get<IScopedLog>()?.Add(failed ? "IdentityMailFailure" : "IdentityMailSuppressionReason", reason); }
         catch (Exception) { /* Diagnostics must preserve the public acknowledgement. */ }
     }
 
@@ -180,8 +177,8 @@ internal sealed class RegistrationEmailQueue
     {
         var origin = context.Request;
         var tenant = GetTenant(origin);
-        var normalizer = context.RequestServices?.GetService<ILookupNormalizer>();
-        var normalizedEmail = normalizer == null ? email.Normalize().ToUpperInvariant() : normalizer.NormalizeEmail(email) ?? email;
+        var normalizer = context.RequestServices?.GetService<ILookupNormalizer>() ?? DefaultNormalizer;
+        var normalizedEmail = normalizer.NormalizeEmail(email) ?? email;
         var prefix = origin.PathBase.Value;
         return new RegistrationEmailKey(userType, origin.Host, _ignorePathBaseCase ? prefix?.ToUpperInvariant() : prefix, tenant,
             normalizedEmail, isRecovery, changeUserId) { SecurityStamp = stamp };

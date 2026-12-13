@@ -1,6 +1,5 @@
 // This file is licensed to you under the MIT license.
 
-using System.Text;
 using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity.Services;
@@ -14,7 +13,6 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
-using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Logging;
 
 namespace DRN.Framework.Hosting.Identity.Controllers;
@@ -125,8 +123,7 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
     {
         try
         {
-            var admission = IdentityEmailDelivery.QueueRegistrationInstructions<TUser>(HttpContext, email, EmailEndpoint, out var suppressed);
-            if (admission == IdentityEmailAdmission.Acknowledged && !suppressed)
+            if (IdentityEmailDelivery.QueueRegistrationInstructions<TUser>(HttpContext, email, EmailEndpoint) == IdentityEmailAdmission.Acknowledged)
                 return;
         }
         catch (Exception) when (!HttpContext.RequestAborted.IsCancellationRequested)
@@ -223,21 +220,15 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
         if (await userManager.FindByIdAsync(userId) is not { } user)
             return (false, null);
 
-        try
-        {
-            code = Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(code));
-        }
-        catch (FormatException)
-        {
-            return (false, user);
-        }
+        var token = IdentityApiHelper.DecodeToken(code);
+        if (token == null) return (false, user);
 
         var changingEmail = !string.IsNullOrEmpty(changedEmail);
         var alreadyConfirmed = await userManager.IsEmailConfirmedAsync(user);
         if (changingEmail != alreadyConfirmed)
             return (false, user);
 
-        return ((await ConfirmAccountEmailAsync(userManager, user, code, changedEmail)).Succeeded, user);
+        return ((await ConfirmAccountEmailAsync(userManager, user, token, changedEmail)).Succeeded, user);
     }
 
     /// <summary>Applies a decoded confirmation or change token through the host's account policy.</summary>
@@ -256,19 +247,12 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
             return IdentityResult.Failed(userManager.ErrorDescriber.InvalidToken());
 
         // ChangeEmailAsync verifies the token, validates both identifiers and persists one update.
-        var committed = false;
-        try
+        return await store.ApplyStagedAsync(user, async () =>
         {
             await store.SetUserNameAsync(user, changedEmail, HttpContext.RequestAborted);
             HttpContext.RequestAborted.ThrowIfCancellationRequested();
-            var result = await userManager.ChangeEmailAsync(user, changedEmail, code);
-            committed = result.Succeeded;
-            return result;
-        }
-        finally
-        {
-            if (!committed) store.DiscardChanges(user);
-        }
+            return await userManager.ChangeEmailAsync(user, changedEmail, code);
+        });
     }
 
     [HttpPost(nameof(ResendConfirmationEmail))]

@@ -1,6 +1,5 @@
 using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Auth.Policies;
-using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.DrnProgram.Configurators;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
@@ -54,16 +53,11 @@ public static class DrnIdentityRegistration
         where TUser : class, new() where TSignInManager : DrnSignInManager<TUser>
     {
         services.AddAntiforgery();
-        if (!services.Any(service => service.ServiceType == typeof(IdentityStorageCheck<TUser>)))
-        {
-            services.AddSingleton<IdentityStorageCheck<TUser>>();
-            services.AddSingleton<IDrnStartupCheck>(provider => provider.GetRequiredService<IdentityStorageCheck<TUser>>());
-            services.AddHostedService(provider => provider.GetRequiredService<IdentityStorageCheck<TUser>>());
-        }
+        IdentityStartupCheck.Register<IdentityStorageCheck<TUser>>(services);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAuthorizationHandler, PendingMfaHandler>());
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<DrnAuthenticatorTokenProvider<TUser>>();
-        services.AddIdentityApiEndpoints<TUser>(options =>
+        var identity = services.AddIdentityApiEndpoints<TUser>(options =>
         {
             options.User.RequireUniqueEmail = true;
             configure?.Invoke(options);
@@ -104,7 +98,7 @@ public static class DrnIdentityRegistration
             });
         IdentityEmailDelivery.RegisterResendQueue(services);
         services.AddIdentityEventCapture();
-        var identity = new IdentityBuilder(typeof(TUser), services).AddSignInManager<TSignInManager>();
+        identity.AddSignInManager<TSignInManager>();
         // AddSignInManager registers the stamp validator that DRN must wrap.
         ApplicationCookieStampValidator.Register(services);
         return identity;

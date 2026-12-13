@@ -1,8 +1,8 @@
-using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Extensions;
 using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.SharedKernel;
+using DRN.Framework.Utils.Concurrency;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.UI.Services;
@@ -18,21 +18,21 @@ public enum IdentityEmailAdmission { Acknowledged, InvalidEmail, QueueUnavailabl
 /// <summary>Holds a queue slot until the message is enqueued or account creation finishes without delivery.</summary>
 public sealed class IdentityMailReservation : IDisposable
 {
-    private Action? _release;
-
-    internal IdentityMailReservation(RegistrationEmailQueue queue, IdentityEmailAdmission admission, string? suppression, Action? release)
+    internal IdentityMailReservation(RegistrationEmailQueue queue, IdentityEmailAdmission admission, string? suppression = null,
+        BoundedWorkQueue<RegistrationEmailRequest>.Reservation? slot = null)
     {
         Queue = queue;
         Admission = admission;
         Suppression = suppression;
-        _release = release;
+        Slot = slot;
     }
 
     internal RegistrationEmailQueue Queue { get; }
+    internal BoundedWorkQueue<RegistrationEmailRequest>.Reservation? Slot { get; }
     internal string? Suppression { get; }
     public IdentityEmailAdmission Admission { get; }
     public bool Suppressed => Suppression != null;
-    public void Dispose() => Interlocked.Exchange(ref _release, null)?.Invoke();
+    public void Dispose() => Slot?.Dispose();
 }
 
 internal readonly record struct IdentityEmailDeliveryWarning(SmtpDeliveryStage? FailedStage)
@@ -101,9 +101,7 @@ public static class IdentityEmailDelivery
         where TUser : class
     {
         RegisterFallback(services);
-        services.TryAddSingleton<IdentityEmailStartupCheck<TUser>>();
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIdentityEmailStartupCheck, IdentityEmailStartupCheckForwarder<TUser>>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IDrnStartupCheck, IdentityEmailStartupCheckForwarder<TUser>>());
+        IdentityStartupCheck.Register<IdentityEmailStartupCheck<TUser>>(services);
     }
 
     /// <summary>Register before AddIdentityApiEndpoints to guard Identity's fallback transport.</summary>
@@ -116,7 +114,7 @@ public static class IdentityEmailDelivery
             var required = RequiresDelivery(provider);
             if (smtp != null && (smtp.Enabled || (required && !string.IsNullOrWhiteSpace(smtp.Host))))
             {
-                smtp.Validate(IsDevelopment(provider));
+                smtp.Validate(IdentityStartupCheck.IsDevelopment(provider));
                 return new SmtpEmailSender(smtp, provider.GetRequiredService<IHttpContextAccessor>(),
                     provider.GetRequiredService<IOptions<IdentityConfirmationOptions>>().Value.ResendDeliveryTimeout);
             }
@@ -159,9 +157,7 @@ public static class IdentityEmailDelivery
         services.TryAddTransient<IdentityConfirmationViews>();
         services.TryAddSingleton<RegistrationEmailQueue>();
         services.AddHostedService<RegistrationEmailWorker>();
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIdentityEmailStartupCheck, IdentityConfirmationStartupCheck>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IDrnStartupCheck, IdentityConfirmationStartupCheck>());
-        services.AddHostedService<IdentityEmailStartupValidation>();
+        IdentityStartupCheck.Register<IdentityConfirmationStartupCheck>(services);
     }
 
     private static bool IsLocalDestination(string? url) =>
@@ -177,14 +173,9 @@ public static class IdentityEmailDelivery
             return;
 
         var sender = provider.GetRequiredService<IEmailSender<TUser>>();
-        var usesBuiltInSmtpFallback = sender is IdentityMessageSender<TUser> { UsesSmtpTransport: true };
-        if (smtp?.Enabled == true || usesBuiltInSmtpFallback)
-        {
-            if (smtp == null)
-                throw ExceptionFor.Configuration("Configure Smtp settings before requiring SMTP email delivery.");
-
-            smtp.Validate(IsDevelopment(provider));
-        }
+        // Resolving the built-in SMTP transport already validates its settings.
+        if (smtp?.Enabled == true && sender is not IdentityMessageSender<TUser> { UsesSmtpTransport: true })
+            smtp.Validate(IdentityStartupCheck.IsDevelopment(provider));
     }
 
     internal static async Task SendAsync(HttpContext context, Func<Task> send)
@@ -204,9 +195,6 @@ public static class IdentityEmailDelivery
             throw new SmtpDeliveryException(SmtpDeliveryStage.Send);
         }
     }
-
-    private static bool IsDevelopment(IServiceProvider provider) => provider.GetService<IAppSettings>()?.IsDevelopmentEnvironment ??
-        provider.GetService<IHostEnvironment>()?.IsDevelopment() == true;
 
     private static bool RequiresDelivery(IServiceProvider provider)
     {
@@ -228,14 +216,13 @@ public static class IdentityEmailDelivery
     }
 }
 
-internal interface IIdentityEmailStartupCheck : IDrnStartupCheck;
-
 internal sealed class IdentityConfirmationStartupCheck(
     IOptions<IdentityConfirmationOptions> deliveryOptions,
     IOptions<DrnPageOptions> pageOptions,
-    IServiceProvider services) : IIdentityEmailStartupCheck
+    IServiceProvider services) : IdentityStartupCheck(() => ValidateConfirmationAsync(deliveryOptions, pageOptions, services))
 {
-    public async Task ValidateAsync(CancellationToken cancellationToken = default)
+    private static async Task ValidateConfirmationAsync(IOptions<IdentityConfirmationOptions> deliveryOptions,
+        IOptions<DrnPageOptions> pageOptions, IServiceProvider services)
     {
         // Temporary hosts run DRN startup checks without reaching ValidateOnStart.
         _ = deliveryOptions.Value;
@@ -256,26 +243,5 @@ internal sealed class IdentityConfirmationStartupCheck(
     }
 }
 
-internal sealed class IdentityEmailStartupCheck<TUser>(IServiceProvider services) : IIdentityEmailStartupCheck where TUser : class
-{
-    private readonly Lazy<Task> _validation = new(() => IdentityEmailDelivery.ValidateAsync<TUser>(services));
-    public Task ValidateAsync(CancellationToken cancellationToken = default) => _validation.Value;
-}
-
-internal sealed class IdentityEmailStartupCheckForwarder<TUser>(IdentityEmailStartupCheck<TUser> check) : IIdentityEmailStartupCheck
-    where TUser : class
-{
-    public Task ValidateAsync(CancellationToken cancellationToken = default) => check.ValidateAsync(cancellationToken);
-}
-
-internal sealed class IdentityEmailStartupValidation(IEnumerable<IIdentityEmailStartupCheck> checks) : IHostedService
-{
-    public Task StartAsync(CancellationToken cancellationToken) => ValidateAsync(checks, cancellationToken);
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-    private static async Task ValidateAsync(IEnumerable<IIdentityEmailStartupCheck> checks, CancellationToken cancellationToken = default)
-    {
-        foreach (var check in checks)
-            await check.ValidateAsync(cancellationToken);
-    }
-}
+internal sealed class IdentityEmailStartupCheck<TUser>(IServiceProvider services)
+    : IdentityStartupCheck(() => IdentityEmailDelivery.ValidateAsync<TUser>(services)) where TUser : class;

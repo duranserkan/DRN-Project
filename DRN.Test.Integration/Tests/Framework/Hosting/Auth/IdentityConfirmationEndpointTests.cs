@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Security.Claims;
 using System.Text;
 using DRN.Framework.Hosting;
@@ -21,7 +20,6 @@ using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 
-[SuppressMessage("ReSharper", "AccessToDisposedClosure")]
 public class IdentityConfirmationEndpointTests
 {
     [Theory]
@@ -44,9 +42,9 @@ public class IdentityConfirmationEndpointTests
         // The external navigation omits the Strict application cookie. The form POST includes it.
         var anonymousToken = await PageTestHelper.GetAntiforgeryTokenAsync(client, link);
         var (_, other, otherKey) = await PageTestHelper.CreateMfaUserAsync(users);
-        await LoginAsync(other.EmailAddress, other.Password, otherKey);
+        await LoginAsync(client, other, clock.Next(otherKey));
         var otherToken = await PageTestHelper.GetAntiforgeryTokenAsync(client, link);
-        await LoginAsync(credentials.EmailAddress, credentials.Password, key);
+        await LoginAsync(client, credentials, clock.Next(key));
         client.DefaultRequestHeaders.Accept.ParseAdd("text/html");
 
         foreach (var invalid in new[] { "", otherToken })
@@ -64,10 +62,10 @@ public class IdentityConfirmationEndpointTests
         confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
         (await users.FindByEmailAsync(destination))!.Id.Should().Be(user.Id);
 
-        async Task LoginAsync(string email, string password, string authenticatorKey)
+        static async Task LoginAsync(HttpClient browser, TestUserCredentials account, string code)
         {
-            using var login = await client.PostAsJsonAsync(Get.Endpoint.User.Identity.LoginController.Login.RoutePattern + "?useCookies=true",
-                new LoginRequest { Email = email, Password = password, TwoFactorCode = clock.Next(authenticatorKey) });
+            using var login = await browser.PostAsJsonAsync(Get.Endpoint.User.Identity.LoginController.Login.RoutePattern + "?useCookies=true",
+                new LoginRequest { Email = account.EmailAddress, Password = account.Password, TwoFactorCode = code });
             login.EnsureSuccessStatusCode();
         }
     }
@@ -112,11 +110,10 @@ public class IdentityConfirmationEndpointTests
         var resendPath = pathBase + Get.Page.User.ResendConfirmationEmail;
         (await expired.Content.ReadAsStringAsync()).Should().Contain($"href=\"{resendPath}\"");
 
-        var antiforgery = await PageTestHelper.GetAntiforgeryTokenAsync(client, resendPath);
         using var missingToken = new FormUrlEncodedContent(new Dictionary<string, string> { ["Email"] = email });
         using var rejected = await client.PostAsync(resendPath, missingToken);
         rejected.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        using var invalid = await SubmitAsync("invalid-address");
+        using var invalid = await PageTestHelper.PostFormAsync(client, resendPath, new() { ["Email"] = "invalid-address" });
         invalid.StatusCode.Should().Be(HttpStatusCode.OK);
         (await invalid.Content.ReadAsStringAsync()).Should().Contain("Enter a valid email address.");
 
@@ -125,7 +122,8 @@ public class IdentityConfirmationEndpointTests
             // The single worker processes both ineligible addresses before reaching the blocked sender.
             foreach (var address in new[] { confirmed, $"missing-{Guid.NewGuid():N}@example.com", email })
             {
-                using var submitted = await SubmitAsync(address).WaitAsync(TimeSpan.FromSeconds(10));
+                using var submitted = await PageTestHelper.PostFormAsync(client, resendPath, new() { ["Email"] = address })
+                    .WaitAsync(TimeSpan.FromSeconds(10));
                 submitted.StatusCode.Should().Be(HttpStatusCode.SeeOther);
                 submitted.Headers.Location!.OriginalString.Should().Be(resendPath);
                 using var receipt = await client.GetAsync(resendPath);
@@ -142,13 +140,6 @@ public class IdentityConfirmationEndpointTests
         }
         await sender.Received(1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), email, Arg.Any<string>());
         await sender.DidNotReceive().SendConfirmationLinkAsync(Arg.Any<SampleUser>(), Arg.Is<string>(address => address != email), Arg.Any<string>());
-
-        async Task<HttpResponseMessage> SubmitAsync(string address)
-        {
-            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
-                { ["Email"] = address, ["__RequestVerificationToken"] = antiforgery });
-            return await client.PostAsync(resendPath, form);
-        }
     }
 
     [Theory]
@@ -236,12 +227,13 @@ public class IdentityConfirmationEndpointTests
             services.Configure<MvcOptions>(options => options.Conventions.Add(new RenameConfirmationRoute()))));
         await context.ContainerContext.BindExternalDependenciesAsync();
         using var scope = application.Services.CreateScope();
-        var log = scope.ServiceProvider.GetRequiredService<IScopedLog>();
+        var services = scope.ServiceProvider;
+        var log = services.GetRequiredService<IScopedLog>();
         var mfa = AuthenticationClaimConfig.Default.Mfa;
 
         var response = await application.Server.SendAsync(http =>
         {
-            http.RequestServices = scope.ServiceProvider;
+            http.RequestServices = services;
             // The synthetic method-rejection endpoint uses the host's fallback MFA policy.
             http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(mfa.ClaimType, mfa.ClaimValue)], "Test"));
             http.Request.Host = new HostString("localhost");

@@ -9,19 +9,34 @@ using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Identity;
 
-internal sealed class IdentityStorageCheck<TUser>(IServiceProvider services) : IHostedService, IDrnStartupCheck where TUser : class
+// Temporary DRN hosts and standard hosted services must run the same check once per host.
+internal abstract class IdentityStartupCheck(Func<Task> validate) : IHostedService, IDrnStartupCheck
 {
-    private readonly Lazy<Task> _validation = new(() => ValidateStorageAsync(services));
+    private readonly Lazy<Task> _validation = new(validate);
+
+    internal static bool IsDevelopment(IServiceProvider services) =>
+        services.GetService<IAppSettings>()?.IsDevelopmentEnvironment ?? services.GetService<IHostEnvironment>()?.IsDevelopment() == true;
+
+    internal static void Register<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TCheck>(IServiceCollection services)
+        where TCheck : IdentityStartupCheck
+    {
+        if (services.Any(service => service.ServiceType == typeof(TCheck))) return;
+        services.AddSingleton<TCheck>();
+        services.AddSingleton<IDrnStartupCheck>(provider => provider.GetRequiredService<TCheck>());
+        services.AddHostedService(provider => provider.GetRequiredService<TCheck>());
+    }
 
     public Task StartAsync(CancellationToken cancellationToken) => ValidateAsync(cancellationToken);
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public Task ValidateAsync(CancellationToken cancellationToken = default) => _validation.Value;
+}
 
+internal sealed class IdentityStorageCheck<TUser>(IServiceProvider services)
+    : IdentityStartupCheck(() => ValidateStorageAsync(services)) where TUser : class
+{
     private static async Task ValidateStorageAsync(IServiceProvider services)
     {
-        var settings = services.GetService<IAppSettings>();
-        if (settings?.IsDevelopmentEnvironment ?? services.GetService<IHostEnvironment>()?.IsDevelopment() == true)
-            return;
+        if (IsDevelopment(services)) return;
 
         await using var scope = services.CreateAsyncScope();
         var provider = scope.ServiceProvider;
