@@ -130,7 +130,7 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
             result = await DrnAuthenticatorTokenProvider<TUser>.SignInAsync(manager, login.TwoFactorCode, isPersistent,
                 rememberClient: !enforceMfa && isPersistent);
         }
-        else if (login.TwoFactorRecoveryCode is { Length: > 0 and <= IdentityLoginDefaults.MaxRecoveryCodeLength } code)
+        else if (login.TwoFactorRecoveryCode is { Length: > 0 and <= IIdentityMfaSecretProtector.MaxRecoveryCodeLength } code)
         {
             stage = "RecoveryCode";
             result = await manager.TwoFactorRecoveryCodeSignInAsync(code);

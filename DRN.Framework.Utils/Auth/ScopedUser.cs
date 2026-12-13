@@ -2,7 +2,6 @@ using System.Collections.Frozen;
 using System.Security.Claims;
 using System.Text.Json.Serialization;
 using DRN.Framework.Utils.Auth.MFA;
-using DRN.Framework.Utils.Extensions;
 
 namespace DRN.Framework.Utils.Auth;
 
@@ -18,20 +17,18 @@ public class ScopedUser(AuthenticationClaimConfig? claimConfig) : IScopedUser
 
     private static readonly IReadOnlyDictionary<string, ClaimGroup> DefaultClaimsByType = new Dictionary<string, ClaimGroup>(0).ToFrozenDictionary(ClaimTypeComparer);
 
-    internal static ScopedUser FromClaimsPrincipal(ClaimsPrincipal principal) => FromClaimsPrincipal(principal, AuthenticationClaimConfig.Default);
-
-    private static ScopedUser FromClaimsPrincipal(ClaimsPrincipal principal, AuthenticationClaimConfig claimConfig)
+    internal static ScopedUser FromClaimsPrincipal(ClaimsPrincipal principal)
     {
-        var scopedUser = new ScopedUser(claimConfig);
+        var scopedUser = new ScopedUser();
         scopedUser.SetUser(principal);
 
         return scopedUser;
     }
 
-    [JsonIgnore]
+    [Sensitive, IgnoreLog, JsonIgnore]
     public ClaimsPrincipal? Principal { get; private set; }
 
-    [JsonIgnore]
+    [Sensitive, IgnoreLog, JsonIgnore]
     public ClaimsIdentity? PrimaryIdentity { get; private set; }
 
     [JsonIgnore]
@@ -40,7 +37,7 @@ public class ScopedUser(AuthenticationClaimConfig? claimConfig) : IScopedUser
     [JsonIgnore]
     public string? ExemptionScheme => Exemption?.Scheme;
 
-    [JsonIgnore]
+    [Sensitive, IgnoreLog, JsonIgnore]
     public ClaimsPrincipal? ExemptionPrincipal => Exemption?.Principal;
 
     [Sensitive(false, Justification = "Authentication outcome flag.")]
@@ -93,18 +90,20 @@ public class ScopedUser(AuthenticationClaimConfig? claimConfig) : IScopedUser
     public IReadOnlyList<string> GetClaimValues(string claim, string? issuer = null)
         => FindClaimGroup(claim)?.GetValues(issuer) ?? Array.Empty<string>();
 
-    public TValue? GetClaimParameter<TValue>(string claim, string? issuer = null, TValue? defaultValue = default) where TValue : IParsable<TValue>
-    {
-        var claimValue = FindClaimGroup(claim)?.GetValue(issuer);
-        if (claimValue is null)
-            return defaultValue;
-
-        return claimValue.TryParse<TValue>(out var result) ? result : defaultValue;
-    }
+    public TValue? GetClaimParameter<TValue>(string claim, string? issuer = null, TValue? defaultValue = default) where TValue : IParsable<TValue> =>
+        IScopedUser.ParseParameter(FindClaimGroup(claim)?.GetValue(issuer), defaultValue);
 
     internal bool HasSingleAccount(AuthenticationClaimConfig config) =>
         ReferenceEquals(config.Subject, _claimConfig.Subject) ? _hasSingleAccount :
             Principal != null && MfaPrincipal.HasSingleAccount(Principal, config);
+
+    // Id describes the primary identity. Audit attribution requires agreement across authenticated identities.
+    internal string? GetAccountId(AuthenticationClaimConfig? config = null)
+    {
+        if (config == null || ReferenceEquals(config.Subject, _claimConfig.Subject))
+            return _hasSingleAccount ? Id : null;
+        return Principal == null ? null : MfaPrincipal.AccountSubject(Principal, config)?.Value;
+    }
 
     internal void SetUser(ClaimsPrincipal user)
     {
@@ -115,22 +114,23 @@ public class ScopedUser(AuthenticationClaimConfig? claimConfig) : IScopedUser
         Authenticated = authenticatedIdentities.Length != 0;
         if (!Authenticated) return;
 
-        PrimaryIdentity = user.Identity as ClaimsIdentity;
-        if (!AuthenticationFor.IsAuthenticated(PrimaryIdentity))
-            PrimaryIdentity = authenticatedIdentities[0];
+        PrimaryIdentity = user.Identity is ClaimsIdentity { IsAuthenticated: true } selected ? selected : authenticatedIdentities[0];
+        _hasSingleAccount = MfaPrincipal.HasSingleAccount(authenticatedIdentities, _claimConfig, requireSubject: false, out var subject);
+        if (PrimaryIdentity != authenticatedIdentities[0]) subject = SubjectClaims.Find(PrimaryIdentity, _claimConfig);
+        IndexClaims(authenticatedIdentities, PrimaryIdentity);
+        if (subject == null) return;
 
-        _hasSingleAccount = MfaPrincipal.HasSingleAccount(user, _claimConfig, requireSubject: false, out var subject);
-        if (PrimaryIdentity != authenticatedIdentities[0]) subject = SubjectClaims.Find(PrimaryIdentity!, _claimConfig);
-        IdClaim = subject == null ? null : new ClaimGroup(new HashSet<Claim> { subject }, PrimaryIdentity!);
-        IndexClaims(authenticatedIdentities, PrimaryIdentity!);
+        var group = FindClaimGroup(subject.Type);
+        IdClaim = group is { IsSingleClaim: true } && ReferenceEquals(group.Claim, subject)
+            ? group : new ClaimGroup(new HashSet<Claim> { subject }, PrimaryIdentity);
     }
 
     private void IndexClaims(ClaimsIdentity[] identities, ClaimsIdentity primary)
     {
         var claimsDictionary = new Dictionary<string, HashSet<Claim>>(ClaimTypeComparer);
-        HashSet<Claim> names = [];
-        HashSet<Claim> emails = [];
-        HashSet<Claim> roles = [];
+        HashSet<Claim>? names = null;
+        HashSet<Claim>? emails = null;
+        HashSet<Claim>? roles = null;
         foreach (var identity in identities)
         {
             foreach (var claim in identity.Claims)
@@ -141,10 +141,10 @@ public class ScopedUser(AuthenticationClaimConfig? claimConfig) : IScopedUser
                     claimsDictionary.Add(claim.Type, [claim]);
 
                 // Mapped types are case-sensitive even though general lookups ignore casing.
-                if (_claimConfig.Roles.Accepts(claim.Type)) roles.Add(claim);
+                if (_claimConfig.Roles.Accepts(claim.Type)) (roles ??= []).Add(claim);
                 if (identity != primary) continue;
-                if (_claimConfig.Name.Accepts(claim.Type)) names.Add(claim);
-                if (_claimConfig.Email.Accepts(claim.Type)) emails.Add(claim);
+                if (_claimConfig.Name.Accepts(claim.Type)) (names ??= []).Add(claim);
+                if (_claimConfig.Email.Accepts(claim.Type)) (emails ??= []).Add(claim);
             }
         }
 
@@ -153,14 +153,14 @@ public class ScopedUser(AuthenticationClaimConfig? claimConfig) : IScopedUser
         EmailClaim = ScalarClaim(emails, primary);
         AmrClaim = FindClaimGroup(ClaimConventions.AuthenticationMethodReference);
         AuthenticationMethodClaim = FindClaimGroup(ClaimConventions.AuthenticationMethod);
-        RoleClaim = roles.Count == 0 ? null : new ClaimGroup(roles, primary);
+        RoleClaim = roles == null ? null : new ClaimGroup(roles, primary);
     }
 
-    private static ClaimGroup? ScalarClaim(HashSet<Claim> claims, ClaimsIdentity primary)
+    private static ClaimGroup? ScalarClaim(HashSet<Claim>? claims, ClaimsIdentity primary)
     {
-        var first = claims.FirstOrDefault();
-        return first != null && claims.All(claim => claim.Value == first.Value && claim.Issuer == first.Issuer)
-            ? new ClaimGroup(claims, primary) : null;
+        if (claims == null) return null;
+        var first = claims.First();
+        return claims.All(claim => claim.Value == first.Value && claim.Issuer == first.Issuer) ? new ClaimGroup(claims, primary) : null;
     }
 
     private void ResetDerivedState()

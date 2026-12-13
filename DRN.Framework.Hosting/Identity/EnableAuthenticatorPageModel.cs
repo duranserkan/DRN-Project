@@ -4,6 +4,7 @@ using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.SharedKernel.Attributes;
+using DRN.Framework.Utils.Auth.MFA;
 using Flurl;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -63,7 +64,8 @@ public abstract class EnableAuthenticatorPageModel<TUser>(SignInManager<TUser> s
 
     private async Task<IActionResult> VerifyAsync(TUser user)
     {
-        var malformedCode = !string.IsNullOrEmpty(QrCodeVerify.Code) && QrCodeVerify.Code.Length is < 6 or > 7;
+        var malformedCode = !string.IsNullOrEmpty(QrCodeVerify.Code) &&
+                            QrCodeVerify.Code.Length is < TotpUtils.DefaultDigits or > QrCodeVerifyModel.MaxCodeLength;
         if (!ModelState.IsValid && !malformedCode) return Page();
 
         var change = AuthenticatorEnabled ? FactorChange.ReplaceRecoveryCodes : FactorChange.Enroll;
@@ -121,7 +123,7 @@ public abstract class EnableAuthenticatorPageModel<TUser>(SignInManager<TUser> s
             .AppendPathSegment($"{issuer}:{accountLabel}")
             .SetQueryParam("secret", secret)
             .SetQueryParam("issuer", issuer)
-            .SetQueryParam("digits", 6);
+            .SetQueryParam("digits", TotpUtils.DefaultDigits);
     }
 
     private static string FormatKey(string unformattedKey)
@@ -143,8 +145,10 @@ public abstract class EnableAuthenticatorPageModel<TUser>(SignInManager<TUser> s
 
 public class QrCodeVerifyModel
 {
+    internal const int MaxCodeLength = TotpUtils.DefaultDigits + 1;
+
     [Required]
-    [StringLength(7, ErrorMessage = "The {0} must be at least {2} and at most {1} characters long.", MinimumLength = 6)]
+    [StringLength(MaxCodeLength, ErrorMessage = "The {0} must be at least {2} and at most {1} characters long.", MinimumLength = TotpUtils.DefaultDigits)]
     [DataType(DataType.Text)]
     [Display(Name = "Verification Code")]
     [Sensitive]

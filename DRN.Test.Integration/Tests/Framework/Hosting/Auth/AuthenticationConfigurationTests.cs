@@ -31,7 +31,7 @@ public class AuthenticationConfigurationTests
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         application.Services.GetRequiredService<IOptions<DrnPageOptions>>().Value.Confirmation.ResultPage.Should().Be(missingPage);
         application.Services.GetServices<IDrnStartupCheck>().OfType<IdentityConfirmationStartupCheck>().Should().BeEmpty();
-        application.Services.GetServices<IHostedService>().OfType<IdentityEmailStartupValidation>().Should().BeEmpty();
+        application.Services.GetServices<IHostedService>().OfType<IdentityConfirmationStartupCheck>().Should().BeEmpty();
     }
 
     [Theory]

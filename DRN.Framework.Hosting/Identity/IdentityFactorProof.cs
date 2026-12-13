@@ -41,8 +41,17 @@ internal static class IdentityFactorProof
         if (!CanStartAttempt(http, users, owner, store, change))
             return await RejectAsync(FactorChangeStatus.Unavailable);
 
-        Task<FactorChangeResult> VerifyAsync() =>
-            VerifyAndApplyAsync(manager, user, proof, change, remove);
+        async Task<FactorChangeResult> VerifyAsync()
+        {
+            if (change == FactorChange.ResetSetup)
+            {
+                if (await users.GetTwoFactorEnabledAsync(user)) return new(FactorChangeStatus.Rejected);
+            }
+            else if (await VerifyProofAsync(manager, user, proof) is { } failure)
+                return failure;
+
+            return await ApplyChangeAsync(users, user, change, remove);
+        }
 
         FactorChangeResult result;
         try
@@ -96,21 +105,6 @@ internal static class IdentityFactorProof
         if (owner == null || !ReferenceEquals(owner, http.RequestServices.GetService<IUserStore<TUser>>()) || store?.IsAttemptActive == true)
             return false;
         return change == FactorChange.ResetSetup || (store != null && DrnAuthenticatorTokenProvider<TUser>.IsConfigured(users.Options));
-    }
-
-    private static async Task<FactorChangeResult> VerifyAndApplyAsync<TUser>(
-        SignInManager<TUser> manager, TUser user, string proof, FactorChange change,
-        Func<UserManager<TUser>, TUser, Task<IdentityResult>>? remove) where TUser : class
-    {
-        var users = manager.UserManager;
-        if (change == FactorChange.ResetSetup)
-        {
-            if (await users.GetTwoFactorEnabledAsync(user)) return new(FactorChangeStatus.Rejected);
-        }
-        else if (await VerifyProofAsync(manager, user, proof) is { } failure)
-            return failure;
-
-        return await ApplyChangeAsync(users, user, change, remove);
     }
 
     private static async Task<FactorChangeResult?> VerifyProofAsync<TUser>(SignInManager<TUser> manager, TUser user,

@@ -184,6 +184,32 @@ public partial class DrnSignInManagerTests
     }
 
     [Fact]
+    public void Principal_Audit_Should_Reject_An_Anonymous_Or_Conflicting_Native_Id()
+    {
+        var logger = new RecordingLogger<DrnSignInManager<IdentityUser>>();
+        var config = new AuthenticationClaimConfig { Subject = new("uid", "sub") };
+        using var fixture = new SignInFixture(config, logger);
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        fixture.Http.Features.Set<IScopedLog>(log);
+        var identity = new ClaimsIdentity([new Claim("uid", "verified")], IdentityConstants.ApplicationScheme);
+        var shadow = new ClaimsIdentity([new Claim("uid", "untrusted")]);
+        var conflict = new ClaimsIdentity([new Claim("sub", "other")], "other-scheme");
+
+        Audit(new ClaimsPrincipal([shadow, identity]));
+        Audit(new ClaimsPrincipal([identity, conflict]));
+
+        log.GetLogs().Should().NotContainKey("IdentityAuditUserId");
+        logger.ByEvent(HostingLogEvents.IdentityRevocation).Select(item => item.Property("UserId"))
+            .Should().Equal("unknown", "unknown");
+        Audit(new ClaimsPrincipal(identity));
+        log.GetLogs()["IdentityAuditUserId"].Should().Be("verified");
+
+        void Audit(ClaimsPrincipal principal) => fixture.Manager.LogIdentityEvent(principal, HostingLogEvents.IdentityRevocation,
+            "completed", "sign_out", httpContext: fixture.Http);
+    }
+
+    [Fact]
     public async Task IdentityAuditLogging_Should_Record_First_NonEmpty_IdentityAuditUserId_Without_Overwriting()
     {
         var logger = new RecordingLogger<DrnSignInManager<IdentityUser>>();

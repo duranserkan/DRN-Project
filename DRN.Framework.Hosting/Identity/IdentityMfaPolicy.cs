@@ -92,8 +92,7 @@ public static class IdentityMfaPolicy
                 .AddAuthenticationSchemes(IdentityConstants.ApplicationScheme)
                 .AddRequirements(PendingMfaRequirement.Instance)
                 .RequireAssertion(context => AccountSubject(context.User, claims) != null &&
-                    MfaPrincipal.HasState(context.User, MfaClaimValues.MfaInProgress) &&
-                    !MfaPrincipal.HasState(context.User, MfaClaimValues.MfaSetupRequired)));
+                    MfaPrincipal.PendingState(context.User) is { Challenge: true, Setup: false }));
         });
         return services;
     }
@@ -110,11 +109,8 @@ public static class IdentityMfaPolicy
         var subject = MfaPrincipal.AccountSubject(principal, claims);
         if (subject == null) return null;
         var selected = principal.FindFirst(claims.Subject.Type) ?? principal.FindFirst(subject.Type);
-        return SameAccount(subject, selected) ? subject : null;
+        return SubjectClaims.SameAccount(subject, selected) ? subject : null;
     }
-
-    internal static bool SameAccount(Claim? subject, Claim? other) =>
-        subject != null && other != null && subject.Value == other.Value && subject.Issuer == other.Issuer;
 
     internal static async Task<bool> UsesBearerAsync(HttpContext http)
     {
@@ -123,16 +119,16 @@ public static class IdentityMfaPolicy
 
         var selected = http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult?.Ticket?.AuthenticationScheme;
         if (selected == IdentityConstants.ApplicationScheme) return false;
-        if (await http.AuthenticateAsync(IdentityConstants.BearerScheme) is not
-            { Succeeded: true, Principal: { } bearer, Ticket: { } ticket } ||
-            (ticket.AuthenticationScheme != IdentityConstants.BearerScheme &&
-             ticket.AuthenticationScheme != $"{IdentityConstants.BearerScheme}:AccessToken"))
+        var ticket = (await http.AuthenticateAsync(IdentityConstants.BearerScheme)).Ticket;
+        if (ticket == null || (ticket.AuthenticationScheme != IdentityConstants.BearerScheme &&
+                               ticket.AuthenticationScheme != $"{IdentityConstants.BearerScheme}:AccessToken"))
             return false;
 
+        var bearer = ticket.Principal;
         var claims = http.RequestServices.GetRequiredService<AuthenticationClaimConfig>();
         var subject = AccountSubject(bearer, claims);
         var account = AccountSubject(http.User, claims);
-        if (!SameAccount(subject, account)) return false;
+        if (!SubjectClaims.SameAccount(subject, account)) return false;
 
         return selected == ticket.AuthenticationScheme || selected == IdentityConstants.BearerScheme || selected == CompositeScheme ||
                bearer.Identities.Any(identity => identity.IsAuthenticated && http.User.Identities.Contains(identity));
@@ -146,10 +142,10 @@ public static class IdentityMfaPolicy
     /// <summary>Must be checked against the final authorized user before reading or modifying factor data.</summary>
     public static bool CanManage(ClaimsPrincipal user, bool factorEnabled, bool mfaEnforced, AuthenticationClaimConfig config)
     {
-        if (AccountSubject(user, config) == null || MfaPrincipal.HasState(user, MfaClaimValues.MfaInProgress))
-            return false;
-        if (MfaPrincipal.IsCompleted(user, config))
-            return true;
-        return !factorEnabled && (!mfaEnforced || MfaPrincipal.HasState(user, MfaClaimValues.MfaSetupRequired));
+        if (AccountSubject(user, config) == null) return false;
+        var pending = MfaPrincipal.PendingState(user);
+        if (pending.Challenge) return false;
+        if (pending.Setup) return !factorEnabled;
+        return (!factorEnabled && !mfaEnforced) || MfaPrincipal.HasCompletionMarker(user, config.Mfa);
     }
 }

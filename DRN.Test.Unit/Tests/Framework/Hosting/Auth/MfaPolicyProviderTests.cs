@@ -19,8 +19,10 @@ public class MfaPolicyProviderTests
     private sealed class DerivedPolicyProvider(IOptions<AuthorizationOptions> options)
         : MfaEnforcingAuthorizationPolicyProvider(options);
 
-    [Fact]
-    public async Task Named_Policy_Should_Include_Mfa_And_Preserve_Its_Scheme()
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Named_Policy_Should_Include_Mfa_Once_And_Preserve_Its_Scheme(bool alreadyRequiresMfa)
     {
         var options = new AuthorizationOptions
         {
@@ -29,6 +31,7 @@ public class MfaPolicyProviderTests
         options.AddPolicy("scope-read", policy =>
         {
             policy.AuthenticationSchemes.Add("ApiKey");
+            if (alreadyRequiresMfa) policy.AddRequirements(new MfaRequirement());
             policy.RequireClaim("scope", "read");
         });
         var provider = new MfaEnforcingAuthorizationPolicyProvider(Options.Create(options));

@@ -38,10 +38,6 @@ internal static class DrnApplicationCookieConfigurator
     private static void Configure(CookieAuthenticationOptions cookie, IServiceProvider services)
     {
         cookie.ExpireTimeSpan = TimeSpan.FromHours(24);
-        if (services.GetService<IAppSettings>() is { } settings)
-        {
-            cookie.ClaimsIssuer = settings.ApplicationName.ToPascalCase();
-        }
         ConfigureTransport(cookie, services, "Identity");
 
         var paths = services.GetRequiredService<IdentityCookiePaths>();
@@ -56,8 +52,11 @@ internal static class DrnApplicationCookieConfigurator
     {
         var settings = services.GetService<IAppSettings>();
         var host = services.GetService<IHostEnvironment>();
-        if (settings != null && (purpose == "Identity" || host != null))
-            cookie.Cookie.Name = settings.GetCookieName(purpose);
+        if (settings != null)
+        {
+            if (purpose == "Identity") cookie.ClaimsIssuer = settings.ApplicationName.ToPascalCase();
+            if (purpose == "Identity" || host != null) cookie.Cookie.Name = settings.GetCookieName(purpose);
+        }
         if (host == null || (settings?.IsDevelopmentEnvironment ?? host.IsDevelopment())) return;
         cookie.Cookie.SecurePolicy = CookieSecurePolicy.Always;
         cookie.CookieManager ??= new HostCookieManager(cookie);

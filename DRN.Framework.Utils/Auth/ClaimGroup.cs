@@ -15,8 +15,9 @@ public class ClaimGroup
         _claims = claims;
     }
 
-    [JsonIgnore] public Claim Claim { get; }
-    [JsonIgnore] public IReadOnlySet<Claim> Claims => _claims;
+    // Claim.Subject leads back to the full identity, including personal names and unrelated claims.
+    [Sensitive, IgnoreLog, JsonIgnore] public Claim Claim { get; }
+    [Sensitive, IgnoreLog, JsonIgnore] public IReadOnlySet<Claim> Claims => _claims;
     [JsonIgnore] public bool IsSingleClaim { get; }
 
     public bool IsPrimaryClaim { get; }
@@ -60,18 +61,7 @@ public class ClaimGroup
     /// <summary>
     /// Checks claim from primary identity if issuer is not provided
     /// </summary>
-    public bool ClaimExists(string? issuer = null)
-    {
-        issuer = ResolveIssuer(issuer);
-        if (IsSingleClaim)
-            return Claim.Issuer == issuer;
-
-        foreach (var claim in _claims)
-            if (claim.Issuer == issuer)
-                return true;
-
-        return false;
-    }
+    public bool ClaimExists(string? issuer = null) => GetValue(issuer) != null;
     
     /// <summary>
     /// Gets claim from primary identity if issuer is not provided

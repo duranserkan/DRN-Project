@@ -6,8 +6,9 @@ namespace DRN.Framework.Utils.Auth;
 
 public interface IScopedUser
 {
-    [JsonIgnore] ClaimsPrincipal? Principal { get; }
-    [JsonIgnore] ClaimsIdentity? PrimaryIdentity { get; }
+    // Raw identities expose names and arbitrary claims outside the classified scalar properties.
+    [Sensitive, IgnoreLog, JsonIgnore] ClaimsPrincipal? Principal { get; }
+    [Sensitive, IgnoreLog, JsonIgnore] ClaimsIdentity? PrimaryIdentity { get; }
 
     [Sensitive(false, Justification = "Authentication outcome flag.")]
     bool Authenticated { get; }
@@ -16,7 +17,7 @@ public interface IScopedUser
     [JsonIgnore] ClaimGroup? IdClaim { get; }
 
     [Personal] string? Name { get; }
-    [JsonIgnore] ClaimGroup? NameClaim { get; }
+    [Personal, JsonIgnore] ClaimGroup? NameClaim { get; }
 
     [Personal] string? Email { get; }
     [Personal, JsonIgnore] ClaimGroup? EmailClaim { get; }
@@ -34,7 +35,7 @@ public interface IScopedUser
 
     [JsonIgnore] ExemptionProof? Exemption { get; }
     [JsonIgnore] string? ExemptionScheme => Exemption?.Scheme;
-    [JsonIgnore] ClaimsPrincipal? ExemptionPrincipal => Exemption?.Principal;
+    [Sensitive, IgnoreLog, JsonIgnore] ClaimsPrincipal? ExemptionPrincipal => Exemption?.Principal;
     bool HasExemptionScheme => Exemption != null;
 
     [Sensitive, JsonIgnore] IReadOnlyDictionary<string, ClaimGroup> ClaimsByType { get; }
@@ -48,12 +49,9 @@ public interface IScopedUser
     string GetClaimValue(string claim, string? issuer = null, string defaultValue = "");
     IReadOnlyList<string> GetClaimValues(string claim, string? issuer = null);
 
-    TValue? GetClaimParameter<TValue>(string claim, string? issuer = null, TValue? defaultValue = default) where TValue : IParsable<TValue>
-    {
-        var claimValue = FindClaimGroup(claim)?.GetValue(issuer);
-        if (claimValue is null)
-            return defaultValue;
+    TValue? GetClaimParameter<TValue>(string claim, string? issuer = null, TValue? defaultValue = default) where TValue : IParsable<TValue> =>
+        ParseParameter(FindClaimGroup(claim)?.GetValue(issuer), defaultValue);
 
-        return claimValue.TryParse<TValue>(out var result) ? result : defaultValue;
-    }
+    internal static TValue? ParseParameter<TValue>(string? value, TValue? fallback) where TValue : IParsable<TValue> =>
+        value != null && value.TryParse<TValue>(out var result) ? result : fallback;
 }

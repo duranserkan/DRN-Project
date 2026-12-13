@@ -51,6 +51,24 @@ public class ClaimMappingTests
     }
 
     [Theory]
+    [DataInlineUnit("issuer", true)]
+    [DataInlineUnit("other", false)]
+    public void Canonical_Subject_Should_Win_Only_When_All_Aliases_Agree_On_Issuer(string aliasIssuer, bool accepted)
+    {
+        var identity = new ClaimsIdentity([
+            new Claim("sub", "user", ClaimValueTypes.String, aliasIssuer),
+            new Claim(ClaimTypes.NameIdentifier, "user", ClaimValueTypes.String, "issuer"),
+            new Claim("amr", "mfa")
+        ], "provider");
+        var principal = new ClaimsPrincipal(identity);
+        var user = ScopedUser.FromClaimsPrincipal(principal);
+
+        (user.IdClaim?.Claim.Type).Should().Be(accepted ? ClaimTypes.NameIdentifier : null);
+        user.Id.Should().Be(accepted ? "user" : null);
+        MfaPrincipal.IsCompleted(principal, AuthenticationClaimConfig.Default).Should().Be(accepted);
+    }
+
+    [Theory]
     [DataInlineUnit("amr", "mfa", true)]
     [DataInlineUnit("AMR", "mfa", false)]
     [DataInlineUnit("amr", "MFA", false)]

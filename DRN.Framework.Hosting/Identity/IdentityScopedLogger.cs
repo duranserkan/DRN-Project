@@ -20,8 +20,6 @@ public static partial class IdentityManagerLogging
 [ProviderAlias("DrnIdentityScoped")]
 public sealed class IdentityScopedLoggerProvider(IHttpContextAccessor accessor) : ILoggerProvider
 {
-    private static readonly char[] GenericTypeDelimiters = ['`', '<'];
-
     public ILogger CreateLogger(string categoryName) =>
         ResolveEventList(categoryName) is { } eventList
             ? new CategoryScopedLogger(accessor, eventList)
@@ -31,10 +29,9 @@ public sealed class IdentityScopedLoggerProvider(IHttpContextAccessor accessor) 
 
     internal static string? ResolveEventList(string categoryName)
     {
-        if (string.IsNullOrEmpty(categoryName))
-            return null;
-
-        var typeName = GetSimpleTypeName(categoryName);
+        var typeName = categoryName.AsSpan();
+        var genericIndex = typeName.IndexOfAny('`', '<');
+        if (genericIndex >= 0) typeName = typeName[..genericIndex];
         if (typeName.EndsWith("SignInManager", StringComparison.Ordinal))
             return "IdentitySignInEvents";
         if (typeName.EndsWith("UserManager", StringComparison.Ordinal))
@@ -42,19 +39,6 @@ public sealed class IdentityScopedLoggerProvider(IHttpContextAccessor accessor) 
         if (typeName.EndsWith("RoleManager", StringComparison.Ordinal))
             return "IdentityRoleEvents";
         return null;
-    }
-
-    private static string GetSimpleTypeName(string categoryName)
-    {
-        var genericIndex = categoryName.IndexOfAny(GenericTypeDelimiters);
-        var end = genericIndex >= 0 ? genericIndex : categoryName.Length;
-        if (end <= 0)
-            return string.Empty;
-
-        var dotIndex = categoryName.LastIndexOf('.', end - 1);
-        var plusIndex = categoryName.LastIndexOf('+', end - 1);
-        var start = Math.Max(dotIndex, plusIndex) + 1;
-        return categoryName[start..end];
     }
 
     private sealed class CategoryScopedLogger(IHttpContextAccessor accessor, string eventList) : ILogger

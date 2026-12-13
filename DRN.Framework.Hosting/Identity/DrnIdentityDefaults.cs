@@ -6,7 +6,6 @@ internal static class IdentityLoginDefaults
 {
     public const string PrimaryFactorStage = "Password";
     public const string InvalidLoginMessage = "Invalid email or password.";
-    public const int MaxRecoveryCodeLength = 64;
     public static readonly TimeSpan MfaSetupCredentialLifetime = TimeSpan.FromMinutes(5);
 }
 

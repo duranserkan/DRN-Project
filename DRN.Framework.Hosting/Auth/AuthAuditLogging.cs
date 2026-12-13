@@ -43,12 +43,12 @@ public static class AuthAuditLogging
         ScopeEvent scopeEvent, LogLevel level = LogLevel.Information, HttpContext? httpContext = null) =>
         EmitAuditEvent(logger, ExtractSubject(principal, claimConfig), scopeEvent, level, TryGetScopedLog(httpContext));
 
-    /// <summary>Logs a correlated auth audit event with an explicit subject identifier without credentials or PII.</summary>
+    /// <summary>Pass a verified opaque subject ID or null. Never substitute a submitted login or credential.</summary>
     public static void LogEvent(ILogger? logger, string? subjectId, EventId eventId, string outcome, string reason,
         LogLevel level = LogLevel.Information, HttpContext? httpContext = null) =>
         EmitAuditEvent(logger, NormalizeUserId(subjectId), new ScopeEvent(eventId, outcome, reason), level, TryGetScopedLog(httpContext));
 
-    /// <summary>Logs a correlated sign-in failure warning with subject, stage, reason, and attempt count without credentials or PII.</summary>
+    /// <summary>Logs a sign-in failure with a verified opaque subject ID, or null for an unknown account.</summary>
     public static void LogSignInFailure(ILogger? logger, string? subjectId, string stage, string reason,
         int failedAttempts = 0, HttpContext? httpContext = null) =>
         EmitAuditEvent(logger, NormalizeUserId(subjectId), new ScopeEvent(HostingLogEvents.IdentitySignInFailed, "failed", reason),
@@ -114,7 +114,7 @@ public static class AuthAuditLogging
         }
     }
 
-    private static void RecordScope(IScopedLog log, ScopeEvent scopeEvent, string? userId, (string Stage, int? Attempts)? failure)
+    internal static void RecordScope(IScopedLog log, ScopeEvent scopeEvent, string? userId, (string Stage, int? Attempts)? failure = null)
     {
         log.WithEvent(scopeEvent);
         if (!string.IsNullOrEmpty(userId))

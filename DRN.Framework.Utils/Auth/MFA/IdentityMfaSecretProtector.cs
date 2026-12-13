@@ -11,6 +11,8 @@ namespace DRN.Framework.Utils.Auth.MFA;
 
 public interface IIdentityMfaSecretProtector
 {
+    internal const int MaxRecoveryCodeLength = 64;
+
     string ProtectAuthenticatorKey(string userId, string key);
     string UnprotectAuthenticatorKey(string userId, string storedValue);
     IReadOnlyList<string> ProtectRecoveryCodes(string userId, IEnumerable<string> recoveryCodes, CancellationToken cancellationToken = default);
@@ -27,7 +29,6 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
     private const int NonceSize = 12;
     private const int TagSize = 16;
     private const int RecoveryMacSize = SecretKey32.KeyLength;
-    private const int MaxRecoveryCodeLength = 64;
     private const string AuthenticatorKeyContext = "DRN.Framework.Utils IdentityMfaSecretProtector AuthenticatorKey v1";
     private const string RecoveryCodeKeyContext = "DRN.Framework.Utils IdentityMfaSecretProtector RecoveryCode v1";
 
@@ -83,8 +84,10 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
         return settings;
     }
 
-    public bool IsProtectedAuthenticatorKey(string? storedValue) =>
-        storedValue != null && _versions.Values.Any(key => storedValue.StartsWith(key.AuthenticatorPrefix, StringComparison.Ordinal));
+    public bool IsProtectedAuthenticatorKey(string? storedValue) => storedValue != null && FindAuthenticatorVersion(storedValue) != null;
+
+    private KeyVersion? FindAuthenticatorVersion(string storedValue) =>
+        _versions.Values.FirstOrDefault(key => storedValue.StartsWith(key.AuthenticatorPrefix, StringComparison.Ordinal));
 
     public bool IsProtectedRecoveryCode(string? storedValue) => _versions.Values.Any(key => IsRecoveryMac(storedValue, key.RecoveryPrefix));
 
@@ -130,7 +133,7 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
         ArgumentException.ThrowIfNullOrWhiteSpace(userId);
         ArgumentNullException.ThrowIfNull(storedValue);
 
-        var version = _versions.Values.FirstOrDefault(key => storedValue.StartsWith(key.AuthenticatorPrefix, StringComparison.Ordinal));
+        var version = FindAuthenticatorVersion(storedValue);
         if (version == null)
             throw new CryptographicException("The authenticator key is unprotected or its key version is unavailable.");
 
@@ -196,8 +199,8 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
                 cancellationToken.ThrowIfCancellationRequested();
                 var code = enumerator.Current;
                 ArgumentException.ThrowIfNullOrEmpty(code, nameof(recoveryCodes));
-                if (code.Length > MaxRecoveryCodeLength)
-                    throw new ArgumentException($"Recovery code length cannot exceed {MaxRecoveryCodeLength} characters.", nameof(recoveryCodes));
+                if (code.Length > IIdentityMfaSecretProtector.MaxRecoveryCodeLength)
+                    throw new ArgumentException($"Recovery code length cannot exceed {IIdentityMfaSecretProtector.MaxRecoveryCodeLength} characters.", nameof(recoveryCodes));
                 ComputeRecoveryCodeMac(key, userIdBytes, code, mac);
                 protectedCodes.Add(_active.RecoveryPrefix + Base64Url.EncodeToString(mac));
             } while (enumerator.MoveNext());
@@ -217,7 +220,7 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
         ThrowIfDisposed();
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(userId);
-        if (string.IsNullOrEmpty(code) || code.Length > MaxRecoveryCodeLength || storedHashes.IsEmpty)
+        if (string.IsNullOrEmpty(code) || code.Length > IIdentityMfaSecretProtector.MaxRecoveryCodeLength || storedHashes.IsEmpty)
             return -1;
 
         Span<byte> key = stackalloc byte[SecretKey32.KeyLength];

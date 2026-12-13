@@ -223,14 +223,12 @@ public partial class ConfirmedEmailAuthenticationTests
         services.AddSingleton(validator);
         var hostValidations = 0;
         var dropRestriction = false;
-        var sawIssuedCookie = false;
         services.AddScoped(_ => new CookieAuthenticationEvents
         {
             OnValidatePrincipal = async context =>
             {
                 hostValidations++;
                 await SecurityStampValidator.ValidatePrincipalAsync(context);
-                sawIssuedCookie = context.HttpContext.Features.Get<IssuedCookie<IdentityUser>>() != null;
                 if (dropRestriction)
                     context.ReplacePrincipal(new ClaimsPrincipal(new ClaimsIdentity(
                         [new Claim(ClaimTypes.NameIdentifier, "user")], context.Scheme.Name)));
@@ -254,7 +252,6 @@ public partial class ConfirmedEmailAuthenticationTests
         foreach (var (restricted, replace) in new[] { (true, false), (false, false), (true, true) })
         {
             dropRestriction = replace;
-            sawIssuedCookie = false;
             var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
             var identity = new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "user")], scheme.Name);
             if (restricted) identity.AddClaim(new Claim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaInProgress));
@@ -268,10 +265,10 @@ public partial class ConfirmedEmailAuthenticationTests
             await validator.Received(1).ValidateAsync(validation);
             (validation.Principal == null).Should().Be(replace);
             validation.ShouldRenew.Should().Be(!restricted);
-            sawIssuedCookie.Should().Be(confirmedEmailRegistration != "mfa-only");
-            http.Features.Get<IssuedCookie<IdentityUser>>().Should().BeNull();
         }
         hostValidations.Should().Be(3);
+        await store.Received(confirmedEmailRegistration == "mfa-only" ? 0 : 2)
+            .GetEmailConfirmedAsync(Arg.Any<IdentityUser>(), Arg.Any<CancellationToken>());
     }
 
     [Theory]

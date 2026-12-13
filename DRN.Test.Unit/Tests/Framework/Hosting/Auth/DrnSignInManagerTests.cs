@@ -97,13 +97,11 @@ public partial class DrnSignInManagerTests
     [Theory]
     [DataInlineUnit("authenticator", true)]
     [DataInlineUnit("authenticator", false)]
-    [DataInlineUnit("nested-authenticator", true)]
-    [DataInlineUnit("nested-authenticator", false)]
     [DataInlineUnit("provider", true)]
     [DataInlineUnit("provider", false)]
     [DataInlineUnit("recovery", true)]
     [DataInlineUnit("recovery", false)]
-    public async Task TwoFactor_SignIn_Overloads_Should_Verify_Before_Building_The_Ticket_And_Support_Nested_Delegation(
+    public async Task TwoFactor_SignIn_Overloads_Should_Verify_Before_Building_The_Ticket(
         string mode, bool validFactor)
     {
         var config = new AuthenticationClaimConfig { Subject = new("uid"), Mfa = new("completed", "yes") };
@@ -113,8 +111,6 @@ public partial class DrnSignInManagerTests
 
         var result = mode switch
         {
-            "nested-authenticator" => await fixture.Manager.CompleteTwoFactorSignInAsync(
-                () => fixture.Manager.TwoFactorAuthenticatorSignInAsync(validFactor ? "123456" : "000000", isPersistent: true, rememberClient: false)),
             "provider" => await fixture.Manager.TwoFactorSignInAsync("Email", validFactor ? "123456" : "000000", isPersistent: true, rememberClient: false),
             "recovery" => await fixture.Manager.TwoFactorRecoveryCodeSignInAsync(validFactor ? "valid-recovery" : "invalid-recovery"),
             _ => await fixture.Manager.TwoFactorAuthenticatorSignInAsync(validFactor ? "123456" : "000000", isPersistent: true, rememberClient: false)
@@ -125,11 +121,14 @@ public partial class DrnSignInManagerTests
         if (!validFactor)
         {
             (fixture.Http.User.Identity?.IsAuthenticated ?? false).Should().BeFalse();
+            fixture.ScopedUser.Authenticated.Should().BeFalse();
             await fixture.Authentication.DidNotReceiveWithAnyArgs().SignInAsync(default!, default, default!, default);
             return;
         }
 
         MfaPrincipal.IsCompleted(fixture.Http.User, config).Should().BeTrue();
+        fixture.ScopedUser.Principal.Should().BeSameAs(fixture.Http.User);
+        fixture.ScopedUser.IsInRole("SystemAdmin").Should().BeTrue();
         fixture.Http.User.HasClaim(config.Roles.Type, "SystemAdmin").Should().BeTrue();
         await fixture.Authentication.Received(1).SignInAsync(fixture.Http, IdentityConstants.ApplicationScheme,
             Arg.Is<ClaimsPrincipal>(principal => principal.HasClaim(config.Roles.Type, "SystemAdmin") && principal.HasClaim("completed", "yes")),

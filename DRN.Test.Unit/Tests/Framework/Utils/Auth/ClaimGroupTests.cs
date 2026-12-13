@@ -24,7 +24,18 @@ public class ClaimGroupTests
         group.GetValue(SecondaryIssuer).Should().Be("write");
         group.ClaimExists().Should().BeTrue();
         group.ClaimExists(SecondaryIssuer).Should().BeTrue();
+        group.ClaimExists("absent").Should().BeFalse();
         group.FindClaim("read").Should().BeSameAs(primary.Claims.Single());
         group.FindClaim("write", SecondaryIssuer).Should().BeSameAs(secondary.Claims.Single());
+    }
+
+    [Fact]
+    public void Empty_Claim_Value_Should_Count_Only_For_The_Supplying_Issuer()
+    {
+        var primary = new ClaimsIdentity("Primary");
+        var group = new ClaimGroup(new HashSet<Claim> { new(ClaimType, "", ClaimValueTypes.String, SecondaryIssuer) }, primary);
+        group.ClaimExists().Should().BeFalse();
+        group.ClaimExists(SecondaryIssuer).Should().BeTrue();
+        group.GetValue(SecondaryIssuer).Should().BeEmpty();
     }
 }
