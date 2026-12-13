@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using System.Threading.RateLimiting;
 using DRN.Framework.Hosting.Controllers;
 using DRN.Framework.Hosting.DrnProgram;
@@ -294,6 +295,19 @@ public class RateLimitRuleTests
         ScopeContext.TraceId.Should().Be("second-trace");
         ScopeContext.User.Id.Should().Be("second-user");
         ScopeContext.Data.Parameters.Should().NotContainKey("leaked");
+    }
+
+    [Fact]
+    public void Diagnostic_Capture_Should_Protect_The_Ip_In_Both_Partition_Representations()
+    {
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        log.Add("Decision", RateLimitRuleResult.DenyRequest("ip:192.0.2.1"));
+
+        var decision = JsonSerializer.SerializeToElement(log.GetLogs()["Decision"]);
+        decision.GetProperty("PartitionKey").GetString().Should().Be(DiagnosticSanitizer.Redacted);
+        decision.GetProperty("Partition").GetString().Should().Be(ScopedLogConventions.IgnoredLogValue);
+        log.ToString().Should().NotContain("192.0.2.1");
     }
 
     [Fact]

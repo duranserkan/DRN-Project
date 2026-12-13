@@ -43,7 +43,7 @@ public readonly record struct RateLimitRuleResult
     }
 
     /// <summary>
-    /// Partition key for rate limiter lease acquisition (for example IP address, user id, or tenant id).
+    /// Partition key for rate limiter lease acquisition. Both the key and the native partition can contain a raw IP address.
     /// </summary>
     [Personal]
     public string PartitionKey { get; } = string.Empty;
@@ -51,6 +51,7 @@ public readonly record struct RateLimitRuleResult
     /// <summary>
     /// Partition selected by the rule. The framework owns acquisition and rejection handling.
     /// </summary>
+    [Personal, IgnoreLog]
     public RateLimitPartition<string> Partition { get; }
 
     /// <summary>
