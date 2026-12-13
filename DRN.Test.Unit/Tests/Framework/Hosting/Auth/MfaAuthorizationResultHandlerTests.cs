@@ -41,7 +41,7 @@ public class MfaAuthorizationResultHandlerTests
         context.ServiceCollection.AddSingleton<ILogger<MfaEnforcingAuthorizationMiddlewareResultHandler>>(logger);
         context.ServiceCollection.AddAuthentication("Test")
             .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("Test", _ => { });
-        var user = scenario == "anonymous" ? new ClaimsPrincipal(new ClaimsIdentity()) : Principal("Test", "secret-user");
+        var user = scenario == "anonymous" ? new ClaimsPrincipal(new ClaimsIdentity()) : Principal("Test", "user-1");
         ((ClaimsIdentity)user.Identity!).AddClaim(new Claim("token", "secret-token"));
         if (scenario is "completed" or "policy-completed")
             ((ClaimsIdentity)user.Identity!).AddClaim(new Claim("amr", "mfa"));
@@ -94,7 +94,11 @@ public class MfaAuthorizationResultHandlerTests
         logged.Id.Name.Should().Be(status == 401 ? "MfaAuthorizationChallenge"
             : status == 403 ? "MfaAuthorizationForbid" : "MfaAuthorizationExemption");
         logged.Level.Should().Be(LogLevel.Information);
-        logged.Fields.Keys.Should().BeEquivalentTo("EventOutcome", "EventReason", "TraceId", "CorrelationId", "{OriginalFormat}");
+        logged.Fields.Keys.Should().BeEquivalentTo("EventOutcome", "EventReason", "UserId", "Scheme", "Policy",
+            "TraceId", "CorrelationId", "{OriginalFormat}");
+        logged.Fields["UserId"].Should().Be(scenario == "anonymous" ? null : "user-1");
+        logged.Fields["Scheme"].Should().Be(user.Identity!.AuthenticationType);
+        logged.Fields["Policy"].Should().BeNull();
         logged.Fields["EventReason"].Should().Be(reason);
         logged.Fields["EventOutcome"].Should().Be(status == 401 ? "challenge" : status == 403 ? "forbid" : "exemption");
         logged.Fields["TraceId"].Should().Be(activity.TraceId.ToString());

@@ -36,6 +36,29 @@ public class IdentityMfaSecretProtectorTests
     }
 
     [Fact]
+    public void Standalone_Registration_Should_Reject_Discarded_Rotation_Settings()
+    {
+        var features = new DrnAppFeatures { ActiveMfaKeyId = "blue" };
+        var settings = new AppSecuritySettings(features);
+        var create = () => new DrnIdentityMfaSecretProtector(settings);
+        create.Should().Throw<ConfigurationException>().WithMessage("*DrnAppFeatures*");
+
+        var missingKey = () => new DrnIdentityMfaSecretProtector(settings, features);
+        missingKey.Should().Throw<ConfigurationException>().WithMessage("*ActiveMfaKeyId*");
+    }
+
+    [Theory]
+    [DataInlineUnit((string?)null)]
+    [DataInlineUnit(" ")]
+    [DataInlineUnit("weak")]
+    public void Rotation_Should_Reject_Invalid_Seeds(string? seed)
+    {
+        var features = new DrnAppFeatures { ActiveMfaKeyId = "blue", MfaProtectionKeys = new() { ["blue"] = seed! } };
+        var create = () => new DrnIdentityMfaSecretProtector(CreateSecuritySettings(), features);
+        create.Should().Throw<ConfigurationException>();
+    }
+
+    [Fact]
     public void Rotation_Should_Read_Retained_Versions_And_Reject_Retired_Keys()
     {
         const string first = "WQ4NQf!kB7sXUS28GrHk!Km9yLVqwP64JstdR_8U1s9cuZ6jNYw0bn3QKx2x8H";

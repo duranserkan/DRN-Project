@@ -4,7 +4,6 @@ using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler.Utils;
 using DRN.Framework.Utils.Auth.MFA;
-using DRN.Framework.Utils.Logging.Diagnostics;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -103,7 +102,10 @@ public partial class PasswordRecoveryPageTests
         newLogin.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         var challenge = newLogin.Headers.Location!.OriginalString;
         challenge.Should().StartWith(pathBase + Get.Page.User.LoginWith2Fa);
-        var challengeToken = await PageTestHelper.GetAntiforgeryTokenAsync(client, challenge);
+        var challengePage = await client.GetStringAsync(challenge);
+        challengePage.Should().Contain($"href=\"{pathBase + Get.Page.User.Logout}\"")
+            .And.NotContain($"href=\"{pathBase + Get.Page.User.Profile.Details}\"");
+        var challengeToken = PageTestHelper.ReadAntiforgeryToken(challengePage);
         using var challengeForm = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["Login2FaModel.TwoFactorCode"] = TotpUtils.GenerateTotpCode(authenticatorKey), ["__RequestVerificationToken"] = challengeToken
@@ -162,6 +164,27 @@ public partial class PasswordRecoveryPageTests
         await sender.DidNotReceive().SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), Arg.Is<string>(address => address != confirmed), Arg.Any<string>());
     }
 
+    [Theory]
+    [DataInline]
+    public async Task Throttled_Reset_Should_Offer_A_Return_To_The_Form(DrnTestContext context)
+    {
+        context.AddToConfiguration("DrnAppFeatures:DrnRateLimit:Disabled", "false");
+        context.AddToConfiguration("DrnAppFeatures:DrnRateLimit:IdentityPermitLimit", "1");
+        var application = await context.ApplicationContext.CreateApplicationAndBindDependenciesAsync<SampleProgram>();
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
+        client.DefaultRequestHeaders.Accept.ParseAdd("text/html");
+        var path = Get.Page.User.ResetPassword;
+        using var first = await SubmitRecoveryFormAsync(client, path, []);
+        first.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var rejected = await SubmitRecoveryFormAsync(client, path, new() { ["Input.ResetCode"] = "private-code" });
+        rejected.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        var html = await rejected.Content.ReadAsStringAsync();
+        html.Should().Contain("Wait ").And.NotContain("private-code");
+        var retry = new Uri(rejected.RequestMessage!.RequestUri!, ReadLink(html, "Return to reset password"));
+        retry.AbsolutePath.Should().Be(path);
+        (await client.GetStringAsync(retry)).Should().Contain("name=\"Input.ResetCode\"");
+    }
+
     private static async Task<HttpResponseMessage> SubmitRecoveryFormAsync(HttpClient client, string path, Dictionary<string, string> fields)
     {
         var html = await client.GetStringAsync(path);
@@ -182,7 +205,7 @@ public partial class PasswordRecoveryPageTests
     [DataInline("/User/ForgotPassword")]
     [DataInline("/System/Setup")]
     [DataInline("/User/ResendConfirmationEmail")]
-    public async Task Identity_Page_Exception_Models_Should_Include_The_Buffered_Form(DrnTestContext context, string viewPath)
+    public async Task Identity_Page_Exception_Models_Should_Omit_Forms_And_Queries(DrnTestContext context, string viewPath)
     {
         var application = await context.ApplicationContext.CreateApplicationAndBindDependenciesAsync<SampleProgram>();
         var accessor = application.Services.GetRequiredService<IEndpointAccessor>();
@@ -198,13 +221,40 @@ public partial class PasswordRecoveryPageTests
         http.Request.ContentLength = body.Length;
         http.Request.Body = body;
         var settings = application.Services.GetRequiredService<IAppSettings>();
-        RequestBufferingState.TryEnableBuffering(http, settings.Features).IsBuffered.Should().BeTrue();
+        RequestBufferingState.TryEnableBuffering(http, settings.Features).IsBuffered.Should().BeFalse();
+        (await RequestBufferingState.ReadBodyAsync(http)).Should().Be("[Request body omitted]");
         http.SetEndpoint(route);
 
-        var diagnosticUrl = HttpScopeMiddleware.GetDiagnosticUrl(http.Request, DiagnosticSanitizer.FromSettings(settings));
-        diagnosticUrl.Should().Be(http.Request.Path.Value + "?page=1");
         var model = await scope.ServiceProvider.GetRequiredService<IExceptionUtils>().CreateErrorPageModelAsync(http, new InvalidOperationException("failure"));
-        model.RequestBody.Should().Be("field=fixture");
+        model.RequestPath.Should().Be(http.Request.Path.Value);
+        model.Query.QueryString.Should().BeEmpty();
+        model.Query.Queries.Should().BeEmpty();
+        model.RequestBody.Should().NotContain("fixture");
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task Unmarked_Page_Should_Allow_Text_Body_And_Query_Capture(DrnTestContext context)
+    {
+        var application = await context.ApplicationContext.CreateApplicationAndBindDependenciesAsync<SampleProgram>();
+        var route = application.Services.GetRequiredService<IEndpointAccessor>().Endpoints.OfType<RouteEndpoint>().First(endpoint =>
+            endpoint.Metadata.GetMetadata<PageActionDescriptor>()?.ViewEnginePath == "/HomeAnonymous");
+        using var scope = application.Services.CreateScope();
+        using var body = new MemoryStream("fixture"u8.ToArray());
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        http.SetEndpoint(route);
+        http.Request.Path = "/";
+        http.Request.QueryString = new QueryString("?page=1");
+        http.Request.Method = HttpMethods.Post;
+        http.Request.ContentType = "text/plain";
+        http.Request.ContentLength = body.Length;
+        http.Request.Body = body;
+        var settings = application.Services.GetRequiredService<IAppSettings>();
+        RequestBufferingState.TryEnableBuffering(http, settings.Features).IsBuffered.Should().BeTrue();
+
+        var model = await scope.ServiceProvider.GetRequiredService<IExceptionUtils>().CreateErrorPageModelAsync(http, new InvalidOperationException("failure"));
+        model.RequestBody.Should().Be("fixture");
+        model.Query.QueryString.Should().Be("?page=1");
     }
 
     private static string ReadLink(string html, string label) => WebUtility.HtmlDecode(

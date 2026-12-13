@@ -69,6 +69,12 @@
                         <profile-picture class="rounded-circle" width="40" height="40"/>
                     </li>
                 }
+                else if (ScopeContext.Authenticated)
+                {
+                    <li class="nav-item">
+                        <a class="nav-link" asp-page="@Get.Page.User.Logout">Log out</a>
+                    </li>
+                }
                 else
                 {
                     <li class="nav-item">

@@ -65,13 +65,13 @@ public class ScopedUser(AuthenticationClaimConfig? claimConfig) : IScopedUser
     //https://datatracker.ietf.org/doc/html/rfc8176#section-2
     //https://github.com/dotnet/aspnetcore/blob/b2c348b222ffd4f5f5a49ff90f5cd237d51e5231/src/Identity/Core/src/SignInManager.cs#L501
     public string? Amr => AmrClaim?.GetValue();
-    [JsonIgnore] public ClaimGroup? AmrClaim { get; private set; }
+    [Personal, IgnoreLog, JsonIgnore] public ClaimGroup? AmrClaim { get; private set; }
 
     [Personal]
     public string? AuthenticationMethod => AuthenticationMethodClaim?.GetValue();
     [Personal]
     [JsonIgnore] public ClaimGroup? AuthenticationMethodClaim { get; private set; }
-    [JsonIgnore] public ClaimGroup? RoleClaim { get; private set; }
+    [Personal, IgnoreLog, JsonIgnore] public ClaimGroup? RoleClaim { get; private set; }
 
     public bool IsInRole(string role) => RoleClaim?.Claims.Any(claim => claim.Value == role) == true;
 

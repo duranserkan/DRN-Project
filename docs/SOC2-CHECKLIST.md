@@ -520,7 +520,6 @@ Tool choice does not create SOC 2 compliance. The control objective, ownership, 
 
 - [`ROADMAP.md`](../ROADMAP.md), project and Nexus maturity.
 - [`SECURITY.md`](../SECURITY.md), current vulnerability contact and stated immaturity.
-- [`Sample.Hosted/SampleModule.cs`](../Sample.Hosted/SampleModule.cs), Sample Identity registration.
 - [`DRN.Nexus.Hosted/NexusModule.cs`](../DRN.Nexus.Hosted/NexusModule.cs), Nexus Identity registration.
 - [`DRN.Framework.Hosting/DrnProgram/DrnProgramBase.cs`](../DRN.Framework.Hosting/DrnProgram/DrnProgramBase.cs), security headers, CSP, cookie policy, host filtering, MFA fallback, rate limiting, and pipeline defaults.
 - [`Sample.Hosted/SampleModule.cs`](../Sample.Hosted/SampleModule.cs), Identity and encrypted, database-persisted Data Protection keys.

@@ -27,7 +27,7 @@ public class LoginModel(
 {
     private const string PrimaryFactorStage = "Password";
 
-    [BindProperty]
+    [BindProperty, FromForm]
     public LoginInput Input { get; set; } = new();
 
     public IActionResult OnGet(string? returnUrl = null)

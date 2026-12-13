@@ -12,7 +12,7 @@ namespace Sample.Hosted.Pages.System;
 [IdentityRequest]
 public class SetupModel(InitialAdminRegistration initialAdmin) : PageModel
 {
-    [BindProperty, Required, IdentityEmailAddress, StringLength(IdentityApiHelper.MaxEmailLength), Personal, PersonalData]
+    [BindProperty, FromForm, Required, IdentityEmailAddress, StringLength(IdentityApiHelper.MaxEmailLength), Personal, PersonalData]
     public string Email { get; set; } = string.Empty;
 
     public async Task<IActionResult> OnGetAsync() =>

@@ -26,8 +26,8 @@ public static class NexusModule
 
         var protection = services.AddDataProtection()
             .SetApplicationName(settings.GetValue<string>("DataProtection:ApplicationName")?.Trim() is { Length: > 0 } name ? name : "DRN.Nexus.Identity");
-        var directory = settings.GetValue<string>("DataProtection:KeyDirectory");
-        if (!string.IsNullOrWhiteSpace(directory))
+        var directory = settings.GetValue<string>("DataProtection:KeyDirectory")?.Trim();
+        if (!string.IsNullOrEmpty(directory))
         {
             if (!Path.IsPathFullyQualified(directory))
                 throw ExceptionFor.Configuration("DataProtection:KeyDirectory must be an absolute path on persistent storage.");

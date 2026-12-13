@@ -53,8 +53,11 @@ internal readonly record struct IdentityEmailDeliveryWarning(SmtpDeliveryStage? 
 public static class IdentityEmailDelivery
 {
     /// <summary>Use before creating an account. A suppressed request receives the normal acknowledgement without any writes.</summary>
-    public static IdentityMailReservation ReserveRegistration(HttpContext context) =>
-        context.RequestServices.GetRequiredService<RegistrationEmailQueue>().ReserveRegistration(context);
+    public static IdentityMailReservation ReserveRegistration(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.RequestServices.GetRequiredService<RegistrationEmailQueue>().ReserveRegistration(context);
+    }
 
     /// <summary>Charge this submission before account checks. The next queued message on this request uses that admission.</summary>
     public static IdentityEmailAdmission ReserveCallerAdmission(HttpContext context)
@@ -65,23 +68,31 @@ public static class IdentityEmailDelivery
 
     /// <summary>Queues a confirmation link under the shared resend limits.</summary>
     public static IdentityEmailAdmission QueueRegistrationInstructions<TUser>(HttpContext context, string email, ApiEndpoint confirmationEndpoint)
+        where TUser : class => QueueRegistrationInstructions<TUser>(context, email, confirmationEndpoint, out _);
+
+    public static IdentityEmailAdmission QueueRegistrationInstructions<TUser>(HttpContext context, string email, ApiEndpoint confirmationEndpoint,
+        out bool suppressed)
         where TUser : class
     {
         ArgumentNullException.ThrowIfNull(confirmationEndpoint);
-        return QueueInstructions<TUser>(context, email, confirmationEndpoint);
+        return QueueInstructions<TUser>(context, email, confirmationEndpoint, out suppressed);
     }
 
     /// <summary>Queues a password reset code under the shared resend limits. Delivery requires a confirmed account.</summary>
     public static IdentityEmailAdmission QueuePasswordResetCode<TUser>(HttpContext context, string email)
-        where TUser : class => QueueInstructions<TUser>(context, email, null);
+        where TUser : class => QueuePasswordResetCode<TUser>(context, email, out _);
 
-    private static IdentityEmailAdmission QueueInstructions<TUser>(HttpContext context, string email, ApiEndpoint? endpoint)
+    public static IdentityEmailAdmission QueuePasswordResetCode<TUser>(HttpContext context, string email, out bool suppressed)
+        where TUser : class => QueueInstructions<TUser>(context, email, null, out suppressed);
+
+    private static IdentityEmailAdmission QueueInstructions<TUser>(HttpContext context, string email, ApiEndpoint? endpoint, out bool suppressed)
         where TUser : class
     {
         ArgumentNullException.ThrowIfNull(context);
+        suppressed = false;
         if (!IdentityApiHelper.IsValidEmail(email)) return IdentityEmailAdmission.InvalidEmail;
         var queue = context.RequestServices.GetRequiredService<RegistrationEmailQueue>();
-        return queue.TryEnqueue<TUser>(context, email, endpoint)
+        return queue.TryEnqueue<TUser>(context, email, endpoint, null, null, out suppressed)
             ? IdentityEmailAdmission.Acknowledged : IdentityEmailAdmission.QueueUnavailable;
     }
 

@@ -736,11 +736,19 @@ public class IdentityPagesUnitTests
     }
 
     [Theory]
+    [DataInlineUnit(typeof(LoginModel), nameof(LoginModel.Input))]
+    [DataInlineUnit(typeof(RegisterModel), nameof(RegisterModel.Input))]
+    [DataInlineUnit(typeof(SetupModel), nameof(SetupModel.Email))]
     [DataInlineUnit(typeof(EnableAuthenticator), nameof(EnableAuthenticator.QrCodeVerify))]
     [DataInlineUnit(typeof(LoginWith2Fa), nameof(LoginWith2Fa.Login2FaModel))]
-    public void Mfa_Pages_Should_Require_Form_Input_And_Disable_Response_Caching(Type page, string property)
-    {
+    public void Account_Pages_Should_Require_Form_Input(Type page, string property) =>
         page.GetProperty(property)!.GetCustomAttribute<FromFormAttribute>().Should().NotBeNull();
+
+    [Theory]
+    [DataInlineUnit(typeof(EnableAuthenticator))]
+    [DataInlineUnit(typeof(LoginWith2Fa))]
+    public void Mfa_Pages_Should_Disable_Response_Caching(Type page)
+    {
         var responseCache = page.GetCustomAttribute<ResponseCacheAttribute>();
 
         responseCache.Should().NotBeNull();

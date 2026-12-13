@@ -9,6 +9,8 @@ using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.SharedKernel.Attributes;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Http.Features.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
@@ -31,19 +33,35 @@ internal sealed class ConfirmationEmailQueryAttribute : Attribute, IAsyncAlwaysR
     {
         var http = context.HttpContext;
         IdentityConfirmationViews.SetConfirmationHeaders(http);
-        if (HttpMethods.IsPost(http.Request.Method) && !await http.RequestServices.GetRequiredService<IAntiforgery>().IsRequestValidAsync(http))
+        if (HttpMethods.IsPost(http.Request.Method) && !await ValidConfirmationFormAsync(http))
             context.Result = new BadRequestResult();
+    }
+
+    private static async Task<bool> ValidConfirmationFormAsync(HttpContext http)
+    {
+        var antiforgery = http.RequestServices.GetRequiredService<IAntiforgery>();
+        if (await antiforgery.IsRequestValidAsync(http)) return true;
+        if (http.User.Identity?.IsAuthenticated != true) return false;
+
+        // Strict cookies can be absent on the cross-site GET and present on POST.
+        // Only the email token identifies the account. Preserve the original authentication result.
+        var features = new FeatureCollection(http.Features);
+        features.Set<IHttpAuthenticationFeature>(new HttpAuthenticationFeature());
+        return await antiforgery.IsRequestValidAsync(new DefaultHttpContext(features));
     }
 
     public async Task OnResultExecutionAsync(ResultExecutingContext context, ResultExecutionDelegate next)
     {
-        IdentityConfirmationViews.SetConfirmationHeaders(context.HttpContext);
-        // ApiController rejects incomplete links before the confirmation action runs.
-        if (!context.ModelState.IsValid && context.Result is ObjectResult { StatusCode: StatusCodes.Status400BadRequest } &&
-            IdentityConfirmationViews.ForBrowser(context.HttpContext) is { } views &&
-            await views.RenderFailureResultAsync(context.HttpContext, StatusCodes.Status400BadRequest,
-                context.HttpContext.Request.Query.ContainsKey("changedEmail")) is { } result)
-            context.Result = result;
+        var http = context.HttpContext;
+        IdentityConfirmationViews.SetConfirmationHeaders(http);
+        if (context.Result is BadRequestResult or ObjectResult { StatusCode: StatusCodes.Status400BadRequest } &&
+            IdentityConfirmationViews.ForBrowser(http) is { } views)
+        {
+            var changingEmail = HttpMethods.IsPost(http.Request.Method)
+                ? http.Features.Get<IFormFeature>()?.Form?.ContainsKey("changedEmail") == true
+                : http.Request.Query.ContainsKey("changedEmail");
+            context.Result = await views.RenderFailureResultAsync(http, StatusCodes.Status400BadRequest, changingEmail) ?? context.Result;
+        }
         await next();
     }
 }
@@ -109,7 +127,8 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
     {
         try
         {
-            if (IdentityEmailDelivery.QueueRegistrationInstructions<TUser>(HttpContext, email, EmailEndpoint) == IdentityEmailAdmission.Acknowledged)
+            var admission = IdentityEmailDelivery.QueueRegistrationInstructions<TUser>(HttpContext, email, EmailEndpoint, out var suppressed);
+            if (admission == IdentityEmailAdmission.Acknowledged && !suppressed)
                 return;
         }
         catch (Exception) when (!HttpContext.RequestAborted.IsCancellationRequested)
@@ -123,13 +142,13 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
     [HttpGet(nameof(ConfirmEmail))]
     [ConfirmationEmailQuery]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public virtual Task<IResult> ConfirmEmail([FromQuery] string userId, [FromQuery] string code, [FromQuery] string? changedEmail)
     {
         IdentityConfirmationViews.SetConfirmationHeaders(HttpContext);
         var tokens = HttpContext.RequestServices.GetRequiredService<IAntiforgery>().GetAndStoreTokens(HttpContext);
-        var action = Request.PathBase.Add(Request.Path).ToUriComponent();
-        if (!Url.IsLocalUrl(action) || tokens.RequestToken == null)
+        var action = Url.Action(nameof(ApplyConfirmation));
+        if (action == null || !Url.IsLocalUrl(action) || tokens.RequestToken == null)
             return Task.FromResult<IResult>(TypedResults.BadRequest());
         var change = Request.Query.ContainsKey(nameof(changedEmail));
         var title = change ? "Confirm your new email address" : "Confirm your email address";
@@ -152,6 +171,7 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
     [ConfirmationEmailQuery]
     [Consumes("application/x-www-form-urlencoded")]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public virtual async Task<IResult> ApplyConfirmation([FromForm] string userId, [FromForm] string code, [FromForm] string? changedEmail)
     {
@@ -203,7 +223,8 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
         try
         {
             var email = await signInManager.UserManager.GetEmailAsync(user);
-            if (email != null && IdentityEmailDelivery.QueuePasswordResetCode<TUser>(HttpContext, email) == IdentityEmailAdmission.Acknowledged)
+            var queue = HttpContext.RequestServices.GetRequiredService<RegistrationEmailQueue>();
+            if (IdentityApiHelper.IsValidEmail(email) && queue.TryQueueInitialPasswordCode<TUser>(HttpContext, email))
                 return;
         }
         catch (Exception)

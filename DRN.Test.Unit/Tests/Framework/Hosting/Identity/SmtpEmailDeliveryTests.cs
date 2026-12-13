@@ -94,11 +94,13 @@ public class SmtpEmailDeliveryTests
         Action missingEndpoint = () => IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(new DefaultHttpContext(), email, null!);
         Action missingResetContext = () => IdentityEmailDelivery.QueuePasswordResetCode<IdentityUser>(null!, email);
         Action missingReserveContext = () => IdentityEmailDelivery.ReserveCallerAdmission(null!);
+        Action missingRegistrationContext = () => IdentityEmailDelivery.ReserveRegistration(null!);
 
         missingContext.Should().Throw<ArgumentNullException>().WithParameterName("context");
         missingEndpoint.Should().Throw<ArgumentNullException>().WithParameterName("confirmationEndpoint");
         missingResetContext.Should().Throw<ArgumentNullException>().WithParameterName("context");
         missingReserveContext.Should().Throw<ArgumentNullException>().WithParameterName("context");
+        missingRegistrationContext.Should().Throw<ArgumentNullException>().WithParameterName("context");
         IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(new DefaultHttpContext(), "not-an-email", endpoint)
             .Should().Be(IdentityEmailAdmission.InvalidEmail);
         IdentityEmailDelivery.QueuePasswordResetCode<IdentityUser>(new DefaultHttpContext(), "not-an-email").Should().Be(IdentityEmailAdmission.InvalidEmail);
@@ -627,11 +629,14 @@ public class SmtpEmailDeliveryTests
     public void Recipient_Cooldown_Should_Outlive_1024_Other_Deliveries_Until_Expiry()
     {
         var clock = new DRN.Test.Utils.Testing.TestTimeProvider();
-        var queue = new RegistrationEmailQueue(clock: clock);
+        var options = Options.Create(new IdentityConfirmationOptions { ResendTenantRouteParameter = "tenant" });
+        var queue = new RegistrationEmailQueue(options, clock);
         var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
         var http = new DefaultHttpContext();
+        http.Request.PathBase = "/gateway";
+        http.Request.RouteValues["tenant"] = "one";
         for (var i = 0; i <= 1024; i++)
-            queue.MarkDelivered(new RegistrationEmailKey(typeof(IdentityUser), http.Request.Host, null, null, $"USER-{i}@EXAMPLE.TEST", false));
+            queue.MarkDelivered(new RegistrationEmailKey(typeof(IdentityUser), http.Request.Host, http.Request.PathBase.Value, "one", $"USER-{i}@EXAMPLE.TEST", false));
 
         const string email = "user-0@example.test";
         queue.TryEnqueue<IdentityUser>(http, email, endpoint, null, null, out var suppressed).Should().BeTrue();
@@ -639,6 +644,21 @@ public class SmtpEmailDeliveryTests
         clock.Advance(TimeSpan.FromMinutes(1));
         queue.TryEnqueue<IdentityUser>(http, email, endpoint, null, null, out suppressed).Should().BeTrue();
         suppressed.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Initial_Password_Code_Should_Respect_Tenant_And_Recipient_Limits()
+    {
+        var options = Options.Create(new IdentityConfirmationOptions { ResendTenantRouteParameter = "tenant" });
+        var queue = new RegistrationEmailQueue(options);
+        var http = new DefaultHttpContext();
+        const string email = "owner@example.test";
+        queue.TryQueueInitialPasswordCode<IdentityUser>(http, email).Should().BeFalse();
+        http.Request.RouteValues["tenant"] = "one";
+        queue.MarkDelivered(new RegistrationEmailKey(typeof(IdentityUser), http.Request.Host, http.Request.PathBase.Value, "one", email.ToUpperInvariant(), true));
+        queue.TryQueueInitialPasswordCode<IdentityUser>(http, email).Should().BeFalse();
+        http.Request.RouteValues["tenant"] = "two";
+        queue.TryQueueInitialPasswordCode<IdentityUser>(http, email).Should().BeTrue();
     }
 
     [Fact]

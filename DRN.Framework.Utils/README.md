@@ -477,7 +477,9 @@ Changing `SeedKey` changes app-specific names, rate-limit keyed hashes, MFA secr
 |----------|------|---------|-------------|
 | `ApplicationStartedBy` | `string?` | `null` | Identifies which test started the application (set automatically by `DrnTestContext`). |
 | `SeedData` | `bool` | `false` | Application-defined seeding flag. The framework does not use it to enable or suppress EF seed hooks; custom seed code must inspect it explicitly. |
-| `SeedKey` | `string` | `"Peace at home!…"` | Secret key for seed operations. Enforced `[SecureKey(MinLength = 58)]`. Built-in default is permitted only in `Development`; sample key is permitted only during test execution. |
+| `SeedKey` | `string` | `"Peace at home!…"` | Secret key for seed operations. Enforced `[SecureKey(MinLength = 58)]`. The built-in default is for Development only. The sample key is for tests only. |
+| `MfaProtectionKeys` | `Dictionary<string, string>` | Empty | Private seeds for [MFA key rotation](#mfa-secret-protection-iidentitymfasecretprotector). Default diagnostic summaries redact all entries. |
+| `ActiveMfaKeyId` | `string?` | `null` | Key ID for new MFA credentials. Omit to use `SeedKey`. |
 | `InternalRequestHttpVersion` | `string` | `"1.1"` | HTTP version used by `IInternalRequest`. |
 | `InternalRequestProtocol` | `string` | `"http"` | Protocol scheme used by `IInternalRequest` (e.g., `http`, `https`). |
 | `UseMonotonicDateTimeProvider` | `bool` | `false` | Reserved experimental flag for monotonic time-provider behavior data; it is not wired as a provider switch. |
@@ -495,6 +497,7 @@ Changing `SeedKey` changes app-specific names, rate-limit keyed hashes, MFA secr
 | `DrnRateLimit.PostAuthTokenLimit` | `int` | `0` | Optional post-auth burst capacity. 0 inherits `TokenLimit`. |
 | `DrnRateLimit.PostAuthReplenishmentSeconds` | `int` | `0` | Optional post-auth replenishment period. 0 inherits `ReplenishmentSeconds`. |
 | `DrnRateLimit.PostAuthTokensPerPeriod` | `int` | `0` | Optional post-auth tokens per period. 0 inherits `TokensPerPeriod`. |
+| `DrnRateLimit.IdentityPermitLimit` | `int` | `20` | Identity POST requests per client IP per minute on each host. |
 | `DrnRateLimit.ClientErrorPermitLimit` | `int` | `5` | Requests per authenticated user across client error controllers in each sliding window. Must be positive. |
 | `DrnRateLimit.ClientErrorWindowSeconds` | `int` | `60` | Client error sliding window length in seconds. Must be positive. |
 
@@ -757,7 +760,7 @@ With DRN API error handling enabled, both approaches return 409 Conflict with th
 *   **RBAC Helpers**: Built-in support for role and claim checks.
 *   **Test Initialization**: `ScopeContext.InitializeForTest(...)` resets the async-local scope before seeding test services, user, log, and trace data.
 
-`IScopedUser` exposes authenticated identity and claim state. Use `GetClaimParameter<TValue>` for typed claims; `ScopeContext.GetClaimParameter<TValue>` provides ambient access to the same contract.
+`IScopedUser` exposes authenticated identity and claim state. Use `GetClaimParameter<TValue>` for typed claims. `ScopeContext.GetClaimParameter<TValue>` provides ambient access to the same contract. Diagnostics skip the personal claim groups `AmrClaim` and `RoleClaim`.
 
 ### Claim configuration and identity boundaries
 
@@ -794,6 +797,8 @@ For stronger opt-in checks, `MfaPrincipal.IsRecent(principal, config, trustedIss
 ### MFA Secret Protection (`IIdentityMfaSecretProtector`)
 
 `AddDrnUtils()` registers `IIdentityMfaSecretProtector`. The default `ae1:` and `mac1:` formats depend on a stable `DrnAppFeatures:SeedKey`. Use a private seed that meets the configured key requirements.
+
+Standalone hosts using rotation must register the same `DrnAppFeatures` instance used to construct `AppSecuritySettings`. Use IDs of 1 to 32 ASCII letters, digits, hyphens or underscores. Each seed must pass `SecureKey` validation. Use 58 to 256 characters with uppercase and lowercase letters, a digit and at least one space or character from `!*()-_`. Avoid sequential and repeated runs.
 
 For independent rotation, load a fresh random seed into `DrnAppFeatures:MfaProtectionKeys:blue` from a secret provider on every instance. Set `DrnAppFeatures:ActiveMfaKeyId` to `blue` to write `ae2:blue:` authenticator keys and `mac2:blue:` recovery codes. To rotate, distribute the next key everywhere before changing the active ID. Keep old keys until all dependent credentials and backups have expired or been replaced. Never reuse an ID for a different seed. Existing records are not rewritten on read.
 

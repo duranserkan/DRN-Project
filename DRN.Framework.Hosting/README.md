@@ -478,9 +478,12 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
-var seed = configuration[DrnAppFeatures.GetKey(nameof(DrnAppFeatures.SeedKey))]
+var features = configuration.GetRequiredSection(nameof(DrnAppFeatures)).Get<DrnAppFeatures>()
     ?? throw new InvalidOperationException("Configure the Identity store seed.");
-services.AddSingleton<IAppSecuritySettings>(new AppSecuritySettings(new DrnAppFeatures { SeedKey = seed }));
+var security = new AppSecuritySettings(features);
+security.RequirePrivateSeed();
+services.AddSingleton(features);
+services.AddSingleton<IAppSecuritySettings>(security);
 
 services.AddIdentityCore<AppUser>()
     .AddRoles<IdentityRole>()
@@ -562,7 +565,7 @@ Use `ConfigureApplicationCookie` for callbacks or a scoped `EventsType`. DRN val
 Use attribute routes on Identity controllers. Both registration methods require `RequireUniqueEmail = true`. Email-capable stores use email for login. A username-only store can accept usernames in `email` with the lower-level registration when global MFA and email confirmation are off.
 
 1. Send `{ "email": "user@example.org" }` to `Register`. The address must also satisfy the configured username character rules. The account starts without a password.
-2. Open the confirmation link and select **Confirm email address**. GET only displays a form. Submit its hidden fields and antiforgery cookie to the same path with a form-encoded POST. First confirmation queues a password setup code for the stored address.
+2. Open the confirmation link and select **Confirm email address**. GET only displays a form. Submit its hidden fields and antiforgery cookie to the form action with a form-encoded POST. The `ApplyConfirmation` route shares the GET path by default. First confirmation queues a password setup code for the stored address.
 3. Send `email`, `resetCode` (up to 8,192 characters) and `newPassword` (up to 1,024 characters) to `Reset`. Sign in with the new password.
 
 Use `ResendConfirmationEmail` before confirmation or `Forgot` afterwards if a message is missing. An email address change does not trigger password setup. Override `CanSendEmailChangeAsync` to reserve addresses without revealing them to the caller.
@@ -583,7 +586,7 @@ Review accounts with `EmailConfirmed = false`. The default controller rejects fi
 * For a disposable registration, verify it has no dependent records or required audit history before removing it through the host's account deletion flow. Have the owner register again.
 * To retain an account ID with legacy credentials, review role grants and remove any unauthorized access. In one transaction clear the old password, phone number and phone confirmation, MFA settings, tokens (including authenticator keys and recovery codes), external logins, passkeys and untrusted claims. Rotate the security stamp and leave the email unconfirmed.
 
-If old instances allowed sign-in before confirmation, [revoke existing sessions](#identity-revocation-contract) before reactivating accounts. Reject outstanding bearer access tokens or wait for them to expire. Stamp rotation alone leaves those tokens usable.
+If old instances allowed sign-in before confirmation, [revoke existing sessions](#identity-revocation-contract) before reactivating accounts. For hosts that do not check security stamps on bearer authentication, reject outstanding access tokens or wait for them to expire.
 
 For retained accounts, use `ResendConfirmationEmail` to send a fresh link to the stored address. Never set `EmailConfirmed` manually. Have the mailbox owner confirm, set a new password with `Reset` and enroll MFA again. Verify that old credentials no longer work. Use `Forgot` if the setup code expires after confirmation.
 
@@ -623,7 +626,7 @@ All instances need the same transactional Identity database, stable seed and syn
 
 **Lost authenticator.** Each saved recovery code allows one sign-in. Even with codes remaining, users need their current authenticator to enroll a replacement or generate new codes. Password reset leaves MFA in place. Plan an audited recovery process before deployment. DRN has no built-in lost-factor recovery workflow yet (MFA-03). Passkeys (MFA-05) and provider-specific OIDC integration (MFA-07) remain deferred.
 
-`IdentityPasswordControllerBase.Forgot` and `Reset` allow anonymous requests. Additional actions follow their own policies. DRN omits the login API, MFA management API and both MFA page bodies from [detailed diagnostics](#request-body-buffering). Other buffered forms can expose codes and passwords.
+`IdentityPasswordControllerBase.Forgot` and `Reset` allow anonymous requests. Additional actions follow their own policies. DRN excludes form bodies and Identity request queries from [detailed diagnostics](#request-body-buffering).
 
 #### Queued email
 
@@ -631,7 +634,7 @@ Registration, resends, password recovery and email changes accept one email addr
 
 `Register`, `ResendConfirmationEmail`, `Forgot` and email changes through `PostInfo` acknowledge requests before delivery. Duplicate registrations and suppressed messages receive the same acknowledgement. A full queue at admission returns HTTP 503 before account creation or a combined password change. Delivery failures leave committed account changes in place. Retry missing mail after a failure or restart.
 
-The queue holds 128 requests per host. In each one-minute window, the first 1,024 client IPs each receive five requests. All additional IPs share five requests until the window resets. A suppressed registration does not create an account. Configure trusted proxies so the host sees the correct IP.
+The queue holds 128 requests per host. In each one-minute window, the first 1,024 client IPs each receive five requests. All additional IPs share five requests until the window resets. A suppressed registration does not create an account. First-time email confirmation sends the password setup code without charging this IP quota again. Queue capacity, tenant checks and recipient cooldowns still apply. Configure trusted proxies so the host sees the correct IP.
 
 Matching requests coalesce while pending and for one minute after successful delivery. Registration, password recovery and email changes have separate cooldowns. Email changes match only for the same account, destination and security stamp. Delivery times out after 30 seconds by default. Use `EmailConfirmation.ResendDeliveryTimeout` to adjust it. A sender that ignores cancellation can still deliver a message later.
 
@@ -641,7 +644,7 @@ Set `EmailConfirmation.ResendTenantRouteParameter` for tenants sharing a host an
 
 Both DRN Identity registrations include the queue and confirmation service. Other hosts can call `IdentityEmailDelivery.RegisterResendQueue(services)` with a user store, sender and named confirmation route. Use `QueuePasswordResetCode<TUser>` or `QueueRegistrationInstructions<TUser>` for custom flows. Reserve caller capacity with `ReserveCallerAdmission` before account checks when a request can finish without sending mail.
 
-Custom registration flows should acquire and dispose `IdentityEmailDelivery.ReserveRegistration(context)` before writing. Return the normal acknowledgement without creating an account when `Suppressed` is true. Check `SmtpDeliveryStage`, `SmtpStatusCode` and `IdentityMailSuppressionReason` for delivery issues.
+Custom registration flows should acquire and dispose `IdentityEmailDelivery.ReserveRegistration(context)` before writing. Return the normal acknowledgement without creating an account when `Suppressed` is true. After a write, the queue overloads with `out bool suppressed` let you audit suppressed instructions without changing the public response. Check `SmtpDeliveryStage`, `SmtpStatusCode` and `IdentityMailSuppressionReason` for delivery issues.
 
 Confirmation responses disable caching and referrer sharing. A configured page or redirect applies only when `Accept` explicitly lists `text/html` with the highest positive priority. A tie qualifies. A wildcard alone does not.
 
@@ -698,7 +701,7 @@ Scoped request logs record query names with empty values by default. Apply `[Log
 - Invalid encoding in an unselected name still allows capture of selected parameters. A raw query larger than `MaxFieldBytes` records the diagnostic capture-limit marker.
 - SourceKnown pagination GET actions select page size, sort direction and the count-update flag. The collection GET also selects page number.
 
-The exception model captures the full matched-route query within diagnostic limits. On confirmation requests it can include the user ID, confirmation code and new email address. Unmatched and method-rejected requests omit the query.
+The exception model captures matched-route queries within diagnostic limits. It omits queries for `[SensitiveRequestBody]` and `[IdentityRequest]` endpoints, including email confirmation, and for unmatched or method-rejected requests.
 
 #### Renewal and assurance
 
@@ -1587,7 +1590,7 @@ services.ConfigureApplicationCookie(options =>
 
 ### Request Body Buffering
 
-Request diagnostics buffer POST, PUT and PATCH bodies only when `Content-Length` is known and within the configured limit. Kestrel size limits still apply. Scoped request logs omit bodies. Detailed exception models can include buffered form values. JSON bodies receive an unsupported-content marker.
+Request diagnostics buffer POST, PUT and PATCH bodies only when `Content-Length` is known and within the configured limit. Diagnostic buffering always skips all form bodies, including non-Identity forms, and all bodies on endpoints marked with `[SensitiveRequestBody]`. Neither `DisableRequestBuffering` nor `MaxRequestBufferingSize` can override these exclusions. Kestrel size limits still apply. Scoped request logs omit bodies. Detailed exception models omit form values and show an unsupported-content marker for JSON bodies.
 
 `Request_IpAddress` holds the remote IP or an empty string. Nonempty `l5d-client-id` headers are logged directly. Runtime redaction requires explicit classification. Filters and `DiagnosticSource` subscribers control their own exports. See [diagnostic limits and redaction](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md).
 

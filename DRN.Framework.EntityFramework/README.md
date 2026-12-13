@@ -354,7 +354,7 @@ Sample and Nexus need no extra migration for replay protection on the existing I
 
 PostgreSQL account lock waits are capped at two seconds per attempt. A shorter database timeout takes precedence. A verification that cannot acquire the lock fails without charging the account for an incorrect code.
 
-Standalone hosts must register `IAppSecuritySettings`. See [MFA secret protection](../DRN.Framework.Utils/README.md#mfa-secret-protection-iidentitymfasecretprotector) for key rotation. Protected stores reject plaintext authenticator keys and recovery codes. Arrange verified re-enrollment for affected users before switching stores. Explicitly resetting an unreadable key replaces it and clears its replay marker.
+Standalone hosts must register `IAppSecuritySettings`. Outside Development, call `AppSecuritySettings.RequirePrivateSeed()` at startup if the host does not use DRN Identity startup checks. Register the configured `DrnAppFeatures` for [MFA key rotation](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/README.md#mfa-secret-protection-iidentitymfasecretprotector). Protected stores reject plaintext authenticator keys and recovery codes. Arrange verified re-enrollment for affected users before switching stores. Explicitly resetting an unreadable key replaces it and clears its replay marker.
 
 ## SourceKnownRepository
 

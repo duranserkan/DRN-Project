@@ -439,11 +439,17 @@ public partial class IdentityControllersUnitTests
         var controller = new BaseRegisterProbeController { ControllerContext = new ControllerContext { HttpContext = http } };
         var code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes("raw-token"));
 
+        var queue = provider.GetRequiredService<RegistrationEmailQueue>();
+        for (var i = 0; i < 5; i++)
+            queue.ReserveCaller(new DefaultHttpContext());
+        IdentityEmailDelivery.QueuePasswordResetCode<SampleUser>(http, "owner@example.test", out var suppressed)
+            .Should().Be(IdentityEmailAdmission.Acknowledged);
+        suppressed.Should().BeTrue();
+
         var result = await controller.ApplyConfirmation(user.Id, code, null);
 
         result.Should().BeOfType<ContentHttpResult>().Which.ResponseContent.Should().Be("Thank you for confirming your email.");
         await users.Received(1).ConfirmEmailAsync(user, "raw-token");
-        var queue = provider.GetRequiredService<RegistrationEmailQueue>();
         queue.Requests.Complete();
         await queue.Requests.RunAsync((request, _) => request.DeliverAsync(http), Timeout.InfiniteTimeSpan);
         await sender.Received(1).SendPasswordResetCodeAsync(user, "owner@example.test", Arg.Any<string>());

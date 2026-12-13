@@ -133,7 +133,8 @@ public partial class DrnSignInManagerTests
                 new ScopeEvent(HostingLogEvents.IdentityRecovery, "failed", "recovery_code_failed"),
                 new ScopeEvent(HostingLogEvents.IdentitySignInFailed, "failed", "invalid_credentials"),
                 new ScopeEvent(HostingLogEvents.IdentityRecovery, "failed", "recovery_code_failed"),
-                new ScopeEvent(HostingLogEvents.IdentityRecovery, "redeemed", "recovery_code_redeemed"));
+                new ScopeEvent(HostingLogEvents.IdentityRecovery, "redeemed", "recovery_code_redeemed"),
+                new ScopeEvent(HostingLogEvents.IdentitySignInSucceeded, "completed", "recovery_code_sign_in"));
         }
     }
 

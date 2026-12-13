@@ -132,8 +132,11 @@ internal sealed class RegistrationEmailQueue
     internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint? endpoint) where TUser : class =>
         TryEnqueue<TUser>(context, email, endpoint, null, null, out _);
 
+    internal bool TryQueueInitialPasswordCode<TUser>(HttpContext context, string email) where TUser : class =>
+        TryEnqueue<TUser>(context, email, null, null, null, out var suppressed, initialPassword: true) && !suppressed;
+
     internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint? endpoint,
-        string? changeUserId, string? stamp, out bool suppressed) where TUser : class
+        string? changeUserId, string? stamp, out bool suppressed, bool initialPassword = false) where TUser : class
     {
         suppressed = false;
         var origin = context.Request;
@@ -144,7 +147,7 @@ internal sealed class RegistrationEmailQueue
             var reservation = TakeReservation(context);
             if (_pending.Count + _reserved >= Capacity || reservation?.Admission == IdentityEmailAdmission.QueueUnavailable) return false;
             if (_pending.Contains(key)) return true;
-            suppression = ResolveSuppression(context, key.Tenant, reservation, out var caller);
+            suppression = ResolveSuppression(context, key.Tenant, reservation, initialPassword, out var caller);
             if (suppression == null && _recent.TryGetValue(key, out var sent) && _clock.GetElapsedTime(sent) < TimeSpan.FromMinutes(1))
                 suppression = "RecipientCooldown";
             if (suppression == null)
@@ -189,11 +192,13 @@ internal sealed class RegistrationEmailQueue
             normalizedEmail, isRecovery, changeUserId) { SecurityStamp = stamp };
     }
 
-    private string? ResolveSuppression(HttpContext context, string? tenant, IdentityMailReservation? reservation, out string? caller)
+    private string? ResolveSuppression(HttpContext context, string? tenant, IdentityMailReservation? reservation, bool initialPassword, out string? caller)
     {
         caller = null;
         if (_tenantRouteParameter != null && string.IsNullOrWhiteSpace(tenant)) return "MissingTenant";
         if (reservation != null) return reservation.Suppression;
+        // Registration already charged the caller. Only a verified first confirmation triggers this follow-up.
+        if (initialPassword) return null;
         return CheckCallerAdmission(RateLimitPartitionKeys.GetPreAuthPartitionKey(context), out caller);
     }
 

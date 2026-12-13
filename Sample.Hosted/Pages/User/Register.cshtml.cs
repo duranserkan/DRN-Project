@@ -12,12 +12,7 @@ namespace Sample.Hosted.Pages.User;
 [IdentityRequest]
 public class RegisterModel(InitialAdminRegistration initialAdmin) : PageModel
 {
-    [BindProperty] public RegisterInput Input { get; set; } = new();
-
-    public void OnGet()
-    {
-        // Intentionally empty: GET request renders registration form.
-    }
+    [BindProperty, FromForm] public RegisterInput Input { get; set; } = new();
 
     public async Task<IActionResult> OnPostAsync()
     {

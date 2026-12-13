@@ -47,12 +47,16 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
         }
     }
 
-    private readonly Dictionary<string, KeyVersion> _versions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, KeyVersion> _versions = [with(StringComparer.Ordinal)];
     private readonly KeyVersion _active;
     private readonly Lock _disposeLock = new();
     private int _disposed;
 
-    public DrnIdentityMfaSecretProtector(IAppSecuritySettings securitySettings) : this(securitySettings, new DrnAppFeatures()) { }
+    public DrnIdentityMfaSecretProtector(IAppSecuritySettings securitySettings) : this(securitySettings, new DrnAppFeatures())
+    {
+        if (securitySettings is AppSecuritySettings { HasMfaKeyConfiguration: true })
+            throw ExceptionFor.Configuration("Register the configured DrnAppFeatures alongside IAppSecuritySettings for MFA key rotation.");
+    }
 
     public DrnIdentityMfaSecretProtector(IAppSecuritySettings securitySettings, DrnAppFeatures features)
     {
@@ -72,6 +76,8 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
 
     private static AppSecuritySettings PrivateSettings(string seed)
     {
+        if (string.IsNullOrWhiteSpace(seed))
+            throw ExceptionFor.Configuration("Each MFA protection key requires a private seed.");
         var settings = new AppSecuritySettings(new DrnAppFeatures { SeedKey = seed });
         settings.RequirePrivateSeed();
         return settings;

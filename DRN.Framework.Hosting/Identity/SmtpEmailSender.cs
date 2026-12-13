@@ -1,4 +1,5 @@
 using DRN.Framework.Utils.Logging;
+using DRN.Framework.Utils.Logging.Diagnostics;
 using MailKit.Net.Smtp;
 using Microsoft.AspNetCore.Identity.UI.Services;
 using Microsoft.Extensions.Options;
@@ -24,7 +25,8 @@ public sealed class SmtpDeliveryException : InvalidOperationException
         try
         {
             log?.Add("SmtpDeliveryStage", Stage.ToString());
-            if (Status is { } status) log?.Add("SmtpStatusCode", status);
+            if (Status is { } status)
+                log?.Add("SmtpStatusCode", status, exemptionReason: "Numeric SMTP reply status from MailKit.");
         }
         catch (Exception) { /* The sanitized warning is still available if the diagnostic sink fails. */ }
         return new(Stage);
@@ -86,7 +88,8 @@ internal sealed class SmtpEmailSender(SmtpEmailSettings settings, IHttpContextAc
                 catch (SmtpDeliveryException ex) when (!accepted && attempt < 2 && ex.Status is >= 400 and < 500)
                 {
                     // Retry only an explicit temporary rejection. A lost connection can follow acceptance.
-                    await Task.Delay(TimeSpan.FromSeconds(1 << attempt), token);
+                    var delay = TimeSpan.FromSeconds(1 << attempt);
+                    await DeliverAsync(ex.Stage, () => Task.Delay(delay, token), requestAborted);
                 }
             }
         }

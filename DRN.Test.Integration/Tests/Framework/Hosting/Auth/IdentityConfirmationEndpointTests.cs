@@ -11,6 +11,7 @@ using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ApplicationModels;
 using Microsoft.AspNetCore.WebUtilities;
@@ -21,6 +22,54 @@ namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 
 public class IdentityConfirmationEndpointTests
 {
+    [Theory]
+    [DataInline]
+    public async Task Email_Change_Should_Accept_An_Anonymous_Preview_But_Reject_A_Different_User_Token(DrnTestContext context)
+    {
+        var clock = new MfaTestClock();
+        using var client = await clock.CreateClientAsync<SampleProgram>(context);
+        using var scope = context.ApplicationContext.GetCreatedApplication<SampleProgram>()!.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var (user, credentials, key) = await PageTestHelper.CreateMfaUserAsync(users);
+        var destination = CredentialsProvider.GenerateCredentials().EmailAddress;
+        var token = await users.GenerateChangeEmailTokenAsync(user, destination);
+        var route = Get.Endpoint.User.Identity.RegisterController.ConfirmEmail.RoutePattern!;
+        var fields = new Dictionary<string, string?>
+        {
+            ["userId"] = user.Id, ["code"] = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token)), ["changedEmail"] = destination
+        };
+        var link = route + QueryString.Create(fields);
+        // The external navigation omits the Strict application cookie. The form POST includes it.
+        var anonymousToken = await PageTestHelper.GetAntiforgeryTokenAsync(client, link);
+        var (_, other, otherKey) = await PageTestHelper.CreateMfaUserAsync(users);
+        await LoginAsync(other.EmailAddress, other.Password, otherKey);
+        var otherToken = await PageTestHelper.GetAntiforgeryTokenAsync(client, link);
+        await LoginAsync(credentials.EmailAddress, credentials.Password, key);
+        client.DefaultRequestHeaders.Accept.ParseAdd("text/html");
+
+        foreach (var invalid in new[] { "", otherToken })
+        {
+            fields["__RequestVerificationToken"] = invalid;
+            using var form = new FormUrlEncodedContent(fields);
+            using var rejected = await client.PostAsync(route, form);
+            rejected.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await rejected.Content.ReadAsStringAsync()).Should().Contain("request the email change again.");
+        }
+
+        fields["__RequestVerificationToken"] = anonymousToken;
+        using var valid = new FormUrlEncodedContent(fields);
+        using var confirmed = await client.PostAsync(route, valid);
+        confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await users.FindByEmailAsync(destination))!.Id.Should().Be(user.Id);
+
+        async Task LoginAsync(string email, string password, string authenticatorKey)
+        {
+            using var login = await client.PostAsJsonAsync(Get.Endpoint.User.Identity.LoginController.Login.RoutePattern + "?useCookies=true",
+                new LoginRequest { Email = email, Password = password, TwoFactorCode = clock.Next(authenticatorKey) });
+            login.EnsureSuccessStatusCode();
+        }
+    }
+
     [Theory]
     [DataInline]
     public async Task Expired_Registration_Links_Should_Lead_To_A_Resend_Form_For_Unconfirmed_Accounts(DrnTestContext context)
@@ -209,15 +258,21 @@ public class IdentityConfirmationEndpointTests
         var diagnostics = log.GetLogs();
         diagnostics["Request_Path"].Should().Be("/account/verify");
         diagnostics["Request_QueryString"].Should().Be("code=");
+
+        using var client = application.CreateClient();
+        var preview = await client.GetStringAsync("/account/verify?userId=fixture&code=fixture");
+        preview.Should().Contain("action=\"/account/apply\"");
     }
 
     private sealed class RenameConfirmationRoute : IActionModelConvention
     {
         public void Apply(ActionModel action)
         {
-            if (action.ActionMethod.Name == nameof(IdentityRegisterControllerBase<SampleUser>.ConfirmEmail) &&
-                action.Controller.ControllerType.AsType() == typeof(SampleIdentityRegisterController))
+            if (action.Controller.ControllerType.AsType() != typeof(SampleIdentityRegisterController)) return;
+            if (action.ActionMethod.Name == nameof(IdentityRegisterControllerBase<SampleUser>.ConfirmEmail))
                 action.Selectors.Single().AttributeRouteModel!.Template = "/account/verify";
+            else if (action.ActionMethod.Name == nameof(IdentityRegisterControllerBase<SampleUser>.ApplyConfirmation))
+                action.Selectors.Single().AttributeRouteModel!.Template = "/account/apply";
         }
     }
 }

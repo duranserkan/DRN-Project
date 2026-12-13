@@ -1,4 +1,3 @@
-using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Utils.Time;
 using Sample.Domain.SampleIdentity.ProfilePictures;
 
