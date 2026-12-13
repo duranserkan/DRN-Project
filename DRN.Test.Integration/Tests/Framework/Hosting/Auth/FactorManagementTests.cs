@@ -143,6 +143,39 @@ public class FactorManagementTests
 
     [Theory]
     [DataInline]
+    public async Task Recovery_Code_Count_Failure_Should_Persist_Api_Enrollment_And_Keep_The_Previous_Code(DrnTestContext context)
+    {
+        var services = await CreateServicesAsync(context);
+        using var scope = services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var credentials = CredentialsProvider.GenerateCredentials();
+        var user = await PageTestHelper.CreateConfirmedUserAsync(users, credentials.EmailAddress, credentials.Password);
+        (await users.ResetAuthenticatorKeyAsync(user)).Succeeded.Should().BeTrue();
+        var key = (await users.GetAuthenticatorKeyAsync(user))!;
+        var previousCode = (await users.GenerateNewTwoFactorRecoveryCodesAsync(user, 1))!.Single();
+        var controller = await CreateControllerAsync(scope.ServiceProvider, user);
+        var store = (InterruptibleStore)scope.ServiceProvider.GetRequiredService<IUserStore<SampleUser>>();
+        store.BeforeCount = () => throw new InvalidOperationException("Recovery code count unavailable.");
+
+        var result = await controller.TwoFactorAuth(new TwoFactorRequest
+        {
+            Enable = true, TwoFactorCode = TotpUtils.GenerateTotpCode(key)
+        });
+
+        var response = result.Should().BeOfType<Ok<TwoFactorResponse>>().Which.Value!;
+        response.IsTwoFactorEnabled.Should().BeTrue();
+        response.RecoveryCodes.Should().BeNull();
+        response.RecoveryCodesLeft.Should().Be(0);
+        using var verify = services.CreateScope();
+        var persisted = verify.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var account = (await persisted.FindByIdAsync(user.Id))!;
+        account.TwoFactorEnabled.Should().BeTrue();
+        (await persisted.CountRecoveryCodesAsync(account)).Should().Be(1);
+        (await persisted.RedeemTwoFactorRecoveryCodeAsync(account, previousCode)).Succeeded.Should().BeTrue();
+    }
+
+    [Theory]
+    [DataInline]
     public async Task Concurrent_Disable_And_Reset_Should_Persist_Only_The_Winning_Key(DrnTestContext context)
     {
         using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
@@ -203,6 +236,13 @@ public class FactorManagementTests
     {
         internal Action? AfterKey { get; set; }
         internal Action? AfterCodes { get; set; }
+        internal Action? BeforeCount { get; set; }
+
+        public override Task<int> CountCodesAsync(SampleUser user, CancellationToken cancellationToken)
+        {
+            BeforeCount?.Invoke();
+            return base.CountCodesAsync(user, cancellationToken);
+        }
 
         public override async Task SetAuthenticatorKeyAsync(SampleUser user, string key, CancellationToken cancellationToken)
         {

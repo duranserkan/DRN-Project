@@ -913,6 +913,7 @@ public class IdentityControllersUnitTests
 
             result.Should().BeOfType<ValidationProblem>().Which.ProblemDetails.Errors
                 .Should().ContainKey("RecoveryCodeGenerationFailed");
+            await users.DidNotReceive().CountRecoveryCodesAsync(user);
             log.EventId.Should().Be(HostingLogEvents.IdentityRecovery.Id);
             log.EventOutcome.Should().Be("failed");
             log.EventReason.Should().Be("recovery_codes_generation_failed");
@@ -938,9 +939,90 @@ public class IdentityControllersUnitTests
     }
 
     [Theory]
+    [DataInlineUnit(false, "InvalidTwoFactorCode")]
+    [DataInlineUnit(true, "EnableFailed")]
+    public async Task Rejected_Enrollment_Should_Not_Access_Recovery_Codes(
+        DrnTestContextUnit services, bool validCode, string expectedError)
+    {
+        using var users = CreateUserManager();
+        var (controller, user, _) = CreateMfaController(services, users);
+        users.GetTwoFactorEnabledAsync(user).Returns(false);
+        users.VerifyTwoFactorTokenAsync(user, Arg.Any<string>(), "123456").Returns(validCode);
+        users.SetTwoFactorEnabledAsync(user, true).Returns(
+            IdentityResult.Failed(new IdentityError { Code = "EnableFailed", Description = "Failed." }));
+
+        var result = await controller.TwoFactorAuth(new TwoFactorRequest { Enable = true, TwoFactorCode = "123456" });
+
+        result.Should().BeOfType<ValidationProblem>().Which.ProblemDetails.Errors.Should().ContainKey(expectedError);
+        await users.Received(validCode ? 1 : 0).SetTwoFactorEnabledAsync(user, true);
+        await users.DidNotReceive().CountRecoveryCodesAsync(user);
+        await users.DidNotReceiveWithAnyArgs().GenerateNewTwoFactorRecoveryCodesAsync(default!, default);
+    }
+
+    [Theory]
     [DataInlineUnit(false)]
     [DataInlineUnit(true)]
-    public async Task Enrollment_Should_Succeed_Without_Available_Recovery_Codes(DrnTestContextUnit services, bool supported)
+    public async Task Enrollment_Should_Keep_Existing_Recovery_Codes_Even_When_The_Count_Fails(
+        DrnTestContextUnit services, bool countFails)
+    {
+        using var users = CreateUserManager();
+        var (controller, user, _) = CreateMfaController(services, users);
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        controller.HttpContext.Features.Set<IScopedLog>(log);
+        users.GetTwoFactorEnabledAsync(user).Returns(false, true);
+        users.VerifyTwoFactorTokenAsync(user, Arg.Any<string>(), "123456").Returns(true);
+        users.SetTwoFactorEnabledAsync(user, true).Returns(IdentityResult.Success);
+        users.CountRecoveryCodesAsync(user).Returns(countFails
+            ? Task.FromException<int>(new InvalidOperationException())
+            : Task.FromResult(3));
+
+        var result = await controller.TwoFactorAuth(new TwoFactorRequest { Enable = true, TwoFactorCode = "123456" });
+
+        var response = result.Should().BeOfType<Ok<TwoFactorResponse>>().Which.Value!;
+        response.IsTwoFactorEnabled.Should().BeTrue();
+        response.SharedKey.Should().BeEmpty();
+        response.RecoveryCodes.Should().BeNull();
+        response.RecoveryCodesLeft.Should().Be(countFails ? 0 : 3);
+        Received.InOrder(() =>
+        {
+            _ = users.SetTwoFactorEnabledAsync(user, true);
+            _ = users.CountRecoveryCodesAsync(user);
+        });
+        await users.Received(1).CountRecoveryCodesAsync(user);
+        await users.DidNotReceiveWithAnyArgs().GenerateNewTwoFactorRecoveryCodesAsync(default!, default);
+        log.EventReason.Should().Be("authenticator_enabled");
+        if (countFails)
+            ((List<object>)log.GetLogs()["AdditionalEvents"]).Should().Equal(
+                new ScopeEvent(HostingLogEvents.IdentityRecovery, "failed", "recovery_codes_count_failed"));
+        else
+            log.GetLogs().Should().NotContainKey("AdditionalEvents");
+    }
+
+    [Theory]
+    [DataInlineUnit]
+    public async Task Enrollment_Should_Propagate_Cancellation_While_Counting_Recovery_Codes(DrnTestContextUnit services)
+    {
+        using var users = CreateUserManager();
+        var (controller, user, _) = CreateMfaController(services, users);
+        users.GetTwoFactorEnabledAsync(user).Returns(false, true);
+        users.VerifyTwoFactorTokenAsync(user, Arg.Any<string>(), "123456").Returns(true);
+        users.SetTwoFactorEnabledAsync(user, true).Returns(IdentityResult.Success);
+        users.CountRecoveryCodesAsync(user).Returns(Task.FromCanceled<int>(new CancellationToken(canceled: true)));
+
+        Func<Task> enroll = () => controller.TwoFactorAuth(new TwoFactorRequest { Enable = true, TwoFactorCode = "123456" });
+
+        await enroll.Should().ThrowAsync<OperationCanceledException>();
+        await users.Received(1).SetTwoFactorEnabledAsync(user, true);
+        await users.DidNotReceiveWithAnyArgs().GenerateNewTwoFactorRecoveryCodesAsync(default!, default);
+    }
+
+    [Theory]
+    [DataInlineUnit(false, false)]
+    [DataInlineUnit(true, false)]
+    [DataInlineUnit(true, true)]
+    public async Task Enrollment_Should_Report_Only_Successfully_Generated_Initial_Codes(
+        DrnTestContextUnit services, bool supported, bool generationSucceeds)
     {
         using var users = CreateUserManager();
         var (controller, user, _) = CreateMfaController(services, users);
@@ -948,14 +1030,22 @@ public class IdentityControllersUnitTests
         users.VerifyTwoFactorTokenAsync(user, Arg.Any<string>(), "123456").Returns(true);
         users.SetTwoFactorEnabledAsync(user, true).Returns(IdentityResult.Success);
         users.SupportsUserTwoFactorRecoveryCodes.Returns(supported);
-        users.GenerateNewTwoFactorRecoveryCodesAsync(user, 10)
-            .Returns(Task.FromException<IEnumerable<string>?>(new InvalidOperationException()));
+        users.CountRecoveryCodesAsync(user).Returns(0);
+        if (generationSucceeds)
+            users.GenerateNewTwoFactorRecoveryCodesAsync(user, 10).Returns(["aaaaa-bbbbb", "ccccc-ddddd"]);
+        else
+            users.GenerateNewTwoFactorRecoveryCodesAsync(user, 10)
+                .Returns(Task.FromException<IEnumerable<string>?>(new InvalidOperationException()));
 
         var result = await controller.TwoFactorAuth(new TwoFactorRequest { Enable = true, TwoFactorCode = "123456" });
 
         var response = result.Should().BeOfType<Ok<TwoFactorResponse>>().Which.Value!;
         response.IsTwoFactorEnabled.Should().BeTrue();
-        response.RecoveryCodes.Should().BeNull();
+        response.RecoveryCodesLeft.Should().Be(generationSucceeds ? 2 : 0);
+        if (generationSucceeds)
+            response.RecoveryCodes.Should().HaveCount(2);
+        else
+            response.RecoveryCodes.Should().BeNull();
         await users.Received(supported ? 1 : 0).CountRecoveryCodesAsync(user);
         await users.Received(supported ? 1 : 0).GenerateNewTwoFactorRecoveryCodesAsync(user, 10);
     }
