@@ -42,6 +42,12 @@ public class MfaAccountLockoutTests
             var currentKey = (await status.Content.ReadFromJsonAsync<TwoFactorResponse>())!.SharedKey;
             key ??= currentKey;
             (currentKey == key).Should().BeTrue();
+            if (attempt == 1)
+            {
+                using var provisioned = app.Services.CreateScope();
+                var accounts = provisioned.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+                originalStamp = (await accounts.FindByIdAsync(user.Id))!.SecurityStamp;
+            }
             var valid = finish && attempt == threshold;
             using var result = await client.PostAsJsonAsync(url,
                 new TwoFactorRequest { Enable = true, TwoFactorCode = valid ? clock.Next(key) : "12x" });
@@ -50,7 +56,6 @@ public class MfaAccountLockoutTests
             using var check = app.Services.CreateScope();
             var manager = check.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
             var persisted = (await manager.FindByIdAsync(user.Id))!;
-            originalStamp ??= persisted.SecurityStamp;
             (persisted.SecurityStamp != originalStamp).Should().Be(valid);
             persisted.TwoFactorEnabled.Should().Be(valid);
             persisted.AccessFailedCount.Should().Be(attempt == threshold ? 0 : attempt);

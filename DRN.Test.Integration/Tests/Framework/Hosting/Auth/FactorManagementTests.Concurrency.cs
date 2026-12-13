@@ -1,3 +1,4 @@
+using System.Data.Common;
 using DRN.Framework.EntityFramework.Context.Identity;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
@@ -5,6 +6,8 @@ using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Sample.Domain.SampleIdentity.Users;
 using Sample.Infra.Databases.SampleIdentity;
 
@@ -40,15 +43,18 @@ public partial class FactorManagementTests
         }, timeout.Token);
 
         result.Succeeded.Should().BeTrue();
-        other.AccessFailedCount.Should().Be(1);
-        user.AccessFailedCount.Should().Be(0);
+        using var verify = services.CreateScope();
+        var persisted = verify.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        (await persisted.FindByIdAsync(other.Id))!.AccessFailedCount.Should().Be(1);
+        (await persisted.FindByIdAsync(user.Id))!.AccessFailedCount.Should().Be(0);
     }
 
     [Theory]
     [DataInline]
     public async Task Concurrent_Disable_And_Reset_Should_Persist_Only_The_Winning_Key(DrnTestContext context)
     {
-        var services = await CreateFactorServicesAsync(context, CreateClock(), roleless: false);
+        var gate = new AttemptGate();
+        var services = await CreateFactorServicesAsync(context, CreateClock(), roleless: false, gate: gate);
         using var first = services.CreateScope();
         using var second = services.CreateScope();
         var users = first.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
@@ -61,12 +67,12 @@ public partial class FactorManagementTests
         var reset = await CreateControllerAsync(second.ServiceProvider, other);
 
         var proof = CurrentCode(services, key);
-        var results = await Task.WhenAll(disable.TwoFactorAuth(new TwoFactorRequest { Enable = false, TwoFactorCode = proof }),
-            reset.TwoFactorAuth(new TwoFactorRequest { ResetSharedKey = true, TwoFactorCode = proof }));
+        var results = await gate.CompeteAsync(
+            () => disable.TwoFactorAuth(new TwoFactorRequest { Enable = false, TwoFactorCode = proof }),
+            () => reset.TwoFactorAuth(new TwoFactorRequest { ResetSharedKey = true, TwoFactorCode = proof }));
 
         var winner = results.OfType<Ok<TwoFactorResponse>>().Should().ContainSingle().Which.Value!;
-        var failure = results.OfType<ValidationProblem>().Should().ContainSingle().Which;
-        failure.ProblemDetails.Errors.Should().ContainKey("InvalidTwoFactorCode");
+        AssertUnavailable(results[1]);
         winner.SharedKey.Should().NotBeNullOrEmpty().And.NotBe(key);
         using var verify = services.CreateScope();
         var persisted = verify.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
@@ -84,15 +90,23 @@ public partial class FactorManagementTests
     public async Task One_Host_Can_Consume_A_Code_And_A_New_Host_Must_Reject_It(DrnTestContext context, bool roleless)
     {
         var clock = CreateClock();
+        var gate = new AttemptGate();
         var first = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
-            builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(clock)));
+            builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<TimeProvider>(clock);
+                gate.Register(services);
+            }));
         await context.ContainerContext.BindExternalDependenciesAsync();
-        using var second = first.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+
+        void ConfigurePeerStore(IServiceCollection services)
         {
             if (roleless)
                 services.Replace(ServiceDescriptor.Scoped<IUserStore<SampleUser>,
                     DrnProtectedUserOnlyStore<SampleUser, SampleIdentityContext, string>>());
-        }));
+        }
+
+        using var second = first.WithWebHostBuilder(builder => builder.ConfigureServices(ConfigurePeerStore));
         using var left = first.Services.CreateScope();
         using var right = second.Services.CreateScope();
         var users = left.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
@@ -104,11 +118,11 @@ public partial class FactorManagementTests
         var provider = users.Options.Tokens.AuthenticatorTokenProvider;
         var peerStore = right.ServiceProvider.GetRequiredService<IUserStore<SampleUser>>();
         (peerStore is DrnProtectedUserOnlyStore<SampleUser, SampleIdentityContext, string>).Should().Be(roleless);
-        var results = await Task.WhenAll(users.VerifyTwoFactorTokenAsync(user, provider, code),
-            competitors.VerifyTwoFactorTokenAsync(other, provider, code));
-        results.Count(accepted => accepted).Should().Be(1);
+        var results = await gate.CompeteAsync(() => users.VerifyTwoFactorTokenAsync(user, provider, code),
+            () => competitors.VerifyTwoFactorTokenAsync(other, provider, code));
+        results.Should().Equal(true, false);
 
-        using var restarted = first.WithWebHostBuilder(builder => builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(clock)));
+        using var restarted = first.WithWebHostBuilder(builder => builder.ConfigureServices(ConfigurePeerStore));
         using var verify = restarted.Services.CreateScope();
         var persisted = verify.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
         var current = (await persisted.FindByIdAsync(user.Id))!;
@@ -123,7 +137,13 @@ public partial class FactorManagementTests
         var replacement = (await persisted.GetAuthenticatorKeyAsync(current))!;
         var replacementCode = TotpUtils.GenerateTotpCode(replacement, clock.UtcNow);
         (await persisted.SetLockoutEnabledAsync(current, false)).Succeeded.Should().BeTrue();
+        var failures = current.AccessFailedCount;
+        var version = current.ConcurrencyStamp;
         (await persisted.VerifyTwoFactorTokenAsync(current, provider, replacementCode)).Should().BeFalse();
+        (await persisted.FindByIdAsync(current.Id)).Should().BeSameAs(current);
+        current.ConcurrencyStamp.Should().Be(version);
+        current.AccessFailedCount.Should().Be(failures);
+        (await persisted.GetAuthenticationTokenAsync(current, AuthenticatorReplay.Provider, AuthenticatorReplay.Name)).Should().BeNull();
         (await persisted.SetLockoutEnabledAsync(current, true)).Succeeded.Should().BeTrue();
         (await persisted.VerifyTwoFactorTokenAsync(current, provider, replacementCode)).Should().BeTrue();
     }
@@ -176,10 +196,51 @@ public partial class FactorManagementTests
         (await persisted.CountRecoveryCodesAsync(locked)).Should().Be(1);
         var management = await CreateControllerAsync(check.ServiceProvider, locked);
         var request = new TwoFactorRequest { ResetRecoveryCodes = true, TwoFactorCode = proof };
+        clock.Advance(TimeSpan.FromSeconds(2));
         (await management.TwoFactorAuth(request)).Should().BeOfType<ValidationProblem>();
         (await persisted.GetAuthenticationTokenAsync(locked, AuthenticatorReplay.Provider, AuthenticatorReplay.Name)).Should().BeNull();
-        clock.Advance(TimeSpan.FromSeconds(11));
+        clock.Advance(TimeSpan.FromSeconds(9));
         (await management.TwoFactorAuth(request)).Should().BeOfType<Ok<TwoFactorResponse>>();
         (await persisted.RedeemTwoFactorRecoveryCodeAsync(locked, saved)).Succeeded.Should().BeFalse();
+    }
+
+    private sealed class AttemptGate : DbTransactionInterceptor
+    {
+        private readonly TaskCompletionSource _committing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _competing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _armed;
+
+        internal void Register(IServiceCollection services) =>
+            services.ConfigureDbContext<SampleIdentityContext>(options => options.AddInterceptors(this, new LockObserver(this)));
+
+        internal async Task<T[]> CompeteAsync<T>(Func<Task<T>> first, Func<Task<T>> second)
+        {
+            Interlocked.Exchange(ref _armed, 1);
+            var pending = first();
+            await _committing.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            var results = await Task.WhenAll(pending, second()).WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+            _competing.Task.IsCompletedSuccessfully.Should().BeTrue();
+            return results;
+        }
+
+        public override async ValueTask<InterceptionResult> TransactionCommittingAsync(DbTransaction transaction,
+            TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Exchange(ref _armed, 0) == 0) return result;
+            _committing.SetResult();
+            await _competing.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+            return result;
+        }
+
+        private sealed class LockObserver(AttemptGate gate) : DbCommandInterceptor
+        {
+            public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+                CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+            {
+                if (gate._committing.Task.IsCompleted && command.CommandText.Contains("FOR NO KEY UPDATE", StringComparison.Ordinal))
+                    gate._competing.TrySetResult();
+                return new(result);
+            }
+        }
     }
 }

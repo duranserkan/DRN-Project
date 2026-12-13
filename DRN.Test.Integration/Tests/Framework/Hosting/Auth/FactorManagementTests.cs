@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Security.Claims;
 using DRN.Framework.EntityFramework.Context.Identity;
 using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Framework.Utils.Logging;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
@@ -80,18 +81,25 @@ public partial class FactorManagementTests
                 Enable = operation == "reset" ? null : !enrolled,
                 ResetSharedKey = operation == "reset", TwoFactorCode = proof, ForgetMachine = true
             };
-            var problem = (await controller.TwoFactorAuth(request)).Should().BeOfType<ValidationProblem>().Which;
-            problem.ProblemDetails.Errors.Should().ContainKey(operation == "initial-codes"
-                ? "InvalidTwoFactorCode" : users.ErrorDescriber.ConcurrencyFailure().Code);
+            var result = await controller.TwoFactorAuth(request);
+            if (operation == "initial-codes")
+                AssertUnavailable(result);
+            else
+                result.Should().BeOfType<ValidationProblem>().Which.ProblemDetails.Errors
+                    .Should().ContainKey(users.ErrorDescriber.ConcurrencyFailure().Code);
         }
         database.SavedChanges -= FailAfterSave;
         failedAfterSave.Should().BeTrue();
         controller.User.Identity!.IsAuthenticated.Should().BeTrue();
         controller.Response.Headers.SetCookie.ToString().Should().BeEmpty();
-        if (operation == "initial-codes")
-            log.EventReason.Should().Be("authenticator_verification_unavailable");
-        else
-            log.Event.Should().BeNull();
+        log.EventId.Should().Be(HostingLogEvents.IdentityFactorChanged.Id);
+        log.EventOutcome.Should().Be("failed");
+        log.EventReason.Should().Be(operation switch
+        {
+            "initial-codes" => "authenticator_verification_unavailable",
+            "enroll" => "authenticator_enrollment_write_failed",
+            _ => "authenticator_removal_write_failed"
+        });
         (await database.SaveChangesAsync()).Should().Be(0);
 
         using var verify = services.CreateScope();
@@ -149,7 +157,7 @@ public partial class FactorManagementTests
         }
         else
         {
-            (await controller.TwoFactorAuth(request)).Should().BeOfType<ValidationProblem>();
+            AssertUnavailable(await controller.TwoFactorAuth(request));
             interrupted.Should().BeTrue();
         }
 
@@ -182,7 +190,7 @@ public partial class FactorManagementTests
         var controller = await CreateControllerAsync(enrollment.ServiceProvider, current);
         var enabled = await controller.TwoFactorAuth(new TwoFactorRequest { Enable = true, TwoFactorCode = CurrentCode(services, key) });
         enabled.Should().BeOfType<Ok<TwoFactorResponse>>();
-        (await stale.TwoFactorAuth(new TwoFactorRequest())).Should().BeOfType<ValidationProblem>();
+        AssertUnavailable(await stale.TwoFactorAuth(new TwoFactorRequest()));
     }
 
     private static TestTimeProvider CreateClock() => new(DateTimeOffset.FromUnixTimeSeconds(1_800_000_000));
@@ -210,11 +218,12 @@ public partial class FactorManagementTests
         CreateFactorServicesAsync(context, CreateClock(), roleless: false, interruptible: true);
 
     private static async Task<IServiceProvider> CreateFactorServicesAsync(DrnTestContext context, TestTimeProvider clock,
-        bool roleless, bool interruptible = false)
+        bool roleless, bool interruptible = false, AttemptGate? gate = null)
     {
         var app = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
         {
             services.AddSingleton<TimeProvider>(clock);
+            gate?.Register(services);
             if (interruptible)
                 services.Replace(ServiceDescriptor.Scoped<IUserStore<SampleUser>, InterruptibleStore>());
             else if (roleless)
@@ -237,6 +246,9 @@ public partial class FactorManagementTests
         signIn.Context = new DefaultHttpContext { RequestServices = services, User = principal, RequestAborted = cancellationToken };
         return new SampleIdentityManagementController { ControllerContext = new ControllerContext { HttpContext = signIn.Context } };
     }
+
+    private static void AssertUnavailable(IResult result) =>
+        result.Should().BeOfType<StatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
 
     private static void FailWrite() => throw new InvalidOperationException("Interrupted factor write.");
 

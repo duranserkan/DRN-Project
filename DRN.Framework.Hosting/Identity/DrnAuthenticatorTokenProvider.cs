@@ -32,13 +32,22 @@ internal sealed class DrnAuthenticatorTokenProvider<TUser>(IUserStore<TUser> sto
 
         // Identity accounts for failed sign-ins. A direct UserManager verification has no such caller.
         var standalone = !owner.IsAttemptActive;
+        var unavailable = false;
+        bool verified;
 
         try
         {
-            return await owner.ExecuteAttemptAsync(user, async () =>
+            verified = await owner.ExecuteAttemptAsync(user, async () =>
             {
                 if (!await manager.GetLockoutEnabledAsync(user))
-                    throw new InvalidOperationException("Authenticator verification requires account lockout.");
+                {
+                    if (!standalone)
+                        throw new InvalidOperationException("Authenticator verification requires account lockout.");
+
+                    // A read-only rejection can finish normally and keep the caller's account tracked.
+                    unavailable = true;
+                    return false;
+                }
                 if (await manager.IsLockedOutAsync(user)) return false;
                 if (await ConsumeAsync(manager, user, token)) return true;
                 if (standalone && !(await manager.AccessFailedAsync(user)).Succeeded)
@@ -49,10 +58,14 @@ internal sealed class DrnAuthenticatorTokenProvider<TUser>(IUserStore<TUser> sto
         // Let the owner roll back a failed nested save. It must not count an outage as a guess.
         catch (Exception ex) when (standalone && ex is not OperationCanceledException)
         {
+            unavailable = true;
+            verified = false;
+        }
+
+        if (unavailable)
             await manager.LogIdentityEventAsync(user, HostingLogEvents.IdentityFactorChanged, "failed",
                 "authenticator_verification_unavailable", LogLevel.Warning);
-            return false;
-        }
+        return verified;
     }
 
     private async Task<bool> ConsumeAsync(UserManager<TUser> manager, TUser user, string token)

@@ -65,7 +65,7 @@ public partial class FactorManagementTests
         }
         database.SavingChanges += Interrupt;
         var failed = await management.TwoFactorAuth(new TwoFactorRequest { ResetRecoveryCodes = true, TwoFactorCode = proof });
-        failed.Should().BeOfType<ValidationProblem>();
+        AssertUnavailable(failed);
         attemptedSave.Should().BeTrue();
         database.SavingChanges -= Interrupt;
         (await database.SaveChangesAsync()).Should().Be(0);
@@ -313,7 +313,7 @@ public partial class FactorManagementTests
         var log = management.ServiceProvider.GetRequiredService<IScopedLog>();
         controller.HttpContext.Features.Set(log);
         var denied = await controller.TwoFactorAuth(new TwoFactorRequest { ResetRecoveryCodes = true, TwoFactorCode = proof });
-        denied.Should().BeOfType<ValidationProblem>().Which.ProblemDetails.Errors.Should().ContainKey("InvalidTwoFactorCode");
+        AssertUnavailable(denied);
         log.EventReason.Should().Be("authenticator_verification_unavailable");
 
         using var login = app.Services.CreateScope();

@@ -53,6 +53,13 @@ internal static class IdentityFactorProof
         }
         catch (FactorWriteException ex)
         {
+            var reason = change switch
+            {
+                FactorChange.Enroll => "authenticator_enrollment_write_failed",
+                FactorChange.ResetSetup => "authenticator_setup_reset_write_failed",
+                _ => "authenticator_removal_write_failed"
+            };
+            await manager.LogIdentityEventAsync(user, HostingLogEvents.IdentityFactorChanged, "failed", reason, LogLevel.Warning, http);
             return new(FactorChangeStatus.WriteFailed) { Failure = ex.Failure };
         }
         catch (RecoveryCodeReplacementException)

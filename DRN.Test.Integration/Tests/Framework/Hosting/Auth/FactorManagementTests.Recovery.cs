@@ -1,12 +1,14 @@
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Framework.Utils.Logging;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Npgsql;
 using Sample.Domain.SampleIdentity.Users;
 using Sample.Infra.Databases.SampleIdentity;
@@ -46,11 +48,20 @@ public partial class FactorManagementTests
         var log = services.GetRequiredService<IScopedLog>();
         signIn.Context.Features.Set(log);
         var proof = TotpUtils.GenerateTotpCode(key, clock.UtcNow);
+        var options = services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>();
+        var application = options.Get(IdentityConstants.ApplicationScheme).Cookie.Name;
+        var challenge = options.Get(IdentityConstants.TwoFactorUserIdScheme).Cookie.Name;
+        var response = signIn.Context.Response;
+        var previous = response.GetTypedHeaders().SetCookie.Count(cookie => cookie.Name.Value == application);
         faults.AfterCommit = loseAcknowledgement;
         var result = await signIn.TwoFactorAuthenticatorSignInAsync(proof, false, false);
         faults.AfterCommit.Should().BeFalse();
         result.Succeeded.Should().Be(!loseAcknowledgement);
         signIn.Context.User.Identity!.IsAuthenticated.Should().Be(!loseAcknowledgement);
+        var cookies = response.GetTypedHeaders().SetCookie;
+        var issued = cookies.Where(cookie => cookie.Name.Value == application).Skip(previous);
+        issued.Any(cookie => cookie.Value.Length > 0).Should().Be(!loseAcknowledgement);
+        cookies.Any(cookie => cookie.Name.Value == challenge && cookie.Value.Length == 0).Should().Be(!loseAcknowledgement);
         if (loseAcknowledgement) log.EventReason.Should().Be("verification_unavailable");
 
         using var verify = app.Services.CreateScope();
@@ -247,12 +258,13 @@ public partial class FactorManagementTests
             page.SetupCompleted.Should().BeFalse();
             page.HasRecoveryCodes.Should().BeFalse();
             page.ModelState.IsValid.Should().BeFalse();
+            page.ModelState[string.Empty]!.Errors.Should().ContainSingle().Which.ErrorMessage.Should().Contain("try again later");
             controller.User.Identity!.IsAuthenticated.Should().BeTrue();
         }
         else
         {
             var result = await controller.TwoFactorAuth(new TwoFactorRequest { Enable = true, TwoFactorCode = code });
-            result.Should().BeOfType<ValidationProblem>().Which.ProblemDetails.Errors.Should().ContainKey("InvalidTwoFactorCode");
+            AssertUnavailable(result);
         }
 
         aborted.Should().BeTrue();

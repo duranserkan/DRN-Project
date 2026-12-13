@@ -654,6 +654,7 @@ public class IdentityPagesUnitTests
         log.EventReason.Should().Be(failCommit ? "authenticator_provisioning_unavailable" : "shared_key_generated");
         if (failCommit)
         {
+            provision.Result.Errors.Should().ContainSingle().Which.Code.Should().Be("AuthenticatorProvisioningUnavailable");
             provision.Key.Should().BeNull();
             await authentication.DidNotReceiveWithAnyArgs().SignInAsync(default!, default, default!, default);
             return;
@@ -670,6 +671,7 @@ public class IdentityPagesUnitTests
     [DataInlineUnit("different-user")]
     [DataInlineUnit("different-user-after-reset")]
     [DataInlineUnit("store-failure")]
+    [DataInlineUnit("store-exception")]
     public async Task EnableAuthenticator_Should_Sign_Out_Only_Rejected_Setup_Sessions(string scenario)
     {
         using var users = CreateUserManager();
@@ -704,8 +706,12 @@ public class IdentityPagesUnitTests
             Options.Create(options), Substitute.For<ILogger<DrnSignInManager<SampleUser>>>(),
             Substitute.For<IAuthenticationSchemeProvider>(), Substitute.For<IUserConfirmation<SampleUser>>(),
             AuthenticationClaimConfig.Default) { Context = http };
-        users.ResetAuthenticatorKeyAsync(user).Returns(scenario == "different-user-after-reset"
-            ? IdentityResult.Success : IdentityResult.Failed(users.ErrorDescriber.ConcurrencyFailure()));
+        users.ResetAuthenticatorKeyAsync(user).Returns(scenario switch
+        {
+            "store-exception" => Task.FromException<IdentityResult>(new TimeoutException()),
+            "different-user-after-reset" => Task.FromResult(IdentityResult.Success),
+            _ => Task.FromResult(IdentityResult.Failed(users.ErrorDescriber.ConcurrencyFailure()))
+        });
         var page = new EnableAuthenticator(manager, CreateAuthorizationOptions(true), AuthenticationClaimConfig.Default)
         {
             PageContext = new PageContext { HttpContext = http }
@@ -715,7 +721,7 @@ public class IdentityPagesUnitTests
 
         await users.Received(1).GetSecurityStampAsync(user);
         await authentication.DidNotReceiveWithAnyArgs().SignInAsync(default!, default, default!, default);
-        if (scenario == "store-failure")
+        if (scenario is "store-failure" or "store-exception")
         {
             result.Should().BeOfType<StatusCodeResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
             await authentication.DidNotReceiveWithAnyArgs().SignOutAsync(default!, default, default);

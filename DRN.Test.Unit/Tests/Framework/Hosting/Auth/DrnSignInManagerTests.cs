@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Utils.Auth;
@@ -10,7 +9,6 @@ using Microsoft.Extensions.Logging;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.Auth;
 
-[SuppressMessage("ReSharper", "AccessToDisposedClosure")]
 public partial class DrnSignInManagerTests
 {
     [Theory]
@@ -236,7 +234,7 @@ public partial class DrnSignInManagerTests
     public async Task Verified_Factor_Should_Not_Issue_A_Ticket_Or_Run_The_Hook_When_Commit_Fails(bool recovery)
     {
         using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, enablePasswordTwoFactor: true);
-        fixture.SetPendingTwoFactorUser();
+        fixture.SetPendingTwoFactorUser("external");
         fixture.FailCommit = true;
 
         var result = recovery
@@ -247,6 +245,7 @@ public partial class DrnSignInManagerTests
         fixture.Committed.Should().BeFalse();
         result.Succeeded.Should().BeFalse();
         fixture.Manager.VerifiedSignIns.Should().Be(0);
+        await fixture.Authentication.DidNotReceiveWithAnyArgs().SignOutAsync(default!, default, default);
         await fixture.Authentication.DidNotReceiveWithAnyArgs().SignInAsync(default!, default, default!, default);
     }
 

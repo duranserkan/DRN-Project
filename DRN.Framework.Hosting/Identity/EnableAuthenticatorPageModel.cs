@@ -65,7 +65,9 @@ public abstract class EnableAuthenticatorPageModel<TUser>(SignInManager<TUser> s
         var result = await IdentityFactorProof.ApplyAsync(HttpContext, signInManager, user, QrCodeVerify.Code, change);
         if (result.Status != FactorChangeStatus.Applied)
         {
-            if (result.Status == FactorChangeStatus.ReplacementFailed)
+            if (result.Status == FactorChangeStatus.Unavailable)
+                ModelState.AddModelError(string.Empty, "Authenticator verification is unavailable. Please try again later.");
+            else if (result.Status == FactorChangeStatus.ReplacementFailed)
                 ModelState.AddModelError(string.Empty, "Unable to generate recovery codes. Please try again.");
             else if (result.Status == FactorChangeStatus.WriteFailed)
                 ModelState.AddModelError(string.Empty, "Unable to enable two-factor authentication. Please try again.");

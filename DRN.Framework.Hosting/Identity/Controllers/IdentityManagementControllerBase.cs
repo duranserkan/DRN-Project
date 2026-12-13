@@ -100,6 +100,7 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(TwoFactorResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     public virtual async Task<IResult> TwoFactorAuth([FromBody] TwoFactorRequest tfaRequest)
     {
@@ -138,6 +139,8 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
         {
             result = await IdentityFactorProof.ApplyAsync(HttpContext, signInManager, user, tfaRequest.TwoFactorCode,
                 change.Value, DisableTwoFactorAsync);
+            if (result.Status == FactorChangeStatus.Unavailable)
+                return TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable);
             if (result.Failure is { } failure)
                 return IdentityApiHelper.CreateValidationProblem(failure);
             if (result.Status == FactorChangeStatus.ReplacementFailed)
@@ -189,6 +192,8 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
         if (!enabled && change == null)
         {
             var provision = await IdentityMfaPolicy.GetOrCreateAuthenticatorKeyAsync(HttpContext, signInManager, user);
+            if (provision.Result.Errors.Any(error => error.Code == IdentityAuthenticatorSetup.ProvisioningUnavailable))
+                return TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable);
             if (!provision.Result.Succeeded) return IdentityApiHelper.CreateValidationProblem(provision.Result);
             key = provision.Key;
         }

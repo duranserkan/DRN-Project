@@ -225,10 +225,11 @@ public partial class DrnSignInManagerTests
             return provider;
         }
 
-        public void SetPendingTwoFactorUser()
+        public void SetPendingTwoFactorUser(string? provider = null)
         {
             var scheme = IdentityConstants.TwoFactorUserIdScheme;
             var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, User.Id)], scheme);
+            if (provider != null) identity.AddClaim(new Claim(ClaimTypes.AuthenticationMethod, provider));
             var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), scheme);
             Authentication.AuthenticateAsync(Http, scheme).Returns(AuthenticateResult.Success(ticket));
         }

@@ -10,6 +10,7 @@ namespace DRN.Framework.Hosting.Identity;
 
 internal static class IdentityAuthenticatorSetup
 {
+    internal const string ProvisioningUnavailable = "AuthenticatorProvisioningUnavailable";
     internal static readonly Uri TotpBaseUri = new UriBuilder("otpauth", "totp").Uri;
 
     internal static async Task<(IdentityResult Result, string? Key)> GetOrCreateKeyAsync<TUser>(
@@ -19,7 +20,7 @@ internal static class IdentityAuthenticatorSetup
         var users = manager.UserManager;
         var owner = users.ServiceProvider.GetService<IUserStore<TUser>>();
         if (!ReferenceEquals(owner, http.RequestServices.GetService<IUserStore<TUser>>()))
-            return (IdentityResult.Failed(users.ErrorDescriber.InvalidToken()), null);
+            return (Unavailable(), null);
         var store = owner as IIdentityAttemptStore<TUser>;
         var nested = store?.IsAttemptActive == true;
         AuthenticationTicket? renewal = null;
@@ -49,24 +50,20 @@ internal static class IdentityAuthenticatorSetup
         }
 
         (IdentityResult Result, string? Key) provision;
-        if (store == null)
-            provision = await ProvisionAsync();
-        else
+        try
         {
-            try
-            {
-                provision = await store.ExecuteAttemptAsync(user, ProvisionAsync, http.RequestAborted);
-            }
-            catch (FactorWriteException ex) when (!nested)
-            {
-                return (ex.Failure, null);
-            }
-            catch (Exception ex) when (!nested && ex is not OperationCanceledException)
-            {
-                await manager.LogIdentityEventAsync(user, HostingLogEvents.IdentityFactorChanged, "failed",
-                    "authenticator_provisioning_unavailable", LogLevel.Warning, http);
-                return (IdentityResult.Failed(users.ErrorDescriber.InvalidToken()), null);
-            }
+            provision = store == null ? await ProvisionAsync()
+                : await store.ExecuteAttemptAsync(user, ProvisionAsync, http.RequestAborted);
+        }
+        catch (FactorWriteException ex) when (!nested)
+        {
+            return (ex.Failure, null);
+        }
+        catch (Exception ex) when (!nested && ex is not OperationCanceledException)
+        {
+            await manager.LogIdentityEventAsync(user, HostingLogEvents.IdentityFactorChanged, "failed",
+                "authenticator_provisioning_unavailable", LogLevel.Warning, http);
+            return (Unavailable(), null);
         }
 
         if (generated)
@@ -76,6 +73,11 @@ internal static class IdentityAuthenticatorSetup
             await http.SignInAsync(renewal.AuthenticationScheme, renewal.Principal, renewal.Properties);
         return provision;
     }
+
+    private static IdentityResult Unavailable() => IdentityResult.Failed(new IdentityError
+    {
+        Code = ProvisioningUnavailable, Description = "Authenticator setup is unavailable. Please try again later."
+    });
 
     private static async Task<(IdentityResult Result, AuthenticationTicket? Renewal)> InitializeAuthenticatorAsync<TUser>(
         HttpContext http, SignInManager<TUser> manager, TUser user)
@@ -100,7 +102,12 @@ internal static class IdentityAuthenticatorSetup
         }
 
         var reset = await ResetMissingKeyAsync(http, users, user);
-        if (!reset.Succeeded || cookie is not { Succeeded: true, Principal: { } original }) return (reset, null);
+        if (!reset.Succeeded)
+        {
+            var invalid = reset.Errors.Any(error => error.Code == users.ErrorDescriber.InvalidToken().Code);
+            return (invalid ? reset : Unavailable(), null);
+        }
+        if (cookie is not { Succeeded: true, Principal: { } original }) return (reset, null);
         // Prepare the ticket under the lock, but publish it only after the stamp commits.
         var replacement = await TryCreateEnrollmentPrincipalAsync(manager, user);
         if (replacement == null || !MfaClaimPreservation.Preserve(original, replacement, claims))

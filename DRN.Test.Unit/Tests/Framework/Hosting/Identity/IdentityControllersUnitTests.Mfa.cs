@@ -54,9 +54,29 @@ public partial class IdentityControllersUnitTests
         users.GetTwoFactorEnabledAsync(user).Returns(true);
         var result = await controller.TwoFactorAuth(new TwoFactorRequest { ResetRecoveryCodes = true, TwoFactorCode = "123456" });
 
-        result.Should().BeOfType<ValidationProblem>().Which.ProblemDetails.Errors.Should().ContainKey("InvalidTwoFactorCode");
+        result.Should().BeOfType<StatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
         await users.DidNotReceive().VerifyTwoFactorTokenAsync(user, Arg.Any<string>(), Arg.Any<string>());
         await users.DidNotReceive().AccessFailedAsync(user);
+        await users.DidNotReceive().GenerateNewTwoFactorRecoveryCodesAsync(user, Arg.Any<int>());
+    }
+
+    [Theory]
+    [DataInlineUnit]
+    public async Task Ineligible_Account_Should_Reject_Enrollment_Before_Verification(DrnTestContextUnit services)
+    {
+        using var users = CreateUserManager();
+        var (controller, user, manager) = CreateMfaController(services, users);
+        manager.CanSignInAsync(user).Returns(false);
+        users.VerifyTwoFactorTokenAsync(user, users.Options.Tokens.AuthenticatorTokenProvider, "123456").Returns(true);
+
+        var result = await controller.TwoFactorAuth(new TwoFactorRequest { Enable = true, TwoFactorCode = "123456" });
+
+        result.Should().BeOfType<ValidationProblem>().Which.ProblemDetails.Errors.Should().ContainKey("InvalidTwoFactorCode");
+        await manager.Received(1).CanSignInAsync(user);
+        await users.DidNotReceive().VerifyTwoFactorTokenAsync(user, Arg.Any<string>(), Arg.Any<string>());
+        await users.DidNotReceive().AccessFailedAsync(user);
+        await users.DidNotReceive().ResetAccessFailedCountAsync(user);
+        await users.DidNotReceive().SetTwoFactorEnabledAsync(user, Arg.Any<bool>());
         await users.DidNotReceive().GenerateNewTwoFactorRecoveryCodesAsync(user, Arg.Any<int>());
     }
 
@@ -159,7 +179,10 @@ public partial class IdentityControllersUnitTests
         await users.DidNotReceive().ResetAuthenticatorKeyAsync(user);
         await users.DidNotReceive().GetAuthenticatorKeyAsync(user);
         await signInManager.DidNotReceive().SignOutAsync();
-        log.Event.Should().BeNull();
+        if (rejectRecoveryReset)
+            log.Event.Should().BeNull();
+        else
+            log.Event.Should().Be(new ScopeEvent(HostingLogEvents.IdentityFactorChanged, "failed", "authenticator_removal_write_failed"));
     }
 
     [Theory]
