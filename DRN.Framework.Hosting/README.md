@@ -656,7 +656,7 @@ When `PostInfo` queues an email change, a recipient cooldown produces `email_cha
 
 Match a delivery warning's `OriginCorrelationId` to the originating request's `CorrelationId`. The worker keeps its own scope ID. When pending requests coalesce, the first request supplies the origin. Hosts without a request log feature have no origin ID.
 
-Email-change warnings include the stored account ID as `ChangeUserId`. Use opaque, nonsecret IDs in custom stores. The queue omits IDs containing `@` to avoid exposing addresses. It cannot detect other personal data embedded in IDs. Keep recipient addresses and security stamps out of logs.
+For an email change, match the worker's `ChangeUserId` to the `UserId` on the request's `email_change_requested` audit event. Both come from the loaded account. The queue omits blank IDs and IDs containing `@` from diagnostics. It preserves other IDs exactly, including numeric and hyphenated keys. Recipient addresses and security stamps stay out of delivery warnings.
 
 Confirmation responses disable caching and referrer sharing. A configured page or redirect applies only when `Accept` explicitly lists `text/html` with the highest positive priority. A tie qualifies. A wildcard alone does not.
 
@@ -761,7 +761,9 @@ These `HostingLogEvents` support log filters and alerts. Authorization events (`
 | `IdentityRevocation` | 7408 | Bearer refresh rejection, password change, email changes (`email_change_requested`, `email_change_suppressed`, `email_change_dispatch_failed`, `email_changed`), explicit sign-out, or forced sign-out. |
 | `IdentitySignInSucceeded` | 7409 | Completed two-factor or recovery-code sign-in. |
 
-Use the event's `UserId` to identify its account. Identity events use `"unknown"` when no unambiguous subject is available and `"unavailable"` when the ID lookup fails. MFA authorization events can use `null`. Exclude all three from account correlation. Use opaque account IDs that cannot collide with these placeholders.
+Use the event's `UserId` to identify its account. Identity events use `"unknown"` when no unambiguous subject is available and `"unavailable"` when the ID lookup fails. MFA authorization events can use `null`. Exclude all three from account correlation.
+
+Use opaque, nonsecret account IDs that cannot collide with these placeholders. Request logs, audits and background workers can include account IDs verbatim. Custom stores should keep phone numbers, email addresses and other personal data out of account IDs. The framework does not infer phone numbers from the shape of an ID.
 
 The scoped log retains the first verified audit ID in `IdentityAuditUserId`, even if an earlier event had no subject. `User_Id` records the account from default authentication before policy selection. Either can differ from the account targeted by a later event. Correlate events with `CorrelationId` and the W3C `TraceId` when present.
 

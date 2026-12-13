@@ -19,7 +19,7 @@ internal sealed record RegistrationEmailKey([property: IgnoreLog] Type UserType,
     [property: Personal] string NormalizedEmail, bool IsRecovery, [property: IgnoreLog] string? StoreUserId = null)
 {
     // Custom stores can use an email address as the lookup key.
-    public string? ChangeUserId => StoreUserId?.Contains('@') == true ? null : StoreUserId;
+    public string? ChangeUserId => string.IsNullOrWhiteSpace(StoreUserId) || StoreUserId.Contains('@') ? null : StoreUserId;
 
     // Include the stamp in record equality without printing it in the generated ToString.
     [Sensitive] internal string? SecurityStamp { get; init; }
@@ -148,7 +148,7 @@ internal sealed class RegistrationEmailQueue
         suppressed = false;
         var origin = context.Request;
         var key = CreateKey(typeof(TUser), context, email, endpoint == null, changeUserId, stamp);
-        var correlationId = GetOriginCorrelationId(context);
+        var diagnostics = new RegistrationEmailDiagnostics(GetOriginCorrelationId(context), key.ChangeUserId);
         string? suppression;
         lock (_gate)
         {
@@ -163,7 +163,7 @@ internal sealed class RegistrationEmailQueue
             {
                 var request = new Request<TUser>(this, origin, email, endpoint, key)
                 {
-                    Diagnostics = new(correlationId, key.ChangeUserId)
+                    Diagnostics = diagnostics
                 };
                 var queued = reservation?.Slot?.TryEnqueue(request) ?? Requests.TryEnqueue(request);
                 if (!queued) return false;

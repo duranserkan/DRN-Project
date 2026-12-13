@@ -29,25 +29,41 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 
 public class SmtpEmailDeliveryTests
 {
-    [Fact]
-    public void Email_Change_Capture_Should_Keep_The_Opaque_Account_Id_And_Protect_The_Recipient_And_Stamp()
+    [Theory]
+    [DataInlineUnit("account-42")]
+    [DataInlineUnit("184297")]
+    [DataInlineUnit("00000000-0000-0000-0000-000000000042")]
+    [DataInlineUnit("-42")]
+    [DataInlineUnit("12-34")]
+    public void Email_Change_Capture_Should_Keep_The_Account_Id_And_Protect_The_Recipient_And_Stamp(string id)
     {
         var key = new RegistrationEmailKey(typeof(SampleUser), new HostString("example.test"), null, "tenant-1",
-            "PRIVATE@EXAMPLE.TEST", false, "account-42") { SecurityStamp = "stamp-probe" };
+            "PRIVATE@EXAMPLE.TEST", false, id) { SecurityStamp = "stamp-probe" };
 
         var capture = DiagnosticTestSupport.Policy().Capture("Delivery", key);
 
         var fields = JsonSerializer.SerializeToElement(capture.Value);
-        fields.GetProperty("ChangeUserId").GetString().Should().Be("account-42");
-        fields.TryGetProperty("StoreUserId", out _).Should().BeFalse();
+        fields.GetProperty("ChangeUserId").GetString().Should().Be(id);
+        fields.GetProperty("StoreUserId").GetString().Should().Be(ScopedLogConventions.IgnoredLogValue);
         fields.GetProperty("Tenant").GetString().Should().Be("tenant-1");
         fields.GetProperty("NormalizedEmail").GetString().Should().Be(DiagnosticSanitizer.Redacted);
         fields.TryGetProperty("SecurityStamp", out _).Should().BeFalse();
+    }
 
-        var customKey = key with { StoreUserId = "private-id@example.test" };
-        customKey.ChangeUserId.Should().BeNull();
-        JsonSerializer.Serialize(DiagnosticTestSupport.Policy().Capture("Delivery", customKey).Value)
-            .Should().NotContain("private-id@example.test");
+    [Theory]
+    [DataInlineUnit((string?)null)]
+    [DataInlineUnit("")]
+    [DataInlineUnit("   ")]
+    [DataInlineUnit("private-id@example.test")]
+    public void Email_Change_Capture_Should_Omit_Blank_And_Email_Based_Store_Ids(string? id)
+    {
+        var key = new RegistrationEmailKey(typeof(SampleUser), new HostString("example.test"), null, null,
+            "PRIVATE@EXAMPLE.TEST", false, id);
+        key.ChangeUserId.Should().BeNull();
+        var fields = JsonSerializer.SerializeToElement(DiagnosticTestSupport.Policy().Capture("Delivery", key).Value);
+        fields.GetProperty("StoreUserId").GetString().Should().Be(ScopedLogConventions.IgnoredLogValue);
+        fields.GetProperty("ChangeUserId").ValueKind.Should().Be(JsonValueKind.Null);
+        if (!string.IsNullOrWhiteSpace(id)) fields.GetRawText().Should().NotContain(id);
     }
 
     [Theory]
@@ -1067,31 +1083,86 @@ public class SmtpEmailDeliveryTests
         }
     }
 
-    [Fact]
-    public async Task Change_Delivery_Failure_Should_Link_The_Origin_And_Account_Without_Logging_The_Recipient_Or_Stamp()
+    [Theory]
+    [DataInlineUnit("account-42", false, true)]
+    [DataInlineUnit("184297", true, true)]
+    [DataInlineUnit("+12025550123", false, true)]
+    [DataInlineUnit("202-555-0123", true, true)]
+    [DataInlineUnit("private-id@example.test", false, false)]
+    [DataInlineUnit("private-id@example.test", true, false)]
+    public async Task Change_Delivery_Warnings_Should_Trace_The_Origin_And_Preserve_Non_Email_Ids(
+        string id, bool scoped, bool expectId)
     {
-        var queue = new RegistrationEmailQueue();
+        using var settings = SettingsProvider.Development();
+        var services = new ServiceCollection();
+        IdentityEmailDelivery.RegisterResendQueue(services);
+        if (scoped) services.AddScoped<IScopedLog>(_ => new ScopedLog(settings));
+        var logger = new DeliveryTestLogger();
+        var factory = Substitute.For<ILoggerFactory>();
+        factory.CreateLogger(Arg.Any<string>()).Returns(logger);
+        services.AddSingleton(factory);
+        await using var provider = services.BuildServiceProvider();
+        var queue = provider.GetRequiredService<RegistrationEmailQueue>();
         var http = new DefaultHttpContext();
         var origin = Substitute.For<IScopedLog>();
         origin.CorrelationId.Returns("change-origin");
         http.Features.Set(origin);
         var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
-        queue.TryEnqueue<IdentityUser>(http, "private@example.test", endpoint, "account-42", "stamp-probe", out _)
+        queue.TryEnqueue<IdentityUser>(http, "private@example.test", endpoint, id, "stamp-probe", out _)
             .Should().BeTrue();
         queue.Requests.Complete();
 
-        // Missing UserManager triggers the worker's fallback warning without an SMTP connection.
-        await using var provider = new ServiceCollection().BuildServiceProvider();
-        var logger = new DeliveryTestLogger();
-        var factory = Substitute.For<ILoggerFactory>();
-        factory.CreateLogger(Arg.Any<string>()).Returns(logger);
-        using var worker = new RegistrationEmailWorker(queue, provider.GetRequiredService<IServiceScopeFactory>(),
-            factory.CreateLogger<RegistrationEmailWorker>(), new HttpContextAccessor(), Options.Create(new IdentityConfirmationOptions()));
+        // Missing UserManager triggers a delivery warning without an SMTP connection.
+        var worker = provider.GetServices<IHostedService>().OfType<RegistrationEmailWorker>().Single();
         await worker.StartAsync(CancellationToken.None);
         await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
 
-        logger.Messages.Should().ContainSingle().Which.Should().Contain("change-origin").And.Contain("account-42")
-            .And.NotContain("private@example.test").And.NotContain("stamp-probe");
+        var warning = logger.Messages.Should().ContainSingle().Which;
+        warning.Should().NotContain("private@example.test").And.NotContain("stamp-probe");
+        if (!expectId) warning.Should().NotContain(id);
+        if (!scoped)
+        {
+            warning.Should().Contain("OriginCorrelationId=change-origin");
+            if (expectId) warning.Should().Contain($"ChangeUserId={id}");
+            return;
+        }
+
+        var fields = JsonSerializer.Deserialize<JsonElement>(warning);
+        fields.GetProperty("OriginCorrelationId").GetString().Should().Be("change-origin");
+        fields.GetProperty("CorrelationId").GetString().Should().NotBeNullOrWhiteSpace().And.NotBe("change-origin");
+        if (expectId) fields.GetProperty("ChangeUserId").GetString().Should().Be(id);
+        else fields.TryGetProperty("ChangeUserId", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Email_Based_Ids_Should_Still_Select_The_Account_And_Coalesce_Only_Matching_Requests()
+    {
+        const string firstId = "first@example.test";
+        const string secondId = "second@example.test";
+        var services = new ServiceCollection();
+        IdentityEmailDelivery.RegisterResendQueue(services);
+        services.AddIdentityCore<IdentityUser>();
+        var store = Substitute.For<IUserStore<IdentityUser>>();
+        store.FindByIdAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((IdentityUser?)null);
+        services.AddSingleton(store);
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var queue = provider.GetRequiredService<RegistrationEmailQueue>();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
+        foreach (var id in new[] { firstId, firstId, secondId })
+            queue.TryEnqueue<IdentityUser>(http, "new@example.test", endpoint, id, "stamp", out _).Should().BeTrue();
+        queue.Requests.Complete();
+
+        await queue.Requests.RunAsync(async (request, _) =>
+        {
+            request.Diagnostics.ChangeUserId.Should().BeNull();
+            request.Key.ChangeUserId.Should().BeNull();
+            await request.DeliverAsync(http);
+        }, Timeout.InfiniteTimeSpan);
+
+        await store.Received(1).FindByIdAsync(firstId, Arg.Any<CancellationToken>());
+        await store.Received(1).FindByIdAsync(secondId, Arg.Any<CancellationToken>());
     }
 
     [Fact]

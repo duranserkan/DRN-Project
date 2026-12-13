@@ -228,7 +228,7 @@ public partial class IdentityControllersUnitTests
         using var users = CreateUserManager();
         services.ServiceCollection.AddSingleton(new InitialAdminRegistration(
             new IdentityConfig(), Substitute.For<IUserAdminRepository>(), users));
-        var (controller, user, _) = CreateMfaController(services, users);
+        var (controller, user, _) = CreateMfaController(services, users, userId: "12-34");
         using var settings = SettingsProvider.Development();
         var log = new ScopedLog(settings);
         controller.HttpContext.Features.Set<IScopedLog>(log);
@@ -259,7 +259,12 @@ public partial class IdentityControllersUnitTests
         }
         var queue = services.GetRequiredService<RegistrationEmailQueue>();
         queue.Requests.Complete();
-        await queue.Requests.RunAsync((request, _) => request.DeliverAsync(controller.HttpContext), Timeout.InfiniteTimeSpan);
+        await queue.Requests.RunAsync((request, _) =>
+        {
+            request.Diagnostics.ChangeUserId.Should().Be(user.Id);
+            request.Diagnostics.OriginCorrelationId.Should().Be(log.CorrelationId);
+            return request.DeliverAsync(controller.HttpContext);
+        }, Timeout.InfiniteTimeSpan);
         var deliveries = !rotateStamp || retry ? 1 : 0;
         await users.Received(rotateStamp && retry ? 2 : 1).FindByIdAsync(user.Id);
         await users.Received(deliveries).FindByEmailAsync("new@example.com");
@@ -313,7 +318,7 @@ public partial class IdentityControllersUnitTests
     }
 
     private static (SampleIdentityManagementController Controller, SampleUser User, SignInManager<SampleUser> SignInManager)
-        CreateMfaController(DrnTestContextUnit services, UserManager<SampleUser> users, string? scheme = null)
+        CreateMfaController(DrnTestContextUnit services, UserManager<SampleUser> users, string? scheme = null, string userId = "u1")
     {
         var store = ConfigureFactorAttempts(users);
         services.ServiceCollection.AddSingleton<IUserStore<SampleUser>>(store);
@@ -323,7 +328,7 @@ public partial class IdentityControllersUnitTests
         {
             DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
         };
-        var user = new SampleUser { Id = "u1" };
+        var user = new SampleUser { Id = userId };
         users.GetUserAsync(Arg.Any<ClaimsPrincipal>()).Returns(user);
         users.GetUserIdAsync(user).Returns(user.Id);
         users.SupportsUserTwoFactor.Returns(true);
