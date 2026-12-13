@@ -126,6 +126,7 @@ public class IdentityEndpointsIntegrationTests
         var cookies = SetCookieHeaderValue.ParseList(setup.Headers.GetValues(HeaderNames.SetCookie).ToArray());
         var cookieHeader = string.Join("; ", cookies.Select(cookie => $"{cookie.Name}={cookie.Value}"));
         await AssertHeaderStatusAsync(StatusCodes.Status200OK, HeaderNames.Origin, origin);
+        await AssertHeaderStatusAsync(StatusCodes.Status403Forbidden, HeaderNames.Origin, $"{address.Scheme}://{address.Host}:8080");
         await AssertHeaderStatusAsync(StatusCodes.Status403Forbidden, HeaderNames.Origin, "https://other.example.test");
         await AssertHeaderStatusAsync(StatusCodes.Status403Forbidden, HeaderNames.Origin, string.Empty);
         await AssertHeaderStatusAsync(StatusCodes.Status403Forbidden, HeaderNames.Origin, origin, origin);
@@ -164,7 +165,8 @@ public class IdentityEndpointsIntegrationTests
             {
                 http.Request.Method = HttpMethods.Get;
                 http.Request.Scheme = address.Scheme;
-                http.Request.Host = HostString.FromUriComponent(address);
+                // Match TestHost's client by omitting the default port from Host.
+                http.Request.Host = HostString.FromUriComponent(address.Authority);
                 http.Request.Path = "/" + tokenUrl;
                 http.Request.Headers.Cookie = cookieHeader;
                 http.Request.Headers[header] = values;
