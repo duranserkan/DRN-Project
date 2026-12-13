@@ -57,10 +57,11 @@ Not every version includes changes, features or bug fixes. This project can incr
 - Static `/robots.txt` requires cache revalidation by default.
 - Confirmation responses and method-rejected queries use `no-referrer`. Detailed diagnostics omit queries for unmatched routes and rejected methods.
 - HTTP and startup logs redact classified values within capture limits. URL capture strips credentials. A missing `Request_IpAddress` is now an empty string.
+- Identity and MFA scopes retain the first verified `IdentityAuditUserId`, including on rejected resets for known accounts. Conflicting claims no longer identify a request or sign-out account.
 - Queued email warnings carry the request's `OriginCorrelationId` when available. Email-change warnings include `ChangeUserId` unless it contains `@`. Custom stores should use opaque, nonsecret account IDs.
 - Check `IdentityMailSuppressionReason` in request logs for suppressed mail. Registration cooldowns emit no separate audit event. Email-change audits distinguish recipient cooldowns (`email_change_suppressed`) from queue failures (`email_change_dispatch_failed`).
 - Swagger tab titles default to the API name and version. Schemas for `long` and `long?` accept numbers and decimal strings.
-- Default rate limits are 2,500 tokens per minute before authentication and 250 afterward. Rejection logs include rule actions.
+- Default rate limits are 2,500 tokens per minute before authentication and 250 afterward. Rejection logs include rule actions. Diagnostic capture skips the native partition to protect raw keys.
 
 ### Bug Fixes
 
@@ -73,7 +74,9 @@ Not every version includes changes, features or bug fixes. This project can incr
 - After direct authenticator verification rejects an account with lockout disabled, `UserManager` can re-enable lockout on the same user in the same EF scope.
 - Setup and challenge cookies retain their restriction and original expiry through stamp validation. Authenticator setup rejects account or issuer mismatches before key rotation. Failed stamp checks clear local sessions even with sign-out forwarding.
 - `TwoFactorAuth` completes verified enrollment even when the recovery code count is unavailable. It preserves existing codes and reports `RecoveryCodesLeft = 0` for that response.
-- By default, stamp renewal clears cookies with conflicting pending MFA states. Renewal keeps the MFA marker and `auth_time` together on the same identity and issuer.
+- By default, stamp renewal clears cookies with conflicting pending MFA states. Renewal preserves restrictions across casing differences in the authentication method claim type and keeps the MFA marker and `auth_time` together on the same identity and issuer.
+- `DrnSignInManager` keeps the built-in `ScopedUser` aligned with `HttpContext.User` after sign-in, refresh and sign-out.
+- `IdentityPasswordRecovery.ResetAsync` now propagates store and provider format errors. Malformed reset codes still return an invalid-token result.
 - Recovery checks eligibility and lockout before redemption. Invalid codes count toward lockout. Blank codes fail authentication. External sign-in preserves the original provider.
 - Audit failures no longer interrupt authorization, lockout or completed account changes. Failed page rendering after successful confirmation returns plain-text success.
 - `Path(Guid, template)` honors custom placeholders. Actions can have multiple route selectors. Missing endpoint bindings raise `ValidationException`.

@@ -766,7 +766,9 @@ With DRN API error handling enabled, both approaches return 409 Conflict with th
 *   **RBAC Helpers**: Built-in support for role and claim checks.
 *   **Test Initialization**: `ScopeContext.InitializeForTest(...)` resets the async-local scope before seeding test services, user, log, and trace data.
 
-`IScopedUser` exposes authenticated identity and claim state. Use `GetClaimParameter<TValue>` for typed claims. `ScopeContext.GetClaimParameter<TValue>` provides ambient access to the same contract. Diagnostics skip the personal claim groups `AmrClaim` and `RoleClaim`.
+`IScopedUser` exposes authenticated identity and claim state. Use `GetClaimParameter<TValue>` for typed claims. `ScopeContext.GetClaimParameter<TValue>` provides ambient access to the same contract.
+
+Map the subject to an opaque account ID. Redacted diagnostics retain `ScopedUser.Id` and `ScopedUserSummary.Id` while protecting names and email addresses. Captures redact `NameClaim` and `EmailClaim` and skip `AmrClaim`, `RoleClaim`, raw principals, identities and claim objects. Those objects can expose personal values and unrelated credentials through nested references.
 
 ### Claim configuration and identity boundaries
 

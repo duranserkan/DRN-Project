@@ -84,7 +84,7 @@ public async Task Health_endpoint_succeeds(DrnTestContext context, string route)
 
 Reuse a stable, nonblank, case-sensitive key per group. Each key keeps one container and its migration history for the test process. A unique key per test leaves every container running until the process exits. Use `Postgres.Isolated` for per-test cleanup.
 
-For a hosted test, call `CreateApplication<TProgram>()`, await `context.ContainerContext.BindExternalDependenciesAsync(key)`, then call `CreateClient()` on that factory. `CreateClientAsync<TProgram>()` binds the default database.
+For a hosted test, call `CreateApplication<TProgram>()`, await `context.ContainerContext.BindExternalDependenciesAsync(key)`, then call `CreateClient()` on that factory. Discovery collects registrations only. Accessing `Server` or `Services` also starts the host and runs startup checks, so defer both until after binding. `CreateClientAsync<TProgram>()` binds the default database.
 
 ## WebApplicationFactory Entry Points
 
@@ -93,6 +93,7 @@ For a hosted test, call `CreateApplication<TProgram>()`, await `context.Containe
 
 ## Consolidation, Coverage, And Edge Cases
 
+- Test [identifier traceability](../../../AGENTS.md#identifier-traceability) beside redacted personal data and credentials. Check both the event and scope for verified IDs and their absence on ambiguous or unknown accounts.
 - Prefer one readable test exercising a coherent flow over duplicate tests with identical setup. Parameterize identical bodies with multiple data rows, and keep structurally distinct behaviors separate.
 - Apply [Modified Condition/Decision Coverage (MC/DC)](../test-unit/SKILL.md#composed-decisions) for authorization, tenant isolation, soft-delete, repository filters, validation chains, and feature gates.
 - For temporal ID filters, cover inclusive/exclusive edges, equal/distinct endpoints, reversed ranges, and ordering transitions in unit tests, and verify provider translation in DB integration tests.

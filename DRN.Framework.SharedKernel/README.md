@@ -198,7 +198,8 @@ Applications target .NET 11. Analyzers and code fixes require a .NET 10 or newer
 
 SharedKernel checks public readable instance properties, excluding indexers, even when the model is never logged. The checks also apply to projects that reference SharedKernel transitively.
 
-- Mark matching properties with `[Personal]` or `[Sensitive]`. Move matching anonymous properties to a named class or record. `[IgnoreLog]` does not waive classification.
+- Keep opaque operational IDs traceable. For example, diagnostic capture can retain both `SourceKnownEntity.Id` and `EntityId` while JSON exposes only the GUID as `Id`. Document the risk before protecting an identifier, such as a session secret that grants access.
+- Review catalog matches and mark protected properties with `[Personal]` or `[Sensitive]`. Move matching anonymous properties to a named class or record. `[IgnoreLog]` does not waive classification.
 - Classify dictionary entries with `AddDictionary` or `SanitizeDictionary`. Redact or omit sensitive values before passing them to `ILogger`. Runtime capture cannot infer sensitivity from names, including dynamic keys.
 - For a reviewed false positive, use `[Sensitive(false)]` on the property or an exact `DiagnosticNameExemption` comment above the capture. Neither overrides a positive classification or a configured sensitive path.
 

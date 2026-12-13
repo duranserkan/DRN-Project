@@ -1,7 +1,7 @@
 ---
 name: basic-agentic-development
 description: Use when planning, implementing, refactoring, or verifying work under repository autonomy and execution rules.
-last-updated: 2026-12-04
+last-updated: 2026-12-13
 difficulty: basic
 ---
 
@@ -48,6 +48,7 @@ These tiers do not override workflow, command, or VCS gates.
 - Inspect outline/symbols to understand structure before diving in when supported
 - Search text for exact identifiers and find files by name or glob before broad reads
 - Stop when evidence is sufficient. Seek counterexamples before concluding.
+- Trace a supported caller to the observable outcome. Check native and framework guarantees for the target version, then search shared utilities, the owning module and consumers by behavior. Reject speculative fixes and duplicate protections. Keep extra checks when timing, authority or failure handling differs.
 
 ### 2. Planning
 
@@ -72,7 +73,8 @@ These tiers do not override workflow, command, or VCS gates.
 #### Refactoring for Clarity
 
 - Name meaningful compound or repeated conditions and coherent operations, especially in UI rendering. Keep simple checks inline. Use ordinary branches when nested expressions obscure intent.
-- Use cyclomatic complexity to identify code worth reviewing. Simplify redundant decisions and separate coherent responsibilities, but do not extract helpers solely to lower a score.
+- Keep each class and method focused on one responsibility. Use complexity scores to guide inspection. Remove redundant decisions before extracting helpers.
+- Extend an existing owner first. Generalize only for demonstrated reuse or a clear ownership benefit. Keep policy with its caller and remove superseded paths. Similar syntax alone does not justify an abstraction.
 - Put decisions on the owning model or module. Use properties for cheap state checks and methods for arguments or generated values. Resolve and validate generated content together to avoid duplicate calls.
 - Preserve short-circuiting, null handling, evaluation count, captured state, callback identity, and mutation/disposal order. Move helpers outside closures only when they do not need local state.
 - Fix the underlying finding. Get [explicit approval for exceptions](../../../AGENTS.md#convention-exceptions) before using the [suppression guidance](../basic-code-review/SKILL.md#diagnostic-suppressions).

@@ -6,7 +6,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 - Requires .NET 11.
 - **Authenticator secrets.** `UnprotectAuthenticatorKey` now throws `CryptographicException` for unprefixed plaintext keys. Re-enroll users with existing plaintext authenticator keys before upgrading. `TotpUtils` rejects Base32 keys shorter than 16 decoded bytes. Use at least 128 bits of random key material.
-- **Scoped users.** JSON serialization omits raw claim groups and `ClaimsByType`. Diagnostics skip `AmrClaim` and `RoleClaim`. Select the individual public fields your client needs.
+- **Scoped users.** JSON serialization omits raw claim groups and `ClaimsByType`. Diagnostics retain `Id`, redact names and email addresses including those in user summaries, and skip raw principals, identities, claims, `AmrClaim` and `RoleClaim`. Select the individual public fields your client needs.
 - **Diagnostic output.** SharedKernel checks classification at compile time. Scoped logs redact explicitly classified data and limit capture size. Classify or omit sensitive values in dynamic keys, free text and HTTP bodies. Runtime capture does not infer sensitivity from names.
 - **Log consumers.** `LogScoped` can emit several [correlated records](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md#emission-and-reconstruction) for one scope. `ScopedLog.ToString()` returns one snapshot.
 

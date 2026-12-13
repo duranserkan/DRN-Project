@@ -1,7 +1,7 @@
 ---
 name: drn-sharedkernel
 description: "DRN domain primitives, Source-Known identity and time, repository and service contracts, pagination, exceptions, and attributes."
-last-updated: 2026-12-12
+last-updated: 2026-12-13
 difficulty: intermediate
 ---
 
@@ -60,7 +60,8 @@ Configure the epoch and minimum UTC through `SourceKnownGenerationTime.Initializ
 
 ## Attributes
 
-- **Classification**: Mark protected members with `[Sensitive]`, `[Personal]`, or derived attributes. Mapped interface classifications propagate to concrete and nested captures. `[IgnoreLog]` skips capture without waiving declaration checks. Apply direct `[Sensitive(false)]` only to reviewed built-in name false positives (never overrides positive classification or configured URL/path rules).
+- Preserve [identifier traceability](../../../AGENTS.md#identifier-traceability) through entity and DTO projections. Keep internal keys out of public JSON. `[JsonIgnore]` controls serialization independently of logging.
+- Mark protected members with `[Sensitive]`, `[Personal]` or derived attributes. Mapped interface classifications propagate to concrete and nested captures. `[IgnoreLog]` skips capture without waiving declaration checks. Direct `[Sensitive(false)]` requires a built-in name collision and [explicit approval](../../../AGENTS.md#convention-exceptions). It cannot override positive classifications or configured URL/path rules.
 - **Project catalog**: Register at most one `data-classification-rules.json` (or `diagnostic-rules.json`) per project as `EmbeddedResource` or `AdditionalFiles`. Backend runtime capture still requires explicit classifications.
 - **Enums**: Shared application enums live in Contract. Domain-only enums require `[DomainOnly]` and cannot appear in public contracts. Any enum with a zero-valued member requires `[AllowZero]`.
 - **Diagnostics**: See [DRN Roslyn](../drn-roslyn/SKILL.md) for all `DRNENTITY*`, `DRNCLASSIFICATION*`, `DRNAUTHORIZATION001`, and convention diagnostic IDs, severities, and exemptions.

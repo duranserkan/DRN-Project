@@ -7,7 +7,7 @@ difficulty: advanced
 
 # DRN.Framework.Hosting
 
-Check the [installed package](../overview-drn-framework/SKILL.md#documentation-and-source-references) README and XML docs. See [DRN Roslyn](../drn-roslyn/SKILL.md) for diagnostics.
+Check the [installed README and XML docs](../overview-drn-framework/SKILL.md#documentation-and-source-references) and [diagnostics](../drn-roslyn/SKILL.md).
 
 ## DrnProgramBase Pattern
 
@@ -22,12 +22,13 @@ Check the [installed package](../overview-drn-framework/SKILL.md#documentation-a
 
 ### MFA By Default
 
-MFA is enforced globally (including role and named-policy endpoints). Use `[AllowAnonymous]` for public routes and `AuthPolicy.MfaExempt` for authenticated access without MFA.
+Global MFA covers roles and named policies. Use `[AllowAnonymous]` for public routes and `AuthPolicy.MfaExempt` for authenticated access without MFA.
 
 - `AddDrnIdentity<TUser>()` requires confirmed email and MFA. In `ConfigureIdentityOptions` customize `ConfigureIdentity`, `EmailConfirmation`, `Renewal` and `ApplicationCookie.Configure` (24h default). Mark unique login/logout pages with `[IdentityLoginPage]` and `[IdentityLogoutPage]`. With `AddDrnIdentityApiEndpoints<TUser>()` opt into `AddConfirmedEmailAuthentication<TUser>()` and `AddDrnIdentityMfaPolicies()`. Both queue mail and require unique email. Standalone hosts supply `SmtpEmailSettings` or a sender and name confirmation `EmailEndpoint.EndpointName`. Cookie clients call `GetAntiforgeryToken` after sign-in or setup for management POSTs. Preserve stamp checks and local revocation.
 - Require unused `TwoFactorCode` for enrolled changes. Use `IIdentityAttemptStore<TUser>` and lockout. Sign-in and factor changes own the transaction. See Hosting README for cutover.
 - **SMTP and confirmation UI** accept a bare `Smtp:FromAddress` such as `accounts@example.org`. Staging and Production require a non-local DNS domain and encrypted relay when `Smtp:Enabled = true` or DRN's fallback `SmtpEmailSender` is active. Custom non-SMTP senders need no SMTP config. Development Mailpit and test inboxes supply `noreply@localhost`. Use `DrnPageOptions.Confirmation` for `ResultPage` (`ConfirmationResultModel` and a resolvable `IPageUtils`) and local `SuccessRedirectUrl`/`FailureRedirectUrl` overrides. Apps own the views and use `ResendConfirmationEmailPageModel<TUser>` for resends.
-- **Provider-neutral / OIDC (Keycloak)**: Core Hosting needs no ASP.NET Identity. Use multi-value + `TrustedIssuers` `MfaClaimConfig` in `ConfigureAuthenticationClaims()`, `IMfaChallengeHandler` (`true` owns response, `false` falls back) for MFA-only step-up challenges, `[NoReferrer]` (`INoReferrerMetadata`), public `MfaClaimPreservation`, and `AuthAuditLogging`. `MfaRequirement` is a `sealed record` (compose separate `IAuthorizationRequirement` types instead of subclassing). External MFA claims require a validating handler.
+- OIDC (Keycloak) works without ASP.NET Identity. External MFA claims require a validating handler. Set multi-value `MfaClaimConfig` and `TrustedIssuers` in `ConfigureAuthenticationClaims()`. Use `IMfaChallengeHandler` for MFA-only step-up (`true` owns response, `false` falls back), `[NoReferrer]` (`INoReferrerMetadata`) and `MfaClaimPreservation`. Compose separate `IAuthorizationRequirement` types alongside sealed `MfaRequirement`.
+- For [identifier traceability](../../../AGENTS.md#identifier-traceability), reuse `AuthAuditLogging` and verified account evidence.
 - Register an effective default or policy-selected auth scheme (exemptions do not select schemes). Attribute-route management/password controllers (`TUser : class`). Show `SharedKey` only during enrollment. Allow anonymous `Forgot`/`Reset`. Queue recovery with `QueuePasswordResetCode<TUser>` and apply via `IdentityPasswordRecovery.ResetAsync`.
 - In `ConfigurePages`, set `MfaRedirection.Enabled = true` for browser redirects. Override missing or ambiguous `MfaSetupUrl` or `MfaLoginUrl`. Replace read-only `PageCollection.All` defaults via `AppPages` for custom paths or Areas. Include a path besides cookie login and logout. Redirects skip known APIs and never grant access. Pending MFA allows only enrollment or challenge. Challenges need a restricted cookie and matching pending session. `OnTwoFactorSignInVerifiedAsync` runs after verification and before sign-in. Follow [return URL checks](../basic-security-checklist/SKILL.md#redirect-destinations).
 

@@ -444,6 +444,8 @@ Override `ConfigureMFAExemption()` only for eligible schemes selected by the pol
 
 `ConfigureAuthenticationClaims` defaults to Identity claim types and `amr=mfa`. See [Renewal and assurance](#renewal-and-assurance) for custom mappings and their requirements.
 
+Use `IScopedUser` for repeated claim reads in an authorized endpoint. `DrnSignInManager` updates the built-in `ScopedUser` after successful sign-in, refresh and sign-out. Read the new snapshot after each transition. A policy can select a different principal from the default authentication scheme. Evaluate `context.User` in authorization handlers and the original ticket during renewal. Check mutable account state against the store.
+
 For example, register `ApiKey`, add it to the exemption list, and select it in an API policy that requires an API scope. Listing `ApiKey` alone does not let it access default endpoints using `Identity.BearerAndApplication`. Programmatic MFA checks without an HTTP policy context require completed MFA.
 
 MFA works without ASP.NET Core Identity. For external providers, configure `MfaClaimConfig` with accepted values and `TrustedIssuers`. Apply `[NoReferrer]` to sensitive callbacks and use `AuthAuditLogging` for correlated events.
@@ -562,7 +564,7 @@ Use `ConfigureApplicationCookie` for callbacks or a scoped `EventsType`. DRN val
 
 #### Registration and sign-in
 
-Use attribute routes on Identity controllers. Both registration methods require `RequireUniqueEmail = true`. Email-capable stores use email for login. A username-only store can accept usernames in `email` with the lower-level registration when global MFA and email confirmation are off.
+Use attribute routes on Identity controllers. Both registration methods require `RequireUniqueEmail = true`. Email-capable stores use email for login. In Development, a username-only store can accept usernames in `email` with the lower-level registration when global MFA and email confirmation are off. Outside Development the [storage requirements](#production-storage) include email support through `IStagedIdentityStore<TUser>`.
 
 1. Send `{ "email": "user@example.org" }` to `Register`. The address must also satisfy the configured username character rules. The account starts without a password.
 2. Open the confirmation link and select **Confirm email address**. GET only displays a form. Submit its hidden fields and antiforgery cookie to the form action with a form-encoded POST. The `ApplyConfirmation` route shares the GET path by default. First confirmation queues a password setup code for the stored address.
@@ -627,6 +629,8 @@ All instances need the same transactional Identity database, stable seed and syn
 **Lost authenticator.** Each saved recovery code allows one sign-in. Even with codes remaining, users need their current authenticator to enroll a replacement or generate new codes. Password reset leaves MFA in place. Plan an audited recovery process before deployment. DRN has no built-in lost-factor recovery workflow yet (MFA-03). Passkeys (MFA-05) and provider-specific OIDC integration (MFA-07) remain deferred.
 
 `IdentityPasswordControllerBase.Forgot` and `Reset` allow anonymous requests. Additional actions follow their own policies. DRN excludes form bodies and Identity request queries from [detailed diagnostics](#request-body-buffering).
+
+`IdentityPasswordRecovery.ResetAsync` returns an invalid-token result for malformed reset codes. A `FormatException` from the store or token provider propagates to the caller.
 
 #### Queued email
 
@@ -715,7 +719,7 @@ The exception model captures matched-route queries within diagnostic limits. It 
 
 Under global MFA, `DrnSignInManager` ignores existing remembered-client cookies and skips issuing new ones. Password sign-in for an enrolled account requires a usable second-factor provider before Identity can start a challenge. The login API rejects recovery codes longer than 64 characters before redemption. Recovery-code sign-in checks account eligibility and counts failed attempts toward lockout when enabled. With `AddDrnIdentityMfaPolicies`, a non-refreshable setup or challenge cookie keeps its original expiry through security-stamp checks.
 
-`DrnSignInManager` strips ceremony evidence from stored profile claims. Local two-factor sign-in retains the native `amr=mfa` claim. To issue a mapped claim with a multi-value `MfaClaimConfig`, set `issuedClaimValue` to an accepted value. If you restrict `TrustedIssuers`, the native marker's issuer must also be trusted.
+`DrnSignInManager` strips ceremony evidence from stored profile claims. Renewal preserves pending restrictions from the issued ticket even if the authentication method claim type differs in casing. Custom MFA mappings still require exact claim types and values. Local two-factor sign-in retains the native `amr=mfa` claim. To issue a mapped claim with a multi-value `MfaClaimConfig`, set `issuedClaimValue` to an accepted value. If you restrict `TrustedIssuers`, the native marker's issuer must also be trusted.
 
 `AddDrnIdentityApiEndpoints<TUser>()` selects `DrnSignInManager<TUser>`. Standalone hosts get the default authentication claim mapping unless they register their own `AuthenticationClaimConfig`. For a derived manager, use `AddDrnIdentityApiEndpoints<AppUser, AppSignInManager>()`. Its constructor can pass `DrnSignInManagerServices<AppUser>` and `ILogger<AppSignInManager>` to the base constructor and inject its own dependencies. Both overloads accept an Identity options callback.
 

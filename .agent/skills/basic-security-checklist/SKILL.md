@@ -1,7 +1,7 @@
 ---
 name: basic-security-checklist
 description: Use when adding or reviewing endpoints, input handling, auth, authorization, CSP, CSRF, secrets, dependencies, security headers, infrastructure, or deployment changes.
-last-updated: 2026-11-14
+last-updated: 2026-12-13
 difficulty: intermediate
 ---
 
@@ -57,6 +57,7 @@ Validate required fields, types, lengths, and allowed values at the server bound
 
 - Never commit secrets to source control.
 - Never log secrets, tokens, connection strings, or credentials.
+- Check [identifier traceability](../../../AGENTS.md#identifier-traceability). Identify values that contain personal data or grant access, including session secrets. Verify the source of audit identities before trusting them.
 - Use orchestrator secret stores or mounted secrets where available.
 - If secrets are injected via environment variables, never commit, echo, or log them.
 - Use the repository's configuration abstraction and secret store.

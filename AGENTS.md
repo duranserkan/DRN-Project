@@ -86,6 +86,12 @@ Use the profile first. If it is missing or silent, discover by convention:
 - After `/clarify`, route target edits through `/answer`, a valid `DEVELOP-*` handoff, and `/develop`. Manual mode waits for the next workflow invocation. Automatic progression must satisfy the owning autonomy and approval gates.
 - Run `git diff --check` after documentation or code edits unless blocked.
 
+### Identifier traceability
+
+Operational identifiers must remain traceable in structured logs by default. Do not apply `[Sensitive]`, `[Personal]` or `[IgnoreLog]` to an identifier without a concrete confidentiality requirement. Evaluate the identifier's actual content, security semantics and contractual obligations. Preserve ordinary opaque identifiers for diagnostics, auditing and correlation. Require evidence and a documented reason for exceptions.
+
+Use verified account evidence. Keep diagnostic visibility independent of public serialization and authorization. Review classification changes for unnecessary redaction.
+
 ### Convention exceptions
 
 Fix the underlying issue and keep enforcement enabled. Obtain explicit user approval before downgrading a dependency or tool, weakening an enforcement rule, or introducing, importing, or extending a convention exception. This includes temporary warning downgrades, suppressions, exclusions, baselines, and code that departs from a convention even when no diagnostic fires.

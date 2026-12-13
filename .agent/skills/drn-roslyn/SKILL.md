@@ -1,7 +1,7 @@
 ---
 name: drn-roslyn
 description: "DRN Roslyn warnings, errors, .editorconfig severity controls, MSBuild convention inputs, code fixes, and IDE refactorings."
-last-updated: 2026-12-04
+last-updated: 2026-12-13
 difficulty: intermediate
 ---
 
@@ -48,6 +48,8 @@ These run across referencing projects independently of convention activation.
 - `DRNENTITY014`: Rejects `GetEntityId`, `ToSecure`, or `ToPlain` on fresh entities. Use injected ID utilities.
 
 ### Data Classification (`DRN.Classification`, default Error except `010` Warning)
+
+Check [identifier traceability](../../../AGENTS.md#identifier-traceability) before applying fixes. Test name collisions against both opaque and credential IDs. Never exempt an ID suffix.
 
 - `DRNCLASSIFICATION001`: Matching public readable instance properties need `[Personal]`, `[Sensitive]`, derived positive attribute, or direct `[Sensitive(false)]`.
 - `DRNCLASSIFICATION002`: `[Sensitive(false)]` applies only to eligible properties. Derived `SensitiveAttribute` cannot forward `false`.
