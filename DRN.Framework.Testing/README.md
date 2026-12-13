@@ -276,6 +276,8 @@ public async Task Isolated_Test_Run(DrnTestContext context)
 }
 ```
 
+If Docker reports that an automatically assigned host port is already in use, isolated PostgreSQL startup retries once with a fresh container. This applies only to unnamed containers with `HostPort = 0` and `Reuse = false`. Migrations run after startup succeeds.
+
 ### Rapid Prototyping (No Migrations)
 
 For rapid development where migrations are not yet created, register the target `DrnContext<TContext>` through its application

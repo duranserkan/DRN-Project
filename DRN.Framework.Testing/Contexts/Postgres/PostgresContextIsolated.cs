@@ -1,3 +1,4 @@
+using Docker.DotNet;
 using Microsoft.EntityFrameworkCore;
 using Testcontainers.PostgreSql;
 
@@ -9,6 +10,25 @@ public class PostgresContextIsolated(DrnTestContext testContext)
     private ContainerContext ContainerContext => DrnTestContext.ContainerContext;
 
     public async Task<PostgreSqlContainer> StartAsync(PostgresContainerSettings? settings = null)
+    {
+        settings ??= new PostgresContainerSettings();
+        try
+        {
+            return await StartContainerAsync(settings);
+        }
+        catch (DockerApiException ex) when (CanRetryPortBinding(settings, ex.ResponseBody))
+        {
+            // A fresh container lets Docker assign another port. The context owns both attempts.
+            return await StartContainerAsync(settings);
+        }
+    }
+
+    internal static bool CanRetryPortBinding(PostgresContainerSettings settings, string? response) =>
+        settings.HostPort == 0 && !settings.Reuse && !settings.HasContainerName &&
+        response != null && response.Contains("failed to bind host port", StringComparison.OrdinalIgnoreCase) &&
+        response.Contains("address already in use", StringComparison.OrdinalIgnoreCase);
+
+    private async Task<PostgreSqlContainer> StartContainerAsync(PostgresContainerSettings settings)
     {
         var container = PostgresContext.BuildContainer(settings);
         ContainerContext.AddContainer(container);
