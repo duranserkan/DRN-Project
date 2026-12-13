@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.DrnProgram.Configurators;
@@ -17,6 +18,10 @@ internal static class DrnApplicationCookieConfigurator
 {
     internal static void Register(IServiceCollection services)
     {
+        services.AddOptions<CookieAuthenticationOptions>(IdentityConstants.TwoFactorUserIdScheme)
+            .Configure<IServiceProvider>((cookie, provider) => ConfigureTransport(cookie, provider, "Challenge"));
+        services.AddOptions<CookieAuthenticationOptions>(IdentityConstants.TwoFactorRememberMeScheme)
+            .Configure<IServiceProvider>((cookie, provider) => ConfigureTransport(cookie, provider, "RememberClient"));
         services.AddSingleton(provider =>
         {
             if (provider.GetService<DrnPageConfigurator>()?.CookiePaths is not { } paths) return new IdentityCookiePaths();
@@ -36,8 +41,8 @@ internal static class DrnApplicationCookieConfigurator
         if (services.GetService<IAppSettings>() is { } settings)
         {
             cookie.ClaimsIssuer = settings.ApplicationName.ToPascalCase();
-            cookie.Cookie.Name = settings.GetCookieName("Identity");
         }
+        ConfigureTransport(cookie, services, "Identity");
 
         var paths = services.GetRequiredService<IdentityCookiePaths>();
         if (paths.Login.HasValue) cookie.LoginPath = paths.Login;
@@ -45,6 +50,33 @@ internal static class DrnApplicationCookieConfigurator
         if (paths.AccessDenied.HasValue) cookie.AccessDeniedPath = paths.AccessDenied;
 
         services.GetRequiredService<IOptions<DrnIdentityOptions>>().Value.ApplicationCookie.Configure?.Invoke(cookie);
+    }
+
+    private static void ConfigureTransport(CookieAuthenticationOptions cookie, IServiceProvider services, string purpose)
+    {
+        var settings = services.GetService<IAppSettings>();
+        var host = services.GetService<IHostEnvironment>();
+        if (settings != null && (purpose == "Identity" || host != null))
+            cookie.Cookie.Name = settings.GetCookieName(purpose);
+        if (host == null || (settings?.IsDevelopmentEnvironment ?? host.IsDevelopment())) return;
+        cookie.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+        cookie.CookieManager ??= new HostCookieManager(cookie);
+    }
+
+    // Forwarded prefixes can differ across requests. A __Host- cookie is only valid on the root path.
+    private sealed class HostCookieManager(CookieAuthenticationOptions configuration) : ICookieManager
+    {
+        private readonly ChunkingCookieManager _cookies = new();
+
+        private string Name(HttpContext context, string key) =>
+            context.Request.PathBase.HasValue || configuration.Cookie.Domain != null || configuration.Cookie.Path is not (null or "/") ||
+            key.StartsWith("__Host-", StringComparison.Ordinal) ? key : $"__Host-{key}";
+
+        public string? GetRequestCookie(HttpContext context, string key) => _cookies.GetRequestCookie(context, Name(context, key));
+        public void AppendResponseCookie(HttpContext context, string key, string? value, CookieOptions options) =>
+            _cookies.AppendResponseCookie(context, Name(context, key), value, options);
+        public void DeleteCookie(HttpContext context, string key, CookieOptions options) =>
+            _cookies.DeleteCookie(context, Name(context, key), options);
     }
 
     private static void PostConfigure(CookieAuthenticationOptions cookie, IServiceProvider services)

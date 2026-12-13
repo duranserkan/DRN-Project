@@ -45,7 +45,7 @@ public static class SampleModule
         //https://www.nuget.org/packages/Microsoft.AspNetCore.DataProtection.EntityFrameworkCore/
         var protection = services.AddDataProtection()
             .PersistKeysToDbContext<DrnDataProtectionContext>()
-            .SetApplicationName(settings.GetAppSpecificName("DataProtection"));
+            .SetApplicationName(settings.GetValue<string>("DataProtection:ApplicationName")?.Trim() is { Length: > 0 } name ? name : "DRN.Sample.Identity");
         var thumbprint = settings.GetValue<string>("DataProtection:CertificateThumbprint")?.Trim();
         if (!string.IsNullOrEmpty(thumbprint))
             protection.ProtectKeysWithCertificate(thumbprint);

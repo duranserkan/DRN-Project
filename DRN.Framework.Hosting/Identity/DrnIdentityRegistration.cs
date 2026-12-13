@@ -1,5 +1,6 @@
 using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Auth.Policies;
+using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.DrnProgram.Configurators;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
@@ -29,6 +30,9 @@ public static class DrnIdentityRegistration
                 "DRN Identity requires IdentityOptions.Stores.SchemaVersion >= IdentitySchemaVersions.Version3.")
             .ValidateOnStart();
         services.AddConfirmedEmailAuthentication<TUser>();
+        services.Configure<DataProtectionTokenProviderOptions>(options => options.TokenLifespan = TimeSpan.FromHours(1));
+        services.Configure<SecurityStampValidatorOptions>(options => options.ValidationInterval = TimeSpan.FromMinutes(5));
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IConfirmedEmailTicketValidator<TUser>, IdentitySessionValidator<TUser>>());
         services.AddDrnIdentityMfaPolicies();
         DrnApplicationCookieConfigurator.Register(services);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAuthorizationHandler, RequireMfaHandler>());
@@ -50,6 +54,13 @@ public static class DrnIdentityRegistration
         where TUser : class, new() where TSignInManager : DrnSignInManager<TUser>
     {
         services.AddAntiforgery();
+        if (!services.Any(service => service.ServiceType == typeof(IdentityStorageCheck<TUser>)))
+        {
+            services.AddSingleton<IdentityStorageCheck<TUser>>();
+            services.AddSingleton<IDrnStartupCheck>(provider => provider.GetRequiredService<IdentityStorageCheck<TUser>>());
+            services.AddHostedService(provider => provider.GetRequiredService<IdentityStorageCheck<TUser>>());
+        }
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IAuthorizationHandler, PendingMfaHandler>());
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<DrnAuthenticatorTokenProvider<TUser>>();
         services.AddIdentityApiEndpoints<TUser>(options =>

@@ -3,6 +3,7 @@ using System.Security.Claims;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Hosting.Logging;
+using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
@@ -16,6 +17,7 @@ namespace Sample.Hosted.Pages.User;
 
 [AllowAnonymous]
 [IdentityLoginPage]
+[IdentityRequest]
 public class LoginModel(
     SignInManager<SampleUser> signInManager,
     UserManager<SampleUser> userManager,
@@ -47,7 +49,10 @@ public class LoginModel(
 
         var user = await userManager.FindByEmailAsync(Input.Email);
         if (user == null)
+        {
+            IdentityApiHelper.PerformMissingAccountCheck(HttpContext);
             return await FailLoginAsync(user: null, PrimaryFactorStage, "unknown_account");
+        }
 
         if (!await signInManager.CanSignInAsync(user))
             return await HandleDisallowedSignInAsync(user);
@@ -57,8 +62,6 @@ public class LoginModel(
             return await BeginAuthenticatorSetupAsync(user);
 
         var result = await signInManager.PasswordSignInAsync(user, Input.Password, Input.RememberMe, lockoutOnFailure: true);
-        if (result.IsLockedOut)
-            return RedirectToPage(Get.Page.User.Lockout);
         if (result.Succeeded)
             return await CompletePasswordLoginAsync(user, enforceMfa);
         if (!result.RequiresTwoFactor)
@@ -73,8 +76,6 @@ public class LoginModel(
     private async Task<IActionResult> BeginAuthenticatorSetupAsync(SampleUser user)
     {
         var passwordCheck = await signInManager.CheckPasswordSignInAsync(user, Input.Password, lockoutOnFailure: true);
-        if (passwordCheck.IsLockedOut)
-            return RedirectToPage(Get.Page.User.Lockout);
         if (!passwordCheck.Succeeded)
             return await FailLoginAsync(user, passwordCheck);
 
@@ -108,7 +109,7 @@ public class LoginModel(
     private async Task<IActionResult> HandleDisallowedSignInAsync(SampleUser user)
     {
         if (await userManager.IsLockedOutAsync(user))
-            return await RedirectToLockoutAsync(user);
+            return await ReportLockoutAsync(user);
 
         var passwordValid = await userManager.CheckPasswordAsync(user, Input.Password);
         if (!passwordValid)
@@ -163,7 +164,7 @@ public class LoginModel(
         {
             var failed = await userManager.AccessFailedAsync(user);
             if (failed.Succeeded && await userManager.IsLockedOutAsync(user))
-                return await RedirectToLockoutAsync(user);
+                return await ReportLockoutAsync(user);
         }
 
         return await FailLoginAsync(user, PrimaryFactorStage, "invalid_credentials");
@@ -182,11 +183,11 @@ public class LoginModel(
         return ReturnInvalidAttempt();
     }
 
-    private async Task<IActionResult> RedirectToLockoutAsync(SampleUser user)
+    private async Task<IActionResult> ReportLockoutAsync(SampleUser user)
     {
         await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityAccountLockedOut,
             "locked_out", "account_locked_out", LogLevel.Warning, HttpContext);
-        return RedirectToPage(Get.Page.User.Lockout);
+        return ReturnInvalidAttempt();
     }
 
     private PageResult ReturnInvalidAttempt()
@@ -199,8 +200,6 @@ public class LoginModel(
 
 public class LoginInput
 {
-    // Preserve the form reader's existing 4 MiB limit for accounts registered with longer passwords.
-    private const int MaxPasswordLength = 4 * 1024 * 1024;
     public string? ReturnUrl { get; set; }
 
     [Required]
@@ -210,7 +209,7 @@ public class LoginInput
 
     [Required]
     [DataType(DataType.Password)]
-    [StringLength(MaxPasswordLength)]
+    [StringLength(IdentityPasswordRecovery.MaxNewPasswordLength)]
     [Sensitive]
     public string Password { get; init; } = string.Empty;
 

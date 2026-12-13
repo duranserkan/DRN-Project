@@ -206,6 +206,7 @@ public class MfaRevocationTests
 
     [Theory]
     [DataInline("administrative", true)]
+    [DataInline("lockout", false)]
     [DataInline("unconfirm-email", false)]
     [DataInline("enable-factor", true)]
     [DataInline("disable-factor", true)]
@@ -263,6 +264,12 @@ public class MfaRevocationTests
 
         switch (operation)
         {
+            case "lockout":
+                (await manager.SetLockoutEndDateAsync(user, DateTimeOffset.UtcNow.AddMinutes(5))).Succeeded.Should().BeTrue();
+                (await AccessStatusAsync(client, access)).Should().Be(HttpStatusCode.Unauthorized);
+                (await RefreshStatusAsync(client, refresh)).Should().Be(HttpStatusCode.Unauthorized);
+                (await CookieAcceptedAsync(application.Services, principal, issuedAt)).Should().BeFalse();
+                return;
             case "unconfirm-email":
                 var cookie = application.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>()
                     .Get(IdentityConstants.ApplicationScheme);
@@ -310,15 +317,14 @@ public class MfaRevocationTests
         stampChanged.Should().Be(rotatesStamp);
         (await RefreshStatusAsync(client, refresh)).Should().Be(rotatesStamp ? HttpStatusCode.Unauthorized : HttpStatusCode.OK);
 
-        // Cookie validation is strictly after the configured interval, not at its exact boundary.
+        // DRN checks the existing account on every request, even before Identity rebuilds claims.
         clock.UtcNow = issuedAt + interval;
-        (await CookieAcceptedAsync(application.Services, principal, issuedAt)).Should().BeTrue();
+        (await CookieAcceptedAsync(application.Services, principal, issuedAt)).Should().Be(!rotatesStamp);
         clock.UtcNow = clock.UtcNow.AddTicks(1);
         (await CookieAcceptedAsync(application.Services, principal, issuedAt)).Should().Be(!rotatesStamp);
 
-        // A stamp change alone does not revoke an already-issued opaque bearer access token.
         clock.UtcNow = accessExpires.AddSeconds(-1);
-        (await AccessStatusAsync(client, access)).Should().Be(HttpStatusCode.OK);
+        (await AccessStatusAsync(client, access)).Should().Be(rotatesStamp ? HttpStatusCode.Unauthorized : HttpStatusCode.OK);
         clock.UtcNow = accessExpires;
         (await AccessStatusAsync(client, access)).Should().Be(HttpStatusCode.Unauthorized);
         clock.UtcNow = refreshExpires;

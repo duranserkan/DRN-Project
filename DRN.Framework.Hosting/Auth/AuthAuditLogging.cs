@@ -141,7 +141,7 @@ public static class AuthAuditLogging
         }
     }
 
-    private static string? ExtractSubject(ClaimsPrincipal? principal, AuthenticationClaimConfig? claimConfig)
+    internal static string? ExtractSubject(ClaimsPrincipal? principal, AuthenticationClaimConfig? claimConfig)
     {
         if (principal == null)
             return null;

@@ -1,7 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Logging;
-using DRN.Framework.Hosting.Middlewares;
+using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Identity;
@@ -14,7 +14,7 @@ namespace DRN.Framework.Hosting.Identity;
 
 /// <summary>Razor Page for completing a pending Identity sign-in with an authenticator or recovery code.</summary>
 [Authorize(IdentityMfaPolicy.Challenge)]
-[SensitiveRequestBody]
+[IdentityRequest]
 [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
 public abstract class LoginWith2FaPageModel<TUser>(SignInManager<TUser> signInManager) : PageModel where TUser : class
 {

@@ -54,7 +54,7 @@ public class IdentityEndpointsIntegrationTests
         var controller = ActivatorUtilities.CreateInstance<SampleIdentityRegisterController>(scope.ServiceProvider);
         controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = scope.ServiceProvider } };
 
-        var result = await controller.ConfirmEmail(user.Id, WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(code)), destination.EmailAddress);
+        var result = await controller.ApplyConfirmation(user.Id, WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(code)), destination.EmailAddress);
 
         result.Should().BeOfType<UnauthorizedHttpResult>();
         (await scope.ServiceProvider.GetRequiredService<SampleIdentityContext>().SaveChangesAsync()).Should().Be(0);
@@ -236,7 +236,8 @@ public class IdentityEndpointsIntegrationTests
 
         var first = await CreateLinkAsync();
         var second = await CreateLinkAsync();
-        var responses = await Task.WhenAll(client.GetAsync(first.Link), client.GetAsync(second.Link));
+        using var peer = application.CreateClient();
+        var responses = await Task.WhenAll(PageTestHelper.ConfirmEmailAsync(client, first.Link), PageTestHelper.ConfirmEmailAsync(peer, second.Link));
         using var firstResponse = responses[0];
         using var secondResponse = responses[1];
         arrivals.Should().Be(2);

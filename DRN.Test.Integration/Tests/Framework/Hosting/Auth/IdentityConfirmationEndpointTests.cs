@@ -56,7 +56,7 @@ public class IdentityConfirmationEndpointTests
         var token = await users.GenerateEmailConfirmationTokenAsync(pending);
         var code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token));
         var confirmPath = pathBase + "/" + Get.Endpoint.User.Identity.RegisterController.ConfirmEmail.RoutePattern!.TrimStart('/');
-        using var expired = await client.GetAsync($"{confirmPath}?userId={pending.Id}&code={code}");
+        using var expired = await PageTestHelper.ConfirmEmailAsync(client, $"{confirmPath}?userId={pending.Id}&code={code}", browser: true);
         expired.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         var resendPath = pathBase + Get.Page.User.ResendConfirmationEmail;
         (await expired.Content.ReadAsStringAsync()).Should().Contain($"href=\"{resendPath}\"");
@@ -128,9 +128,7 @@ public class IdentityConfirmationEndpointTests
                      ($"?userId={unknownUser}&code=unused-code&changedEmail=probe%40example.com", HttpStatusCode.Unauthorized, false)
                  })
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, route + query);
-            request.Headers.Accept.ParseAdd("text/html");
-            using var response = await client.SendAsync(request);
+            using var response = await PageTestHelper.ConfirmEmailAsync(client, route + query, browser: true);
             response.StatusCode.Should().Be(status);
             response.Headers.CacheControl!.NoStore.Should().BeTrue();
             response.Headers.GetValues("Referrer-Policy").Should().Equal("no-referrer");

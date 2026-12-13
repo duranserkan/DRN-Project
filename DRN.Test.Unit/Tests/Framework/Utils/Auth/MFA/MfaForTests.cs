@@ -8,6 +8,20 @@ public class MfaForTests
 {
     [Theory]
     [DataInlineUnit]
+    public void Mixed_Accounts_Should_Not_Offer_Mfa_Renewal(DrnTestContextUnit context)
+    {
+        var principal = new ClaimsPrincipal(new[]
+        {
+            new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "first")], "cookie"),
+            new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "second")], "bearer")
+        });
+        ScopeContext.InitializeForTest(context, scopedUser: ScopedUser.FromClaimsPrincipal(principal));
+        MfaFor.MfaCompleted.Should().BeFalse();
+        MfaFor.MfaRenewalRequired.Should().BeFalse();
+    }
+
+    [Theory]
+    [DataInlineUnit]
     public void Exempt_User_Should_Not_Require_Renewal(DrnTestContextUnit context)
     {
         var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "user-1")], "CustomApiKey"));

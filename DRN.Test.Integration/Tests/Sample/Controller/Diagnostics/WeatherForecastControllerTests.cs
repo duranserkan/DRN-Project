@@ -1,6 +1,7 @@
 using DRN.Framework.Hosting.Nexus;
 using DRN.Framework.Utils.Models.Sample;
 using DRN.Nexus.Hosted;
+using DRN.Test.Integration.Tests.Sample.Controller.Helpers;
 
 namespace DRN.Test.Integration.Tests.Sample.Controller.Diagnostics;
 
@@ -19,6 +20,9 @@ public class WeatherForecastControllerTests
         context.FlurlHttpTest.ForCallsTo(urlPattern).RespondWithJson(sampleForecasts);
 
         var nexusWeatherEndpoint = Get.Endpoint.Diagnostics.WeatherForecast.GetNexusWeatherForecasts.RoutePattern;
+        using var denied = await client.GetAsync(nexusWeatherEndpoint);
+        denied.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        await AuthenticationHelper<SampleProgram>.AuthenticateClientAsync(client);
         var nexusForecasts = await client.GetFromJsonAsync<WeatherForecast[]>(nexusWeatherEndpoint);
         nexusForecasts.Should().BeEquivalentTo(sampleForecasts);
 
@@ -47,6 +51,7 @@ public class WeatherForecastControllerTests
         sampleForecasts.Length.Should().BePositive();
 
         var nexusWeatherEndpoint = Get.Endpoint.Diagnostics.WeatherForecast.GetNexusWeatherForecasts.RoutePattern;
+        await AuthenticationHelper<SampleProgram>.AuthenticateClientAsync(sampleClient);
         var nexusForecasts = await sampleClient.GetFromJsonAsync<WeatherForecast[]>(nexusWeatherEndpoint);
 
         nexusForecasts.Should().NotBeNull();

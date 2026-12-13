@@ -5,7 +5,7 @@ using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Hosting.Logging;
-using DRN.Framework.Hosting.Middlewares;
+using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.BearerToken;
@@ -29,6 +29,8 @@ internal static class IdentityLoginDefaults
 
 [ApiController]
 [AllowAnonymous]
+[IdentityRequest]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where TUser : class
 {
     private SignInManager<TUser> SignInManager => HttpContext.RequestServices.GetRequiredService<SignInManager<TUser>>();
@@ -38,7 +40,6 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
     private AuthenticationClaimConfig ClaimConfig => HttpContext.RequestServices.GetService<AuthenticationClaimConfig>() ?? AuthenticationClaimConfig.Default;
 
     [HttpPost(nameof(Login))]
-    [SensitiveRequestBody]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(AccessTokenResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
@@ -46,6 +47,9 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
     {
         if (!ModelState.IsValid)
             return TypedResults.ValidationProblem(new ValidationProblemDetails(ModelState).Errors);
+
+        if (login.Password is not { Length: > 0 and <= IdentityPasswordRecovery.MaxNewPasswordLength })
+            return InvalidLogin();
 
         var signInManager = SignInManager;
         var useCookieScheme = useCookies == true || useSessionCookies == true;
@@ -61,6 +65,7 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
         var user = await FindAccountAsync(signInManager.UserManager, login.Email, isMfaEnforced);
         if (user == null)
         {
+            IdentityApiHelper.PerformMissingAccountCheck(HttpContext);
             await signInManager.LogSignInFailureAsync(user: null, IdentityLoginDefaults.PrimaryFactorStage, "unknown_account", HttpContext);
             return InvalidLogin();
         }
@@ -68,7 +73,7 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
         if (isMfaEnforced && await CheckMfaRequirementsAsync(signInManager, user, login.Password, useCookieScheme) is { } response)
             return response;
 
-        var result = await signInManager.PasswordSignInAsync(user, login.Password, isPersistent, lockoutOnFailure: true);
+        var result = await DrnSignInManager<TUser>.BeginInlineLoginAsync(HttpContext, signInManager, user, login.Password, isPersistent);
         if (result.RequiresTwoFactor)
         {
             signInManager.AuthenticationScheme = targetScheme;
@@ -139,7 +144,6 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
         }
         else
         {
-            await SignOutPendingTwoFactorAsync();
             var missing = string.IsNullOrEmpty(login.TwoFactorRecoveryCode);
             await manager.LogSignInFailureAsync(user, missing ? "TwoFactor" : "RecoveryCode",
                 missing ? "missing_second_factor" : "invalid_credentials", HttpContext);
@@ -147,7 +151,6 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
         }
 
         if (result.Succeeded) return TypedResults.Empty;
-        await SignOutPendingTwoFactorAsync();
         if (manager is not DrnSignInManager<TUser>)
             await manager.LogSignInResultFailureAsync(user, stage, result, HttpContext);
         return InvalidLogin();
@@ -160,12 +163,6 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
     {
         var schemes = HttpContext.RequestServices?.GetService<IAuthenticationSchemeProvider>();
         return schemes == null || await schemes.GetSchemeAsync(IdentityConstants.ApplicationScheme) != null;
-    }
-
-    private async Task SignOutPendingTwoFactorAsync()
-    {
-        if (HttpContext.RequestServices?.GetService<IAuthenticationService>() is { } authenticationService)
-            await authenticationService.SignOutAsync(HttpContext, IdentityConstants.TwoFactorUserIdScheme, properties: null);
     }
 
     private async Task<IResult> SignInForMfaSetupAsync(SignInManager<TUser> signInManager, TUser user, string password, bool useCookieScheme)
@@ -198,6 +195,11 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
 
     private async Task<IResult> IssueSetupBearerTokenAsync(SignInManager<TUser> signInManager, TUser user, DateTimeOffset expiresUtc)
     {
+        // Provision before issuing a bearer ticket. Unlike a cookie it cannot be renewed in place on first use.
+        if (signInManager is DrnSignInManager<TUser> &&
+            !(await IdentityAuthenticatorSetup.GetOrCreateKeyAsync(HttpContext, signInManager, user, issuingBearer: true)).Result.Succeeded)
+            return TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
         var principal = await signInManager.CreateUserPrincipalAsync(user);
         if (principal.Identity is not ClaimsIdentity identity)
             throw new InvalidOperationException("The user principal must contain a claims identity.");
@@ -234,8 +236,6 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
             ? null
             : refreshTokenProtector.Unprotect(refreshRequest.RefreshToken);
 
-        // MFA-02: Stamp changes reject the next refresh; existing access tokens expire independently.
-        // Cookie interval and recovery-operation boundaries are documented/tested in MfaRevocationTests.
         // Reject the /refresh attempt with a 401 if the token expired or the security stamp validation fails
         if (refreshTicket?.Properties.ExpiresUtc is not { } expiresUtc ||
             TimeProvider.GetUtcNow() >= expiresUtc ||
@@ -247,9 +247,12 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
             return TypedResults.Challenge();
         }
 
-        // Apply the same email, phone and account confirmation rules as sign-in.
+        // Refresh checks the stamp and lockout even in standalone hosts without the built-in session validator.
         if (!await signInManager.CanSignInAsync(user) ||
-            !await ConfirmedEmailAuthentication.IsTicketCurrentAsync(HttpContext.RequestServices, user, refreshTicket.Principal))
+            (signInManager.UserManager.SupportsUserLockout && await signInManager.UserManager.IsLockedOutAsync(user)) ||
+            !await ConfirmedEmailAuthentication.IsTicketCurrentAsync(
+                HttpContext.RequestServices.GetServices<IConfirmedEmailTicketValidator<TUser>>()
+                    .Where(validator => validator is not IdentitySessionValidator<TUser>), user, refreshTicket.Principal))
         {
             await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation, "rejected", "refresh_not_allowed", LogLevel.Warning, HttpContext);
             return TypedResults.Challenge();

@@ -44,8 +44,7 @@ public class DeveloperToolsAuthorizationTests
     private static async Task VerifyDeveloperToolsAsync(DrnTestContext context, string environment, string pathBase,
         string? grant, bool swaggerAllowed, bool testPagesAllowed, string? previewScheme = null)
     {
-        context.AddToConfiguration("Environment", environment);
-        context.AddToConfiguration("AllowedHosts", "localhost");
+        var configureServices = PageTestHelper.ConfigureSampleEnvironment(context, environment);
         // Keep the multi-request authorization flow independent of token-bucket quotas.
         context.AddToConfiguration("DrnAppFeatures:DrnRateLimit:Disabled", "true");
         var output = TestContext.Current.TestOutputHelper;
@@ -53,7 +52,7 @@ public class DeveloperToolsAuthorizationTests
         var application = context.ApplicationContext.CreateApplicationCore<SampleProgram>(output, builder =>
             builder.ConfigureServices(services =>
             {
-                PageTestHelper.AddStubEmailSender(services);
+                configureServices(services);
                 services.AddSingleton<IStartupFilter>(new PathBaseStartupFilter(pathBase));
                 services.PostConfigure<DrnPageOptions>(options => options.FaviconUrl = "~/images/test-icon.svg");
                 if (previewScheme != null)
@@ -203,10 +202,10 @@ public class DeveloperToolsAuthorizationTests
                 using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
                 document.RootElement.GetProperty("security")[0].GetProperty("bearer").GetArrayLength().Should().Be(0);
                 var paths = document.RootElement.GetProperty("paths");
-                foreach (var anonymousPath in new[] { "/Api/Sample/Private/anonymous", "/Api/Diagnostics/WeatherForecast/Nexus" })
+                foreach (var anonymousPath in new[] { "/Api/Sample/Private/anonymous", "/Api/Diagnostics/WeatherForecast" })
                     paths.GetProperty(anonymousPath).GetProperty("get").GetProperty("security").GetArrayLength().Should().Be(0);
-                paths.GetProperty("/Api/Sample/Private").GetProperty("get")
-                    .TryGetProperty("security", out _).Should().BeFalse();
+                foreach (var protectedPath in new[] { "/Api/Sample/Private", "/Api/Diagnostics/WeatherForecast/Nexus", "/Api/Diagnostics/NexusStatus" })
+                    paths.GetProperty(protectedPath).GetProperty("get").TryGetProperty("security", out _).Should().BeFalse();
             }
             if (allowed) continue;
 

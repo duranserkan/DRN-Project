@@ -6,6 +6,7 @@ using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.SharedKernel.Enums;
+using DRN.Framework.Utils.Auth;
 using MailKit.Security;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
@@ -21,6 +22,66 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 
 public class SmtpEmailDeliveryTests
 {
+    [Theory]
+    [DataInlineUnit(DrnAppFeatures.DefaultSeedKey)]
+    [DataInlineUnit(DrnAppFeatures.SampleSeedKey)]
+    [DataInlineUnit("weak")]
+    public async Task Standalone_Identity_Should_Reject_Public_Or_Weak_Seeds(string seed)
+    {
+        var services = new ServiceCollection().AddOptions();
+        services.AddSingleton<IAppSecuritySettings>(new AppSecuritySettings(new DrnAppFeatures { SeedKey = seed }));
+        await using var provider = services.BuildServiceProvider();
+        var check = new IdentityStorageCheck<IdentityUser>(provider);
+        Func<Task> validate = () => check.ValidateAsync(TestContext.Current.CancellationToken);
+        var failure = await validate.Should().ThrowAsync<ConfigurationException>().WithMessage("*private*seed*");
+        failure.Which.Message.Should().NotContain(seed);
+    }
+
+    [Fact]
+    public async Task Unknown_Recovery_Address_Should_Skip_Delivery_Without_A_Warning()
+    {
+        using var users = IdentityUnitTestSupport.CreateUserManager();
+        var sender = Substitute.For<IEmailSender<SampleUser>>();
+        const string email = "unknown@example.com";
+        users.FindByEmailAsync(email).Returns((SampleUser?)null);
+        var skipped = await IdentityPasswordRecovery.DeliverCodeAsync(new DefaultHttpContext(), users, sender, email);
+        skipped.Delivered.Should().BeFalse();
+        skipped.Warning.Should().BeNull();
+        sender.ReceivedCalls().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Production_Identity_Should_Reject_Unconfigured_Key_Storage()
+    {
+        var environment = Substitute.For<IHostEnvironment>();
+        environment.EnvironmentName.Returns(Environments.Production);
+        var services = new ServiceCollection();
+        services.AddSingleton(environment);
+        services.AddDataProtection();
+        await using var provider = services.BuildServiceProvider();
+        var check = new IdentityStorageCheck<IdentityUser>(provider);
+        Func<Task> validate = () => check.ValidateAsync(TestContext.Current.CancellationToken);
+        await validate.Should().ThrowAsync<ConfigurationException>().WithMessage("*Data Protection*");
+    }
+
+    [Fact]
+    public async Task Storage_Validation_Should_Run_Once_Across_Both_Startup_Paths()
+    {
+        var services = new ServiceCollection();
+        var validations = 0;
+        services.AddDrnIdentityApiEndpoints<IdentityUser>();
+        services.Configure<DrnIdentityOptions>(options => options.ValidateDataProtection = _ => validations++);
+        services.AddScoped<IUserStore<IdentityUser>>(_ => Substitute.For<IIdentityAttemptStore<IdentityUser>, IStagedIdentityStore<IdentityUser>>());
+        await using var provider = services.BuildServiceProvider();
+        var check = provider.GetServices<IDrnStartupCheck>().OfType<IdentityStorageCheck<IdentityUser>>().Single();
+        var hosted = provider.GetServices<IHostedService>().OfType<IdentityStorageCheck<IdentityUser>>().Single();
+
+        await check.ValidateAsync(TestContext.Current.CancellationToken);
+        await hosted.StartAsync(TestContext.Current.CancellationToken);
+
+        validations.Should().Be(1);
+    }
+
     private static readonly string[] DistinctPrefixes = ["/Gateway", "/gateway"];
     private static readonly string[] CoalescedPrefix = ["/Gateway"];
 
@@ -529,6 +590,24 @@ public class SmtpEmailDeliveryTests
     }
 
     [Fact]
+    public void Abandoned_Registration_Should_Release_Exactly_One_Slot()
+    {
+        var queue = new RegistrationEmailQueue();
+        using var reservation = queue.ReserveRegistration(new DefaultHttpContext());
+        var other = new DefaultHttpContext();
+        for (var i = 1; i < 128; i++)
+        {
+            other.Connection.RemoteIpAddress = System.Net.IPAddress.Parse($"192.0.2.{i}");
+            queue.TryEnqueue<IdentityUser>(other, $"pending-{i}@example.test", null).Should().BeTrue();
+        }
+        queue.TryEnqueue<IdentityUser>(other, "last@example.test", null).Should().BeFalse();
+        reservation.Dispose();
+        reservation.Dispose();
+        queue.TryEnqueue<IdentityUser>(other, "last@example.test", null).Should().BeTrue();
+        queue.ReserveCaller(other).Should().Be(IdentityEmailAdmission.QueueUnavailable);
+    }
+
+    [Fact]
     public void Rejected_Direct_Enqueue_Should_Not_Consume_Caller_Quota()
     {
         var queue = new RegistrationEmailQueue();
@@ -545,14 +624,39 @@ public class SmtpEmailDeliveryTests
     }
 
     [Fact]
-    public async Task Reserved_Submissions_Should_Consume_The_Caller_Window_Even_Without_Mail()
+    public void Recipient_Cooldown_Should_Outlive_1024_Other_Deliveries_Until_Expiry()
+    {
+        var clock = new DRN.Test.Utils.Testing.TestTimeProvider();
+        var queue = new RegistrationEmailQueue(clock: clock);
+        var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
+        var http = new DefaultHttpContext();
+        for (var i = 0; i <= 1024; i++)
+            queue.MarkDelivered(new RegistrationEmailKey(typeof(IdentityUser), http.Request.Host, null, null, $"USER-{i}@EXAMPLE.TEST", false));
+
+        const string email = "user-0@example.test";
+        queue.TryEnqueue<IdentityUser>(http, email, endpoint, null, null, out var suppressed).Should().BeTrue();
+        suppressed.Should().BeTrue();
+        clock.Advance(TimeSpan.FromMinutes(1));
+        queue.TryEnqueue<IdentityUser>(http, email, endpoint, null, null, out suppressed).Should().BeTrue();
+        suppressed.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Bounded_Caller_Tracking_Should_Preserve_Active_Limits_And_Bound_Overflow()
     {
         var clock = new DRN.Test.Utils.Testing.TestTimeProvider();
         var queue = new RegistrationEmailQueue(clock: clock);
         var http = new DefaultHttpContext();
         var log = Substitute.For<IScopedLog>();
         http.Features.Set(log);
-        for (var i = 0; i < 1024; i++)
+        var first = System.Net.IPAddress.Parse("10.0.0.0");
+        http.Connection.RemoteIpAddress = first;
+        for (var i = 0; i < 5; i++)
+        {
+            using var reservation = queue.ReserveRegistration(http);
+            reservation.Suppressed.Should().BeFalse();
+        }
+        for (var i = 1; i < 1024; i++)
         {
             http.Connection.RemoteIpAddress = System.Net.IPAddress.Parse($"10.0.{i / 256}.{i % 256}");
             queue.ReserveCaller(http).Should().Be(IdentityEmailAdmission.Acknowledged);
@@ -560,9 +664,23 @@ public class SmtpEmailDeliveryTests
         http.Connection.RemoteIpAddress = System.Net.IPAddress.Loopback;
         queue.ReserveCaller(http).Should().Be(IdentityEmailAdmission.Acknowledged);
         queue.TryEnqueue<IdentityUser>(http, "pending@example.test", null).Should().BeTrue();
-        log.Received(1).Add("IdentityMailSuppressionReason", "CallerWindowFull");
+        for (var i = 1; i < 5; i++)
+        {
+            http.Connection.RemoteIpAddress = System.Net.IPAddress.Parse($"192.0.2.{i}");
+            using var reservation = queue.ReserveRegistration(http);
+            reservation.Suppressed.Should().BeFalse();
+        }
+        http.Connection.RemoteIpAddress = System.Net.IPAddress.Parse("192.0.2.5");
+        using var overflow = queue.ReserveRegistration(http);
+        overflow.Suppressed.Should().BeTrue();
+        http.Connection.RemoteIpAddress = first;
+        using var returning = queue.ReserveRegistration(http);
+        returning.Suppressed.Should().BeTrue();
+        log.Received(2).Add("IdentityMailSuppressionReason", "CallerLimit");
 
         clock.Advance(TimeSpan.FromMinutes(1));
+        using var renewed = queue.ReserveRegistration(http);
+        renewed.Suppressed.Should().BeFalse();
         var confirmation = new ApiEndpoint(typeof(object), "ConfirmEmail");
         http.Request.RouteValues["tenant"] = "east";
         http.Request.RouteValues["action"] = "confirm";
@@ -576,7 +694,7 @@ public class SmtpEmailDeliveryTests
         queue.Requests.Complete();
         var keys = new List<RegistrationEmailKey>();
         await queue.Requests.RunAsync((request, _) => { keys.Add(request.Key); return Task.CompletedTask; }, Timeout.InfiniteTimeSpan);
-        keys.Select(key => (key.Tenant, key.IsRecovery)).Should().Equal(("?TENANT=east", false), ("?TENANT=east", true), ("?TENANT=west", true));
+        keys.Select(key => (key.Tenant, key.IsRecovery)).Should().Equal(((string?)null, true), ("?TENANT=east", false), ("?TENANT=east", true), ("?TENANT=west", true));
     }
 
     [Theory]

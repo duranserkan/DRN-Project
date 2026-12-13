@@ -33,8 +33,8 @@ public class LoginPageTests
         sender.SendConfirmationLinkAsync(Arg.Any<SampleUser>(), Arg.Any<string>(), Arg.Any<string>())
             .Returns(call =>
             {
-                if (!firstAttempt.TrySetResult()) retryLink.TrySetResult(call.ArgAt<string>(2));
-                else if (failFirstDelivery) return Task.FromException(new IOException("Delivery unavailable"));
+                if (firstAttempt.TrySetResult() && failFirstDelivery) return Task.FromException(new IOException("Delivery unavailable"));
+                retryLink.TrySetResult(call.ArgAt<string>(2));
                 return Task.CompletedTask;
             });
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
@@ -71,9 +71,10 @@ public class LoginPageTests
             new ResendConfirmationEmailRequest { Email = credentials.EmailAddress });
         retry.StatusCode.Should().Be(HttpStatusCode.OK);
         var deliveredLink = await retryLink.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        await sender.Received(2).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
         var link = new Uri(WebUtility.HtmlDecode(deliveredLink));
-        using var confirmed = await client.GetAsync(link.PathAndQuery);
+        using var confirmed = await PageTestHelper.ConfirmEmailAsync(client, link.PathAndQuery);
+        await PageTestHelper.DrainRegistrationEmailWorkerAsync(application.Services);
+        await sender.Received(failFirstDelivery ? 2 : 1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
         confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
         confirmed.Content.Headers.ContentType!.MediaType.Should().Be("text/plain");
         (await confirmed.Content.ReadAsStringAsync()).Should().Be("Thank you for confirming your email.");
@@ -278,8 +279,8 @@ public class LoginPageTests
             ["__RequestVerificationToken"] = token
         });
         using var lockedOutResponse = await client.PostAsync(Get.Page.User.Login, lockedOutForm);
-        lockedOutResponse.StatusCode.Should().Be(HttpStatusCode.SeeOther);
-        lockedOutResponse.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Lockout);
+        lockedOutResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await lockedOutResponse.Content.ReadAsStringAsync()).Should().Contain("Invalid login attempt.");
     }
 
     [Theory]

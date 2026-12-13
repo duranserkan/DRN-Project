@@ -47,7 +47,7 @@
                 <!-- Add more links here if needed -->
             </ul>
             <ul class="navbar-nav ms-auto">
-                @if (ScopeContext.Authenticated)
+                @if (ScopeContext.MFACompleted)
                 {
                     <li class="nav-item dropdown">
                         <button class="nav-link dropdown-toggle" id="navbarDropdown" data-bs-toggle="dropdown" aria-expanded="false">

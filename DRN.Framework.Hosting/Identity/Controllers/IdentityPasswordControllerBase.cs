@@ -1,6 +1,7 @@
 // This file is licensed to you under the MIT license.
 
 using DRN.Framework.Hosting.Identity.Services;
+using DRN.Framework.Hosting.RateLimiting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
@@ -9,6 +10,8 @@ namespace DRN.Framework.Hosting.Identity.Controllers;
 
 /// <summary>Provides the anonymous password recovery actions.</summary>
 [ApiController]
+[IdentityRequest]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public abstract class IdentityPasswordControllerBase<TUser> : ControllerBase
     where TUser : class
 {

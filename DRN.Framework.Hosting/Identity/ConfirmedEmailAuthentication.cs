@@ -1,7 +1,10 @@
+using System.Globalization;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using DRN.Framework.Hosting.Auth;
+using DRN.Framework.Hosting.Logging;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Authentication;
@@ -18,11 +21,23 @@ public interface IConfirmedEmailTicketValidator<TUser> where TUser : class
     Task<bool> IsCurrentAsync(TUser user, ClaimsPrincipal principal);
 }
 
+internal sealed class IdentitySessionValidator<TUser>(UserManager<TUser> users) : IConfirmedEmailTicketValidator<TUser> where TUser : class
+{
+    public async Task<bool> IsCurrentAsync(TUser user, ClaimsPrincipal principal)
+    {
+        if (users.SupportsUserLockout && await users.IsLockedOutAsync(user)) return false;
+        if (!users.SupportsUserSecurityStamp) return true;
+        var stamp = principal.FindFirstValue(users.Options.ClaimsIdentity.SecurityStampClaimType);
+        return !string.IsNullOrEmpty(stamp) && stamp == await users.GetSecurityStampAsync(user);
+    }
+}
+
 public static class ConfirmedEmailAuthentication
 {
     /// <summary>Require confirmed email for sign-in and previously issued Identity credentials.</summary>
     public static IServiceCollection AddConfirmedEmailAuthentication<TUser>(this IServiceCollection services) where TUser : class
     {
+        IdentityApplicationCookieEvents.ValidateHandlerContract();
         ApplicationCookieStampValidator.Register(services);
         services.AddOptions<IdentityOptions>()
             .Configure(options => options.SignIn.RequireConfirmedEmail = true)
@@ -176,6 +191,17 @@ internal sealed class ApplicationCookieStampValidator(
 
 internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEvents
 {
+    private const string SessionStart = ".drn.session-start";
+
+    internal static void ValidateHandlerContract()
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var handler = typeof(CookieAuthenticationHandler);
+        if (handler.GetMethod("RequestRefresh", flags, [typeof(AuthenticationTicket), typeof(ClaimsPrincipal)])?.ReturnType != typeof(void) ||
+            handler.GetMethod("HandleSignOutAsync", flags, [typeof(AuthenticationProperties)])?.ReturnType != typeof(Task))
+            throw new InvalidOperationException("This ASP.NET Core cookie handler is incompatible with DRN Identity ticket renewal.");
+    }
+
     private static readonly object DeferredSlidingRenewalKey = new();
     private static readonly object ExplicitCookieWriteKey = new();
     private static readonly object SlidingCheckRanKey = new();
@@ -244,8 +270,21 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
         return wrapped;
     }
 
+    internal static void RecordSessionStart(AuthenticationProperties properties, TimeProvider clock)
+    {
+        var start = properties.IssuedUtc ?? clock.GetUtcNow();
+        properties.Items.TryAdd(SessionStart, start.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture));
+    }
+
+    private bool SessionExpired(AuthenticationProperties properties, CookieAuthenticationOptions options) =>
+        EnforceFixedMfaDeadline && (!properties.Items.TryGetValue(SessionStart, out var start) ||
+            !long.TryParse(start, CultureInfo.InvariantCulture, out var seconds) ||
+            seconds <= (options.TimeProvider ?? TimeProvider.System).GetUtcNow().AddHours(-24).ToUnixTimeSeconds());
+
     public override Task SigningIn(CookieSigningInContext context)
     {
+        if (EnforceFixedMfaDeadline)
+            RecordSessionStart(context.Properties, context.Options.TimeProvider ?? TimeProvider.System);
         if (ValidateConfirmedEmailAsync != null)
             context.HttpContext.Items[ExplicitCookieWriteKey] = true;
         return base.SigningIn(context);
@@ -264,6 +303,11 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
         http.Items.Remove(DeferredSlidingRenewalKey);
         http.Items.Remove(ExplicitCookieWriteKey);
         http.Items[SlidingCheckRanKey] = true;
+        if (SessionExpired(context.Properties, context.Options))
+        {
+            context.ShouldRenew = false;
+            return;
+        }
         CaptureIssuedPrincipal?.Invoke(context);
         var issuedProperties = ValidateConfirmedEmailAsync != null ? context.Properties.Clone() : null;
         await base.CheckSlidingExpiration(context);
@@ -290,6 +334,12 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
         var issued = context.Properties.IssuedUtc;
         try
         {
+            if (SessionExpired(context.Properties, context.Options))
+            {
+                context.RejectPrincipal();
+                context.ShouldRenew = false;
+                return;
+            }
             await base.ValidatePrincipal(context);
             if (claims != null && context.Principal is { } validated &&
                 (pendingState == null || pendingState != PendingState(validated) ||
@@ -439,13 +489,13 @@ internal sealed class IssuedCookie<TUser> where TUser : class
         var services = context.HttpContext.RequestServices;
         var users = services.GetRequiredService<UserManager<TUser>>();
         var user = await users.GetUserAsync(principal);
-        if (user == null || !await users.IsEmailConfirmedAsync(user))
-            return false;
-
         var cookie = context.HttpContext.Features.Get<IssuedCookie<TUser>>();
-        return cookie != null
+        var accepted = user != null && await users.IsEmailConfirmedAsync(user) && (cookie != null
             ? await cookie.IsCurrentAsync(users, user, principal)
-            : await ConfirmedEmailAuthentication.IsTicketCurrentAsync(services, user, principal);
+            : await ConfirmedEmailAuthentication.IsTicketCurrentAsync(services, user, principal));
+        if (!accepted)
+            await users.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation, "rejected", "cookie_rejected", LogLevel.Warning, context.HttpContext);
+        return accepted;
     }
 
     internal async Task<bool> IsCurrentAsync(UserManager<TUser> users, TUser currentUser, ClaimsPrincipal principal)
@@ -607,7 +657,11 @@ internal sealed class ConfirmedEmailHandler<TUser, THandler>(IServiceProvider se
         var user = await users.GetUserAsync(result.Principal);
         if (user == null || !await users.IsEmailConfirmedAsync(user) ||
             !await ConfirmedEmailAuthentication.IsTicketCurrentAsync(services, user, result.Principal))
+        {
+            await users.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation, "rejected", "bearer_rejected", LogLevel.Warning,
+                services.GetService<IHttpContextAccessor>()?.HttpContext);
             return AuthenticateResult.Fail("Account confirmation required.");
+        }
 
         return result;
     }

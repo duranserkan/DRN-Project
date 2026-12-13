@@ -78,6 +78,14 @@ internal sealed class IdentityAttempt<TUser, TKey>(DbContext context)
         var users = context.Set<TUser>();
         // Only the SQL template is shared across contexts using this mapping. Each transaction binds its own account ID.
         var sql = users.EntityType.GetOrAddRuntimeAnnotationValue("DRN:IdentityLockSql", BuildLockSql, context);
+        if (context.Database.IsNpgsql())
+        {
+            // Limit contention on one account without relaxing a stricter deployment timeout.
+            await context.Database.ExecuteSqlRawAsync(
+                "SELECT set_config('lock_timeout', LEAST(NULLIF(setting::int, 0), 2000)::text, true) FROM pg_settings WHERE name = 'lock_timeout'",
+                cancellationToken);
+        }
+
         if (!string.IsNullOrEmpty(sql))
         {
             // Read the latest row under the lock, even if the caller already tracked this user.

@@ -5,6 +5,7 @@ using System.Diagnostics;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
+using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Identity.Services;
 
@@ -13,6 +14,13 @@ public static class IdentityApiHelper
     // Identity's EF store permits existing addresses up to its 256-character column limit.
     public const int MaxEmailLength = 256;
     public static readonly EmailAddressAttribute EmailAddressAttribute = new();
+
+    /// <summary>Perform the configured password hashing work on a login that found no account.</summary>
+    public static void PerformMissingAccountCheck(HttpContext http)
+    {
+        var options = http.RequestServices?.GetService<IOptions<PasswordHasherOptions>>();
+        _ = new PasswordHasher<object>(options).HashPassword(new object(), http.TraceIdentifier);
+    }
 
     public static bool IsValidEmail([NotNullWhen(true)] string? email) =>
         email is { Length: > 0 and <= MaxEmailLength } && IdentityEmailAddressAttribute.HasValidFormat(email);

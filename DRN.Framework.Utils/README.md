@@ -793,10 +793,12 @@ For stronger opt-in checks, `MfaPrincipal.IsRecent(principal, config, trustedIss
 
 ### MFA Secret Protection (`IIdentityMfaSecretProtector`)
 
-`AddDrnUtils()` registers `IIdentityMfaSecretProtector`. Keep `DrnAppFeatures:SeedKey` stable across processes. Changing it makes protected keys and codes unusable.
+`AddDrnUtils()` registers `IIdentityMfaSecretProtector`. The default `ae1:` and `mac1:` formats depend on a stable `DrnAppFeatures:SeedKey`. Use a private seed that meets the configured key requirements.
+
+For independent rotation, load a fresh random seed into `DrnAppFeatures:MfaProtectionKeys:blue` from a secret provider on every instance. Set `DrnAppFeatures:ActiveMfaKeyId` to `blue` to write `ae2:blue:` authenticator keys and `mac2:blue:` recovery codes. To rotate, distribute the next key everywhere before changing the active ID. Keep old keys until all dependent credentials and backups have expired or been replaced. Never reuse an ID for a different seed. Existing records are not rewritten on read.
 
 - Use `ProtectAuthenticatorKey` and `UnprotectAuthenticatorKey` with the same user ID. Reading a malformed protected key or another user's key throws `CryptographicException`.
-- `UnprotectAuthenticatorKey` returns values without the `ae1:` prefix unchanged. The protected store reads these legacy plaintext keys without rewriting them. Migrate them separately.
+- Plaintext keys and unknown key IDs are rejected. TOTP generation and verification require at least 16 decoded bytes.
 - Use `ProtectRecoveryCodes` to protect codes of up to 64 characters. `IsProtectedRecoveryCode` checks the stored format. `FindMatchingRecoveryCodeIndex` matches a code for the specified user and skips malformed entries.
 
 Implement `IStagedIdentityStore<TUser>` only when the user manager and controller share a scoped store. Its setters stage changes and a single concurrency-checked `UpdateAsync` must commit the user and token changes together. Implement `DiscardChanges` to remove pending account and factor changes on failure or cancellation so a later save cannot commit them.

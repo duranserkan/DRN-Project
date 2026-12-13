@@ -31,7 +31,29 @@ public class IdentityMfaSecretProtectorTests
 
         protector.UnprotectAuthenticatorKey(userId, first).Should().Be(rawKey);
         protector.UnprotectAuthenticatorKey(userId, second).Should().Be(rawKey);
-        protector.UnprotectAuthenticatorKey(userId, rawKey).Should().Be(rawKey);
+        var readPlaintext = () => protector.UnprotectAuthenticatorKey(userId, rawKey);
+        readPlaintext.Should().Throw<CryptographicException>();
+    }
+
+    [Fact]
+    public void Rotation_Should_Read_Retained_Versions_And_Reject_Retired_Keys()
+    {
+        const string first = "WQ4NQf!kB7sXUS28GrHk!Km9yLVqwP64JstdR_8U1s9cuZ6jNYw0bn3QKx2x8H";
+        const string second = "6QAP6sj2Kr3Wz!tSE3W0hG347_-b3TJmPqF8mw0JZTK05wVPGvLQq3Y2jabMTm";
+        using var original = new DrnIdentityMfaSecretProtector(CreateSecuritySettings(),
+            new DrnAppFeatures { ActiveMfaKeyId = "first", MfaProtectionKeys = new() { ["first"] = first } });
+        using var rotated = new DrnIdentityMfaSecretProtector(CreateSecuritySettings(),
+            new DrnAppFeatures { ActiveMfaKeyId = "second", MfaProtectionKeys = new() { ["first"] = first, ["second"] = second } });
+        using var retired = new DrnIdentityMfaSecretProtector(CreateSecuritySettings(),
+            new DrnAppFeatures { ActiveMfaKeyId = "second", MfaProtectionKeys = new() { ["second"] = second } });
+        var key = original.ProtectAuthenticatorKey("user", "secret");
+        var codes = original.ProtectRecoveryCodes("user", ["one"]).ToArray();
+        rotated.UnprotectAuthenticatorKey("user", key).Should().Be("secret");
+        rotated.FindMatchingRecoveryCodeIndex("user", codes, "one").Should().Be(0);
+        rotated.ProtectAuthenticatorKey("user", "secret").Should().StartWith("ae2:second:");
+        retired.IsProtectedRecoveryCode(codes[0]).Should().BeFalse();
+        var readRetired = () => retired.UnprotectAuthenticatorKey("user", key);
+        readRetired.Should().Throw<CryptographicException>();
     }
 
     [Fact]

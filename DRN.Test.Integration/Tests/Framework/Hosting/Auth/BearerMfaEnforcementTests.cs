@@ -507,6 +507,7 @@ public class BearerMfaEnforcementTests
         });
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        response.Headers.Contains("Set-Cookie").Should().BeFalse();
         var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
         problem.Should().NotBeNull();
         return problem.Detail;

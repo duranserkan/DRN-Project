@@ -103,6 +103,7 @@ public partial class IdentityControllersUnitTests
         var validator = Substitute.For<IConfirmedEmailTicketValidator<SampleUser>>();
         var accepting = Substitute.For<IConfirmedEmailTicketValidator<SampleUser>>();
         accepting.IsCurrentAsync(Arg.Any<SampleUser>(), Arg.Any<ClaimsPrincipal>()).Returns(true);
+        services.ServiceCollection.AddSingleton<IConfirmedEmailTicketValidator<SampleUser>>(new IdentitySessionValidator<SampleUser>(userManager));
         services.ServiceCollection.AddSingleton(rejectingValidatorFirst ? validator : accepting);
         services.ServiceCollection.AddSingleton(rejectingValidatorFirst ? accepting : validator);
         services.ServiceCollection.AddSingleton(signInManager);
@@ -116,6 +117,8 @@ public partial class IdentityControllersUnitTests
         var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id)], IdentityConstants.BearerScheme));
         signInManager.ValidateSecurityStampAsync(Arg.Any<ClaimsPrincipal?>()).Returns(user);
         signInManager.CanSignInAsync(user).Returns(canSignIn);
+        userManager.SupportsUserLockout.Returns(true);
+        userManager.IsLockedOutAsync(user).Returns(false);
         validator.IsCurrentAsync(user, Arg.Any<ClaimsPrincipal>()).Returns(false);
         var refreshToken = protector.Protect(new AuthenticationTicket(principal,
             new AuthenticationProperties { ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(5) }, $"{IdentityConstants.BearerScheme}:RefreshToken"));
@@ -128,6 +131,7 @@ public partial class IdentityControllersUnitTests
 
         result.Should().BeOfType<ChallengeHttpResult>();
         await signInManager.Received(1).CanSignInAsync(user);
+        await userManager.Received(canSignIn ? 1 : 0).IsLockedOutAsync(user);
         await validator.Received(canSignIn ? 1 : 0).IsCurrentAsync(user, Arg.Any<ClaimsPrincipal>());
         await accepting.Received(canSignIn && !rejectingValidatorFirst ? 1 : 0).IsCurrentAsync(user, Arg.Any<ClaimsPrincipal>());
         await signInManager.DidNotReceive().CreateUserPrincipalAsync(Arg.Any<SampleUser>());
@@ -179,7 +183,7 @@ public partial class IdentityControllersUnitTests
     [DataInlineUnit("oversized")]
     [DataInlineUnit("failed-authenticator")]
     [DataInlineUnit("locked-out-recovery")]
-    public async Task Login_Should_Sign_Out_Pending_TwoFactor_Cookie_When_Second_Factor_Fails_Or_Is_Missing(
+    public async Task Inline_Login_Should_Leave_Browser_Challenge_Cookies_Untouched_On_Failure(
         DrnTestContextUnit services, string scenario)
     {
         using var userManager = CreateUserManager();
@@ -216,7 +220,9 @@ public partial class IdentityControllersUnitTests
         var result = await controller.Login(request, useCookies: false, useSessionCookies: false);
 
         result.Should().BeOfType<ProblemHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
-        await authService.Received(1).SignOutAsync(http, IdentityConstants.TwoFactorUserIdScheme, null);
+        await authService.DidNotReceive().SignOutAsync(http, IdentityConstants.TwoFactorUserIdScheme, null);
+        await authService.DidNotReceive().SignInAsync(http, IdentityConstants.TwoFactorUserIdScheme,
+            Arg.Any<ClaimsPrincipal>(), Arg.Any<AuthenticationProperties?>());
     }
 
     [Theory]

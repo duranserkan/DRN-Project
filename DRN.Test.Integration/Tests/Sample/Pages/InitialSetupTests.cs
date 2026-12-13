@@ -62,7 +62,7 @@ public class InitialSetupTests
                 {
                     ["userId"] = account.Id, ["code"] = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(changeToken)), ["changedEmail"] = changedEmail
                 });
-                using var change = await client.GetAsync(url);
+                using var change = await PageTestHelper.ConfirmEmailAsync(client, url);
                 change.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
             }
         }
@@ -87,7 +87,7 @@ public class InitialSetupTests
         await sender.DidNotReceive().SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), "unrelated@example.test", Arg.Any<string>());
         await sender.DidNotReceive().SendConfirmationLinkAsync(Arg.Any<SampleUser>(), "unrelated@example.test", Arg.Any<string>());
 
-        using var confirmation = await client.GetAsync(previousConfirmation);
+        using var confirmation = await PageTestHelper.ConfirmEmailAsync(client, previousConfirmation);
         confirmation.StatusCode.Should().Be(alreadyConfirmed ? HttpStatusCode.Unauthorized : HttpStatusCode.OK);
         using var scope = app.Services.CreateScope();
         var manager = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
@@ -99,10 +99,11 @@ public class InitialSetupTests
         (await manager.CountRecoveryCodesAsync(user)).Should().Be(alreadyConfirmed ? 1 : 0);
         (await manager.GetLoginsAsync(user)).Count.Should().Be(alreadyConfirmed ? 1 : 0);
         await AssertPreviousTicketsAsync(scope.ServiceProvider, previousPrincipal, alreadyConfirmed);
+        await PageTestHelper.DrainRegistrationEmailWorkerAsync(app.Services);
         await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
         if (!alreadyConfirmed)
         {
-            using var replay = await client.GetAsync(previousConfirmation);
+            using var replay = await PageTestHelper.ConfirmEmailAsync(client, previousConfirmation);
             replay.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
             await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
         }
@@ -116,8 +117,7 @@ public class InitialSetupTests
         var access = bearer.BearerTokenProtector.Protect(new AuthenticationTicket(principal, properties, IdentityConstants.BearerScheme));
         http.Request.Headers.Authorization = $"Bearer {access}";
         var cookies = services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(IdentityConstants.ApplicationScheme);
-        var cookie = cookies.TicketDataFormat.Protect(new AuthenticationTicket(principal, properties, IdentityConstants.ApplicationScheme));
-        http.Request.Headers.Cookie = $"{cookies.Cookie.Name}={cookie}";
+        http.Request.Headers.Cookie = PageTestHelper.CookieHeader(cookies, new AuthenticationTicket(principal, properties, IdentityConstants.ApplicationScheme));
         (await http.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Succeeded.Should().Be(stillCurrent);
         (await http.AuthenticateAsync(IdentityConstants.BearerScheme)).Succeeded.Should().Be(stillCurrent);
     }
@@ -165,7 +165,7 @@ public class InitialSetupTests
                 ["userId"] = otherUser.Id, ["code"] = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(changeToken)),
                 ["changedEmail"] = credentials.EmailAddress
             });
-            using var change = await client.GetAsync(url);
+            using var change = await PageTestHelper.ConfirmEmailAsync(client, url);
             change.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
             (await existingUsers.FindByEmailAsync(credentials.EmailAddress)).Should().BeNull();
         }
@@ -193,8 +193,9 @@ public class InitialSetupTests
         using var unconfirmed = await client.PostAsJsonAsync(loginUrl, login);
         unconfirmed.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         var confirmationLink = await confirmation.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        using var confirmed = await client.GetAsync(new Uri(WebUtility.HtmlDecode(confirmationLink)).PathAndQuery);
+        using var confirmed = await PageTestHelper.ConfirmEmailAsync(client, new Uri(WebUtility.HtmlDecode(confirmationLink)).PathAndQuery);
         confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
+        await PageTestHelper.DrainRegistrationEmailWorkerAsync(app.Services);
         resetCode.Should().NotBeNullOrEmpty();
         using var previous = await client.PostAsJsonAsync(loginUrl, login);
         previous.StatusCode.Should().Be(HttpStatusCode.Unauthorized);

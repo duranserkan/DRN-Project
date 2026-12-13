@@ -352,9 +352,9 @@ With `EnableRetryOnFailure()`, EF can retry transaction setup and account lockin
 
 Sample and Nexus need no extra migration for replay protection on the existing Identity schema. Use one writable Identity database per application across all its instances. Keep clocks synchronized and the application seed stable. Drain every old instance and wait at least 150 seconds plus maximum clock skew after the last old verification before opening traffic. Apply the same wait after a restore that loses recent markers. Mixed deployments and rollback to a stateless verifier cannot guarantee single use. Verify authenticator access and account lockout eligibility before upgrading.
 
-Standalone hosts must register `IAppSecuritySettings`. Keep `DrnAppFeatures:SeedKey` private, stable and identical across processes. Changing it invalidates protected keys and codes.
+PostgreSQL account lock waits are capped at two seconds per attempt. A shorter database timeout takes precedence. A verification that cannot acquire the lock fails without charging the account for an incorrect code.
 
-When upgrading, verify access to an authenticator first. Existing authenticator keys remain readable. Plaintext recovery codes no longer work or count toward the remaining total. Generate new codes after the upgrade.
+Standalone hosts must register `IAppSecuritySettings`. See [MFA secret protection](../DRN.Framework.Utils/README.md#mfa-secret-protection-iidentitymfasecretprotector) for key rotation. Protected stores reject plaintext authenticator keys and recovery codes. Arrange verified re-enrollment for affected users before switching stores. Explicitly resetting an unreadable key replaces it and clears its replay marker.
 
 ## SourceKnownRepository
 

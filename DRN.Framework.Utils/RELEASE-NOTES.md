@@ -5,12 +5,14 @@ Not every version includes changes, features or bug fixes. This project can incr
 ### Breaking Changes
 
 - Requires .NET 11.
+- **Authenticator secrets.** `TotpUtils` rejects Base32 keys shorter than 16 decoded bytes. Use at least 128 bits of random key material.
+- **Scoped users.** JSON serialization omits raw claim groups and `ClaimsByType`. Select the individual public fields your client needs.
 - **Diagnostic output.** SharedKernel checks classification at compile time. Scoped logs redact explicitly classified data and limit capture size. Classify or omit sensitive values in dynamic keys, free text and HTTP bodies. Runtime capture does not infer sensitivity from names.
 - **Log consumers.** `LogScoped` can emit several [correlated records](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md#emission-and-reconstruction) for one scope. `ScopedLog.ToString()` returns one snapshot.
 
 ### New Features
 
-- **MFA.** `MfaClaimConfig` accepts multiple values and trusted issuers. Pass `issuedClaimValue` to select a value for local sign-in. `IIdentityMfaSecretProtector` protects keys and recovery codes per user. Keep `DrnAppFeatures:SeedKey` stable across processes.
+- **MFA.** `MfaClaimConfig` accepts multiple values and trusted issuers. Pass `issuedClaimValue` to select a value for local sign-in. `IIdentityMfaSecretProtector` protects keys and recovery codes per user. Configure `MfaProtectionKeys` and `ActiveMfaKeyId` for independent rotation.
 - **Identity stores.** `IStagedIdentityStore<TUser>` commits account and token changes together. Implement `DiscardChanges` for failed or canceled writes. Implement `IIdentityAttemptStore<TUser>` for serialized verification, durable single-use authenticator codes and account-level attempt limits. Invoke each callback at most once and roll back on exceptions. Let sign-in and factor changes own the outer transaction. Preserve replay history when re-encrypting a secret.
 - **Diagnostics.** Use `AddDictionary` or `SanitizeDictionary` for classified entries and `DiagnosticCapturePolicy` for reviewed name exemptions. `DiagnosticLogging:RuleFile` and `RuleAssemblyName` enable catalog validation. Only Development allows `ScopedLog.GetLogs(redact: false)`.
 - **HTTP errors.** `ScopeContext.Problem` supplies public Problem Details defaults and throwing helpers. Flurl failures capture sanitized URLs and Linkerd headers. Call `AddLinkerdProxyDiagnostics` for handled responses.

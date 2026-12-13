@@ -36,6 +36,34 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 public partial class IdentityControllersUnitTests
 {
     [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Suppressed_Registration_Should_Not_Create_An_Account(DrnTestContextUnit services, bool sample)
+    {
+        using var users = CreateUserManager();
+        var queue = new RegistrationEmailQueue();
+        var admins = Substitute.For<IUserAdminRepository>();
+        services.ServiceCollection.AddSingleton(queue);
+        services.ServiceCollection.AddSingleton(CreateSignInManager(users));
+        services.ServiceCollection.AddSingleton<IUserStore<SampleUser>>(Substitute.For<IUserEmailStore<SampleUser>>());
+        users.SupportsUserEmail.Returns(true);
+        IdentityRegisterControllerBase<SampleUser> controller = sample
+            ? new SampleIdentityRegisterController(new InitialAdminRegistration(new IdentityConfig(), admins, users))
+            : new BaseRegisterProbeController();
+        var http = new DefaultHttpContext { RequestServices = services };
+        controller.ControllerContext = new ControllerContext { HttpContext = http };
+        for (var i = 0; i < 5; i++)
+            queue.ReserveCaller(http).Should().Be(IdentityEmailAdmission.Acknowledged);
+
+        var result = await controller.Register(new RegisterEmailRequest { Email = "new@example.org" });
+
+        result.Should().BeOfType<Ok>();
+        http.Features.Get<IdentityMailReservation>()!.Suppressed.Should().BeTrue();
+        await users.DidNotReceive().CreateAsync(Arg.Any<SampleUser>());
+        await admins.DidNotReceive().CreateRegistrationAsync(Arg.Any<SampleUser>());
+    }
+
+    [Theory]
     [DataInlineUnit("stored@example.com", true)]
     [DataInlineUnit("stored@example.com", false)]
     [DataInlineUnit(null, true)]
@@ -166,7 +194,7 @@ public partial class IdentityControllersUnitTests
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
         };
 
-        var result = await controller.ConfirmEmail(user.Id, WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes("code")), null);
+        var result = await controller.ApplyConfirmation(user.Id, WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes("code")), null);
 
         result.Should().BeOfType<UnauthorizedHttpResult>();
         await users.DidNotReceiveWithAnyArgs().ConfirmEmailAsync(default!, default!);
@@ -320,7 +348,7 @@ public partial class IdentityControllersUnitTests
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
         };
 
-        var result = await controller.ConfirmEmail(userId!, code!, null);
+        var result = await controller.ApplyConfirmation(userId!, code!, null);
 
         result.Should().BeOfType<UnauthorizedHttpResult>();
         await users.DidNotReceive().FindByIdAsync(Arg.Any<string>());
@@ -362,7 +390,7 @@ public partial class IdentityControllersUnitTests
         var controller = new BaseRegisterProbeController { ControllerContext = new ControllerContext { HttpContext = http } };
         var encodedCode = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes("raw-token"));
 
-        var result = await controller.ConfirmEmail(succeeds ? user.Id : "untrusted-raw-id", encodedCode,
+        var result = await controller.ApplyConfirmation(succeeds ? user.Id : "untrusted-raw-id", encodedCode,
             isEmailChange ? "updated@example.com" : null);
 
         if (succeeds)
@@ -393,6 +421,7 @@ public partial class IdentityControllersUnitTests
         using var users = CreateUserManager();
         var services = new ServiceCollection();
         services.AddSingleton(CreateSignInManager(users));
+        services.AddSingleton(users);
         var sender = Substitute.For<IEmailSender<SampleUser>>();
         services.AddSingleton(sender);
         IdentityEmailDelivery.RegisterResendQueue(services);
@@ -402,6 +431,7 @@ public partial class IdentityControllersUnitTests
         users.FindByIdAsync(user.Id).Returns(user);
         users.IsEmailConfirmedAsync(user).Returns(false, true);
         users.GetEmailAsync(user).Returns("owner@example.test");
+        users.FindByEmailAsync("owner@example.test").Returns(user);
         users.GeneratePasswordResetTokenAsync(user).Returns("setup-token");
         users.ConfirmEmailAsync(user, "raw-token").Returns(IdentityResult.Success);
         var http = new DefaultHttpContext { RequestServices = provider };
@@ -409,12 +439,15 @@ public partial class IdentityControllersUnitTests
         var controller = new BaseRegisterProbeController { ControllerContext = new ControllerContext { HttpContext = http } };
         var code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes("raw-token"));
 
-        var result = await controller.ConfirmEmail(user.Id, code, null);
+        var result = await controller.ApplyConfirmation(user.Id, code, null);
 
         result.Should().BeOfType<ContentHttpResult>().Which.ResponseContent.Should().Be("Thank you for confirming your email.");
         await users.Received(1).ConfirmEmailAsync(user, "raw-token");
+        var queue = provider.GetRequiredService<RegistrationEmailQueue>();
+        queue.Requests.Complete();
+        await queue.Requests.RunAsync((request, _) => request.DeliverAsync(http), Timeout.InfiniteTimeSpan);
         await sender.Received(1).SendPasswordResetCodeAsync(user, "owner@example.test", Arg.Any<string>());
-        (await controller.ConfirmEmail(user.Id, code, null)).Should().BeOfType<UnauthorizedHttpResult>();
+        (await controller.ApplyConfirmation(user.Id, code, null)).Should().BeOfType<UnauthorizedHttpResult>();
         await sender.ReceivedWithAnyArgs(1).SendPasswordResetCodeAsync(default!, default!, default!);
     }
 
@@ -444,7 +477,7 @@ public partial class IdentityControllersUnitTests
         var controller = new BaseRegisterProbeController { ControllerContext = new ControllerContext { HttpContext = http } };
         var encodedCode = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes("raw-token"));
 
-        var result = await controller.ConfirmEmail(user.Id, encodedCode, null);
+        var result = await controller.ApplyConfirmation(user.Id, encodedCode, null);
 
         result.Should().BeOfType<ContentHttpResult>().Which.ResponseContent.Should().Be("Thank you for confirming your email.");
         await pageUtils.Received(1).RenderPageAsync("/Pages/User/ConfirmationResult.cshtml",

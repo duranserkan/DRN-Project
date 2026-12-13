@@ -6,7 +6,7 @@ namespace Sample.Hosted.Controllers.User.Profile;
 
 [ApiController]
 [Route(Helpers.Get.Route.User)]
-[Authorize(AuthPolicy.MfaExempt)]
+[Authorize]
 public class ProfilePictureController(IProfilePictureRepository ppRepository, IWebHostEnvironment hostingEnvironment) : ControllerBase
 {
     private const string JpegContentType = "image/jpeg";

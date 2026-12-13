@@ -15,6 +15,26 @@ namespace DRN.Framework.Hosting.Identity;
 /// <summary>Acknowledged includes duplicate and rate-limited requests to keep account eligibility private.</summary>
 public enum IdentityEmailAdmission { Acknowledged, InvalidEmail, QueueUnavailable }
 
+/// <summary>Holds a queue slot until the message is enqueued or account creation finishes without delivery.</summary>
+public sealed class IdentityMailReservation : IDisposable
+{
+    private Action? _release;
+
+    internal IdentityMailReservation(RegistrationEmailQueue queue, IdentityEmailAdmission admission, string? suppression, Action? release)
+    {
+        Queue = queue;
+        Admission = admission;
+        Suppression = suppression;
+        _release = release;
+    }
+
+    internal RegistrationEmailQueue Queue { get; }
+    internal string? Suppression { get; }
+    public IdentityEmailAdmission Admission { get; }
+    public bool Suppressed => Suppression != null;
+    public void Dispose() => Interlocked.Exchange(ref _release, null)?.Invoke();
+}
+
 internal readonly record struct IdentityEmailDeliveryWarning(SmtpDeliveryStage? FailedStage)
 {
     internal static IdentityEmailDeliveryWarning MissingStoredEmail => new(null);
@@ -32,6 +52,10 @@ internal readonly record struct IdentityEmailDeliveryWarning(SmtpDeliveryStage? 
 
 public static class IdentityEmailDelivery
 {
+    /// <summary>Use before creating an account. A suppressed request receives the normal acknowledgement without any writes.</summary>
+    public static IdentityMailReservation ReserveRegistration(HttpContext context) =>
+        context.RequestServices.GetRequiredService<RegistrationEmailQueue>().ReserveRegistration(context);
+
     /// <summary>Charge this submission before account checks. The next queued message on this request uses that admission.</summary>
     public static IdentityEmailAdmission ReserveCallerAdmission(HttpContext context)
     {
@@ -83,8 +107,7 @@ public static class IdentityEmailDelivery
             {
                 smtp.Validate(IsDevelopment(provider));
                 return new SmtpEmailSender(smtp, provider.GetService<IHttpContextAccessor>(),
-                    provider.GetService<IOptions<IdentityConfirmationOptions>>(),
-                    provider.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None);
+                    provider.GetService<IOptions<IdentityConfirmationOptions>>());
             }
             if (required)
                 throw ExceptionFor.Configuration("Configure SMTP or register an Identity email sender before requiring email confirmation.");

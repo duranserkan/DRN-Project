@@ -1,5 +1,7 @@
 using DRN.Framework.Hosting.Auth.Policies;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Logging;
+using DRN.Framework.Utils.Auth.MFA;
 using DRN.Framework.Utils.Logging;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.Extensions.Logging;
@@ -21,6 +23,15 @@ public sealed class MfaEnforcingAuthorizationMiddlewareResultHandler(
     public async Task HandleAsync(RequestDelegate next, HttpContext context, AuthorizationPolicy policy, PolicyAuthorizationResult authorizeResult)
     {
         var decision = await SynchronizePolicyProofsAsync(context, policy);
+
+        if (authorizeResult.Succeeded && MfaPrincipal.IsRestricted(context.User) &&
+            !policy.Requirements.Any(requirement => requirement is PendingMfaRequirement))
+        {
+            var denial = PolicyAuthorizationResult.Forbid();
+            Audit(context, denial, "mfa_required");
+            await _defaultHandler.HandleAsync(next, context, policy, denial);
+            return;
+        }
 
         if (_mfaNotEnforced)
         {
@@ -108,7 +119,7 @@ public sealed class MfaEnforcingAuthorizationMiddlewareResultHandler(
                (!hasFailureReasons || failure.FailureReasons.All(reason => reason.Handler is RequireMfaHandler));
     }
 
-    private static void Audit(HttpContext context, PolicyAuthorizationResult result, string reason)
+    private void Audit(HttpContext context, PolicyAuthorizationResult result, string reason)
     {
         var eventId = HostingLogEvents.MfaAuthorizationExemption;
         var outcome = "exemption";
@@ -153,8 +164,14 @@ public sealed class MfaEnforcingAuthorizationMiddlewareResultHandler(
         {
             var logger = context.RequestServices.GetService<ILogger<MfaEnforcingAuthorizationMiddlewareResultHandler>>();
             if (logger != null && logger.IsEnabled(LogLevel.Information))
-                logger.LogInformation(eventId, "Authorization decision {EventOutcome} ({EventReason}); trace {TraceId}; correlation {CorrelationId}",
-                    outcome, reason, traceId, correlationId);
+            {
+                var policies = context.GetEndpoint()?.Metadata.GetOrderedMetadata<IAuthorizeData>()
+                    .Select(data => data.Policy).Where(name => !string.IsNullOrWhiteSpace(name));
+                logger.LogInformation(eventId,
+                    "Authorization decision {EventOutcome} ({EventReason}) for {UserId} with {Scheme} on {Policy}, trace {TraceId}, correlation {CorrelationId}",
+                    outcome, reason, AuthAuditLogging.ExtractSubject(context.User, _claimConfig), context.User.Identity?.AuthenticationType,
+                    policies == null ? null : string.Join(",", policies), traceId, correlationId);
+            }
         }
         catch (Exception error) when (IsCaptureFailure(error))
         {

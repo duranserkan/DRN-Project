@@ -1,5 +1,10 @@
+using System.ComponentModel.DataAnnotations;
+using System.Security.Cryptography;
+using System.Xml.Linq;
 using DRN.Framework.Hosting.Identity;
+using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Testing.Providers;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -12,8 +17,54 @@ namespace DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 
 internal static class PageTestHelper
 {
-    internal static string CookieHeader(CookieAuthenticationOptions options, AuthenticationTicket ticket) =>
-        $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}";
+    internal static Action<IServiceCollection> ConfigureSampleEnvironment(DrnTestContext context, string environment)
+    {
+        context.AddToConfiguration("Environment", environment);
+        context.AddToConfiguration("AllowedHosts", "localhost");
+        if (environment == Environments.Development) return services => AddStubEmailSender(services);
+
+        var validation = new SecureKeyAttribute { MinLength = 58 };
+        var validationContext = new ValidationContext(context);
+        string seed;
+        do
+        {
+            seed = RandomNumberGenerator.GetString("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_", 64);
+        } while (validation.GetValidationResult(seed, validationContext) != ValidationResult.Success);
+
+        var root = context.GetTempPath();
+        context.AddToConfiguration("DrnAppFeatures:SeedKey", seed);
+        return services =>
+        {
+            AddStubEmailSender(services);
+            // A per-test seed cannot decrypt another host's keys in the shared PostgreSQL database.
+            services.AddDataProtection().PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(root, "keys")));
+        };
+    }
+
+    internal static async Task<HttpResponseMessage> ConfirmEmailAsync(HttpClient client, string link, bool browser = false)
+    {
+        using var get = new HttpRequestMessage(HttpMethod.Get, link);
+        if (browser) get.Headers.Accept.ParseAdd("text/html");
+        var preview = await client.SendAsync(get);
+        if (!preview.IsSuccessStatusCode) return preview;
+        using (preview)
+        {
+            preview.Headers.CacheControl!.NoStore.Should().BeTrue();
+            var form = XElement.Parse(await preview.Content.ReadAsStringAsync()).Descendants("form").Single();
+            var action = form.Attribute("action")!.Value;
+            action.Should().NotContain("?");
+            var fields = form.Descendants("input").ToDictionary(input => input.Attribute("name")!.Value, input => input.Attribute("value")!.Value);
+            using var post = new HttpRequestMessage(HttpMethod.Post, action) { Content = new FormUrlEncodedContent(fields) };
+            if (browser) post.Headers.Accept.ParseAdd("text/html");
+            return await client.SendAsync(post);
+        }
+    }
+
+    internal static string CookieHeader(CookieAuthenticationOptions options, AuthenticationTicket ticket)
+    {
+        IdentityApplicationCookieEvents.RecordSessionStart(ticket.Properties, options.TimeProvider ?? TimeProvider.System);
+        return $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}";
+    }
 
     internal static async Task DrainRegistrationEmailWorkerAsync(IServiceProvider services)
     {

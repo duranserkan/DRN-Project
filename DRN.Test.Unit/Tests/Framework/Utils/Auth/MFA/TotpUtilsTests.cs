@@ -160,13 +160,15 @@ public class TotpUtilsTests
         verify.Should().Throw<ArgumentOutOfRangeException>();
     }
 
-    [Fact]
-    public void TotpUtils_Should_Throw_When_SharedKey_Is_Empty()
+    [Theory]
+    [DataInlineUnit("")]
+    [DataInlineUnit("JBSWY3DPEHPK3PXP")]
+    public void TotpUtils_Should_Throw_When_SharedKey_Is_Too_Short(string key)
     {
         var timestamp = DateTimeOffset.FromUnixTimeSeconds(1_234_567_890);
 
-        var generate = () => TotpUtils.GenerateTotpCode(string.Empty, timestamp);
-        var verify = () => TotpUtils.VerifyTotpCode(string.Empty, "123456", timestamp);
+        var generate = () => TotpUtils.GenerateTotpCode(key, timestamp);
+        var verify = () => TotpUtils.VerifyTotpCode(key, "123456", timestamp);
 
         generate.Should().Throw<FormatException>();
         verify.Should().Throw<FormatException>();

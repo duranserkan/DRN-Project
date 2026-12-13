@@ -131,7 +131,7 @@ public class SampleModuleTests
         context.ServiceCollection.AddSampleHostedServices(settings);
 
         var dataProtectionOptions = context.GetRequiredService<IOptions<DataProtectionOptions>>().Value;
-        dataProtectionOptions.ApplicationDiscriminator.Should().Be("_SampleIssuer.DataProtection.Unit");
+        dataProtectionOptions.ApplicationDiscriminator.Should().Be("DRN.Sample.Identity");
 
         var keyManagementOptions = context.GetRequiredService<IOptions<KeyManagementOptions>>().Value;
         keyManagementOptions.XmlEncryptor.Should().BeOfType<SampleXmlEncryptor>();

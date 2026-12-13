@@ -46,7 +46,7 @@ public class DiagnosticModelProjectionTests
     }
 
     [Fact]
-    public async Task Request_Heading_And_Body_Should_Survive_Metadata_Exhausting_The_Node_Budget()
+    public async Task Confirmation_Proofs_Should_Stay_Private_When_Metadata_Exhausts_The_Node_Budget()
     {
         using var settings = DiagnosticTestSupport.Settings("Development");
         var sanitizer = DiagnosticTestSupport.Sanitizer(new DiagnosticLogOptions { MaxNodes = 16 });
@@ -64,7 +64,8 @@ public class DiagnosticModelProjectionTests
         context.Request.Body = new MemoryStream(bodyBytes);
         RequestBufferingState.TryEnableBuffering(context, new DrnAppFeatures());
         var action = typeof(IdentityRegisterControllerBase<IdentityUser>).GetMethod(nameof(IdentityRegisterControllerBase<IdentityUser>.ConfirmEmail))!;
-        var metadata = new EndpointMetadataCollection(Enumerable.Range(1, 32).Cast<object>().Concat(action.GetCustomAttributes(true)));
+        var metadata = new EndpointMetadataCollection(Enumerable.Range(1, 32).Cast<object>()
+            .Concat(action.DeclaringType!.GetCustomAttributes(true)).Concat(action.GetCustomAttributes(true)));
         context.SetEndpoint(new RouteEndpoint(static _ => Task.CompletedTask, RoutePatternFactory.Parse("/account/verify"), 0, metadata, "test"));
         var host = Substitute.For<IWebHostEnvironment>();
         host.ContentRootFileProvider.Returns(new NullFileProvider());
@@ -75,13 +76,12 @@ public class DiagnosticModelProjectionTests
 
         model.Endpoint!.MetadataCollection.HasOmittedEntries.Should().BeTrue();
         model.RequestPath.Should().Be("/account/verify");
-        model.Query.QueryString.Should().Be(context.Request.QueryString.Value);
-        model.Query.Queries["code"].Should().Equal("confirmation-proof");
-        model.Query.Queries["userId"].Should().Equal("fixture");
+        model.Query.QueryString.Should().BeEmpty();
+        model.Query.Queries.Should().BeEmpty();
         model.RequestProtocol.Should().Be("HTTP/2");
         model.RequestScheme.Should().Be("https");
         model.RequestMethod.Should().Be("PATCH");
-        model.RequestBody.Should().Be("body-probe");
+        model.RequestBody.Should().NotContain("body-probe");
     }
 
     [Theory]
@@ -189,7 +189,7 @@ public class DiagnosticModelProjectionTests
         model.RequestPath.Should().Contain("path-probe");
         model.Query.QueryString.Should().Contain("query-probe");
         if (formBody)
-            model.RequestBody.Should().Contain("body-probe");
+            model.RequestBody.Should().NotContain("body-probe");
         else
             model.RequestBody.Should().Be("[unsupported diagnostic body]");
         var problem = utils.CreateProblemDetails(context, new InvalidOperationException("failure"));

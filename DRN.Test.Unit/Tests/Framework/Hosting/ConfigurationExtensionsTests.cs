@@ -50,6 +50,28 @@ public class ConfigurationExtensionsTests
 
     [Theory]
     [DataInlineUnit]
+    public void Development_Launch_Should_Load_Local_Dependencies_Over_Production_Defaults(DrnTestContextUnit context)
+    {
+        var directory = context.GetTempPath();
+        File.WriteAllText(Path.Combine(directory, "appsettings.json"), """{ "Environment": "Production" }""");
+        File.WriteAllText(Path.Combine(directory, "appsettings.Development.json"), """
+            {
+              "AllowedHosts": "*",
+              "DrnDevelopmentSettings": { "LaunchExternalDependencies": true }
+            }
+            """);
+
+        WithoutEnvironmentOverrides(() =>
+        {
+            var settings = new ConfigurationBuilder().SetBasePath(directory).AddDrnSettings("").Build();
+            settings["Environment"].Should().Be("Development");
+            settings["AllowedHosts"].Should().Be("*");
+            settings.GetValue<bool>("DrnDevelopmentSettings:LaunchExternalDependencies").Should().BeTrue();
+        }, launchEnvironment: "Development");
+    }
+
+    [Theory]
+    [DataInlineUnit]
     public void AddDrnSettings_Should_Throw_When_Environment_Is_Missing(DrnTestContextUnit context)
     {
         var settingsDirectory = context.GetTempPath();
@@ -110,7 +132,7 @@ public class ConfigurationExtensionsTests
         summaryJson.Should().NotBeEmpty();
     }
 
-    private static void WithoutEnvironmentOverrides(Action action)
+    private static void WithoutEnvironmentOverrides(Action action, string? launchEnvironment = null)
     {
         var previousValues = Environment.GetEnvironmentVariables()
             .Cast<DictionaryEntry>()
@@ -125,10 +147,14 @@ public class ConfigurationExtensionsTests
             foreach (var name in previousValues.Keys)
                 Environment.SetEnvironmentVariable(name, null);
 
+            if (launchEnvironment != null)
+                Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", launchEnvironment);
             action();
         }
         finally
         {
+            if (launchEnvironment != null)
+                Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", null);
             foreach (var (name, value) in previousValues)
                 Environment.SetEnvironmentVariable(name, value);
         }

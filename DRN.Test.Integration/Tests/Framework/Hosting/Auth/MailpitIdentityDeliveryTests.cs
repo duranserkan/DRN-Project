@@ -4,6 +4,7 @@ using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Test.Integration.Tests.Sample.Controller.Helpers;
+using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
@@ -45,13 +46,19 @@ public class MailpitIdentityDeliveryTests
         var message = await inbox.GetMessageAsync(summary.Id);
         var body = XElement.Parse($"<body>{message.Html}</body>");
         var confirmButton = body.Descendants("a").Single();
-        confirmButton.Value.Should().Be("clicking here");
+        confirmButton.Value.Should().Be("Confirm your email address");
         var link = new Uri(confirmButton.Attribute("href")!.Value);
         link.GetLeftPart(UriPartial.Authority).Should().Be(client.BaseAddress!.GetLeftPart(UriPartial.Authority));
         link.AbsolutePath.TrimStart('/').Should().Be(identity.RegisterController.ConfirmEmail.RoutePattern!.TrimStart('/'));
-        using var browserRequest = new HttpRequestMessage(HttpMethod.Get, link.PathAndQuery);
-        browserRequest.Headers.Accept.ParseAdd("text/html");
-        using var confirmed = await client.SendAsync(browserRequest);
+        using var preview = await client.GetAsync(link.PathAndQuery);
+        preview.StatusCode.Should().Be(HttpStatusCode.OK);
+        var form = XElement.Parse(await preview.Content.ReadAsStringAsync()).Descendants("form").Single();
+        form.Attribute("method")!.Value.Should().Be("post");
+        var unverified = form.Descendants("input").Where(input => input.Attribute("name")!.Value is "userId" or "code")
+            .ToDictionary(input => input.Attribute("name")!.Value, input => input.Attribute("value")!.Value);
+        using var missingProof = await client.PostAsync(link.AbsolutePath, new FormUrlEncodedContent(unverified));
+        missingProof.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        using var confirmed = await PageTestHelper.ConfirmEmailAsync(client, link.PathAndQuery, browser: true);
         confirmed.Headers.CacheControl!.NoStore.Should().BeTrue();
         confirmed.Headers.GetValues("Referrer-Policy").Should().Equal("no-referrer");
         if (redirectOnSuccess)

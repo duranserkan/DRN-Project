@@ -30,6 +30,12 @@ public abstract class ClientErrorControllerBase(IScopedLog scopedLog, IDiagnosti
         if (string.IsNullOrWhiteSpace(ScopeContext.UserId))
             return Forbid();
 
+        if (Request.Headers.TryGetValue("Sec-Fetch-Site", out var site) && site.ToString() != "same-origin")
+            return Forbid();
+        if (Request.Headers.TryGetValue("Origin", out var origin) &&
+            !string.Equals(origin.ToString(), $"{Request.Scheme}://{Request.Host.ToUriComponent()}", StringComparison.OrdinalIgnoreCase))
+            return Forbid();
+
         if (payload is null || string.IsNullOrWhiteSpace(payload.Message))
             return BadRequest();
 

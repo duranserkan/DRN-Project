@@ -15,7 +15,7 @@ public interface IScopedUser
     string? Id { get; }
     [JsonIgnore] ClaimGroup? IdClaim { get; }
 
-    string? Name { get; }
+    [Personal] string? Name { get; }
     [JsonIgnore] ClaimGroup? NameClaim { get; }
 
     [Personal] string? Email { get; }
@@ -37,7 +37,7 @@ public interface IScopedUser
     [JsonIgnore] ClaimsPrincipal? ExemptionPrincipal => Exemption?.Principal;
     bool HasExemptionScheme => Exemption != null;
 
-    IReadOnlyDictionary<string, ClaimGroup> ClaimsByType { get; }
+    [Sensitive, JsonIgnore] IReadOnlyDictionary<string, ClaimGroup> ClaimsByType { get; }
 
     ClaimGroup? FindClaimGroup(string type);
     Claim? FindClaim(string type, string value, string? issuer = null);

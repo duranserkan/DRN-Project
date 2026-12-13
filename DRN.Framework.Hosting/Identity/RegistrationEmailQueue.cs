@@ -47,6 +47,10 @@ internal sealed class RegistrationEmailQueue
     private readonly Lock _gate = new();
     private readonly HashSet<RegistrationEmailKey> _pending = [];
     private readonly Dictionary<string, int> _callerAdmissions = [];
+    private readonly Dictionary<RegistrationEmailKey, long> _recent = [];
+    private readonly Queue<RegistrationEmailKey> _deliveryOrder = new();
+
+    private int _reserved;
     private long _windowStart;
     internal BoundedWorkQueue<RegistrationEmailRequest> Requests { get; }
 
@@ -59,39 +63,60 @@ internal sealed class RegistrationEmailQueue
         Requests = new BoundedWorkQueue<RegistrationEmailRequest>(Capacity, Release);
     }
 
-    internal IdentityEmailAdmission ReserveCaller(HttpContext context)
+    internal IdentityEmailAdmission ReserveCaller(HttpContext context) => Reserve(context, holdSlot: false).Admission;
+
+    internal IdentityMailReservation ReserveRegistration(HttpContext context) => Reserve(context, holdSlot: true);
+
+    private IdentityMailReservation Reserve(HttpContext context, bool holdSlot)
     {
+        IdentityMailReservation reservation;
         lock (_gate)
         {
-            var reservation = _pending.Count >= Capacity
-                ? new CallerReservation(this, IdentityEmailAdmission.QueueUnavailable, null)
-                : new CallerReservation(this, IdentityEmailAdmission.Acknowledged, AdmitCaller(RateLimitPartitionKeys.GetPreAuthPartitionKey(context)));
+            var full = _pending.Count + _reserved >= Capacity;
+            var admission = full ? IdentityEmailAdmission.QueueUnavailable : IdentityEmailAdmission.Acknowledged;
+            var reason = full ? null : ReserveSubmission(context);
+            var hold = holdSlot && !full && reason == null;
+            if (hold) _reserved++;
+            reservation = new IdentityMailReservation(this, admission, reason, hold ? ReleaseReservation : null);
             context.Features.Set(reservation);
-            return reservation.Admission;
         }
-    }
-
-    private sealed record CallerReservation(RegistrationEmailQueue Queue, IdentityEmailAdmission Admission, string? Suppression);
-
-    private CallerReservation? TakeReservation(HttpContext context)
-    {
-        var reservation = context.Features.Get<CallerReservation>();
-        if (reservation?.Queue != this) return null;
-        context.Features.Set<CallerReservation>(null);
+        if (holdSlot && reservation.Suppression != null) LogSuppression(context, reservation.Suppression);
         return reservation;
     }
 
-    private string? CheckCallerAdmission(string caller)
+    private string? ReserveSubmission(HttpContext context)
+    {
+        var reason = AdmitCaller(RateLimitPartitionKeys.GetPreAuthPartitionKey(context));
+        if (_tenantRouteParameter != null && string.IsNullOrWhiteSpace(Convert.ToString(context.Request.RouteValues[_tenantRouteParameter],
+                CultureInfo.InvariantCulture))) return "MissingTenant";
+        return reason;
+    }
+
+    private void ReleaseReservation()
+    {
+        lock (_gate) _reserved--;
+    }
+
+    private IdentityMailReservation? TakeReservation(HttpContext context)
+    {
+        var reservation = context.Features.Get<IdentityMailReservation>();
+        if (reservation?.Queue != this) return null;
+        context.Features.Set<IdentityMailReservation>(null);
+        reservation.Dispose();
+        return reservation;
+    }
+
+    private string? CheckCallerAdmission(string caller, out string partition)
     {
         if (_clock.GetElapsedTime(_windowStart) >= TimeSpan.FromMinutes(1))
         {
             _callerAdmissions.Clear();
             _windowStart = _clock.GetTimestamp();
         }
-        var known = _callerAdmissions.TryGetValue(caller, out var count);
-        if (count >= CallerLimit) return "CallerLimit";
-        if (!known && _callerAdmissions.Count >= MaxCallersPerWindow) return "CallerWindowFull";
-        return null;
+        // Keep every active IP counter. Additional IPs share one bounded allowance until the window resets.
+        partition = _callerAdmissions.Count >= MaxCallersPerWindow && !_callerAdmissions.ContainsKey(caller)
+            ? "overflow" : caller;
+        return _callerAdmissions.GetValueOrDefault(partition) >= CallerLimit ? "CallerLimit" : null;
     }
 
     private void RecordCallerAdmission(string caller) =>
@@ -99,36 +124,57 @@ internal sealed class RegistrationEmailQueue
 
     private string? AdmitCaller(string caller)
     {
-        var suppression = CheckCallerAdmission(caller);
-        if (suppression == null) RecordCallerAdmission(caller);
+        var suppression = CheckCallerAdmission(caller, out var partition);
+        if (suppression == null) RecordCallerAdmission(partition);
         return suppression;
     }
 
+    internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint? endpoint) where TUser : class =>
+        TryEnqueue<TUser>(context, email, endpoint, null, null, out _);
+
     internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint? endpoint,
-        string? changeUserId = null, string? stamp = null) where TUser : class
+        string? changeUserId, string? stamp, out bool suppressed) where TUser : class
     {
+        suppressed = false;
         var origin = context.Request;
         var key = CreateKey(typeof(TUser), context, email, endpoint == null, changeUserId, stamp);
         string? suppression;
         lock (_gate)
         {
             var reservation = TakeReservation(context);
-            if (_pending.Count >= Capacity || reservation?.Admission == IdentityEmailAdmission.QueueUnavailable) return false;
+            if (_pending.Count + _reserved >= Capacity || reservation?.Admission == IdentityEmailAdmission.QueueUnavailable) return false;
             if (_pending.Contains(key)) return true;
             suppression = ResolveSuppression(context, key.Tenant, reservation, out var caller);
+            if (suppression == null && _recent.TryGetValue(key, out var sent) && _clock.GetElapsedTime(sent) < TimeSpan.FromMinutes(1))
+                suppression = "RecipientCooldown";
             if (suppression == null)
             {
-                if (!Requests.TryEnqueue((origin, email, endpoint, key),
-                        static args => new Request<TUser>(args.origin, args.email, args.endpoint, args.key)))
-                    return false;
+                if (!Requests.TryEnqueue(new Request<TUser>(this, origin, email, endpoint, key))) return false;
                 if (caller != null) RecordCallerAdmission(caller);
                 _pending.Add(key);
                 return true;
             }
         }
-        try { context.Features.Get<IScopedLog>()?.Add("IdentityMailSuppressionReason", suppression); }
-        catch (Exception) { /* Diagnostics must preserve the public acknowledgement. */ }
+        suppressed = true;
+        LogSuppression(context, suppression);
         return true;
+    }
+
+    private static void LogSuppression(HttpContext context, string reason)
+    {
+        try { context.Features.Get<IScopedLog>()?.Add("IdentityMailSuppressionReason", reason); }
+        catch (Exception) { /* Diagnostics must preserve the public acknowledgement. */ }
+    }
+
+    internal void MarkDelivered(RegistrationEmailKey key)
+    {
+        lock (_gate)
+        {
+            // Admissions and pending slots bound deliveries. An IP can have several active recipient cooldowns.
+            while (_deliveryOrder.TryPeek(out var oldest) && _clock.GetElapsedTime(_recent[oldest]) >= TimeSpan.FromMinutes(1))
+                _recent.Remove(_deliveryOrder.Dequeue());
+            if (_recent.TryAdd(key, _clock.GetTimestamp())) _deliveryOrder.Enqueue(key);
+        }
     }
 
     private RegistrationEmailKey CreateKey(Type userType, HttpContext context, string email, bool isRecovery, string? changeUserId, string? stamp)
@@ -143,13 +189,12 @@ internal sealed class RegistrationEmailQueue
             normalizedEmail, isRecovery, changeUserId) { SecurityStamp = stamp };
     }
 
-    private string? ResolveSuppression(HttpContext context, string? tenant, CallerReservation? reservation, out string? caller)
+    private string? ResolveSuppression(HttpContext context, string? tenant, IdentityMailReservation? reservation, out string? caller)
     {
         caller = null;
         if (_tenantRouteParameter != null && string.IsNullOrWhiteSpace(tenant)) return "MissingTenant";
         if (reservation != null) return reservation.Suppression;
-        caller = RateLimitPartitionKeys.GetPreAuthPartitionKey(context);
-        return CheckCallerAdmission(caller);
+        return CheckCallerAdmission(RateLimitPartitionKeys.GetPreAuthPartitionKey(context), out caller);
     }
 
     private static string? GetRoutePartition(RouteValueDictionary values)
@@ -166,7 +211,7 @@ internal sealed class RegistrationEmailQueue
         lock (_gate) _pending.Remove(request.Key);
     }
 
-    private sealed class Request<TUser>(HttpRequest origin, string email, ApiEndpoint? endpoint, RegistrationEmailKey key)
+    private sealed class Request<TUser>(RegistrationEmailQueue owner, HttpRequest origin, string email, ApiEndpoint? endpoint, RegistrationEmailKey key)
         : RegistrationEmailRequest(origin, email, key)
         where TUser : class
     {
@@ -177,7 +222,10 @@ internal sealed class RegistrationEmailQueue
             if (Key.IsRecovery)
             {
                 var sender = services.GetRequiredService<IEmailSender<TUser>>();
-                return await IdentityPasswordRecovery.DeliverCodeAsync(context, users, sender, Email);
+                var result = await IdentityPasswordRecovery.DeliverCodeAsync(context, users, sender, Email);
+                if (result.Delivered)
+                    owner.MarkDelivered(Key);
+                return result.Warning;
             }
             if (Key.ChangeUserId is { } id)
             {
@@ -194,6 +242,7 @@ internal sealed class RegistrationEmailQueue
             context.RequestAborted.ThrowIfCancellationRequested();
             var confirmation = services.GetRequiredService<IIdentityConfirmationService>();
             await confirmation.SendConfirmationEmailAsync(user, users, context, endpoint!, storedEmail);
+            owner.MarkDelivered(Key);
             return null;
         }
 
@@ -208,6 +257,10 @@ internal sealed class RegistrationEmailQueue
             context.RequestAborted.ThrowIfCancellationRequested();
             var confirmation = context.RequestServices.GetRequiredService<IIdentityConfirmationService>();
             await confirmation.SendConfirmationEmailAsync(user, users, context, endpoint!, Email, isChange: true);
+            owner.MarkDelivered(Key);
+            var current = await users.GetEmailAsync(user);
+            if (!string.IsNullOrEmpty(current) && context.RequestServices.GetService<IEmailSender<TUser>>() is IdentityMessageSender<TUser> notifications)
+                await notifications.NotifyChangeAsync(current);
         }
     }
 }
@@ -222,9 +275,26 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
     protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
         queue.Requests.RunAsync(DeliverAsync, options.Value.ResendDeliveryTimeout, ReportTimeoutAsync, stoppingToken);
 
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        queue.Requests.Complete();
+        try
+        {
+            if (ExecuteTask != null) await ExecuteTask.WaitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The host drain period ended. Cancel remaining work.
+        }
+        finally
+        {
+            await base.StopAsync(cancellationToken);
+        }
+    }
+
     private Task ReportTimeoutAsync(RegistrationEmailRequest _, TimeoutException deadline)
     {
-        // The single consumer keeps draining even if a log provider blocks synchronously.
+        // Keep draining even if a log provider blocks synchronously.
         if (_timeoutWarning.IsCompleted)
             _timeoutWarning = Task.Run(() => LogWarningAsync(TimeoutWarning, deadline));
         return Task.CompletedTask;

@@ -6,7 +6,7 @@
     ViewData[Get.ViewDataKeys.MainContentLayoutOptions] = options;
 }
 
-<form method="post">
+<form method="post" hx-boost="false">
     <div asp-validation-summary="All" class="text-danger" role="alert"></div>
     <p class="text-center">Are you sure you want to log out?</p>
 

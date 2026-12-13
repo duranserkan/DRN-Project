@@ -55,7 +55,7 @@ else
         <p>Try the next code or <a asp-page="@Get.Page.User.Management.EnableAuthenticator">return to setup</a> to scan the QR code.</p>
     }
 
-    <form method="post" asp-page-handler="Verify">
+    <form method="post" asp-page-handler="Verify" hx-boost="false">
         <div asp-validation-summary="ModelOnly" class="text-danger" role="alert"></div>
         <div class="form-floating mb-3">
             <input asp-for="QrCodeVerify.Code" value="" class="form-control" placeholder="Verification Code" maxlength="7" inputmode="numeric" autocomplete="one-time-code"/>

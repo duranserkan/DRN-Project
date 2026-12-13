@@ -5,20 +5,21 @@ namespace DRN.Framework.Utils.Auth.MFA;
 
 public static class MfaFor
 {
-    public static bool MfaInProgress => ScopeContext.User.AuthenticationMethod == MfaClaimValues.MfaInProgress;
-    public static bool MfaSetupRequired => ScopeContext.User.AuthenticationMethod == MfaClaimValues.MfaSetupRequired;
+    public static bool MfaInProgress => MfaPrincipal.HasState(ScopeContext.User.Principal, MfaClaimValues.MfaInProgress);
+    public static bool MfaSetupRequired => MfaPrincipal.HasState(ScopeContext.User.Principal, MfaClaimValues.MfaSetupRequired);
 
-    public static bool MfaCompleted
+    private static AuthenticationClaimConfig Claims =>
+        ScopeContext.Services.GetService<AuthenticationClaimConfig>() ?? AuthenticationClaimConfig.Default;
+
+    public static bool MfaCompleted => MfaPrincipal.IsCompleted(ScopeContext.User.Principal, Claims);
+
+    public static bool MfaRenewalRequired
     {
         get
         {
-            var claims = ScopeContext.Services.GetService<AuthenticationClaimConfig>() ?? AuthenticationClaimConfig.Default;
-            return MfaPrincipal.IsCompleted(ScopeContext.User.Principal, claims);
+            var user = ScopeContext.User;
+            if (!user.Authenticated || user.HasExemptionScheme || user.AuthenticationMethod != null) return false;
+            return !MfaPrincipal.IsCompleted(user.Principal, Claims, out var eligible) && eligible;
         }
     }
-    public static bool MfaRenewalRequired =>
-        ScopeContext.User.Authenticated &&
-        !ScopeContext.User.HasExemptionScheme &&
-        ScopeContext.User.AuthenticationMethod == null &&
-        !MfaCompleted;
 }

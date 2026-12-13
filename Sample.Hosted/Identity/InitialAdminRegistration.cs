@@ -30,8 +30,10 @@ public sealed class InitialAdminRegistration(IdentityConfig config, IUserAdminRe
         if (!IdentityApiHelper.IsValidAccountEmail(email, users.Options))
             return new(IdentityResult.Failed(users.ErrorDescriber.InvalidEmail(email)));
 
-        if (IdentityEmailDelivery.ReserveCallerAdmission(context) == IdentityEmailAdmission.QueueUnavailable)
+        using var reservation = IdentityEmailDelivery.ReserveRegistration(context);
+        if (reservation.Admission == IdentityEmailAdmission.QueueUnavailable)
             return new(IdentityResult.Failed(), QueueUnavailable: true);
+        if (reservation.Suppressed) return new(IdentityResult.Success);
 
         if (await IsReservedAsync(email, context.RequestAborted) && await TrySendInstructionsAsync(context, email))
             return new(IdentityResult.Success);

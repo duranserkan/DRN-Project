@@ -14,7 +14,7 @@ internal static class IdentityAuthenticatorSetup
     internal static readonly Uri TotpBaseUri = new UriBuilder("otpauth", "totp").Uri;
 
     internal static async Task<(IdentityResult Result, string? Key)> GetOrCreateKeyAsync<TUser>(
-        HttpContext http, SignInManager<TUser> manager, TUser user)
+        HttpContext http, SignInManager<TUser> manager, TUser user, bool issuingBearer = false)
         where TUser : class
     {
         var users = manager.UserManager;
@@ -27,7 +27,7 @@ internal static class IdentityAuthenticatorSetup
         var generated = false;
         async Task<(IdentityResult Result, string? Key)> ProvisionAsync()
         {
-            var outcome = await ProvisionKeyAsync(http, manager, user, store, nested);
+            var outcome = await ProvisionKeyAsync(http, manager, user, store, nested, issuingBearer);
             generated = outcome.Generated;
             renewal = outcome.Renewal;
             return (outcome.Result, outcome.Key);
@@ -59,7 +59,7 @@ internal static class IdentityAuthenticatorSetup
     }
 
     private static async Task<(IdentityResult Result, string? Key, bool Generated, AuthenticationTicket? Renewal)> ProvisionKeyAsync<TUser>(
-        HttpContext http, SignInManager<TUser> manager, TUser user, IIdentityAttemptStore<TUser>? store, bool nested)
+        HttpContext http, SignInManager<TUser> manager, TUser user, IIdentityAttemptStore<TUser>? store, bool nested, bool issuingBearer)
         where TUser : class
     {
         var users = manager.UserManager;
@@ -71,7 +71,7 @@ internal static class IdentityAuthenticatorSetup
         // Only the transaction owner can publish a replacement cookie.
         if (nested) throw new InvalidOperationException("Cannot provision an authenticator during another attempt.");
 
-        var reset = await InitializeAuthenticatorAsync(http, manager, user);
+        var reset = await InitializeAuthenticatorAsync(http, manager, user, issuingBearer);
         if (!reset.Result.Succeeded)
         {
             if (store != null) throw new FactorWriteException(reset.Result);
@@ -89,11 +89,11 @@ internal static class IdentityAuthenticatorSetup
     });
 
     private static async Task<(IdentityResult Result, AuthenticationTicket? Renewal)> InitializeAuthenticatorAsync<TUser>(
-        HttpContext http, SignInManager<TUser> manager, TUser user)
+        HttpContext http, SignInManager<TUser> manager, TUser user, bool issuingBearer)
         where TUser : class
     {
         var users = manager.UserManager;
-        var cookie = users.SupportsUserSecurityStamp && !await UsesBearerAsync(http)
+        var cookie = !issuingBearer && users.SupportsUserSecurityStamp && !await UsesBearerAsync(http)
             ? await http.AuthenticateAsync(IdentityConstants.ApplicationScheme) : null;
         var claims = http.RequestServices.GetRequiredService<AuthenticationClaimConfig>();
         if (cookie is { Succeeded: true, Principal: { } principal })
@@ -118,10 +118,18 @@ internal static class IdentityAuthenticatorSetup
         }
         if (cookie is not { Succeeded: true, Principal: { } original }) return (reset, null);
         // Prepare the ticket under the lock, but publish it only after the stamp commits.
+        var renewal = await CreateRenewalAsync(manager, user, original, cookie.Properties, claims);
+        return renewal == null ? (IdentityResult.Failed(users.ErrorDescriber.InvalidToken()), null) : (reset, renewal);
+    }
+
+    internal static async Task<AuthenticationTicket?> CreateRenewalAsync<TUser>(SignInManager<TUser> manager,
+        TUser user, ClaimsPrincipal original, AuthenticationProperties? properties, AuthenticationClaimConfig claims) where TUser : class
+    {
         var replacement = await TryCreateEnrollmentPrincipalAsync(manager, user);
-        if (replacement == null || !MfaClaimPreservation.Preserve(original, replacement, claims))
-            return (IdentityResult.Failed(users.ErrorDescriber.InvalidToken()), null);
-        return (reset, new AuthenticationTicket(replacement, cookie.Properties, IdentityConstants.ApplicationScheme));
+        if (replacement == null || !SameAccount(AccountSubject(original, claims), AccountSubject(replacement, claims)) ||
+            !MfaClaimPreservation.Preserve(original, replacement, claims))
+            return null;
+        return new AuthenticationTicket(replacement, properties, IdentityConstants.ApplicationScheme);
     }
 
     private static async Task<ClaimsPrincipal?> TryCreateEnrollmentPrincipalAsync<TUser>(SignInManager<TUser> manager, TUser user)

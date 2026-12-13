@@ -2,6 +2,7 @@ using System.Net;
 using System.Threading.RateLimiting;
 using DRN.Framework.Hosting.Controllers;
 using DRN.Framework.Hosting.DrnProgram;
+using DRN.Framework.Hosting.DrnProgram.Configurators;
 using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.Utils.Auth;
@@ -13,6 +14,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.RateLimiting;
 using Sample.Hosted.Controllers.Diagnostics;
+using Sample.Hosted.Controllers.User;
+using Sample.Hosted.Pages.User;
 using Sample.Hosted.Helpers;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.RateLimiting;
@@ -29,8 +32,44 @@ public class RateLimitRuleTests
         var rules = context.GetServices<ISingletonRateLimitRule>().ToArray();
 
         rules.Should().ContainSingle(rule => rule is DefaultPreAuthRateLimitRule);
+        rules.Should().ContainSingle(rule => rule is IdentityRateLimitRule);
         rules.Should().ContainSingle(rule => rule is DefaultPostAuthRateLimitRule);
         context.GetServices<IScopedRateLimitRule>().Should().ContainSingle(rule => rule is ClientErrorRateLimitRule);
+    }
+
+    [Fact]
+    public void Identity_Posts_Should_Share_The_Configured_Quota_Across_Api_And_Razor_Per_Ip()
+    {
+        using var settings = SettingsProvider.Development(new
+        {
+            DrnAppFeatures = new { DrnRateLimit = new DrnRateLimitOptions { IdentityPermitLimit = 2 } }
+        });
+        using var provider = new ServiceCollection()
+            .AddSingleton<ISingletonRateLimitRule>(new IdentityRateLimitRule(settings.Features))
+            .AddSingleton<RateLimitRuleRegistry>().BuildServiceProvider();
+        using var limiter = DrnRateLimitConfigurator.CreatePreAuthRateLimiter(provider);
+        var api = typeof(SampleIdentityLoginController);
+        var page = typeof(LoginModel);
+        var client = IPAddress.Loopback;
+
+        Accepted(api, client, HttpMethods.Post).Should().BeTrue();
+        Accepted(page, client, HttpMethods.Post).Should().BeTrue();
+        Accepted(api, client, HttpMethods.Post).Should().BeFalse();
+        Accepted(page, client, HttpMethods.Post).Should().BeFalse();
+        Accepted(page, client, HttpMethods.Get).Should().BeTrue();
+        Accepted(typeof(ClientErrorController), client, HttpMethods.Post).Should().BeTrue();
+        Accepted(api, IPAddress.Parse("192.0.2.1"), HttpMethods.Post).Should().BeTrue();
+
+        bool Accepted(Type target, IPAddress address, string method)
+        {
+            var http = new DefaultHttpContext { RequestServices = provider };
+            http.Request.Method = method;
+            http.Connection.RemoteIpAddress = address;
+            var metadata = target.GetCustomAttributes(typeof(IdentityRequestAttribute), inherit: true);
+            http.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(metadata), target.Name));
+            using var lease = limiter.AttemptAcquire(http);
+            return lease.IsAcquired;
+        }
     }
 
     [Theory]

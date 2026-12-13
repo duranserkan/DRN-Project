@@ -3,6 +3,7 @@ using DRN.Framework.Hosting.Nexus;
 namespace Sample.Hosted.Controllers.Diagnostics;
 
 [ApiController]
+[Authorize(Get.Policy.TestPagesAccess)]
 [Route(Get.Route.Diagnostics)]
 public class NexusStatusController(INexusClient client) : ControllerBase
 {

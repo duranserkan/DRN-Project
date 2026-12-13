@@ -26,11 +26,15 @@ Razor page folders represent navigation. Identity views and their page models re
 
 ### Identity and the v0.11 upgrade
 
+With Docker running, launch Sample or Nexus in Debug using the **Kestrel** profile. It selects Development and starts PostgreSQL and Mailpit automatically. For a Debug launch without a profile, set `ASPNETCORE_ENVIRONMENT=Development` for that process.
+
+The base configuration defaults to Production. Outside Development set `AllowedHosts`, a private `DrnAppFeatures:SeedKey` and SMTP credentials. See [production storage](../DRN.Framework.Hosting/README.md#production-storage). Changing the Data Protection application name invalidates existing cookies and outstanding links.
+
 Sample uses [Hosting's application cookie defaults](../DRN.Framework.Hosting/README.md#application-cookie-defaults). The login and logout page markers and `AccessDeniedPageModel` supply `/User/Login`, `/User/Logout` and `/AccessDenied`.
 
 Sample limits each multipart form section to 1,000 KiB. Server and proxy request limits still apply. Profile pictures retain a 100 KiB file limit and a 110 KiB total request limit.
 
-Every account needs a confirmed email to sign in, including in Development. After registering locally, open the [Sample Mailpit inbox](http://127.0.0.1:6825), open the email titled **Confirm your email address for Sample**, and follow its **clicking here** confirmation link. Use the code in the second email at **Enter the emailed code to set your password**. API clients send only `email` to `Register`, then submit `email`, `resetCode` and `newPassword` to `Reset` after confirmation. Existing confirmed accounts keep their passwords.
+Every account needs a confirmed email to sign in, including in Development. After registering locally, open the [Sample Mailpit inbox](http://127.0.0.1:6825), open **Confirm your email address for Sample**, and follow the link. Select **Confirm email address** on the page. Use the code in **Set or reset your password** at **Enter the emailed code to set your password**. API clients send only `email` to `Register`, then submit `email`, `resetCode` and `newPassword` to `Reset` after confirmation. Existing confirmed accounts keep their passwords.
 
 To recover a password, open **Forgot password?** on the login page and submit the account email. The form uses the shared resend queue and acknowledges the request before account lookup or delivery. If the queue is full, the form returns HTTP 503 and you can retry later. Only confirmed accounts receive a code. Select **Enter the emailed code**, enter the email and code, and enter the new password twice. A successful reset returns you to login. Sign in with the new password and complete the usual MFA challenge or enrollment.
 
@@ -40,7 +44,7 @@ For first-administrator setup, set `Identity:InitialSystemAdminEmail` to the ope
 2. For a new or unconfirmed account, follow the confirmation link, then select **Enter the emailed code to set your password** using the code sent after confirmation. Use **Forgot password?** only if the code does not arrive or expires. Confirmation clears credentials established on that account before mailbox proof. A previously confirmed operator can continue using their existing password and factors, or use the emailed reset code.
 3. Enroll an authenticator if needed, then sign in with MFA. The first successful MFA sign-in grants `SystemAdmin` and includes the role in that ticket. Setup stays closed after role or account deletion, or a change to the configured address.
 
-The registration page and API acknowledge a new account before email delivery. Registration mail, setup instructions, confirmation resends, the browser recovery form and the password API's `Forgot` action share a queue that admits up to five requests per client IP per minute, including after setup closes. Repeated pending requests for the same message coalesce. First confirmation sends a password reset code directly during the confirmation request. If instructions do not arrive, request a new confirmation link or, after confirmation, a reset code.
+Registration, setup, confirmation resends and password codes share a [mail queue](../DRN.Framework.Hosting/README.md#queued-email). The first 1,024 client IPs each receive five requests per minute. Additional IPs share five requests for the rest of that minute. Matching messages coalesce while pending and for one minute after delivery. If instructions do not arrive, request another confirmation link or, after confirmation, a password code.
 
 When upgrading from v0.10.0, take old Sample instances out of service and apply the Sample identity migration `20261205190000_RecordInitialAdminSetup` before enabling bootstrap. It records completion if the `SystemAdmin` role exists, including an empty role. If the role itself was deleted before migration, leave the email setting blank to keep automatic promotion disabled. The old setup password form has been replaced by the mailbox flow above.
 
@@ -50,7 +54,7 @@ Phone confirmation is optional by default. Set `Identity:RequireConfirmedPhoneNu
 
 Changing a profile phone number clears its confirmation and signs you out. Sign in again to see any Slim UI change saved at the same time. Changing only Slim UI keeps you signed in. Profile pictures are private to their owners. At the MFA challenge, select **Use a recovery code** to sign in with a saved single-use code.
 
-Before upgrading, verify authenticator access and drain older instances. Resolve duplicate normalized emails before applying the Identity migration. Sample and Nexus both require unique email addresses. Sample uses `AddDrnEntityFrameworkStores<SampleIdentityContext>()` to encrypt new authenticator keys (`ae1:`) and protect recovery codes with per-user keyed MACs (`mac1:`). Legacy authenticator keys remain readable. Plaintext recovery codes stop working immediately. Generate new codes after upgrading.
+Before upgrading from v0.10.0, drain older instances and resolve duplicate normalized emails. Sample and Nexus both require unique email addresses. Protected stores reject plaintext authenticator keys and recovery codes. Arrange verified re-enrollment for affected accounts before cutover, including administrators. See [MFA key rotation](../DRN.Framework.Utils/README.md#mfa-secret-protection-iidentitymfasecretprotector).
 
 After each cookie sign-in, including MFA setup, send a same-origin GET to the management controller's `GetAntiforgeryToken` action. Keep the antiforgery cookie and send the returned `requestToken` in the `RequestVerificationToken` header on `PostInfo` and `TwoFactorAuth`. Bearer clients can use their Identity access token.
 
@@ -58,7 +62,7 @@ Wait for the authenticator to display a new code after enrollment or sign-in. Ea
 
 Keep recovery codes safe. If you lose the authenticator, each saved code still allows one sign-in. You need the current authenticator to replace it or generate more codes. Contact your administrator before you run out of codes. A supported, audited recovery flow is deferred under MFA-03. Resetting the password leaves MFA in place.
 
-To rotate the encryption key for new Data Protection keys independently of the app seed, set `DataProtection:CertificateThumbprint` to the thumbprint of an RSA certificate in the app user's `CurrentUser\My` store. Startup fails if Data Protection cannot find the configured certificate. Retain prior certificates with their private keys and the original app seed for historical keys and backups. Keep the app seed stable because it also determines the Data Protection application name and the `IAppSecuritySettings` keys protecting authenticator secrets and recovery codes.
+Sample stores Data Protection keys in PostgreSQL. Set `DataProtection:CertificateThumbprint` to an RSA certificate in the service user's `CurrentUser\My` store to encrypt new keys independently of the application seed. Keep historical certificates and the original application seed available for existing data and backups. `DataProtection:ApplicationName` defaults to `DRN.Sample.Identity`. Use a distinct name for each isolated environment.
 
 Sample relies directly on Hosting's hardened `ForwardedHeaders` defaults (one forwarded hop from loopback, excluding `X-Forwarded-Host`, with `TrustPrivateNetworks = false`). Configure `ForwardedHeaders:KnownProxies` or `KnownIPNetworks` for an immediate proxy at another address. The gateway must preserve Host and supply the client address, scheme and path prefix. Restrict access to its backend listener to that gateway.
 
@@ -82,7 +86,7 @@ The [Razor asset helper](../DRN.Framework.Hosting/README.md#razor-taghelpers) au
 
 Use `Get.Claim`, `Get.Role` and `Get.RateLimit` during a request. Each lookup reads the current user. Missing or malformed account and tenant IDs yield `null` for the corresponding ID and rate-limit partition. Use `Get.ViewDataKeys` and `Get.TempDataKeys` for Razor keys. Each call to `Get.LayoutOptions.Full` or `Get.LayoutOptions.Centered` creates fresh page options.
 
-The Sample host exposes three controllers under `/Api/Diagnostics`. Browser errors are reported to `POST /Api/Diagnostics/ClientError/Report`. Use `GET /Api/Diagnostics/WeatherForecast` for a local smoke check, `GET /Api/Diagnostics/WeatherForecast/Nexus` for a forecast through Nexus, and `GET /Api/Diagnostics/NexusStatus` for upstream status. Typed callers use `Get.Endpoint.Diagnostics.ClientError`, `Get.Endpoint.Diagnostics.WeatherForecast`, and `Get.Endpoint.Diagnostics.NexusStatus`.
+Browser errors go to `POST /Api/Diagnostics/ClientError/Report`. Use `GET /Api/Diagnostics/WeatherForecast` for a local smoke check. The Nexus forecast and upstream status endpoints require the `TestPagesAccess` policy.
 
 Install the [.NET SDK required by the repository](../docs/quick-start.md#prerequisites) and keep Docker running. From the repository root:
 

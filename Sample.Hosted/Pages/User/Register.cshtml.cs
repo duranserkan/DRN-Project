@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using DRN.Framework.Hosting.Identity.Services;
+using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.SharedKernel.Attributes;
 using Microsoft.AspNetCore.Identity;
 using Sample.Hosted.Extensions;
@@ -8,6 +9,7 @@ using Sample.Hosted.Identity;
 namespace Sample.Hosted.Pages.User;
 
 [AllowAnonymous]
+[IdentityRequest]
 public class RegisterModel(InitialAdminRegistration initialAdmin) : PageModel
 {
     [BindProperty] public RegisterInput Input { get; set; } = new();

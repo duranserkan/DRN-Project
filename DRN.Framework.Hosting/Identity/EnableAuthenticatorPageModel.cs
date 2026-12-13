@@ -2,7 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Text;
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Logging;
-using DRN.Framework.Hosting.Middlewares;
+using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.SharedKernel.Attributes;
 using Flurl;
 using Microsoft.AspNetCore.Identity;
@@ -16,7 +16,7 @@ namespace DRN.Framework.Hosting.Identity;
 
 /// <summary>Razor Page for authenticator enrollment and recovery code replacement. Render the QR code in the application.</summary>
 [Authorize(IdentityMfaPolicy.BrowserEnrollment)]
-[SensitiveRequestBody]
+[IdentityRequest]
 [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
 public abstract class EnableAuthenticatorPageModel<TUser>(SignInManager<TUser> signInManager,
     IOptions<AuthorizationOptions> authorization, AuthenticationClaimConfig claims) : PageModel where TUser : class

@@ -23,8 +23,9 @@ public class LogoutModel(SignInManager<SampleUser> signInManager) : PageModel
         {
             var principal = User;
             await signInManager.SignOutAsync();
-            signInManager.LogIdentityEvent(principal, HostingLogEvents.IdentityRevocation, "completed", "sign_out",
-                LogLevel.Information, HttpContext);
+            if (signInManager is not DrnSignInManager<SampleUser>)
+                signInManager.LogIdentityEvent(principal, HostingLogEvents.IdentityRevocation, "completed", "sign_out",
+                    LogLevel.Information, HttpContext);
         }
         return RedirectToPage(Get.Page.Root.HomeAnonymous);
     }

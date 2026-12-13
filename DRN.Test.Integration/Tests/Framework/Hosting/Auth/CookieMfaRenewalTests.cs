@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using DRN.Framework.Hosting.Auth.Policies;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Auth;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -101,6 +102,7 @@ public class CookieMfaRenewalTests
         }
         else
         {
+            IdentityApplicationCookieEvents.RecordSessionStart(ticket.Properties, TimeProvider.System);
             await cookieOptions.Events.ValidatePrincipal(renewal);
             hostValidations.Should().Be(rotateStamp ? 0 : 1);
             refreshes.Should().Be(rotateStamp ? 0 : 1);

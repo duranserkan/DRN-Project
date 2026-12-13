@@ -17,7 +17,6 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.AspNetCore.WebUtilities;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Sample.Application.Services.SampleIdentity;
@@ -180,7 +179,7 @@ public class IdentityPagesUnitTests
     [Theory]
     [DataInlineUnit(true)]
     [DataInlineUnit(false)]
-    public async Task Login_OnPost_When_Disallowed_Account_Is_Locked_Out_Should_Log_UserId_And_Redirect(
+    public async Task Login_OnPost_When_Disallowed_Account_Is_Locked_Out_Should_Audit_And_Return_A_Generic_Error(
         DrnTestContextUnit services, bool alreadyLockedOut)
     {
         using var userManager = CreateUserManager();
@@ -214,7 +213,7 @@ public class IdentityPagesUnitTests
 
         var result = await model.OnPostAsync();
 
-        result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.User.Lockout);
+        result.Should().BeOfType<PageResult>();
         await userManager.Received(alreadyLockedOut ? 0 : 1).CheckPasswordAsync(user, "Password!1");
         await userManager.Received(alreadyLockedOut ? 0 : 1).AccessFailedAsync(user);
         log.HasWarning.Should().BeFalse();
@@ -558,10 +557,8 @@ public class IdentityPagesUnitTests
         await admins.DidNotReceiveWithAnyArgs().CreateRegistrationAsync(default!);
     }
 
-    [Theory]
-    [DataInlineUnit(true)]
-    [DataInlineUnit(false)]
-    public async Task Confirmation_Should_Survive_Cancellation_During_Password_Setup(bool clientDisconnected)
+    [Fact]
+    public async Task Confirmation_Should_Deliver_Password_Setup_Independently_Of_The_Client_Connection()
     {
         using var users = CreateUserManager();
         var admins = Substitute.For<IUserAdminRepository>();
@@ -573,34 +570,28 @@ public class IdentityPagesUnitTests
         users.GeneratePasswordResetTokenAsync(user).Returns("reset-token");
         admins.ConfirmRegistrationAsync(user, "valid-code", Arg.Any<CancellationToken>()).Returns(IdentityResult.Success);
         using var cts = new CancellationTokenSource();
-        sender.SendPasswordResetCodeAsync(user, "user@example.test", Arg.Any<string>())
-            .Returns(_ =>
-            {
-                cts.Cancel();
-                return Task.FromCanceled(cts.Token);
-            });
-
-        var lifetime = Substitute.For<IHostApplicationLifetime>();
-        lifetime.ApplicationStopping.Returns(clientDisconnected ? CancellationToken.None : cts.Token);
+        users.FindByEmailAsync("user@example.test").Returns(user);
+        var queue = new RegistrationEmailQueue();
         await using var services = new ServiceCollection()
             .AddSingleton(CreateSignInManager(users))
-            .AddSingleton(lifetime)
+            .AddSingleton(queue)
+            .AddSingleton(users)
             .AddSingleton(sender)
             .BuildServiceProvider();
-        var http = new DefaultHttpContext { RequestServices = services };
-        if (clientDisconnected) http.RequestAborted = cts.Token;
-        using var settings = SettingsProvider.Development();
-        var log = new ScopedLog(settings);
-        http.Features.Set<IScopedLog>(log);
+        var http = new DefaultHttpContext { RequestServices = services, RequestAborted = cts.Token };
         var controller = new SampleIdentityRegisterController(new InitialAdminRegistration(new IdentityConfig(), admins, users))
         {
             ControllerContext = new ControllerContext { HttpContext = http }
         };
 
-        var result = await controller.ConfirmEmail(user.Id, WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes("valid-code")), null);
+        var result = await controller.ApplyConfirmation(user.Id, WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes("valid-code")), null);
 
         result.Should().BeOfType<ContentHttpResult>().Which.ResponseContent.Should().Be("Thank you for confirming your email.");
-        log.EventReason.Should().Be("password_reset_dispatch_failed");
+        await sender.DidNotReceiveWithAnyArgs().SendPasswordResetCodeAsync(default!, default!, default!);
+        await cts.CancelAsync();
+        queue.Requests.Complete();
+        var worker = new DefaultHttpContext { RequestServices = services };
+        await queue.Requests.RunAsync((request, _) => request.DeliverAsync(worker), Timeout.InfiniteTimeSpan);
         await sender.Received(1).SendPasswordResetCodeAsync(user, "user@example.test", Arg.Any<string>());
         await admins.Received(1).ConfirmRegistrationAsync(user, "valid-code", Arg.Any<CancellationToken>());
     }

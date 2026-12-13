@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Security.Cryptography;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Identity;
@@ -183,7 +184,19 @@ internal static class DrnProtectedUserStoreHelper
     {
         var userId = RequireUserId(rawUserId);
         var marker = await store.GetTokenAsync(user, AuthenticatorReplay.Provider, AuthenticatorReplay.Name, cancellationToken);
-        var rotate = marker != null && !SameKey(await store.GetAuthenticatorKeyAsync(user, cancellationToken), key);
+        var rotate = false;
+        if (marker != null)
+        {
+            try
+            {
+                rotate = !SameKey(await store.GetAuthenticatorKeyAsync(user, cancellationToken), key);
+            }
+            catch (CryptographicException)
+            {
+                // An explicit replacement must work even if the previous key can no longer be decrypted.
+                rotate = true;
+            }
+        }
         await setProtectedKeyAsync(user, protector.ProtectAuthenticatorKey(userId, key), cancellationToken);
         if (rotate)
             await store.RemoveTokenAsync(user, AuthenticatorReplay.Provider, AuthenticatorReplay.Name, cancellationToken);
@@ -211,6 +224,7 @@ internal static class DrnProtectedUserStoreHelper
 
     internal static void DiscardChanges<TKey>(DbContext context, IdentityUser<TKey> user) where TKey : IEquatable<TKey>
     {
+        if (!context.ChangeTracker.AutoDetectChangesEnabled) context.ChangeTracker.DetectChanges();
         // A validator can fail before UpdateAsync, leaving the user and factor rows tracked for a later save.
         DetachFactors(context, user, changedOnly: true);
 
