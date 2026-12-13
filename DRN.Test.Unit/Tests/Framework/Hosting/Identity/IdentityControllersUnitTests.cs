@@ -149,8 +149,9 @@ public partial class IdentityControllersUnitTests
     }
 
     [Theory]
-    [DataInlineUnit]
-    public async Task PostInfo_Should_Preserve_A_Committed_Password_Change_When_Dispatch_Fails(DrnTestContextUnit services)
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task PostInfo_Should_Preserve_A_Committed_Password_Change_When_Dispatch_Fails(DrnTestContextUnit services, bool throws)
     {
         using var users = CreateUserManager();
         services.ServiceCollection.AddSingleton(new InitialAdminRegistration(
@@ -162,9 +163,14 @@ public partial class IdentityControllersUnitTests
         var queue = services.GetRequiredService<RegistrationEmailQueue>();
         users.GetEmailAsync(user).Returns("old@example.com");
         users.IsEmailConfirmedAsync(user).Returns(true);
+        if (throws)
+        {
+            users.SupportsUserSecurityStamp.Returns(true);
+            users.GetSecurityStampAsync(user).Returns(Task.FromException<string>(new InvalidOperationException("new@example.com")));
+        }
         users.ChangePasswordAsync(user, "old", "new").Returns(_ =>
         {
-            queue.Requests.Complete();
+            if (!throws) queue.Requests.Complete();
             return IdentityResult.Success;
         });
 
@@ -176,8 +182,39 @@ public partial class IdentityControllersUnitTests
         result.Should().BeOfType<Ok<InfoResponse>>().Which.Value!.Email.Should().Be("old@example.com");
         await users.Received(1).ChangePasswordAsync(user, "old", "new");
         log.EventReason.Should().Be("password_changed");
-        ((List<object>)log.GetLogs()["AdditionalEvents"]).Should().Contain(
+        var logs = log.GetLogs();
+        logs["IdentityMailFailure"].Should().Be(throws ? nameof(InvalidOperationException) : "QueueRejected");
+        System.Text.Json.JsonSerializer.Serialize(logs).Should().NotContain("new@example.com");
+        ((List<object>)logs["AdditionalEvents"]).Should().Contain(
             new ScopeEvent(HostingLogEvents.IdentityRevocation, "failed", "email_change_dispatch_failed"));
+    }
+
+    [Theory]
+    [DataInlineUnit]
+    public async Task PostInfo_Should_Distinguish_A_Recipient_Cooldown_From_A_Failed_Email_Change(DrnTestContextUnit services)
+    {
+        const string destination = "new@example.com";
+        using var users = CreateUserManager();
+        services.ServiceCollection.AddSingleton(new InitialAdminRegistration(new IdentityConfig(), Substitute.For<IUserAdminRepository>(), users));
+        var (controller, user, _) = CreateMfaController(services, users);
+        users.GetEmailAsync(user).Returns("old@example.com");
+        users.SupportsUserSecurityStamp.Returns(true);
+        users.GetSecurityStampAsync(user).Returns("stamp");
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        var http = controller.HttpContext;
+        http.Features.Set<IScopedLog>(log);
+        var queue = services.GetRequiredService<RegistrationEmailQueue>();
+        queue.MarkDelivered(new RegistrationEmailKey(typeof(SampleUser), http.Request.Host, http.Request.PathBase.Value,
+            string.Empty, destination.ToUpperInvariant(), false, user.Id) { SecurityStamp = "stamp" });
+
+        var result = await controller.PostInfo(new InfoRequest { OldPassword = "old", NewEmail = destination });
+
+        result.Should().BeOfType<Ok<InfoResponse>>();
+        log.EventOutcome.Should().Be("suppressed");
+        log.EventReason.Should().Be("email_change_suppressed");
+        log.GetLogs()["IdentityMailSuppressionReason"].Should().Be("RecipientCooldown");
+        log.GetLogs().Should().NotContainKey("IdentityMailFailure");
     }
 
     [Theory]

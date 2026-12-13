@@ -22,8 +22,8 @@ internal static class IdentityUnitTestSupport
                 try { return await call.Arg<Func<Task<FactorChangeResult>>>()(); }
                 finally { active = false; }
             });
-        store.ExecuteAttemptAsync(Arg.Any<SampleUser>(), Arg.Any<Func<Task<(IdentityResult Result, string? Key)>>>(), Arg.Any<CancellationToken>())
-            .Returns(call => call.Arg<Func<Task<(IdentityResult Result, string? Key)>>>()());
+        store.ExecuteAttemptAsync(Arg.Any<SampleUser>(), Arg.Any<Func<Task<AuthenticatorProvision>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<Func<Task<AuthenticatorProvision>>>()());
         users.SupportsUserLockout.Returns(true);
         users.GetLockoutEnabledAsync(Arg.Any<SampleUser>()).Returns(true);
         users.AccessFailedAsync(Arg.Any<SampleUser>()).Returns(IdentityResult.Success);

@@ -139,8 +139,17 @@ public class IdentityEndpointsIntegrationTests
         await SetRequestTokenAsync(sendHeaders: true);
         using var provision = await client.PostAsJsonAsync(factorUrl, new TwoFactorRequest());
         provision.EnsureSuccessStatusCode();
-        var key = (await provision.Content.ReadFromJsonAsync<TwoFactorResponse>())!.SharedKey;
-        key.Should().NotBeNullOrWhiteSpace();
+        var initialKey = (await provision.Content.ReadFromJsonAsync<TwoFactorResponse>())!.SharedKey;
+        initialKey.Should().NotBeNullOrWhiteSpace();
+
+        using var reset = await client.PostAsJsonAsync(factorUrl, new TwoFactorRequest { ResetSharedKey = true });
+        reset.EnsureSuccessStatusCode();
+        reset.Headers.Contains(HeaderNames.SetCookie).Should().BeTrue();
+        var key = (await reset.Content.ReadFromJsonAsync<TwoFactorResponse>())!.SharedKey;
+        key.Should().NotBeNullOrWhiteSpace().And.NotBe(initialKey);
+        // Only the renewed setup cookie can continue enrollment after the stamp changes.
+        client.DefaultRequestHeaders.Remove("RequestVerificationToken");
+        await SetRequestTokenAsync(sendHeaders: false);
         using var enable = await client.PostAsJsonAsync(factorUrl, new TwoFactorRequest
         {
             Enable = true, TwoFactorCode = clock.Next(key)
