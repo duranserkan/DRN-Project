@@ -15,7 +15,7 @@ public class ScopedUserMiddleware(RequestDelegate next)
         user.SetUser(httpContext.User);
 
         log.Add("User_Authenticated", user.Authenticated, exemptionReason: "Authentication outcome flag, not a credential.");
-        log.AddIfNotNullOrEmpty("User_Id", user.GetAccountId() ?? string.Empty);
+        log.AddIfNotNullOrEmpty("User_Id", user.GetVerifiedSubjectId() ?? string.Empty);
         log.AddIfNotNullOrEmpty("User_Amr", user.Amr ?? string.Empty);
 
         var consentCookie = httpContext.ToConsentCookieModel(options.Value);

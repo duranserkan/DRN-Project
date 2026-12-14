@@ -382,14 +382,17 @@ public class ApplicationContextTests
     public async Task Discovery_Should_Leave_Startup_Checks_Until_Database_Binding(DrnTestContext context)
     {
         var calls = 0;
+        context.AddToConfiguration("DrnAppFeatures:DrnRateLimit:Disabled", "true");
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services => services.AddSingleton<IDrnStartupCheck>(provider =>
                 new DatabaseStartupCheck(provider.GetRequiredService<IConfiguration>(), () => calls++))));
 
+        context.ServiceCollection.Any(service => service.ServiceType == typeof(DrnPreAuthRateLimiter)).Should().BeFalse();
         calls.Should().Be(0);
         await context.ContainerContext.BindExternalDependenciesAsync();
         calls.Should().Be(0);
         using var client = application.CreateClient();
+        application.Services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(DrnPreAuthRateLimiter)).Should().BeFalse();
         calls.Should().Be(1);
     }
 

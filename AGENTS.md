@@ -88,7 +88,7 @@ Use the profile first. If it is missing or silent, discover by convention:
 
 ### Identifier traceability
 
-Operational identifiers must remain traceable in structured logs by default. Do not apply `[Sensitive]`, `[Personal]` or `[IgnoreLog]` to an identifier without a concrete confidentiality requirement. Evaluate the identifier's actual content, security semantics and contractual obligations. Preserve ordinary opaque identifiers for diagnostics, auditing and correlation. Require evidence and a documented reason for exceptions.
+Operational identifiers must remain traceable in structured logs by default. Evaluate the identifier's actual content, security semantics and contractual obligations. Preserve ordinary opaque identifiers for diagnostics, auditing and correlation. Redact or omit an identifier only when a concrete confidentiality requirement applies. Document the evidence and reason for each exception.
 
 Use verified account evidence. Keep diagnostic visibility independent of public serialization and authorization. Review classification changes for unnecessary redaction.
 

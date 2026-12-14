@@ -137,7 +137,7 @@ public sealed class MfaEnforcingAuthorizationMiddlewareResultHandler(
         {
             userId = scopedUser == null
                 ? AuthAuditLogging.ExtractSubject(context.User, _claimConfig)
-                : scopedUser.GetAccountId(_claimConfig);
+                : scopedUser.GetVerifiedSubjectId(_claimConfig);
         }
         catch (Exception error) when (IsCaptureFailure(error))
         {

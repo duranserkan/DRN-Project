@@ -156,7 +156,7 @@ public class ContainerSettingsTests
     {
         var resolve = () => PostgresSharedContext.GetOrAdd(key!);
 
-        resolve.Should().Throw<ArgumentException>().WithParameterName("key");
+        resolve.Should().Throw<ArgumentException>().WithParameterName(nameof(key));
     }
 
     [Fact]

@@ -98,7 +98,7 @@ public class ScopedUser(AuthenticationClaimConfig? claimConfig) : IScopedUser
             Principal != null && MfaPrincipal.HasSingleAccount(Principal, config);
 
     // Id describes the primary identity. Audit attribution requires agreement across authenticated identities.
-    internal string? GetAccountId(AuthenticationClaimConfig? config = null)
+    internal string? GetVerifiedSubjectId(AuthenticationClaimConfig? config = null)
     {
         if (config == null || ReferenceEquals(config.Subject, _claimConfig.Subject))
             return _hasSingleAccount ? Id : null;
