@@ -58,13 +58,16 @@ public partial class IdentityControllersUnitTests
         using var users = CreateUserManager();
         var (controller, queue, admins) = CreateRegistrationController(services, users, sample);
         var http = controller.HttpContext;
+        var log = ScopeContext.Log;
+        http.Features.Set<IScopedLog>(log);
         for (var i = 0; i < 5; i++)
             queue.ReserveCaller(http).Should().Be(IdentityEmailAdmission.Acknowledged);
 
         var result = await controller.Register(new RegisterEmailRequest { Email = "new@example.org" });
 
         result.Should().BeOfType<Ok>();
-        http.Features.Get<IdentityMailReservation>()!.Suppressed.Should().BeTrue();
+        log.GetLogs()["IdentityMailSuppressionReason"].Should().Be("CallerLimit");
+        http.Features.Get<IdentityMailReservation>().Should().BeNull();
         await users.DidNotReceive().CreateAsync(Arg.Any<SampleUser>());
         await admins.DidNotReceive().CreateRegistrationAsync(Arg.Any<SampleUser>());
     }

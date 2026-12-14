@@ -10,12 +10,100 @@ using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.Razor.TagHelpers;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using NetEscapades.AspNetCore.SecurityHeaders;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting;
 
 public class ApplicationUrlTests
 {
+    [Theory]
+    [DataInlineUnit("https", "example.com", null, null, true)]
+    [DataInlineUnit("https", "example.com", "same-origin", null, true)]
+    [DataInlineUnit("https", "", "same-origin", null, true)]
+    [DataInlineUnit("https", "", null, "https://", false)]
+    [DataInlineUnit("https", "", "same-origin", "https://example.com", false)]
+    [DataInlineUnit("https", "example.com:443", "same-origin", "https://example.com", true)]
+    [DataInlineUnit("https", "example.com", "same-origin", "https://example.com:443", true)]
+    [DataInlineUnit("http", "example.com:80", "same-origin", "http://example.com", true)]
+    [DataInlineUnit("http", "example.com", "same-origin", "http://example.com:80", true)]
+    [DataInlineUnit("https", "example.com:443", "same-origin", "HTTPS://EXAMPLE.COM", true)]
+    [DataInlineUnit("https", "example.com:8443", "same-origin", "https://example.com:8443", true)]
+    [DataInlineUnit("https", "example.com:8443", "same-origin", "https://example.com", false)]
+    [DataInlineUnit("https", "example.com", "same-origin", "http://example.com:443", false)]
+    [DataInlineUnit("http", "example.com", "same-origin", "https://example.com:80", false)]
+    [DataInlineUnit("https", "[::1]:443", "same-origin", "https://[::1]", true)]
+    [DataInlineUnit("https", "[::1]", "same-origin", "https://[::1]:443", true)]
+    [DataInlineUnit("https", "[::1]:443", "same-origin", "https://[0:0:0:0:0:0:0:1]", true)]
+    [DataInlineUnit("https", "[::1]:8443", "same-origin", "https://[::1]", false)]
+    [DataInlineUnit("https", "[::1]:443", "same-origin", "https://[::2]", false)]
+    [DataInlineUnit("https", "xn--bcher-kva.example:443", "same-origin", "https://bücher.example", true)]
+    [DataInlineUnit("https", "bücher.example:443", "same-origin", "https://xn--bcher-kva.example", true)]
+    [DataInlineUnit("https", "example.com", "same-origin", "https://example.com/", false)]
+    [DataInlineUnit("https", "example.com", "same-origin", "https://example.com/path", false)]
+    [DataInlineUnit("https", "example.com", "same-origin", "https://example.com?", false)]
+    [DataInlineUnit("https", "example.com", "same-origin", "https://example.com#", false)]
+    [DataInlineUnit("https", "example.com", "same-origin", "https://@example.com", false)]
+    [DataInlineUnit("https", "example.com", "same-origin", "https://user:pass@example.com", false)]
+    [DataInlineUnit("https", "example.com", "same-origin", "https://example.com\\", false)]
+    [DataInlineUnit("https", "example.com", "same-origin", " https://example.com", false)]
+    [DataInlineUnit("https", "example.com", "same-origin", "https://example.com ", false)]
+    [DataInlineUnit("https", "example.com", "same-origin", "https://example.com:", false)]
+    [DataInlineUnit("https", "example.com", "same-origin", "https://example.com:0443", false)]
+    [DataInlineUnit("https", "example.com", "same-origin", "https://example.com:0", false)]
+    [DataInlineUnit("https", "example.com", "same-origin", "https://example.com.", false)]
+    [DataInlineUnit("https", "[::1]", "same-origin", "https://[::1]/", false)]
+    [DataInlineUnit("https", "[::1]", "same-origin", "https://[::1]:", false)]
+    [DataInlineUnit("https", "example.com", "same-origin", "null", false)]
+    [DataInlineUnit("https", "example.com", "same-origin", "", false)]
+    [DataInlineUnit("https", "example.com", "same-origin", "ftp://example.com", false)]
+    [DataInlineUnit("https", "example.com", "cross-site", "https://example.com", false)]
+    [DataInlineUnit("https", "example.com", "same-site", "https://example.com", false)]
+    public void HasAllowedOrigin_Should_Compare_Rfc6454_Origins_With_Default_Ports_Ipv6_And_Idn(
+        string scheme, string host, string? fetchSite, string? origin, bool expected)
+    {
+        var request = new DefaultHttpContext().Request;
+        request.Scheme = scheme;
+        request.Host = string.IsNullOrEmpty(host) ? default : new HostString(host);
+
+        request.HasAllowedOrigin(fetchSite, origin).Should().Be(expected);
+    }
+
+    [Theory]
+    [DataInlineUnit("absent", true)]
+    [DataInlineUnit("valid", true)]
+    [DataInlineUnit("empty-site", false)]
+    [DataInlineUnit("empty-origin", false)]
+    [DataInlineUnit("repeated-site", false)]
+    [DataInlineUnit("repeated-origin", false)]
+    public void HasAllowedOrigin_From_Headers_Should_Distinguish_Absent_Empty_And_Repeated_Values(string scenario, bool expected)
+    {
+        var request = new DefaultHttpContext().Request;
+        request.Scheme = "https";
+        request.Host = new HostString("example.com", 443);
+        switch (scenario)
+        {
+            case "valid":
+                request.Headers["Sec-Fetch-Site"] = "same-origin";
+                request.Headers.Origin = "https://example.com";
+                break;
+            case "empty-site":
+                request.Headers["Sec-Fetch-Site"] = string.Empty;
+                break;
+            case "empty-origin":
+                request.Headers.Origin = string.Empty;
+                break;
+            case "repeated-site":
+                request.Headers["Sec-Fetch-Site"] = new StringValues(["same-origin", "same-origin"]);
+                break;
+            case "repeated-origin":
+                request.Headers.Origin = new StringValues(["https://example.com", "https://example.com"]);
+                break;
+        }
+
+        request.HasAllowedOrigin().Should().Be(expected);
+    }
+
     [Theory]
     [DataInlineUnit("", "~", "/")]
     [DataInlineUnit("/api", "~", "/api/")]
