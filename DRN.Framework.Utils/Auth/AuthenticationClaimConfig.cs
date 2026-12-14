@@ -25,6 +25,8 @@ public sealed record AuthenticationClaimConfig
     /// <summary>The canonical issuance/native type and explicitly accepted input aliases.</summary>
     public sealed record ClaimMapping
     {
+        private readonly string[] _aliases;
+
         public ClaimMapping(string type, params string[] aliases)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(type);
@@ -38,15 +40,25 @@ public sealed record AuthenticationClaimConfig
             }
 
             Type = type;
-            Aliases = Array.AsReadOnly((string[])aliases.Clone());
+            _aliases = (string[])aliases.Clone();
+            Aliases = Array.AsReadOnly(_aliases);
         }
 
         public string Type { get; }
         public IReadOnlyList<string> Aliases { get; }
 
-        public bool Accepts(string type) => Type == type || Aliases.Contains(type, StringComparer.Ordinal);
+        public bool Accepts(string type) => Type == type || Contains(_aliases, type, StringComparison.Ordinal);
 
-        internal bool MatchesIgnoringCase(string type) => string.Equals(Type, type, StringComparison.OrdinalIgnoreCase) ||
-            Aliases.Contains(type, StringComparer.OrdinalIgnoreCase);
+        internal bool MatchesIgnoringCase(string type) =>
+            string.Equals(Type, type, StringComparison.OrdinalIgnoreCase) ||
+            Contains(_aliases, type, StringComparison.OrdinalIgnoreCase);
+
+        private static bool Contains(string[] values, string target, StringComparison comparison)
+        {
+            foreach (var value in values)
+                if (string.Equals(value, target, comparison))
+                    return true;
+            return false;
+        }
     }
 }

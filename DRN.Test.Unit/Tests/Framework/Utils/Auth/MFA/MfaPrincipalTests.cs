@@ -146,6 +146,47 @@ public class MfaPrincipalTests
         blankIssuer.Should().Throw<ArgumentException>();
     }
 
+    [Theory]
+    [DataInlineUnit(MfaClaimValues.MfaInProgress, MfaClaimValues.MfaSetupRequired)]
+    [DataInlineUnit(MfaClaimValues.MfaSetupRequired, MfaClaimValues.MfaInProgress)]
+    public void HasScopedState_Should_Support_Custom_ScopedUser_Fallbacks_And_Preserve_ScopedUser_Snapshots(
+        string state, string otherState)
+    {
+        var authenticatedPrincipal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimConventions.AuthenticationMethod, state)], "cookie"));
+        var principalOnlyUser = Substitute.For<IScopedUser>();
+        principalOnlyUser.Principal.Returns(authenticatedPrincipal);
+        MfaPrincipal.HasScopedState(principalOnlyUser, state).Should().BeTrue();
+        MfaPrincipal.HasScopedState(principalOnlyUser, otherState).Should().BeFalse();
+
+        var unauthenticatedPrincipal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimConventions.AuthenticationMethod, state)]));
+        var unauthenticatedUser = Substitute.For<IScopedUser>();
+        unauthenticatedUser.Principal.Returns(unauthenticatedPrincipal);
+        MfaPrincipal.HasScopedState(unauthenticatedUser, state).Should().BeFalse();
+
+        var methodOnlyUser = Substitute.For<IScopedUser>();
+        methodOnlyUser.AuthenticationMethod.Returns(state);
+        MfaPrincipal.HasScopedState(methodOnlyUser, state).Should().BeTrue();
+        MfaPrincipal.HasScopedState(methodOnlyUser, otherState).Should().BeFalse();
+
+        var groupIdentity = new ClaimsIdentity([new Claim(ClaimConventions.AuthenticationMethod, state)], "cookie");
+        HashSet<Claim> groupClaims = [new Claim(ClaimConventions.AuthenticationMethod, state)];
+        var claimGroupUser = Substitute.For<IScopedUser>();
+        claimGroupUser.AuthenticationMethodClaim.Returns(new ClaimGroup(groupClaims, groupIdentity));
+        MfaPrincipal.HasScopedState(claimGroupUser, state).Should().BeTrue();
+        MfaPrincipal.HasScopedState(claimGroupUser, otherState).Should().BeFalse();
+
+        var mutableIdentity = new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "user")], "cookie");
+        var mutablePrincipal = new ClaimsPrincipal(mutableIdentity);
+        var scoped = ScopedUser.FromClaimsPrincipal(mutablePrincipal);
+        mutableIdentity.AddClaim(new Claim(ClaimConventions.AuthenticationMethod, state));
+        MfaPrincipal.HasScopedState(scoped, state).Should().BeFalse();
+
+        scoped.SetUser(mutablePrincipal);
+        MfaPrincipal.HasScopedState(scoped, state).Should().BeTrue();
+    }
+
     private static ClaimsIdentity Identity(string? authenticationType, params string[] methods) =>
         new(methods.Select(method => new Claim(ClaimConventions.AuthenticationMethodReference, method))
             .Append(new Claim(ClaimTypes.NameIdentifier, "same-user")), authenticationType);

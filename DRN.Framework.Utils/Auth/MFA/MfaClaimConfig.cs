@@ -7,6 +7,9 @@ namespace DRN.Framework.Utils.Auth.MFA;
 /// </summary>
 public sealed record MfaClaimConfig
 {
+    private readonly string[] _acceptedValues;
+    private readonly string[] _trustedIssuers;
+
     // TODO(MFA-07): Add per-issuer claim mappings (distinct acr/amr and authentication timestamp
     // rules per trusted issuer), provider evidence issuance, and OIDC interoperability tests
     // for assurance, freshness, forwarding, and account isolation.
@@ -18,8 +21,10 @@ public sealed record MfaClaimConfig
         ClaimType = claimType;
         ClaimValue = claimValue;
         IssuedClaimValue = claimValue;
-        AcceptedValues = Array.AsReadOnly<string>([claimValue]);
-        TrustedIssuers = Array.AsReadOnly<string>([]);
+        _acceptedValues = [claimValue];
+        _trustedIssuers = [];
+        AcceptedValues = Array.AsReadOnly(_acceptedValues);
+        TrustedIssuers = Array.AsReadOnly(_trustedIssuers);
     }
 
     public MfaClaimConfig(string claimType, IEnumerable<string> acceptedValues, IEnumerable<string>? trustedIssuers = null, string? issuedClaimValue = null)
@@ -42,15 +47,17 @@ public sealed record MfaClaimConfig
         if (issuedClaimValue != null)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(issuedClaimValue);
-            if (!normalizedValues.Contains(issuedClaimValue, StringComparer.Ordinal))
+            if (!ContainsOrdinal(normalizedValues, issuedClaimValue))
                 throw new ArgumentException("Issued claim value must be included in acceptedValues.", nameof(issuedClaimValue));
         }
 
         ClaimType = claimType;
         ClaimValue = normalizedValues[0];
         IssuedClaimValue = issuedClaimValue;
-        AcceptedValues = Array.AsReadOnly(normalizedValues);
-        TrustedIssuers = Array.AsReadOnly(normalizedIssuers);
+        _acceptedValues = normalizedValues;
+        _trustedIssuers = normalizedIssuers;
+        AcceptedValues = Array.AsReadOnly(_acceptedValues);
+        TrustedIssuers = Array.AsReadOnly(_trustedIssuers);
     }
 
     /// <summary>
@@ -65,13 +72,16 @@ public sealed record MfaClaimConfig
     public IReadOnlyList<string> TrustedIssuers { get; }
 
     public bool MatchesValue(string? claimType, string? claimValue) =>
-        claimType == ClaimType &&
+        MatchesValue(claimType, claimValue, StringComparison.Ordinal);
+
+    internal bool MatchesValue(string? claimType, string? claimValue, StringComparison typeComparison) =>
+        string.Equals(claimType, ClaimType, typeComparison) &&
         claimValue != null &&
-        AcceptedValues.Contains(claimValue, StringComparer.Ordinal);
+        ContainsOrdinal(_acceptedValues, claimValue);
 
     public bool MatchesIssuer(string? issuer) =>
-        TrustedIssuers.Count == 0 ||
-        (issuer != null && TrustedIssuers.Contains(issuer, StringComparer.Ordinal));
+        _trustedIssuers.Length == 0 ||
+        (issuer != null && ContainsOrdinal(_trustedIssuers, issuer));
 
     public bool Matches(Claim claim)
     {
@@ -83,21 +93,38 @@ public sealed record MfaClaimConfig
         other is not null &&
         string.Equals(ClaimType, other.ClaimType, StringComparison.Ordinal) &&
         string.Equals(IssuedClaimValue, other.IssuedClaimValue, StringComparison.Ordinal) &&
-        AcceptedValues.SequenceEqual(other.AcceptedValues, StringComparer.Ordinal) &&
-        TrustedIssuers.SequenceEqual(other.TrustedIssuers, StringComparer.Ordinal);
+        SequenceEqualOrdinal(_acceptedValues, other._acceptedValues) &&
+        SequenceEqualOrdinal(_trustedIssuers, other._trustedIssuers);
 
     public override int GetHashCode()
     {
         var hash = new HashCode();
         hash.Add(ClaimType, StringComparer.Ordinal);
         hash.Add(IssuedClaimValue, StringComparer.Ordinal);
-        foreach (var value in AcceptedValues)
+        foreach (var value in _acceptedValues)
             hash.Add(value, StringComparer.Ordinal);
-        hash.Add(AcceptedValues.Count);
-        foreach (var issuer in TrustedIssuers)
+        hash.Add(_acceptedValues.Length);
+        foreach (var issuer in _trustedIssuers)
             hash.Add(issuer, StringComparer.Ordinal);
-        hash.Add(TrustedIssuers.Count);
+        hash.Add(_trustedIssuers.Length);
         return hash.ToHashCode();
+    }
+
+    private static bool SequenceEqualOrdinal(string[] left, string[] right)
+    {
+        if (left.Length != right.Length) return false;
+        for (var i = 0; i < left.Length; i++)
+            if (!string.Equals(left[i], right[i], StringComparison.Ordinal))
+                return false;
+        return true;
+    }
+
+    private static bool ContainsOrdinal(string[] values, string target)
+    {
+        foreach (var value in values)
+            if (string.Equals(value, target, StringComparison.Ordinal))
+                return true;
+        return false;
     }
 
     [SuppressMessage("SonarQube", "S3236",

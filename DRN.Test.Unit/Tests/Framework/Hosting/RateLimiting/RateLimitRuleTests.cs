@@ -23,6 +23,15 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.RateLimiting;
 
 public class RateLimitRuleTests
 {
+    private readonly record struct RateLimitFeatures<T>(T DrnRateLimit);
+    private sealed class RateLimitSettings<T>(T options)
+    {
+        public RateLimitFeatures<T> DrnAppFeatures { get; } = new(options);
+    }
+
+    private static AppSettings CreateRateLimitSettings<T>(T options) =>
+        SettingsProvider.Development(new RateLimitSettings<T>(options));
+
     [Theory]
     [DataInlineUnit]
     public void Framework_Rules_Should_Register_Through_Rule_Base_Classes(DrnTestContextUnit context)
@@ -41,10 +50,7 @@ public class RateLimitRuleTests
     [Fact]
     public void Identity_Posts_Should_Share_The_Configured_Quota_Across_Api_And_Razor_Per_Ip()
     {
-        using var settings = SettingsProvider.Development(new
-        {
-            DrnAppFeatures = new { DrnRateLimit = new DrnRateLimitOptions { IdentityPermitLimit = 2 } }
-        });
+        using var settings = CreateRateLimitSettings(new DrnRateLimitOptions { IdentityPermitLimit = 2 });
         using var provider = new ServiceCollection()
             .AddSingleton<ISingletonRateLimitRule>(new IdentityRateLimitRule(settings.Features))
             .AddSingleton<RateLimitRuleRegistry>().BuildServiceProvider();
@@ -73,6 +79,39 @@ public class RateLimitRuleTests
         }
     }
 
+    [Fact]
+    public void Identity_Rule_Should_Use_Configured_Sliding_Window_Defaults()
+    {
+        new DrnRateLimitOptions().IdentityPermitLimit.Should().Be(20);
+        using var settings = CreateRateLimitSettings(new DrnRateLimitOptions { IdentityPermitLimit = 2 });
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Post;
+        context.Connection.RemoteIpAddress = IPAddress.Loopback;
+        context.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(new IdentityRequestAttribute()), "identity"));
+
+        var result = new IdentityRateLimitRule(settings.Features).EvaluatePreAuth(context);
+
+        result.Should().NotBeNull();
+        var partition = result.GetValueOrDefault().Partition;
+        using var limiter = (SlidingWindowRateLimiter)partition.Factory(partition.PartitionKey);
+        limiter.ReplenishmentPeriod.Should().Be(TimeSpan.FromSeconds(10));
+        limiter.IsAutoReplenishing.Should().BeFalse();
+        using var accepted = limiter.AttemptAcquire(2);
+        using var rejected = limiter.AttemptAcquire();
+        accepted.IsAcquired.Should().BeTrue();
+        rejected.IsAcquired.Should().BeFalse();
+    }
+
+    [Theory]
+    [DataInlineUnit(0)]
+    [DataInlineUnit(-1)]
+    public void Identity_Rate_Limit_Settings_Should_Reject_Nonpositive_Permit_Limit(int permitLimit)
+    {
+        var createSettings = () => CreateRateLimitSettings(new DrnRateLimitOptions { IdentityPermitLimit = permitLimit });
+
+        createSettings.Should().Throw<ValidationException>().WithMessage($"*{nameof(DrnRateLimitOptions.IdentityPermitLimit)}*");
+    }
+
     [Theory]
     [DataInlineUnit(typeof(ClientErrorController), "user-1")]
     [DataInlineUnit(typeof(AlternateClientErrorController), "user-1")]
@@ -95,9 +134,9 @@ public class RateLimitRuleTests
     [Fact]
     public void Client_Error_Rule_Should_Use_The_Configured_Quota_And_Window()
     {
-        using var settings = SettingsProvider.Development(new
+        using var settings = CreateRateLimitSettings(new DrnRateLimitOptions
         {
-            DrnAppFeatures = new { DrnRateLimit = new DrnRateLimitOptions { ClientErrorPermitLimit = 3, ClientErrorWindowSeconds = 30 } }
+            ClientErrorPermitLimit = 3, ClientErrorWindowSeconds = 30
         });
         var user = Substitute.For<IScopedUser>();
         user.Authenticated.Returns(true);
@@ -123,16 +162,10 @@ public class RateLimitRuleTests
     [DataInlineUnit(5, 0, nameof(DrnRateLimitOptions.ClientErrorWindowSeconds))]
     public void Client_Error_Rate_Limit_Settings_Should_Reject_Nonpositive_Values(int permitLimit, int windowSeconds, string setting)
     {
-        var createSettings = () => SettingsProvider.Development(new
+        var createSettings = () => CreateRateLimitSettings(new DrnRateLimitOptions
         {
-            DrnAppFeatures = new
-            {
-                DrnRateLimit = new DrnRateLimitOptions
-                {
-                    ClientErrorPermitLimit = permitLimit,
-                    ClientErrorWindowSeconds = windowSeconds
-                }
-            }
+            ClientErrorPermitLimit = permitLimit,
+            ClientErrorWindowSeconds = windowSeconds
         });
 
         createSettings.Should().Throw<ValidationException>().WithMessage($"*{setting}*");
@@ -235,6 +268,73 @@ public class RateLimitRuleTests
 
         result.Should().NotBeNull();
         result.Value.PartitionKey.Should().Be("ip:127.0.0.1");
+    }
+
+    [Theory]
+    [DataInlineUnit("agreeing", "user:SchemeA:user-1")]
+    [DataInlineUnit("conflicting-subject", "ip:127.0.0.1")]
+    [DataInlineUnit("conflicting-issuer", "ip:127.0.0.1")]
+    [DataInlineUnit("missing-secondary-subject", "ip:127.0.0.1")]
+    [DataInlineUnit("unauthenticated-leading", "user:SchemeB:user-1")]
+    public void Default_PostAuth_Rule_Should_Require_Unambiguous_Single_Account_Across_Identities(
+        string scenario, string expectedPartitionKey)
+    {
+        var principal = scenario switch
+        {
+            "agreeing" => new ClaimsPrincipal([
+                new ClaimsIdentity([new Claim(AuthClaimTypes.Subject, "user-1", ClaimValueTypes.String, "issuer")], "SchemeA"),
+                new ClaimsIdentity([new Claim(AuthClaimTypes.Subject, "user-1", ClaimValueTypes.String, "issuer")], "SchemeB")
+            ]),
+            "conflicting-subject" => new ClaimsPrincipal([
+                new ClaimsIdentity([new Claim(AuthClaimTypes.Subject, "user-1", ClaimValueTypes.String, "issuer")], "SchemeA"),
+                new ClaimsIdentity([new Claim(AuthClaimTypes.Subject, "user-2", ClaimValueTypes.String, "issuer")], "SchemeB")
+            ]),
+            "conflicting-issuer" => new ClaimsPrincipal([
+                new ClaimsIdentity([new Claim(AuthClaimTypes.Subject, "user-1", ClaimValueTypes.String, "issuer")], "SchemeA"),
+                new ClaimsIdentity([new Claim(AuthClaimTypes.Subject, "user-1", ClaimValueTypes.String, "other-issuer")], "SchemeB")
+            ]),
+            "missing-secondary-subject" => new ClaimsPrincipal([
+                new ClaimsIdentity([new Claim(AuthClaimTypes.Subject, "user-1", ClaimValueTypes.String, "issuer")], "SchemeA"),
+                new ClaimsIdentity("SchemeB")
+            ]),
+            "unauthenticated-leading" => new ClaimsPrincipal([
+                new ClaimsIdentity([new Claim(AuthClaimTypes.Subject, "untrusted", ClaimValueTypes.String, "issuer")]),
+                new ClaimsIdentity([new Claim(AuthClaimTypes.Subject, "user-1", ClaimValueTypes.String, "issuer")], "SchemeB")
+            ]),
+            _ => throw new ArgumentOutOfRangeException(nameof(scenario), scenario, null)
+        };
+        var context = new DefaultHttpContext { User = principal };
+        context.Connection.RemoteIpAddress = IPAddress.Loopback;
+
+        var result = new DefaultPostAuthRateLimitRule(new DrnAppFeatures()).EvaluatePostAuth(context);
+
+        result.Should().NotBeNull();
+        result.Value.PartitionKey.Should().Be(expectedPartitionKey);
+    }
+
+    [Theory]
+    [DataInlineUnit("user-1", "user:SchemeA:user-1")]
+    [DataInlineUnit("user-2", "ip:127.0.0.1")]
+    public void Default_PostAuth_Rule_Should_Apply_Configured_Subject_Mapping_Across_Identities(
+        string secondSubject, string expectedPartitionKey)
+    {
+        using var provider = new ServiceCollection()
+            .AddSingleton(new AuthenticationClaimConfig { Subject = new("uid") })
+            .BuildServiceProvider();
+        var context = new DefaultHttpContext
+        {
+            RequestServices = provider,
+            User = new ClaimsPrincipal([
+                new ClaimsIdentity([new Claim("uid", "user-1", ClaimValueTypes.String, "issuer")], "SchemeA"),
+                new ClaimsIdentity([new Claim("uid", secondSubject, ClaimValueTypes.String, "issuer")], "SchemeB")
+            ])
+        };
+        context.Connection.RemoteIpAddress = IPAddress.Loopback;
+
+        var result = new DefaultPostAuthRateLimitRule(new DrnAppFeatures()).EvaluatePostAuth(context);
+
+        result.Should().NotBeNull();
+        result.Value.PartitionKey.Should().Be(expectedPartitionKey);
     }
 
     [Theory]
@@ -355,20 +455,14 @@ public class RateLimitRuleTests
     [Fact]
     public void DrnRateLimit_Config_Key_Should_Bind_To_RateLimit_Property()
     {
-        using var appSettings = SettingsProvider.Development(new
+        using var appSettings = CreateRateLimitSettings(new Dictionary<string, object>
         {
-            DrnAppFeatures = new
-            {
-                DrnRateLimit = new Dictionary<string, object>
-                {
-                    [nameof(DrnRateLimitOptions.Disabled)] = true,
-                    [nameof(DrnRateLimitOptions.TokenLimit)] = 7,
-                    [nameof(DrnRateLimitOptions.ReplenishmentSeconds)] = 11,
-                    [nameof(DrnRateLimitOptions.TokensPerPeriod)] = 13,
-                    [nameof(DrnRateLimitOptions.PreAuthTokenLimit)] = 17,
-                    [nameof(DrnRateLimitOptions.PartitionLogMode)] = "PlainText"
-                }
-            }
+            [nameof(DrnRateLimitOptions.Disabled)] = true,
+            [nameof(DrnRateLimitOptions.TokenLimit)] = 7,
+            [nameof(DrnRateLimitOptions.ReplenishmentSeconds)] = 11,
+            [nameof(DrnRateLimitOptions.TokensPerPeriod)] = 13,
+            [nameof(DrnRateLimitOptions.PreAuthTokenLimit)] = 17,
+            [nameof(DrnRateLimitOptions.PartitionLogMode)] = "PlainText"
         });
 
         appSettings.Features.RateLimit.Disabled.Should().BeTrue();
@@ -382,20 +476,14 @@ public class RateLimitRuleTests
     [Fact]
     public void Phase_Specific_TokenBucket_Options_Should_Inherit_Shared_Settings_When_Overrides_Are_Zero()
     {
-        using var appSettings = SettingsProvider.Development(new
+        using var appSettings = CreateRateLimitSettings(new Dictionary<string, object>
         {
-            DrnAppFeatures = new
-            {
-                DrnRateLimit = new Dictionary<string, object>
-                {
-                    [nameof(DrnRateLimitOptions.TokenLimit)] = 20,
-                    [nameof(DrnRateLimitOptions.ReplenishmentSeconds)] = 30,
-                    [nameof(DrnRateLimitOptions.TokensPerPeriod)] = 20,
-                    [nameof(DrnRateLimitOptions.PreAuthTokenLimit)] = 200,
-                    [nameof(DrnRateLimitOptions.PreAuthReplenishmentSeconds)] = 30,
-                    [nameof(DrnRateLimitOptions.PreAuthTokensPerPeriod)] = 200
-                }
-            }
+            [nameof(DrnRateLimitOptions.TokenLimit)] = 20,
+            [nameof(DrnRateLimitOptions.ReplenishmentSeconds)] = 30,
+            [nameof(DrnRateLimitOptions.TokensPerPeriod)] = 20,
+            [nameof(DrnRateLimitOptions.PreAuthTokenLimit)] = 200,
+            [nameof(DrnRateLimitOptions.PreAuthReplenishmentSeconds)] = 30,
+            [nameof(DrnRateLimitOptions.PreAuthTokensPerPeriod)] = 200
         });
 
         // Verify config binding

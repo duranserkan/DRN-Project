@@ -1,4 +1,4 @@
-using System.Security.Claims;
+using DRN.Framework.Utils.Auth.MFA;
 
 namespace DRN.Framework.Hosting.RateLimiting;
 
@@ -8,13 +8,16 @@ internal static class RateLimitPartitionKeys
 
     internal static string GetPostAuthPartitionKey(HttpContext context)
     {
-        if (context.User?.Identity is ClaimsIdentity { IsAuthenticated: true } identity)
+        if (context.User is { } principal)
         {
-            var claims = context.RequestServices?.GetService<AuthenticationClaimConfig>();
-            if (SubjectClaims.Find(identity, claims) is { } subject)
-                return string.IsNullOrWhiteSpace(identity.AuthenticationType)
+            var claims = context.RequestServices?.GetService<AuthenticationClaimConfig>() ?? AuthenticationClaimConfig.Default;
+            if (MfaPrincipal.AccountSubject(principal, claims) is { } subject)
+            {
+                var authenticationType = AuthenticationFor.PrimaryIdentity(principal)?.AuthenticationType;
+                return string.IsNullOrWhiteSpace(authenticationType)
                     ? $"user:{subject.Value}"
-                    : $"user:{identity.AuthenticationType}:{subject.Value}";
+                    : $"user:{authenticationType}:{subject.Value}";
+            }
         }
 
         // Identity.Name can change and may contain personal information.

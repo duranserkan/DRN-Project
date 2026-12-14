@@ -132,6 +132,20 @@ public class ScopedUserTests
         scopedUser.ExemptionPrincipal.Should().BeNull();
     }
 
+    [Fact]
+    public void ScopedUser_Personal_Claim_Properties_Should_Declare_Personal_Directly()
+    {
+        string[] personalProperties =
+        [
+            nameof(ScopedUser.Name), nameof(ScopedUser.NameClaim), nameof(ScopedUser.Email), nameof(ScopedUser.EmailClaim),
+            nameof(ScopedUser.AmrClaim), nameof(ScopedUser.AuthenticationMethod), nameof(ScopedUser.AuthenticationMethodClaim),
+            nameof(ScopedUser.RoleClaim)
+        ];
+
+        foreach (var name in personalProperties)
+            typeof(ScopedUser).GetProperty(name)!.IsDefined(typeof(PersonalAttribute), inherit: false).Should().BeTrue(name);
+    }
+
     private static ScopedUser CreateScopedUser(params Claim[] claims) =>
         ScopedUser.FromClaimsPrincipal(new ClaimsPrincipal(new ClaimsIdentity(claims, authenticationType: "Test")));
 
