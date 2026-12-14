@@ -42,4 +42,11 @@ internal static class DrnNLogConfigurator
         if (appSettings.TryGetSection(configSectionName, out _))
             loggingBuilder.AddNLogWeb(CreateLogFactory(appSettings, configSectionName), options);
     }
+
+    internal static void DisposeNLogProviders(IServiceCollection services)
+    {
+        foreach (var descriptor in services)
+            if (descriptor.ServiceType == typeof(ILoggerProvider) && descriptor.ImplementationInstance is NLogLoggerProvider nlogProvider)
+                nlogProvider.Dispose();
+    }
 }

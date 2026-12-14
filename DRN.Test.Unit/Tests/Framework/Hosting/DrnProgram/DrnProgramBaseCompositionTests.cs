@@ -25,10 +25,12 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using NetEscapades.AspNetCore.SecurityHeaders.Infrastructure;
 using NLog.Web;
+using HostingDrnProgram = DRN.Framework.Hosting.DrnProgram.DrnProgram;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.DrnProgram;
 
@@ -58,6 +60,64 @@ public class DrnProgramBaseCompositionTests
         {
             first.ReplaceLoggerFactory = false;
             first.RemoveLoggerFactoryFilter = false;
+        }
+    }
+
+    [Fact]
+    public async Task CreateApplicationBuilder_Should_Skip_ConfigureLoggingBuilder_When_ConfigureLogging_Is_False()
+    {
+        var state = new LoggingProbeState();
+        LoggingProbeProgram.CurrentState.Value = state;
+        try
+        {
+            using var configuration = new ConfigurationManager();
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Environment"] = "Development",
+                ["NexusAppSettings:AppId"] = "0",
+                ["NexusAppSettings:AppInstanceId"] = "0",
+                ["NLog:throwConfigExceptions"] = "true",
+                ["NLog:targets:broken:type"] = "NonExistentTarget"
+            });
+            using var settings = new AppSettings(configuration);
+
+            var (_, skippedBuilder) = await DrnProgramBase<LoggingProbeProgram>.CreateApplicationBuilder(
+                [], settings, new ScopedLog(settings), configureLogging: false);
+            try
+            {
+                state.ConfigureLoggingCalls.Should().Be(0);
+                skippedBuilder.Services.Where(descriptor => descriptor.ServiceType == typeof(ILoggerProvider)).Should().BeEmpty();
+            }
+            finally
+            {
+                HostingDrnProgram.DisposeUnbuiltBuilder(skippedBuilder);
+            }
+
+            var (_, directSkippedBuilder) = await DrnProgramBase<DirectLoggingProbeProgram>.CreateApplicationBuilder(
+                [], settings, new ScopedLog(settings), configureLogging: false);
+            try
+            {
+                directSkippedBuilder.Services.Where(descriptor => descriptor.ServiceType == typeof(ILoggerProvider)).Should().BeEmpty();
+            }
+            finally
+            {
+                HostingDrnProgram.DisposeUnbuiltBuilder(directSkippedBuilder);
+            }
+
+            var (_, enabledBuilder) = await DrnProgramBase<LoggingProbeProgram>.CreateApplicationBuilder(
+                [], settings, new ScopedLog(settings), configureLogging: true);
+            try
+            {
+                state.ConfigureLoggingCalls.Should().Be(1);
+            }
+            finally
+            {
+                HostingDrnProgram.DisposeUnbuiltBuilder(enabledBuilder);
+            }
+        }
+        finally
+        {
+            LoggingProbeProgram.CurrentState.Value = null;
         }
     }
 
@@ -145,21 +205,137 @@ public class DrnProgramBaseCompositionTests
         services.AddDataProtection().UseEphemeralDataProtectionProvider();
         services.AddDrnIdentity<IdentityUser>();
         await using var provider = services.BuildServiceProvider();
-        using var scope = provider.CreateScope();
-        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
-        http.Request.Scheme = "https";
-        http.Request.PathBase = pathBase;
-        var scheme = IdentityConstants.ApplicationScheme;
-        var options = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme);
 
-        await http.SignInAsync(scheme, new ClaimsPrincipal(new ClaimsIdentity(scheme)));
+        await AssertIdentityCookieRoundTripAsync(
+            provider,
+            requestScheme: "https",
+            pathBase: pathBase,
+            expectedName: options => prefix + options.Cookie.Name,
+            expectedPath: pathBase.Length == 0 ? "/" : pathBase,
+            expectedSecure: true);
+    }
 
-        var issued = SetCookieHeaderValue.Parse(http.Response.Headers.SetCookie.Single()!);
-        issued.Name.Value.Should().Be(prefix + options.Cookie.Name);
-        issued.Path.Value.Should().Be(pathBase.Length == 0 ? "/" : pathBase);
-        issued.Secure.Should().BeTrue();
-        http.Request.Headers.Cookie = $"{issued.Name}={issued.Value}";
-        options.CookieManager!.GetRequestCookie(http, options.Cookie.Name!).Should().Be(issued.Value.Value);
+    [Theory]
+    [DataInlineUnit("http", CookieSecurePolicy.None, null, null, null, false, false)]
+    [DataInlineUnit("https", CookieSecurePolicy.None, null, null, null, false, false)]
+    [DataInlineUnit("http", CookieSecurePolicy.SameAsRequest, null, null, null, false, false)]
+    [DataInlineUnit("https", CookieSecurePolicy.SameAsRequest, null, null, null, true, true)]
+    [DataInlineUnit("https", CookieSecurePolicy.Always, "__Secure-Custom", null, null, false, true)]
+    [DataInlineUnit("https", CookieSecurePolicy.Always, "__secure-Custom", null, null, false, true)]
+    [DataInlineUnit("https", CookieSecurePolicy.Always, "__Host-Custom", null, null, false, true)]
+    [DataInlineUnit("https", CookieSecurePolicy.Always, "__host-Custom", null, null, false, true)]
+    [DataInlineUnit("https", CookieSecurePolicy.Always, null, "example.test", null, false, true)]
+    [DataInlineUnit("https", CookieSecurePolicy.Always, null, null, "/app", false, true)]
+    [DataInlineUnit("https", CookieSecurePolicy.Always, null, null, "", true, true)]
+    public async Task Production_Host_Cookie_Manager_Should_Enforce_Rfc6265bis_Preconditions_Consistently(
+        string requestScheme, CookieSecurePolicy securePolicy, string? cookieName, string? domain, string? path,
+        bool expectHostPrefix, bool expectSecure)
+    {
+        var host = Substitute.For<IHostEnvironment>();
+        host.EnvironmentName.Returns(Environments.Production);
+        var services = new ServiceCollection();
+        services.AddSingleton(host);
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddDrnIdentity<IdentityUser>(identity => identity.ApplicationCookie.Configure = ConfigureCookie);
+        services.Configure<CookieAuthenticationOptions>(IdentityConstants.TwoFactorUserIdScheme, ConfigureCookie);
+        services.Configure<CookieAuthenticationOptions>(IdentityConstants.TwoFactorRememberMeScheme, ConfigureCookie);
+        await using var provider = services.BuildServiceProvider();
+
+        await AssertIdentityCookieRoundTripAsync(
+            provider,
+            requestScheme: requestScheme,
+            pathBase: string.Empty,
+            expectedName: options => expectHostPrefix ? $"__Host-{options.Cookie.Name}" : options.Cookie.Name!,
+            expectedPath: null,
+            expectedSecure: expectSecure);
+
+        void ConfigureCookie(CookieAuthenticationOptions cookie)
+        {
+            cookie.Cookie.SecurePolicy = securePolicy;
+            if (cookieName != null) cookie.Cookie.Name = cookieName;
+            if (domain != null) cookie.Cookie.Domain = domain;
+            if (path != null) cookie.Cookie.Path = path;
+        }
+    }
+
+    private static async Task AssertIdentityCookieRoundTripAsync(
+        IServiceProvider provider,
+        string requestScheme,
+        string pathBase,
+        Func<CookieAuthenticationOptions, string> expectedName,
+        string? expectedPath,
+        bool expectedSecure)
+    {
+        var monitor = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>();
+        string[] schemes =
+        [
+            IdentityConstants.ApplicationScheme,
+            IdentityConstants.TwoFactorUserIdScheme,
+            IdentityConstants.TwoFactorRememberMeScheme
+        ];
+
+        foreach (var scheme in schemes)
+        {
+            using var scope = provider.CreateScope();
+            var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            http.Request.Scheme = requestScheme;
+            if (!string.IsNullOrEmpty(pathBase))
+                http.Request.PathBase = pathBase;
+            var options = monitor.Get(scheme);
+
+            await http.SignInAsync(scheme, new ClaimsPrincipal(new ClaimsIdentity(scheme)));
+
+            var issued = SetCookieHeaderValue.Parse(http.Response.Headers.SetCookie.Single()!);
+            var cookieName = expectedName(options);
+            issued.Name.Value.Should().Be(cookieName);
+            if (expectedPath != null)
+                issued.Path.Value.Should().Be(expectedPath);
+            issued.Secure.Should().Be(expectedSecure);
+            http.Request.Headers.Cookie = $"{issued.Name}={issued.Value}";
+            options.CookieManager!.GetRequestCookie(http, options.Cookie.Name!).Should().Be(issued.Value.Value);
+
+            http.Response.Headers.Remove(HeaderNames.SetCookie);
+            await http.SignOutAsync(scheme);
+            var deleted = SetCookieHeaderValue.Parse(http.Response.Headers.SetCookie.Single()!);
+            deleted.Name.Value.Should().Be(cookieName);
+            deleted.Value.Value.Should().BeEmpty();
+            deleted.Secure.Should().Be(expectedSecure);
+        }
+    }
+
+    [Fact]
+    public async Task Production_Host_Cookie_Manager_Should_Skip_Prefix_When_Per_Call_CookieOptions_Violate_Preconditions()
+    {
+        var host = Substitute.For<IHostEnvironment>();
+        host.EnvironmentName.Returns(Environments.Production);
+        var services = new ServiceCollection();
+        services.AddSingleton(host);
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddDrnIdentity<IdentityUser>();
+        await using var provider = services.BuildServiceProvider();
+        var options = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(IdentityConstants.ApplicationScheme);
+        var manager = options.CookieManager!;
+        CookieOptions[] violatingOptions =
+        [
+            new() { Secure = false, Path = "/" },
+            new() { Secure = true, Path = "/sub" },
+            new() { Secure = true, Path = null },
+            new() { Secure = true, Path = "/", Domain = "example.test" }
+        ];
+
+        foreach (var violating in violatingOptions)
+        {
+            var http = new DefaultHttpContext();
+            http.Request.Scheme = "https";
+            manager.AppendResponseCookie(http, "DirectCookie", "val", violating);
+            var appended = SetCookieHeaderValue.Parse(http.Response.Headers.SetCookie.Single()!);
+            appended.Name.Value.Should().Be("DirectCookie");
+
+            http.Response.Headers.Remove(HeaderNames.SetCookie);
+            manager.DeleteCookie(http, "DirectCookie", violating);
+            var deleted = SetCookieHeaderValue.Parse(http.Response.Headers.SetCookie.Single()!);
+            deleted.Name.Value.Should().Be("DirectCookie");
+        }
     }
 
     [Fact]
@@ -784,6 +960,43 @@ public class DrnProgramBaseCompositionTests
         {
             Calls.Add("csp-base");
             base.ConfigureDefaultCspBase(builder);
+        }
+
+        protected override Task AddServicesAsync(WebApplicationBuilder builder, IAppSettings appSettings, IScopedLog scopedLog) =>
+            Task.CompletedTask;
+    }
+
+    private sealed class LoggingProbeState
+    {
+        public int ConfigureLoggingCalls { get; set; }
+    }
+
+    private sealed class LoggingProbeProgram : DrnProgramBase<LoggingProbeProgram>, IDrnProgram
+    {
+        public static readonly AsyncLocal<LoggingProbeState?> CurrentState = new();
+
+        public static Task Main(string[] args) => Task.CompletedTask;
+
+        protected override void ConfigureLoggingBuilder(IAppSettings appSettings, ILoggingBuilder loggingBuilder)
+        {
+            if (CurrentState.Value is { } state)
+                state.ConfigureLoggingCalls++;
+
+            loggingBuilder.ClearProviders();
+        }
+
+        protected override Task AddServicesAsync(WebApplicationBuilder builder, IAppSettings appSettings, IScopedLog scopedLog) =>
+            Task.CompletedTask;
+    }
+
+    private sealed class DirectLoggingProbeProgram : DrnProgramBase<DirectLoggingProbeProgram>, IDrnProgram
+    {
+        public static Task Main(string[] args) => Task.CompletedTask;
+
+        protected override void ConfigureApplicationBuilder(WebApplicationBuilder applicationBuilder, IAppSettings appSettings)
+        {
+            ConfigureLoggingBuilder(appSettings, applicationBuilder.Logging);
+            ConfigureWebHostBuilder(appSettings, applicationBuilder.WebHost);
         }
 
         protected override Task AddServicesAsync(WebApplicationBuilder builder, IAppSettings appSettings, IScopedLog scopedLog) =>

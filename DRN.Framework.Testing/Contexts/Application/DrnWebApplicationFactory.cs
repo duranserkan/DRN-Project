@@ -4,6 +4,7 @@ using DRN.Framework.Hosting.Utils.Vite;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 
 namespace DRN.Framework.Testing.Contexts.Application;
@@ -34,10 +35,14 @@ public class DrnWebApplicationFactory<TEntryPoint> : WebApplicationFactory<TEntr
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         var webRootPath = ApplicationContextHelper.ResolveWebRootPath(typeof(TEntryPoint));
-        if (string.IsNullOrEmpty(webRootPath))
-            builder.ConfigureServices(services => services.AddSingleton<IViteManifest, EmptyViteManifest>());
-        else
+        if (!string.IsNullOrEmpty(webRootPath))
             builder.UseWebRoot(webRootPath);
+
+        builder.ConfigureServices((context, services) =>
+        {
+            if (string.IsNullOrEmpty(context.HostingEnvironment.WebRootPath))
+                services.Replace(ServiceDescriptor.Singleton<IViteManifest, EmptyViteManifest>());
+        });
 
         _webHostConfigurator?.Invoke(builder);
     }
@@ -54,11 +59,11 @@ public class DrnWebApplicationFactory<TEntryPoint> : WebApplicationFactory<TEntr
             if (!string.IsNullOrEmpty(webRootPath))
                 builder.UseWebRoot(webRootPath);
             builder.UseConfiguration(configuration);
-            builder.UseSetting(DrnProgramHostRunner<TEntryPoint>.TemporaryApplicationKey, "true");
+            builder.UseSetting(ApplicationContextHelper.TemporaryApplicationKey, "true");
             configureHost?.Invoke(builder);
         });
 
-        await host.DiscoverServicesAsync(webRootPath, configuration);
+        await host.DiscoverServicesAsync(webRootPath, configuration).ConfigureAwait(false);
     }
 
     protected override IHostBuilder? CreateHostBuilder()
@@ -87,175 +92,161 @@ public class DrnWebApplicationFactory<TEntryPoint> : WebApplicationFactory<TEntr
         }
         catch (Exception hostException)
         {
-            var host = capturingBuilder.Host;
-            if (host == null)
-                throw;
+            if (capturingBuilder.Host is { } host)
+                DrnProgramHostRunner.DisposeOnFailure(hostException, host.Dispose);
 
-            try
+            throw;
+        }
+    }
+}
+
+file sealed class DrnProgramHostBuilder<TProgram>(
+    DrnTestContext context) : IHostBuilder
+    where TProgram : DrnProgramBase<TProgram>, IDrnProgram, new()
+{
+    private readonly List<Action<IConfigurationBuilder>> _configureHostConfigs = [];
+    private readonly List<Action<HostBuilderContext, IServiceCollection>> _configureServices = [];
+    private readonly List<Action<HostBuilderContext, IConfigurationBuilder>> _configureAppConfigs = [];
+    private readonly List<Action<WebApplicationBuilder, HostBuilderContext>> _configureContainerActions = [];
+
+    public IDictionary<object, object> Properties { get; } = new Dictionary<object, object>();
+
+    public IHostBuilder ConfigureHostConfiguration(Action<IConfigurationBuilder> configureDelegate)
+    {
+        _configureHostConfigs.Add(configureDelegate);
+        return this;
+    }
+
+    public IHostBuilder ConfigureAppConfiguration(Action<HostBuilderContext, IConfigurationBuilder> configureDelegate)
+    {
+        _configureAppConfigs.Add(configureDelegate);
+        return this;
+    }
+
+    public IHostBuilder ConfigureServices(Action<HostBuilderContext, IServiceCollection> configureDelegate)
+    {
+        _configureServices.Add(configureDelegate);
+        return this;
+    }
+
+    public IHostBuilder UseServiceProviderFactory<TContainerBuilder>(
+        IServiceProviderFactory<TContainerBuilder> factory) where TContainerBuilder : notnull
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        _configureContainerActions.Add((builder, _) => builder.Host.UseServiceProviderFactory(factory));
+        return this;
+    }
+
+    public IHostBuilder UseServiceProviderFactory<TContainerBuilder>(
+        Func<HostBuilderContext, IServiceProviderFactory<TContainerBuilder>> factory)
+        where TContainerBuilder : notnull
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        _configureContainerActions.Add((builder, hostContext) => builder.Host.UseServiceProviderFactory(factory(hostContext)));
+        return this;
+    }
+
+    public IHostBuilder ConfigureContainer<TContainerBuilder>(
+        Action<HostBuilderContext, TContainerBuilder> configureDelegate)
+    {
+        ArgumentNullException.ThrowIfNull(configureDelegate);
+        _configureContainerActions.Add((builder, _) => builder.Host.ConfigureContainer(configureDelegate));
+        return this;
+    }
+
+    public Task DiscoverServicesAsync(string webRootPath, IConfiguration configuration) => DrnProgramHostRunner<TProgram>
+        .DiscoverServicesAsync(context, webRootPath, configuration, _configureHostConfigs, _configureAppConfigs, _configureServices, Properties);
+
+    public IHost Build() => DrnProgramHostRunner<TProgram>
+        .BuildHost(context, _configureHostConfigs, _configureAppConfigs, _configureServices, _configureContainerActions, Properties);
+}
+
+file sealed class FailureSafeHost(IHost host) : IHost
+{
+    private bool _disposedAfterStopFailure;
+    private bool _stopped;
+
+    public IServiceProvider Services => host.Services;
+
+    public Task StartAsync(CancellationToken cancellationToken = default) =>
+        host.StartAsync(cancellationToken);
+
+    public async Task StopAsync(CancellationToken cancellationToken = default)
+    {
+        if (_disposedAfterStopFailure || _stopped)
+            return;
+
+        _stopped = true;
+        try
+        {
+            await host.StopAsync(cancellationToken);
+        }
+        catch (Exception stopException)
+        {
+            DrnProgramHostRunner.DisposeOnFailure(stopException, () =>
             {
                 host.Dispose();
-            }
-            catch (Exception disposalException)
-            {
-                throw new AggregateException(hostException, disposalException);
-            }
+                _disposedAfterStopFailure = true;
+            });
 
             throw;
         }
     }
 
-    private sealed class DrnProgramHostBuilder<TProgram>(
-        DrnTestContext context) : IHostBuilder
-        where TProgram : DrnProgramBase<TProgram>, IDrnProgram, new()
+    public void Dispose()
     {
-        private readonly List<Action<IConfigurationBuilder>> _configureHostConfigs = [];
-        private readonly List<Action<HostBuilderContext, IServiceCollection>> _configureServices = [];
-        private readonly List<Action<HostBuilderContext, IConfigurationBuilder>> _configureAppConfigs = [];
-        private readonly List<Action<WebApplicationBuilder, HostBuilderContext>> _configureContainerActions = [];
+        if (!_disposedAfterStopFailure)
+            host.Dispose();
+    }
+}
 
-        public IDictionary<object, object> Properties { get; } = new Dictionary<object, object>();
+file sealed class CapturingHostBuilder(IHostBuilder builder) : IHostBuilder
+{
+    public IHost? Host { get; private set; }
+    public IDictionary<object, object> Properties => builder.Properties;
 
-        public IHostBuilder ConfigureHostConfiguration(Action<IConfigurationBuilder> configureDelegate)
-        {
-            _configureHostConfigs.Add(configureDelegate);
-            return this;
-        }
-
-        public IHostBuilder ConfigureAppConfiguration(Action<HostBuilderContext, IConfigurationBuilder> configureDelegate)
-        {
-            _configureAppConfigs.Add(configureDelegate);
-            return this;
-        }
-
-        public IHostBuilder ConfigureServices(Action<HostBuilderContext, IServiceCollection> configureDelegate)
-        {
-            _configureServices.Add(configureDelegate);
-            return this;
-        }
-
-        public IHostBuilder UseServiceProviderFactory<TContainerBuilder>(
-            IServiceProviderFactory<TContainerBuilder> factory) where TContainerBuilder : notnull
-        {
-            ArgumentNullException.ThrowIfNull(factory);
-            _configureContainerActions.Add((builder, _) => builder.Host.UseServiceProviderFactory(factory));
-            return this;
-        }
-
-        public IHostBuilder UseServiceProviderFactory<TContainerBuilder>(
-            Func<HostBuilderContext, IServiceProviderFactory<TContainerBuilder>> factory)
-            where TContainerBuilder : notnull
-        {
-            ArgumentNullException.ThrowIfNull(factory);
-            _configureContainerActions.Add((builder, hostContext) => builder.Host.UseServiceProviderFactory(factory(hostContext)));
-            return this;
-        }
-
-        public IHostBuilder ConfigureContainer<TContainerBuilder>(
-            Action<HostBuilderContext, TContainerBuilder> configureDelegate)
-        {
-            ArgumentNullException.ThrowIfNull(configureDelegate);
-            _configureContainerActions.Add((builder, _) => builder.Host.ConfigureContainer(configureDelegate));
-            return this;
-        }
-
-        public Task DiscoverServicesAsync(string webRootPath, IConfiguration configuration) => DrnProgramHostRunner<TProgram>
-            .DiscoverServicesAsync(context, webRootPath, configuration, _configureHostConfigs, _configureAppConfigs, _configureServices, Properties);
-
-        public IHost Build() => DrnProgramHostRunner<TProgram>
-            .BuildHost(context, _configureHostConfigs, _configureAppConfigs, _configureServices, _configureContainerActions, Properties);
+    public IHostBuilder ConfigureHostConfiguration(Action<IConfigurationBuilder> configureDelegate)
+    {
+        builder.ConfigureHostConfiguration(configureDelegate);
+        return this;
     }
 
-    private sealed class FailureSafeHost(IHost host) : IHost
+    public IHostBuilder ConfigureAppConfiguration(
+        Action<HostBuilderContext, IConfigurationBuilder> configureDelegate)
     {
-        private bool _disposedAfterStopFailure;
-        private bool _stopped;
-
-        public IServiceProvider Services => host.Services;
-
-        public Task StartAsync(CancellationToken cancellationToken = default) =>
-            host.StartAsync(cancellationToken);
-
-        public async Task StopAsync(CancellationToken cancellationToken = default)
-        {
-            if (_disposedAfterStopFailure || _stopped)
-                return;
-
-            _stopped = true;
-            try
-            {
-                await host.StopAsync(cancellationToken);
-            }
-            catch (Exception stopException)
-            {
-                try
-                {
-                    host.Dispose();
-                    _disposedAfterStopFailure = true;
-                }
-                catch (Exception disposalException)
-                {
-                    throw new AggregateException(stopException, disposalException);
-                }
-
-                throw;
-            }
-        }
-
-        public void Dispose()
-        {
-            if (!_disposedAfterStopFailure)
-                host.Dispose();
-        }
+        builder.ConfigureAppConfiguration(configureDelegate);
+        return this;
     }
 
-    private sealed class CapturingHostBuilder(IHostBuilder builder) : IHostBuilder
+    public IHostBuilder ConfigureServices(Action<HostBuilderContext, IServiceCollection> configureDelegate)
     {
-        public IHost? Host { get; private set; }
-        public IDictionary<object, object> Properties => builder.Properties;
-
-        public IHostBuilder ConfigureHostConfiguration(Action<IConfigurationBuilder> configureDelegate)
-        {
-            builder.ConfigureHostConfiguration(configureDelegate);
-            return this;
-        }
-
-        public IHostBuilder ConfigureAppConfiguration(
-            Action<HostBuilderContext, IConfigurationBuilder> configureDelegate)
-        {
-            builder.ConfigureAppConfiguration(configureDelegate);
-            return this;
-        }
-
-        public IHostBuilder ConfigureServices(Action<HostBuilderContext, IServiceCollection> configureDelegate)
-        {
-            builder.ConfigureServices(configureDelegate);
-            return this;
-        }
-
-        public IHostBuilder UseServiceProviderFactory<TContainerBuilder>(
-            IServiceProviderFactory<TContainerBuilder> factory) where TContainerBuilder : notnull
-        {
-            builder.UseServiceProviderFactory(factory);
-            return this;
-        }
-
-        public IHostBuilder UseServiceProviderFactory<TContainerBuilder>(
-            Func<HostBuilderContext, IServiceProviderFactory<TContainerBuilder>> factory)
-            where TContainerBuilder : notnull
-        {
-            builder.UseServiceProviderFactory(factory);
-            return this;
-        }
-
-        public IHostBuilder ConfigureContainer<TContainerBuilder>(
-            Action<HostBuilderContext, TContainerBuilder> configureDelegate)
-        {
-            builder.ConfigureContainer(configureDelegate);
-            return this;
-        }
-
-        public IHost Build() => Host = builder.Build();
+        builder.ConfigureServices(configureDelegate);
+        return this;
     }
+
+    public IHostBuilder UseServiceProviderFactory<TContainerBuilder>(
+        IServiceProviderFactory<TContainerBuilder> factory) where TContainerBuilder : notnull
+    {
+        builder.UseServiceProviderFactory(factory);
+        return this;
+    }
+
+    public IHostBuilder UseServiceProviderFactory<TContainerBuilder>(
+        Func<HostBuilderContext, IServiceProviderFactory<TContainerBuilder>> factory)
+        where TContainerBuilder : notnull
+    {
+        builder.UseServiceProviderFactory(factory);
+        return this;
+    }
+
+    public IHostBuilder ConfigureContainer<TContainerBuilder>(
+        Action<HostBuilderContext, TContainerBuilder> configureDelegate)
+    {
+        builder.ConfigureContainer(configureDelegate);
+        return this;
+    }
+
+    public IHost Build() => Host = builder.Build();
 }
 
 // Use the factory's own settings, manifest, assembly metadata and solution fallback without starting a server.

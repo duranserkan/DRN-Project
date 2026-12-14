@@ -8,9 +8,9 @@ public class DrnProgramActionsTests
     [Fact]
     public void Discovery_Should_Create_The_Only_Valid_Implementation()
     {
-        var assembly = AssemblyWith(typeof(DrnProgramActions), typeof(string), typeof(ValidActions));
+        var assembly = AssemblyWith(typeof(DrnProgramActions), typeof(string), typeof(OpenGenericActions<int>));
 
-        assembly.CreateSubType<DrnProgramActions>().Should().BeOfType<ValidActions>();
+        assembly.CreateSubType<DrnProgramActions>().Should().BeOfType<OpenGenericActions<int>>();
     }
 
     [Fact]
@@ -31,14 +31,14 @@ public class DrnProgramActionsTests
     public void Discovery_Should_Skip_Unconstructible_Types(Type invalidType)
     {
         AssemblyWith(invalidType).CreateSubType<DrnProgramActions>().Should().BeNull();
-        AssemblyWith(invalidType, typeof(ValidActions)).CreateSubType<DrnProgramActions>()
-            .Should().BeOfType<ValidActions>();
+        AssemblyWith(invalidType, typeof(OpenGenericActions<int>)).CreateSubType<DrnProgramActions>()
+            .Should().BeOfType<OpenGenericActions<int>>();
     }
 
     [Fact]
     public void Discovery_Should_Reject_Multiple_Constructible_Implementations()
     {
-        var assembly = AssemblyWith(typeof(ValidActions), typeof(OtherValidActions), typeof(ParameterizedActions));
+        var assembly = AssemblyWith(typeof(OpenGenericActions<int>), typeof(OpenGenericActions<string>), typeof(ParameterizedActions));
 
         var discover = () => assembly.CreateSubType<DrnProgramActions>();
 
@@ -60,7 +60,7 @@ public class DrnProgramActionsTests
     [Fact]
     public async Task Default_Hooks_Should_Complete_Without_Customization()
     {
-        var actions = new ValidActions();
+        var actions = new OpenGenericActions<int>();
         var program = new TemporaryLifecycleProgram();
         using var settings = SettingsProvider.Development();
         var log = Substitute.For<IScopedLog>();
@@ -82,9 +82,8 @@ public class DrnProgramActionsTests
         return assembly;
     }
 
-    public sealed class ValidActions : DrnProgramActions;
-    public sealed class OtherValidActions : DrnProgramActions;
     public abstract class AbstractActions : DrnProgramActions;
+    // Only the synthetic assemblies should expose constructible actions to host discovery.
     public sealed class OpenGenericActions<T> : DrnProgramActions;
     public sealed class ParameterizedActions(string value) : DrnProgramActions
     {

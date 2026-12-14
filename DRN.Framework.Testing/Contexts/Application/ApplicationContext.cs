@@ -1,5 +1,4 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Runtime.ExceptionServices;
 using DRN.Framework.Hosting.DrnProgram;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -50,6 +49,55 @@ public sealed class ApplicationContext(DrnTestContext testContext) : IDisposable
         ITestOutputHelper? outputHelper,
         Action<IWebHostBuilder>? webHostConfigurator = null,
         IEnumerable<string>? additionalAddresses = null)
+        where TEntryPoint : DrnProgramBase<TEntryPoint>, IDrnProgram, new() =>
+        RunSync(() => CreateApplicationCoreAsync<TEntryPoint>(outputHelper, webHostConfigurator, additionalAddresses));
+
+    internal async Task<WebApplicationFactory<TEntryPoint>> CreateApplicationCoreAsync<TEntryPoint>(
+        ITestOutputHelper? outputHelper,
+        Action<IWebHostBuilder>? webHostConfigurator = null,
+        IEnumerable<string>? additionalAddresses = null)
+        where TEntryPoint : DrnProgramBase<TEntryPoint>, IDrnProgram, new()
+    {
+        var factory = CreateApplicationFactory<TEntryPoint>(outputHelper, webHostConfigurator);
+        try
+        {
+            // Binding needs the registrations, but startup checks need the bound dependencies.
+            await factory.DiscoverServicesAsync(webHostConfigurator).ConfigureAwait(false);
+            RegisterApplicationFactory(factory, additionalAddresses);
+        }
+        catch (Exception creationException)
+        {
+            DrnProgramHostRunner.DisposeOnFailure(creationException, () =>
+            {
+                _factories.Remove(typeof(TEntryPoint));
+                RouterHandler.Unregister(typeof(TEntryPoint));
+                factory.Dispose();
+            });
+            throw;
+        }
+
+        return factory;
+    }
+
+    internal static void RunSync(Func<Task> action)
+    {
+        var task = SynchronizationContext.Current is null
+            ? action()
+            : Task.Run(action);
+        task.GetAwaiter().GetResult();
+    }
+
+    internal static T RunSync<T>(Func<Task<T>> action)
+    {
+        var task = SynchronizationContext.Current is null
+            ? action()
+            : Task.Run(action);
+        return task.GetAwaiter().GetResult();
+    }
+
+    private DrnWebApplicationFactory<TEntryPoint> CreateApplicationFactory<TEntryPoint>(
+        ITestOutputHelper? outputHelper,
+        Action<IWebHostBuilder>? webHostConfigurator)
         where TEntryPoint : DrnProgramBase<TEntryPoint>, IDrnProgram, new()
     {
         DisposeFactory(typeof(TEntryPoint));
@@ -60,7 +108,7 @@ public sealed class ApplicationContext(DrnTestContext testContext) : IDisposable
         // register action to pass test context configuration to web application.
         // This will be triggered when TestServer or HttpClient requested until then further configurations can be added to test context configuration
         IConfiguration? factoryConfiguration = null;
-        var factory = new DrnWebApplicationFactory<TEntryPoint>(testContext, false, webHostBuilder =>
+        return new DrnWebApplicationFactory<TEntryPoint>(testContext, false, webHostBuilder =>
         {
             // Derived factories replay this configurator after the active provider changes to the parent host.
             var configuration = factoryConfiguration ??= testContext.BuildConfigurationRoot();
@@ -111,18 +159,20 @@ public sealed class ApplicationContext(DrnTestContext testContext) : IDisposable
                 testContext.ServiceCollection = new ServiceCollection { services };
             });
         });
+    }
 
-        // Binding needs the registrations, but startup checks need the bound dependencies.
-        factory.DiscoverServicesAsync(webHostConfigurator).GetAwaiter().GetResult();
-        _factories[typeof(TEntryPoint)] = factory;
-
+    private void RegisterApplicationFactory<TEntryPoint>(
+        DrnWebApplicationFactory<TEntryPoint> factory,
+        IEnumerable<string>? additionalAddresses)
+        where TEntryPoint : DrnProgramBase<TEntryPoint>, IDrnProgram, new()
+    {
         var extraAddresses = new List<string>(additionalAddresses ?? []);
         var config = testContext.BuildConfigurationRoot();
+        using var configOwner = config as IDisposable;
         ApplicationContextHelper.DiscoverConfiguredAddresses(config, typeof(TEntryPoint), extraAddresses);
 
+        _factories[typeof(TEntryPoint)] = factory;
         RouterHandler.Register(typeof(TEntryPoint), () => factory.Server.CreateHandler(), extraAddresses);
-
-        return factory;
     }
 
     internal void RegisterConfiguredAddresses(Type entryPointType, IConfiguration configuration)
@@ -153,7 +203,7 @@ public sealed class ApplicationContext(DrnTestContext testContext) : IDisposable
         params string[] additionalAddresses) where TEntryPoint : DrnProgramBase<TEntryPoint>, IDrnProgram, new()
     {
         var resolvedOutputHelper = ResolveOutputHelper(outputHelper);
-        var application = CreateApplicationCore<TEntryPoint>(resolvedOutputHelper, additionalAddresses: additionalAddresses);
+        var application = await CreateApplicationCoreAsync<TEntryPoint>(resolvedOutputHelper, additionalAddresses: additionalAddresses);
         await testContext.ContainerContext.BindExternalDependenciesAsync();
         application.Server.PreserveExecutionContext = true;
 
@@ -286,9 +336,6 @@ public sealed class ApplicationContext(DrnTestContext testContext) : IDisposable
             }
         }
 
-        if (exceptions.Count == 1)
-            ExceptionDispatchInfo.Capture(exceptions[0]).Throw();
-        if (exceptions.Count > 1)
-            throw new AggregateException("One or more errors occurred during ApplicationContext disposal.", exceptions);
+        DrnProgramHostRunner.ThrowIfAny(exceptions, "One or more errors occurred during ApplicationContext disposal.");
     }
 }

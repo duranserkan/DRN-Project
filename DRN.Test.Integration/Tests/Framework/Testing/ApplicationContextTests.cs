@@ -691,6 +691,86 @@ public class ApplicationContextTests
 
     [Theory]
     [DataInline]
+    public async Task Discovery_And_Secondary_Host_Should_Honor_WebRoot_Override(DrnTestContext context)
+    {
+        var customWebRoot = Path.Combine(context.GetTempPath(), "custom-wwwroot");
+        Directory.CreateDirectory(customWebRoot);
+        var assetPath = Path.Combine(customWebRoot, "custom-asset.txt");
+        await File.WriteAllTextAsync(assetPath, "custom-asset");
+        var observedFiles = new List<string?>();
+
+        var application = context.ApplicationContext.CreateApplication<SecondaryWebRootProgram>(builder =>
+            builder.UseWebRoot(customWebRoot).ConfigureServices((host, _) =>
+            {
+                var environment = host.HostingEnvironment;
+                environment.WebRootPath.Should().Be(customWebRoot);
+                var file = environment.WebRootFileProvider.GetFileInfo("custom-asset.txt");
+                file.Exists.Should().BeTrue();
+                observedFiles.Add(file.PhysicalPath);
+            }));
+
+        observedFiles.Should().ContainSingle();
+        using var client = application.CreateClient();
+        var hostedEnvironment = application.Services.GetRequiredService<IWebHostEnvironment>();
+        hostedEnvironment.WebRootPath.Should().Be(customWebRoot);
+        observedFiles.Should().Equal(assetPath, assetPath);
+
+        using var response = await client.GetAsync("/custom-asset.txt");
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await response.Content.ReadAsStringAsync()).Trim().Should().Be("custom-asset");
+    }
+
+    [Theory]
+    [DataInline]
+    public void Discovery_And_Secondary_Host_Should_Tolerate_Missing_WebRoot_Directory(DrnTestContext context)
+    {
+        var missingWebRoot = Path.Combine(context.GetTempPath(), "missing-wwwroot");
+        var observedProviders = new List<IFileProvider>();
+
+        var application = context.ApplicationContext.CreateApplication<SecondaryWebRootProgram>(builder =>
+            builder.UseWebRoot(missingWebRoot).ConfigureAppConfiguration((host, _) =>
+            {
+                host.HostingEnvironment.WebRootPath.Should().Be(missingWebRoot);
+                host.HostingEnvironment.WebRootFileProvider.Should().BeOfType<NullFileProvider>();
+            }).ConfigureServices((host, _) =>
+            {
+                var environment = host.HostingEnvironment;
+                environment.WebRootPath.Should().Be(missingWebRoot);
+                environment.WebRootFileProvider.Should().BeOfType<NullFileProvider>();
+                observedProviders.Add(environment.WebRootFileProvider);
+            }));
+
+        observedProviders.Should().ContainSingle();
+        Directory.Exists(missingWebRoot).Should().BeFalse();
+        var hostedEnvironment = application.Services.GetRequiredService<IWebHostEnvironment>();
+        hostedEnvironment.WebRootPath.Should().Be(missingWebRoot);
+        hostedEnvironment.WebRootFileProvider.Should().BeOfType<NullFileProvider>();
+        observedProviders.Should().HaveCount(2);
+        Directory.Exists(missingWebRoot).Should().BeFalse();
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task ApplicationContext_CreateApplicationCoreAsync_Should_Clean_Up_On_Discovery_Failure_And_Allow_Retry(DrnTestContext context)
+    {
+        Func<Task> failingCreate = () => context.ApplicationContext.CreateApplicationCoreAsync<TemporaryLifecycleProgram>(
+            null,
+            builder => builder.ConfigureServices(_ => throw new InvalidOperationException("Discovery failure.")));
+
+        await failingCreate.Should().ThrowExactlyAsync<InvalidOperationException>().WithMessage("Discovery failure.");
+        context.ApplicationContext.GetCreatedApplication<TemporaryLifecycleProgram>().Should().BeNull();
+        context.ApplicationContext.HasCreatedApplication.Should().BeFalse();
+
+        var application = await context.ApplicationContext.CreateApplicationCoreAsync<TemporaryLifecycleProgram>(null);
+
+        context.ApplicationContext.GetCreatedApplication<TemporaryLifecycleProgram>().Should().BeSameAs(application);
+        _ = application.Server;
+        application.Services.GetRequiredService<IHostEnvironment>().ApplicationName
+            .Should().Be(typeof(TemporaryLifecycleProgram).Assembly.GetName().Name);
+    }
+
+    [Theory]
+    [DataInline]
     public async Task ApplicationContext_Should_Apply_Resolved_WebRoot_To_Secondary_Program(DrnTestContext context)
     {
         SecondaryWebRootProgram.Reset();
