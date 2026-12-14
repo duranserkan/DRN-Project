@@ -63,12 +63,16 @@ public class IdentityMfaSecretProtectorTests
     {
         const string first = "WQ4NQf!kB7sXUS28GrHk!Km9yLVqwP64JstdR_8U1s9cuZ6jNYw0bn3QKx2x8H";
         const string second = "6QAP6sj2Kr3Wz!tSE3W0hG347_-b3TJmPqF8mw0JZTK05wVPGvLQq3Y2jabMTm";
-        using var original = new DrnIdentityMfaSecretProtector(CreateSecuritySettings(),
+        var seedSettings = CreateSecuritySettings();
+        using var legacy = new DrnIdentityMfaSecretProtector(seedSettings);
+        using var original = new DrnIdentityMfaSecretProtector(seedSettings,
             new DrnAppFeatures { ActiveMfaKeyId = "first", MfaProtectionKeys = new() { ["first"] = first } });
-        using var rotated = new DrnIdentityMfaSecretProtector(CreateSecuritySettings(),
+        using var rotated = new DrnIdentityMfaSecretProtector(seedSettings,
             new DrnAppFeatures { ActiveMfaKeyId = "second", MfaProtectionKeys = new() { ["first"] = first, ["second"] = second } });
-        using var retired = new DrnIdentityMfaSecretProtector(CreateSecuritySettings(),
+        using var retired = new DrnIdentityMfaSecretProtector(seedSettings,
             new DrnAppFeatures { ActiveMfaKeyId = "second", MfaProtectionKeys = new() { ["second"] = second } });
+        var legacyKey = legacy.ProtectAuthenticatorKey("user", "legacy-secret");
+        var legacyCodes = legacy.ProtectRecoveryCodes("user", ["legacy-code"]).ToArray();
         var key = original.ProtectAuthenticatorKey("user", "secret");
         var codes = original.ProtectRecoveryCodes("user", ["one"]).ToArray();
         rotated.UnprotectAuthenticatorKey("user", key).Should().Be("secret");
@@ -77,6 +81,8 @@ public class IdentityMfaSecretProtectorTests
         retired.IsProtectedRecoveryCode(codes[0]).Should().BeFalse();
         var readRetired = () => retired.UnprotectAuthenticatorKey("user", key);
         readRetired.Should().Throw<CryptographicException>();
+        retired.UnprotectAuthenticatorKey("user", legacyKey).Should().Be("legacy-secret");
+        retired.FindMatchingRecoveryCodeIndex("user", legacyCodes, "legacy-code").Should().Be(0);
     }
 
     [Fact]

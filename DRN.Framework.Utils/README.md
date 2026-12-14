@@ -450,6 +450,7 @@ This JSON shows Development defaults. Replace `SeedKey` with private key materia
       "PostAuthTokenLimit": 0,
       "PostAuthReplenishmentSeconds": 0,
       "PostAuthTokensPerPeriod": 0,
+      "IdentityPermitLimit": 20,
       "ClientErrorPermitLimit": 5,
       "ClientErrorWindowSeconds": 60
     }
@@ -477,6 +478,8 @@ Changing `SeedKey` changes app-specific names, rate-limit keyed hashes, MFA secr
 - The built-in default `SeedKey` (`DrnAppFeatures.DefaultSeedKey`) is only permitted in the `Development` environment and is rejected in `Staging`, `Production`, or `NotDefined`.
 - The sample `SeedKey` (`DrnAppFeatures.SampleSeedKey`) is only permitted during test execution (`TestEnvironment.DrnTestContextEnabled == true`) and is rejected in all non-test application runs.
 
+Standalone hosts that construct `AppSecuritySettings` directly outside Development can call `AppSecuritySettings.RequirePrivateSeed()` at startup. It throws `ConfigurationException` without exposing key material when `SeedKey` is `DefaultSeedKey`, `SampleSeedKey`, or fails `SecureKey` validation (at least 58 characters).
+
 #### Settings reference
 
 | Property | Type | Default | Description |
@@ -503,7 +506,7 @@ Changing `SeedKey` changes app-specific names, rate-limit keyed hashes, MFA secr
 | `DrnRateLimit.PostAuthTokenLimit` | `int` | `0` | Optional post-auth burst capacity. 0 inherits `TokenLimit`. |
 | `DrnRateLimit.PostAuthReplenishmentSeconds` | `int` | `0` | Optional post-auth replenishment period. 0 inherits `ReplenishmentSeconds`. |
 | `DrnRateLimit.PostAuthTokensPerPeriod` | `int` | `0` | Optional post-auth tokens per period. 0 inherits `TokensPerPeriod`. |
-| `DrnRateLimit.IdentityPermitLimit` | `int` | `20` | Identity POST requests per client IP per minute on each host. |
+| `DrnRateLimit.IdentityPermitLimit` | `int` | `20` | Identity POST requests per client IP per minute on each host. Must be positive. |
 | `DrnRateLimit.ClientErrorPermitLimit` | `int` | `5` | Requests per authenticated user across client error controllers in each sliding window. Must be positive. |
 | `DrnRateLimit.ClientErrorWindowSeconds` | `int` | `60` | Client error sliding window length in seconds. Must be positive. |
 
@@ -810,7 +813,7 @@ For stronger opt-in checks, `MfaPrincipal.IsRecent(principal, config, trustedIss
 
 Standalone hosts using rotation must register the same `DrnAppFeatures` instance used to construct `AppSecuritySettings`. Use IDs of 1 to 32 ASCII letters, digits, hyphens or underscores. Each seed must pass `SecureKey` validation. Use 58 to 256 characters with uppercase and lowercase letters, a digit and at least one space or character from `!*()-_`. Avoid sequential and repeated runs.
 
-For independent rotation, load a fresh random seed into `DrnAppFeatures:MfaProtectionKeys:blue` from a secret provider on every instance. Set `DrnAppFeatures:ActiveMfaKeyId` to `blue` to write `ae2:blue:` authenticator keys and `mac2:blue:` recovery codes. To rotate, distribute the next key everywhere before changing the active ID. Keep old keys until all dependent credentials and backups have expired or been replaced. Never reuse an ID for a different seed. Existing records are not rewritten on read.
+For independent rotation, load a fresh random seed into `DrnAppFeatures:MfaProtectionKeys:blue` from a secret provider on every instance. Set `DrnAppFeatures:ActiveMfaKeyId` to `blue` to write `ae2:blue:` authenticator keys and `mac2:blue:` recovery codes. To rotate, distribute the next key everywhere before changing the active ID. Keep old keys until all dependent credentials and backups have expired or been replaced, then remove retired `MfaProtectionKeys` entries. The legacy `SeedKey`-derived `ae1:` and `mac1:` formats remain accepted for decryption and verification alongside `MfaProtectionKeys`, so retiring a compromised `SeedKey` still requires rotating `SeedKey`. Never reuse an ID for a different seed. Existing records are not rewritten on read.
 
 - Use `ProtectAuthenticatorKey` and `UnprotectAuthenticatorKey` with the same user ID. Reading a malformed protected key or another user's key throws `CryptographicException`.
 - Plaintext keys and unknown key IDs are rejected. TOTP generation and verification require at least 16 decoded bytes.

@@ -113,7 +113,13 @@ internal static class PageTestHelper
         return user;
     }
 
-    public static async Task<(SampleUser User, TestUserCredentials Credentials, string AuthenticatorKey)> CreateMfaUserAsync(
+    internal readonly record struct MfaUser(SampleUser User, [property: Sensitive] TestUserCredentials Credentials,
+        [property: Sensitive] string AuthenticatorKey)
+    {
+        public override string ToString() => nameof(MfaUser);
+    }
+
+    public static async Task<MfaUser> CreateMfaUserAsync(
         UserManager<SampleUser> manager, TestUserCredentials? credentials = null)
     {
         credentials ??= CredentialsProvider.GenerateCredentials();
@@ -123,7 +129,7 @@ internal static class PageTestHelper
         var key = await manager.GetAuthenticatorKeyAsync(user);
         key.Should().NotBeNullOrWhiteSpace();
 
-        return (user, credentials, key!);
+        return new(user, credentials, key!);
     }
 
     public static async Task AddRememberedClientCookieAsync(HttpClient client, IServiceProvider services, SampleUser user)

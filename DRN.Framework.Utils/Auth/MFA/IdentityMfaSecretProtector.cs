@@ -41,6 +41,20 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
 
         private static string Context(string original, string version) => version.Length == 0 ? original : $"{original} v2:{version}";
 
+        private static SecretKey32 DeriveRecoveryCodeKey(IAppSecuritySettings securitySettings, string context)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(securitySettings.AppHashKey);
+            var keyMaterial = Encoding.UTF8.GetBytes(securitySettings.AppHashKey);
+            try
+            {
+                return Blake3KeyDerivation.Derive32ByteKey(keyMaterial, context);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(keyMaterial);
+            }
+        }
+
         public void Dispose()
         {
             if (Cipher.IsValueCreated) Cipher.Value.Dispose();
@@ -86,10 +100,22 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
 
     public bool IsProtectedAuthenticatorKey(string? storedValue) => storedValue != null && FindAuthenticatorVersion(storedValue) != null;
 
-    private KeyVersion? FindAuthenticatorVersion(string storedValue) =>
-        _versions.Values.FirstOrDefault(key => storedValue.StartsWith(key.AuthenticatorPrefix, StringComparison.Ordinal));
+    private KeyVersion? FindAuthenticatorVersion(string storedValue)
+    {
+        foreach (var version in _versions.Values)
+            if (storedValue.StartsWith(version.AuthenticatorPrefix, StringComparison.Ordinal))
+                return version;
+        return null;
+    }
 
-    public bool IsProtectedRecoveryCode(string? storedValue) => _versions.Values.Any(key => IsRecoveryMac(storedValue, key.RecoveryPrefix));
+    public bool IsProtectedRecoveryCode(string? storedValue)
+    {
+        if (storedValue == null) return false;
+        foreach (var version in _versions.Values)
+            if (IsRecoveryMac(storedValue, version.RecoveryPrefix))
+                return true;
+        return false;
+    }
 
     private static bool IsRecoveryMac(string? value, string prefix) =>
         value != null && value.Length == prefix.Length + Base64Url.GetEncodedLength(RecoveryMacSize) &&
@@ -190,6 +216,8 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
         Span<byte> key = stackalloc byte[SecretKey32.KeyLength];
         var userIdBytes = Encoding.UTF8.GetBytes(userId);
         Span<byte> mac = stackalloc byte[RecoveryMacSize];
+        Span<char> encoded = stackalloc char[Base64Url.GetEncodedLength(RecoveryMacSize)];
+        var prefix = _active.RecoveryPrefix;
         try
         {
             CopyRecoveryCodeKey(_active, key);
@@ -202,7 +230,8 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
                 if (code.Length > IIdentityMfaSecretProtector.MaxRecoveryCodeLength)
                     throw new ArgumentException($"Recovery code length cannot exceed {IIdentityMfaSecretProtector.MaxRecoveryCodeLength} characters.", nameof(recoveryCodes));
                 ComputeRecoveryCodeMac(key, userIdBytes, code, mac);
-                protectedCodes.Add(_active.RecoveryPrefix + Base64Url.EncodeToString(mac));
+                var encodedLength = Base64Url.EncodeToChars(mac, encoded);
+                protectedCodes.Add(string.Concat(prefix.AsSpan(), encoded[..encodedLength]));
             } while (enumerator.MoveNext());
 
             return protectedCodes;
@@ -275,36 +304,24 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
 
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
-    private static SecretKey32 DeriveRecoveryCodeKey(IAppSecuritySettings securitySettings, string context)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(securitySettings.AppHashKey);
-        var keyMaterial = Encoding.UTF8.GetBytes(securitySettings.AppHashKey);
-        try
-        {
-            return Blake3KeyDerivation.Derive32ByteKey(keyMaterial, context);
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(keyMaterial);
-        }
-    }
-
     private static void ComputeRecoveryCodeMac(ReadOnlySpan<byte> key, ReadOnlySpan<byte> userIdBytes, string code, Span<byte> destination)
     {
-        var codeByteCount = Encoding.UTF8.GetByteCount(code);
-        var framedPayload = new byte[sizeof(int) + userIdBytes.Length + codeByteCount];
+        Span<byte> lengthPrefix = stackalloc byte[sizeof(int)];
+        BinaryPrimitives.WriteInt32BigEndian(lengthPrefix, userIdBytes.Length);
+        // MaxRecoveryCodeLength (64) encodes to at most 195 UTF-8 bytes.
+        Span<byte> codeBytes = stackalloc byte[256];
         try
         {
-            BinaryPrimitives.WriteInt32BigEndian(framedPayload, userIdBytes.Length);
-            userIdBytes.CopyTo(framedPayload.AsSpan(sizeof(int)));
-            Encoding.UTF8.GetBytes(code, framedPayload.AsSpan(sizeof(int) + userIdBytes.Length));
+            var codeByteCount = Encoding.UTF8.GetBytes(code, codeBytes);
             using var hasher = Hasher.NewKeyed(key);
-            hasher.Update(framedPayload.AsSpan());
+            hasher.Update(lengthPrefix);
+            hasher.Update(userIdBytes);
+            hasher.Update(codeBytes[..codeByteCount]);
             hasher.Finalize(destination);
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(framedPayload);
+            CryptographicOperations.ZeroMemory(codeBytes);
         }
     }
 
