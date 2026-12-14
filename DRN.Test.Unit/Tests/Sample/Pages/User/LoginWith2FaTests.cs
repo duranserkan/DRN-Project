@@ -1,5 +1,6 @@
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Logging;
+using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
 using static DRN.Test.Unit.Tests.Framework.Hosting.Identity.IdentityUnitTestSupport;
 using Microsoft.AspNetCore.Authentication;
@@ -11,7 +12,6 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Sample.Hosted.Pages.User;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 using IdentitySignInResult = Microsoft.AspNetCore.Identity.SignInResult;
@@ -364,6 +364,62 @@ public class LoginWith2FaTests
         (await page.OnPostAsync()).Should().BeOfType<RedirectToPageResult>();
         await signIn.Received(1).TwoFactorRecoveryCodeSignInAsync("abcde-fghij");
         await signIn.DidNotReceiveWithAnyArgs().TwoFactorAuthenticatorSignInAsync(default!, default, default);
+    }
+
+    [Theory]
+    [DataInlineUnit("expired-session")]
+    [DataInlineUnit("locked-out")]
+    public async Task Forced_SignOuts_With_DrnSignInManager_Should_Emit_Single_IdentityRevocation_Event(string scenario)
+    {
+        using var users = CreateUserManager();
+        var authService = Substitute.For<IAuthenticationService>();
+        var logger = Substitute.For<ILogger<DrnSignInManager<SampleUser>>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        using var provider = new ServiceCollection().AddSingleton(authService).AddSingleton(AuthenticationClaimConfig.Default).BuildServiceProvider();
+        var context = CreateMfaInProgressContext("user-1");
+        context.RequestServices = provider;
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        context.Features.Set<IScopedLog>(log);
+        var manager = CreateTestDrnSignInManager(users, context, logger);
+        manager.SimulateTwoFactorLockedOut = scenario == "locked-out";
+
+        var user = new SampleUser { Id = "user-1" };
+        users.FindByIdAsync(user.Id).Returns(user);
+        users.GetUserId(Arg.Any<ClaimsPrincipal>()).Returns(user.Id);
+        users.GetUserIdAsync(user).Returns(user.Id);
+        var pendingPrincipal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, user.Id)], IdentityConstants.TwoFactorUserIdScheme));
+        authService.AuthenticateAsync(context, IdentityConstants.TwoFactorUserIdScheme).Returns(scenario == "expired-session"
+            ? AuthenticateResult.NoResult()
+            : AuthenticateResult.Success(new AuthenticationTicket(pendingPrincipal, IdentityConstants.TwoFactorUserIdScheme)));
+
+        var model = new LoginWith2Fa(manager)
+        {
+            Login2FaModel = new Login2FaModel { TwoFactorCode = "123456" },
+            PageContext = new PageContext { HttpContext = context }
+        };
+
+        var result = await model.OnPostAsync();
+
+        if (scenario == "expired-session")
+        {
+            result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be("/User/Login");
+            log.EventId.Should().Be(HostingLogEvents.IdentitySignInFailed.Id);
+            log.EventReason.Should().Be("missing_two_factor_session");
+            ((List<object>)log.GetLogs()["AdditionalEvents"]).Should().Equal(
+                new ScopeEvent(HostingLogEvents.IdentityRevocation, "forced", "expired_two_factor_sign_out"));
+        }
+        else
+        {
+            result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be("/User/Lockout");
+            log.EventId.Should().Be(HostingLogEvents.IdentityRevocation.Id);
+            log.EventOutcome.Should().Be("forced");
+            log.EventReason.Should().Be("lockout_sign_out");
+            log.GetLogs().Should().NotContainKey("AdditionalEvents");
+        }
+
+        context.User.Identity!.IsAuthenticated.Should().BeFalse();
+        CountLoggedEvents(logger, HostingLogEvents.IdentityRevocation).Should().Be(1);
     }
 
     private static DefaultHttpContext CreateContext(string? cookieValue)

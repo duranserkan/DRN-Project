@@ -16,7 +16,6 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Sample.Application.Services.SampleIdentity;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
-using Sample.Hosted.Extensions;
 using Sample.Hosted.Helpers;
 using Sample.Hosted.Pages.User;
 using Sample.Hosted.Pages.User.Management;
@@ -103,7 +102,7 @@ public class RazorValidationTests
             new IdentityError { Code = "DuplicateEmail", Description = "This email is already registered." },
             new IdentityError { Code = "PasswordTooShort", Description = "Choose a longer password." });
 
-        page.ReturnPageWithUserRegisterErrors(result).Should().BeOfType<PageResult>();
+        page.PageWithIdentityErrors(result).Should().BeOfType<PageResult>();
 
         page.ModelState.Keys.Should().Equal(string.Empty);
         page.ModelState[string.Empty]!.Errors.Select(error => error.ErrorMessage).Should().Equal(

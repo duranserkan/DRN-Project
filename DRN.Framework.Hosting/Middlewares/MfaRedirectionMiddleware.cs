@@ -61,7 +61,7 @@ public class MfaRedirectionMiddleware
         await httpContext.RequestServices.GetRequiredService<IPolicyEvaluator>().AuthenticateAsync(policy, httpContext);
         var user = httpContext.User;
         var config = httpContext.RequestServices.GetService<AuthenticationClaimConfig>() ?? AuthenticationClaimConfig.Default;
-        var exemptions = httpContext.RequestServices.GetService<MfaExemptionOptions>() ?? new MfaExemptionOptions();
+        var exemptions = httpContext.RequestServices.GetService<MfaExemptionOptions>() ?? MfaExemptionOptions.Empty;
         if (MfaPolicyProof.IsSatisfied(httpContext, user, config, exemptions))
         {
             await _next(httpContext);
@@ -136,17 +136,22 @@ public sealed class MfaRedirectionConfig
     internal const string MissingPathsMessage =
         "MfaRedirection requires LoginUrl and LogoutUrl. Supply them explicitly or configure the Identity.Application cookie paths.";
 
+    private string? _mfaSetupUrl;
+    private string? _mfaLoginUrl;
+
     internal Lazy<(string? Login, string? Logout)>? CookiePaths { get; set; }
     internal MfaPageRoutes? DiscoveredRoutes { get; set; }
+    internal bool HasExplicitMfaSetupUrl => _mfaSetupUrl != null;
+    internal bool HasExplicitMfaLoginUrl => _mfaLoginUrl != null;
 
     /// <summary>Enable redirects for selected, matched browser paths. Known API endpoints keep their HTTP challenges. Defaults to false.</summary>
     public bool Enabled { get; set; }
 
     /// <summary>Enrollment destination. Null infers a linkable static GET route for EnableAuthenticatorPageModel&lt;TUser&gt; with no competing literal GET endpoint.</summary>
-    public string? MfaSetupUrl { get => field ?? DiscoveredRoutes?.Setup; set; }
+    public string? MfaSetupUrl { get => _mfaSetupUrl ?? DiscoveredRoutes?.Setup; set => _mfaSetupUrl = value; }
 
     /// <summary>Challenge destination. Null infers a linkable static GET route for LoginWith2FaPageModel&lt;TUser&gt; with no competing literal GET endpoint.</summary>
-    public string? MfaLoginUrl { get => field ?? DiscoveredRoutes?.Challenge; set; }
+    public string? MfaLoginUrl { get => _mfaLoginUrl ?? DiscoveredRoutes?.Challenge; set => _mfaLoginUrl = value; }
 
     /// <summary>Sign-in destination. Null uses the Identity application cookie's LoginPath.</summary>
     public string? LoginUrl { get => field ?? CookiePaths?.Value.Login; set; }
@@ -177,4 +182,8 @@ internal sealed class MfaPageRoutes
 {
     internal string? Setup { get; set; }
     internal string? Challenge { get; set; }
+    internal string? SetupPageName { get; set; }
+    internal string? ChallengePageName { get; set; }
+    internal string? LoginPageName { get; set; }
+    internal string? LogoutPageName { get; set; }
 }

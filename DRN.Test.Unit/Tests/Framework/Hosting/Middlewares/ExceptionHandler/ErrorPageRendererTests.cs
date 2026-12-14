@@ -2,6 +2,7 @@ using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Options;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.Middlewares.ExceptionHandler;
@@ -83,6 +84,10 @@ public class ErrorPageRendererTests
     [DataInlineUnit(404, "/Errors/Missing", "text/html", false, true)]
     [DataInlineUnit(404, "/Errors/Missing", "application/json", false, false)]
     [DataInlineUnit(404, "/Errors/Missing", "text/html", true, false)]
+    [DataInlineUnit(429, null, "text/html", false, false)]
+    [DataInlineUnit(429, "/Errors/Throttled", "text/html", false, true)]
+    [DataInlineUnit(429, "/Errors/Throttled", "application/json", false, false)]
+    [DataInlineUnit(429, "/Errors/Throttled", "text/html", true, false)]
     public void Client_Error_Rendering_Should_Be_Opt_In_And_Exclude_Api_Requests(
         int status, string? page, string accept, bool api, bool expected)
     {
@@ -90,7 +95,8 @@ public class ErrorPageRendererTests
             Options.Create(new DrnPageOptions
             {
                 BadRequestPage = status == 400 ? page : null,
-                NotFoundPage = status == 404 ? page : null
+                NotFoundPage = status == 404 ? page : null,
+                TooManyRequestsPage = status == 429 ? page : null
             }));
         var context = new DefaultHttpContext();
         context.Response.StatusCode = status;
@@ -153,6 +159,60 @@ public class ErrorPageRendererTests
         (await reader.ReadToEndAsync()).Should().Be("<h1>Missing page</h1>");
     }
 
+    [Theory]
+    [DataInlineUnit(" 42 ", 42, "/User/Login", "/gateway", "/User/Login", "/User/Login", "/gateway/User/Login")]
+    [DataInlineUnit("0", null, "/User/Login", "", "/User/Login", "/User/Login", "/User/Login")]
+    [DataInlineUnit("not-a-number", null, "/User/Login", "", "/User/Login", "/User/Login", "/User/Login")]
+    [DataInlineUnit(null, null, "/Errors/Throttled", "/gateway", "/Errors/Throttled", null, null)]
+    [DataInlineUnit("15", 15, null, "/gateway", "/unmatched", null, null)]
+    public async Task TooManyRequests_Rendering_Should_Populate_Metadata_And_Omit_Self_Or_Unmatched_ReturnPath(
+        string? retryAfter, int? expectedSeconds, string? viewEnginePath, string pathBase, string requestPath,
+        string? expectedSourcePage, string? expectedReturnPath)
+    {
+        var pageUtils = Substitute.For<IPageUtils>();
+        var renderer = new ErrorPageRenderer(pageUtils,
+            Options.Create(new DrnPageOptions { TooManyRequestsPage = "/Errors/Throttled" }));
+        await using var body = new MemoryStream();
+        var context = new DefaultHttpContext
+        {
+            TraceIdentifier = "throttled-reference",
+            Request = { PathBase = pathBase, Path = requestPath, QueryString = new QueryString("?handler=Verify&secret=probe") },
+            Response = { Body = body, StatusCode = StatusCodes.Status429TooManyRequests }
+        };
+        if (retryAfter != null)
+            context.Response.Headers.RetryAfter = retryAfter;
+        if (viewEnginePath != null)
+            context.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(
+                new PageActionDescriptor { ViewEnginePath = viewEnginePath, RelativePath = $"/Pages{viewEnginePath}.cshtml" }), "Page"));
+
+        ProbeTooManyRequestsPageModel? observed = null;
+        pageUtils.RenderPageAsync("/Pages/Errors/Throttled.cshtml",
+                Arg.Do<Action<TooManyRequestsPageModel>>(configure =>
+                {
+                    observed = Apply(configure, new ProbeTooManyRequestsPageModel
+                    {
+                        PageContext = new() { HttpContext = new DefaultHttpContext() }
+                    });
+                }), context)
+            .Returns("<h1>Too many attempts</h1>");
+
+        await renderer.WriteErrorAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status429TooManyRequests);
+        context.Response.Headers.CacheControl.ToString().Should().Contain("no-store");
+        if (retryAfter != null)
+            context.Response.Headers.RetryAfter.ToString().Should().Be(retryAfter);
+        observed.Should().NotBeNull();
+        observed!.Initialized.Should().BeTrue();
+        observed.RequestId.Should().Be("throttled-reference");
+        observed.RetryAfterSeconds.Should().Be(expectedSeconds);
+        observed.SourcePage.Should().Be(expectedSourcePage);
+        observed.ReturnPath.Should().Be(expectedReturnPath);
+        body.Position = 0;
+        using var reader = new StreamReader(body);
+        (await reader.ReadToEndAsync()).Should().Be("<h1>Too many attempts</h1>");
+    }
+
     [Fact]
     public void Error_Page_Models_OnGet_Should_Set_Status_RequestId_And_Invoke_OnInitialize()
     {
@@ -167,6 +227,15 @@ public class ErrorPageRendererTests
         notFound.Response.StatusCode.Should().Be(StatusCodes.Status404NotFound);
         notFound.RequestId.Should().Be("req-404");
         notFound.Initialized.Should().BeTrue();
+
+        var tooManyRequests = new ProbeTooManyRequestsPageModel { PageContext = new() { HttpContext = new DefaultHttpContext { TraceIdentifier = "req-429" } } };
+        tooManyRequests.OnGet();
+        tooManyRequests.Response.StatusCode.Should().Be(StatusCodes.Status429TooManyRequests);
+        tooManyRequests.RequestId.Should().Be("req-429");
+        tooManyRequests.RetryAfterSeconds.Should().BeNull();
+        tooManyRequests.ReturnPath.Should().BeNull();
+        tooManyRequests.SourcePage.Should().BeNull();
+        tooManyRequests.Initialized.Should().BeTrue();
 
         var serverError = new ProbeServerErrorPageModel { PageContext = new() { HttpContext = new DefaultHttpContext { TraceIdentifier = "req-500" } } };
         serverError.OnGet();
@@ -217,6 +286,12 @@ public class ErrorPageRendererTests
     }
 
     private sealed class ProbeNotFoundPageModel : NotFoundPageModel
+    {
+        public bool Initialized { get; private set; }
+        protected internal override void OnInitialize() => Initialized = true;
+    }
+
+    private sealed class ProbeTooManyRequestsPageModel : TooManyRequestsPageModel
     {
         public bool Initialized { get; private set; }
         protected internal override void OnInitialize() => Initialized = true;

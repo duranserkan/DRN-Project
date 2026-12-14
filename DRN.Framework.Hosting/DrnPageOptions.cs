@@ -9,6 +9,7 @@ public class DrnPageOptions
     internal RazorPageSelection BadRequest { get; private set; } = new();
     internal RazorPageSelection ServerError { get; private set; } = new();
     internal RazorPageSelection NotFound { get; private set; } = new();
+    internal RazorPageSelection TooManyRequests { get; private set; } = new();
 
     // Options can be resolved before endpoint mapping. Share only unconfigured defaults across this host's options.
     internal void UseDefaults(DrnPageOptions defaults)
@@ -16,6 +17,7 @@ public class DrnPageOptions
         if (!BadRequest.IsConfigured) BadRequest = defaults.BadRequest;
         if (!ServerError.IsConfigured) ServerError = defaults.ServerError;
         if (!NotFound.IsConfigured) NotFound = defaults.NotFound;
+        if (!TooManyRequests.IsConfigured) TooManyRequests = defaults.TooManyRequests;
         if (!Confirmation.Result.IsConfigured) Confirmation.Result = defaults.Confirmation.Result;
         MfaRedirection.DiscoveredRoutes = defaults.MfaRedirection.DiscoveredRoutes;
     }
@@ -74,6 +76,16 @@ public class DrnPageOptions
     {
         get => NotFound.Name;
         set => NotFound = new(value);
+    }
+
+    /// <summary>
+    /// Razor page name under Pages, without the .cshtml extension.
+    /// Defaults to the unique page using TooManyRequestsPageModel or a subclass. Set null to disable it.
+    /// </summary>
+    public string? TooManyRequestsPage
+    {
+        get => TooManyRequests.Name;
+        set => TooManyRequests = new(value);
     }
 
     internal static bool IsValidAppPage(string? path) =>

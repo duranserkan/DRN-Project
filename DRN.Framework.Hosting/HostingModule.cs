@@ -38,6 +38,8 @@ public static class HostingModule
                 "ServerErrorPage must be a Razor page name such as /Errors/Server, without .cshtml, or null.")
             .Validate(options => DrnPageOptions.IsValidPageName(options.NotFoundPage),
                 "NotFoundPage must be a Razor page name such as /NotFound, without .cshtml, or null.")
+            .Validate(options => DrnPageOptions.IsValidPageName(options.TooManyRequestsPage),
+                "TooManyRequestsPage must be a Razor page name such as /TooManyRequests, without .cshtml, or null.")
             .ValidateOnStart();
         sc.ConfigureHttpJsonOptions(jsonOptions => JsonConventions.SetJsonDefaults(jsonOptions.SerializerOptions));
         sc.AddOptions<DrnApiErrorOptions>()

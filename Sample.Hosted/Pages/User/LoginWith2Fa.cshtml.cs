@@ -2,7 +2,6 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using DRN.Framework.Hosting.Identity;
 using Microsoft.AspNetCore.Identity;
-using Sample.Hosted.Extensions;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace Sample.Hosted.Pages.User;
@@ -31,7 +30,7 @@ public class LoginWith2Fa(SignInManager<SampleUser> signInManager) : LoginWith2F
         context.Response.Cookies.Append(
             InvalidCodeAttempts,
             updatedCount.ToString(CultureInfo.InvariantCulture),
-            CreateInvalidCodeAttemptsCookieOptions(context, PageModelExtensions.PartialMfaCookieLifetime));
+            CreateInvalidCodeAttemptsCookieOptions(context, IdentityMfaPolicy.PartialMfaLifetime));
 
         return updatedCount;
     }

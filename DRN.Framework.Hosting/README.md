@@ -515,15 +515,15 @@ services.AddDataProtection()
     .ProtectKeysWithCertificate(certificate);
 ```
 
-Keep prior decryption certificates available through key rotation. If the platform manages the key ring, configure `DrnIdentityOptions.ValidateDataProtection` to verify persistence and encryption and throw on failure. The default check verifies configured providers. Operators must verify storage survives replacement and recovery.
+Keep prior decryption certificates available through key rotation. The default check rejects ASP.NET Core's implicit local-profile key directory (`FileSystemXmlRepository.DefaultKeyStorageDirectory`), Windows `RegistryXmlRepository`, and Windows `DpapiXmlEncryptor` fallbacks alongside unconfigured or ephemeral providers. If the platform manages a local or default key ring, configure `DrnIdentityOptions.ValidateDataProtection` to verify persistence and encryption and throw on failure. Operators must verify storage survives replacement and recovery.
 
-Nexus reads `DataProtection:KeyDirectory` (absolute path), `DataProtection:CertificateThumbprint` and an optional `DataProtection:ApplicationName` (default `DRN.Nexus.Identity`). Sample persists keys in PostgreSQL. Both hosts default to Production. Set `AllowedHosts` to the public host names and explicitly select Development for local use.
+Nexus reads `DataProtection:KeyDirectory` (absolute non-default path), `DataProtection:CertificateThumbprint` and an optional `DataProtection:ApplicationName` (default `DRN.Nexus.Identity`). Outside Development, Nexus requires `DataProtection:KeyDirectory` unless another persistent key repository or `DrnIdentityOptions.ValidateDataProtection` is configured. Sample persists keys in PostgreSQL. Both hosts default to Production. Set `AllowedHosts` to the public host names and explicitly select Development for local use.
 
 #### Application cookie defaults
 
 `AddDrnIdentity` sets a 24-hour ticket lifetime for `Identity.Application`. Sliding expiration, `HttpOnly`, essential status and the `ReturnUrl` query parameter retain their ASP.NET Core defaults. With `IAppSettings`, DRN sets the cookie name with [`settings.GetCookieName("Identity")`](#cookies-and-consent) and uses the PascalCase application name for the claims issuer. Changing the cookie name requires existing users to sign in again.
 
-Outside Development the default Identity application, challenge and remembered-client cookies require HTTPS. Root deployments use a `__Host-` prefix. A forwarded path prefix keeps the path-scoped cookie name. The application session ends at most 24 hours after issuance even with sliding renewal. Users with older cookies that lack a session start must sign in again. The default Data Protection token lifetime for confirmation and password setup or reset is one hour.
+Outside Development the default Identity application, challenge and remembered-client cookies require HTTPS. Root deployments add a `__Host-` prefix when the cookie is secure, scoped to `/` without a domain, and not already prefixed with `__Host-` or `__Secure-`. A forwarded path prefix, custom domain or path, or lowered `SecurePolicy` over HTTP keeps the unprefixed name. With `AddDrnIdentityMfaPolicies` (included in `AddDrnIdentity`), every `Identity.Application` session ends at most `maxSessionLifetime` after issuance (default 24 hours, `IdentityMfaPolicy.DefaultMaxSessionLifetime`), even with sliding renewal or a longer `ExpireTimeSpan`. Issued ticket and persistent cookie expiry values are clamped to that deadline during sign-in. Pass `AddDrnIdentityMfaPolicies(TimeSpan maxSessionLifetime, string identityApiScheme = ...)` for a positive cap up to 365 days. Users with older cookies that lack a session start must sign in again. The default Data Protection token lifetime for confirmation and password setup or reset is one hour.
 
 In a `DrnProgramBase` host, mark the login and logout Razor page models with `[IdentityLoginPage]` and `[IdentityLogoutPage]` from `DRN.Framework.Hosting.Identity`. Use `AccessDeniedPageModel` or a subclass for access denied. Each destination needs one model and one linkable static GET path under `Pages/`. The markers select destinations only. Set anonymous access explicitly where required. Missing, ambiguous or parameterized-only destinations keep the Identity defaults. Startup rejects an inferred path that becomes ambiguous or disappears during endpoint mapping.
 
@@ -554,7 +554,7 @@ With `AddDrnIdentityApiEndpoints`, choose the registrations your host needs. `Ad
 | Removed `DrnIdentityOptions` member | Replacement registration | Behavior |
 |---|---|---|
 | `RequireConfirmedEmail` | `AddConfirmedEmailAuthentication<AppUser>()` | Require confirmed email for sign-in and active credentials. |
-| `EnableMfaPolicies` | `AddDrnIdentityMfaPolicies()` | Register enrollment and challenge policies and enforce fixed expiry on restricted cookies. |
+| `EnableMfaPolicies` | `AddDrnIdentityMfaPolicies()` | Register enrollment and challenge policies, keep restricted-cookie deadlines fixed, and cap all `Identity.Application` sessions (default 24 hours, or pass `maxSessionLifetime` up to 365 days). |
 | `IdentityApiScheme` | `AddDrnIdentityMfaPolicies(identityApiScheme)` | Use a custom scheme for API enrollment. |
 | `DefaultIdentityApiScheme` | `AddDrnIdentityMfaPolicies()` | Omit the argument to accept cookies and bearer tokens for API enrollment. |
 
@@ -596,9 +596,11 @@ For retained accounts, use `ResendConfirmationEmail` to send a fresh link to the
 
 After each cookie sign-in, including initial MFA setup, send a same-origin GET to the management controller's `GetAntiforgeryToken` action. Keep the antiforgery cookie and send the returned `requestToken` in the header named by `headerName` (default `RequestVerificationToken`) on `PostInfo` and `TwoFactorAuth`. The response disables caching. The action requires the `IdentityMfaPolicy.BrowserEnrollment` policy and an enabled antiforgery header.
 
-When present, `Sec-Fetch-Site` must be `same-origin` and `Origin` must match the request scheme and host, including the port. Empty, repeated or mismatched values return HTTP 403. Overrides must forward both bound values to `base.GetAntiforgeryToken(fetchSite, origin)`.
+When present, `Sec-Fetch-Site` must be `same-origin` and `Origin` must match the request scheme, host, and effective port. Empty, repeated or mismatched values return HTTP 403.
 
 Missing or invalid antiforgery tokens return HTTP 400. The bearer exemption requires bearer authentication for the authorized subject and issuer. A bearer header alone does not exempt a cookie request.
+
+When MFA is optional, a password login through `DrnSignInManager` prepares a missing authenticator key before issuing a bearer token on stores that support authenticators and security stamps. Creating the key invalidates earlier sessions. Use the same bearer token to retrieve the key and enable MFA, then sign in again.
 
 Display `TwoFactorResponse.SharedKey` before enabling MFA. It is empty after enrollment. Send `Enable = true` with the code from the new key in `TwoFactorCode`. Including `ResetRecoveryCodes = true` in that request returns 400.
 
@@ -640,7 +642,7 @@ Registration, resends, password recovery and email changes accept one email addr
 
 The 128 slots per host cover reservations, queued messages and active deliveries. In each one-minute window, the first 1,024 client IPs each receive five requests. All additional IPs share five requests until the window resets. A registration suppressed at admission does not create an account. First-time email confirmation queues the password setup code without charging this IP quota again. Queue capacity, tenant checks and recipient cooldowns still apply. Configure trusted proxies so the host sees the correct IP.
 
-Matching requests coalesce while pending and for one minute after successful delivery. Registration, password recovery and email changes have separate cooldowns. Email changes match only for the same account, destination and security stamp. Delivery times out after 30 seconds by default. Use `EmailConfirmation.ResendDeliveryTimeout` to adjust it. A sender that ignores cancellation can still deliver a message later.
+Matching requests coalesce while pending and for one minute after successful delivery. If first confirmation overlaps a pending `Forgot` request, the account is checked again when the first lookup found no confirmed account. A successful delivery satisfies both requests. Registration, password recovery and email changes have separate cooldowns. Email changes match only for the same account, destination and security stamp. Delivery times out after 30 seconds by default. Use `EmailConfirmation.ResendDeliveryTimeout` to adjust it. A sender that ignores cancellation can still deliver a message later.
 
 The queue runs in memory. The worker drains pending messages during graceful shutdown. A crash or shutdown timeout can lose pending mail. The built-in SMTP transport retries an explicit temporary rejection twice within the delivery deadline. It sends both text and HTML and notifies the original address after sending an email change link. Custom senders should provide their own change notifications.
 
@@ -652,7 +654,7 @@ In custom registration flows, call `using var reservation = IdentityEmailDeliver
 
 Check the request log's `IdentityMailSuppressionReason` for caller limits, missing tenants and recipient cooldowns. A registration cooldown can suppress mail after account creation without emitting a separate audit event. Custom flows can use the queue overloads with `out bool suppressed` to audit that outcome without changing the public response.
 
-When `PostInfo` queues an email change, a recipient cooldown produces `email_change_suppressed`. A queue rejection or exception produces `email_change_dispatch_failed` and records the reason in `IdentityMailFailure`. For later SMTP failures, check `SmtpDeliveryStage` and `SmtpStatusCode` when available.
+When `PostInfo` suppresses an email change due to caller limits, a missing tenant, `CanSendEmailChangeAsync`, or a recipient cooldown, it emits `email_change_suppressed`. A queue rejection or exception produces `email_change_dispatch_failed` and records the reason in `IdentityMailFailure`. For later SMTP failures, check `SmtpDeliveryStage` and `SmtpStatusCode` when available.
 
 Match a delivery warning's `OriginCorrelationId` to the originating request's `CorrelationId`. The worker keeps its own scope ID. When pending requests coalesce, the first request supplies the origin. Hosts without a request log feature have no origin ID.
 
@@ -717,7 +719,7 @@ The exception model captures matched-route queries within diagnostic limits. It 
 
 #### Renewal and assurance
 
-Under global MFA, `DrnSignInManager` ignores existing remembered-client cookies and skips issuing new ones. Password sign-in for an enrolled account requires a usable second-factor provider before Identity can start a challenge. The login API rejects recovery codes longer than 64 characters before redemption. Recovery-code sign-in checks account eligibility and counts failed attempts toward lockout when enabled. With `AddDrnIdentityMfaPolicies`, a non-refreshable setup or challenge cookie keeps its original expiry through security-stamp checks.
+Under global MFA, `DrnSignInManager` ignores existing remembered-client cookies and skips issuing new ones. Password sign-in for an enrolled account requires a usable second-factor provider before Identity can start a challenge. The login API rejects recovery codes longer than 64 characters before redemption. Recovery-code sign-in checks account eligibility and counts failed attempts toward lockout when enabled. With `AddDrnIdentityMfaPolicies`, all `Identity.Application` sessions obey the configured absolute lifetime cap (default 24 hours, clamping issued expiry at sign-in), and non-refreshable setup or challenge cookies keep their original expiry through security-stamp checks.
 
 `DrnSignInManager` strips ceremony evidence from stored profile claims. Renewal preserves pending restrictions from the issued ticket even if the authentication method claim type differs in casing. Custom MFA mappings still require exact claim types and values. Local two-factor sign-in retains the native `amr=mfa` claim. To issue a mapped claim with a multi-value `MfaClaimConfig`, set `issuedClaimValue` to an accepted value. If you restrict `TrustedIssuers`, the native marker's issuer must also be trusted.
 
@@ -725,7 +727,7 @@ Under global MFA, `DrnSignInManager` ignores existing remembered-client cookies 
 
 To customize cookie renewal or security-stamp validation, configure `options.Renewal.Enabled` and `options.Renewal.ConfigureSecurityStampValidator` inside `ConfigureIdentityOptions(DrnIdentityOptions)`.
 
-Request logs include `IdentityUserEvents`, `IdentityRoleEvents` and `IdentitySignInEvents`. Use `AuthAuditLogging` for external providers. `DrnSignInManager` already audits password and two-factor failures. Avoid logging the same failure again in a page or controller.
+Request logs include `IdentityUserEvents`, `IdentityRoleEvents` and `IdentitySignInEvents`. Use `AuthAuditLogging` for external providers. `DrnSignInManager` already audits password and two-factor failures. Avoid logging the same failure again in a page or controller. For forced sign-outs, call `DrnSignInManagerExtensions.SignOutForRevocationAsync` (or a `DrnSignInManager<TUser>.SignOutAsync` revocation overload) so the request emits one correlated `IdentityRevocation` event instead of an extra `sign_out` audit. Custom login flows can call `IdentityApiHelper.PerformMissingAccountCheck<TUser>` when a failure skips password verification so the registered `IPasswordHasher<TUser>` still runs.
 
 Override `OnTwoFactorSignInVerifiedAsync` to act after Identity verifies an authenticator, another two-factor provider, or a recovery code and before it builds the cookie or bearer principal. Role changes made here apply to that sign-in. Password-only sign-in, enrollment, direct `SignInWithClaimsAsync`, principal reissuance and session refresh skip this hook.
 
@@ -758,7 +760,7 @@ These `HostingLogEvents` support log filters and alerts. Authorization events (`
 | `IdentityAccountLockedOut` | 7405 | Account lockout (`locked_out` / `account_locked_out`). |
 | `IdentityFactorChanged` | 7406 | Authenticator enable, disable, key reset/generation, setup failure, or client forget. |
 | `IdentityRecovery` | 7407 | Recovery-code generation/redemption/failure, password-reset dispatch/completion/failure, registration dispatch failure (`registration_dispatch_failed`) and email confirmation/change failure (`email_confirmation_failed`, `email_change_failed`). |
-| `IdentityRevocation` | 7408 | Bearer refresh rejection, password change, email changes (`email_change_requested`, `email_change_suppressed`, `email_change_dispatch_failed`, `email_changed`), explicit sign-out, or forced sign-out. |
+| `IdentityRevocation` | 7408 | Rejected credentials (`cookie_rejected`, `bearer_rejected`), bearer refresh rejection, denied account updates (`account_update_denied`), password change, email changes (`email_change_requested`, `email_change_suppressed`, `email_change_dispatch_failed`, `email_changed`), explicit sign-out, or forced sign-out. |
 | `IdentitySignInSucceeded` | 7409 | Completed two-factor or recovery-code sign-in. |
 
 Use the event's `UserId` to identify its account. Identity events use `"unknown"` when no unambiguous subject is available and `"unavailable"` when the ID lookup fails. MFA authorization events can use `null`. Exclude all three from account correlation.
@@ -775,7 +777,7 @@ Filter by [logger category and event ID](#logging-conventions). An MFA denial us
 
 `AddDrnIdentity` checks lockout and the security stamp on each application cookie and opaque bearer authentication and on refresh. The default five-minute stamp validator interval governs principal renewal. A locked account cannot use existing credentials during lockout. Rotating its stamp also invalidates them after lockout ends. Custom registrations must supply equivalent checks through `IConfirmedEmailTicketValidator<TUser>`.
 
-Password changes and resets, factor changes and authenticator key resets rotate the stamp. Generating or using recovery codes and signing out leave it unchanged. Call `UpdateSecurityStampAsync` to revoke all sessions. Resetting a setup key renews the matching setup cookie without extending its deadline. Bearer clients must sign in again after resetting the key.
+Password changes and resets, factor changes and authenticator key resets rotate the stamp. Generating or using recovery codes and signing out leave it unchanged. Call `UpdateSecurityStampAsync` to revoke all sessions. Resetting a setup key renews the matching application cookie (including setup cookies and optional MFA sessions) without extending its deadline and rejects invalid cookie resets with `InvalidToken` before modifying the key. Bearer clients must sign in again after resetting the key.
 
 #### Identity API MFA Setup Flow
 
@@ -792,9 +794,9 @@ With global MFA disabled, users can enroll with an ordinary login credential. On
 
 #### Identity MFA Razor Pages
 
-Use the [Identity MFA policies](#custom-identity-registration) and supply your own Razor views. The page models are in `DRN.Framework.Hosting.Identity`.
+Use the [Identity MFA policies](#custom-identity-registration) and supply your own Razor views. The page models and helpers are in `DRN.Framework.Hosting.Identity`.
 
-After password verification, the [Sample login page](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/Login.cshtml.cs) uses `SignInAsync` to issue a [five-minute application cookie](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Extensions/PageModelExtensions.cs) with persistence and refresh disabled. Import `DRN.Framework.Utils.Auth.MFA` for `MfaClaimValues`.
+After password verification, issue a five-minute non-refreshable, non-persistent application cookie with `IdentityMfaPolicy.CreatePartialMfaCookieProperties(timeProvider)` (duration `IdentityMfaPolicy.PartialMfaLifetime`), `DrnSignInManagerExtensions.SignInForMfaSetupAsync` / `SignInForMfaChallengeAsync`, or `IdentityPageModelExtensions.RedirectToMfaSetupAsync` / `RedirectToMfaChallengeAsync`. Use `IdentityPageModelExtensions.AddIdentityErrors` and `PageWithIdentityErrors` to copy `IdentityResult` errors into `ModelState` with an optional field selector.
 
 - **Enrollment.** When MFA is enforced and the user has no factor, require a successful `CheckPasswordSignInAsync` before issuing the restricted cookie with `MfaClaimValues.MfaSetupRequired`.
 - **Challenge.** When `PasswordSignInAsync` returns `RequiresTwoFactor`, keep Identity's pending two-factor session and issue the restricted cookie with `MfaClaimValues.MfaInProgress` for the same account. The API `Login` endpoint clears that pending session if the second factor is missing.
@@ -805,14 +807,15 @@ For each model, `DrnProgramBase` looks for one page under `Pages` with a single 
 
 | Page model | What the application supplies |
 |---|---|
-| [`EnableAuthenticatorPageModel<TUser>`](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/Management/EnableAuthenticator.cshtml.cs) | Override `LoginPageName` and `LogoutPageName`. Render the QR code from `AuthenticatorUri` during enrollment. Post `QrCodeVerify.Code` to the `Verify` handler. |
-| [`LoginWith2FaPageModel<TUser>`](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/LoginWith2Fa.cshtml.cs) | Post `Login2FaModel.TwoFactorCode` to the default handler. Set `Login2FaModel.UseRecoveryCode` for recovery codes. Preserve `Login2FaModel.ReturnUrl` and `Login2FaModel.RememberMe` in the form. |
+| [`LoginPageModel<TUser>`](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/Login.cshtml.cs) | Override `HomePageName` (and `ConfirmationEndpoint` for unconfirmed-email resends). `MfaSetupPageName` and `MfaChallengePageName` default to discovered or configured MFA destinations when omitted. Render `Input.Email`, `Input.Password`, `Input.RememberMe`, and `Input.ReturnUrl`. |
+| [`EnableAuthenticatorPageModel<TUser>`](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/Management/EnableAuthenticator.cshtml.cs) | `LoginPageName` and `LogoutPageName` default to the unique `[IdentityLoginPage]` and `[IdentityLogoutPage]` pages in `DrnProgramBase` hosts (override explicitly in standalone hosts). Render the QR code from `AuthenticatorUri` during enrollment. Post `QrCodeVerify.Code` to the `Verify` handler. |
+| [`LoginWith2FaPageModel<TUser>`](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/LoginWith2Fa.cshtml.cs) | Override `LockoutPageName` and `HomePageName` (`LoginPageName` defaults to the discovered `[IdentityLoginPage]`). Post `Login2FaModel.TwoFactorCode` to the default handler. Set `Login2FaModel.UseRecoveryCode` for recovery codes. Preserve `Login2FaModel.ReturnUrl` and `Login2FaModel.RememberMe` in the form. |
 
-Both pages require antiforgery-protected form posts for codes and disable response caching. Keep the code input blank on a failed submission. The enrollment base constructor takes `SignInManager<TUser>`, `IOptions<AuthorizationOptions>` and `AuthenticationClaimConfig`. Use the sign-in manager's user manager for account operations. The authenticator issuer comes from `IAppSettings.ApplicationName` or, when DRN settings are absent, `IHostEnvironment.ApplicationName`.
+All three pages require antiforgery-protected form posts and disable response caching. Keep code inputs blank on failed submissions. The login base constructor takes `SignInManager<TUser>`, `IOptions<AuthorizationOptions>`, `TimeProvider` and `AuthenticationClaimConfig`. The enrollment base constructor takes `SignInManager<TUser>`, `IOptions<AuthorizationOptions>` and `AuthenticationClaimConfig`. Use the sign-in manager's user manager for account operations. The authenticator issuer comes from `IAppSettings.ApplicationName` or, when DRN settings are absent, `IHostEnvironment.ApplicationName`.
 
 Enrollment and successful recovery code replacement sign the user out locally, even if ordinary logout is forwarded. Wait for a new code to sign in again. Sign in again after an expired challenge or lockout. Check `SetupCompleted` separately from `HasRecoveryCodes`. Initial enrollment keeps any existing recovery codes and can succeed without issuing new ones. Offer replacement only when `CanGenerateCodes` is true. Post an unused authenticator code in `QrCodeVerify.Code` for [fresh proof](#fresh-authenticator-proof). Failed replacement shows a retry error and does not report completion.
 
-For the challenge page, override the three Razor page names. A successful sign-in uses a local return URL when available and falls back to `HomePageName`.
+For the challenge page, override `LockoutPageName` and `HomePageName` (and `LoginPageName` when not discovered). A successful sign-in uses a local return URL when available and falls back to `HomePageName`.
 
 ```csharp
 using DRN.Framework.Hosting.Identity;
@@ -963,6 +966,7 @@ Configure defaults under `DrnAppFeatures:DrnRateLimit`. Read them through `IAppS
 | `PartitionLogMode` | `KeyedHash` | Both phases | Controls rejected IP and partition logging. See [Telemetry](#telemetry) for hash format and privacy limits. |
 | `TokenLimit`, `ReplenishmentSeconds`, `TokensPerPeriod` | `250`, `60`, `250` | Shared fallback | Base token bucket values for both phases. |
 | `PreAuthTokenLimit`, `PreAuthReplenishmentSeconds`, `PreAuthTokensPerPeriod` | `2500`, `60`, `2500` | Pre-auth | Coarse IP limits before authentication. `0` inherits the shared value. |
+| `IdentityPermitLimit` | `20` | Pre-auth | Per-IP sliding-window limit per minute for `[IdentityRequest]` POST submissions. Must be positive. |
 | `PostAuthTokenLimit`, `PostAuthReplenishmentSeconds`, `PostAuthTokensPerPeriod` | `0`, `0`, `0` | Post-auth | Authenticated user or anonymous IP limits after `ScopedUserMiddleware`. `0` inherits the shared value. |
 | `ClientErrorPermitLimit`, `ClientErrorWindowSeconds` | `5`, `60` | Post-auth | Shared per-user sliding-window quota for [browser error reports](#browser-error-reports). Both values must be positive. |
 
@@ -1399,6 +1403,8 @@ When generated, the report can include:
 
 Derive a controller from `ClientErrorControllerBase` in `DRN.Framework.Hosting.Controllers` and define its route prefix. The base supplies `[Authorize]`, model validation and `POST Report`. Override `CapturePolicy` to customize diagnostic capture or `Report` to change handling.
 
+If present, `Sec-Fetch-Site` must be `same-origin` and `Origin` must match the request scheme, host and effective port. Empty, repeated or mismatched values return HTTP 403 before the report is logged.
+
 Hosting applies a 3,600-byte request body limit to `Report` before model binding. Set the positive integer `DrnAppFeatures:ClientErrorMaxRequestBodyBytes` and restart the app to change it. Explicit request-size metadata on an action override takes precedence.
 
 With [DRN rate limiting](#rate-limiting) enabled, derived controllers share a sliding-window quota per authenticated user, per application instance. It defaults to five requests per 60 seconds. Set `ClientErrorPermitLimit` and `ClientErrorWindowSeconds` under `DrnAppFeatures:DrnRateLimit` and restart the app to change the quota. Excess requests receive HTTP 429 immediately.
@@ -1562,7 +1568,7 @@ protected override void ConfigurePages(DrnPageOptions options)
 
 | Option | How it resolves |
 |---|---|
-| `BadRequestPage`, `NotFoundPage`, `ServerErrorPage` | On entry to `ConfigurePages`, MVC supplies the unique Razor page under `Pages` for the corresponding model or a subclass. Missing or ambiguous matches appear as `null`. |
+| `BadRequestPage`, `NotFoundPage`, `TooManyRequestsPage`, `ServerErrorPage` | On entry to `ConfigurePages`, MVC supplies the unique Razor page under `Pages` for the corresponding model or a subclass. Missing or ambiguous matches appear as `null`. |
 | `Confirmation.ResultPage` | Uses the same discovery rules for `ConfirmationResultModel` when [confirmation services](#configure-confirmation-ui-in-a-consuming-app) are registered. |
 | `AppPages` | Defaults to the program's immutable `PageCollection.All`, including authored shortcuts such as `/` and `/Swagger` in Sample. Without a generated collection it starts empty. Override it for custom request paths without the deployment prefix, query or fragment. |
 | `MfaRedirection.Enabled` | Defaults to `false`. Enabling redirects requires both a setup and a challenge destination at startup. |
@@ -1577,6 +1583,7 @@ For error and confirmation pages, startup checks explicit choices and updates in
 options.ServerErrorPage = Get.Page.Root.SomethingWentWrong;
 options.NotFoundPage = Get.Page.Root.NotFound;
 options.BadRequestPage = Get.Page.Root.BadRequest;
+options.TooManyRequestsPage = Get.Page.Root.TooManyRequests;
 options.Confirmation.ResultPage = Get.Page.User.ConfirmationResult;
 ```
 
@@ -1588,9 +1595,10 @@ Import `DRN.Framework.Hosting.Middlewares.ExceptionHandler` for these error page
 |---|---|---|---|
 | `BadRequestPage` | `BadRequestPageModel` | 400 | 400 |
 | `NotFoundPage` | `NotFoundPageModel` | 404 | 404 |
+| `TooManyRequestsPage` | `TooManyRequestsPageModel` | 429 | 429 |
 | `ServerErrorPage` | `ServerErrorPageModel` | 500 through 599 | 500 |
 
-For requests that explicitly accept `text/html`, Hosting renders these pages for empty error responses and for exceptions when the viewer lacks diagnostic access. It preserves the status, deployment prefix and request reference. Missing routes still pass through authorization. API errors use [Problem Details](#api-failure-responses).
+For requests that explicitly accept `text/html`, Hosting renders these pages for empty error responses and for exceptions when the viewer lacks diagnostic access. It preserves the status, deployment prefix, `Retry-After` header and request reference. For `429`, `TooManyRequestsPageModel` also exposes parsed `RetryAfterSeconds`, matched Razor `SourcePage`, and a validated local `ReturnPath` without query parameters or self-references. Missing routes still pass through authorization. API errors use [Problem Details](#api-failure-responses).
 
 The pages allow anonymous access and disable caching. Override `OnInitialize()` to customize the model after `RequestId` is set. Display that reference without exception details. Keep layouts independent of the signed-in user and request path. If rendering fails before the response starts, viewers without diagnostic access receive redacted plain text.
 

@@ -1,7 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text;
 using DRN.Framework.Hosting.Auth.Policies;
-using DRN.Framework.Hosting.Logging;
+using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth.MFA;
@@ -22,8 +22,10 @@ namespace DRN.Framework.Hosting.Identity;
 public abstract class EnableAuthenticatorPageModel<TUser>(SignInManager<TUser> signInManager,
     IOptions<AuthorizationOptions> authorization, AuthenticationClaimConfig claims) : PageModel where TUser : class
 {
-    protected abstract string LoginPageName { get; }
-    protected abstract string LogoutPageName { get; }
+    protected virtual string LoginPageName => IdentityPageModelExtensions.ResolveDiscoveredPageName(
+        this, static routes => routes?.LoginPageName, nameof(LoginPageName), "marked with [IdentityLoginPage]");
+    protected virtual string LogoutPageName => IdentityPageModelExtensions.ResolveDiscoveredPageName(
+        this, static routes => routes?.LogoutPageName, nameof(LogoutPageName), "marked with [IdentityLogoutPage]");
 
     [Sensitive, BindProperty, FromForm] public QrCodeVerifyModel QrCodeVerify { get; set; } = new();
 
@@ -84,10 +86,8 @@ public abstract class EnableAuthenticatorPageModel<TUser>(SignInManager<TUser> s
         }
         RecoveryCodes = result.RecoveryCodes ?? [];
         SetupCompleted = true;
-        await IdentityMfaPolicy.SignOutBrowserAsync(HttpContext, signInManager);
-        await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation, "forced",
-            AuthenticatorEnabled ? "recovery_codes_sign_out" : "enrollment_sign_out",
-            LogLevel.Information, HttpContext);
+        await IdentityMfaPolicy.SignOutBrowserAsync(HttpContext, signInManager, user,
+            AuthenticatorEnabled ? "recovery_codes_sign_out" : "enrollment_sign_out", LogLevel.Information);
         return Page();
     }
 
@@ -97,9 +97,9 @@ public abstract class EnableAuthenticatorPageModel<TUser>(SignInManager<TUser> s
 
         var userManager = signInManager.UserManager;
         var (result, unformattedKey) = await IdentityMfaPolicy.GetOrCreateAuthenticatorKeyAsync(HttpContext, signInManager, user);
-        if (!result.Succeeded && result.Errors.Any(error => error.Code == userManager.ErrorDescriber.InvalidToken().Code))
+        if (!result.Succeeded && IdentityApiHelper.HasErrorCode(result, userManager.ErrorDescriber.InvalidToken().Code))
         {
-            await IdentityMfaPolicy.SignOutBrowserAsync(HttpContext, signInManager);
+            await IdentityMfaPolicy.SignOutBrowserAsync(HttpContext, signInManager, user, "setup_session_sign_out");
             return RedirectToPage(LoginPageName);
         }
         if (!result.Succeeded || unformattedKey == null)

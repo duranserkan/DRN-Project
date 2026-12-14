@@ -73,7 +73,8 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
         {
             (nameof(pages.BadRequestPage), pages.BadRequest, typeof(BadRequestPageModel)),
             (nameof(pages.NotFoundPage), pages.NotFound, typeof(NotFoundPageModel)),
-            (nameof(pages.ServerErrorPage), pages.ServerError, typeof(ServerErrorPageModel))
+            (nameof(pages.ServerErrorPage), pages.ServerError, typeof(ServerErrorPageModel)),
+            (nameof(pages.TooManyRequestsPage), pages.TooManyRequests, typeof(TooManyRequestsPageModel))
         };
 
         // Resolving the view service here would recursively request the page options being configured.
@@ -146,6 +147,10 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
         var mfa = navigation.DiscoveredRoutes ??= new();
         mfa.Setup = FindMfaRoute(typeof(EnableAuthenticatorPageModel<>), out var setupConflict);
         mfa.Challenge = FindMfaRoute(typeof(LoginWith2FaPageModel<>), out var challengeConflict);
+        mfa.SetupPageName = FindPageName(candidates, static type => DerivesFrom(type, typeof(EnableAuthenticatorPageModel<>)));
+        mfa.ChallengePageName = FindPageName(candidates, static type => DerivesFrom(type, typeof(LoginWith2FaPageModel<>)));
+        mfa.LoginPageName = FindPageName(candidates, static model => model.IsDefined(typeof(IdentityLoginPageAttribute), inherit: true));
+        mfa.LogoutPageName = FindPageName(candidates, static model => model.IsDefined(typeof(IdentityLogoutPageAttribute), inherit: true));
         if (!navigation.Enabled) return;
         if (setupConflict != null && navigation.MfaSetupUrl == null)
             throw AmbiguousRoute(nameof(navigation.MfaSetupUrl), setupConflict);
@@ -154,6 +159,18 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
 
         string? FindMfaRoute(Type model, out string? conflict) =>
             FindRoute(candidates, type => DerivesFrom(type, model), mapped, out conflict) is { } path ? ToBrowserUrl(path) : null;
+    }
+
+    private static string? FindPageName(List<PageCandidate> candidates, Func<Type, bool> matchesModel)
+    {
+        PageCandidate? match = null;
+        foreach (var candidate in candidates)
+        {
+            if (!matchesModel(candidate.Model)) continue;
+            if (match != null) return null;
+            match = candidate;
+        }
+        return match?.Name;
     }
 
     // Route literals are decoded text. PathString otherwise treats a literal %HH as an existing escape.
