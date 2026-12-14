@@ -4,6 +4,7 @@ using Sample.Domain.SampleIdentity.ProfilePictures;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 using Sample.Infra;
 using Sample.Infra.Databases.SampleIdentity;
+using Sample.Infra.Databases.SampleIdentity.Repositories;
 
 namespace DRN.Test.Integration.Tests.Sample.Infra;
 
@@ -55,5 +56,25 @@ public class ProfilePictureRepositoryTests
             savedPicture.Version.Should().Be(1);
         }
         else savedPicture.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task UpdateProfilePictureAsync_Should_Reject_Mismatched_Or_Invalid_User_Before_Touching_Store()
+    {
+        await using var identityContext = new SampleIdentityContext();
+        var claimRepository = Substitute.For<IUserClaimRepository>();
+        var repository = new ProfilePictureRepository(identityContext, claimRepository);
+        var owner = new SampleUser { Id = Guid.NewGuid().ToString("N") };
+        var other = new SampleUser { Id = Guid.NewGuid().ToString("N") };
+        var emptyUser = new SampleUser { Id = string.Empty };
+        var picture = new ProfilePicture(owner, [0xFF, 0xD8, 0xFF, 0xD9]);
+        var emptyPicture = new ProfilePicture(emptyUser, [0xFF, 0xD8, 0xFF, 0xD9]);
+
+        var mismatch = async () => await repository.UpdateProfilePictureAsync(picture, other);
+        var blankId = async () => await repository.UpdateProfilePictureAsync(emptyPicture, emptyUser);
+
+        await mismatch.Should().ThrowAsync<ArgumentException>().WithParameterName("picture");
+        await blankId.Should().ThrowAsync<ArgumentException>().WithParameterName("user");
+        await claimRepository.DidNotReceiveWithAnyArgs().UpdateProfilePictureVersionClaimAsync(default!, default);
     }
 }

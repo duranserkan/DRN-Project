@@ -11,6 +11,13 @@ public class ProfilePictureRepository(SampleIdentityContext context, IUserClaimR
 {
     public async Task UpdateProfilePictureAsync(ProfilePicture picture, SampleUser user)
     {
+        ArgumentNullException.ThrowIfNull(picture);
+        ArgumentNullException.ThrowIfNull(user);
+        if (string.IsNullOrWhiteSpace(user.Id))
+            throw new ArgumentException("User id must not be empty.", nameof(user));
+        if (!string.Equals(picture.UserId, user.Id, StringComparison.Ordinal))
+            throw new ArgumentException("Profile picture must belong to the specified user.", nameof(picture));
+
         var result = await context.UpdateUserAsync(user, UserUpdate.ProfilePicture, async () =>
         {
             var existing = await GetProfilePictureAsync(picture.UserId);
