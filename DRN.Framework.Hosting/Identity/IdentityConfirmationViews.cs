@@ -47,12 +47,17 @@ internal sealed class IdentityConfirmationViews(IOptions<DrnPageOptions> pageOpt
         if (accepted is not { Count: > 0 })
             return null;
 
-        var maxQuality = accepted.Max(media => media.Quality.GetValueOrDefault(1));
-        return maxQuality > 0 && accepted.Any(media =>
-            media.Quality.GetValueOrDefault(1) >= maxQuality &&
-            media.MediaType.Equals("text/html", StringComparison.OrdinalIgnoreCase))
-            ? views
-            : null;
+        var maxQuality = 0d;
+        var htmlQuality = -1d;
+        foreach (var media in accepted)
+        {
+            var quality = media.Quality.GetValueOrDefault(1);
+            if (quality > maxQuality) maxQuality = quality;
+            if (quality > htmlQuality && media.MediaType.Equals("text/html", StringComparison.OrdinalIgnoreCase))
+                htmlQuality = quality;
+        }
+
+        return maxQuality > 0 && htmlQuality >= maxQuality ? views : null;
     }
 
     internal async Task<IResult?> BrowserResultAsync(HttpContext context, bool confirmed, bool changingEmail)
