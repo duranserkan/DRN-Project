@@ -20,8 +20,5 @@ public class DefaultPostAuthRateLimitRule(DrnAppFeatures features) : SingletonRa
 
     /// <inheritdoc />
     public override RateLimitRuleResult? EvaluatePostAuth(HttpContext context)
-        => RateLimitRuleResult.TokenBucket(GetPartitionKey(context), _optionsFactory);
-
-    private static string GetPartitionKey(HttpContext context)
-        => RateLimitPartitionKeys.GetPostAuthPartitionKey(context);
+        => RateLimitRuleResult.TokenBucket(RateLimitPartitionKeys.GetPostAuthPartitionKey(context), _optionsFactory);
 }

@@ -17,7 +17,6 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.AspNetCore.WebUtilities;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Sample.Application.Services.SampleIdentity;
@@ -180,7 +179,7 @@ public class IdentityPagesUnitTests
     [Theory]
     [DataInlineUnit(true)]
     [DataInlineUnit(false)]
-    public async Task Login_OnPost_When_Disallowed_Account_Is_Locked_Out_Should_Log_UserId_And_Redirect(
+    public async Task Login_OnPost_When_Disallowed_Account_Is_Locked_Out_Should_Audit_And_Return_A_Generic_Error(
         DrnTestContextUnit services, bool alreadyLockedOut)
     {
         using var userManager = CreateUserManager();
@@ -214,7 +213,7 @@ public class IdentityPagesUnitTests
 
         var result = await model.OnPostAsync();
 
-        result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.User.Lockout);
+        result.Should().BeOfType<PageResult>();
         await userManager.Received(alreadyLockedOut ? 0 : 1).CheckPasswordAsync(user, "Password!1");
         await userManager.Received(alreadyLockedOut ? 0 : 1).AccessFailedAsync(user);
         log.HasWarning.Should().BeFalse();
@@ -232,7 +231,6 @@ public class IdentityPagesUnitTests
 
     [Theory]
     [DataInlineUnit("unknown-account", "unknown_account", false)]
-    [DataInlineUnit("invalid-password", "invalid_credentials", true)]
     [DataInlineUnit("disallowed-not-allowed", "not_allowed", true)]
     [DataInlineUnit("disallowed-wrong-password", "invalid_credentials", true)]
     public async Task Login_OnPost_Should_Record_SignIn_Failure_Metadata_Without_Logging_Email(
@@ -247,15 +245,12 @@ public class IdentityPagesUnitTests
         var user = new SampleUser { Id = "u1", Email = email, UserName = email };
         userManager.FindByEmailAsync(email).Returns(scenario == "unknown-account" ? null : user);
         userManager.GetUserIdAsync(user).Returns(user.Id);
-        signInManager.CanSignInAsync(user).Returns(scenario == "invalid-password");
-        userManager.GetTwoFactorEnabledAsync(user).Returns(true);
-        signInManager.PasswordSignInAsync(user, "Password!1", false, true).Returns(IdentitySignInResult.Failed);
+        signInManager.CanSignInAsync(user).Returns(false);
         userManager.IsLockedOutAsync(user).Returns(false);
         userManager.CheckPasswordAsync(user, "Password!1").Returns(scenario == "disallowed-not-allowed");
         userManager.SupportsUserLockout.Returns(true);
         userManager.GetLockoutEnabledAsync(user).Returns(true);
         userManager.AccessFailedAsync(user).Returns(IdentityResult.Success);
-        userManager.GetAccessFailedCountAsync(user).Returns(scenario == "invalid-password" ? 2 : 0);
         userManager.IsEmailConfirmedAsync(user).Returns(true);
 
         using var settings = SettingsProvider.Development();
@@ -282,8 +277,6 @@ public class IdentityPagesUnitTests
             logs["IdentityAuditUserId"].Should().Be(user.Id);
         else
             logs.Should().NotContainKey("IdentityAuditUserId");
-        if (scenario == "invalid-password")
-            logs["IdentityAccessFailedCount"].Should().Be(2);
         System.Text.Json.JsonSerializer.Serialize(logs).Should().NotContain(email);
         logger.ReceivedCalls().Should().ContainSingle(call =>
             call.GetMethodInfo().Name == nameof(ILogger.Log) &&
@@ -438,11 +431,12 @@ public class IdentityPagesUnitTests
     }
 
     [Theory]
-    [DataInlineUnit("", false, false)]
-    [DataInlineUnit("operator@example.test", true, false)]
-    [DataInlineUnit("other@example.test", false, true)]
-    public async Task Setup_Should_Acknowledge_Even_An_Unconfigured_Address_Or_Completed_Setup(
-        string configuredEmail, bool completed, bool formOpen)
+    [DataInlineUnit("", "operator@example.test", false, false, null)]
+    [DataInlineUnit("operator@example.test", "operator@example.test", true, false, "operator@example.test")]
+    [DataInlineUnit("other@example.test", "operator@example.test", false, true, null)]
+    [DataInlineUnit("  Operator@example.test  ", "  operator@example.test  ", false, true, "Operator@example.test")]
+    public async Task Setup_Should_Acknowledge_All_Addresses_And_Look_Up_Only_The_Configured_Match(
+        string configuredEmail, string submittedEmail, bool completed, bool formOpen, string? expectedLookup)
     {
         using var users = CreateUserManager();
         var admins = Substitute.For<IUserAdminRepository>();
@@ -452,7 +446,7 @@ public class IdentityPagesUnitTests
         var http = new DefaultHttpContext { RequestServices = provider };
         var model = new SetupModel(initialAdmin)
         {
-            Email = "operator@example.test",
+            Email = submittedEmail,
             PageContext = new PageContext { HttpContext = http },
             TempData = new TempDataDictionary(http, Substitute.For<ITempDataProvider>())
         };
@@ -463,9 +457,50 @@ public class IdentityPagesUnitTests
             (await model.OnGetAsync()).Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.Root.Home);
         (await model.OnPostAsync()).Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.User.Login);
         model.TempData[Get.TempDataKeys.StatusMessage].Should().Be(SetupReceipt);
-        await admins.Received(completed ? 1 : 0).GetOrCreateInitialUserAsync("operator@example.test");
+        if (expectedLookup == null)
+            await admins.DidNotReceiveWithAnyArgs().GetOrCreateInitialUserAsync(default!);
+        else
+            await admins.Received(1).GetOrCreateInitialUserAsync(expectedLookup);
         await admins.DidNotReceiveWithAnyArgs().CreateRegistrationAsync(default!);
         await admins.DidNotReceiveWithAnyArgs().GrantInitialSystemAdminAsync(default!);
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Setup_Should_Keep_The_Queue_Suppression_Reason_Without_Reporting_Failure(bool confirmed)
+    {
+        const string email = "operator@example.test";
+        using var users = CreateUserManager();
+        var user = new SampleUser { Email = email };
+        var admins = Substitute.For<IUserAdminRepository>();
+        admins.GetOrCreateInitialUserAsync(email).Returns(user);
+        users.GetEmailAsync(user).Returns(email);
+        users.IsEmailConfirmedAsync(user).Returns(confirmed);
+        var initialAdmin = new InitialAdminRegistration(new IdentityConfig { InitialSystemAdminEmail = email }, admins, users);
+        var queue = new RegistrationEmailQueue();
+        using var provider = new ServiceCollection().AddSingleton(queue).BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = provider };
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        http.Features.Set<IScopedLog>(log);
+        queue.MarkDelivered(new RegistrationEmailKey(typeof(SampleUser), http.Request.Host, http.Request.PathBase.Value,
+            string.Empty, email.ToUpperInvariant(), confirmed));
+
+        var model = new SetupModel(initialAdmin)
+        {
+            Email = email,
+            PageContext = new PageContext { HttpContext = http },
+            TempData = new TempDataDictionary(http, Substitute.For<ITempDataProvider>())
+        };
+
+        (await model.OnPostAsync()).Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.User.Login);
+        model.TempData[Get.TempDataKeys.StatusMessage].Should().Be(SetupReceipt);
+
+        var logs = log.GetLogs();
+        logs["IdentityMailSuppressionReason"].Should().Be("RecipientCooldown");
+        logs.Should().NotContainKey("RegistrationFailure");
+        log.HasWarning.Should().BeFalse();
     }
 
     [Theory]
@@ -479,7 +514,6 @@ public class IdentityPagesUnitTests
         var config = new IdentityConfig { InitialSystemAdminEmail = storeFailure ? email : null };
         var initialAdmin = new InitialAdminRegistration(config, admins, users);
         var queue = new RegistrationEmailQueue();
-        queue.Requests.Complete();
         using var provider = new ServiceCollection().AddSingleton(queue).BuildServiceProvider();
         var http = new DefaultHttpContext { RequestServices = provider };
         using var settings = SettingsProvider.Development();
@@ -496,7 +530,12 @@ public class IdentityPagesUnitTests
         }
         else
         {
-            admins.CreateRegistrationAsync(Arg.Any<SampleUser>()).Returns(IdentityResult.Success);
+            admins.CreateRegistrationAsync(Arg.Any<SampleUser>()).Returns(_ =>
+            {
+                // The worker stops after admission and the account write can no longer be undone.
+                queue.Requests.Complete();
+                return IdentityResult.Success;
+            });
             users.GetEmailAsync(Arg.Any<SampleUser>()).Returns(email);
             var model = new RegisterModel(initialAdmin)
             {
@@ -517,14 +556,18 @@ public class IdentityPagesUnitTests
     }
 
     [Theory]
-    [DataInlineUnit]
-    public async Task Register_Page_And_Api_Should_Return_503_Before_Creating_User_When_Queue_Is_At_Capacity(DrnTestContextUnit services)
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Register_Page_And_Api_Should_Return_503_Before_Creating_User_When_Queue_Is_Closed_Or_Full(
+        DrnTestContextUnit services, bool closed)
     {
         using var users = CreateUserManager();
         var queue = new RegistrationEmailQueue();
         var endpoint = Get.Endpoint.User.Identity.RegisterController.ConfirmEmail;
         var fillContext = new DefaultHttpContext();
-        for (var i = 1; i <= 128; i++)
+        if (closed) queue.Requests.Complete();
+        var capacity = queue.Requests.AvailableSlots;
+        for (var i = 1; !closed && i <= capacity; i++)
         {
             fillContext.Connection.RemoteIpAddress = System.Net.IPAddress.Parse($"198.51.100.{i}");
             queue.TryEnqueue<SampleUser>(fillContext, $"queued-{i}@example.test", endpoint).Should().BeTrue();
@@ -558,10 +601,8 @@ public class IdentityPagesUnitTests
         await admins.DidNotReceiveWithAnyArgs().CreateRegistrationAsync(default!);
     }
 
-    [Theory]
-    [DataInlineUnit(true)]
-    [DataInlineUnit(false)]
-    public async Task Confirmation_Should_Survive_Cancellation_During_Password_Setup(bool clientDisconnected)
+    [Fact]
+    public async Task Confirmation_Should_Deliver_Password_Setup_Independently_Of_The_Client_Connection()
     {
         using var users = CreateUserManager();
         var admins = Substitute.For<IUserAdminRepository>();
@@ -573,34 +614,28 @@ public class IdentityPagesUnitTests
         users.GeneratePasswordResetTokenAsync(user).Returns("reset-token");
         admins.ConfirmRegistrationAsync(user, "valid-code", Arg.Any<CancellationToken>()).Returns(IdentityResult.Success);
         using var cts = new CancellationTokenSource();
-        sender.SendPasswordResetCodeAsync(user, "user@example.test", Arg.Any<string>())
-            .Returns(_ =>
-            {
-                cts.Cancel();
-                return Task.FromCanceled(cts.Token);
-            });
-
-        var lifetime = Substitute.For<IHostApplicationLifetime>();
-        lifetime.ApplicationStopping.Returns(clientDisconnected ? CancellationToken.None : cts.Token);
+        users.FindByEmailAsync("user@example.test").Returns(user);
+        var queue = new RegistrationEmailQueue();
         await using var services = new ServiceCollection()
             .AddSingleton(CreateSignInManager(users))
-            .AddSingleton(lifetime)
+            .AddSingleton(queue)
+            .AddSingleton(users)
             .AddSingleton(sender)
             .BuildServiceProvider();
-        var http = new DefaultHttpContext { RequestServices = services };
-        if (clientDisconnected) http.RequestAborted = cts.Token;
-        using var settings = SettingsProvider.Development();
-        var log = new ScopedLog(settings);
-        http.Features.Set<IScopedLog>(log);
+        var http = new DefaultHttpContext { RequestServices = services, RequestAborted = cts.Token };
         var controller = new SampleIdentityRegisterController(new InitialAdminRegistration(new IdentityConfig(), admins, users))
         {
             ControllerContext = new ControllerContext { HttpContext = http }
         };
 
-        var result = await controller.ConfirmEmail(user.Id, WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes("valid-code")), null);
+        var result = await controller.ApplyConfirmation(user.Id, WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes("valid-code")), null);
 
         result.Should().BeOfType<ContentHttpResult>().Which.ResponseContent.Should().Be("Thank you for confirming your email.");
-        log.EventReason.Should().Be("password_reset_dispatch_failed");
+        await sender.DidNotReceiveWithAnyArgs().SendPasswordResetCodeAsync(default!, default!, default!);
+        await cts.CancelAsync();
+        queue.Requests.Complete();
+        var worker = new DefaultHttpContext { RequestServices = services };
+        await queue.Requests.RunAsync((request, _) => request.DeliverAsync(worker), Timeout.InfiniteTimeSpan);
         await sender.Received(1).SendPasswordResetCodeAsync(user, "user@example.test", Arg.Any<string>());
         await admins.Received(1).ConfirmRegistrationAsync(user, "valid-code", Arg.Any<CancellationToken>());
     }
@@ -635,10 +670,10 @@ public class IdentityPagesUnitTests
 
         var prepared = false;
         var publishedBeforeCommit = false;
-        store.ExecuteAttemptAsync(user, Arg.Any<Func<Task<(IdentityResult Result, string? Key)>>>(), Arg.Any<CancellationToken>())
+        store.ExecuteAttemptAsync(user, Arg.Any<Func<Task<AuthenticatorProvision>>>(), Arg.Any<CancellationToken>())
             .Returns(async call =>
             {
-                var result = await call.Arg<Func<Task<(IdentityResult Result, string? Key)>>>()();
+                var result = await call.Arg<Func<Task<AuthenticatorProvision>>>()();
                 prepared = result.Result.Succeeded && result.Key == "NEWKEY";
                 publishedBeforeCommit = log.Event != null ||
                     authentication.ReceivedCalls().Any(item => item.GetMethodInfo().Name == nameof(IAuthenticationService.SignInAsync));
@@ -745,11 +780,19 @@ public class IdentityPagesUnitTests
     }
 
     [Theory]
+    [DataInlineUnit(typeof(LoginModel), nameof(LoginModel.Input))]
+    [DataInlineUnit(typeof(RegisterModel), nameof(RegisterModel.Input))]
+    [DataInlineUnit(typeof(SetupModel), nameof(SetupModel.Email))]
     [DataInlineUnit(typeof(EnableAuthenticator), nameof(EnableAuthenticator.QrCodeVerify))]
     [DataInlineUnit(typeof(LoginWith2Fa), nameof(LoginWith2Fa.Login2FaModel))]
-    public void Mfa_Pages_Should_Require_Form_Input_And_Disable_Response_Caching(Type page, string property)
-    {
+    public void Account_Pages_Should_Require_Form_Input(Type page, string property) =>
         page.GetProperty(property)!.GetCustomAttribute<FromFormAttribute>().Should().NotBeNull();
+
+    [Theory]
+    [DataInlineUnit(typeof(EnableAuthenticator))]
+    [DataInlineUnit(typeof(LoginWith2Fa))]
+    public void Mfa_Pages_Should_Disable_Response_Caching(Type page)
+    {
         var responseCache = page.GetCustomAttribute<ResponseCacheAttribute>();
 
         responseCache.Should().NotBeNull();
@@ -759,7 +802,7 @@ public class IdentityPagesUnitTests
     }
 
     [Fact]
-    public async Task Logout_OnPost_Should_Clear_InvalidCodeAttempts_Cookie_And_Preserve_Audit_UserId_Across_SignOut()
+    public async Task Logout_OnPost_Should_Clear_InvalidCodeAttempts_Cookie_And_Sign_Out()
     {
         using var userManager = CreateUserManager();
         var signInManager = CreateSignInManager(userManager);
@@ -767,11 +810,6 @@ public class IdentityPagesUnitTests
         {
             User = CreatePrincipal(authenticated: true, mfaCompleted: true, mfaState: null)
         };
-        userManager.GetUserId(Arg.Is<ClaimsPrincipal>(principal => principal.Identity != null && principal.Identity.IsAuthenticated)).Returns("user-1");
-        signInManager.When(x => x.SignOutAsync()).Do(_ => context.User = new ClaimsPrincipal(new ClaimsIdentity()));
-        using var settings = SettingsProvider.Development();
-        var log = new ScopedLog(settings);
-        context.Features.Set<IScopedLog>(log);
         var model = new LogoutModel(signInManager) { PageContext = new PageContext { HttpContext = context } };
 
         var result = await model.OnPostAsync();
@@ -779,10 +817,6 @@ public class IdentityPagesUnitTests
         result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be("/HomeAnonymous");
         await signInManager.Received(1).SignOutAsync();
         context.Response.Headers.SetCookie.ToString().Should().Contain("InvalidCodeAttempts=;");
-        log.EventId.Should().Be(HostingLogEvents.IdentityRevocation.Id);
-        log.EventOutcome.Should().Be("completed");
-        log.EventReason.Should().Be("sign_out");
-        log.GetLogs()["IdentityAuditUserId"].Should().Be("user-1");
     }
 
     [Theory]

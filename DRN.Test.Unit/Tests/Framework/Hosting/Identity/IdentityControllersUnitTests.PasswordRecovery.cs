@@ -1,4 +1,3 @@
-using System.Text;
 using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Endpoints;
@@ -20,7 +19,6 @@ using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
-using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -55,6 +53,35 @@ public partial class IdentityControllersUnitTests
         var result = await IdentityPasswordRecovery.ResetAsync(users, email, code, "NewPassword!42");
         result.Errors.Should().ContainSingle().Which.Code.Should().Be(nameof(IdentityErrorDescriber.InvalidToken));
         await store.DidNotReceiveWithAnyArgs().FindByEmailAsync(default!, default);
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Rejected_Reset_Should_Only_Identify_A_Stored_Account(bool found)
+    {
+        const string submittedEmail = "submitted@example.test";
+        using var users = CreateUserManager();
+        var user = new SampleUser { Id = "stored-id" };
+        users.FindByEmailAsync(submittedEmail).Returns(found ? user : null);
+        users.IsEmailConfirmedAsync(user).Returns(false);
+        users.GetUserIdAsync(user).Returns(user.Id);
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        var http = new DefaultHttpContext();
+        http.Features.Set<IScopedLog>(log);
+
+        var result = await IdentityPasswordRecovery.ResetAsync(users, submittedEmail, "reset-probe", "password-probe", http);
+
+        result.Errors.Should().ContainSingle().Which.Code.Should().Be(nameof(IdentityErrorDescriber.InvalidToken));
+        log.EventReason.Should().Be("password_reset_failed");
+        if (found)
+            log.GetLogs()["IdentityAuditUserId"].Should().Be(user.Id);
+        else
+            log.GetLogs().Should().NotContainKey("IdentityAuditUserId");
+        log.ToString().Should().NotContain(submittedEmail).And.NotContain("reset-probe").And.NotContain("password-probe");
+        await users.Received(1).FindByEmailAsync(submittedEmail);
+        await users.DidNotReceiveWithAnyArgs().ResetPasswordAsync(default!, default!, default!);
     }
 
     [Theory]
@@ -165,6 +192,7 @@ public partial class IdentityControllersUnitTests
 
         await IdentityPasswordRecovery.SendCodeAsync(http, userManager, emailSender, "CALLER@EXAMPLE.COM");
         await IdentityPasswordRecovery.SendCodeAsync(http, userManager, emailSender, "unknown@example.com");
+        await userManager.Received(1).IsEmailConfirmedAsync(user);
 
         if (http.Features.Get<IScopedLog>() is { } requestLog)
         {
@@ -205,6 +233,25 @@ public partial class IdentityControllersUnitTests
     }
 
     [Fact]
+    public void Standalone_Principal_Audit_Should_Honor_The_Stores_Native_Subject_Mapping()
+    {
+        var options = new IdentityOptions();
+        options.ClaimsIdentity.UserIdClaimType = "uid";
+        using var users = CreateUserManager(options);
+        var manager = CreateSignInManager(users);
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("uid", "account-42")], "test"));
+        users.GetUserId(principal).Returns("account-42");
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        var http = new DefaultHttpContext();
+        http.Features.Set<IScopedLog>(log);
+
+        manager.LogIdentityEvent(principal, HostingLogEvents.IdentityRevocation, "completed", "sign_out", httpContext: http);
+
+        log.GetLogs()["IdentityAuditUserId"].Should().Be("account-42");
+    }
+
+    [Fact]
     public void Principal_Lookup_Failure_Should_Warn_Without_Using_Raw_Claims()
     {
         using var users = CreateUserManager();
@@ -225,6 +272,24 @@ public partial class IdentityControllersUnitTests
         System.Text.Json.JsonSerializer.Serialize(log.GetLogs()).Should().NotContain("private-claim");
     }
 
+    [Fact]
+    public async Task Password_Reset_Should_Distinguish_Malformed_Input_From_A_Store_Error()
+    {
+        using var users = CreateUserManager();
+        const string email = "owner@example.test";
+        var user = new SampleUser { Email = email };
+        users.FindByEmailAsync(email).Returns(user);
+        users.IsEmailConfirmedAsync(user).Returns(true);
+
+        var invalid = await IdentityPasswordRecovery.ResetAsync(users, email, "!", "NewPass!123");
+        invalid.Errors.Should().ContainSingle().Which.Code.Should().Be(nameof(IdentityErrorDescriber.InvalidToken));
+        await users.DidNotReceiveWithAnyArgs().ResetPasswordAsync(default!, default!, default!);
+
+        users.ResetPasswordAsync(user, "token", "NewPass!123").Returns(Task.FromException<IdentityResult>(new FormatException()));
+        var reset = () => IdentityPasswordRecovery.ResetAsync(users, email, IdentityApiHelper.EncodeToken("token"), "NewPass!123");
+        await reset.Should().ThrowAsync<FormatException>();
+    }
+
     [Theory]
     [DataInlineUnit(true)]
     [DataInlineUnit(false)]
@@ -243,7 +308,7 @@ public partial class IdentityControllersUnitTests
         var http = new DefaultHttpContext();
         http.Features.Set<IScopedLog>(log);
 
-        var encoded = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes("token"));
+        var encoded = IdentityApiHelper.EncodeToken("token");
         var result = await IdentityPasswordRecovery.ResetAsync(users, user.Email, encoded, "NewPass!123", http);
 
         result.Succeeded.Should().BeTrue();
@@ -298,7 +363,7 @@ public partial class IdentityControllersUnitTests
         var resetLog = new ScopedLog(settings);
         var resetHttp = new DefaultHttpContext { RequestServices = services };
         resetHttp.Features.Set<IScopedLog>(resetLog);
-        var encoded = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes("raw-reset-token"));
+        var encoded = IdentityApiHelper.EncodeToken("raw-reset-token");
 
         var resetResult = await IdentityPasswordRecovery.ResetAsync(users, "secret@example.com", encoded, "NewPass!123", resetHttp);
 

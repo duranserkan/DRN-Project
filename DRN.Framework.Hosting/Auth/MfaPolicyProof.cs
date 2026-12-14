@@ -26,18 +26,8 @@ internal static class MfaPolicyProof
             ReferenceEquals(cached.Endpoint, endpoint) && ReferenceEquals(cached.Provider, provider))
             return cached.Policy;
 
-        var authorizeData = endpoint?.Metadata.GetOrderedMetadata<IAuthorizeData>() ?? [];
-        var authorizationPolicy = endpoint?.Metadata.GetOrderedMetadata<AuthorizationPolicy>() ?? [];
-
-        var policy = await AuthorizationPolicy.CombineAsync(provider, authorizeData, authorizationPolicy);
-        var requirements = endpoint?.Metadata.GetOrderedMetadata<IAuthorizationRequirementData>() ?? [];
-        if (requirements.Count > 0)
-        {
-            var builder = new AuthorizationPolicyBuilder();
-            foreach (var data in requirements)
-                builder.AddRequirements([.. data.GetRequirements()]);
-            policy = policy == null ? builder.Build() : AuthorizationPolicy.Combine(policy, builder.Build());
-        }
+        IEnumerable<object> metadata = endpoint == null ? [] : endpoint.Metadata;
+        var policy = await AuthorizationPolicy.CombineAsync(provider, metadata);
 
         if (cacheable)
             context.Items[PolicyKey] = new ResolvedPolicy(endpoint, provider, policy);
@@ -54,9 +44,6 @@ internal static class MfaPolicyProof
         return scheme == null ? [] : [scheme.Name];
     }
 
-    internal static void Set(HttpContext context, IReadOnlyList<ExemptionProof> proofs) =>
-        SetSelected(context, proofs.Select(proof => (proof.Scheme, proof)).ToArray());
-
     internal static void SetSelected(HttpContext context, IReadOnlyList<(string SelectedScheme, ExemptionProof Proof)> proofs) =>
         context.Items[ProofKey] = proofs;
 
@@ -66,9 +53,14 @@ internal static class MfaPolicyProof
     internal static bool IsSatisfied(HttpContext? context, ClaimsPrincipal user, AuthenticationClaimConfig config, MfaExemptionOptions options) =>
         Evaluate(context, user, config, options) != MfaDecision.Required;
 
-    internal static MfaDecision Evaluate(HttpContext? context, ClaimsPrincipal user, AuthenticationClaimConfig config, MfaExemptionOptions options)
+    internal static MfaDecision Evaluate(HttpContext? context, ClaimsPrincipal user, AuthenticationClaimConfig config,
+        MfaExemptionOptions options, ScopedUser? projection = null)
     {
-        if (MfaPrincipal.IsCompleted(user, config, out var eligible)) return MfaDecision.Completed;
+        // Only the result handler supplies a projection, immediately after selecting the policy principal.
+        var completed = projection == null
+            ? MfaPrincipal.IsCompleted(user, config, out var eligible)
+            : MfaPrincipal.IsCompleted(projection, config, out eligible);
+        if (completed) return MfaDecision.Completed;
         if (!eligible || context == null) return MfaDecision.Required;
 
         foreach (var (_, proof) in Get(context))

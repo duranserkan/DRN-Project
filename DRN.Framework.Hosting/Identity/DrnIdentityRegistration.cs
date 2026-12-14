@@ -29,6 +29,9 @@ public static class DrnIdentityRegistration
                 "DRN Identity requires IdentityOptions.Stores.SchemaVersion >= IdentitySchemaVersions.Version3.")
             .ValidateOnStart();
         services.AddConfirmedEmailAuthentication<TUser>();
+        services.Configure<DataProtectionTokenProviderOptions>(options => options.TokenLifespan = TimeSpan.FromHours(1));
+        services.Configure<SecurityStampValidatorOptions>(options => options.ValidationInterval = TimeSpan.FromMinutes(5));
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IConfirmedEmailTicketValidator<TUser>, IdentitySessionValidator<TUser>>());
         services.AddDrnIdentityMfaPolicies();
         DrnApplicationCookieConfigurator.Register(services);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAuthorizationHandler, RequireMfaHandler>());
@@ -50,9 +53,11 @@ public static class DrnIdentityRegistration
         where TUser : class, new() where TSignInManager : DrnSignInManager<TUser>
     {
         services.AddAntiforgery();
+        IdentityStartupCheck.Register<IdentityStorageCheck<TUser>>(services);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IAuthorizationHandler, PendingMfaHandler>());
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<DrnAuthenticatorTokenProvider<TUser>>();
-        services.AddIdentityApiEndpoints<TUser>(options =>
+        var identity = services.AddIdentityApiEndpoints<TUser>(options =>
         {
             options.User.RequireUniqueEmail = true;
             configure?.Invoke(options);
@@ -93,7 +98,7 @@ public static class DrnIdentityRegistration
             });
         IdentityEmailDelivery.RegisterResendQueue(services);
         services.AddIdentityEventCapture();
-        var identity = new IdentityBuilder(typeof(TUser), services).AddSignInManager<TSignInManager>();
+        identity.AddSignInManager<TSignInManager>();
         // AddSignInManager registers the stamp validator that DRN must wrap.
         ApplicationCookieStampValidator.Register(services);
         return identity;

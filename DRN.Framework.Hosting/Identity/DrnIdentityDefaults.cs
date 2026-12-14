@@ -2,6 +2,13 @@ using Microsoft.AspNetCore.Identity;
 
 namespace DRN.Framework.Hosting.Identity;
 
+internal static class IdentityLoginDefaults
+{
+    public const string PrimaryFactorStage = "Password";
+    public const string InvalidLoginMessage = "Invalid email or password.";
+    public static readonly TimeSpan MfaSetupCredentialLifetime = TimeSpan.FromMinutes(5);
+}
+
 public static class DrnIdentityDefaults
 {
     public const string AllowedUserNameCharacters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._@+";

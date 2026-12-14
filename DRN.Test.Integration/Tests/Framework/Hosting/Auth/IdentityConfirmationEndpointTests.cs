@@ -11,6 +11,7 @@ using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ApplicationModels;
 using Microsoft.AspNetCore.WebUtilities;
@@ -21,6 +22,54 @@ namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 
 public class IdentityConfirmationEndpointTests
 {
+    [Theory]
+    [DataInline]
+    public async Task Email_Change_Should_Accept_An_Anonymous_Preview_But_Reject_A_Different_User_Token(DrnTestContext context)
+    {
+        var clock = new MfaTestClock();
+        using var client = await clock.CreateClientAsync<SampleProgram>(context);
+        using var scope = context.ApplicationContext.GetCreatedApplication<SampleProgram>()!.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var (user, credentials, key) = await PageTestHelper.CreateMfaUserAsync(users);
+        var destination = CredentialsProvider.GenerateCredentials().EmailAddress;
+        var token = await users.GenerateChangeEmailTokenAsync(user, destination);
+        var route = Get.Endpoint.User.Identity.RegisterController.ConfirmEmail.RoutePattern!;
+        var fields = new Dictionary<string, string?>
+        {
+            ["userId"] = user.Id, ["code"] = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token)), ["changedEmail"] = destination
+        };
+        var link = route + QueryString.Create(fields);
+        // The external navigation omits the Strict application cookie. The form POST includes it.
+        var anonymousToken = await PageTestHelper.GetAntiforgeryTokenAsync(client, link);
+        var (_, other, otherKey) = await PageTestHelper.CreateMfaUserAsync(users);
+        await LoginAsync(client, other, clock.Next(otherKey));
+        var otherToken = await PageTestHelper.GetAntiforgeryTokenAsync(client, link);
+        await LoginAsync(client, credentials, clock.Next(key));
+        client.DefaultRequestHeaders.Accept.ParseAdd("text/html");
+
+        foreach (var invalid in new[] { "", otherToken })
+        {
+            fields["__RequestVerificationToken"] = invalid;
+            using var form = new FormUrlEncodedContent(fields);
+            using var rejected = await client.PostAsync(route, form);
+            rejected.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await rejected.Content.ReadAsStringAsync()).Should().Contain("request the email change again.");
+        }
+
+        fields["__RequestVerificationToken"] = anonymousToken;
+        using var valid = new FormUrlEncodedContent(fields);
+        using var confirmed = await client.PostAsync(route, valid);
+        confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await users.FindByEmailAsync(destination))!.Id.Should().Be(user.Id);
+
+        static async Task LoginAsync(HttpClient browser, TestUserCredentials account, string code)
+        {
+            using var login = await browser.PostAsJsonAsync(Get.Endpoint.User.Identity.LoginController.Login.RoutePattern + "?useCookies=true",
+                new LoginRequest { Email = account.EmailAddress, Password = account.Password, TwoFactorCode = code });
+            login.EnsureSuccessStatusCode();
+        }
+    }
+
     [Theory]
     [DataInline]
     public async Task Expired_Registration_Links_Should_Lead_To_A_Resend_Form_For_Unconfirmed_Accounts(DrnTestContext context)
@@ -56,16 +105,15 @@ public class IdentityConfirmationEndpointTests
         var token = await users.GenerateEmailConfirmationTokenAsync(pending);
         var code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token));
         var confirmPath = pathBase + "/" + Get.Endpoint.User.Identity.RegisterController.ConfirmEmail.RoutePattern!.TrimStart('/');
-        using var expired = await client.GetAsync($"{confirmPath}?userId={pending.Id}&code={code}");
+        using var expired = await PageTestHelper.ConfirmEmailAsync(client, $"{confirmPath}?userId={pending.Id}&code={code}", browser: true);
         expired.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         var resendPath = pathBase + Get.Page.User.ResendConfirmationEmail;
         (await expired.Content.ReadAsStringAsync()).Should().Contain($"href=\"{resendPath}\"");
 
-        var antiforgery = await PageTestHelper.GetAntiforgeryTokenAsync(client, resendPath);
         using var missingToken = new FormUrlEncodedContent(new Dictionary<string, string> { ["Email"] = email });
         using var rejected = await client.PostAsync(resendPath, missingToken);
         rejected.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        using var invalid = await SubmitAsync("invalid-address");
+        using var invalid = await PageTestHelper.PostFormAsync(client, resendPath, new() { ["Email"] = "invalid-address" });
         invalid.StatusCode.Should().Be(HttpStatusCode.OK);
         (await invalid.Content.ReadAsStringAsync()).Should().Contain("Enter a valid email address.");
 
@@ -74,7 +122,8 @@ public class IdentityConfirmationEndpointTests
             // The single worker processes both ineligible addresses before reaching the blocked sender.
             foreach (var address in new[] { confirmed, $"missing-{Guid.NewGuid():N}@example.com", email })
             {
-                using var submitted = await SubmitAsync(address).WaitAsync(TimeSpan.FromSeconds(10));
+                using var submitted = await PageTestHelper.PostFormAsync(client, resendPath, new() { ["Email"] = address })
+                    .WaitAsync(TimeSpan.FromSeconds(10));
                 submitted.StatusCode.Should().Be(HttpStatusCode.SeeOther);
                 submitted.Headers.Location!.OriginalString.Should().Be(resendPath);
                 using var receipt = await client.GetAsync(resendPath);
@@ -91,13 +140,6 @@ public class IdentityConfirmationEndpointTests
         }
         await sender.Received(1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), email, Arg.Any<string>());
         await sender.DidNotReceive().SendConfirmationLinkAsync(Arg.Any<SampleUser>(), Arg.Is<string>(address => address != email), Arg.Any<string>());
-
-        async Task<HttpResponseMessage> SubmitAsync(string address)
-        {
-            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
-                { ["Email"] = address, ["__RequestVerificationToken"] = antiforgery });
-            return await client.PostAsync(resendPath, form);
-        }
     }
 
     [Theory]
@@ -128,9 +170,7 @@ public class IdentityConfirmationEndpointTests
                      ($"?userId={unknownUser}&code=unused-code&changedEmail=probe%40example.com", HttpStatusCode.Unauthorized, false)
                  })
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, route + query);
-            request.Headers.Accept.ParseAdd("text/html");
-            using var response = await client.SendAsync(request);
+            using var response = await PageTestHelper.ConfirmEmailAsync(client, route + query, browser: true);
             response.StatusCode.Should().Be(status);
             response.Headers.CacheControl!.NoStore.Should().BeTrue();
             response.Headers.GetValues("Referrer-Policy").Should().Equal("no-referrer");
@@ -187,12 +227,13 @@ public class IdentityConfirmationEndpointTests
             services.Configure<MvcOptions>(options => options.Conventions.Add(new RenameConfirmationRoute()))));
         await context.ContainerContext.BindExternalDependenciesAsync();
         using var scope = application.Services.CreateScope();
-        var log = scope.ServiceProvider.GetRequiredService<IScopedLog>();
+        var services = scope.ServiceProvider;
+        var log = services.GetRequiredService<IScopedLog>();
         var mfa = AuthenticationClaimConfig.Default.Mfa;
 
         var response = await application.Server.SendAsync(http =>
         {
-            http.RequestServices = scope.ServiceProvider;
+            http.RequestServices = services;
             // The synthetic method-rejection endpoint uses the host's fallback MFA policy.
             http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(mfa.ClaimType, mfa.ClaimValue)], "Test"));
             http.Request.Host = new HostString("localhost");
@@ -211,15 +252,21 @@ public class IdentityConfirmationEndpointTests
         var diagnostics = log.GetLogs();
         diagnostics["Request_Path"].Should().Be("/account/verify");
         diagnostics["Request_QueryString"].Should().Be("code=");
+
+        using var client = application.CreateClient();
+        var preview = await client.GetStringAsync("/account/verify?userId=fixture&code=fixture");
+        preview.Should().Contain("action=\"/account/apply\"");
     }
 
     private sealed class RenameConfirmationRoute : IActionModelConvention
     {
         public void Apply(ActionModel action)
         {
-            if (action.ActionMethod.Name == nameof(IdentityRegisterControllerBase<SampleUser>.ConfirmEmail) &&
-                action.Controller.ControllerType.AsType() == typeof(SampleIdentityRegisterController))
+            if (action.Controller.ControllerType.AsType() != typeof(SampleIdentityRegisterController)) return;
+            if (action.ActionMethod.Name == nameof(IdentityRegisterControllerBase<SampleUser>.ConfirmEmail))
                 action.Selectors.Single().AttributeRouteModel!.Template = "/account/verify";
+            else if (action.ActionMethod.Name == nameof(IdentityRegisterControllerBase<SampleUser>.ApplyConfirmation))
+                action.Selectors.Single().AttributeRouteModel!.Template = "/account/apply";
         }
     }
 }

@@ -19,8 +19,5 @@ public class DefaultPreAuthRateLimitRule(DrnAppFeatures features) : SingletonRat
 
     /// <inheritdoc />
     public override RateLimitRuleResult? EvaluatePreAuth(HttpContext context) =>
-        RateLimitRuleResult.TokenBucket(GetPartitionKey(context), _optionsFactory);
-
-    private static string GetPartitionKey(HttpContext context) =>
-        RateLimitPartitionKeys.GetPreAuthPartitionKey(context);
+        RateLimitRuleResult.TokenBucket(RateLimitPartitionKeys.GetPreAuthPartitionKey(context), _optionsFactory);
 }

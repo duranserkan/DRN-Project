@@ -1,4 +1,3 @@
-using System.Net.Http.Json;
 using System.Text.Json;
 using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.Endpoints;
@@ -22,17 +21,28 @@ public class ErrorPageTests
     private const string SensitiveMessage = "private-error-probe-password";
 
     [Theory]
+    [DataInline("Staging")]
+    [DataInline("Production")]
+    public void Sample_Environment_Should_Provide_A_Valid_Private_Seed(DrnTestContext context, string environment)
+    {
+        PageTestHelper.ConfigureSampleEnvironment(context, environment);
+        var configuration = context.BuildConfigurationRoot();
+        configuration["Environment"].Should().Be(environment);
+        var seed = configuration["DrnAppFeatures:SeedKey"];
+        new AppSecuritySettings(new DrnAppFeatures { SeedKey = seed! }).RequirePrivateSeed();
+    }
+
+    [Theory]
     [DataInline("Development")]
     [DataInline("Staging")]
     [DataInline("Production")]
     public async Task Razor_Validation_Should_Keep_The_Explicit_Result_Contract(DrnTestContext context, string environment)
     {
-        context.AddToConfiguration("Environment", environment);
-        context.AddToConfiguration("AllowedHosts", "localhost");
+        var configureServices = PageTestHelper.ConfigureSampleEnvironment(context, environment);
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services =>
             {
-                PageTestHelper.AddStubEmailSender(services);
+                configureServices(services);
                 services.Configure<MvcOptions>(options => options.Filters.Add(new ErrorProbeFilter()));
             }));
         await context.ContainerContext.BindExternalDependenciesAsync();
@@ -75,12 +85,11 @@ public class ErrorPageTests
     public async Task Error_Pages_Should_Preserve_Status_And_Redact_Details(
         DrnTestContext context, string environment, string pathBase)
     {
-        context.AddToConfiguration("Environment", environment);
-        context.AddToConfiguration("AllowedHosts", "localhost");
+        var configureServices = PageTestHelper.ConfigureSampleEnvironment(context, environment);
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services =>
             {
-                PageTestHelper.AddStubEmailSender(services);
+                configureServices(services);
                 services.AddSingleton<IStartupFilter>(new PathBaseStartupFilter(pathBase));
                 services.Configure<MvcOptions>(options => options.Filters.Add(new ErrorProbeFilter()));
             }));
@@ -255,8 +264,7 @@ public class ErrorPageTests
     public async Task Status_Page_Rendering_Failure_Should_Preserve_Status_And_Use_Redacted_Fallback(
         DrnTestContext context, string environment)
     {
-        context.AddToConfiguration("Environment", environment);
-        context.AddToConfiguration("AllowedHosts", "localhost");
+        var configureServices = PageTestHelper.ConfigureSampleEnvironment(context, environment);
         var pageUtils = Substitute.For<IPageUtils>();
         pageUtils.RenderPageAsync(Arg.Any<string>(), Arg.Any<Action<BadRequestPageModel>>(), Arg.Any<HttpContext>())
             .Returns(_ => Task.FromException<string>(new InvalidOperationException(SensitiveMessage)));
@@ -267,7 +275,7 @@ public class ErrorPageTests
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services =>
             {
-                PageTestHelper.AddStubEmailSender(services);
+                configureServices(services);
                 services.Configure<MvcOptions>(options => options.Filters.Add(new ErrorProbeFilter()));
                 services.AddSingleton(pageUtils);
             }));
@@ -303,13 +311,12 @@ public class ErrorPageTests
     [DataInline]
     public async Task Startup_Should_Expose_Page_Defaults_And_Reject_A_Missing_Override(DrnTestContext context)
     {
-        context.AddToConfiguration("Environment", "Production");
-        context.AddToConfiguration("AllowedHosts", "localhost");
+        var configureServices = PageTestHelper.ConfigureSampleEnvironment(context, "Production");
         string?[]? defaults = null;
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services =>
             {
-                PageTestHelper.AddStubEmailSender(services);
+                configureServices(services);
                 services.PostConfigure<DrnPageOptions>(options =>
                 {
                     defaults ??= [options.BadRequestPage, options.NotFoundPage, options.ServerErrorPage,

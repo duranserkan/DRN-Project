@@ -11,11 +11,12 @@ public class ScopedUserMiddleware(RequestDelegate next)
 {
     public async Task InvokeAsync(HttpContext httpContext, IScopedUser scopedUser, IScopedLog log, IOptions<CookiePolicyOptions> options)
     {
-        ((ScopedUser)scopedUser).SetUser(httpContext.User);
+        var user = (ScopedUser)scopedUser;
+        user.SetUser(httpContext.User);
 
-        log.Add("User_Authenticated", scopedUser.Authenticated, exemptionReason: "Authentication outcome flag, not a credential.");
-        log.AddIfNotNullOrEmpty("User_Id", scopedUser.Id ?? string.Empty);
-        log.AddIfNotNullOrEmpty("User_Amr", scopedUser.Amr ?? string.Empty);
+        log.Add("User_Authenticated", user.Authenticated, exemptionReason: "Authentication outcome flag, not a credential.");
+        log.AddIfNotNullOrEmpty("User_Id", user.GetVerifiedSubjectId() ?? string.Empty);
+        log.AddIfNotNullOrEmpty("User_Amr", user.Amr ?? string.Empty);
 
         var consentCookie = httpContext.ToConsentCookieModel(options.Value);
         ScopeContext.Data.SetParameter(nameof(ConsentCookie), consentCookie);

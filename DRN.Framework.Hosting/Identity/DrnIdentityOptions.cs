@@ -7,6 +7,9 @@ namespace DRN.Framework.Hosting.Identity;
 /// <summary>Options for Identity registration, email confirmation and cookie renewal.</summary>
 public sealed class DrnIdentityOptions
 {
+    /// <summary>Validate platform-managed key durability and protection at startup when using a custom provider.</summary>
+    public Action<IServiceProvider>? ValidateDataProtection { get; set; }
+
     /// <summary>Optional callback to customize ASP.NET Core <see cref="IdentityOptions"/> after DRN defaults.</summary>
     public Action<IdentityOptions>? ConfigureIdentity { get; set; }
 

@@ -24,6 +24,7 @@ using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using NetEscapades.AspNetCore.SecurityHeaders.Infrastructure;
@@ -130,6 +131,35 @@ public class DrnProgramBaseCompositionTests
         var external = cookies.Get(IdentityConstants.ExternalScheme);
         external.Cookie.Name.Should().Be(IdentityConstants.ExternalScheme);
         external.ExpireTimeSpan.Should().Be(TimeSpan.FromMinutes(5));
+    }
+
+    [Theory]
+    [DataInlineUnit("", "__Host-")]
+    [DataInlineUnit("/gateway", "")]
+    public async Task Production_Should_Prefix_Only_Root_Identity_Cookies(string pathBase, string prefix)
+    {
+        var host = Substitute.For<IHostEnvironment>();
+        host.EnvironmentName.Returns(Environments.Production);
+        var services = new ServiceCollection();
+        services.AddSingleton(host);
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddDrnIdentity<IdentityUser>();
+        await using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        http.Request.Scheme = "https";
+        http.Request.PathBase = pathBase;
+        var scheme = IdentityConstants.ApplicationScheme;
+        var options = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme);
+
+        await http.SignInAsync(scheme, new ClaimsPrincipal(new ClaimsIdentity(scheme)));
+
+        var issued = SetCookieHeaderValue.Parse(http.Response.Headers.SetCookie.Single()!);
+        issued.Name.Value.Should().Be(prefix + options.Cookie.Name);
+        issued.Path.Value.Should().Be(pathBase.Length == 0 ? "/" : pathBase);
+        issued.Secure.Should().BeTrue();
+        http.Request.Headers.Cookie = $"{issued.Name}={issued.Value}";
+        options.CookieManager!.GetRequestCookie(http, options.Cookie.Name!).Should().Be(issued.Value.Value);
     }
 
     [Fact]

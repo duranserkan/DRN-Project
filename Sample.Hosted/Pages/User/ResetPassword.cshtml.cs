@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using DRN.Framework.Hosting.Identity.Services;
+using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.SharedKernel.Attributes;
 using Microsoft.AspNetCore.Identity;
 using Sample.Domain.SampleIdentity.Users;
@@ -7,6 +8,7 @@ using Sample.Domain.SampleIdentity.Users;
 namespace Sample.Hosted.Pages.User;
 
 [AllowAnonymous]
+[IdentityRequest]
 public class ResetPasswordModel(UserManager<SampleUser> users) : PageModel
 {
     [BindProperty, FromForm]

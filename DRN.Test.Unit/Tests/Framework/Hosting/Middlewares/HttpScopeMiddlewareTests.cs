@@ -6,16 +6,46 @@ using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Logging.Diagnostics;
 using DRN.Framework.Utils.Scope;
 using DRN.Test.Unit.Tests.Framework.Utils.Logging;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
+using Microsoft.Extensions.Options;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.Middlewares;
 
 public class HttpScopeMiddlewareTests
 {
+    [Theory]
+    [DataInlineUnit("account-1", true)]
+    [DataInlineUnit("account-2", false)]
+    public async Task Request_Log_Should_Only_Attribute_An_Unambiguous_Account(
+        DrnTestContextUnit services, string otherSubject, bool agreed)
+    {
+        var user = new ScopedUser();
+        var log = new ScopedLog(services.GetRequiredService<IAppSettings>(), DiagnosticTestSupport.Policy());
+        ScopeContext.InitializeForTest(services, scopedLog: log, scopedUser: user);
+        var http = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal([
+                new ClaimsIdentity([new Claim("sub", "account-1"), new Claim(ClaimTypes.Name, "private-name")], "primary"),
+                new ClaimsIdentity([new Claim("sub", otherSubject)], "secondary")
+            ])
+        };
+        var middleware = new ScopedUserMiddleware(_ => Task.CompletedTask);
+
+        await middleware.InvokeAsync(http, user, log, Options.Create(new CookiePolicyOptions()));
+
+        user.Id.Should().Be("account-1");
+        if (agreed)
+            log.GetLogs()["User_Id"].Should().Be("account-1");
+        else
+            log.GetLogs().Should().NotContainKey("User_Id");
+        log.ToString().Should().NotContain("private-name");
+    }
+
     [Theory]
     [DataInlineUnit("192.0.2.1", false)]
     [DataInlineUnit("2001:db8::1", false)]

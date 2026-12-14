@@ -5,22 +5,31 @@ namespace DRN.Framework.Utils.Auth;
 /// <summary>Resolves account evidence without accepting conflicting subject aliases.</summary>
 public static class SubjectClaims
 {
-    public static Claim? Find(ClaimsIdentity identity, AuthenticationClaimConfig? config = null)
+    public static Claim? Find(ClaimsIdentity identity, AuthenticationClaimConfig? config = null) =>
+        Find(identity, config ?? AuthenticationClaimConfig.Default, out _);
+
+    internal static Claim? Find(ClaimsIdentity identity, AuthenticationClaimConfig config, out bool supplied)
     {
         ArgumentNullException.ThrowIfNull(identity);
-        var mapping = (config ?? AuthenticationClaimConfig.Default).Subject;
+        var mapping = config.Subject;
+        Claim? first = null;
+        Claim? canonical = null;
+        Claim? alias = null;
+        supplied = false;
+        foreach (var claim in identity.Claims)
+        {
+            // Identity may read a case variant first. It must agree even when it cannot supply the subject.
+            if (!mapping.MatchesIgnoringCase(claim.Type)) continue;
+            supplied = true;
+            first ??= claim;
+            if (!SameAccount(first, claim)) return null;
+            if (claim.Type == mapping.Type) canonical ??= claim;
+            else if (mapping.Accepts(claim.Type)) alias ??= claim;
+        }
 
-        // Reject case-variant collisions too: downstream .NET Identity lookups may ignore casing.
-        var subjects = identity.Claims.Where(claim => mapping.MatchesIgnoringCase(claim.Type)).ToArray();
-        var subject = subjects.FirstOrDefault(claim => claim.Type == mapping.Type) ??
-                      subjects.FirstOrDefault(claim => mapping.Accepts(claim.Type));
-        return subject != null && !string.IsNullOrWhiteSpace(subject.Value) &&
-               subjects.All(claim => claim.Value == subject.Value && claim.Issuer == subject.Issuer)
-            ? subject
-            : null;
+        return string.IsNullOrWhiteSpace(first?.Value) ? null : canonical ?? alias;
     }
 
-    internal static bool IsDefaultSubjectType(string type) =>
-        string.Equals(type, ClaimTypes.NameIdentifier, StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(type, AuthClaimTypes.Subject, StringComparison.OrdinalIgnoreCase);
+    internal static bool SameAccount(Claim? left, Claim? right) =>
+        left != null && right != null && left.Value == right.Value && left.Issuer == right.Issuer;
 }

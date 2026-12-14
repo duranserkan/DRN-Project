@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using DRN.Framework.Hosting.Auth.Policies;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Auth;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -10,6 +11,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
 using Sample.Hosted.Controllers.User;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
@@ -93,7 +95,11 @@ public class CookieMfaRenewalTests
             await signInManager.RefreshSignInAsync(user);
             if (rotateStamp)
             {
-                httpContext.Response.Headers.SetCookie.ToString().Should().BeEmpty();
+                var deletion = SetCookieHeaderValue.Parse(httpContext.Response.Headers.SetCookie.Single()!);
+                deletion.Name.Value.Should().Be(cookieOptions.Cookie.Name);
+                deletion.Value.Value.Should().BeNullOrEmpty();
+                deletion.Expires.Should().Be(DateTimeOffset.UnixEpoch);
+                httpContext.User.Identities.Should().NotContain(identity => identity.IsAuthenticated);
                 return;
             }
             httpContext.Response.Headers.SetCookie.ToString().Should().NotBeNullOrEmpty();
@@ -101,6 +107,7 @@ public class CookieMfaRenewalTests
         }
         else
         {
+            IdentityApplicationCookieEvents.RecordSessionStart(ticket.Properties, TimeProvider.System);
             await cookieOptions.Events.ValidatePrincipal(renewal);
             hostValidations.Should().Be(rotateStamp ? 0 : 1);
             refreshes.Should().Be(rotateStamp ? 0 : 1);

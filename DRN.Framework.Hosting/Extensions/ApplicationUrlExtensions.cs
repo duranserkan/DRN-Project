@@ -2,6 +2,10 @@ namespace DRN.Framework.Hosting.Extensions;
 
 public static class ApplicationUrlExtensions
 {
+    internal static bool HasAllowedOrigin(this HttpRequest request, string? fetchSite, string? origin) =>
+        (fetchSite == null || fetchSite == "same-origin") &&
+        (origin == null || string.Equals(origin, $"{request.Scheme}://{request.Host.ToUriComponent()}", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// Resolves an application-owned /path, ~/path, or application root (~) against the processed request PathBase.
     /// Pass route paths, not already-resolved browser URLs. External and relative URLs are unchanged.

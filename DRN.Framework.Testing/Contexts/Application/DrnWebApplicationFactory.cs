@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Utils.Vite;
 using Microsoft.AspNetCore.Builder;
@@ -41,12 +42,28 @@ public class DrnWebApplicationFactory<TEntryPoint> : WebApplicationFactory<TEntr
         _webHostConfigurator?.Invoke(builder);
     }
 
+    internal async Task DiscoverServicesAsync(Action<IWebHostBuilder>? configureHost)
+    {
+        var host = new DrnProgramHostBuilder<TEntryPoint>(_context);
+        var webRootPath = ApplicationContextHelper.ResolveWebRootPath(typeof(TEntryPoint));
+        var configuration = _context.BuildConfigurationRoot();
+        using var configurationOwner = configuration as IDisposable;
+        host.ConfigureWebHost(builder =>
+        {
+            WebApplicationFactoryAccessor<TEntryPoint>.SetContentRoot(this, builder);
+            if (!string.IsNullOrEmpty(webRootPath))
+                builder.UseWebRoot(webRootPath);
+            builder.UseConfiguration(configuration);
+            builder.UseSetting(DrnProgramHostRunner<TEntryPoint>.TemporaryApplicationKey, "true");
+            configureHost?.Invoke(builder);
+        });
+
+        await host.DiscoverServicesAsync(webRootPath, configuration);
+    }
+
     protected override IHostBuilder? CreateHostBuilder()
     {
-        var entryPointType = typeof(TEntryPoint);
-        var defaultEntryPoint = entryPointType.Assembly.EntryPoint?.DeclaringType;
-
-        if (defaultEntryPoint != entryPointType)
+        if (!DrnProgramHostRunner<TEntryPoint>.IsDefaultEntryPoint)
             return new DrnProgramHostBuilder<TEntryPoint>(_context);
 
         return base.CreateHostBuilder();
@@ -140,6 +157,9 @@ public class DrnWebApplicationFactory<TEntryPoint> : WebApplicationFactory<TEntr
             _configureContainerActions.Add((builder, _) => builder.Host.ConfigureContainer(configureDelegate));
             return this;
         }
+
+        public Task DiscoverServicesAsync(string webRootPath, IConfiguration configuration) => DrnProgramHostRunner<TProgram>
+            .DiscoverServicesAsync(context, webRootPath, configuration, _configureHostConfigs, _configureAppConfigs, _configureServices, Properties);
 
         public IHost Build() => DrnProgramHostRunner<TProgram>
             .BuildHost(context, _configureHostConfigs, _configureAppConfigs, _configureServices, _configureContainerActions, Properties);
@@ -236,4 +256,11 @@ public class DrnWebApplicationFactory<TEntryPoint> : WebApplicationFactory<TEntr
 
         public IHost Build() => Host = builder.Build();
     }
+}
+
+// Use the factory's own settings, manifest, assembly metadata and solution fallback without starting a server.
+file static class WebApplicationFactoryAccessor<TEntryPoint> where TEntryPoint : class
+{
+    [UnsafeAccessor(UnsafeAccessorKind.Method)]
+    internal static extern void SetContentRoot(WebApplicationFactory<TEntryPoint> factory, IWebHostBuilder builder);
 }

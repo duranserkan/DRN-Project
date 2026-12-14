@@ -1,8 +1,9 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using DRN.Framework.Hosting.Auth;
-using DRN.Framework.SharedKernel.Attributes;
+using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -18,6 +19,18 @@ public interface IConfirmedEmailTicketValidator<TUser> where TUser : class
     Task<bool> IsCurrentAsync(TUser user, ClaimsPrincipal principal);
 }
 
+internal sealed class IdentitySessionValidator<TUser>(SignInManager<TUser> signIn) : IConfirmedEmailTicketValidator<TUser> where TUser : class
+{
+    public async Task<bool> IsCurrentAsync(TUser user, ClaimsPrincipal principal)
+    {
+        var users = signIn.UserManager;
+        if (users.SupportsUserLockout && await users.IsLockedOutAsync(user)) return false;
+        if (!users.SupportsUserSecurityStamp) return true;
+        var stamp = principal.FindFirstValue(users.Options.ClaimsIdentity.SecurityStampClaimType);
+        return !string.IsNullOrEmpty(stamp) && await signIn.ValidateSecurityStampAsync(user, stamp);
+    }
+}
+
 public static class ConfirmedEmailAuthentication
 {
     /// <summary>Require confirmed email for sign-in and previously issued Identity credentials.</summary>
@@ -29,14 +42,9 @@ public static class ConfirmedEmailAuthentication
             .Validate(options => options.SignIn.RequireConfirmedEmail, "A confirmed email is required for authentication.")
             .ValidateOnStart();
         services.AddOptions<CookieAuthenticationOptions>(IdentityConstants.ApplicationScheme)
-            .PostConfigure(options => IdentityApplicationCookieEvents.Wrap(options)
-                .ConfigureConfirmedEmail(
-                    IssuedCookie<TUser>.Capture,
-                    IssuedCookie<TUser>.Clear,
-                    IssuedCookie<TUser>.GetOriginalForSlidingRenewal,
-                    IssuedCookie<TUser>.ValidateAsync))
+            .PostConfigure(options => IdentityApplicationCookieEvents.Wrap(options).Capture = IssuedCookie<TUser>.Capture)
             .Validate(options => options.EventsType == null && options.Events is IdentityApplicationCookieEvents events &&
-                                 events.HasConfirmedEmailValidation(IssuedCookie<TUser>.Capture),
+                                 events.Capture == IssuedCookie<TUser>.Capture,
                 "Confirmed email authentication requires its application cookie events. Set host events with ConfigureApplicationCookie.")
             .Validate(options => options.ForwardAuthenticate == null &&
                                  options.ForwardDefault == null &&
@@ -49,6 +57,11 @@ public static class ConfirmedEmailAuthentication
 
     internal static Task<bool> IsTicketCurrentAsync<TUser>(IServiceProvider services, TUser user, ClaimsPrincipal principal) where TUser : class =>
         IsTicketCurrentAsync(services.GetServices<IConfirmedEmailTicketValidator<TUser>>(), user, principal);
+
+    // Both refresh paths have already validated the stamp and checked lockout through Identity.
+    internal static Task<bool> ValidateHostTicketsAsync<TUser>(IServiceProvider services, TUser user, ClaimsPrincipal principal) where TUser : class =>
+        IsTicketCurrentAsync(services.GetServices<IConfirmedEmailTicketValidator<TUser>>()
+            .Where(validator => validator is not IdentitySessionValidator<TUser>), user, principal);
 
     internal static async Task<bool> IsTicketCurrentAsync<TUser>(IEnumerable<IConfirmedEmailTicketValidator<TUser>> validators,
         TUser user, ClaimsPrincipal principal) where TUser : class
@@ -115,7 +128,7 @@ internal sealed class ApplicationCookieStampValidator(
         var issued = context.Principal;
         var pending = context.Options.Events is IdentityApplicationCookieEvents { EnforceFixedMfaDeadline: true } &&
                       issued != null && MfaPrincipal.IsRestricted(issued)
-            ? new ClaimsPrincipal(issued.Identities.Select(identity => identity.Clone()))
+            ? MfaClaimPreservation.CopyPrincipal(issued)
             : null;
         var previous = features.Get<CookieValidatePrincipalContext>();
         features.Set(context);
@@ -176,33 +189,10 @@ internal sealed class ApplicationCookieStampValidator(
 
 internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEvents
 {
-    private static readonly object DeferredSlidingRenewalKey = new();
-    private static readonly object ExplicitCookieWriteKey = new();
-    private static readonly object SlidingCheckRanKey = new();
+    private const string SessionStart = ".drn.session-start";
 
-    internal Action<PrincipalContext<CookieAuthenticationOptions>>? CaptureIssuedPrincipal { get; private set; }
-    internal Action<HttpContext>? ClearIssuedPrincipal { get; private set; }
-    internal Func<CookieValidatePrincipalContext, ClaimsPrincipal?>? GetOriginalPrincipalForSlidingRenewal { get; private set; }
-    internal Func<CookieValidatePrincipalContext, Task<bool>>? ValidateConfirmedEmailAsync { get; private set; }
+    internal Func<PrincipalContext<CookieAuthenticationOptions>, IssuedCookie>? Capture { get; set; }
     internal bool EnforceFixedMfaDeadline { get; set; }
-
-    internal void ConfigureConfirmedEmail(
-        Action<PrincipalContext<CookieAuthenticationOptions>> capture,
-        Action<HttpContext> clear,
-        Func<CookieValidatePrincipalContext, ClaimsPrincipal?> getOriginalForSlidingRenewal,
-        Func<CookieValidatePrincipalContext, Task<bool>> validate)
-    {
-        CaptureIssuedPrincipal = capture;
-        ClearIssuedPrincipal = clear;
-        GetOriginalPrincipalForSlidingRenewal = getOriginalForSlidingRenewal;
-        ValidateConfirmedEmailAsync = validate;
-    }
-
-    internal bool HasConfirmedEmailValidation(Action<PrincipalContext<CookieAuthenticationOptions>> capture) =>
-        CaptureIssuedPrincipal == capture &&
-        ClearIssuedPrincipal != null &&
-        GetOriginalPrincipalForSlidingRenewal != null &&
-        ValidateConfirmedEmailAsync != null;
 
     internal static IdentityApplicationCookieEvents Wrap(CookieAuthenticationOptions options)
     {
@@ -225,10 +215,7 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
         options.EventsType = null;
         var wrapped = new IdentityApplicationCookieEvents
         {
-            CaptureIssuedPrincipal = existingEvents?.CaptureIssuedPrincipal,
-            ClearIssuedPrincipal = existingEvents?.ClearIssuedPrincipal,
-            GetOriginalPrincipalForSlidingRenewal = existingEvents?.GetOriginalPrincipalForSlidingRenewal,
-            ValidateConfirmedEmailAsync = existingEvents?.ValidateConfirmedEmailAsync,
+            Capture = existingEvents?.Capture,
             EnforceFixedMfaDeadline = existingEvents?.EnforceFixedMfaDeadline == true,
             OnCheckSlidingExpiration = context => HostEvents(context.HttpContext).CheckSlidingExpiration(context),
             OnSigningIn = context => HostEvents(context.HttpContext).SigningIn(context),
@@ -244,33 +231,59 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
         return wrapped;
     }
 
+    internal static void RecordSessionStart(AuthenticationProperties properties, TimeProvider clock)
+    {
+        var start = properties.IssuedUtc ?? clock.GetUtcNow();
+        properties.Items.TryAdd(SessionStart, start.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture));
+    }
+
+    private bool SessionExpired(AuthenticationProperties properties, CookieAuthenticationOptions options) =>
+        EnforceFixedMfaDeadline && (!properties.Items.TryGetValue(SessionStart, out var start) ||
+            !long.TryParse(start, CultureInfo.InvariantCulture, out var seconds) ||
+            seconds <= (options.TimeProvider ?? TimeProvider.System).GetUtcNow().AddHours(-24).ToUnixTimeSeconds());
+
     public override Task SigningIn(CookieSigningInContext context)
     {
-        if (ValidateConfirmedEmailAsync != null)
-            context.HttpContext.Items[ExplicitCookieWriteKey] = true;
+        if (EnforceFixedMfaDeadline)
+            RecordSessionStart(context.Properties, context.Options.TimeProvider ?? TimeProvider.System);
+        if (context.HttpContext.Features.Get<IssuedCookie>() is { } cookie) cookie.ExplicitWrite = true;
         return base.SigningIn(context);
     }
 
     public override Task SigningOut(CookieSigningOutContext context)
     {
-        if (ValidateConfirmedEmailAsync != null)
-            context.HttpContext.Items[ExplicitCookieWriteKey] = true;
+        if (context.HttpContext.Features.Get<IssuedCookie>() is { } cookie) cookie.ExplicitWrite = true;
         return base.SigningOut(context);
     }
 
     public override async Task CheckSlidingExpiration(CookieSlidingExpirationContext context)
     {
-        var http = context.HttpContext;
-        http.Items.Remove(DeferredSlidingRenewalKey);
-        http.Items.Remove(ExplicitCookieWriteKey);
-        http.Items[SlidingCheckRanKey] = true;
-        CaptureIssuedPrincipal?.Invoke(context);
-        var issuedProperties = ValidateConfirmedEmailAsync != null ? context.Properties.Clone() : null;
-        await base.CheckSlidingExpiration(context);
-        // Defer sliding renewal until ValidatePrincipal succeeds so rejected or failing validations never schedule a premature cookie write.
-        if (context.ShouldRenew && issuedProperties != null)
+        if (SessionExpired(context.Properties, context.Options))
         {
-            http.Items[DeferredSlidingRenewalKey] = issuedProperties;
+            context.ShouldRenew = false;
+            return;
+        }
+        if (Capture == null)
+        {
+            await base.CheckSlidingExpiration(context);
+            return;
+        }
+        var cookie = Capture(context);
+        var issuedProperties = context.Properties.Clone();
+        context.HttpContext.Features.Set(cookie);
+        try
+        {
+            await base.CheckSlidingExpiration(context);
+        }
+        catch
+        {
+            context.HttpContext.Features.Set<IssuedCookie>(null);
+            throw;
+        }
+        // The handler checks sliding expiry before validation. Only schedule the write after acceptance.
+        if (context.ShouldRenew)
+        {
+            cookie.SlidingRenewal = new AuthenticationTicket(cookie.Original, issuedProperties, context.Scheme.Name);
             context.ShouldRenew = false;
         }
     }
@@ -278,22 +291,27 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
     public override async Task ValidatePrincipal(CookieValidatePrincipalContext context)
     {
         var http = context.HttpContext;
-        if (!http.Items.Remove(SlidingCheckRanKey))
-            http.Items.Remove(ExplicitCookieWriteKey);
-        CaptureIssuedPrincipal?.Invoke(context);
-        var restricted = EnforceFixedMfaDeadline && MfaPrincipal.IsRestricted(context.Principal);
-        var claims = restricted ? http.RequestServices.GetRequiredService<AuthenticationClaimConfig>() : null;
-        var subject = claims == null ? null : IdentityMfaPolicy.AccountSubject(context.Principal!, claims);
-        var pendingState = restricted ? PendingState(context.Principal) : null;
-        var fixedDeadline = restricted && context.Properties.AllowRefresh == false;
-        var expires = context.Properties.ExpiresUtc;
-        var issued = context.Properties.IssuedUtc;
         try
         {
+            if (context.Principal == null || SessionExpired(context.Properties, context.Options))
+            {
+                context.RejectPrincipal();
+                context.ShouldRenew = false;
+                return;
+            }
+            var cookie = http.Features.Get<IssuedCookie>() ?? Capture?.Invoke(context);
+            if (cookie != null) http.Features.Set(cookie);
+            var pending = EnforceFixedMfaDeadline ? MfaPrincipal.PendingState(context.Principal) : default;
+            var restricted = pending.Setup || pending.Challenge;
+            var claims = restricted ? http.RequestServices.GetRequiredService<AuthenticationClaimConfig>() : null;
+            var subject = claims == null ? null : IdentityMfaPolicy.AccountSubject(context.Principal, claims);
+            var fixedDeadline = restricted && context.Properties.AllowRefresh == false;
+            var expires = context.Properties.ExpiresUtc;
+            var issued = context.Properties.IssuedUtc;
             await base.ValidatePrincipal(context);
             if (claims != null && context.Principal is { } validated &&
-                (pendingState == null || pendingState != PendingState(validated) ||
-                 !IdentityMfaPolicy.SameAccount(subject, IdentityMfaPolicy.AccountSubject(validated, claims))))
+                (pending is (true, true) || pending != MfaPrincipal.PendingState(validated) ||
+                 !SubjectClaims.SameAccount(subject, IdentityMfaPolicy.AccountSubject(validated, claims))))
                 context.RejectPrincipal();
             if (fixedDeadline)
             {
@@ -303,39 +321,25 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
                 context.ShouldRenew = false;
             }
 
-            http.Items.Remove(DeferredSlidingRenewalKey, out var deferredProperties);
-            await ValidateEmailAndRenewAsync(context, fixedDeadline, deferredProperties as AuthenticationProperties);
+            if (context.Principal is not { } principal)
+                context.ShouldRenew = false;
+            else if (cookie != null)
+                await ValidateEmailAndRenewAsync(context, cookie, principal);
         }
         finally
         {
-            http.Items.Remove(DeferredSlidingRenewalKey);
-            http.Items.Remove(ExplicitCookieWriteKey);
-            http.Items.Remove(SlidingCheckRanKey);
-            ClearIssuedPrincipal?.Invoke(http);
+            http.Features.Set<IssuedCookie>(null);
         }
     }
 
-    private async Task ValidateEmailAndRenewAsync(CookieValidatePrincipalContext context, bool fixedDeadline,
-        AuthenticationProperties? issuedProperties)
+    private static async Task ValidateEmailAndRenewAsync(CookieValidatePrincipalContext context, IssuedCookie cookie, ClaimsPrincipal principal)
     {
-        if (context.Principal == null)
-        {
-            context.ShouldRenew = false;
-            return;
-        }
-
-        if (ValidateConfirmedEmailAsync == null)
-            return;
-
         var http = context.HttpContext;
-        var isConfirmed = await ValidateConfirmedEmailAsync(context);
-        var hasExplicitWrite = http.Items.Remove(ExplicitCookieWriteKey);
-
-        if (!isConfirmed)
+        if (!await cookie.ValidateAsync(http, principal))
         {
             context.RejectPrincipal();
             context.ShouldRenew = false;
-            if (!http.Response.HasStarted && !hasExplicitWrite)
+            if (!http.Response.HasStarted && !cookie.ExplicitWrite)
                 await SignOutLocallyAsync(await GetCookieHandlerAsync(http, context.Scheme.Name), null);
             return;
         }
@@ -347,20 +351,8 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
         }
 
         // Explicit renewal uses the validated ticket. Automatic renewal must exclude request-only edits.
-        if (!context.ShouldRenew && !fixedDeadline && !hasExplicitWrite && context.Properties.AllowRefresh != false && issuedProperties != null)
-        {
-            var principal = GetOriginalPrincipalForSlidingRenewal?.Invoke(context) ?? context.Principal;
-            var ticket = new AuthenticationTicket(principal, issuedProperties, context.Scheme.Name);
+        if (!context.ShouldRenew && !cookie.ExplicitWrite && context.Properties.AllowRefresh != false && cookie.SlidingRenewal is { } ticket)
             RequestRefresh(await GetCookieHandlerAsync(http, context.Scheme.Name), ticket, null);
-        }
-    }
-
-    private static string? PendingState(ClaimsPrincipal? principal)
-    {
-        var setup = MfaPrincipal.HasState(principal, MfaClaimValues.MfaSetupRequired);
-        var challenge = MfaPrincipal.HasState(principal, MfaClaimValues.MfaInProgress);
-        if (setup == challenge) return null;
-        return setup ? MfaClaimValues.MfaSetupRequired : MfaClaimValues.MfaInProgress;
     }
 
     internal static async Task SignOutApplicationLocallyAsync(HttpContext http) =>
@@ -382,204 +374,90 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
     private static extern Task SignOutLocallyAsync(CookieAuthenticationHandler handler, AuthenticationProperties? properties);
 }
 
-internal sealed class IssuedCookie<TUser> where TUser : class
+internal abstract class IssuedCookie
 {
-    private readonly record struct ClaimSnapshot(string Type, string Value, string ValueType, string Issuer, string OriginalIssuer,
-        KeyValuePair<string, string>[]? Properties);
-    private sealed record IdentitySnapshot(
-        [property: Sensitive(false, Justification = "ClaimsIdentity authentication scheme name, not credential material.")] string? AuthenticationType,
-        string NameClaimType, string RoleClaimType, [property: Sensitive] string? BootstrapContext,
-        [property: Sensitive] ClaimSnapshot[] Claims, IdentitySnapshot? Actor);
+    internal abstract ClaimsPrincipal Original { get; }
+    internal AuthenticationTicket? SlidingRenewal { get; set; }
+    internal bool ExplicitWrite { get; set; }
+    internal abstract Task<bool> ValidateAsync(HttpContext http, ClaimsPrincipal principal);
+}
 
+internal sealed class IssuedCookie<TUser> : IssuedCookie where TUser : class
+{
+    private readonly UserManager<TUser> _users;
     private readonly ClaimsPrincipal _original;
     private readonly string? _issuedUserId;
     private readonly IConfirmedEmailTicketValidator<TUser>[] _validators;
-    private readonly IdentitySnapshot[]? _issuedIdentities;
+    internal override ClaimsPrincipal Original { get; }
 
-    private IssuedCookie(ClaimsPrincipal original, string? issuedUserId, IConfirmedEmailTicketValidator<TUser>[] validators, bool snapshotOriginal)
+    private IssuedCookie(UserManager<TUser> users, ClaimsPrincipal original, IConfirmedEmailTicketValidator<TUser>[] validators, bool sliding)
     {
+        _users = users;
         _original = original;
-        _issuedUserId = issuedUserId;
+        _issuedUserId = users.GetUserId(original);
         _validators = validators;
-        // Host events can replace identities or edit claims in place. Snapshot claims without binary ticket serialization.
-        _issuedIdentities = validators.Length > 0 || snapshotOriginal ? SnapshotIdentities(original) : null;
+        // Host callbacks can replace the principal or edit its claims in place.
+        Original = validators.Length > 0 || sliding ? MfaClaimPreservation.CopyPrincipal(original) : original;
     }
 
-    internal static void Capture(PrincipalContext<CookieAuthenticationOptions> context)
+    internal static IssuedCookie Capture(PrincipalContext<CookieAuthenticationOptions> context)
     {
-        var http = context.HttpContext;
-        if (context.Principal is not { } principal || http.Features.Get<IssuedCookie<TUser>>() != null) return;
-        var validators = http.RequestServices.GetServices<IConfirmedEmailTicketValidator<TUser>>().ToArray();
-        var users = http.RequestServices.GetRequiredService<UserManager<TUser>>();
-        http.Features.Set(new IssuedCookie<TUser>(principal, users.GetUserId(principal), validators, context.Options.SlidingExpiration));
-    }
-
-    internal static void Clear(HttpContext http) => http.Features.Set<IssuedCookie<TUser>>(null);
-
-    internal static ClaimsPrincipal? GetOriginalForSlidingRenewal(CookieValidatePrincipalContext context)
-    {
-        var cookie = context.HttpContext.Features.Get<IssuedCookie<TUser>>();
-        if (cookie == null || context.Principal == null)
-            return null;
-
-        if (ReferenceEquals(cookie._original, context.Principal) &&
-            (cookie._issuedIdentities == null || MatchesSnapshot(cookie._issuedIdentities, context.Principal)))
-            return null;
-
-        return cookie._issuedIdentities != null
-            ? MaterializeSnapshot(cookie._issuedIdentities)
-            : cookie._original;
-    }
-
-    internal static async Task<bool> ValidateAsync(CookieValidatePrincipalContext context)
-    {
-        if (context.Principal is not { } principal)
-            return false;
-
         var services = context.HttpContext.RequestServices;
+        var validators = services.GetServices<IConfirmedEmailTicketValidator<TUser>>();
         var users = services.GetRequiredService<UserManager<TUser>>();
-        var user = await users.GetUserAsync(principal);
-        if (user == null || !await users.IsEmailConfirmedAsync(user))
-            return false;
-
-        var cookie = context.HttpContext.Features.Get<IssuedCookie<TUser>>();
-        return cookie != null
-            ? await cookie.IsCurrentAsync(users, user, principal)
-            : await ConfirmedEmailAuthentication.IsTicketCurrentAsync(services, user, principal);
+        return new IssuedCookie<TUser>(users, context.Principal!, validators as IConfirmedEmailTicketValidator<TUser>[] ?? validators.ToArray(),
+            context is CookieSlidingExpirationContext);
     }
 
-    internal async Task<bool> IsCurrentAsync(UserManager<TUser> users, TUser currentUser, ClaimsPrincipal principal)
+    internal override async Task<bool> ValidateAsync(HttpContext http, ClaimsPrincipal principal)
+    {
+        var user = await _users.GetUserAsync(principal);
+        var accepted = user != null && await _users.IsEmailConfirmedAsync(user) && await IsCurrentAsync(user, principal);
+        if (!accepted)
+            await _users.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation, "rejected", "cookie_rejected", LogLevel.Warning, http);
+        return accepted;
+    }
+
+    private async Task<bool> IsCurrentAsync(TUser currentUser, ClaimsPrincipal principal)
     {
         if (_issuedUserId == null) return false;
         var issuedUser = currentUser;
-        if (!string.Equals(_issuedUserId, users.GetUserId(principal), StringComparison.Ordinal))
+        if (_issuedUserId != _users.GetUserId(principal))
         {
-            var originalUser = await users.FindByIdAsync(_issuedUserId);
-            if (originalUser == null || !await users.IsEmailConfirmedAsync(originalUser)) return false;
+            var originalUser = await _users.FindByIdAsync(_issuedUserId);
+            if (originalUser == null || !await _users.IsEmailConfirmedAsync(originalUser)) return false;
             issuedUser = originalUser;
         }
 
-        if (_validators.Length > 0 && _issuedIdentities != null &&
-            (!ReferenceEquals(_original, principal) || !MatchesSnapshot(_issuedIdentities, principal)))
-        {
-            var issuedPrincipal = MaterializeSnapshot(_issuedIdentities);
-            if (!await ConfirmedEmailAuthentication.IsTicketCurrentAsync(_validators, issuedUser, issuedPrincipal))
-                return false;
-        }
+        // Keep the copy for sliding renewal isolated from host validators.
+        if (_validators.Length > 0 && HasChanged(principal) &&
+            !await ConfirmedEmailAuthentication.IsTicketCurrentAsync(_validators, issuedUser, MfaClaimPreservation.CopyPrincipal(Original)))
+            return false;
 
         return await ConfirmedEmailAuthentication.IsTicketCurrentAsync(_validators, currentUser, principal);
     }
 
-    private static IdentitySnapshot[] SnapshotIdentities(ClaimsPrincipal principal) =>
-        principal.Identities.Select(identity => SnapshotIdentity(identity, null)).ToArray();
-
-    private static IdentitySnapshot SnapshotIdentity(ClaimsIdentity identity, HashSet<ClaimsIdentity>? visited)
+    private bool HasChanged(ClaimsPrincipal principal)
     {
-        IdentitySnapshot? actorSnapshot = null;
-        if (identity.Actor is { } actor)
-        {
-            visited ??= [with(ReferenceEqualityComparer.Instance)];
-            visited.Add(identity);
-            if (!visited.Contains(actor))
-                actorSnapshot = SnapshotIdentity(actor, visited);
-        }
-
-        return new IdentitySnapshot(
-            identity.AuthenticationType,
-            identity.NameClaimType,
-            identity.RoleClaimType,
-            identity.BootstrapContext as string,
-            identity.Claims.Select(claim => new ClaimSnapshot(
-                claim.Type, claim.Value, claim.ValueType, claim.Issuer, claim.OriginalIssuer,
-                claim.Properties.Count == 0 ? null : claim.Properties.ToArray())).ToArray(),
-            actorSnapshot);
-    }
-
-    private static bool MatchesSnapshot(IdentitySnapshot[] snapshots, ClaimsPrincipal principal)
-    {
-        var index = 0;
+        if (!ReferenceEquals(_original, principal)) return true;
+        using var issued = Original.Identities.GetEnumerator();
         foreach (var identity in principal.Identities)
-        {
-            if (index >= snapshots.Length || !MatchesIdentity(snapshots[index++], identity, null))
-                return false;
-        }
-
-        return index == snapshots.Length;
+            if (!issued.MoveNext() || !MatchesIdentity(issued.Current, identity)) return true;
+        return issued.MoveNext();
     }
 
-    private static bool MatchesIdentity(IdentitySnapshot snapshot, ClaimsIdentity identity, HashSet<ClaimsIdentity>? visited)
+    private static bool MatchesIdentity(ClaimsIdentity issued, ClaimsIdentity current)
     {
-        if (!string.Equals(snapshot.AuthenticationType, identity.AuthenticationType, StringComparison.Ordinal) ||
-            !string.Equals(snapshot.NameClaimType, identity.NameClaimType, StringComparison.Ordinal) ||
-            !string.Equals(snapshot.RoleClaimType, identity.RoleClaimType, StringComparison.Ordinal) ||
-            !string.Equals(snapshot.BootstrapContext, identity.BootstrapContext as string, StringComparison.Ordinal))
+        if (issued.AuthenticationType != current.AuthenticationType || issued.NameClaimType != current.NameClaimType ||
+            issued.RoleClaimType != current.RoleClaimType || !Equals(issued.BootstrapContext, current.BootstrapContext))
             return false;
 
-        var claimIndex = 0;
-        foreach (var claim in identity.Claims)
-        {
-            if (claimIndex >= snapshot.Claims.Length)
-                return false;
+        using var claims = issued.Claims.GetEnumerator();
+        foreach (var claim in current.Claims)
+            if (!claims.MoveNext() || !MfaClaimPreservation.MatchesClaim(claims.Current, claim)) return false;
 
-            var expected = snapshot.Claims[claimIndex++];
-            if (!string.Equals(expected.Type, claim.Type, StringComparison.Ordinal) ||
-                !string.Equals(expected.Value, claim.Value, StringComparison.Ordinal) ||
-                !string.Equals(expected.ValueType, claim.ValueType, StringComparison.Ordinal) ||
-                !string.Equals(expected.Issuer, claim.Issuer, StringComparison.Ordinal) ||
-                !string.Equals(expected.OriginalIssuer, claim.OriginalIssuer, StringComparison.Ordinal) ||
-                !PropertiesMatch(expected.Properties, claim.Properties))
-                return false;
-        }
-
-        if (claimIndex != snapshot.Claims.Length)
-            return false;
-
-        if (snapshot.Actor == null)
-            return identity.Actor == null;
-        if (identity.Actor == null)
-            return false;
-
-        visited ??= [with(ReferenceEqualityComparer.Instance)];
-        visited.Add(identity);
-        return !visited.Contains(identity.Actor) && MatchesIdentity(snapshot.Actor, identity.Actor, visited);
-    }
-
-    private static bool PropertiesMatch(KeyValuePair<string, string>[]? expected, IDictionary<string, string> actual)
-    {
-        if (expected == null)
-            return actual.Count == 0;
-        if (expected.Length != actual.Count)
-            return false;
-
-        foreach (var pair in expected)
-            if (!actual.TryGetValue(pair.Key, out var value) || !string.Equals(value, pair.Value, StringComparison.Ordinal))
-                return false;
-
-        return true;
-    }
-
-    private static ClaimsPrincipal MaterializeSnapshot(IdentitySnapshot[] snapshots) =>
-        new(snapshots.Select(MaterializeIdentity));
-
-    private static ClaimsIdentity MaterializeIdentity(IdentitySnapshot snapshot)
-    {
-        var identity = new ClaimsIdentity(
-            snapshot.Claims.Select(MaterializeClaim),
-            snapshot.AuthenticationType,
-            snapshot.NameClaimType,
-            snapshot.RoleClaimType) { BootstrapContext = snapshot.BootstrapContext };
-        if (snapshot.Actor != null)
-            identity.Actor = MaterializeIdentity(snapshot.Actor);
-        return identity;
-    }
-
-    private static Claim MaterializeClaim(ClaimSnapshot snapshot)
-    {
-        var claim = new Claim(snapshot.Type, snapshot.Value, snapshot.ValueType, snapshot.Issuer, snapshot.OriginalIssuer);
-        if (snapshot.Properties != null)
-            foreach (var pair in snapshot.Properties)
-                claim.Properties[pair.Key] = pair.Value;
-        return claim;
+        if (claims.MoveNext()) return false;
+        return issued.Actor == null ? current.Actor == null : current.Actor != null && MatchesIdentity(issued.Actor, current.Actor);
     }
 }
 
@@ -607,7 +485,11 @@ internal sealed class ConfirmedEmailHandler<TUser, THandler>(IServiceProvider se
         var user = await users.GetUserAsync(result.Principal);
         if (user == null || !await users.IsEmailConfirmedAsync(user) ||
             !await ConfirmedEmailAuthentication.IsTicketCurrentAsync(services, user, result.Principal))
+        {
+            await users.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation, "rejected", "bearer_rejected", LogLevel.Warning,
+                services.GetService<IHttpContextAccessor>()?.HttpContext);
             return AuthenticateResult.Fail("Account confirmation required.");
+        }
 
         return result;
     }

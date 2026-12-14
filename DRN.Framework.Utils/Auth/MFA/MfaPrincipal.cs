@@ -11,7 +11,26 @@ public static class MfaPrincipal
                                               identity.HasClaim(ClaimConventions.AuthenticationMethod, state)) == true;
 
     public static bool IsRestricted(ClaimsPrincipal? principal) =>
-        HasState(principal, MfaClaimValues.MfaSetupRequired) || HasState(principal, MfaClaimValues.MfaInProgress);
+        principal?.Identities.Any(identity => identity.IsAuthenticated && IsPending(identity)) == true;
+
+    internal static bool IsPending(ClaimsIdentity identity) =>
+        identity.HasClaim(ClaimConventions.AuthenticationMethod, MfaClaimValues.MfaInProgress) ||
+        identity.HasClaim(ClaimConventions.AuthenticationMethod, MfaClaimValues.MfaSetupRequired);
+
+    internal static (bool Setup, bool Challenge) PendingState(ClaimsPrincipal principal) =>
+        (HasState(principal, MfaClaimValues.MfaSetupRequired), HasState(principal, MfaClaimValues.MfaInProgress));
+
+    // State can come from any authenticated identity, including a secondary issuer.
+    internal static bool HasScopedState(IScopedUser user, string state) =>
+        user.AuthenticationMethodClaim?.Claims.Any(claim => claim.Value == state) == true;
+
+    internal static bool IsCompleted(IScopedUser user, AuthenticationClaimConfig config, out bool eligible)
+    {
+        if (user is not ScopedUser scoped) return IsCompleted(user.Principal, config, out eligible);
+        eligible = scoped.HasSingleAccount(config) && user.AuthenticationMethodClaim?.Claims.Any(claim =>
+            claim.Value is MfaClaimValues.MfaSetupRequired or MfaClaimValues.MfaInProgress) != true;
+        return eligible && user.FindClaimGroup(config.Mfa.ClaimType)?.Claims.Any(config.Mfa.Matches) == true;
+    }
 
     public static bool IsCompleted(ClaimsPrincipal? principal, AuthenticationClaimConfig config) =>
         IsCompleted(principal, config, out _);
@@ -22,8 +41,11 @@ public static class MfaPrincipal
         eligible = false;
         if (principal == null || IsRestricted(principal) || !HasSingleAccount(principal, config)) return false;
         eligible = true;
-        return principal.Identities.Any(identity => identity.IsAuthenticated && identity.Claims.Any(config.Mfa.Matches));
+        return HasCompletionMarker(principal, config.Mfa);
     }
+
+    internal static bool HasCompletionMarker(ClaimsPrincipal principal, MfaClaimConfig mfa) =>
+        principal.Identities.Any(identity => identity.IsAuthenticated && identity.Claims.Any(mfa.Matches));
 
     /// <summary>Checks completed MFA and recent authentication evidence from an explicitly trusted issuer.</summary>
     /// <remarks>
@@ -41,20 +63,24 @@ public static class MfaPrincipal
 
         return AssuranceIdentities(principal, config, trustedIssuer).Any(identity =>
         {
-            var timestamps = identity.Claims.Where(claim => claim.Type == authenticationTimeClaimType).ToArray();
-            if (timestamps.Length == 0)
-                return false;
-            var timestamp = timestamps[0];
-            if (timestamps.Any(claim => claim.Issuer != trustedIssuer || claim.Value != timestamp.Value ||
-                                        claim.ValueType != timestamp.ValueType || claim.OriginalIssuer != timestamp.OriginalIssuer) ||
-                !long.TryParse(timestamp.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) ||
-                seconds > DateTimeOffset.MaxValue.ToUnixTimeSeconds())
-                return false;
-
-            var authenticatedAt = DateTimeOffset.FromUnixTimeSeconds(seconds);
+            Claim? timestamp = null;
+            foreach (var claim in identity.Claims)
+            {
+                if (claim.Type != authenticationTimeClaimType) continue;
+                timestamp ??= claim;
+                if (claim.Issuer != trustedIssuer || claim.Value != timestamp.Value ||
+                    claim.ValueType != timestamp.ValueType || claim.OriginalIssuer != timestamp.OriginalIssuer)
+                    return false;
+            }
+            if (ParseAuthenticationTime(timestamp) is not { } authenticatedAt) return false;
             return authenticatedAt <= utcNow && utcNow - authenticatedAt <= maximumAge;
         });
     }
+
+    internal static DateTimeOffset? ParseAuthenticationTime(Claim? timestamp) =>
+        long.TryParse(timestamp?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) &&
+        seconds <= DateTimeOffset.MaxValue.ToUnixTimeSeconds()
+            ? DateTimeOffset.FromUnixTimeSeconds(seconds) : null;
 
     /// <summary>Checks an explicit provider-guaranteed phishing-resistant assurance marker alongside completed MFA.</summary>
     /// <remarks>
@@ -67,55 +93,52 @@ public static class MfaPrincipal
     {
         ArgumentNullException.ThrowIfNull(assuranceClaim);
         var identities = AssuranceIdentities(principal, config, trustedIssuer);
-        if (config.Mfa == assuranceClaim ||
-            (assuranceClaim.ClaimType == config.Mfa.ClaimType &&
-             config.Mfa.AcceptedValues.All(value => assuranceClaim.AcceptedValues.Contains(value, StringComparer.Ordinal))))
+        if (assuranceClaim.ClaimType == config.Mfa.ClaimType &&
+            config.Mfa.AcceptedValues.All(value => assuranceClaim.AcceptedValues.Contains(value, StringComparer.Ordinal)))
             return false;
 
         return identities.Any(identity => identity.Claims.Any(claim =>
             assuranceClaim.Matches(claim) && claim.Issuer == trustedIssuer));
     }
 
-    private static ClaimsIdentity[] AssuranceIdentities(ClaimsPrincipal? principal, AuthenticationClaimConfig config, string trustedIssuer)
+    private static IEnumerable<ClaimsIdentity> AssuranceIdentities(ClaimsPrincipal? principal, AuthenticationClaimConfig config, string trustedIssuer)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentException.ThrowIfNullOrWhiteSpace(trustedIssuer);
-        if (principal == null || IsRestricted(principal))
+        if (principal == null || IsRestricted(principal) || AccountSubject(principal, config)?.Issuer != trustedIssuer)
             return [];
 
-        var identities = principal.Identities.Where(identity => identity.IsAuthenticated).ToArray();
-        var subject = identities.Length == 0 ? null : SubjectClaims.Find(identities[0], config);
-        if (subject == null || subject.Issuer != trustedIssuer ||
-            identities.Skip(1).Any(identity => !SameSubject(subject, SubjectClaims.Find(identity, config))))
-            return [];
-
-        return identities.Where(identity => identity.Claims.Any(claim =>
-            config.Mfa.Matches(claim) && claim.Issuer == trustedIssuer)).ToArray();
+        return principal.Identities.Where(identity => identity.IsAuthenticated && identity.Claims.Any(claim =>
+            config.Mfa.Matches(claim) && claim.Issuer == trustedIssuer));
     }
 
     /// <summary>Multiple authenticated identities must identify the same subject and issuer.</summary>
-    public static bool HasSingleAccount(ClaimsPrincipal principal, AuthenticationClaimConfig? config = null, bool requireSubject = false)
+    public static bool HasSingleAccount(ClaimsPrincipal principal, AuthenticationClaimConfig? config = null, bool requireSubject = false) =>
+        HasSingleAccount(principal.Identities, config ?? AuthenticationClaimConfig.Default, requireSubject, out _);
+
+    internal static Claim? AccountSubject(ClaimsPrincipal principal, AuthenticationClaimConfig config) =>
+        HasSingleAccount(principal.Identities, config, requireSubject: true, out var subject) ? subject : null;
+
+    internal static bool HasSingleAccount(IEnumerable<ClaimsIdentity> identities, AuthenticationClaimConfig config, bool requireSubject, out Claim? subject)
     {
-        config ??= AuthenticationClaimConfig.Default;
         ClaimsIdentity? first = null;
-        Claim? subject = null;
-        foreach (var identity in principal.Identities)
+        subject = null;
+        foreach (var identity in identities)
         {
             if (!identity.IsAuthenticated)
                 continue;
             if (first == null)
             {
                 first = identity;
-                subject = SubjectClaims.Find(identity, config);
+                subject = SubjectClaims.Find(identity, config, out var supplied);
                 // Subjectless single identities remain valid for provider-neutral completion.
                 // An explicit mapping, or supplied standard aliases, must be unambiguous.
-                if ((requireSubject || !config.HasDefaultSubjectMapping || identity.HasClaim(claim => SubjectClaims.IsDefaultSubjectType(claim.Type))) &&
-                    subject == null)
+                if (subject == null && (supplied || requireSubject || !config.HasDefaultSubjectMapping))
                     return false;
                 continue;
             }
 
-            if (!SameSubject(subject, SubjectClaims.Find(identity, config)))
+            if (!SubjectClaims.SameAccount(subject, SubjectClaims.Find(identity, config)))
                 return false;
         }
 
@@ -127,17 +150,12 @@ public static class MfaPrincipal
         config ??= AuthenticationClaimConfig.Default;
         if (!identity.IsAuthenticated || !proof.IsAuthenticated)
             return false;
-        if (ReferenceEquals(identity, proof) && config.HasDefaultSubjectMapping &&
-            !identity.HasClaim(claim => SubjectClaims.IsDefaultSubjectType(claim.Type)))
-            return true;
+        var subject = SubjectClaims.Find(identity, config, out var supplied);
+        if (ReferenceEquals(identity, proof))
+            return subject != null || (!supplied && config.HasDefaultSubjectMapping);
 
         // Callers must additionally bind authentication evidence to the selected scheme.
         return string.Equals(identity.AuthenticationType, proof.AuthenticationType, StringComparison.Ordinal) &&
-               SameSubject(SubjectClaims.Find(identity, config), SubjectClaims.Find(proof, config));
+               SubjectClaims.SameAccount(subject, SubjectClaims.Find(proof, config));
     }
-
-    private static bool SameSubject(Claim? left, Claim? right) =>
-        left != null && right != null && !string.IsNullOrWhiteSpace(left.Value) &&
-        string.Equals(left.Value, right.Value, StringComparison.Ordinal) &&
-        string.Equals(left.Issuer, right.Issuer, StringComparison.Ordinal);
 }

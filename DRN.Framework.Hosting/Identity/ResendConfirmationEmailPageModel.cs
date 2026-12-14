@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity.Services;
+using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Scope;
 using Microsoft.AspNetCore.Identity;
@@ -14,6 +15,7 @@ namespace DRN.Framework.Hosting.Identity;
 /// Derive from this class in the consuming application and supply <see cref="ConfirmationEndpoint"/>.
 /// </summary>
 [AllowAnonymous]
+[IdentityRequest]
 [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
 public abstract class ResendConfirmationEmailPageModel<TUser> : PageModel where TUser : class
 {

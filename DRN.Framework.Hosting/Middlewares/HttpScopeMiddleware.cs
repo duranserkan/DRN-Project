@@ -44,7 +44,6 @@ public class HttpScopeMiddleware(RequestDelegate next)
                 LogResponse();
                 return Task.CompletedTask;
             });
-            RequestBufferingState.TryEnableBuffering(context, appSettings.Features);
             ResponseControls(context);
             PrepareScopeLog(context, scopedLog, sanitizer);
             context.Features.Set(scopedLog);
@@ -132,12 +131,14 @@ public class HttpScopeMiddleware(RequestDelegate next)
     internal static string GetDiagnosticUrl(HttpRequest request, IDiagnosticSanitizer sanitizer)
     {
         var path = request.PathBase.Add(request.Path).Value ?? "";
-        return sanitizer.SanitizeUrl(request.HttpContext.GetEndpoint() is RouteEndpoint ? path + request.QueryString.Value : path);
+        var endpoint = request.HttpContext.GetEndpoint();
+        var includeQuery = endpoint is RouteEndpoint && endpoint.Metadata.GetMetadata<SensitiveRequestBodyAttribute>() == null;
+        return sanitizer.SanitizeUrl(includeQuery ? path + request.QueryString.Value : path);
     }
 
     internal static Task CaptureRoutedQueryAsync(HttpContext context, RequestDelegate next)
     {
-        if (context.Request.QueryString.HasValue)
+        if (context.Request.QueryString.HasValue && context.GetEndpoint()?.Metadata.GetMetadata<SensitiveRequestBodyAttribute>() == null)
         {
             var log = ScopeContext.Log;
             var sanitizer = (log as ScopedLog)?.Sanitizer ?? DiagnosticSanitizer.FromSettings(ScopeContext.Settings);

@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.ComponentModel.DataAnnotations;
 using System.Security.Cryptography;
 using System.Text;
 using DRN.Framework.Utils.Data.Encodings;
@@ -68,6 +69,9 @@ public class AppSecuritySettings : IAppSecuritySettings
     {
         ArgumentNullException.ThrowIfNull(features);
         ArgumentException.ThrowIfNullOrWhiteSpace(features.SeedKey);
+        HasMfaKeyConfiguration = features.MfaProtectionKeys.Count != 0 || !string.IsNullOrEmpty(features.ActiveMfaKeyId);
+        _privateSeed = features.SeedKey is not (DrnAppFeatures.DefaultSeedKey or DrnAppFeatures.SampleSeedKey) &&
+                       new SecureKeyAttribute { MinLength = 58 }.GetValidationResult(features.SeedKey, new ValidationContext(features)) == ValidationResult.Success;
 
         var seedKey = Encoding.UTF8.GetBytes(features.SeedKey);
 
@@ -89,6 +93,16 @@ public class AppSecuritySettings : IAppSecuritySettings
     /// </summary>
     internal AppSecuritySettings() : this(new DrnAppFeatures())
     {
+    }
+
+    private readonly bool _privateSeed;
+    internal bool HasMfaKeyConfiguration { get; }
+
+    /// <summary>Reject development defaults, published examples and invalid seeds without exposing key material.</summary>
+    public void RequirePrivateSeed()
+    {
+        if (!_privateSeed)
+            throw ExceptionFor.Configuration("Supply a private, randomly generated seed meeting the DrnAppFeatures.SeedKey requirements.");
     }
 
     /// <summary>

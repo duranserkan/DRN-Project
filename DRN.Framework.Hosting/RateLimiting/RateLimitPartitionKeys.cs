@@ -8,24 +8,18 @@ internal static class RateLimitPartitionKeys
 
     internal static string GetPostAuthPartitionKey(HttpContext context)
     {
-        if (context.User?.Identity?.IsAuthenticated == true)
+        if (context.User?.Identity is ClaimsIdentity { IsAuthenticated: true } identity)
         {
-            var identity = context.User.Identity as ClaimsIdentity;
             var claims = context.RequestServices?.GetService<AuthenticationClaimConfig>();
-            var userId = identity == null ? null : SubjectClaims.Find(identity, claims)?.Value;
-            if (!string.IsNullOrWhiteSpace(userId))
-                return GetAuthenticatedPartitionKey("user", context.User.Identity.AuthenticationType, userId);
-
-            // Avoid using Identity.Name as a fallback because it is often mutable and may contain PII.
+            if (SubjectClaims.Find(identity, claims) is { } subject)
+                return string.IsNullOrWhiteSpace(identity.AuthenticationType)
+                    ? $"user:{subject.Value}"
+                    : $"user:{identity.AuthenticationType}:{subject.Value}";
         }
 
+        // Identity.Name can change and may contain personal information.
         return GetIpPartitionKey(context);
     }
-
-    private static string GetAuthenticatedPartitionKey(string kind, string? authenticationType, string value) =>
-        string.IsNullOrWhiteSpace(authenticationType)
-            ? $"{kind}:{value}"
-            : $"{kind}:{authenticationType}:{value}";
 
     private static string GetIpPartitionKey(HttpContext context) =>
         $"ip:{context.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";

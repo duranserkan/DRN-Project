@@ -54,7 +54,7 @@ public class IdentityEndpointsIntegrationTests
         var controller = ActivatorUtilities.CreateInstance<SampleIdentityRegisterController>(scope.ServiceProvider);
         controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = scope.ServiceProvider } };
 
-        var result = await controller.ConfirmEmail(user.Id, WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(code)), destination.EmailAddress);
+        var result = await controller.ApplyConfirmation(user.Id, WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(code)), destination.EmailAddress);
 
         result.Should().BeOfType<UnauthorizedHttpResult>();
         (await scope.ServiceProvider.GetRequiredService<SampleIdentityContext>().SaveChangesAsync()).Should().Be(0);
@@ -139,8 +139,17 @@ public class IdentityEndpointsIntegrationTests
         await SetRequestTokenAsync(sendHeaders: true);
         using var provision = await client.PostAsJsonAsync(factorUrl, new TwoFactorRequest());
         provision.EnsureSuccessStatusCode();
-        var key = (await provision.Content.ReadFromJsonAsync<TwoFactorResponse>())!.SharedKey;
-        key.Should().NotBeNullOrWhiteSpace();
+        var initialKey = (await provision.Content.ReadFromJsonAsync<TwoFactorResponse>())!.SharedKey;
+        initialKey.Should().NotBeNullOrWhiteSpace();
+
+        using var reset = await client.PostAsJsonAsync(factorUrl, new TwoFactorRequest { ResetSharedKey = true });
+        reset.EnsureSuccessStatusCode();
+        reset.Headers.Contains(HeaderNames.SetCookie).Should().BeTrue();
+        var key = (await reset.Content.ReadFromJsonAsync<TwoFactorResponse>())!.SharedKey;
+        key.Should().NotBeNullOrWhiteSpace().And.NotBe(initialKey);
+        // Only the renewed setup cookie can continue enrollment after the stamp changes.
+        client.DefaultRequestHeaders.Remove("RequestVerificationToken");
+        await SetRequestTokenAsync(sendHeaders: false);
         using var enable = await client.PostAsJsonAsync(factorUrl, new TwoFactorRequest
         {
             Enable = true, TwoFactorCode = clock.Next(key)
@@ -236,7 +245,8 @@ public class IdentityEndpointsIntegrationTests
 
         var first = await CreateLinkAsync();
         var second = await CreateLinkAsync();
-        var responses = await Task.WhenAll(client.GetAsync(first.Link), client.GetAsync(second.Link));
+        using var peer = application.CreateClient();
+        var responses = await Task.WhenAll(PageTestHelper.ConfirmEmailAsync(client, first.Link), PageTestHelper.ConfirmEmailAsync(peer, second.Link));
         using var firstResponse = responses[0];
         using var secondResponse = responses[1];
         arrivals.Should().Be(2);

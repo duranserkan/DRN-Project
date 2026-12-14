@@ -25,6 +25,13 @@ public class DrnAppFeatures : IValidatableObject
 
     [Sensitive, SecureKey(MinLength = 58)]
     public string SeedKey { get; init; } = DefaultSeedKey;
+
+    /// <summary>Named, independent seeds for authenticator and recovery-code protection. Retain old entries while in use.</summary>
+    [Sensitive] public Dictionary<string, string> MfaProtectionKeys { get; init; } = [];
+
+    [Sensitive(false, Justification = "Public key version, not key material.")]
+    public string? ActiveMfaKeyId { get; init; }
+
     public string InternalRequestHttpVersion { get; init; } = "1.1";
     public string InternalRequestProtocol { get; init; } = "http";
 
@@ -75,6 +82,10 @@ public class DrnAppFeatures : IValidatableObject
 /// </summary>
 public sealed class DrnRateLimitOptions
 {
+    /// <summary>Shared per-client quota for Identity submissions per minute.</summary>
+    [Range(1, int.MaxValue)]
+    public int IdentityPermitLimit { get; init; } = 20;
+
     /// <summary>
     /// When true, disables both pre-auth and post-auth rate limiting layers entirely.
     /// </summary>
@@ -179,7 +190,8 @@ public enum RateLimitPartitionLogMode
     KeyedHash,
 
     /// <summary>
-    /// Log the raw partition value. Use only for controlled development or dedicated audit sinks.
+    /// Log the raw partition value. Never use this mode with API keys or other credentials.
+    /// Limit it to nonsecret partitions in controlled development or a dedicated encrypted audit sink.
     /// </summary>
     PlainText
 }

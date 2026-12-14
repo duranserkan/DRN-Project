@@ -59,6 +59,9 @@ internal sealed class DrnAuthenticatorTokenProvider<TUser>(IUserStore<TUser> sto
         if (unavailable)
             await manager.LogIdentityEventAsync(user, HostingLogEvents.IdentityFactorChanged, "failed",
                 "authenticator_verification_unavailable", LogLevel.Warning);
+        else if (standalone && !verified)
+            await manager.LogIdentityEventAsync(user, HostingLogEvents.IdentitySignInFailed, "failed",
+                "authenticator_verification_rejected", LogLevel.Warning);
         return verified;
     }
 
@@ -74,6 +77,7 @@ internal sealed class DrnAuthenticatorTokenProvider<TUser>(IUserStore<TUser> sto
     private async Task<bool> ConsumeAsync(UserManager<TUser> manager, TUser user, string token)
     {
         // All callers, including direct UserManager verification, accept one optional separator.
+        if (string.IsNullOrEmpty(token)) return false;
         var code = token;
         if (token.Length == TotpUtils.DefaultDigits + 1)
         {

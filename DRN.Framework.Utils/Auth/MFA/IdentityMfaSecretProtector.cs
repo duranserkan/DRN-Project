@@ -11,6 +11,8 @@ namespace DRN.Framework.Utils.Auth.MFA;
 
 public interface IIdentityMfaSecretProtector
 {
+    internal const int MaxRecoveryCodeLength = 64;
+
     string ProtectAuthenticatorKey(string userId, string key);
     string UnprotectAuthenticatorKey(string userId, string storedValue);
     IReadOnlyList<string> ProtectRecoveryCodes(string userId, IEnumerable<string> recoveryCodes, CancellationToken cancellationToken = default);
@@ -27,31 +29,72 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
     private const int NonceSize = 12;
     private const int TagSize = 16;
     private const int RecoveryMacSize = SecretKey32.KeyLength;
-    private const int MaxRecoveryCodeLength = 64;
     private const string AuthenticatorKeyContext = "DRN.Framework.Utils IdentityMfaSecretProtector AuthenticatorKey v1";
     private const string RecoveryCodeKeyContext = "DRN.Framework.Utils IdentityMfaSecretProtector RecoveryCode v1";
 
-    private readonly Lazy<AesGcm> _authenticatorCipher;
-    private readonly Lazy<SecretKey32> _recoveryCodeKey;
+    private sealed class KeyVersion(IAppSecuritySettings settings, string id) : IDisposable
+    {
+        internal string AuthenticatorPrefix { get; } = id.Length == 0 ? ProtectedKeyPrefix : $"ae2:{id}:";
+        internal string RecoveryPrefix { get; } = id.Length == 0 ? RecoveryHashPrefix : $"mac2:{id}:";
+        internal Lazy<AesGcm> Cipher { get; } = new(() => settings.CreateAesGcm(Context(AuthenticatorKeyContext, id)));
+        internal Lazy<SecretKey32> Mac { get; } = new(() => DeriveRecoveryCodeKey(settings, Context(RecoveryCodeKeyContext, id)));
+
+        private static string Context(string original, string version) => version.Length == 0 ? original : $"{original} v2:{version}";
+
+        public void Dispose()
+        {
+            if (Cipher.IsValueCreated) Cipher.Value.Dispose();
+            if (Mac.IsValueCreated) Mac.Value.Dispose();
+        }
+    }
+
+    private readonly Dictionary<string, KeyVersion> _versions = [with(StringComparer.Ordinal)];
+    private readonly KeyVersion _active;
     private readonly Lock _disposeLock = new();
     private int _disposed;
 
-    public DrnIdentityMfaSecretProtector(IAppSecuritySettings securitySettings)
+    public DrnIdentityMfaSecretProtector(IAppSecuritySettings securitySettings) : this(securitySettings, new DrnAppFeatures())
     {
-        ArgumentNullException.ThrowIfNull(securitySettings);
-        _authenticatorCipher = new Lazy<AesGcm>(() => securitySettings.CreateAesGcm(AuthenticatorKeyContext));
-        _recoveryCodeKey = new Lazy<SecretKey32>(() => DeriveRecoveryCodeKey(securitySettings));
+        if (securitySettings is AppSecuritySettings { HasMfaKeyConfiguration: true })
+            throw ExceptionFor.Configuration("Register the configured DrnAppFeatures alongside IAppSecuritySettings for MFA key rotation.");
     }
 
-    public bool IsProtectedAuthenticatorKey(string? storedValue) =>
-        storedValue != null && storedValue.StartsWith(ProtectedKeyPrefix, StringComparison.Ordinal);
+    public DrnIdentityMfaSecretProtector(IAppSecuritySettings securitySettings, DrnAppFeatures features)
+    {
+        ArgumentNullException.ThrowIfNull(securitySettings);
+        ArgumentNullException.ThrowIfNull(features);
+        _versions.Add("", new KeyVersion(securitySettings, ""));
+        foreach (var (id, seed) in features.MfaProtectionKeys)
+        {
+            if (id.Length is < 1 or > 32 || !id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+                throw ExceptionFor.Configuration("Use 1 to 32 ASCII letters, digits, hyphens or underscores for each MFA key ID.");
+            _versions.Add(id, new KeyVersion(PrivateSettings(seed), id));
+        }
+        if (!_versions.TryGetValue(features.ActiveMfaKeyId ?? "", out var active))
+            throw ExceptionFor.Configuration("ActiveMfaKeyId must name an entry in MfaProtectionKeys.");
+        _active = active;
+    }
 
-    public bool IsProtectedRecoveryCode(string? storedValue) => IsRecoveryMac(storedValue);
+    private static AppSecuritySettings PrivateSettings(string seed)
+    {
+        if (string.IsNullOrWhiteSpace(seed))
+            throw ExceptionFor.Configuration("Each MFA protection key requires a private seed.");
+        var settings = new AppSecuritySettings(new DrnAppFeatures { SeedKey = seed });
+        settings.RequirePrivateSeed();
+        return settings;
+    }
 
-    private static bool IsRecoveryMac(string? value) =>
-        value != null && value.Length == RecoveryHashPrefix.Length + Base64Url.GetEncodedLength(RecoveryMacSize) &&
-        value.StartsWith(RecoveryHashPrefix, StringComparison.Ordinal) &&
-        Base64Url.IsValid(value.AsSpan(RecoveryHashPrefix.Length), out var length) && length == RecoveryMacSize;
+    public bool IsProtectedAuthenticatorKey(string? storedValue) => storedValue != null && FindAuthenticatorVersion(storedValue) != null;
+
+    private KeyVersion? FindAuthenticatorVersion(string storedValue) =>
+        _versions.Values.FirstOrDefault(key => storedValue.StartsWith(key.AuthenticatorPrefix, StringComparison.Ordinal));
+
+    public bool IsProtectedRecoveryCode(string? storedValue) => _versions.Values.Any(key => IsRecoveryMac(storedValue, key.RecoveryPrefix));
+
+    private static bool IsRecoveryMac(string? value, string prefix) =>
+        value != null && value.Length == prefix.Length + Base64Url.GetEncodedLength(RecoveryMacSize) &&
+        value.StartsWith(prefix, StringComparison.Ordinal) &&
+        Base64Url.IsValid(value.AsSpan(prefix.Length), out var length) && length == RecoveryMacSize;
 
     public string ProtectAuthenticatorKey(string userId, string key)
     {
@@ -72,10 +115,10 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
             lock (_disposeLock)
             {
                 ThrowIfDisposed();
-                _authenticatorCipher.Value.Encrypt(nonce, plaintext.AsSpan(), ciphertext, tag, associatedData.AsSpan());
+                _active.Cipher.Value.Encrypt(nonce, plaintext.AsSpan(), ciphertext, tag, associatedData.AsSpan());
             }
 
-            return ProtectedKeyPrefix + Base64Url.EncodeToString(payload);
+            return _active.AuthenticatorPrefix + Base64Url.EncodeToString(payload);
         }
         finally
         {
@@ -90,10 +133,11 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
         ArgumentException.ThrowIfNullOrWhiteSpace(userId);
         ArgumentNullException.ThrowIfNull(storedValue);
 
-        if (!IsProtectedAuthenticatorKey(storedValue))
-            return storedValue;
+        var version = FindAuthenticatorVersion(storedValue);
+        if (version == null)
+            throw new CryptographicException("The authenticator key is unprotected or its key version is unavailable.");
 
-        var encoded = storedValue.AsSpan(ProtectedKeyPrefix.Length);
+        var encoded = storedValue.AsSpan(version.AuthenticatorPrefix.Length);
         byte[] payload;
         try
         {
@@ -118,7 +162,7 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
             lock (_disposeLock)
             {
                 ThrowIfDisposed();
-                _authenticatorCipher.Value.Decrypt(nonce, ciphertext, tag, plaintext.AsSpan(), associatedData.AsSpan());
+                version.Cipher.Value.Decrypt(nonce, ciphertext, tag, plaintext.AsSpan(), associatedData.AsSpan());
             }
 
             return Encoding.UTF8.GetString(plaintext);
@@ -148,17 +192,17 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
         Span<byte> mac = stackalloc byte[RecoveryMacSize];
         try
         {
-            CopyRecoveryCodeKey(key);
+            CopyRecoveryCodeKey(_active, key);
             List<string> protectedCodes = [];
             do
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var code = enumerator.Current;
                 ArgumentException.ThrowIfNullOrEmpty(code, nameof(recoveryCodes));
-                if (code.Length > MaxRecoveryCodeLength)
-                    throw new ArgumentException($"Recovery code length cannot exceed {MaxRecoveryCodeLength} characters.", nameof(recoveryCodes));
+                if (code.Length > IIdentityMfaSecretProtector.MaxRecoveryCodeLength)
+                    throw new ArgumentException($"Recovery code length cannot exceed {IIdentityMfaSecretProtector.MaxRecoveryCodeLength} characters.", nameof(recoveryCodes));
                 ComputeRecoveryCodeMac(key, userIdBytes, code, mac);
-                protectedCodes.Add(RecoveryHashPrefix + Base64Url.EncodeToString(mac));
+                protectedCodes.Add(_active.RecoveryPrefix + Base64Url.EncodeToString(mac));
             } while (enumerator.MoveNext());
 
             return protectedCodes;
@@ -176,7 +220,7 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
         ThrowIfDisposed();
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(userId);
-        if (string.IsNullOrEmpty(code) || code.Length > MaxRecoveryCodeLength || storedHashes.IsEmpty)
+        if (string.IsNullOrEmpty(code) || code.Length > IIdentityMfaSecretProtector.MaxRecoveryCodeLength || storedHashes.IsEmpty)
             return -1;
 
         Span<byte> key = stackalloc byte[SecretKey32.KeyLength];
@@ -185,15 +229,17 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
         Span<byte> actual = stackalloc byte[RecoveryMacSize];
         try
         {
-            CopyRecoveryCodeKey(key);
-            ComputeRecoveryCodeMac(key, userIdBytes, code, expected);
-
             var match = -1;
-            for (var i = 0; i < storedHashes.Length; i++)
+            foreach (var version in _versions.Values)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (IsMatchingRecoveryMac(storedHashes[i], expected, actual) && match < 0)
-                    match = i;
+                CopyRecoveryCodeKey(version, key);
+                ComputeRecoveryCodeMac(key, userIdBytes, code, expected);
+                for (var i = 0; i < storedHashes.Length; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (IsMatchingRecoveryMac(storedHashes[i], version.RecoveryPrefix, expected, actual) && match < 0)
+                        match = i;
+                }
             }
 
             return match;
@@ -214,31 +260,28 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
                 return;
 
-            if (_authenticatorCipher.IsValueCreated)
-                _authenticatorCipher.Value.Dispose();
-            if (_recoveryCodeKey.IsValueCreated)
-                _recoveryCodeKey.Value.Dispose();
+            foreach (var version in _versions.Values) version.Dispose();
         }
     }
 
-    private void CopyRecoveryCodeKey(Span<byte> destination)
+    private void CopyRecoveryCodeKey(KeyVersion version, Span<byte> destination)
     {
         lock (_disposeLock)
         {
             ThrowIfDisposed();
-            _recoveryCodeKey.Value.Span.CopyTo(destination);
+            version.Mac.Value.Span.CopyTo(destination);
         }
     }
 
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
-    private static SecretKey32 DeriveRecoveryCodeKey(IAppSecuritySettings securitySettings)
+    private static SecretKey32 DeriveRecoveryCodeKey(IAppSecuritySettings securitySettings, string context)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(securitySettings.AppHashKey);
         var keyMaterial = Encoding.UTF8.GetBytes(securitySettings.AppHashKey);
         try
         {
-            return Blake3KeyDerivation.Derive32ByteKey(keyMaterial, RecoveryCodeKeyContext);
+            return Blake3KeyDerivation.Derive32ByteKey(keyMaterial, context);
         }
         finally
         {
@@ -265,9 +308,9 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
         }
     }
 
-    private static bool IsMatchingRecoveryMac(string? storedHash, ReadOnlySpan<byte> expected, Span<byte> actual) =>
-        IsRecoveryMac(storedHash) &&
-        Base64Url.DecodeFromChars(storedHash.AsSpan(RecoveryHashPrefix.Length), actual, out _, out var bytesWritten) == OperationStatus.Done &&
+    private static bool IsMatchingRecoveryMac(string? storedHash, string prefix, ReadOnlySpan<byte> expected, Span<byte> actual) =>
+        IsRecoveryMac(storedHash, prefix) &&
+        Base64Url.DecodeFromChars(storedHash.AsSpan(prefix.Length), actual, out _, out var bytesWritten) == OperationStatus.Done &&
         bytesWritten == expected.Length &&
         CryptographicOperations.FixedTimeEquals(actual, expected);
 }

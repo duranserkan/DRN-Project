@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using DRN.Framework.Utils.Auth;
@@ -17,31 +18,34 @@ public class NotificationShellTests
 {
     [Theory]
     [DataInline]
-    public async Task Rendered_Owner_Should_Use_Only_Stable_Authenticated_Account_Ids(DrnTestContext context)
+    public async Task Rendered_Owner_Should_Use_Stable_Account_Ids_Only_After_Mfa(DrnTestContext context)
     {
         var application = context.ApplicationContext.CreateApplication<SampleProgram>();
         await context.ContainerContext.BindExternalDependenciesAsync();
 
-        foreach (var (authenticated, userId) in new[]
+        foreach (var (authenticated, completed, userId) in new[]
                  {
-                     (false, null), (false, "account-a"),
-                     (true, null), (true, ""), (true, " \t"),
-                     (true, "account-a"), (true, "account-b")
+                     (false, false, null), (false, false, "account-a"), (true, false, "account-a"),
+                     (true, true, null), (true, true, ""), (true, true, " \t"),
+                     (true, true, "account-a"), (true, true, "account-b")
                  })
-            await VerifyOwnerAsync(application.Services, authenticated, userId);
+            await VerifyOwnerAsync(application.Services, authenticated, completed, userId);
     }
 
-    private static async Task VerifyOwnerAsync(IServiceProvider provider, bool authenticated, string? userId)
+    private static async Task VerifyOwnerAsync(IServiceProvider provider, bool authenticated, bool completed, string? userId)
     {
         await using var scope = provider.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var user = Substitute.For<IScopedUser>();
+        var identity = new ClaimsIdentity(authenticated ? "Test" : null);
+        if (completed) identity.AddClaim(new Claim("amr", "mfa"));
+        user.Principal.Returns(new ClaimsPrincipal(identity));
         user.Authenticated.Returns(authenticated);
         user.Id.Returns(userId);
         ScopeContext.InitializeForTest(services, scopedUser: user);
         var engine = services.GetRequiredService<IRazorViewEngine>();
         var expectedOwner = "anonymous";
-        if (authenticated)
+        if (completed)
             expectedOwner = string.IsNullOrWhiteSpace(userId)
                 ? string.Empty
                 : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(userId)));

@@ -6,7 +6,7 @@
     ViewData[Get.ViewDataKeys.MainContentLayoutOptions] = options;
 }
 
-<form method="post" class="text-start">
+<form method="post" hx-boost="false" class="text-start">
     <div asp-validation-summary="All" class="text-danger" role="alert"></div>
     <input asp-for="Login2FaModel.ReturnUrl" type="hidden"/>
     <div class="form-floating mb-3">

@@ -43,12 +43,12 @@ public static class AuthAuditLogging
         ScopeEvent scopeEvent, LogLevel level = LogLevel.Information, HttpContext? httpContext = null) =>
         EmitAuditEvent(logger, ExtractSubject(principal, claimConfig), scopeEvent, level, TryGetScopedLog(httpContext));
 
-    /// <summary>Logs a correlated auth audit event with an explicit subject identifier without credentials or PII.</summary>
+    /// <summary>Pass a verified opaque subject ID or null. Never substitute a submitted login or credential.</summary>
     public static void LogEvent(ILogger? logger, string? subjectId, EventId eventId, string outcome, string reason,
         LogLevel level = LogLevel.Information, HttpContext? httpContext = null) =>
         EmitAuditEvent(logger, NormalizeUserId(subjectId), new ScopeEvent(eventId, outcome, reason), level, TryGetScopedLog(httpContext));
 
-    /// <summary>Logs a correlated sign-in failure warning with subject, stage, reason, and attempt count without credentials or PII.</summary>
+    /// <summary>Logs a sign-in failure with a verified opaque subject ID, or null for an unknown account.</summary>
     public static void LogSignInFailure(ILogger? logger, string? subjectId, string stage, string reason,
         int failedAttempts = 0, HttpContext? httpContext = null) =>
         EmitAuditEvent(logger, NormalizeUserId(subjectId), new ScopeEvent(HostingLogEvents.IdentitySignInFailed, "failed", reason),
@@ -114,7 +114,7 @@ public static class AuthAuditLogging
         }
     }
 
-    private static void RecordScope(IScopedLog log, ScopeEvent scopeEvent, string? userId, (string Stage, int? Attempts)? failure)
+    internal static void RecordScope(IScopedLog log, ScopeEvent scopeEvent, string? userId, (string Stage, int? Attempts)? failure = null)
     {
         log.WithEvent(scopeEvent);
         if (!string.IsNullOrEmpty(userId))
@@ -141,25 +141,8 @@ public static class AuthAuditLogging
         }
     }
 
-    private static string? ExtractSubject(ClaimsPrincipal? principal, AuthenticationClaimConfig? claimConfig)
-    {
-        if (principal == null)
-            return null;
-
-        var config = claimConfig ?? AuthenticationClaimConfig.Default;
-        if (!MfaPrincipal.HasSingleAccount(principal, config, requireSubject: true))
-            return null;
-
-        foreach (var identity in principal.Identities)
-        {
-            if (!identity.IsAuthenticated)
-                continue;
-            if (SubjectClaims.Find(identity, config) is { } claim)
-                return NormalizeUserId(claim.Value);
-        }
-
-        return null;
-    }
+    internal static string? ExtractSubject(ClaimsPrincipal? principal, AuthenticationClaimConfig? claimConfig) =>
+        principal == null ? null : MfaPrincipal.AccountSubject(principal, claimConfig ?? AuthenticationClaimConfig.Default)?.Value;
 
     private static string? GetCurrentW3CTraceId() =>
         Activity.Current is { IdFormat: ActivityIdFormat.W3C, TraceId: var traceId } && traceId != default

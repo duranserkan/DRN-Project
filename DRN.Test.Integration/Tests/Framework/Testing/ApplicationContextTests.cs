@@ -1,4 +1,6 @@
 using System.Net.Http.Json;
+using DRN.Framework.Hosting.DrnProgram;
+using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.Testing.Contexts.Application;
 using DRN.Framework.Utils.Models.Sample;
 using DRN.Nexus.Hosted;
@@ -377,15 +379,51 @@ public class ApplicationContextTests
 
     [Theory]
     [DataInline]
-    public void ApplicationContext_Should_Dispose_Temporary_Discovery_Factory_When_Host_Fails(DrnTestContext context)
+    public async Task Discovery_Should_Leave_Startup_Checks_Until_Database_Binding(DrnTestContext context)
+    {
+        var calls = 0;
+        context.AddToConfiguration("DrnAppFeatures:DrnRateLimit:Disabled", "true");
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<IDrnStartupCheck>(provider =>
+                new DatabaseStartupCheck(provider.GetRequiredService<IConfiguration>(), () => calls++))));
+
+        context.ServiceCollection.Any(service => service.ServiceType == typeof(DrnPreAuthRateLimiter)).Should().BeFalse();
+        calls.Should().Be(0);
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        calls.Should().Be(0);
+        using var client = application.CreateClient();
+        application.Services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(DrnPreAuthRateLimiter)).Should().BeFalse();
+        calls.Should().Be(1);
+    }
+
+    [Theory]
+    [DataInline]
+    public void Discovery_Should_Preserve_Startup_Check_Failures(DrnTestContext context)
+    {
+        var calls = 0;
+        context.AddToConfiguration("ConnectionStrings", nameof(QAContext), string.Empty);
+        var application = context.ApplicationContext.CreateApplication<TemporaryLifecycleProgram>(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<IDrnStartupCheck>(provider =>
+                new DatabaseStartupCheck(provider.GetRequiredService<IConfiguration>(), () => calls++))));
+
+        calls.Should().Be(0);
+        Action start = () => _ = application.Server;
+        start.Should().Throw<ConfigurationException>().WithMessage("Database binding missing.");
+        calls.Should().Be(1);
+    }
+
+    [Theory]
+    [DataInline]
+    public void Temporary_Factory_Should_Dispose_Host_When_Startup_Fails(DrnTestContext context)
     {
         var throwingHostedService = new ThrowingHostedService();
 
-        var createApplication = () => context.ApplicationContext.CreateApplication<TemporaryLifecycleProgram>(builder =>
+        using var factory = new DrnWebApplicationFactory<TemporaryLifecycleProgram>(context, true, builder =>
             builder.ConfigureServices(services =>
                 services.AddSingleton<IHostedService>(_ => throwingHostedService)));
 
-        createApplication.Should().ThrowExactly<InvalidOperationException>()
+        Action start = () => _ = factory.Server;
+        start.Should().ThrowExactly<InvalidOperationException>()
             .WithMessage(ThrowingHostedService.FailureMessage);
         throwingHostedService.DisposeCount.Should().Be(1);
         context.ApplicationContext.HasCreatedApplication.Should().BeFalse();
@@ -565,6 +603,90 @@ public class ApplicationContextTests
 
         Action readKeyMaterial = () => _ = defaultKey.MacKey.Bytes;
         readKeyMaterial.Should().Throw<ObjectDisposedException>();
+    }
+
+    [Theory]
+    [DataInline]
+    public void Host_Configurator_Should_Read_Test_Settings_During_Discovery_And_Startup(DrnTestContext context)
+    {
+        const string key = "ApplicationContextTests:RegistrationMode";
+        var temporaryKey = DrnDevelopmentSettings.GetKey(nameof(DrnDevelopmentSettings.TemporaryApplication));
+        context.AddToConfiguration(key, "custom");
+        context.AddToConfiguration(temporaryKey, "false");
+        var observedSettings = new List<(string? Mode, string? Temporary)>();
+
+        var application = context.ApplicationContext.CreateApplication<TemporaryLifecycleProgram>(builder =>
+            observedSettings.Add((builder.GetSetting(key), builder.GetSetting(temporaryKey))));
+
+        observedSettings.Should().Equal(("custom", "true"));
+        context.AddToConfiguration(key, "bound");
+        _ = application.Server;
+        observedSettings.Should().Equal(("custom", "true"), ("bound", "false"));
+    }
+
+    [Theory]
+    [DataInline(true)]
+    [DataInline(false)]
+    public void Secondary_Program_Should_Apply_App_Configuration_Before_Registration_In_Both_Phases(
+        DrnTestContext context, bool disabled)
+    {
+        const string key = "DrnAppFeatures:DrnRateLimit:Disabled";
+        context.AddToConfiguration(key, (!disabled).ToString());
+        var calls = 0;
+        var application = context.ApplicationContext.CreateApplication<SecondaryWebRootProgram>(builder =>
+            builder.ConfigureAppConfiguration((_, configuration) =>
+            {
+                calls++;
+                configuration.AddInMemoryCollection(new Dictionary<string, string?> { [key] = disabled.ToString() });
+            }));
+
+        calls.Should().Be(1);
+        context.ServiceCollection.Any(service => service.ServiceType == typeof(DrnPreAuthRateLimiter)).Should().Be(!disabled);
+        application.Services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(DrnPreAuthRateLimiter)).Should().Be(!disabled);
+        calls.Should().Be(2);
+    }
+
+    [Theory]
+    [DataInline]
+    public void Discovery_Should_Use_The_Factory_Content_Root_By_Default(DrnTestContext context)
+    {
+        var roots = new List<string?>();
+        var application = context.ApplicationContext.CreateApplication<SecondaryWebRootProgram>(builder =>
+        {
+            roots.Add(builder.GetSetting(WebHostDefaults.ContentRootKey));
+            builder.ConfigureServices((host, _) =>
+            {
+                var environment = host.HostingEnvironment;
+                environment.ContentRootPath.Should().Be(roots.Last());
+                environment.ContentRootFileProvider.GetFileInfo("wwwroot/test-asset.txt").Exists.Should().BeTrue();
+            });
+        });
+
+        roots.Should().ContainSingle();
+        var hosted = application.Services.GetRequiredService<IWebHostEnvironment>();
+        roots.Should().Equal(hosted.ContentRootPath, hosted.ContentRootPath);
+    }
+
+    [Theory]
+    [DataInline]
+    public void Discovery_Should_Honor_Content_Root_And_Expose_The_Host_Web_Root(DrnTestContext context)
+    {
+        var contentRoot = Path.GetFullPath("..", AppContext.BaseDirectory);
+        var observedFiles = new List<string?>();
+        var application = context.ApplicationContext.CreateApplication<SecondaryWebRootProgram>(builder =>
+            builder.UseContentRoot(contentRoot).ConfigureServices((host, _) =>
+            {
+                var environment = host.HostingEnvironment;
+                environment.ContentRootPath.Should().Be(contentRoot);
+                var file = environment.WebRootFileProvider.GetFileInfo("test-asset.txt");
+                file.Exists.Should().BeTrue();
+                observedFiles.Add(file.PhysicalPath);
+            }));
+
+        observedFiles.Should().ContainSingle();
+        var hostedEnvironment = application.Services.GetRequiredService<IWebHostEnvironment>();
+        hostedEnvironment.ContentRootPath.Should().Be(contentRoot);
+        observedFiles.Should().Equal(Enumerable.Repeat(Path.Combine(hostedEnvironment.WebRootPath, "test-asset.txt"), 2));
     }
 
     [Theory]
@@ -1029,6 +1151,17 @@ public class ApplicationContextTests
             DisposeCount++;
             if (DisposeCount == 1)
                 throw new InvalidOperationException(FailureMessage);
+        }
+    }
+
+    private sealed class DatabaseStartupCheck(IConfiguration configuration, Action recordCall) : IDrnStartupCheck
+    {
+        public Task ValidateAsync(CancellationToken cancellationToken = default)
+        {
+            recordCall();
+            if (string.IsNullOrWhiteSpace(configuration.GetConnectionString(nameof(QAContext))))
+                throw ExceptionFor.Configuration("Database binding missing.");
+            return Task.CompletedTask;
         }
     }
 

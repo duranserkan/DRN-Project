@@ -7,6 +7,7 @@
         Layout = "_LayoutBaseHtmx";
 
     var statusMessage = TempData[Get.TempDataKeys.StatusMessage] as string;
+    var showAccountNavigation = ScopeContext.MFACompleted;
     var layoutOptions = ViewData[Get.ViewDataKeys.MainContentLayoutOptions] as MainContentLayoutOptions ?? new MainContentLayoutOptions();
     ViewData[Get.ViewDataKeys.Title] = layoutOptions.Title;
     
@@ -17,13 +18,13 @@
 <partial name="_Navbar"/>
 
 <div class="container-xxl d-flex flex-grow-1 p-0 bg-body bg-gradient" style="overflow: hidden; box-sizing: border-box; ">
-    @if (ScopeContext.MFACompleted)
+    @if (showAccountNavigation)
     {
         <partial name="_Sidebar"/>
     }
 
     <div data-toast-host class="position-relative d-flex flex-column flex-grow-1 mt-1" style="overflow-y: hidden; min-width: 0;">
-        @if (ScopeContext.MFACompleted)
+        @if (showAccountNavigation)
         {
             <partial name="_SubNavigation"/>
         }
@@ -85,7 +86,7 @@
             @await RenderSectionAsync("MainBottom", required: false)
         </aside>
     </div>
-    @if (ScopeContext.MFACompleted)
+    @if (showAccountNavigation)
     {
         <partial name="_SidebarActionbar"/>
     }

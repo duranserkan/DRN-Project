@@ -14,4 +14,5 @@ public static class HostingLogEvents
     public static readonly EventId IdentityFactorChanged = new(7406, nameof(IdentityFactorChanged));
     public static readonly EventId IdentityRecovery = new(7407, nameof(IdentityRecovery));
     public static readonly EventId IdentityRevocation = new(7408, nameof(IdentityRevocation));
+    public static readonly EventId IdentitySignInSucceeded = new(7409, nameof(IdentitySignInSucceeded));
 }

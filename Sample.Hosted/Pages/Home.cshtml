@@ -34,9 +34,3 @@
         </div>
     </div>
 </div>
-
-@section Scripts {
-    <script>
-        console.log("Welcome, " + @Json.Serialize(ScopeContext.User.Name ?? ScopeContext.User.Email));
-    </script>
-}

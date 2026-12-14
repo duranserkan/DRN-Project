@@ -164,9 +164,11 @@ public static class TotpUtils
     private static byte[] DecodeSharedKey(string sharedKey)
     {
         ArgumentNullException.ThrowIfNull(sharedKey);
-        return sharedKey.Length != 0
-            ? Base32Encoding.Decode(sharedKey)
-            : throw new FormatException("The Base32 shared key cannot be empty.");
+        if (sharedKey.Length == 0) throw new FormatException("The Base32 shared key cannot be empty.");
+        var secret = Base32Encoding.Decode(sharedKey);
+        if (secret.Length >= 16) return secret;
+        CryptographicOperations.ZeroMemory(secret);
+        throw new FormatException("Authenticator secrets must contain at least 128 bits.");
     }
 
     private static void ValidateTimestamp(DateTimeOffset timestamp)

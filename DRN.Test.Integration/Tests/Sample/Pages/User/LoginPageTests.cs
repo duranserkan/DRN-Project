@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net.Http.Json;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Auth.MFA;
@@ -33,8 +32,8 @@ public class LoginPageTests
         sender.SendConfirmationLinkAsync(Arg.Any<SampleUser>(), Arg.Any<string>(), Arg.Any<string>())
             .Returns(call =>
             {
-                if (!firstAttempt.TrySetResult()) retryLink.TrySetResult(call.ArgAt<string>(2));
-                else if (failFirstDelivery) return Task.FromException(new IOException("Delivery unavailable"));
+                if (firstAttempt.TrySetResult() && failFirstDelivery) return Task.FromException(new IOException("Delivery unavailable"));
+                retryLink.TrySetResult(call.ArgAt<string>(2));
                 return Task.CompletedTask;
             });
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
@@ -43,22 +42,13 @@ public class LoginPageTests
         application.Server.PreserveExecutionContext = true;
         using var client = application.CreateClient(new() { AllowAutoRedirect = false });
         var credentials = CredentialsProvider.GenerateCredentials();
-        var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Register);
-        var queue = application.Services.GetRequiredService<RegistrationEmailQueue>().Requests;
-        var initialSlots = queue.AvailableSlots;
-        using var registration = new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["Input.Email"] = credentials.EmailAddress,
-            ["__RequestVerificationToken"] = token
-        });
-        using var registered = await client.PostAsync(Get.Page.User.Register, registration);
+        var queue = application.Services.GetRequiredService<RegistrationEmailQueue>();
+        var initialSlots = queue.Requests.AvailableSlots;
+        using var registered = await PageTestHelper.PostFormAsync(client, Get.Page.User.Register, new() { ["Input.Email"] = credentials.EmailAddress });
         registered.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         registered.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Login);
         await firstAttempt.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        var slotWait = Stopwatch.StartNew();
-        while (queue.AvailableSlots != initialSlots && slotWait.Elapsed < TimeSpan.FromSeconds(10))
-            await Task.Delay(25, TestContext.Current.CancellationToken);
-        queue.AvailableSlots.Should().Be(initialSlots, "confirmation requests coalesce until the registration send releases its slot");
+        await PageTestHelper.WaitForRegistrationEmailSlotsAsync(queue, initialSlots);
         await sender.Received(1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
 
         if (failFirstDelivery)
@@ -71,23 +61,21 @@ public class LoginPageTests
             new ResendConfirmationEmailRequest { Email = credentials.EmailAddress });
         retry.StatusCode.Should().Be(HttpStatusCode.OK);
         var deliveredLink = await retryLink.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        await sender.Received(2).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
         var link = new Uri(WebUtility.HtmlDecode(deliveredLink));
-        using var confirmed = await client.GetAsync(link.PathAndQuery);
+        using var confirmed = await PageTestHelper.ConfirmEmailAsync(client, link.PathAndQuery);
+        await PageTestHelper.DrainRegistrationEmailWorkerAsync(application.Services);
+        await sender.Received(failFirstDelivery ? 2 : 1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
         confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
         confirmed.Content.Headers.ContentType!.MediaType.Should().Be("text/plain");
         (await confirmed.Content.ReadAsStringAsync()).Should().Be("Thank you for confirming your email.");
         using var reset = await client.PostAsJsonAsync(identity.PasswordController.Reset.RoutePattern,
             new ResetPasswordRequest { Email = credentials.EmailAddress, NewPassword = credentials.Password, ResetCode = resetCode! });
         reset.StatusCode.Should().Be(HttpStatusCode.OK);
-        token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Login);
-        using var login = new FormUrlEncodedContent(new Dictionary<string, string>
+        using var afterConfirmation = await PageTestHelper.PostFormAsync(client, Get.Page.User.Login, new()
         {
             ["Input.Email"] = credentials.EmailAddress,
-            ["Input.Password"] = credentials.Password,
-            ["__RequestVerificationToken"] = token
+            ["Input.Password"] = credentials.Password
         });
-        using var afterConfirmation = await client.PostAsync(Get.Page.User.Login, login);
         afterConfirmation.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         afterConfirmation.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Management.EnableAuthenticator);
     }
@@ -123,20 +111,15 @@ public class LoginPageTests
         before.StatusCode.Should().Be(HttpStatusCode.OK);
         var enrollment = Get.Page.User.Management.EnableAuthenticator;
         var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, enrollment);
-        using var reused = new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["QrCodeVerify.Code"] = recoveryCode, ["__RequestVerificationToken"] = token
-        });
-        using var denied = await client.PostAsync(enrollment + "?handler=Verify", reused);
+        var verify = enrollment + "?handler=Verify";
+        using var denied = await PageTestHelper.PostFormAsync(client, verify, new() { ["QrCodeVerify.Code"] = recoveryCode }, token);
         denied.StatusCode.Should().Be(HttpStatusCode.OK);
         (await denied.Content.ReadAsStringAsync()).Should().NotContain("Save these recovery codes");
         (await ReadFailureCountAsync(application.Services, credentials.EmailAddress)).Should().Be(1);
-        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        using var replacement = await PageTestHelper.PostFormAsync(client, verify, new()
         {
-            ["QrCodeVerify.Code"] = TotpUtils.GenerateTotpCode(key),
-            ["__RequestVerificationToken"] = token
-        });
-        using var replacement = await client.PostAsync(enrollment + "?handler=Verify", form);
+            ["QrCodeVerify.Code"] = TotpUtils.GenerateTotpCode(key)
+        }, token);
         replacement.StatusCode.Should().Be(HttpStatusCode.OK);
         replacement.Headers.CacheControl!.NoStore.Should().BeTrue();
         (await replacement.Content.ReadAsStringAsync()).Should().Contain("Save these recovery codes");
@@ -151,34 +134,29 @@ public class LoginPageTests
     public async Task Login_Page_Should_Record_Failed_Password_Attempts_For_Lockout(DrnTestContext context)
     {
         using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
-        var registerRequest = new RegisterRequest
-        {
-            Email = $"lockout-{Guid.NewGuid():N}@example.com",
-            Password = CredentialsProvider.Credentials.Password
-        };
+        var credentials = CredentialsProvider.GenerateCredentials();
         int failureLimit;
         using (var seed = context.ApplicationContext.GetCreatedApplication<SampleProgram>()!.Services.CreateScope())
         {
             var seedUsers = seed.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
             failureLimit = seedUsers.Options.Lockout.MaxFailedAccessAttempts;
-            await PageTestHelper.CreateConfirmedUserAsync(seedUsers, registerRequest.Email, registerRequest.Password);
+            await PageTestHelper.CreateConfirmedUserAsync(seedUsers, credentials.EmailAddress, credentials.Password);
         }
 
         var antiforgeryToken = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Login);
         for (var i = 0; i < failureLimit; i++)
         {
-            var form = new FormUrlEncodedContent(new Dictionary<string, string>
+            using var response = await PageTestHelper.PostFormAsync(client, Get.Page.User.Login, new()
             {
-                ["Input.Email"] = registerRequest.Email,
-                ["Input.Password"] = $"{registerRequest.Password}-wrong",
-                ["__RequestVerificationToken"] = antiforgeryToken
-            });
-            using var response = await client.PostAsync(Get.Page.User.Login, form);
+                ["Input.Email"] = credentials.EmailAddress,
+                ["Input.Password"] = $"{credentials.Password}-wrong"
+            }, antiforgeryToken);
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
         }
 
         using var scope = context.CreateScope();
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
-        var user = await userManager.FindByEmailAsync(registerRequest.Email);
+        var user = await userManager.FindByEmailAsync(credentials.EmailAddress);
 
         user.Should().NotBeNull();
         (await userManager.IsLockedOutAsync(user)).Should().BeTrue();
@@ -204,16 +182,11 @@ public class LoginPageTests
         var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Login);
         var challengePath = Get.Page.User.LoginWith2Fa;
         var invalidAttempts = completeMfa ? failureLimit - 1 : failureLimit;
+        var passwordFields = new Dictionary<string, string> { ["Input.Email"] = email, ["Input.Password"] = credentials.Password };
 
         for (var attempt = 1; attempt <= invalidAttempts; attempt++)
         {
-            using var loginForm = new FormUrlEncodedContent(new Dictionary<string, string>
-            {
-                ["Input.Email"] = email,
-                ["Input.Password"] = credentials.Password,
-                ["__RequestVerificationToken"] = token
-            });
-            using var loginResponse = await client.PostAsync(Get.Page.User.Login, loginForm);
+            using var loginResponse = await PageTestHelper.PostFormAsync(client, Get.Page.User.Login, passwordFields, token);
             loginResponse.StatusCode.Should().Be(HttpStatusCode.SeeOther);
             challengePath = loginResponse.Headers.Location!.OriginalString;
             challengePath.Should().StartWith(Get.Page.User.LoginWith2Fa);
@@ -222,19 +195,16 @@ public class LoginPageTests
             token = await PageTestHelper.GetAntiforgeryTokenAsync(client, challengePath);
             if (attempt == 1)
             {
-                using var tokenOnly = new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = token });
                 var queryOnly = QueryHelpers.AddQueryString(challengePath, "Login2FaModel.TwoFactorCode", "abcdef");
-                using var queryResponse = await client.PostAsync(queryOnly, tokenOnly);
+                using var queryResponse = await PageTestHelper.PostFormAsync(client, queryOnly, [], token);
                 queryResponse.StatusCode.Should().Be(HttpStatusCode.OK);
                 (await ReadFailureCountAsync(application.Services, email)).Should().Be(0);
             }
-            using var challengeForm = new FormUrlEncodedContent(new Dictionary<string, string>
+            using var challengeResponse = await PageTestHelper.PostFormAsync(client, challengePath, new()
             {
                 // Pass the page's length validation without risking a valid TOTP collision.
-                ["Login2FaModel.TwoFactorCode"] = "abcdef",
-                ["__RequestVerificationToken"] = token
-            });
-            using var challengeResponse = await client.PostAsync(challengePath, challengeForm);
+                ["Login2FaModel.TwoFactorCode"] = "abcdef"
+            }, token);
             if (attempt < failureLimit)
             {
                 challengeResponse.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -252,12 +222,10 @@ public class LoginPageTests
 
         if (completeMfa)
         {
-            using var successForm = new FormUrlEncodedContent(new Dictionary<string, string>
+            using var successResponse = await PageTestHelper.PostFormAsync(client, challengePath, new()
             {
-                ["__RequestVerificationToken"] = token,
-                ["Login2FaModel.TwoFactorCode"] = TotpUtils.GenerateTotpCode(authenticatorKey),
-            });
-            using var successResponse = await client.PostAsync(challengePath, successForm);
+                ["Login2FaModel.TwoFactorCode"] = TotpUtils.GenerateTotpCode(authenticatorKey)
+            }, token);
             successResponse.StatusCode.Should().Be(HttpStatusCode.SeeOther);
             successResponse.Headers.Location!.OriginalString.Should().Be(Get.Page.Root.Home);
             (await ReadFailureCountAsync(application.Services, email)).Should().Be(0);
@@ -270,16 +238,9 @@ public class LoginPageTests
         lockoutHtml.Should().Contain("5 minutes");
 
         // Lockout signed out the partial MFA principal, so acquire a fresh anonymous antiforgery token.
-        token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Login);
-        using var lockedOutForm = new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["Input.Email"] = email,
-            ["Input.Password"] = credentials.Password,
-            ["__RequestVerificationToken"] = token
-        });
-        using var lockedOutResponse = await client.PostAsync(Get.Page.User.Login, lockedOutForm);
-        lockedOutResponse.StatusCode.Should().Be(HttpStatusCode.SeeOther);
-        lockedOutResponse.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Lockout);
+        using var lockedOutResponse = await PageTestHelper.PostFormAsync(client, Get.Page.User.Login, passwordFields);
+        lockedOutResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await lockedOutResponse.Content.ReadAsStringAsync()).Should().Contain("Invalid login attempt.");
     }
 
     [Theory]
@@ -308,15 +269,12 @@ public class LoginPageTests
         (await manager.SetUserNameAsync(user, $"renamed-{Guid.NewGuid():N}")).Succeeded.Should().BeTrue();
         if (mandatory) await PageTestHelper.AddRememberedClientCookieAsync(client, scope.ServiceProvider, user);
 
-        var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Login);
-        using var loginForm = new FormUrlEncodedContent(new Dictionary<string, string>
+        using var loginResponse = await PageTestHelper.PostFormAsync(client, Get.Page.User.Login, new()
         {
             ["Input.Email"] = credentials.EmailAddress,
             ["Input.Password"] = credentials.Password,
-            ["Input.ReturnUrl"] = Get.Page.User.Profile.Details,
-            ["__RequestVerificationToken"] = token
+            ["Input.ReturnUrl"] = Get.Page.User.Profile.Details
         });
-        using var loginResponse = await client.PostAsync(Get.Page.User.Login, loginForm);
         loginResponse.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         var challengePath = loginResponse.Headers.Location!.OriginalString;
         challengePath.Should().StartWith(Get.Page.User.LoginWith2Fa + "?");
@@ -329,25 +287,21 @@ public class LoginPageTests
         using var partial = await client.GetAsync(info);
         partial.StatusCode.Should().Be(HttpStatusCode.Forbidden);
 
-        token = await PageTestHelper.GetAntiforgeryTokenAsync(client, challengePath);
-        using var invalidFactor = new FormUrlEncodedContent(new Dictionary<string, string>
+        var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, challengePath);
+        using var rejected = await PageTestHelper.PostFormAsync(client, challengePath, new()
         {
-            ["Login2FaModel.TwoFactorCode"] = "abcdef",
-            ["__RequestVerificationToken"] = token
-        });
-        using var rejected = await client.PostAsync(challengePath, invalidFactor);
+            ["Login2FaModel.TwoFactorCode"] = "abcdef"
+        }, token);
         rejected.StatusCode.Should().Be(HttpStatusCode.OK);
         (await manager.IsInRoleAsync(user, UserRoles.SystemAdmin)).Should().BeFalse();
 
         var totp = TotpUtils.GenerateTotpCode(authenticatorKey);
         var spacedTotp = $"{totp[..3]} {totp[3..]}";
-        using var challengeForm = new FormUrlEncodedContent(new Dictionary<string, string>
+        using var challengeResponse = await PageTestHelper.PostFormAsync(client, Get.Page.User.LoginWith2Fa, new()
         {
             ["Login2FaModel.TwoFactorCode"] = spacedTotp,
-            ["Login2FaModel.ReturnUrl"] = Get.Page.User.Profile.Details,
-            ["__RequestVerificationToken"] = token
-        });
-        using var challengeResponse = await client.PostAsync(Get.Page.User.LoginWith2Fa, challengeForm);
+            ["Login2FaModel.ReturnUrl"] = Get.Page.User.Profile.Details
+        }, token);
         challengeResponse.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         challengeResponse.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Profile.Details);
 

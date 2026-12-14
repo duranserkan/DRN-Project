@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Identity;
-using Microsoft.EntityFrameworkCore;
 using Sample.Domain.SampleIdentity.Users;
 using Sample.Domain.SampleIdentity.ProfilePictures;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
@@ -11,8 +10,10 @@ namespace DRN.Test.Integration.Tests.Sample.Infra;
 public class ProfilePictureRepositoryTests
 {
     [Theory]
-    [DataInline]
-    public async Task UpdateProfilePictureAsync_Should_Throw_ValidationException_And_Rollback_When_Claim_Update_Fails(DrnTestContext context)
+    [DataInline(false)]
+    [DataInline(true)]
+    public async Task UpdateProfilePictureAsync_Should_Roll_Back_And_Detach_The_Picture_When_Claim_Update_Fails(
+        DrnTestContext context, bool replacing)
     {
         context.ServiceCollection.AddSampleInfraServices();
         var mockClaimRepo = Substitute.For<IUserClaimRepository>();
@@ -24,7 +25,7 @@ public class ProfilePictureRepositoryTests
             }));
         context.ServiceCollection.AddScoped(_ => mockClaimRepo);
 
-        await context.ContainerContext.Postgres.ApplyMigrationsAsync();
+        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
 
         var identityContext = context.GetRequiredService<SampleIdentityContext>();
         var user = new SampleUser
@@ -34,6 +35,7 @@ public class ProfilePictureRepositoryTests
             Email = "testuser@example.com"
         };
         identityContext.Users.Add(user);
+        if (replacing) identityContext.ProfilePictures.Add(new ProfilePicture(user, [1, 2, 3]));
         await identityContext.SaveChangesAsync();
 
         var repository = context.GetRequiredService<IProfilePictureRepository>();
@@ -44,8 +46,14 @@ public class ProfilePictureRepositoryTests
         var ex = await act.Should().ThrowAsync<ValidationException>();
         ex.WithMessage("*Custom claim update failed*");
 
-        identityContext.ChangeTracker.Clear();
-        var savedPicture = await identityContext.ProfilePictures.FirstOrDefaultAsync(p => p.UserId == user.Id);
-        savedPicture.Should().BeNull();
+        identityContext.ChangeTracker.Entries<ProfilePicture>().Should().BeEmpty();
+        var savedPicture = await repository.GetProfilePictureAsync(user.Id);
+        if (replacing)
+        {
+            savedPicture.Should().NotBeNull();
+            savedPicture!.ImageData.Should().Equal(1, 2, 3);
+            savedPicture.Version.Should().Be(1);
+        }
+        else savedPicture.Should().BeNull();
     }
 }

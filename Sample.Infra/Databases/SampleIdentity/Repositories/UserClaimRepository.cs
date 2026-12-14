@@ -9,22 +9,15 @@ namespace Sample.Infra.Databases.SampleIdentity.Repositories;
 [Scoped<IUserClaimRepository>]
 public class UserClaimRepository(UserManager<SampleUser> userManager) : IUserClaimRepository
 {
-    public async Task<IdentityResult> UpdateProfilePictureVersionClaimAsync(SampleUser user, byte version)
+    public Task<IdentityResult> UpdateProfilePictureVersionClaimAsync(SampleUser user, byte version) =>
+        UpdateClaimAsync(user, UserClaims.PPVersion, version.ToString());
+
+    public Task<IdentityResult> UpdateSlimUiClaimAsync(SampleUser user, bool slimUi) =>
+        UpdateClaimAsync(user, UserClaims.SlimUI, slimUi.ToString());
+
+    private async Task<IdentityResult> UpdateClaimAsync(SampleUser user, string claimType, string claimValue)
     {
         var claims = await userManager.GetClaimsAsync(user);
-
-        return await UpdateClaimAsync(user, UserClaims.PPVersion, version.ToString(), claims);
-    }
-
-    public async Task<IdentityResult> UpdateSlimUiClaimAsync(SampleUser user, bool slimUi)
-    {
-        var claims = await userManager.GetClaimsAsync(user);
-
-        return await UpdateClaimAsync(user, UserClaims.SlimUI, slimUi.ToString(), claims);
-    }
-
-    private async Task<IdentityResult> UpdateClaimAsync(SampleUser user, string claimType, string claimValue, IList<Claim> claims)
-    {
         var existingClaim = claims.FirstOrDefault(c => c.Type == claimType);
         if (existingClaim != null)
         {

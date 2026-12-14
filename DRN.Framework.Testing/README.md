@@ -322,7 +322,12 @@ or infrastructure module, then use `EnsureDatabaseAsync` to create the schema di
 
 `ApplicationContext` synchronizes `DrnTestContext` service collections and configuration with `DrnWebApplicationFactory<TProgram>`.
 
+`CreateApplication<TProgram>()` discovers service registrations without starting a host. Bind dependencies before accessing `Server`, `Services`, or `CreateClient()`. The first access starts the host and runs startup validation against the bound configuration. Registration errors can still surface during discovery.
+
 - **Entry Point Constraints**: Hosted programs must satisfy `where TProgram : DrnProgramBase<TProgram>, IDrnProgram, new()`.
+- **Host configuration**: `CreateApplication<TProgram>` calls the configurator during service discovery and again at startup. `builder.GetSetting("DrnDevelopmentSettings:TemporaryApplication")` returns `"true"` during discovery. Startup reads the configured value and any test settings added after discovery.
+- **Service registration**: Secondary programs apply `ConfigureAppConfiguration` before registering services in both phases. For the assembly's default entry point, use `context.AddToConfiguration` before `CreateApplication` for settings needed during registration. The native host applies `ConfigureAppConfiguration` at build time.
+- **Content files**: Discovery uses the same default content root as `WebApplicationFactory`. Use `UseContentRoot` to override it. The program's resolved `wwwroot` remains available through `WebRootFileProvider` in both phases.
 - **Concurrent Multi-App Hosting**: Supports running multiple distinct applications concurrently (e.g. `SampleProgram` and `NexusProgram`) in a single test context.
 - **Single Instance Per Type Lifecycle**: Manages one active instance per application type. Re-creating the same entry point type (via `CreateApplication` or `CreateClientAsync`) disposes and replaces only that specific instance.
 - **Factory & Client Access**:

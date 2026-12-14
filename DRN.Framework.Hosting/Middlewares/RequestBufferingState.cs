@@ -3,12 +3,12 @@ using System.Buffers;
 namespace DRN.Framework.Hosting.Middlewares;
 
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
-internal sealed class SensitiveRequestBodyAttribute : Attribute;
+public class SensitiveRequestBodyAttribute : Attribute;
 
 /// <summary>
 /// Manages request body buffering with a size gate to prevent memory/disk exhaustion.
 /// <list type="bullet">
-///   <item><b>Producer:</b> <see cref="TryEnableBuffering"/> — called in <see cref="HttpScopeMiddleware"/></item>
+///   <item><b>Producer</b> <see cref="TryEnableBuffering"/> runs after routing.</item>
 ///   <item><b>Consumer:</b> <see cref="ReadBodyAsync(HttpContext)"/> — called in
 ///     <see cref="ExceptionHandler.Utils.ExceptionUtils.CreateErrorPageModelAsync"/></item>
 /// </list>
@@ -41,7 +41,7 @@ public class RequestBufferingState
             ? features.MaxRequestBufferingSize
             : DefaultBufferSize;
 
-        if (features.DisableRequestBuffering || context.GetEndpoint()?.Metadata.GetMetadata<SensitiveRequestBodyAttribute>() != null)
+        if (features.DisableRequestBuffering || IsSensitive(context))
         {
             var state = new RequestBufferingState { IsBuffered = false, IsDisabled = true, BufferSizeLimit = maxBufferSize };
             context.Items[Key] = state;
@@ -103,7 +103,7 @@ public class RequestBufferingState
     public static async Task<string> ReadBodyAsync(HttpContext context, CancellationToken cancellationToken)
     {
         // Routing may have selected the credential endpoint after buffering started.
-        if (context.GetEndpoint()?.Metadata.GetMetadata<SensitiveRequestBodyAttribute>() != null)
+        if (IsSensitive(context))
             return "[Request body omitted]";
 
         if (!context.Items.TryGetValue(Key, out var obj) || obj is not RequestBufferingState state)
@@ -156,4 +156,7 @@ public class RequestBufferingState
             }
         }
     }
+
+    private static bool IsSensitive(HttpContext context) =>
+        context.Request.HasFormContentType || context.GetEndpoint()?.Metadata.GetMetadata<SensitiveRequestBodyAttribute>() != null;
 }

@@ -32,7 +32,7 @@ public class MfaPolicyBoundaryTests
         using var provider = services.BuildServiceProvider();
         var http = new DefaultHttpContext { RequestServices = provider, User = user };
         if (proofScheme.Length > 0)
-            MfaPolicyProof.Set(http, [new ExemptionProof(proofScheme, user)]);
+            MfaPolicyProof.SetSelected(http, [(proofScheme, new ExemptionProof(proofScheme, user))]);
 
         var exemptions = new MfaExemptionOptions();
         exemptions.MapFromConfig(new MfaExemptionConfig { ExemptAuthSchemes = ["selected", "unselected"] });
@@ -63,7 +63,7 @@ public class MfaPolicyBoundaryTests
         var user = Principal("key", "user");
         var identity = user.Identities.Single();
         var http = new DefaultHttpContext { User = user };
-        MfaPolicyProof.Set(http, [new ExemptionProof("key", Principal("key", "user"))]);
+        MfaPolicyProof.SetSelected(http, [("key", new ExemptionProof("key", Principal("key", "user")))]);
         MfaDecision Evaluate() => MfaPolicyProof.Evaluate(http, user, AuthenticationClaimConfig.Default, options);
 
         Evaluate().Should().Be(MfaDecision.SchemeExempt);
@@ -76,25 +76,35 @@ public class MfaPolicyBoundaryTests
         Evaluate().Should().Be(MfaDecision.Required);
     }
 
-    [Fact]
-    public async Task Completed_Mfa_Does_Not_Require_Exemption_Proof()
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Result_Handler_Should_Enforce_Current_Mfa_When_The_Same_Principal_Changes(bool completed)
     {
-        var user = Principal("cookie", "user", completed: true);
+        var user = Principal("cookie", "user", completed: !completed);
         var scopedUser = ScopedUser.FromClaimsPrincipal(user);
+        var identity = user.Identities.Single();
+        if (completed) identity.AddClaim(new Claim("amr", "mfa"));
+        else identity.RemoveClaim(identity.FindFirst("amr")!);
         var services = new ServiceCollection();
         services.AddSingleton<IScopedUser>(scopedUser);
+        var authentication = Substitute.For<IAuthenticationService>();
+        services.AddSingleton(authentication);
         using var provider = services.BuildServiceProvider();
         var http = new DefaultHttpContext { RequestServices = provider, User = user };
-        var policy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build();
+        var policy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+        var defaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build();
         var handler = new MfaEnforcingAuthorizationMiddlewareResultHandler(
-            Microsoft.Extensions.Options.Options.Create(new AuthorizationOptions { DefaultPolicy = policy }));
+            Microsoft.Extensions.Options.Options.Create(new AuthorizationOptions { DefaultPolicy = defaultPolicy }));
         var nextCalled = false;
 
         await handler.HandleAsync(_ => { nextCalled = true; return Task.CompletedTask; }, http, policy,
             PolicyAuthorizationResult.Success());
 
-        nextCalled.Should().BeTrue();
+        nextCalled.Should().Be(completed);
+        await authentication.Received(completed ? 0 : 1).ForbidAsync(http, null, null);
         scopedUser.HasExemptionScheme.Should().BeFalse();
+        scopedUser.Amr.Should().Be(completed ? "mfa" : null);
     }
 
     [Theory]

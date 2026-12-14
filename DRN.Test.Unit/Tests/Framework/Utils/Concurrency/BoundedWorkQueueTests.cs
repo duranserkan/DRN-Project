@@ -4,6 +4,34 @@ namespace DRN.Test.Unit.Tests.Framework.Utils.Concurrency;
 
 public class BoundedWorkQueueTests
 {
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Reservation_Should_Transfer_Or_Release_Exactly_One_Slot(bool closeBeforeWrite)
+    {
+        var queue = new BoundedWorkQueue<int>(1);
+        using var slot = queue.TryReserve()!;
+        queue.TryReserve().Should().BeNull();
+        queue.TryEnqueue(2).Should().BeFalse();
+        if (closeBeforeWrite) queue.Complete();
+
+        slot.TryEnqueue(1).Should().Be(!closeBeforeWrite);
+        slot.TryEnqueue(2).Should().BeFalse();
+        slot.Dispose();
+        queue.AvailableSlots.Should().Be(closeBeforeWrite ? 1 : 0);
+        queue.Complete();
+        queue.TryReserve().Should().BeNull();
+        var processed = new List<int>();
+        await queue.RunAsync((item, _) =>
+        {
+            processed.Add(item);
+            return Task.CompletedTask;
+        }, Timeout.InfiniteTimeSpan);
+        if (closeBeforeWrite) processed.Should().BeEmpty();
+        else processed.Should().Equal(1);
+        queue.AvailableSlots.Should().Be(1);
+    }
+
     [Fact]
     public async Task Concurrent_Producers_Should_Construct_Only_Items_That_Fit()
     {

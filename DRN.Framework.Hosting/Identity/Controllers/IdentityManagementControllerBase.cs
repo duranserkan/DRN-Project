@@ -2,9 +2,10 @@
 
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Endpoints;
+using DRN.Framework.Hosting.Extensions;
 using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Hosting.Logging;
-using DRN.Framework.Hosting.Middlewares;
+using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Antiforgery;
@@ -58,20 +59,20 @@ internal sealed class IdentityAntiforgeryAttribute : Attribute, IAsyncAuthorizat
 }
 
 [ApiController]
+[IdentityRequest]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
     where TUser : class
 {
     private SignInManager<TUser> SignInManager => HttpContext.RequestServices.GetRequiredService<SignInManager<TUser>>();
 
-    private Task<TUser?> GetAccountAsync(UserManager<TUser> users) =>
-        IdentityMfaPolicy.GetAccountAsync(users, User, HttpContext.RequestServices.GetRequiredService<AuthenticationClaimConfig>());
+    private AuthenticationClaimConfig ClaimConfig => HttpContext.RequestServices.GetRequiredService<AuthenticationClaimConfig>();
 
     [Sensitive(false, Justification = "Email confirmation endpoint descriptor.")]
     public abstract ApiEndpoint EmailEndpoint { get; }
 
     [HttpGet(nameof(GetAntiforgeryToken))]
     [Authorize(IdentityMfaPolicy.BrowserEnrollment)]
-    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(AntiforgeryTokenResponse), StatusCodes.Status200OK)]
@@ -79,10 +80,7 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
         [FromSingleHeader(Name = "Sec-Fetch-Site")] string? fetchSite,
         [FromSingleHeader(Name = "Origin")] string? origin)
     {
-        if (fetchSite != null && fetchSite != "same-origin")
-            return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
-        if (origin != null &&
-            !string.Equals(origin, $"{Request.Scheme}://{Request.Host.ToUriComponent()}", StringComparison.OrdinalIgnoreCase))
+        if (!Request.HasAllowedOrigin(fetchSite, origin))
             return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
 
         var tokens = HttpContext.RequestServices.GetRequiredService<IAntiforgery>().GetAndStoreTokens(HttpContext);
@@ -93,7 +91,6 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
     }
 
     [HttpPost(nameof(TwoFactorAuth))]
-    [SensitiveRequestBody]
     [IdentityAntiforgery]
     [Authorize(IdentityMfaPolicy.Enrollment)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -109,13 +106,13 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
 
         var signInManager = SignInManager;
         var userManager = signInManager.UserManager;
-        if (await GetAccountAsync(userManager) is not { } user)
+        var mfaConfig = ClaimConfig;
+        if (await IdentityMfaPolicy.GetAccountAsync(userManager, User, mfaConfig) is not { } user)
             return TypedResults.NotFound();
 
         if (!userManager.SupportsUserTwoFactor || !userManager.SupportsUserAuthenticatorKey)
             return IdentityApiHelper.CreateValidationProblem("AuthenticatorUnavailable", "This store does not support authenticator management.");
         var isTwoFactorEnabled = await userManager.GetTwoFactorEnabledAsync(user);
-        var mfaConfig = HttpContext.RequestServices.GetRequiredService<AuthenticationClaimConfig>();
         var enforced = MfaAuthorization.IsMfaEnforced(HttpContext.RequestServices.GetRequiredService<IOptions<AuthorizationOptions>>().Value);
         if (!IdentityMfaPolicy.CanManage(User, isTwoFactorEnabled, enforced, mfaConfig))
             return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
@@ -137,12 +134,39 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
         FactorChangeResult? result = null;
         if (change.HasValue)
         {
-            result = await IdentityFactorProof.ApplyAsync(HttpContext, signInManager, user, tfaRequest.TwoFactorCode,
-                change.Value, DisableTwoFactorAsync);
+            var resetSetupCookie = change == FactorChange.ResetSetup && MfaPrincipal.HasState(User, MfaClaimValues.MfaSetupRequired) &&
+                                   !await IdentityMfaPolicy.UsesBearerAsync(HttpContext);
+            result = resetSetupCookie
+                ? await ResetSetupCookieAsync(signInManager, user, mfaConfig)
+                : await IdentityFactorProof.ApplyAsync(HttpContext, signInManager, user, tfaRequest.TwoFactorCode,
+                    change.Value, DisableTwoFactorAsync);
             if (GetFactorError(result) is { } error) return error;
         }
 
         return await CompleteFactorRequestAsync(signInManager, user, tfaRequest, isTwoFactorEnabled, change, result);
+    }
+
+    private async Task<FactorChangeResult> ResetSetupCookieAsync(SignInManager<TUser> manager, TUser user, AuthenticationClaimConfig claims)
+    {
+        var cookie = await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme);
+        if (cookie.Principal is not { } original ||
+            !MfaPrincipal.HasState(original, MfaClaimValues.MfaSetupRequired) ||
+            !SubjectClaims.SameAccount(IdentityMfaPolicy.AccountSubject(User, claims), IdentityMfaPolicy.AccountSubject(original, claims)))
+            return new(FactorChangeStatus.Rejected);
+
+        AuthenticationTicket? renewal = null;
+        var result = await IdentityFactorProof.ApplyAsync(HttpContext, manager, user, null, FactorChange.ResetSetup, async (users, account) =>
+        {
+            if (await manager.ValidateSecurityStampAsync(original) == null)
+                return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
+            var reset = await DisableTwoFactorAsync(users, account);
+            if (!reset.Succeeded) return reset;
+            renewal = await IdentityAuthenticatorSetup.CreateRenewalAsync(manager, account, original, cookie.Properties, claims);
+            return renewal == null ? IdentityResult.Failed(users.ErrorDescriber.InvalidToken()) : reset;
+        });
+        if (result.Status == FactorChangeStatus.Applied && renewal != null)
+            await HttpContext.SignInAsync(renewal.AuthenticationScheme, renewal.Principal, renewal.Properties);
+        return result;
     }
 
     private static IResult? GetFactorError(FactorChangeResult result) => result switch
@@ -249,11 +273,11 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
         if (schemes == null || await schemes.GetSchemeAsync(IdentityConstants.ApplicationScheme) != null)
         {
             var cookie = await authService.AuthenticateAsync(HttpContext, IdentityConstants.ApplicationScheme);
-            if (cookie is not { Succeeded: true, Principal: not null })
+            if (!cookie.Succeeded)
                 return false;
 
-            var claims = services.GetRequiredService<AuthenticationClaimConfig>();
-            return IdentityMfaPolicy.SameAccount(IdentityMfaPolicy.AccountSubject(User, claims),
+            var claims = ClaimConfig;
+            return SubjectClaims.SameAccount(IdentityMfaPolicy.AccountSubject(User, claims),
                 IdentityMfaPolicy.AccountSubject(cookie.Principal, claims));
         }
 
@@ -272,20 +296,13 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
                 Description = "This store does not support atomic factor removal."
             });
 
-        var committed = false;
-        try
+        return await store.ApplyStagedAsync(user, async () =>
         {
             await store.SetAuthenticatorKeyAsync(user, userManager.GenerateNewAuthenticatorKey(), HttpContext.RequestAborted);
             await store.ReplaceCodesAsync(user, [], HttpContext.RequestAborted);
             HttpContext.RequestAborted.ThrowIfCancellationRequested();
-            var result = await userManager.SetTwoFactorEnabledAsync(user, false);
-            committed = result.Succeeded;
-            return result;
-        }
-        finally
-        {
-            if (!committed) store.DiscardChanges(user);
-        }
+            return await userManager.SetTwoFactorEnabledAsync(user, false);
+        });
     }
 
     [HttpGet(nameof(GetInfo))]
@@ -296,7 +313,7 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
     public virtual async Task<IResult> GetInfo()
     {
         var userManager = SignInManager.UserManager;
-        if (await GetAccountAsync(userManager) is not { } user)
+        if (await IdentityMfaPolicy.GetAccountAsync(userManager, User, ClaimConfig) is not { } user)
             return TypedResults.NotFound();
 
         return TypedResults.Ok(await IdentityApiHelper.CreateInfoResponseAsync(user, userManager));
@@ -316,65 +333,78 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
 
         var signInManager = SignInManager;
         var userManager = signInManager.UserManager;
-        if (await GetAccountAsync(userManager) is not { } user)
-        {
+        if (await IdentityMfaPolicy.GetAccountAsync(userManager, User, ClaimConfig) is not { } user)
             return TypedResults.NotFound();
-        }
 
-        if (!string.IsNullOrEmpty(infoRequest.NewEmail) && !IdentityApiHelper.IsValidAccountEmail(infoRequest.NewEmail, userManager.Options))
+        var email = string.IsNullOrEmpty(infoRequest.NewEmail) ? null : infoRequest.NewEmail;
+        var password = string.IsNullOrEmpty(infoRequest.NewPassword) ? null : infoRequest.NewPassword;
+        if (email != null && !IdentityApiHelper.IsValidAccountEmail(email, userManager.Options))
+            return IdentityApiHelper.CreateValidationProblem(IdentityResult.Failed(userManager.ErrorDescriber.InvalidEmail(email)));
+        if ((email != null || password != null) && await VerifyPasswordAsync(signInManager, user, infoRequest) is { } error)
+            return error;
+
+        using var reservation = email == null ? null : IdentityEmailDelivery.ReserveRegistration(HttpContext);
+        if (reservation?.Admission == IdentityEmailAdmission.QueueUnavailable)
+            return TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (email != null && (reservation!.Suppressed || !await CanSendEmailChangeAsync(email)))
+            email = null;
+
+        if (password != null)
         {
-            return IdentityApiHelper.CreateValidationProblem(IdentityResult.Failed(userManager.ErrorDescriber.InvalidEmail(infoRequest.NewEmail)));
-        }
-
-        var requestChange = false;
-        if (!string.IsNullOrEmpty(infoRequest.NewEmail))
-        {
-            if (IdentityEmailDelivery.ReserveCallerAdmission(HttpContext) == IdentityEmailAdmission.QueueUnavailable)
-                return TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable);
-            requestChange = await CanSendEmailChangeAsync(infoRequest.NewEmail);
-        }
-
-        if (!string.IsNullOrEmpty(infoRequest.NewPassword))
-        {
-            if (string.IsNullOrEmpty(infoRequest.OldPassword))
-            {
-                return IdentityApiHelper.CreateValidationProblem("OldPasswordRequired",
-                    "The old password is required to set a new password. If the old password is forgotten, use /resetPassword.");
-            }
-
-            var changePasswordResult = await userManager.ChangePasswordAsync(user, infoRequest.OldPassword, infoRequest.NewPassword);
-            if (!changePasswordResult.Succeeded)
-            {
-                return IdentityApiHelper.CreateValidationProblem(changePasswordResult);
-            }
+            var result = await userManager.ChangePasswordAsync(user, infoRequest.OldPassword!, password);
+            if (!result.Succeeded) return IdentityApiHelper.CreateValidationProblem(result);
             await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation,
                 "completed", "password_changed", LogLevel.Information, HttpContext);
         }
-
-        if (requestChange)
-            await QueueEmailChangeAsync(signInManager, user, infoRequest.NewEmail!);
+        if (email != null) await QueueEmailChangeAsync(signInManager, user, email);
 
         return TypedResults.Ok(await IdentityApiHelper.CreateInfoResponseAsync(user, userManager));
+    }
+
+    private async Task<ValidationProblem?> VerifyPasswordAsync(SignInManager<TUser> manager, TUser user, InfoRequest request)
+    {
+        if (string.IsNullOrEmpty(request.OldPassword))
+            return IdentityApiHelper.CreateValidationProblem("OldPasswordRequired", "Enter your current password to make this change.");
+        const int limit = IdentityPasswordRecovery.MaxNewPasswordLength;
+        if (request.OldPassword.Length > limit || request.NewPassword is { Length: > limit })
+            return IdentityApiHelper.CreateValidationProblem("PasswordTooLong", $"Passwords must be at most {limit} characters.");
+
+        // ChangePasswordAsync verifies the password but does not count failures toward lockout.
+        var verified = await manager.CheckPasswordSignInAsync(user, request.OldPassword, lockoutOnFailure: true);
+        if (verified.Succeeded) return null;
+        await manager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation, "rejected", "account_update_denied", LogLevel.Warning, HttpContext);
+        return IdentityApiHelper.CreateValidationProblem("PasswordMismatch", "Unable to verify your current password. Check it or try again later.");
     }
 
     private async Task QueueEmailChangeAsync(SignInManager<TUser> manager, TUser user, string address)
     {
         var users = manager.UserManager;
-        var queued = false;
+        var suppressed = false;
+        string? failure = null;
         try
         {
             var id = await users.GetUserIdAsync(user);
             var stamp = users.SupportsUserSecurityStamp ? await users.GetSecurityStampAsync(user) : null;
-            queued = HttpContext.RequestServices.GetRequiredService<RegistrationEmailQueue>()
-                .TryEnqueue<TUser>(HttpContext, address, EmailEndpoint, id, stamp);
+            var queue = HttpContext.RequestServices.GetRequiredService<RegistrationEmailQueue>();
+            if (!queue.TryEnqueue<TUser>(HttpContext, address, EmailEndpoint, id, stamp, out suppressed))
+                failure = "QueueRejected";
         }
-        catch (Exception) when (!HttpContext.RequestAborted.IsCancellationRequested)
+        catch (Exception ex) when (!HttpContext.RequestAborted.IsCancellationRequested)
         {
-            // A password change may already have committed. Record delivery failure independently.
+            // A password change may already have committed. Exception messages can contain the address.
+            failure = ex.GetType().Name;
+        }
+
+        if (failure != null)
+        {
+            RegistrationEmailQueue.LogAdmission(HttpContext, failure, failed: true);
+            await manager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation,
+                "failed", "email_change_dispatch_failed", LogLevel.Warning, HttpContext);
+            return;
         }
         await manager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation,
-            queued ? "initiated" : "failed", queued ? "email_change_requested" : "email_change_dispatch_failed",
-            queued ? LogLevel.Information : LogLevel.Warning, HttpContext);
+            suppressed ? "suppressed" : "initiated", suppressed ? "email_change_suppressed" : "email_change_requested",
+            LogLevel.Information, HttpContext);
     }
 
     protected virtual Task<bool> CanSendEmailChangeAsync(string address) => Task.FromResult(true);

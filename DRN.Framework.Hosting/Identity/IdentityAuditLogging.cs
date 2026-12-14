@@ -38,7 +38,9 @@ public static partial class IdentityManagerLogging
         {
             try
             {
-                userId = AuthAuditLogging.NormalizeUserId(signInManager.UserManager.GetUserId(principal));
+                var subject = IdentityMfaPolicy.AccountSubject(principal, AuditClaims(signInManager, context));
+                if (subject != null && signInManager.UserManager.GetUserId(principal) == subject.Value)
+                    userId = subject.Value;
             }
             catch (OperationCanceledException) when (IsRequestAborted(context))
             {
@@ -51,6 +53,18 @@ public static partial class IdentityManagerLogging
         }
         AuthAuditLogging.EmitAuditEvent(signInManager.Logger, userId, new ScopeEvent(eventId, outcome, reason), level,
             AuthAuditLogging.TryGetScopedLog(context), userIdUnavailable: lookupFailed);
+    }
+
+    private static AuthenticationClaimConfig AuditClaims<TUser>(SignInManager<TUser> manager, HttpContext? context) where TUser : class
+    {
+        if (manager is DrnSignInManager<TUser> drn) return drn.ClaimConfig;
+        if (context?.RequestServices?.GetService<AuthenticationClaimConfig>() is { } configured) return configured;
+
+        // Standalone Identity can select a native claim type without registering DRN mappings.
+        var type = manager.UserManager.Options.ClaimsIdentity.UserIdClaimType;
+        return type == ClaimTypes.NameIdentifier
+            ? AuthenticationClaimConfig.Default
+            : AuthenticationClaimConfig.Default with { Subject = new(type) };
     }
 
     /// <summary>Logs a correlated sign-in failure warning with user ID, stage, reason, and attempt count without credentials or PII.</summary>
@@ -89,7 +103,7 @@ public static partial class IdentityManagerLogging
         var reason = result switch
         {
             { RequiresTwoFactor: true } => "missing_second_factor",
-            _ when user == null && stage == "Password" => "unknown_account",
+            _ when user == null && stage == IdentityLoginDefaults.PrimaryFactorStage => "unknown_account",
             _ when user == null => "missing_two_factor_session",
             { IsNotAllowed: true } => "not_allowed",
             _ => "invalid_credentials"

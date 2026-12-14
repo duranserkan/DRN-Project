@@ -174,6 +174,8 @@ public sealed class SourceKnownNormalizationModelTests
         typeof(User).GetProperty(nameof(User.Id))!.PropertyType.Should().Be<long>();
         typeof(SampleUser).GetProperty(nameof(SampleUser.Id))!.PropertyType.Should().Be<string>();
         typeof(NexusUser).GetProperty(nameof(NexusUser.Id))!.PropertyType.Should().Be<string>();
+        Guid.TryParse(new SampleUser().Id, out _).Should().BeTrue();
+        Guid.TryParse(new NexusUser().Id, out _).Should().BeTrue();
     }
 
     [Fact]

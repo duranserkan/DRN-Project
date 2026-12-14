@@ -5,12 +5,14 @@ Not every version includes changes, features or bug fixes. This project can incr
 ### Breaking Changes
 
 - Requires .NET 11.
+- **Authenticator secrets.** `UnprotectAuthenticatorKey` now throws `CryptographicException` for unprefixed plaintext keys. Re-enroll users with existing plaintext authenticator keys before upgrading. `TotpUtils` rejects Base32 keys shorter than 16 decoded bytes. Use at least 128 bits of random key material.
+- **Scoped users.** JSON serialization omits raw claim groups and `ClaimsByType`. Diagnostics retain `Id`, redact names and email addresses including those in user summaries, and skip raw principals, identities, claims, `AmrClaim` and `RoleClaim`. Select the individual public fields your client needs.
 - **Diagnostic output.** SharedKernel checks classification at compile time. Scoped logs redact explicitly classified data and limit capture size. Classify or omit sensitive values in dynamic keys, free text and HTTP bodies. Runtime capture does not infer sensitivity from names.
 - **Log consumers.** `LogScoped` can emit several [correlated records](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Logging/Diagnostics/README.md#emission-and-reconstruction) for one scope. `ScopedLog.ToString()` returns one snapshot.
 
 ### New Features
 
-- **MFA.** `MfaClaimConfig` accepts multiple values and trusted issuers. Pass `issuedClaimValue` to select a value for local sign-in. `IIdentityMfaSecretProtector` protects keys and recovery codes per user. Keep `DrnAppFeatures:SeedKey` stable across processes.
+- **MFA.** `MfaClaimConfig` accepts multiple values and trusted issuers. Pass `issuedClaimValue` to select a value for local sign-in. `IIdentityMfaSecretProtector` protects keys and recovery codes per user. Configure `MfaProtectionKeys` and `ActiveMfaKeyId` for independent rotation. Standalone hosts using rotation must register the configured `DrnAppFeatures` alongside `IAppSecuritySettings`.
 - **Identity stores.** `IStagedIdentityStore<TUser>` commits account and token changes together. Implement `DiscardChanges` for failed or canceled writes. Implement `IIdentityAttemptStore<TUser>` for serialized verification, durable single-use authenticator codes and account-level attempt limits. Invoke each callback at most once and roll back on exceptions. Let sign-in and factor changes own the outer transaction. Preserve replay history when re-encrypting a secret.
 - **Diagnostics.** Use `AddDictionary` or `SanitizeDictionary` for classified entries and `DiagnosticCapturePolicy` for reviewed name exemptions. `DiagnosticLogging:RuleFile` and `RuleAssemblyName` enable catalog validation. Only Development allows `ScopedLog.GetLogs(redact: false)`.
 - **HTTP errors.** `ScopeContext.Problem` supplies public Problem Details defaults and throwing helpers. Flurl failures capture sanitized URLs and Linkerd headers. Call `AddLinkerdProxyDiagnostics` for handled responses.
@@ -21,13 +23,15 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### Changed
 
+- `MfaFor` and `ScopeContext.MFACompleted` use the scoped user's claim snapshot. Use `MfaPrincipal` to evaluate later changes to a principal.
 - Default limits rose from 1,000 to 2,500 tokens per minute before authentication and from 100 to 250 afterward.
 - Each scope retains one primary event and up to eight more. `OmittedEventCount` reports excess events. Event contents bypass redaction and byte limits.
 - Added MailKit 5.1.0 and `Microsoft.Extensions.Compliance.Redaction` 11.1.0.
 
 ### Bug Fixes
 
-- Configuration summaries hide the SMTP host, username and sender address when raw values are disabled.
+- Rebuild C# modules with the SharedKernel tooling so direct `AddServicesWithAttributes()` calls scan their own assembly even when the JIT inlines the module method.
+- Configuration summaries hide named MFA seeds, the SMTP host, username and sender address when raw values are disabled.
 - Invalid first-cursor errors report the supplied `FirstId`.
 - `MfaPrincipal.IsPhishingResistant` rejects a claim mapping that accepts every ordinary MFA value for the same claim type.
 

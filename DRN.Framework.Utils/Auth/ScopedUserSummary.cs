@@ -7,6 +7,7 @@ public class ScopedUserSummary : IScopedUserSummary
     [Sensitive(false, Justification = "Authentication outcome flag.")]
     public bool Authenticated { get; init; }
     public string? Id { get; init; }
+    [Personal]
     public string? Name { get; init; }
     [Personal]
     public string? Email { get; init; }
@@ -19,6 +20,7 @@ public interface IScopedUserSummary
     [Sensitive(false, Justification = "Authentication outcome flag.")]
     bool Authenticated { get; }
     public string? Id { get; }
+    [Personal]
     public string? Name { get; }
     [Personal]
     public string? Email { get; }

@@ -6,19 +6,22 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Middlewares;
 public class RequestBufferingStateTests
 {
     [Theory]
-    [DataInlineUnit(false)]
-    [DataInlineUnit(true)]
-    public async Task Credential_Bodies_Should_Be_Omitted_Even_When_Routing_Follows_Buffering(bool routeFirst)
+    [DataInlineUnit("application/x-www-form-urlencoded", false, false)]
+    [DataInlineUnit("application/x-www-form-urlencoded", true, false)]
+    [DataInlineUnit("application/json", false, true)]
+    [DataInlineUnit("application/json", true, false)]
+    public async Task Credential_Bodies_Should_Be_Omitted_Even_When_Routing_Follows_Buffering(
+        string contentType, bool routeFirst, bool expectedBuffered)
     {
         var context = new DefaultHttpContext();
         context.Request.Method = HttpMethods.Post;
-        context.Request.ContentType = "application/x-www-form-urlencoded";
-        context.Request.Body = new MemoryStream("code=probe"u8.ToArray());
+        context.Request.ContentType = contentType;
+        context.Request.Body = new MemoryStream(context.Request.HasFormContentType ? "code=probe"u8.ToArray() : """{"code":"probe"}"""u8.ToArray());
         context.Request.ContentLength = context.Request.Body.Length;
         var endpoint = new Endpoint(null, new EndpointMetadataCollection(new SensitiveRequestBodyAttribute()), "credential");
         if (routeFirst) context.SetEndpoint(endpoint);
         var state = RequestBufferingState.TryEnableBuffering(context, new DrnAppFeatures());
-        state.IsBuffered.Should().Be(!routeFirst);
+        state.IsBuffered.Should().Be(expectedBuffered);
         context.SetEndpoint(endpoint);
         (await RequestBufferingState.ReadBodyAsync(context)).Should().Be("[Request body omitted]");
     }

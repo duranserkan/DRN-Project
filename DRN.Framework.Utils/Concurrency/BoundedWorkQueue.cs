@@ -14,6 +14,24 @@ public sealed class BoundedWorkQueue<T>(int capacity)
     internal BoundedWorkQueue(int capacity, Action<T> onReleased) : this(capacity) => _onReleased = onReleased;
 
     internal int AvailableSlots => Volatile.Read(ref _available);
+    internal bool CanEnqueue => !Volatile.Read(ref _completed) && AvailableSlots > 0;
+
+    // A producer that must await a write before constructing the item keeps its slot across the await.
+    internal Reservation? TryReserve() => TryReserveSlot() ? new Reservation(this) : null;
+
+    internal sealed class Reservation(BoundedWorkQueue<T> queue) : IDisposable
+    {
+        private BoundedWorkQueue<T>? _owner = queue;
+
+        internal bool TryEnqueue(T item) =>
+            Interlocked.Exchange(ref _owner, null)?.TryWriteReserved(item, static value => value) == true;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _owner, null) is { } owner)
+                Interlocked.Increment(ref owner._available);
+        }
+    }
 
     /// <summary>Accepts an item immediately when a slot is available and the writer is open.</summary>
     public bool TryEnqueue(T item) => TryEnqueue(item, static value => value);
@@ -22,8 +40,11 @@ public sealed class BoundedWorkQueue<T>(int capacity)
     public bool TryEnqueue<TState>(TState state, Func<TState, T> createItem)
     {
         ArgumentNullException.ThrowIfNull(createItem);
-        if (Volatile.Read(ref _completed) || !TryReserveSlot()) return false;
+        return TryReserveSlot() && TryWriteReserved(state, createItem);
+    }
 
+    private bool TryWriteReserved<TState>(TState state, Func<TState, T> createItem)
+    {
         var accepted = false;
         try
         {
@@ -38,7 +59,8 @@ public sealed class BoundedWorkQueue<T>(int capacity)
 
     private bool TryReserveSlot()
     {
-        var available = Volatile.Read(ref _available);
+        if (Volatile.Read(ref _completed)) return false;
+        var available = AvailableSlots;
         while (available > 0)
         {
             var previous = Interlocked.CompareExchange(ref _available, available - 1, available);

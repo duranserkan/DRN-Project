@@ -6,6 +6,7 @@ using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Test.Integration.Helpers;
+using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Authentication.BearerToken;
 using Microsoft.AspNetCore.Identity.Data;
 
@@ -108,7 +109,7 @@ public abstract class AuthenticationHelper
         var mail = await endpoints.Inbox.GetMessageAsync(summary.Id);
         var body = XElement.Parse($"<body>{mail.Html}</body>");
         var link = new Uri(body.Descendants("a").Single().Attribute("href")!.Value);
-        using var confirmed = await client.GetAsync(link.PathAndQuery);
+        using var confirmed = await PageTestHelper.ConfirmEmailAsync(client, link.PathAndQuery);
         confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
         using var beforeSetup = await client.PostAsJsonAsync(endpoints.LoginUrl,
             new LoginRequest { Email = registration.Email, Password = credentials.Password });
@@ -118,12 +119,10 @@ public abstract class AuthenticationHelper
 
     internal static async Task SetPasswordFromInboxAsync(HttpClient client, MailpitInbox inbox, string resetUrl, TestUserCredentials credentials)
     {
-        var summary = await inbox.WaitForMessageAsync(item => item.Subject == "Reset your password" &&
+        var summary = await inbox.WaitForMessageAsync(item => item.Subject == "Set or reset your password" &&
             item.To.Any(recipient => recipient.Address == credentials.EmailAddress), TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         var message = await inbox.GetMessageAsync(summary.Id);
-        const string prefix = "Please reset your password using the following code: ";
-        message.Html.Should().StartWith(prefix);
-        var code = message.Html[prefix.Length..].Split('.')[0];
+        var code = XElement.Parse($"<body>{message.Html}</body>").Descendants("pre").Single().Value;
         using var reset = await client.PostAsJsonAsync(resetUrl, new ResetPasswordRequest
         {
             Email = credentials.EmailAddress, NewPassword = credentials.Password, ResetCode = code

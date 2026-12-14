@@ -41,7 +41,7 @@ public class MfaAuthorizationResultHandlerTests
         context.ServiceCollection.AddSingleton<ILogger<MfaEnforcingAuthorizationMiddlewareResultHandler>>(logger);
         context.ServiceCollection.AddAuthentication("Test")
             .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("Test", _ => { });
-        var user = scenario == "anonymous" ? new ClaimsPrincipal(new ClaimsIdentity()) : Principal("Test", "secret-user");
+        var user = scenario == "anonymous" ? new ClaimsPrincipal(new ClaimsIdentity()) : Principal("Test", "user-1");
         ((ClaimsIdentity)user.Identity!).AddClaim(new Claim("token", "secret-token"));
         if (scenario is "completed" or "policy-completed")
             ((ClaimsIdentity)user.Identity!).AddClaim(new Claim("amr", "mfa"));
@@ -57,9 +57,9 @@ public class MfaAuthorizationResultHandlerTests
             ? new AuthorizationPolicyBuilder("Test").AddRequirements(new MfaExemptRequirement()).Build()
             : new AuthorizationPolicyBuilder("Test").RequireAuthenticatedUser().Build();
         if (scenario == "scheme")
-            MfaPolicyProof.Set(http, [new ExemptionProof("Test", user)]);
+            MfaPolicyProof.SetSelected(http, [("Test", new ExemptionProof("Test", user))]);
         if (scenario == "unselected")
-            MfaPolicyProof.Set(http, [new ExemptionProof("Other", user)]);
+            MfaPolicyProof.SetSelected(http, [("Other", new ExemptionProof("Other", user))]);
         var options = scenario == "disabled" ? new AuthorizationOptions { DefaultPolicy = policy } : EnforcedOptions();
         var handler = new MfaEnforcingAuthorizationMiddlewareResultHandler(Options.Create(options), exemptionOptions: Exemptions("Test"));
         var result = scenario switch
@@ -86,6 +86,7 @@ public class MfaAuthorizationResultHandlerTests
         {
             logger.Events.Should().BeEmpty();
             scopedLog.Event.Should().BeNull();
+            scopedLog.GetLogs().Should().NotContainKey("IdentityAuditUserId");
             return;
         }
 
@@ -94,7 +95,15 @@ public class MfaAuthorizationResultHandlerTests
         logged.Id.Name.Should().Be(status == 401 ? "MfaAuthorizationChallenge"
             : status == 403 ? "MfaAuthorizationForbid" : "MfaAuthorizationExemption");
         logged.Level.Should().Be(LogLevel.Information);
-        logged.Fields.Keys.Should().BeEquivalentTo("EventOutcome", "EventReason", "TraceId", "CorrelationId", "{OriginalFormat}");
+        logged.Fields.Keys.Should().BeEquivalentTo("EventOutcome", "EventReason", "UserId", "Scheme", "Policy",
+            "TraceId", "CorrelationId", "{OriginalFormat}");
+        logged.Fields["UserId"].Should().Be(scenario == "anonymous" ? null : "user-1");
+        if (scenario == "anonymous")
+            scopedLog.GetLogs().Should().NotContainKey("IdentityAuditUserId");
+        else
+            scopedLog.GetLogs()["IdentityAuditUserId"].Should().Be("user-1");
+        logged.Fields["Scheme"].Should().Be(user.Identity!.AuthenticationType);
+        logged.Fields["Policy"].Should().BeNull();
         logged.Fields["EventReason"].Should().Be(reason);
         logged.Fields["EventOutcome"].Should().Be(status == 401 ? "challenge" : status == 403 ? "forbid" : "exemption");
         logged.Fields["TraceId"].Should().Be(activity.TraceId.ToString());
@@ -106,6 +115,44 @@ public class MfaAuthorizationResultHandlerTests
         scopedLog.EventReason.Should().Be(reason);
         scopedLog.TraceId.Should().Be(activity.TraceId.ToString());
         scopedLog.Event!.ToString().Should().NotContain("secret-");
+    }
+
+    [Theory]
+    [DataInlineUnit("account-1", true)]
+    [DataInlineUnit("account-2", false)]
+    public async Task Mfa_Scope_Should_Use_Only_An_Agreed_Account_Even_Without_An_Audit_Logger(string otherId, bool agreed)
+    {
+        var claims = new AuthenticationClaimConfig { Subject = new("uid") };
+        var user = new ScopedUser(claims);
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        var services = new ServiceCollection();
+        services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        services.AddSingleton<IScopedUser>(user);
+        services.AddAuthentication("Test")
+            .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("Test", _ => { });
+        await using var provider = services.BuildServiceProvider();
+        var http = new DefaultHttpContext
+        {
+            RequestServices = provider,
+            User = new ClaimsPrincipal([
+                new ClaimsIdentity([new Claim("uid", "untrusted")]),
+                new ClaimsIdentity([new Claim("uid", "account-1")], "Test"),
+                new ClaimsIdentity([new Claim("uid", otherId)], "Other")
+            ])
+        };
+        http.Features.Set<IScopedLog>(log);
+        var options = EnforcedOptions();
+        var handler = new MfaEnforcingAuthorizationMiddlewareResultHandler(Options.Create(options), claims);
+
+        await handler.HandleAsync(_ => Task.CompletedTask, http, options.DefaultPolicy, PolicyAuthorizationResult.Forbid());
+
+        user.Id.Should().Be("account-1");
+        if (agreed)
+            log.GetLogs()["IdentityAuditUserId"].Should().Be("account-1");
+        else
+            log.GetLogs().Should().NotContainKey("IdentityAuditUserId");
+        log.ToString().Should().NotContain("untrusted");
     }
 
     [Theory]
@@ -217,7 +264,7 @@ public class MfaAuthorizationResultHandlerTests
             new Claim(ClaimTypes.NameIdentifier, subject), new Claim("transformed", "true")
         ], scheme));
         var http = new DefaultHttpContext { RequestServices = ScopeContext.Services, User = transformed };
-        MfaPolicyProof.Set(http, [new ExemptionProof(scheme, exempt)]);
+        MfaPolicyProof.SetSelected(http, [(scheme, new ExemptionProof(scheme, exempt))]);
         var policy = new AuthorizationPolicyBuilder(scheme).RequireAuthenticatedUser().Build();
         var handler = new MfaEnforcingAuthorizationMiddlewareResultHandler(
             Options.Create(EnforcedOptions()), exemptionOptions: Exemptions(scheme));
@@ -242,7 +289,7 @@ public class MfaAuthorizationResultHandlerTests
         scopedUser.SetExemption(scheme, principal);
         ScopeContext.InitializeForTest(context, scopedUser: scopedUser);
         var http = new DefaultHttpContext { RequestServices = ScopeContext.Services, User = principal };
-        MfaPolicyProof.Set(http, [new ExemptionProof(scheme, principal)]);
+        MfaPolicyProof.SetSelected(http, [(scheme, new ExemptionProof(scheme, principal))]);
         var policy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
         var handler = new MfaEnforcingAuthorizationMiddlewareResultHandler(
             Options.Create(EnforcedOptions()), exemptionOptions: Exemptions(scheme));

@@ -122,6 +122,7 @@ internal static class ConfigurationDebugValueRedactor
         "credentials",
         "keys",
         "mackeys",
+        "mfaprotectionkeys",
         "privatekeys",
         "secret",
         "secretkeys",

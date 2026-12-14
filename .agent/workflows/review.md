@@ -49,6 +49,8 @@ Resolve contradictions with TRIZ, then apply Security -> Correctness -> Clarity 
 
 Check rendering conditions and refactors against [basic-code-review](../skills/basic-code-review/SKILL.md#architecture-checks).
 
+For classification and logging changes, check [identifier traceability](../../AGENTS.md#identifier-traceability). Report unjustified redaction and unverified account attribution alongside data leaks.
+
 Verify [explicit approval for downgrades and convention exceptions](../skills/basic-code-review/SKILL.md#diagnostic-suppressions) before returning a passing verdict.
 
 For changed CLI inputs, apply the [path and child-process checks](../skills/basic-security-checklist/SKILL.md#cli-paths-and-child-process-arguments). For input-controlled redirects, apply the [destination checks](../skills/basic-security-checklist/SKILL.md#redirect-destinations). Review test setup against [fixture constraints](../skills/basic-code-review/SKILL.md#test-coverage-expectations) before accepting coverage claims.

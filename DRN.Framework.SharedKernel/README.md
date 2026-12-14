@@ -186,6 +186,8 @@ Entity and aggregate base constructors accept an optional internal `long id = 0`
 
 The [diagnostic reference](CONVENTION-DIAGNOSTICS.md) groups all analyzer and generator rules by requirement and lists their severity settings.
 
+The C# build targets append `DRN.Framework.Utils.DependencyInjection.Generated` to `InterceptorsNamespaces`. This lets the SharedKernel source generator bind direct `AddServicesWithAttributes()` calls to the assembly containing the call. See [attribute-based registration](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/README.md#attribute-based-registration) for rebuild guidance and fallback behavior.
+
 Declare legacy subdomain names once with `DrnSubdomainAlias` in shared `Directory.Build.props`. DRNSTRUCTURE009 checks handwritten types in Contract, Domain, Application services, Infra persistence and Hosted controllers. [Alias configuration and severity](CONVENTION-DIAGNOSTICS.md#drnstructure009-use-the-canonical-subdomain-name)
 
 DRNDTO004 places entity-owned requests and responses beside their DTO. Declare `DrnContractMessage` in the Contract project when a message has a different name or is shared across entities. [Message ownership examples](CONVENTION-DIAGNOSTICS.md#entity-dtos-and-public-contracts)
@@ -196,7 +198,8 @@ Applications target .NET 11. Analyzers and code fixes require a .NET 10 or newer
 
 SharedKernel checks public readable instance properties, excluding indexers, even when the model is never logged. The checks also apply to projects that reference SharedKernel transitively.
 
-- Mark matching properties with `[Personal]` or `[Sensitive]`. Move matching anonymous properties to a named class or record. `[IgnoreLog]` does not waive classification.
+- Keep opaque operational IDs traceable. For example, diagnostic capture can retain both `SourceKnownEntity.Id` and `EntityId` while JSON exposes only the GUID as `Id`. Document the risk before protecting an identifier, such as a session secret that grants access.
+- Review catalog matches and mark protected properties with `[Personal]` or `[Sensitive]`. Move matching anonymous properties to a named class or record. `[IgnoreLog]` does not waive classification.
 - Classify dictionary entries with `AddDictionary` or `SanitizeDictionary`. Redact or omit sensitive values before passing them to `ILogger`. Runtime capture cannot infer sensitivity from names, including dynamic keys.
 - For a reviewed false positive, use `[Sensitive(false)]` on the property or an exact `DiagnosticNameExemption` comment above the capture. Neither overrides a positive classification or a configured sensitive path.
 

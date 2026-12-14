@@ -1,7 +1,7 @@
 ---
 name: basic-code-review
 description: Use when reviewing code changes, pull requests, staged diffs, or self-reviewing work for security, correctness, clarity, simplicity, performance, breaking changes, and missing verification.
-last-updated: 2026-12-04
+last-updated: 2026-12-13
 difficulty: intermediate
 ---
 
@@ -36,6 +36,7 @@ Resolve contradictions with TRIZ first. Then evaluate every change in order:
 
 - No dependency points from stable/core layers to volatile infrastructure layers unless the repository architecture explicitly allows it.
 - External contracts do not leak persistence internals, framework-only types, or private identifiers.
+- Flag unnecessary identifier redaction under [identifier traceability](../../../AGENTS.md#identifier-traceability). Trace proposed classifications through inherited contracts, projections and nested logs. Verify each exception against its documented evidence.
 - DTOs, API models, and persistence entities stay separated when the repository uses that boundary.
 - New abstractions remove real complexity or match an established local pattern.
 - Apply the [refactoring guidance](../basic-agentic-development/SKILL.md#refactoring-for-clarity): names should expose intent, and extraction must preserve behavior. Static inspection supports equivalence but does not establish runtime or visual correctness.

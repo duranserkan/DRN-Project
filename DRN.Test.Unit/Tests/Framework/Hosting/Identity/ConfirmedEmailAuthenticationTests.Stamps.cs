@@ -15,6 +15,67 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 public partial class ConfirmedEmailAuthenticationTests
 {
     [Theory]
+    [DataInlineUnit(false, false)]
+    [DataInlineUnit(true, false)]
+    [DataInlineUnit(false, true)]
+    [DataInlineUnit(true, true)]
+    public async Task Sliding_Renewal_Should_Require_The_Original_Session_Start(bool legacy, bool validateEmail)
+    {
+        var clock = new TestTimeProvider(DateTimeOffset.UtcNow);
+        var scheme = IdentityConstants.ApplicationScheme;
+        var user = new IdentityUser { Id = "user" };
+        var store = Substitute.For<IUserEmailStore<IdentityUser>>();
+        store.FindByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        store.GetEmailConfirmedAsync(user, Arg.Any<CancellationToken>()).Returns(true);
+        var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<IdentityUser>>(store);
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddIdentityApiEndpoints<IdentityUser>();
+        services.AddSingleton(Substitute.For<ISecurityStampValidator>());
+        if (validateEmail) services.AddConfirmedEmailAuthentication<IdentityUser>();
+        services.AddDrnIdentityMfaPolicies();
+        services.ConfigureApplicationCookie(options =>
+        {
+            options.TimeProvider = clock;
+            options.ExpireTimeSpan = TimeSpan.FromHours(24);
+            options.SlidingExpiration = true;
+        });
+        await using var provider = services.BuildServiceProvider();
+        using var issue = provider.CreateScope();
+        var initial = new DefaultHttpContext { RequestServices = issue.ServiceProvider };
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id)], scheme));
+        await initial.SignInAsync(scheme, principal);
+        var cookie = SetCookieHeaderValue.Parse(initial.Response.Headers.SetCookie.Single()!);
+        var header = $"{cookie.Name}={cookie.Value}";
+        if (legacy)
+        {
+            var options = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme);
+            var properties = new AuthenticationProperties { IssuedUtc = clock.UtcNow, ExpiresUtc = clock.UtcNow.AddHours(24) };
+            header = $"{cookie.Name}={options.TicketDataFormat.Protect(new AuthenticationTicket(principal, properties, scheme))}";
+        }
+
+        clock.Advance(TimeSpan.FromHours(13));
+        using var renewal = provider.CreateScope();
+        var (http, response) = CreateStartableHttpContext(renewal.ServiceProvider);
+        http.Request.Headers.Cookie = header;
+        (await http.AuthenticateAsync(scheme)).Succeeded.Should().Be(!legacy);
+        await response.StartAsync();
+        if (legacy)
+        {
+            http.Response.Headers.SetCookie.Should().BeEmpty();
+            return;
+        }
+
+        var renewed = SetCookieHeaderValue.Parse(http.Response.Headers.SetCookie.Single()!);
+        clock.Advance(TimeSpan.FromHours(11));
+        using var expired = provider.CreateScope();
+        var (last, lastResponse) = CreateStartableHttpContext(expired.ServiceProvider);
+        last.Request.Headers.Cookie = $"{renewed.Name}={renewed.Value}";
+        (await last.AuthenticateAsync(scheme)).Succeeded.Should().BeFalse();
+        await lastResponse.StartAsync();
+        last.Response.Headers.SetCookie.Should().BeEmpty();
+    }
+
+    [Theory]
     [DataInlineUnit(true, false)]
     [DataInlineUnit(false, false)]
     [DataInlineUnit(true, true)]
@@ -61,6 +122,7 @@ public partial class ConfirmedEmailAuthenticationTests
         {
             AllowRefresh = false, IssuedUtc = issued, ExpiresUtc = issued.AddMinutes(5)
         }, scheme);
+        IdentityApplicationCookieEvents.RecordSessionStart(ticket.Properties, TimeProvider.System);
         http.Request.Headers.Cookie = $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}";
 
         if (hostFails)
@@ -123,6 +185,7 @@ public partial class ConfirmedEmailAuthenticationTests
             new Claim(ClaimTypes.NameIdentifier, "user"), new Claim(ClaimTypes.AuthenticationMethod, state)
         ], scheme.Name);
         var properties = new AuthenticationProperties { AllowRefresh = false, ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(5) };
+        IdentityApplicationCookieEvents.RecordSessionStart(properties, TimeProvider.System);
         var deadline = properties.ExpiresUtc;
         var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), properties, scheme.Name);
         var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
@@ -160,14 +223,12 @@ public partial class ConfirmedEmailAuthenticationTests
         services.AddSingleton(validator);
         var hostValidations = 0;
         var dropRestriction = false;
-        var sawIssuedCookie = false;
         services.AddScoped(_ => new CookieAuthenticationEvents
         {
             OnValidatePrincipal = async context =>
             {
                 hostValidations++;
                 await SecurityStampValidator.ValidatePrincipalAsync(context);
-                sawIssuedCookie = context.HttpContext.Features.Get<IssuedCookie<IdentityUser>>() != null;
                 if (dropRestriction)
                     context.ReplacePrincipal(new ClaimsPrincipal(new ClaimsIdentity(
                         [new Claim(ClaimTypes.NameIdentifier, "user")], context.Scheme.Name)));
@@ -191,12 +252,12 @@ public partial class ConfirmedEmailAuthenticationTests
         foreach (var (restricted, replace) in new[] { (true, false), (false, false), (true, true) })
         {
             dropRestriction = replace;
-            sawIssuedCookie = false;
             var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
             var identity = new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "user")], scheme.Name);
             if (restricted) identity.AddClaim(new Claim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaInProgress));
             var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity),
                 new AuthenticationProperties { AllowRefresh = false, IssuedUtc = DateTimeOffset.UtcNow }, scheme.Name);
+            IdentityApplicationCookieEvents.RecordSessionStart(ticket.Properties, TimeProvider.System);
             var validation = new CookieValidatePrincipalContext(http, scheme, options, ticket);
 
             await options.Events.ValidatePrincipal(validation);
@@ -204,10 +265,10 @@ public partial class ConfirmedEmailAuthenticationTests
             await validator.Received(1).ValidateAsync(validation);
             (validation.Principal == null).Should().Be(replace);
             validation.ShouldRenew.Should().Be(!restricted);
-            sawIssuedCookie.Should().Be(confirmedEmailRegistration != "mfa-only");
-            http.Features.Get<IssuedCookie<IdentityUser>>().Should().BeNull();
         }
         hostValidations.Should().Be(3);
+        await store.Received(confirmedEmailRegistration == "mfa-only" ? 0 : 2)
+            .GetEmailConfirmedAsync(Arg.Any<IdentityUser>(), Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -245,6 +306,7 @@ public partial class ConfirmedEmailAuthenticationTests
         for (var i = 0; i < 2; i++)
         {
             var ticket = new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity(scheme.Name)), scheme.Name);
+            IdentityApplicationCookieEvents.RecordSessionStart(ticket.Properties, TimeProvider.System);
             var validation = new CookieValidatePrincipalContext(http, scheme, options, ticket);
 
             await options.Events.ValidatePrincipal(validation);

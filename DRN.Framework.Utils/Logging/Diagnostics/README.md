@@ -16,9 +16,15 @@ In Development, `GetLogs(redact: false)` returns an unredacted view. Other envir
 
 ## Declare sensitive data
 
+Keep verified opaque account, tenant, entity and correlation IDs visible for troubleshooting. Classify values that contain personal data or grant access. Preserve stricter contracts and classifications. Document the reason for each exception. A catalog match prompts review. Neither a GUID format nor an `Id` suffix establishes that a value is safe to log.
+
+For example, the account ID below identifies a record. Possession of the session ID grants access.
+
 ```csharp
 public sealed class VerifyRequest
 {
+    public Guid AccountId { get; init; }
+    [Sensitive] public string SessionId { get; init; } = string.Empty;
     [Sensitive] public string Code { get; init; } = string.Empty;
     [Personal] public string Email { get; init; } = string.Empty;
     [Sensitive(false, Justification = "Recovery availability flag.")]
@@ -29,6 +35,8 @@ public sealed class VerifyRequest
 Import `DRN.Framework.SharedKernel.Attributes`. Apply classifications to a type or captured property. Runtime redaction emits `[redacted]`. Public fields are omitted, including annotated fields. Scoped capture evaluates classified getters once and retains classification metadata. Reads do not reexecute getters. Direct sanitization skips classified getters. Both paths skip `[IgnoreLog]` getters. Passing `model.Password` directly evaluates the getter before capture and loses its property metadata.
 
 Positive classifications on inherited members, mapped interfaces, declared types, and runtime value types remain authoritative. An unrelated explicit interface implementation does not classify a same-named public property. `AddDrnUtils` registers `DiagnosticRedactor` for Sensitive, Personal, and their combined classification set through `IRedactorProvider`.
+
+Check both flat and nested projections in `GetLogs()`. Keep public JSON restrictions such as `[JsonIgnore]` in place. Diagnostic visibility grants no access to the resource.
 
 ### Compile-time classification
 

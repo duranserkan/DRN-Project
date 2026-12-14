@@ -199,9 +199,10 @@ public class MfaMiddlewareTests
             RequestServices = ScopeContext.Services, User = cookiePrincipal, Request = { Path = "/app/dashboard" }
         };
         SelectPolicy(http, "CustomApiKey");
-        MfaPolicyProof.Set(http, selectedPrincipalIsExempt
-            ? [new ExemptionProof("CustomApiKey", selectedPrincipal)]
-            : [new ExemptionProof("Cookies", cookiePrincipal)]);
+        var proof = selectedPrincipalIsExempt
+            ? new ExemptionProof("CustomApiKey", selectedPrincipal)
+            : new ExemptionProof("Cookies", cookiePrincipal);
+        MfaPolicyProof.SetSelected(http, [(proof.Scheme, proof)]);
         var nextCalled = false;
         var middleware = new MfaRedirectionMiddleware(_ =>
         {

@@ -35,8 +35,12 @@ public partial class FactorManagementTests
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var database = first.ServiceProvider.GetRequiredService<SampleIdentityContext>().Database;
         var result = await store.ExecuteAttemptAsync(user, async () =>
         {
+            var lockTimeout = await database.SqlQuery<int>(
+                $"SELECT setting::int AS \"Value\" FROM pg_settings WHERE name = 'lock_timeout'").SingleAsync(timeout.Token);
+            lockTimeout.Should().BeInRange(1, 2000);
             var nested = () => store.ExecuteAttemptAsync(other, () => Task.FromResult(true), timeout.Token);
             await nested.Should().ThrowAsync<InvalidOperationException>();
             return await otherStore.ExecuteAttemptAsync(other, () => peers.AccessFailedAsync(other), timeout.Token);

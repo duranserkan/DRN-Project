@@ -166,11 +166,19 @@ public partial class DrnSignInManagerTests
         using var fixture = new SignInFixture(config);
         fixture.FactoryIdentity.AddClaim(new Claim(type, value));
         fixture.FactoryIdentity.AddClaim(new Claim("amr", "mfa"));
+        var previous = new ClaimsPrincipal(new ClaimsIdentity([new Claim("uid", "previous")], "previous"));
+        fixture.Http.User = previous;
+        fixture.ScopedUser.SetUser(previous);
+        fixture.ScopedUser.SetExemption("previous", previous);
 
         await fixture.Manager.SignInWithClaimsAsync(fixture.User, false,
             suppliesMfaClaim ? [new Claim("amr", "mfa")] : [new Claim("amr", "pwd")]);
 
         MfaPrincipal.IsCompleted(fixture.Http.User, config).Should().Be(suppliesMfaClaim);
+        fixture.ScopedUser.Principal.Should().BeSameAs(fixture.Http.User);
+        fixture.ScopedUser.Id.Should().Be(fixture.User.Id);
+        fixture.ScopedUser.HasExemptionScheme.Should().BeFalse();
+        MfaPrincipal.IsCompleted(fixture.ScopedUser, config, out _).Should().Be(suppliesMfaClaim);
         fixture.Manager.VerifiedSignIns.Should().Be(0);
         fixture.Http.User.HasClaim(type, value).Should().Be(suppliesMfaClaim);
         fixture.FactoryIdentity.HasClaim(type, value).Should().BeTrue();
@@ -180,6 +188,9 @@ public partial class DrnSignInManagerTests
     public async Task SignOutAsync_Should_Reset_HttpContext_User_And_ScopedUser_To_Anonymous()
     {
         using var fixture = new SignInFixture(AuthenticationClaimConfig.Default);
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        fixture.Http.Features.Set<IScopedLog>(log);
         var authenticated = new ClaimsPrincipal(new ClaimsIdentity(
         [
             new Claim(ClaimTypes.NameIdentifier, fixture.User.Id),
@@ -198,6 +209,10 @@ public partial class DrnSignInManagerTests
         fixture.ScopedUser.Authenticated.Should().BeFalse();
         fixture.ScopedUser.Id.Should().BeNull();
         fixture.ScopedUser.Principal.Should().BeSameAs(fixture.Http.User);
+        log.EventId.Should().Be(HostingLogEvents.IdentityRevocation.Id);
+        log.EventOutcome.Should().Be("completed");
+        log.EventReason.Should().Be("sign_out");
+        log.GetLogs()["IdentityAuditUserId"].Should().Be(fixture.User.Id);
     }
 
     [Theory]
@@ -253,6 +268,8 @@ public partial class DrnSignInManagerTests
             renewed.FindFirst("completed")!.Properties["evidence"].Should().Be("original");
         renewed.FindFirst("auth_time")!.Value.Should().Be("1700000000");
         MfaPrincipal.IsCompleted(renewed, config).Should().Be(scenario != "different-marker");
+        fixture.ScopedUser.Principal.Should().BeSameAs(fixture.Http.User);
+        MfaPrincipal.IsCompleted(fixture.ScopedUser, config, out _).Should().Be(scenario != "different-marker");
         source.FindFirst("auth_time")!.Value.Should().Be("1700000000");
     }
 

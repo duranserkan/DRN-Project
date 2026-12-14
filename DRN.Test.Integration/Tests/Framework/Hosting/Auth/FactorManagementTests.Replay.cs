@@ -79,6 +79,7 @@ public partial class FactorManagementTests
         ((await persisted.GetAuthenticatorKeyAsync(current)) == key).Should().BeTrue();
         (await persisted.RedeemTwoFactorRecoveryCodeAsync(current, saved)).Succeeded.Should().BeTrue();
         (await persisted.VerifyTwoFactorTokenAsync(current, provider, proof)).Should().BeTrue();
+        current.AccessFailedCount.Should().Be(2, "a direct token check does not complete sign-in");
         (await persisted.VerifyTwoFactorTokenAsync(current, provider, proof)).Should().BeFalse();
     }
 
@@ -234,7 +235,7 @@ public partial class FactorManagementTests
     [Theory]
     [DataInline(false, " ")]
     [DataInline(true, "-")]
-    public async Task Reprotecting_A_Legacy_Key_Should_Preserve_Spent_Steps_Until_Rotation(
+    public async Task Reprotecting_The_Same_Key_Should_Preserve_Spent_Steps_Until_Rotation(
         DrnTestContext context, bool roleless, string separator)
     {
         var clock = CreateClock();
@@ -243,16 +244,17 @@ public partial class FactorManagementTests
         var users = first.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
         var (user, _, _) = await PageTestHelper.CreateMfaUserAsync(users);
         var store = (IUserAuthenticatorKeyStore<SampleUser>)first.ServiceProvider.GetRequiredService<IUserStore<SampleUser>>();
-        var legacy = Base32Encoding.Encode(RandomNumberGenerator.GetBytes(21));
+        var originalKey = Base32Encoding.Encode(RandomNumberGenerator.GetBytes(21));
         const string loginProvider = DrnProtectedUserStoreHelper.InternalLoginProvider;
-        (await users.SetAuthenticationTokenAsync(user, loginProvider, "AuthenticatorKey", legacy)).Succeeded.Should().BeTrue();
-        var code = TotpUtils.GenerateTotpCode(legacy, clock.UtcNow);
+        await store.SetAuthenticatorKeyAsync(user, originalKey, TestContext.Current.CancellationToken);
+        (await users.UpdateAsync(user)).Succeeded.Should().BeTrue();
+        var code = TotpUtils.GenerateTotpCode(originalKey, clock.UtcNow);
         var provider = users.Options.Tokens.AuthenticatorTokenProvider;
         (await users.VerifyTwoFactorTokenAsync(user, provider, code.Insert(3, separator))).Should().BeTrue();
         var marker = await users.GetAuthenticationTokenAsync(user, AuthenticatorReplay.Provider, AuthenticatorReplay.Name);
         marker.Should().NotBeNullOrEmpty();
 
-        var equivalent = legacy.TrimEnd('=').ToLowerInvariant();
+        var equivalent = originalKey.TrimEnd('=').ToLowerInvariant();
         await store.SetAuthenticatorKeyAsync(user, equivalent, TestContext.Current.CancellationToken);
         (await users.UpdateAsync(user)).Succeeded.Should().BeTrue();
         using var verify = services.CreateScope();
@@ -264,15 +266,14 @@ public partial class FactorManagementTests
         ((await persisted.GetAuthenticatorKeyAsync(account)) == equivalent).Should().BeTrue();
         (await persisted.GetAuthenticationTokenAsync(account, AuthenticatorReplay.Provider, AuthenticatorReplay.Name)).Should().Be(marker);
 
-        // Compare against a protected key as well as a legacy plaintext key.
         var protectedStore = (IUserAuthenticatorKeyStore<SampleUser>)verify.ServiceProvider.GetRequiredService<IUserStore<SampleUser>>();
-        await protectedStore.SetAuthenticatorKeyAsync(account, legacy, TestContext.Current.CancellationToken);
+        await protectedStore.SetAuthenticatorKeyAsync(account, originalKey, TestContext.Current.CancellationToken);
         (await persisted.UpdateAsync(account)).Succeeded.Should().BeTrue();
         (await persisted.VerifyTwoFactorTokenAsync(account, provider, code)).Should().BeFalse();
         account.AccessFailedCount.Should().Be(1);
         var reprotected = await persisted.GetAuthenticationTokenAsync(account, loginProvider, "AuthenticatorKey");
         protector.IsProtectedAuthenticatorKey(reprotected).Should().BeTrue();
-        ((await persisted.GetAuthenticatorKeyAsync(account)) == legacy).Should().BeTrue();
+        ((await persisted.GetAuthenticatorKeyAsync(account)) == originalKey).Should().BeTrue();
         (await persisted.GetAuthenticationTokenAsync(account, AuthenticatorReplay.Provider, AuthenticatorReplay.Name)).Should().Be(marker);
 
         (await persisted.ResetAuthenticatorKeyAsync(account)).Succeeded.Should().BeTrue();
@@ -281,7 +282,7 @@ public partial class FactorManagementTests
         var current = (await after.FindByIdAsync(user.Id))!;
         (await after.GetAuthenticationTokenAsync(current, AuthenticatorReplay.Provider, AuthenticatorReplay.Name)).Should().BeNull();
         var replacement = (await after.GetAuthenticatorKeyAsync(current))!;
-        (replacement == legacy).Should().BeFalse();
+        (replacement == originalKey).Should().BeFalse();
         (await after.VerifyTwoFactorTokenAsync(current, provider, TotpUtils.GenerateTotpCode(replacement, clock.UtcNow))).Should().BeTrue();
     }
 

@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Consent;
@@ -192,8 +191,8 @@ internal static class DrnSecurityConfigurator
         {
             var current = context.CurrentPrincipal
                           ?? throw new System.Security.SecurityException("Cannot renew without an original principal.");
-            // ClaimsPrincipal.Clone shares identities; snapshot their claims before consumer callbacks can mutate them.
-            var original = new ClaimsPrincipal(current.Identities.Select(identity => identity.Clone()));
+            // Host callbacks and principal factories can share or mutate identities.
+            var original = MfaClaimPreservation.CopyPrincipal(current);
             if (previous != null)
                 await previous(context);
             if (context.NewPrincipal is not { } renewed || !MfaClaimPreservation.Preserve(original, renewed, claims))

@@ -39,7 +39,7 @@ public class AppSettingsExtensionsTests
         var settings = Substitute.For<IAppSettings>();
         var getName = () => settings.GetCookieName(purpose);
 
-        getName.Should().ThrowExactly<ArgumentException>().WithParameterName("purpose");
+        getName.Should().ThrowExactly<ArgumentException>().WithParameterName(nameof(purpose));
         settings.DidNotReceive().GetAppSpecificName(Arg.Any<string>());
     }
 

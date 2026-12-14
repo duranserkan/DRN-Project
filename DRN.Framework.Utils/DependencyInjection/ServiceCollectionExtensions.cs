@@ -11,8 +11,12 @@ public static class ServiceCollectionExtensions
     private static readonly ConditionalWeakTable<Assembly, AssemblyScanMetadata> AssemblyScanMetadataCache = [];
 
     /// <summary>
-    /// Scans implementations with LifetimeAttributes in the calling assembly and adds them to the service collection.
+    /// Registers attributed services from the assembly containing the call.
     /// </summary>
+    /// <remarks>
+    /// The SharedKernel generator binds direct C# calls at compile time. Other calls use runtime
+    /// caller detection, which inlining can affect. Pass an explicit assembly to select a fixed target.
+    /// </remarks>
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static DrnServiceContainer AddServicesWithAttributes(this IServiceCollection sc)
         => sc.AddServicesWithAttributes(Assembly.GetCallingAssembly());
@@ -33,6 +37,8 @@ public static class ServiceCollectionExtensions
 
     private static DrnServiceContainer CreateDrnServiceContainer(Assembly assembly)
     {
+        // TODO: Use generated registrations when available and keep this scan for assemblies without them.
+        // Preserve diagnostic classification for all types, including those that are never registered as services.
         var metadata = AssemblyScanMetadataCache.GetValue(assembly, static scannedAssembly =>
         {
             var types = scannedAssembly.GetTypes();

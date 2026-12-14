@@ -197,7 +197,13 @@ For DRN Hosting rate limiting, use `HybridCache` to cache tenant plan, feature f
 
 ### Attribute-Based Registration
 
-`AddServicesWithAttributes()` scans the calling assembly by default. Pass an `Assembly` argument to scan another assembly. Lifetime discovery includes visible, concrete classes. Attribute definitions are in [LifetimeAttribute.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/DependencyInjection/Attributes/LifetimeAttribute.cs).
+Call `services.AddServicesWithAttributes()` in the module that owns the services. Rebuild each C# module with the SharedKernel analyzer and build targets to bind direct calls to that module's assembly at compile time. The scan stays in the module even when the JIT inlines its registration method.
+
+Method group delegates, calls emitted by other source generators and builds without the SharedKernel tooling use [runtime caller detection](https://learn.microsoft.com/en-us/dotnet/api/system.reflection.assembly.getcallingassembly#remarks). Inlining can change the detected caller. Pass an explicit assembly for a fixed target in those cases or to scan another assembly.
+
+Service discovery still uses [`Assembly.GetTypes()`](https://learn.microsoft.com/en-us/dotnet/api/system.reflection.assembly.gettypes). For trimmed and Native AOT deployments, the generator alone does not preserve the types or constructors that registration needs.
+
+Lifetime discovery includes visible, concrete classes. Attribute definitions are in [LifetimeAttribute.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/DependencyInjection/Attributes/LifetimeAttribute.cs).
 
 | Attribute | Lifetime | Usage |
 |-----------|----------|-------|
@@ -477,7 +483,9 @@ Changing `SeedKey` changes app-specific names, rate-limit keyed hashes, MFA secr
 |----------|------|---------|-------------|
 | `ApplicationStartedBy` | `string?` | `null` | Identifies which test started the application (set automatically by `DrnTestContext`). |
 | `SeedData` | `bool` | `false` | Application-defined seeding flag. The framework does not use it to enable or suppress EF seed hooks; custom seed code must inspect it explicitly. |
-| `SeedKey` | `string` | `"Peace at home!…"` | Secret key for seed operations. Enforced `[SecureKey(MinLength = 58)]`. Built-in default is permitted only in `Development`; sample key is permitted only during test execution. |
+| `SeedKey` | `string` | `"Peace at home!…"` | Secret key for seed operations. Enforced `[SecureKey(MinLength = 58)]`. The built-in default is for Development only. The sample key is for tests only. |
+| `MfaProtectionKeys` | `Dictionary<string, string>` | Empty | Private seeds for [MFA key rotation](#mfa-secret-protection-iidentitymfasecretprotector). Default diagnostic summaries redact all entries. |
+| `ActiveMfaKeyId` | `string?` | `null` | Key ID for new MFA credentials. Omit to use `SeedKey`. |
 | `InternalRequestHttpVersion` | `string` | `"1.1"` | HTTP version used by `IInternalRequest`. |
 | `InternalRequestProtocol` | `string` | `"http"` | Protocol scheme used by `IInternalRequest` (e.g., `http`, `https`). |
 | `UseMonotonicDateTimeProvider` | `bool` | `false` | Reserved experimental flag for monotonic time-provider behavior data; it is not wired as a provider switch. |
@@ -485,7 +493,7 @@ Changing `SeedKey` changes app-specific names, rate-limit keyed hashes, MFA secr
 | `MaxRequestBufferingSize` | `int` | `0` (→ 30,000) | Maximum request body size to buffer in bytes. Values below 10,000 are ignored; 0 uses the 30,000-byte default. |
 | `ClientErrorMaxRequestBodyBytes` | `int` | `3600` | Maximum request body size in bytes for Hosting's browser error report action. Must be positive. |
 | `DrnRateLimit.Disabled` | `bool` | `false` | Disables both pre-auth and post-auth DRN Hosting rate limiting layers. |
-| `DrnRateLimit.PartitionLogMode` | `RateLimitPartitionLogMode` | `KeyedHash` | Controls rejected IP/partition logging. `KeyedHash` logs deterministic keyed hashes for correlation; `PlainText` logs raw values and should be limited to controlled development or dedicated audit sinks. |
+| `DrnRateLimit.PartitionLogMode` | `RateLimitPartitionLogMode` | `KeyedHash` | `KeyedHash` hashes rejected IPs and partitions for correlation. `PlainText` logs raw values. Use it only for nonsecret partitions in controlled development or a dedicated encrypted audit sink. Never log credentials. |
 | `DrnRateLimit.TokenLimit` | `int` | `250` | Token bucket burst capacity. Must be positive. |
 | `DrnRateLimit.ReplenishmentSeconds` | `int` | `60` | Token replenishment period in seconds. Must be positive. |
 | `DrnRateLimit.TokensPerPeriod` | `int` | `250` | Tokens added per replenishment period. Must be positive. |
@@ -495,6 +503,7 @@ Changing `SeedKey` changes app-specific names, rate-limit keyed hashes, MFA secr
 | `DrnRateLimit.PostAuthTokenLimit` | `int` | `0` | Optional post-auth burst capacity. 0 inherits `TokenLimit`. |
 | `DrnRateLimit.PostAuthReplenishmentSeconds` | `int` | `0` | Optional post-auth replenishment period. 0 inherits `ReplenishmentSeconds`. |
 | `DrnRateLimit.PostAuthTokensPerPeriod` | `int` | `0` | Optional post-auth tokens per period. 0 inherits `TokensPerPeriod`. |
+| `DrnRateLimit.IdentityPermitLimit` | `int` | `20` | Identity POST requests per client IP per minute on each host. |
 | `DrnRateLimit.ClientErrorPermitLimit` | `int` | `5` | Requests per authenticated user across client error controllers in each sliding window. Must be positive. |
 | `DrnRateLimit.ClientErrorWindowSeconds` | `int` | `60` | Client error sliding window length in seconds. Must be positive. |
 
@@ -757,7 +766,9 @@ With DRN API error handling enabled, both approaches return 409 Conflict with th
 *   **RBAC Helpers**: Built-in support for role and claim checks.
 *   **Test Initialization**: `ScopeContext.InitializeForTest(...)` resets the async-local scope before seeding test services, user, log, and trace data.
 
-`IScopedUser` exposes authenticated identity and claim state. Use `GetClaimParameter<TValue>` for typed claims; `ScopeContext.GetClaimParameter<TValue>` provides ambient access to the same contract.
+`IScopedUser` exposes authenticated identity and claim state. Use `GetClaimParameter<TValue>` for typed claims. `ScopeContext.GetClaimParameter<TValue>` provides ambient access to the same contract.
+
+Map the subject to an opaque account ID. Redacted diagnostics retain `ScopedUser.Id` and `ScopedUserSummary.Id` while protecting names and email addresses. Captures redact `NameClaim` and `EmailClaim` and skip `AmrClaim`, `RoleClaim`, raw principals, identities and claim objects. Those objects can expose personal values and unrelated credentials through nested references.
 
 ### Claim configuration and identity boundaries
 
@@ -781,7 +792,9 @@ Canonical types govern issuance, `NameClaimType` and `RoleClaimType`. Aliases le
 
 ### MFA completion and assurance
 
-Scoped users, `MfaFor`, `MfaPrincipal`, and Hosting authorization share the same config without requiring Identity services. Setup/pending credentials cannot prove MFA; multiple authenticated identities must agree on subject and issuer.
+Scoped users, `MfaFor`, `MfaPrincipal`, and Hosting authorization share the same config without requiring Identity services. Setup and pending credentials cannot prove MFA. Multiple authenticated identities must agree on subject and issuer.
+
+`MfaFor` and `ScopeContext.MFACompleted` read the claims captured by `ScopedUser`. For a ticket under validation or a principal modified after capture, use `MfaPrincipal` with that principal directly.
 
 The default subject mapping retains single-identity subjectless completion and same-object proof compatibility, including equivalent copies of the default mapping. Custom subject mappings, stronger assurance, Identity operations, and renewal require account evidence. Evaluate the final authorized `User` for account-security decisions.
 
@@ -793,10 +806,14 @@ For stronger opt-in checks, `MfaPrincipal.IsRecent(principal, config, trustedIss
 
 ### MFA Secret Protection (`IIdentityMfaSecretProtector`)
 
-`AddDrnUtils()` registers `IIdentityMfaSecretProtector`. Keep `DrnAppFeatures:SeedKey` stable across processes. Changing it makes protected keys and codes unusable.
+`AddDrnUtils()` registers `IIdentityMfaSecretProtector`. The default `ae1:` and `mac1:` formats depend on a stable `DrnAppFeatures:SeedKey`. Use a private seed that meets the configured key requirements.
+
+Standalone hosts using rotation must register the same `DrnAppFeatures` instance used to construct `AppSecuritySettings`. Use IDs of 1 to 32 ASCII letters, digits, hyphens or underscores. Each seed must pass `SecureKey` validation. Use 58 to 256 characters with uppercase and lowercase letters, a digit and at least one space or character from `!*()-_`. Avoid sequential and repeated runs.
+
+For independent rotation, load a fresh random seed into `DrnAppFeatures:MfaProtectionKeys:blue` from a secret provider on every instance. Set `DrnAppFeatures:ActiveMfaKeyId` to `blue` to write `ae2:blue:` authenticator keys and `mac2:blue:` recovery codes. To rotate, distribute the next key everywhere before changing the active ID. Keep old keys until all dependent credentials and backups have expired or been replaced. Never reuse an ID for a different seed. Existing records are not rewritten on read.
 
 - Use `ProtectAuthenticatorKey` and `UnprotectAuthenticatorKey` with the same user ID. Reading a malformed protected key or another user's key throws `CryptographicException`.
-- `UnprotectAuthenticatorKey` returns values without the `ae1:` prefix unchanged. The protected store reads these legacy plaintext keys without rewriting them. Migrate them separately.
+- Plaintext keys and unknown key IDs are rejected. TOTP generation and verification require at least 16 decoded bytes.
 - Use `ProtectRecoveryCodes` to protect codes of up to 64 characters. `IsProtectedRecoveryCode` checks the stored format. `FindMatchingRecoveryCodeIndex` matches a code for the specified user and skips malformed entries.
 
 Implement `IStagedIdentityStore<TUser>` only when the user manager and controller share a scoped store. Its setters stage changes and a single concurrency-checked `UpdateAsync` must commit the user and token changes together. Implement `DiscardChanges` to remove pending account and factor changes on failure or cancellation so a later save cannot commit them.

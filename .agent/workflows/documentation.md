@@ -50,6 +50,7 @@ Before editing:
 
 1. Extract README headers, referenced types, methods, and config keys.
 2. Extract source public elements and observable behavior.
+   For logging changes, check [identifier traceability](../../AGENTS.md#identifier-traceability). Document correlation fields, their sources and confidentiality exceptions separately from public response fields.
 3. Flag divergence:
    - `[STALE]`: docs name missing or renamed code.
    - `[MISSING]`: public behavior lacks docs.

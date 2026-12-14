@@ -4,6 +4,8 @@ using DRN.Nexus.Hosted.Settings;
 using DRN.Nexus.Domain.NexusIdentity.Users;
 using DRN.Nexus.Infra.Databases.NexusIdentity;
 using DRN.Framework.Hosting.Identity;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
 
@@ -11,6 +13,27 @@ namespace DRN.Test.Unit.Tests.Nexus;
 
 public class NexusModuleTests
 {
+    [Theory]
+    [DataInlineUnit]
+    public void Data_Protection_Should_Trim_The_Key_Directory(DrnTestContextUnit context, IAppSettings settings)
+    {
+        var directory = Path.Combine(context.GetTempPath(), "keys");
+        settings.GetValue<string>("DataProtection:KeyDirectory").Returns($"  {directory}  ");
+        context.ServiceCollection.AddNexusHostedServices(settings);
+
+        var options = context.GetRequiredService<IOptions<KeyManagementOptions>>().Value;
+        options.XmlRepository.Should().BeOfType<FileSystemXmlRepository>().Which.Directory.FullName.Should().Be(directory);
+    }
+
+    [Theory]
+    [DataInlineUnit]
+    public void Data_Protection_Should_Reject_A_Relative_Key_Directory(DrnTestContextUnit context, IAppSettings settings)
+    {
+        settings.GetValue<string>("DataProtection:KeyDirectory").Returns("  keys  ");
+        var register = () => context.ServiceCollection.AddNexusHostedServices(settings);
+        register.Should().Throw<ConfigurationException>().WithMessage("*DataProtection:KeyDirectory*");
+    }
+
     [Theory]
     [DataInlineUnit(false)]
     [DataInlineUnit(true)]

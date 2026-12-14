@@ -731,6 +731,20 @@ public sealed class DiagnosticClassificationAnalyzerTests
     }
 
     [Fact]
+    public async Task Identifier_Suffix_Should_Neither_Require_Classification_Nor_Exempt_Credentials()
+    {
+        var diagnostics = await Analyze(Compilation("""
+            public record Operation(string Id, string UserId, string AccountId, string SubjectId, System.Guid EntityId,
+                int TenantId, int OrganizationId, int ApplicationId, string TraceId, string RequestId,
+                string CorrelationId, string OperationId, int EventId, string MessageId, string TransactionId,
+                string IdentityAuditUserId, string ChangeUserId, string SessionId, string BearerTokenId, string EmailId);
+            """));
+
+        diagnostics.Should().OnlyContain(item => item.Id == "DRNCLASSIFICATION001");
+        diagnostics.Select(AnalyzerTestCompilation.LocationText).Should().BeEquivalentTo("SessionId", "BearerTokenId", "EmailId");
+    }
+
+    [Fact]
     public async Task Catalog_Normalization_Should_Match_Browser_Name_Vectors()
     {
         string[] flaggedNames =

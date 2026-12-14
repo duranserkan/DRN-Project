@@ -136,7 +136,7 @@ public partial class IdentityControllersUnitTests
         users.FindByIdAsync(user.Id).Returns(user);
         users.IsEmailConfirmedAsync(user).Returns(true);
 
-        var result = await controller.PostInfo(new InfoRequest { NewEmail = destination });
+        var result = await controller.PostInfo(new InfoRequest { NewEmail = destination, OldPassword = "old" });
 
         if (invalidCharacters) result.Should().BeOfType<ValidationProblem>();
         else result.Should().BeOfType<Ok<InfoResponse>>();
@@ -149,8 +149,9 @@ public partial class IdentityControllersUnitTests
     }
 
     [Theory]
-    [DataInlineUnit]
-    public async Task PostInfo_Should_Preserve_A_Committed_Password_Change_When_Dispatch_Fails(DrnTestContextUnit services)
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task PostInfo_Should_Preserve_A_Committed_Password_Change_When_Dispatch_Fails(DrnTestContextUnit services, bool throws)
     {
         using var users = CreateUserManager();
         services.ServiceCollection.AddSingleton(new InitialAdminRegistration(
@@ -162,9 +163,14 @@ public partial class IdentityControllersUnitTests
         var queue = services.GetRequiredService<RegistrationEmailQueue>();
         users.GetEmailAsync(user).Returns("old@example.com");
         users.IsEmailConfirmedAsync(user).Returns(true);
+        if (throws)
+        {
+            users.SupportsUserSecurityStamp.Returns(true);
+            users.GetSecurityStampAsync(user).Returns(Task.FromException<string>(new InvalidOperationException("new@example.com")));
+        }
         users.ChangePasswordAsync(user, "old", "new").Returns(_ =>
         {
-            queue.Requests.Complete();
+            if (!throws) queue.Requests.Complete();
             return IdentityResult.Success;
         });
 
@@ -176,8 +182,39 @@ public partial class IdentityControllersUnitTests
         result.Should().BeOfType<Ok<InfoResponse>>().Which.Value!.Email.Should().Be("old@example.com");
         await users.Received(1).ChangePasswordAsync(user, "old", "new");
         log.EventReason.Should().Be("password_changed");
-        ((List<object>)log.GetLogs()["AdditionalEvents"]).Should().Contain(
+        var logs = log.GetLogs();
+        logs["IdentityMailFailure"].Should().Be(throws ? nameof(InvalidOperationException) : "QueueRejected");
+        System.Text.Json.JsonSerializer.Serialize(logs).Should().NotContain("new@example.com");
+        ((List<object>)logs["AdditionalEvents"]).Should().Contain(
             new ScopeEvent(HostingLogEvents.IdentityRevocation, "failed", "email_change_dispatch_failed"));
+    }
+
+    [Theory]
+    [DataInlineUnit]
+    public async Task PostInfo_Should_Distinguish_A_Recipient_Cooldown_From_A_Failed_Email_Change(DrnTestContextUnit services)
+    {
+        const string destination = "new@example.com";
+        using var users = CreateUserManager();
+        services.ServiceCollection.AddSingleton(new InitialAdminRegistration(new IdentityConfig(), Substitute.For<IUserAdminRepository>(), users));
+        var (controller, user, _) = CreateMfaController(services, users);
+        users.GetEmailAsync(user).Returns("old@example.com");
+        users.SupportsUserSecurityStamp.Returns(true);
+        users.GetSecurityStampAsync(user).Returns("stamp");
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        var http = controller.HttpContext;
+        http.Features.Set<IScopedLog>(log);
+        var queue = services.GetRequiredService<RegistrationEmailQueue>();
+        queue.MarkDelivered(new RegistrationEmailKey(typeof(SampleUser), http.Request.Host, http.Request.PathBase.Value,
+            string.Empty, destination.ToUpperInvariant(), false, user.Id) { SecurityStamp = "stamp" });
+
+        var result = await controller.PostInfo(new InfoRequest { OldPassword = "old", NewEmail = destination });
+
+        result.Should().BeOfType<Ok<InfoResponse>>();
+        log.EventOutcome.Should().Be("suppressed");
+        log.EventReason.Should().Be("email_change_suppressed");
+        log.GetLogs()["IdentityMailSuppressionReason"].Should().Be("RecipientCooldown");
+        log.GetLogs().Should().NotContainKey("IdentityMailFailure");
     }
 
     [Theory]
@@ -191,7 +228,7 @@ public partial class IdentityControllersUnitTests
         using var users = CreateUserManager();
         services.ServiceCollection.AddSingleton(new InitialAdminRegistration(
             new IdentityConfig(), Substitute.For<IUserAdminRepository>(), users));
-        var (controller, user, _) = CreateMfaController(services, users);
+        var (controller, user, _) = CreateMfaController(services, users, userId: "12-34");
         using var settings = SettingsProvider.Development();
         var log = new ScopedLog(settings);
         controller.HttpContext.Features.Set<IScopedLog>(log);
@@ -204,7 +241,8 @@ public partial class IdentityControllersUnitTests
         users.FindByEmailAsync("new@example.com").Returns((SampleUser?)null);
         users.FindByNameAsync("new@example.com").Returns((SampleUser?)null);
 
-        var result = await controller.PostInfo(new InfoRequest { NewEmail = "new@example.com" });
+        (await controller.PostInfo(new InfoRequest { NewEmail = "new@example.com" })).Should().BeOfType<ValidationProblem>();
+        var result = await controller.PostInfo(new InfoRequest { NewEmail = "new@example.com", OldPassword = "old" });
 
         result.Should().BeOfType<Ok<InfoResponse>>();
         log.EventId.Should().Be(HostingLogEvents.IdentityRevocation.Id);
@@ -216,12 +254,17 @@ public partial class IdentityControllersUnitTests
         if (rotateStamp) users.GetSecurityStampAsync(user).Returns("rotated");
         if (retry)
         {
-            var repeated = await controller.PostInfo(new InfoRequest { NewEmail = "new@example.com" });
+            var repeated = await controller.PostInfo(new InfoRequest { NewEmail = "new@example.com", OldPassword = "old" });
             repeated.Should().BeOfType<Ok<InfoResponse>>();
         }
         var queue = services.GetRequiredService<RegistrationEmailQueue>();
         queue.Requests.Complete();
-        await queue.Requests.RunAsync((request, _) => request.DeliverAsync(controller.HttpContext), Timeout.InfiniteTimeSpan);
+        await queue.Requests.RunAsync((request, _) =>
+        {
+            request.Diagnostics.ChangeUserId.Should().Be(user.Id);
+            request.Diagnostics.OriginCorrelationId.Should().Be(log.CorrelationId);
+            return request.DeliverAsync(controller.HttpContext);
+        }, Timeout.InfiniteTimeSpan);
         var deliveries = !rotateStamp || retry ? 1 : 0;
         await users.Received(rotateStamp && retry ? 2 : 1).FindByIdAsync(user.Id);
         await users.Received(deliveries).FindByEmailAsync("new@example.com");
@@ -230,8 +273,52 @@ public partial class IdentityControllersUnitTests
             controller.EmailEndpoint, "new@example.com", isChange: true);
     }
 
+    [Theory]
+    [DataInlineUnit(false, null, null)]
+    [DataInlineUnit(true, null, null)]
+    [DataInlineUnit(false, "another-user", "initial")]
+    [DataInlineUnit(false, "u1", "rotated")]
+    public async Task Delivered_Email_Change_Should_Only_Cool_Down_The_Same_Message(
+        DrnTestContextUnit services, bool recovery, string? account, string? stamp)
+    {
+        const string destination = "new@example.com";
+        using var users = CreateUserManager();
+        var (controller, user, _) = CreateMfaController(services, users);
+        var http = controller.HttpContext;
+        var endpoint = controller.EmailEndpoint;
+        var queue = services.GetRequiredService<RegistrationEmailQueue>();
+        users.FindByIdAsync(user.Id).Returns(user);
+        users.IsEmailConfirmedAsync(user).Returns(true);
+        users.SupportsUserSecurityStamp.Returns(true);
+        users.GetSecurityStampAsync(user).Returns("initial");
+        users.FindByEmailAsync(destination).Returns((SampleUser?)null);
+        users.FindByNameAsync(destination).Returns((SampleUser?)null);
+        users.GetEmailAsync(user).Returns("old@example.com");
+
+        queue.TryEnqueue<SampleUser>(http, destination, endpoint, user.Id, "initial", out _).Should().BeTrue();
+        // The next item runs after the delivered change has left the pending set.
+        queue.TryEnqueue<SampleUser>(http, "next@example.com", null).Should().BeTrue();
+        var processed = 0;
+        await queue.Requests.RunAsync(async (request, _) =>
+        {
+            processed++;
+            if (processed == 1)
+                await request.DeliverAsync(http);
+            else if (processed == 2)
+            {
+                queue.TryEnqueue<SampleUser>(http, destination, endpoint, user.Id, "initial", out var duplicate).Should().BeTrue();
+                duplicate.Should().BeTrue();
+                queue.TryEnqueue<SampleUser>(http, destination, recovery ? null : endpoint,
+                    account, stamp, out var suppressed).Should().BeTrue();
+                suppressed.Should().BeFalse();
+                queue.Requests.Complete();
+            }
+        }, Timeout.InfiniteTimeSpan, cancellationToken: TestContext.Current.CancellationToken);
+        processed.Should().Be(3);
+    }
+
     private static (SampleIdentityManagementController Controller, SampleUser User, SignInManager<SampleUser> SignInManager)
-        CreateMfaController(DrnTestContextUnit services, UserManager<SampleUser> users, string? scheme = null)
+        CreateMfaController(DrnTestContextUnit services, UserManager<SampleUser> users, string? scheme = null, string userId = "u1")
     {
         var store = ConfigureFactorAttempts(users);
         services.ServiceCollection.AddSingleton<IUserStore<SampleUser>>(store);
@@ -241,7 +328,7 @@ public partial class IdentityControllersUnitTests
         {
             DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
         };
-        var user = new SampleUser { Id = "u1" };
+        var user = new SampleUser { Id = userId };
         users.GetUserAsync(Arg.Any<ClaimsPrincipal>()).Returns(user);
         users.GetUserIdAsync(user).Returns(user.Id);
         users.SupportsUserTwoFactor.Returns(true);
@@ -249,6 +336,7 @@ public partial class IdentityControllersUnitTests
         users.SupportsUserTwoFactorRecoveryCodes.Returns(true);
         var signInManager = CreateSignInManager(users);
         signInManager.CanSignInAsync(user).Returns(true);
+        signInManager.CheckPasswordSignInAsync(user, "old", true).Returns(IdentitySignInResult.Success);
         services.ServiceCollection.AddSingleton(signInManager);
         services.ServiceCollection.AddSingleton(Substitute.For<IIdentityConfirmationService>());
         services.ServiceCollection.AddSingleton<RegistrationEmailQueue>();

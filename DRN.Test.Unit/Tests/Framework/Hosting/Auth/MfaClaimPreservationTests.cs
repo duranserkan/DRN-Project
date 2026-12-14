@@ -7,6 +7,27 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Auth;
 public class MfaClaimPreservationTests
 {
     [Theory]
+    [DataInlineUnit("issuer", true)]
+    [DataInlineUnit("different", false)]
+    public void Renewal_Should_Bind_Each_Target_Identity_To_The_Original_Account(string secondIssuer, bool accepted)
+    {
+        var original = Account("user", "issuer");
+        original.AddClaim(new Claim("amr", "mfa", ClaimValueTypes.String, "issuer"));
+        original.AddClaim(new Claim("auth_time", "1700000000", ClaimValueTypes.Integer64, "issuer"));
+        var first = Account("user", "issuer");
+        var second = Account("user", secondIssuer, "secondary");
+        second.AddClaim(new Claim("auth_time", "1800000000"));
+        var renewed = new ClaimsPrincipal([first, second]);
+
+        MfaClaimPreservation.Preserve(new ClaimsPrincipal(original), renewed, AuthenticationClaimConfig.Default).Should().Be(accepted);
+
+        second.HasClaim("auth_time", "1800000000").Should().BeFalse();
+        second.HasClaim("amr", "mfa").Should().Be(accepted);
+        second.HasClaim("auth_time", "1700000000").Should().Be(accepted);
+        MfaPrincipal.IsCompleted(renewed, AuthenticationClaimConfig.Default).Should().Be(accepted);
+    }
+
+    [Theory]
     [DataInlineUnit("matching", true)]
     [DataInlineUnit("different-account", false)]
     [DataInlineUnit("different-issuer", false)]
@@ -228,6 +249,26 @@ public class MfaClaimPreservationTests
 
         target.HasClaim(ClaimTypes.AuthenticationMethod, firstState).Should().Be(accepted);
         MfaPrincipal.IsRestricted(new ClaimsPrincipal(target)).Should().Be(accepted);
+    }
+
+    [Fact]
+    public void Renewal_Should_Preserve_The_Issued_Restriction_When_Method_Type_Casing_Differs()
+    {
+        var method = ClaimTypes.AuthenticationMethod.ToUpperInvariant();
+        var original = Account("user", "issuer");
+        original.AddClaim(new Claim(method, MfaClaimValues.MfaSetupRequired));
+        original.AddClaim(new Claim("amr", "mfa"));
+        var target = Account("user", "issuer");
+        target.AddClaim(new Claim(method, MfaClaimValues.MfaInProgress));
+        var source = new ClaimsPrincipal(original);
+        var config = AuthenticationClaimConfig.Default;
+
+        MfaPrincipal.IsRestricted(source).Should().BeTrue();
+        MfaClaimPreservation.Preserve(source, target, config).Should().BeTrue();
+
+        target.HasClaim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaSetupRequired).Should().BeTrue();
+        target.HasClaim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaInProgress).Should().BeFalse();
+        MfaPrincipal.IsCompleted(new ClaimsPrincipal(target), config).Should().BeFalse();
     }
 
     [Theory]

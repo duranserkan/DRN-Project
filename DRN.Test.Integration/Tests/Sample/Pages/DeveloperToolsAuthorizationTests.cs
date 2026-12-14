@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json;
 using DRN.Framework.Hosting;
+using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler.Utils.Models;
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Test.Integration.Helpers;
@@ -44,8 +45,7 @@ public class DeveloperToolsAuthorizationTests
     private static async Task VerifyDeveloperToolsAsync(DrnTestContext context, string environment, string pathBase,
         string? grant, bool swaggerAllowed, bool testPagesAllowed, string? previewScheme = null)
     {
-        context.AddToConfiguration("Environment", environment);
-        context.AddToConfiguration("AllowedHosts", "localhost");
+        var configureServices = PageTestHelper.ConfigureSampleEnvironment(context, environment);
         // Keep the multi-request authorization flow independent of token-bucket quotas.
         context.AddToConfiguration("DrnAppFeatures:DrnRateLimit:Disabled", "true");
         var output = TestContext.Current.TestOutputHelper;
@@ -53,7 +53,7 @@ public class DeveloperToolsAuthorizationTests
         var application = context.ApplicationContext.CreateApplicationCore<SampleProgram>(output, builder =>
             builder.ConfigureServices(services =>
             {
-                PageTestHelper.AddStubEmailSender(services);
+                configureServices(services);
                 services.AddSingleton<IStartupFilter>(new PathBaseStartupFilter(pathBase));
                 services.PostConfigure<DrnPageOptions>(options => options.FaviconUrl = "~/images/test-icon.svg");
                 if (previewScheme != null)
@@ -72,6 +72,9 @@ public class DeveloperToolsAuthorizationTests
         application.Services.GetRequiredService<IAppSettings>().Environment.ToString().Should().Be(environment);
         var cookieAccepted = previewScheme != IdentityConstants.BearerScheme;
         var previewAllowed = cookieAccepted && environment == "Development" && grant is UserRoles.SystemAdmin or UserClaims.TestPagesAccess;
+        if (environment != "Development" && grant == null)
+            await AssertDiagnosticsDeniedAsync(client, pathBase, HttpStatusCode.NotFound,
+                Get.Endpoint.Sample.Private.Anonymous, Get.Endpoint.Sample.Private.ValidateScope);
         var modelPath = "/" + Get.Endpoint.Sample.Exception.GetErrorPageModel.Path().TrimStart('/');
         var toolPaths = new[]
         {
@@ -104,15 +107,12 @@ public class DeveloperToolsAuthorizationTests
         var loginPath = pathBase + Get.Page.User.Login;
         var landingPage = testPagesAllowed ? Get.Page.Test.Htmx : Get.Page.Root.Home;
         var returnUrl = $"{pathBase}{landingPage}?tag=one&tag=two&next=%2Fitems%3Fx%3D1#details";
-        var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, loginPath);
-        using var loginForm = new FormUrlEncodedContent(new Dictionary<string, string>
+        using var loginResponse = await PageTestHelper.PostFormAsync(client, loginPath, new()
         {
             ["Input.Email"] = email,
             ["Input.Password"] = credentials.Password,
-            ["Input.ReturnUrl"] = returnUrl,
-            ["__RequestVerificationToken"] = token
+            ["Input.ReturnUrl"] = returnUrl
         });
-        using var loginResponse = await client.PostAsync(loginPath, loginForm);
         loginResponse.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         var challengePath = loginResponse.Headers.Location!.OriginalString;
         challengePath.Should().StartWith(pathBase + Get.Page.User.LoginWith2Fa + "?");
@@ -125,7 +125,7 @@ public class DeveloperToolsAuthorizationTests
                 .And.NotContain("class=\"frame\"");
         }
 
-        token = await PageTestHelper.GetAntiforgeryTokenAsync(client, challengePath);
+        var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, challengePath);
         foreach (var (errorPage, expectedStatus) in new[]
                  {
                      (Get.Page.Root.AccessDenied, HttpStatusCode.Forbidden),
@@ -137,14 +137,17 @@ public class DeveloperToolsAuthorizationTests
             errorResponse.StatusCode.Should().Be(expectedStatus);
             errorResponse.Headers.Location.Should().BeNull();
         }
-        using var challengeForm = new FormUrlEncodedContent(new Dictionary<string, string>
+        using var challengeResponse = await PageTestHelper.PostFormAsync(client, challengePath, new()
         {
-            ["Login2FaModel.TwoFactorCode"] = TotpUtils.GenerateTotpCode(key),
-            ["__RequestVerificationToken"] = token
-        });
-        using var challengeResponse = await client.PostAsync(challengePath, challengeForm);
+            ["Login2FaModel.TwoFactorCode"] = TotpUtils.GenerateTotpCode(key)
+        }, token);
         challengeResponse.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         challengeResponse.Headers.Location!.OriginalString.Should().Be(returnUrl);
+
+        if (!testPagesAllowed)
+            await AssertDiagnosticsDeniedAsync(client, pathBase, HttpStatusCode.Forbidden,
+                Get.Endpoint.Sample.Private.Authorized, Get.Endpoint.Sample.Private.Context,
+                Get.Endpoint.Diagnostics.NexusStatus.Status, Get.Endpoint.Diagnostics.WeatherForecast.GetNexusWeatherForecasts);
 
         using var missingRequest = new HttpRequestMessage(HttpMethod.Get, pathBase + "/missing-page-probe");
         missingRequest.Headers.Accept.ParseAdd("text/html");
@@ -203,10 +206,10 @@ public class DeveloperToolsAuthorizationTests
                 using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
                 document.RootElement.GetProperty("security")[0].GetProperty("bearer").GetArrayLength().Should().Be(0);
                 var paths = document.RootElement.GetProperty("paths");
-                foreach (var anonymousPath in new[] { "/Api/Sample/Private/anonymous", "/Api/Diagnostics/WeatherForecast/Nexus" })
+                foreach (var anonymousPath in new[] { "/Api/Sample/Private/anonymous", "/Api/Diagnostics/WeatherForecast" })
                     paths.GetProperty(anonymousPath).GetProperty("get").GetProperty("security").GetArrayLength().Should().Be(0);
-                paths.GetProperty("/Api/Sample/Private").GetProperty("get")
-                    .TryGetProperty("security", out _).Should().BeFalse();
+                foreach (var protectedPath in new[] { "/Api/Sample/Private", "/Api/Diagnostics/WeatherForecast/Nexus", "/Api/Diagnostics/NexusStatus" })
+                    paths.GetProperty(protectedPath).GetProperty("get").TryGetProperty("security", out _).Should().BeFalse();
             }
             if (allowed) continue;
 
@@ -264,6 +267,15 @@ public class DeveloperToolsAuthorizationTests
                 .And.Contain("class=\"frame\"")
                 .And.Contain("DeveloperView.OnGetAsync()");
             preview.Headers.CacheControl!.NoStore.Should().BeTrue();
+        }
+    }
+
+    private static async Task AssertDiagnosticsDeniedAsync(HttpClient client, string pathBase, HttpStatusCode expected, params ApiEndpoint[] endpoints)
+    {
+        foreach (var endpoint in endpoints)
+        {
+            using var response = await client.GetAsync(pathBase + "/" + endpoint.Path().TrimStart('/'));
+            response.StatusCode.Should().Be(expected, $"access to {endpoint.EndpointName} should be denied");
         }
     }
 }

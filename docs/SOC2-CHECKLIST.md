@@ -292,7 +292,7 @@ This mapping establishes coverage, not readiness. Each referenced DRN action sti
 
 ### CC6. Logical and physical access
 
-- [/] **CC6-01 | CRITICAL | Complete strong authentication.** Sample has MFA redirection and the framework enforces an MFA fallback policy. Both Sample and Nexus explicitly exempt the Identity bearer scheme, and Nexus MFA redirection is not implemented. Decide and test bearer MFA semantics, complete Nexus MFA, require MFA for source control, cloud, Argo CD, Kubernetes, registries, databases, logging, and support systems.
+- [/] **CC6-01 | CRITICAL | Complete strong authentication.** Sample and Nexus apply DRN MFA policies to Identity bearer credentials. Verify cookie and bearer enforcement across both deployments. Require MFA for source control, cloud, Argo CD, Kubernetes, registries, databases, logging, and support systems.
 - [C] **CC6-02 | CRITICAL | Enforce source-control protections.** CODEOWNERS, immutable action SHAs, secretless PR workflows, and aggregate gates exist. GitHub rulesets were not inspected. Require pull requests, code-owner review, required gatekeeper and code-scanning results, signed or attributable commits, administrator restrictions, and branch deletion controls. Status remains contextual until exported settings prove enforcement.
 - [x] **CC6-03 | HIGH | Apply Argo project the least privilege in configuration.** Workload, platform, application, certificate, and default-deny projects are separated. Required operating evidence: render validation, approved project changes, Argo RBAC export, administrator access review, and proof that no application uses `AppProject/default`.
 - [x] **CC6-04 | HIGH | Use workload-specific database roles in configuration.** Nexus and Sample use distinct PostgreSQL login roles without superuser, database creation, role creation, replication, or bypass-RLS privileges. Validate effective grants in production and remove unused owner credentials from workload Pods.
@@ -520,8 +520,7 @@ Tool choice does not create SOC 2 compliance. The control objective, ownership, 
 
 - [`ROADMAP.md`](../ROADMAP.md), project and Nexus maturity.
 - [`SECURITY.md`](../SECURITY.md), current vulnerability contact and stated immaturity.
-- [`Sample.Hosted/SampleProgram.cs`](../Sample.Hosted/SampleProgram.cs), Sample MFA redirection and bearer exemption.
-- [`DRN.Nexus.Hosted/Program.cs`](../DRN.Nexus.Hosted/Program.cs), Nexus bearer exemption and incomplete MFA redirection.
+- [`DRN.Nexus.Hosted/NexusModule.cs`](../DRN.Nexus.Hosted/NexusModule.cs), Nexus Identity registration.
 - [`DRN.Framework.Hosting/DrnProgram/DrnProgramBase.cs`](../DRN.Framework.Hosting/DrnProgram/DrnProgramBase.cs), security headers, CSP, cookie policy, host filtering, MFA fallback, rate limiting, and pipeline defaults.
 - [`Sample.Hosted/SampleModule.cs`](../Sample.Hosted/SampleModule.cs), Identity and encrypted, database-persisted Data Protection keys.
 - [`Sample.Infra/Databases/DrnDataProtection/SampleXmlEncryptor.cs`](../Sample.Infra/Databases/DrnDataProtection/SampleXmlEncryptor.cs), AES-GCM Data Protection key encryption.

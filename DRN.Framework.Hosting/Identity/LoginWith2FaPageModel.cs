@@ -1,7 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Logging;
-using DRN.Framework.Hosting.Middlewares;
+using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Identity;
@@ -14,7 +14,7 @@ namespace DRN.Framework.Hosting.Identity;
 
 /// <summary>Razor Page for completing a pending Identity sign-in with an authenticator or recovery code.</summary>
 [Authorize(IdentityMfaPolicy.Challenge)]
-[SensitiveRequestBody]
+[IdentityRequest]
 [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
 public abstract class LoginWith2FaPageModel<TUser>(SignInManager<TUser> signInManager) : PageModel where TUser : class
 {
@@ -66,7 +66,7 @@ public abstract class LoginWith2FaPageModel<TUser>(SignInManager<TUser> signInMa
         }
 
         var malformedAuthenticator = !Login2FaModel.UseRecoveryCode && !string.IsNullOrEmpty(Login2FaModel.TwoFactorCode) &&
-                                     Login2FaModel.TwoFactorCode.Length is < 6 or > 64;
+                                     Login2FaModel.TwoFactorCode.Length is < TotpUtils.DefaultDigits or > IIdentityMfaSecretProtector.MaxRecoveryCodeLength;
         if (!ModelState.IsValid && !malformedAuthenticator)
             return Page();
 
@@ -85,14 +85,9 @@ public abstract class LoginWith2FaPageModel<TUser>(SignInManager<TUser> signInMa
         return await HandleFailureAsync(pendingUser, result);
     }
 
-    private async Task<IdentitySignInResult> VerifyCodeAsync()
-    {
-        if (Login2FaModel.UseRecoveryCode)
-            return await signInManager.TwoFactorRecoveryCodeSignInAsync(Login2FaModel.TwoFactorCode.Trim());
-
-        return await DrnAuthenticatorTokenProvider<TUser>.SignInAsync(
-            signInManager, Login2FaModel.TwoFactorCode, Login2FaModel.RememberMe, rememberClient: false);
-    }
+    private Task<IdentitySignInResult> VerifyCodeAsync() => Login2FaModel.UseRecoveryCode
+        ? signInManager.TwoFactorRecoveryCodeSignInAsync(Login2FaModel.TwoFactorCode.Trim())
+        : DrnAuthenticatorTokenProvider<TUser>.SignInAsync(signInManager, Login2FaModel.TwoFactorCode, Login2FaModel.RememberMe, rememberClient: false);
 
     private async Task<IActionResult> HandleFailureAsync(TUser pendingUser, IdentitySignInResult result)
     {
@@ -123,7 +118,7 @@ public class Login2FaModel
     public string? ReturnUrl { get; set; }
 
     [Required]
-    [StringLength(64, MinimumLength = 6)]
+    [StringLength(IIdentityMfaSecretProtector.MaxRecoveryCodeLength, MinimumLength = TotpUtils.DefaultDigits)]
     [DataType(DataType.Text)]
     [Display(Name = "Authenticator or recovery code")]
     [Sensitive]

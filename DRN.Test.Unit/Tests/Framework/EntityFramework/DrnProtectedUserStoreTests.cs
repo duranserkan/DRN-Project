@@ -2,6 +2,7 @@ using DRN.Framework.EntityFramework.Context;
 using DRN.Framework.EntityFramework.Context.Identity;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.SharedKernel.Domain;
+using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
@@ -42,33 +43,58 @@ public class DrnProtectedUserStoreTests
         (await users.VerifyTwoFactorTokenAsync(account, users.Options.Tokens.AuthenticatorTokenProvider, "123456")).Should().BeFalse();
     }
 
-    [Fact]
-    public async Task DrnProtectedUserStore_Should_Validate_Arguments_Cancellation_And_Disposal()
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Protected_Stores_Should_Reject_Email_Ids_Only_On_Creation(bool withRoles)
+    {
+        var options = new DbContextOptionsBuilder<TestDrnIdentityContext>();
+        DbContextConventions.UpdateDbContextOptionsBuilder<TestDrnIdentityContext>(options);
+        using var db = new TestDrnIdentityContext(options.Options);
+        using var protector = new DrnIdentityMfaSecretProtector(CreateSecuritySettings());
+        using IUserStore<IdentityUser> store = withRoles
+            ? new DrnProtectedUserStore<IdentityUser, IdentityRole, TestDrnIdentityContext, string>(db, protector) { AutoSaveChanges = false }
+            : new DrnProtectedUserOnlyStore<IdentityUser, TestDrnIdentityContext, string>(db, protector) { AutoSaveChanges = false };
+        var token = TestContext.Current.CancellationToken;
+        const string email = "login@example.test";
+        var legacy = new IdentityUser(email) { Id = "other+account@example.test", Email = email };
+
+        var result = await store.CreateAsync(legacy, token);
+
+        result.Succeeded.Should().BeFalse();
+        var error = result.Errors.Should().ContainSingle().Which;
+        error.Code.Should().Be("InvalidUserId");
+        error.Description.Should().NotContain(legacy.Id).And.NotContain(email);
+        db.Entry(legacy).State.Should().Be(EntityState.Detached);
+
+        var account = new IdentityUser(email) { Email = email };
+        var id = account.Id;
+        Guid.TryParse(id, out _).Should().BeTrue();
+        (await store.CreateAsync(account, token)).Succeeded.Should().BeTrue();
+        account.Id.Should().Be(id);
+        db.Entry(account).State.Should().Be(EntityState.Added);
+
+        db.ChangeTracker.Clear();
+        db.Attach(legacy);
+        (await store.UpdateAsync(legacy, token)).Succeeded.Should().BeTrue();
+        db.Entry(legacy).State.Should().Be(EntityState.Modified);
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Protected_Stores_Should_Validate_Arguments_Cancellation_And_Disposal(bool withRoles)
     {
         using var db = new TestDrnIdentityContext(new DbContextOptionsBuilder<TestDrnIdentityContext>().Options);
         using var protector = new DrnIdentityMfaSecretProtector(CreateSecuritySettings());
 
-        var nullProtector = () => new DrnProtectedUserStore<IdentityUser, IdentityRole, TestDrnIdentityContext, string>(db, null!);
+        IStagedIdentityStore<IdentityUser> CreateStore(IIdentityMfaSecretProtector protection) => withRoles
+            ? new DrnProtectedUserStore<IdentityUser, IdentityRole, TestDrnIdentityContext, string>(db, protection)
+            : new DrnProtectedUserOnlyStore<IdentityUser, TestDrnIdentityContext, string>(db, protection);
+        var nullProtector = () => CreateStore(null!);
         nullProtector.Should().Throw<ArgumentNullException>().WithParameterName("protector");
 
-        using var store = new DrnProtectedUserStore<IdentityUser, IdentityRole, TestDrnIdentityContext, string>(db, protector);
-        var user = new IdentityUser { Id = "user-1", UserName = "user@example.test" };
-        using var cts = new CancellationTokenSource();
-        await cts.CancelAsync();
-
-        await AssertStoreGuardsAsync(store, user, cts.Token);
-    }
-
-    [Fact]
-    public async Task DrnProtectedUserOnlyStore_Should_Validate_Arguments_Cancellation_And_Disposal()
-    {
-        using var db = new TestDrnIdentityUserOnlyContext(new DbContextOptionsBuilder<TestDrnIdentityUserOnlyContext>().Options);
-        using var protector = new DrnIdentityMfaSecretProtector(CreateSecuritySettings());
-
-        var nullProtector = () => new DrnProtectedUserOnlyStore<IdentityUser, TestDrnIdentityUserOnlyContext, string>(db, null!);
-        nullProtector.Should().Throw<ArgumentNullException>().WithParameterName("protector");
-
-        using var store = new DrnProtectedUserOnlyStore<IdentityUser, TestDrnIdentityUserOnlyContext, string>(db, protector);
+        using var store = CreateStore(protector);
         var user = new IdentityUser { Id = "user-1", UserName = "user@example.test" };
         using var cts = new CancellationTokenSource();
         await cts.CancelAsync();
@@ -189,7 +215,7 @@ public class DrnProtectedUserStoreTests
     }
 
     [Fact]
-    public void AddDrnEntityFrameworkStores_Should_Register_Role_And_UserOnly_Protected_Stores_And_Validate_Context_Types()
+    public void Protected_Stores_And_Registration_Should_Require_An_Identity_Context()
     {
         var addMethodConstraints = typeof(DrnIdentityEntityFrameworkBuilderExtensions)
             .GetMethod(nameof(DrnIdentityEntityFrameworkBuilderExtensions.AddDrnEntityFrameworkStores))!
@@ -201,27 +227,11 @@ public class DrnProtectedUserStoreTests
             .Should().Contain(typeof(DbContext)).And.Contain(typeof(IDrnContextIdentity));
         typeof(DrnProtectedUserOnlyStore<,,>).GetGenericArguments()[1].GetGenericParameterConstraints()
             .Should().Contain(typeof(DbContext)).And.Contain(typeof(IDrnContextIdentity));
+    }
 
-        var roleServices = new ServiceCollection();
-        roleServices.AddIdentityCore<IdentityUser>()
-            .AddRoles<IdentityRole>()
-            .AddDrnEntityFrameworkStores<TestDrnIdentityContext>();
-
-        roleServices.Should().Contain(d =>
-            d.ServiceType == typeof(IIdentityMfaSecretProtector) &&
-            d.ImplementationType == typeof(DrnIdentityMfaSecretProtector));
-        roleServices.Should().Contain(d =>
-            d.ServiceType == typeof(IUserStore<IdentityUser>) &&
-            d.ImplementationType == typeof(DrnProtectedUserStore<IdentityUser, IdentityRole, TestDrnIdentityContext, string>));
-
-        var drnRolelessServices = new ServiceCollection();
-        drnRolelessServices.AddIdentityCore<IdentityUser>()
-            .AddDrnEntityFrameworkStores<TestDrnIdentityContext>();
-
-        drnRolelessServices.Should().Contain(d =>
-            d.ServiceType == typeof(IUserStore<IdentityUser>) &&
-            d.ImplementationType == typeof(DrnProtectedUserOnlyStore<IdentityUser, TestDrnIdentityContext, string>));
-
+    [Fact]
+    public void Registration_Should_Support_A_UserOnly_Context()
+    {
         var userOnlyServices = new ServiceCollection();
         userOnlyServices.AddIdentityCore<IdentityUser>()
             .AddDrnEntityFrameworkStores<TestDrnIdentityUserOnlyContext>();
@@ -229,7 +239,11 @@ public class DrnProtectedUserStoreTests
         userOnlyServices.Should().Contain(d =>
             d.ServiceType == typeof(IUserStore<IdentityUser>) &&
             d.ImplementationType == typeof(DrnProtectedUserOnlyStore<IdentityUser, TestDrnIdentityUserOnlyContext, string>));
+    }
 
+    [Fact]
+    public void Registration_Should_Reject_Incompatible_Contexts_And_Account_Types()
+    {
         var nonIdentityServices = new ServiceCollection();
         var nonIdentityAct = () => nonIdentityServices.AddIdentityCore<IdentityUser>()
             .AddDrnEntityFrameworkStores<TestNonIdentityDrnContext>();
@@ -251,11 +265,11 @@ public class DrnProtectedUserStoreTests
             .AddRoles<CustomIdentityRole>()
             .AddDrnEntityFrameworkStores<TestDrnIdentityContext>();
         mismatchedRoleAct.Should().Throw<InvalidOperationException>();
+    }
 
-        using var roleProvider = roleServices.BuildServiceProvider();
-        roleProvider.GetRequiredService<IOptions<IdentityOptions>>().Value.Stores.SchemaVersion
-            .Should().Be(IdentitySchemaVersions.Version3);
-
+    [Fact]
+    public void Registration_Should_Reject_A_Schema_Downgrade()
+    {
         var downgradedServices = new ServiceCollection();
         downgradedServices.AddIdentityCore<IdentityUser>()
             .AddRoles<IdentityRole>()
@@ -265,40 +279,38 @@ public class DrnProtectedUserStoreTests
         var downgradedResolve = () => _ = downgradedProvider.GetRequiredService<IOptions<IdentityOptions>>().Value;
         downgradedResolve.Should().Throw<OptionsValidationException>()
             .WithMessage("*IdentitySchemaVersions.Version3*");
+    }
 
-        var afterEfServices = new ServiceCollection();
-        afterEfServices.AddSingleton<IAppSecuritySettings>(CreateSecuritySettings());
-        afterEfServices.AddScoped(_ => new TestDrnIdentityContext(new DbContextOptionsBuilder<TestDrnIdentityContext>().Options));
-        afterEfServices.AddIdentityCore<IdentityUser>()
-            .AddRoles<IdentityRole>()
-            .AddEntityFrameworkStores<TestDrnIdentityContext>()
-            .AddDrnEntityFrameworkStores<TestDrnIdentityContext>();
-        afterEfServices.Should().ContainSingle(d =>
-            d.ServiceType == typeof(IUserStore<IdentityUser>) &&
-            d.ImplementationType == typeof(DrnProtectedUserStore<IdentityUser, IdentityRole, TestDrnIdentityContext, string>));
-        using (var afterEfProvider = afterEfServices.BuildServiceProvider())
-        using (var afterEfScope = afterEfProvider.CreateScope())
-        {
-            afterEfScope.ServiceProvider.GetRequiredService<IUserStore<IdentityUser>>()
-                .Should().BeOfType<DrnProtectedUserStore<IdentityUser, IdentityRole, TestDrnIdentityContext, string>>();
-        }
+    [Theory]
+    [DataInlineUnit(true, true)]
+    [DataInlineUnit(true, false)]
+    [DataInlineUnit(false, true)]
+    [DataInlineUnit(false, false)]
+    public void Registration_Should_Resolve_One_Protected_Store(bool withRoles, bool registerEfFirst)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IAppSecuritySettings>(CreateSecuritySettings());
+        services.AddScoped(_ => new TestDrnIdentityContext(new DbContextOptionsBuilder<TestDrnIdentityContext>().Options));
+        var identity = services.AddIdentityCore<IdentityUser>();
+        if (withRoles) identity.AddRoles<IdentityRole>();
+        if (registerEfFirst) identity.AddEntityFrameworkStores<TestDrnIdentityContext>();
+        identity.AddDrnEntityFrameworkStores<TestDrnIdentityContext>();
 
-        var afterEfUserOnlyServices = new ServiceCollection();
-        afterEfUserOnlyServices.AddSingleton<IAppSecuritySettings>(CreateSecuritySettings());
-        afterEfUserOnlyServices.AddScoped(_ => new TestDrnIdentityContext(new DbContextOptionsBuilder<TestDrnIdentityContext>().Options));
-        afterEfUserOnlyServices.AddIdentityCore<IdentityUser>()
-            .AddEntityFrameworkStores<TestDrnIdentityContext>()
-            .AddDrnEntityFrameworkStores<TestDrnIdentityContext>();
-        afterEfUserOnlyServices.Should().ContainSingle(d =>
-            d.ServiceType == typeof(IUserStore<IdentityUser>) &&
-            d.ImplementationType == typeof(DrnProtectedUserOnlyStore<IdentityUser, TestDrnIdentityContext, string>));
-        using (var afterEfUserOnlyProvider = afterEfUserOnlyServices.BuildServiceProvider())
-        using (var afterEfUserOnlyScope = afterEfUserOnlyProvider.CreateScope())
-        {
-            afterEfUserOnlyScope.ServiceProvider.GetRequiredService<IUserStore<IdentityUser>>()
-                .Should().BeOfType<DrnProtectedUserOnlyStore<IdentityUser, TestDrnIdentityContext, string>>();
-        }
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var scoped = scope.ServiceProvider;
+        scoped.GetRequiredService<IOptions<IdentityOptions>>().Value.Stores.SchemaVersion.Should().Be(IdentitySchemaVersions.Version3);
+        scoped.GetRequiredService<IIdentityMfaSecretProtector>().Should().BeOfType<DrnIdentityMfaSecretProtector>();
+        var store = scoped.GetServices<IUserStore<IdentityUser>>().Should().ContainSingle().Which;
+        if (withRoles)
+            store.Should().BeOfType<DrnProtectedUserStore<IdentityUser, IdentityRole, TestDrnIdentityContext, string>>();
+        else
+            store.Should().BeOfType<DrnProtectedUserOnlyStore<IdentityUser, TestDrnIdentityContext, string>>();
+    }
 
+    [Fact]
+    public void Registration_Should_Preserve_Custom_Stores()
+    {
         var customStoreServices = new ServiceCollection();
         var customStore = Substitute.For<IUserStore<IdentityUser>>();
         customStoreServices.AddSingleton(customStore);
@@ -331,8 +343,7 @@ public class DrnProtectedUserStoreTests
             ["users", "user_tokens", "user_logins", "user_claims", "roles", "user_roles", "role_claims", "user_passkeys"]);
     }
 
-    private static async Task AssertStoreGuardsAsync<TStore>(TStore store, IdentityUser user, CancellationToken canceledToken)
-        where TStore : IUserAuthenticatorKeyStore<IdentityUser>, IUserTwoFactorRecoveryCodeStore<IdentityUser>, IDisposable
+    private static async Task AssertStoreGuardsAsync(IStagedIdentityStore<IdentityUser> store, IdentityUser user, CancellationToken canceledToken)
     {
         Func<Task> setNullUser = () => store.SetAuthenticatorKeyAsync(null!, "KEY", CancellationToken.None);
         await setNullUser.Should().ThrowAsync<ArgumentNullException>().WithParameterName(nameof(user));

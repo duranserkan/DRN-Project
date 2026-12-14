@@ -1,4 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Net.Mail;
+using System.Security.Cryptography;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Identity;
@@ -31,7 +33,7 @@ public class DrnProtectedUserStore<TUser, TRole, TContext, TKey>(
     public void DiscardChanges(TUser user) => DrnProtectedUserStoreHelper.DiscardChanges(Context, user);
 
     public override Task<IdentityResult> CreateAsync(TUser user, CancellationToken cancellationToken = default) =>
-        DrnProtectedUserStoreHelper.SaveAsync<TUser, TKey>(Context, user, ErrorDescriber, base.CreateAsync, cancellationToken);
+        DrnProtectedUserStoreHelper.CreateAsync<TUser, TKey>(this, Context, user, ErrorDescriber, base.CreateAsync, cancellationToken);
 
     public override Task<IdentityResult> UpdateAsync(TUser user, CancellationToken cancellationToken = default)
     {
@@ -111,7 +113,7 @@ public class DrnProtectedUserOnlyStore<TUser, TContext, TKey>(
     public void DiscardChanges(TUser user) => DrnProtectedUserStoreHelper.DiscardChanges(Context, user);
 
     public override Task<IdentityResult> CreateAsync(TUser user, CancellationToken cancellationToken = default) =>
-        DrnProtectedUserStoreHelper.SaveAsync<TUser, TKey>(Context, user, ErrorDescriber, base.CreateAsync, cancellationToken);
+        DrnProtectedUserStoreHelper.CreateAsync<TUser, TKey>(this, Context, user, ErrorDescriber, base.CreateAsync, cancellationToken);
 
     public override Task<IdentityResult> UpdateAsync(TUser user, CancellationToken cancellationToken = default)
     {
@@ -173,7 +175,6 @@ internal static class DrnProtectedUserStoreHelper
 {
     internal const string InternalLoginProvider = "[AspNetUserStore]";
     internal const string RecoveryCodesTokenName = "RecoveryCodes";
-    private const int MaxRecoveryCodeLength = 64;
 
     internal static async Task SetAuthenticatorKeyAsync<TUser, TStore>(TStore store, TUser user, string? rawUserId, string key,
         IIdentityMfaSecretProtector protector, Func<TUser, string, CancellationToken, Task> setProtectedKeyAsync,
@@ -183,7 +184,19 @@ internal static class DrnProtectedUserStoreHelper
     {
         var userId = RequireUserId(rawUserId);
         var marker = await store.GetTokenAsync(user, AuthenticatorReplay.Provider, AuthenticatorReplay.Name, cancellationToken);
-        var rotate = marker != null && !SameKey(await store.GetAuthenticatorKeyAsync(user, cancellationToken), key);
+        var rotate = false;
+        if (marker != null)
+        {
+            try
+            {
+                rotate = !SameKey(await store.GetAuthenticatorKeyAsync(user, cancellationToken), key);
+            }
+            catch (CryptographicException)
+            {
+                // An explicit replacement must work even if the previous key can no longer be decrypted.
+                rotate = true;
+            }
+        }
         await setProtectedKeyAsync(user, protector.ProtectAuthenticatorKey(userId, key), cancellationToken);
         if (rotate)
             await store.RemoveTokenAsync(user, AuthenticatorReplay.Provider, AuthenticatorReplay.Name, cancellationToken);
@@ -211,6 +224,7 @@ internal static class DrnProtectedUserStoreHelper
 
     internal static void DiscardChanges<TKey>(DbContext context, IdentityUser<TKey> user) where TKey : IEquatable<TKey>
     {
+        if (!context.ChangeTracker.AutoDetectChangesEnabled) context.ChangeTracker.DetectChanges();
         // A validator can fail before UpdateAsync, leaving the user and factor rows tracked for a later save.
         DetachFactors(context, user, changedOnly: true);
 
@@ -270,6 +284,21 @@ internal static class DrnProtectedUserStoreHelper
         }
     }
 
+    internal static async Task<IdentityResult> CreateAsync<TUser, TKey>(IUserStore<TUser> store, DbContext context, TUser user,
+        IdentityErrorDescriber errors, Func<TUser, CancellationToken, Task<IdentityResult>> create, CancellationToken cancellationToken)
+        where TUser : IdentityUser<TKey> where TKey : IEquatable<TKey>
+    {
+        var id = await store.GetUserIdAsync(user, cancellationToken).ConfigureAwait(false);
+        if (id?.Contains('@') == true && MailAddress.TryCreate(id, out _))
+            return IdentityResult.Failed(new IdentityError
+            {
+                Code = "InvalidUserId",
+                Description = "An email address cannot be used as an account ID."
+            });
+
+        return await SaveAsync<TUser, TKey>(context, user, errors, create, cancellationToken).ConfigureAwait(false);
+    }
+
     internal static async Task<IdentityResult> SaveAsync<TUser, TKey>(DbContext context, TUser user, IdentityErrorDescriber errors,
         Func<TUser, CancellationToken, Task<IdentityResult>> save, CancellationToken cancellationToken,
         IdentityAttempt<TUser, TKey>? replayAttempt = null) where TUser : IdentityUser<TKey> where TKey : IEquatable<TKey>
@@ -316,7 +345,7 @@ internal static class DrnProtectedUserStoreHelper
         Func<TUser, IEnumerable<string>, CancellationToken, Task> replaceRawCodesAsync,
         CancellationToken cancellationToken) where TUser : class
     {
-        if (code.Length == 0 || code.Length > MaxRecoveryCodeLength)
+        if (code.Length is 0 or > IIdentityMfaSecretProtector.MaxRecoveryCodeLength)
             return false;
 
         var stored = await ReadCodesAsync(store, user, cancellationToken).ConfigureAwait(false);

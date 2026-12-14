@@ -13,7 +13,7 @@ public static class DrnIdentityEntityFrameworkBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
 
         var contextType = typeof(TContext);
-        var identityUserContext = FindRootGenericBaseType(contextType, "IdentityUserContext`")
+        var identityUserContext = FindGenericBaseType(contextType, typeof(IdentityUserContext<,,,,,>))
             ?? throw new InvalidOperationException(
                 $"{nameof(AddDrnEntityFrameworkStores)} can only be called with a context deriving from IdentityUserContext.");
 
@@ -34,7 +34,7 @@ public static class DrnIdentityEntityFrameworkBuilderExtensions
         Type protectedStoreType;
         if (builder.RoleType is { } roleType)
         {
-            var identityDbContext = FindRootGenericBaseType(contextType, "IdentityDbContext`")
+            var identityDbContext = FindGenericBaseType(contextType, typeof(IdentityDbContext<,,,,,,,,>))
                 ?? throw new InvalidOperationException(
                     $"{nameof(AddDrnEntityFrameworkStores)} with roles requires '{contextType.FullName}' to derive from IdentityDbContext.");
 
@@ -78,65 +78,35 @@ public static class DrnIdentityEntityFrameworkBuilderExtensions
 
     private static bool IsDefaultEntityFrameworkUserStore(Type? implementationType, Type userType, Type? roleType, Type contextType)
     {
-        if (implementationType is null || !implementationType.IsGenericType)
+        // Never replace a host's derived store.
+        if (implementationType is not { IsConstructedGenericType: true } || implementationType.Assembly != typeof(UserStore<,,,>).Assembly)
             return false;
 
-        var definition = implementationType.GetGenericTypeDefinition();
-        if (definition.Assembly != typeof(UserStore<,,,>).Assembly ||
-            definition.Namespace != typeof(UserStore<,,,>).Namespace)
-            return false;
-
-        var args = implementationType.GenericTypeArguments;
-        if (args.Length == 0 || args[0] != userType)
-            return false;
-
-        if (definition.Name.StartsWith("UserStore`", StringComparison.Ordinal))
+        var unscoped = implementationType.GenericTypeArguments.Length == 1;
+        if (FindGenericBaseType(implementationType, typeof(UserStore<,,,,,,,,,>)) is { } store)
         {
-            if (args.Length == 1)
-                return true;
-
-            return args.Length >= 3 &&
-                   (roleType == null || args[1] == roleType) &&
-                   args[2] == contextType;
+            var args = store.GenericTypeArguments;
+            return args[0] == userType && (unscoped || (args[2] == contextType && (roleType == null || args[1] == roleType)));
         }
-
-        if (definition.Name.StartsWith("UserOnlyStore`", StringComparison.Ordinal))
-        {
-            return args.Length == 1 ||
-                   (args.Length >= 2 && args[1] == contextType);
-        }
-
-        return false;
+        var userOnly = FindGenericBaseType(implementationType, typeof(UserOnlyStore<,,,,,,>));
+        return userOnly != null && userOnly.GenericTypeArguments[0] == userType &&
+               (unscoped || userOnly.GenericTypeArguments[1] == contextType);
     }
 
-    private static Type? FindRootGenericBaseType(Type contextType, string genericTypeNamePrefix)
+    private static Type? FindGenericBaseType(Type implementation, Type definition)
     {
-        var identityAssembly = typeof(IdentityDbContext).Assembly;
-        var identityNamespace = typeof(IdentityDbContext).Namespace;
-        Type? match = null;
-
-        for (var type = contextType; type != null && type != typeof(DbContext); type = type.BaseType)
-        {
-            if (!type.IsGenericType)
-                continue;
-
-            var definition = type.GetGenericTypeDefinition();
-            if (definition.Assembly == identityAssembly &&
-                definition.Namespace == identityNamespace &&
-                definition.Name.StartsWith(genericTypeNamePrefix, StringComparison.Ordinal))
-                match = type;
-        }
-
-        return match;
+        for (var type = implementation; type != null; type = type.BaseType)
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == definition)
+                return type;
+        return null;
     }
 
     private static void ValidateDefaultUserContextEntityTypes(Type contextType, Type keyType, Type[] args)
     {
-        if (args.Length < 5 ||
-            args[2] != typeof(IdentityUserClaim<>).MakeGenericType(keyType) ||
+        if (args[2] != typeof(IdentityUserClaim<>).MakeGenericType(keyType) ||
             args[3] != typeof(IdentityUserLogin<>).MakeGenericType(keyType) ||
             args[4] != typeof(IdentityUserToken<>).MakeGenericType(keyType) ||
-            (args.Length >= 6 && args[5] != typeof(IdentityUserPasskey<>).MakeGenericType(keyType)))
+            args[5] != typeof(IdentityUserPasskey<>).MakeGenericType(keyType))
         {
             throw new InvalidOperationException(
                 $"{nameof(AddDrnEntityFrameworkStores)} requires '{contextType.FullName}' to use default Identity user entity types for key '{keyType.FullName}'.");
@@ -145,8 +115,7 @@ public static class DrnIdentityEntityFrameworkBuilderExtensions
 
     private static void ValidateDefaultRoleContextEntityTypes(Type contextType, Type keyType, Type[] args)
     {
-        if (args.Length < 8 ||
-            args[4] != typeof(IdentityUserRole<>).MakeGenericType(keyType) ||
+        if (args[4] != typeof(IdentityUserRole<>).MakeGenericType(keyType) ||
             args[6] != typeof(IdentityRoleClaim<>).MakeGenericType(keyType))
         {
             throw new InvalidOperationException(

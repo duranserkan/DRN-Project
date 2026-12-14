@@ -27,6 +27,7 @@ public static class ServiceProviderExtensions
         var attributeSpecifiedModules = containers.SelectMany(container => container.AttributeSpecifiedModules).ToArray();
         var servicesWithMultipleImplementations = new HashSet<Type>();
 
+        // TODO: Emit GetServices<T>() for known multi-registration checks to avoid constructing IEnumerable<T> at runtime.
         foreach (var attribute in lifetimeAttributes)
         {
             if (HandleSpecialCases(ignore, attribute, serviceProvider)) continue;
@@ -58,6 +59,7 @@ public static class ServiceProviderExtensions
 
         if (attribute is ConfigAttribute ca)
         {
+            // TODO: Generate equivalent DataAnnotations validation for known configuration types to avoid reflective member lookup.
             var config = serviceProvider.GetRequiredService(attribute.ImplementationType);
             if (ca.ValidateAnnotations)
                 config.ValidateDataAnnotationsThrowIfInvalid(
