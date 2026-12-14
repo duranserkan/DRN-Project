@@ -12,7 +12,7 @@ public class RequireMfaHandler(AuthenticationClaimConfig? claimConfig = null, Mf
     : AuthorizationHandler<MfaRequirement>
 {
     private readonly AuthenticationClaimConfig _claimConfig = claimConfig ?? AuthenticationClaimConfig.Default;
-    private readonly MfaExemptionOptions _exemptionOptions = exemptionOptions ?? new MfaExemptionOptions();
+    private readonly MfaExemptionOptions _exemptionOptions = exemptionOptions ?? MfaExemptionOptions.Empty;
 
     protected override Task HandleRequirementAsync(AuthorizationHandlerContext context, MfaRequirement requirement)
     {
@@ -32,9 +32,17 @@ public class MfaExemptionConfig
 [Singleton<MfaExemptionOptions>]
 public class MfaExemptionOptions
 {
+    internal static readonly MfaExemptionOptions Empty = new();
+
     [Sensitive(false, Justification = "Configured authentication scheme names.")]
     public FrozenSet<string> ExemptAuthSchemes { get; private set; } = FrozenSet<string>.Empty;
-    internal void MapFromConfig(MfaExemptionConfig config) => ExemptAuthSchemes = config.ExemptAuthSchemes.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    internal void MapFromConfig(MfaExemptionConfig config)
+    {
+        if (ReferenceEquals(this, Empty))
+            throw new InvalidOperationException("Cannot mutate MfaExemptionOptions.Empty.");
+        ExemptAuthSchemes = config.ExemptAuthSchemes.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    }
 }
 
 /// <summary>Enforces completed MFA using the selected principal and policy-bound exemption evidence.</summary>

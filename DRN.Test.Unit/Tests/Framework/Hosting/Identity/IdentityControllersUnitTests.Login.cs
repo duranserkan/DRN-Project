@@ -441,6 +441,68 @@ public partial class IdentityControllersUnitTests
         schemeDuringTwoFactorSignIn.Should().Be(IdentityConstants.BearerScheme);
     }
 
+    [Theory]
+    [DataInlineUnit("unknown-account", 1)]
+    [DataInlineUnit("not-allowed", 1)]
+    [DataInlineUnit("already-locked-out", 1)]
+    [DataInlineUnit("passwordless", 1)]
+    [DataInlineUnit("mfa-no-providers", 1)]
+    [DataInlineUnit("mfa-remembered", 1)]
+    [DataInlineUnit("wrong-password-with-hash", 0)]
+    public async Task Login_Should_Run_Dummy_Hash_On_NonDrn_Skipped_Password_Paths(
+        DrnTestContextUnit services, string scenario, int expectedDummyHashes)
+    {
+        var hasher = Substitute.For<IPasswordHasher<SampleUser>>();
+        hasher.HashPassword(Arg.Any<SampleUser>(), Arg.Any<string>()).Returns("dummy-hash");
+        var store = Substitute.For<IUserPasswordStore<SampleUser>, IUserLockoutStore<SampleUser>, IUserEmailStore<SampleUser>>();
+        using var userManager = CreateUserManagerWithStore(store);
+        var signInManager = CreateSignInManager(userManager);
+        var mfaEnforced = scenario is "mfa-no-providers" or "mfa-remembered";
+        var authOptions = new AuthorizationOptions
+        {
+            DefaultPolicy = mfaEnforced
+                ? new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
+                : new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build()
+        };
+        var bearerMonitor = Substitute.For<IOptionsMonitor<BearerTokenOptions>>();
+        bearerMonitor.Get(Arg.Any<string>()).Returns(new BearerTokenOptions());
+        services.ServiceCollection.AddSingleton(hasher);
+        services.ServiceCollection.AddSingleton(signInManager);
+        services.ServiceCollection.AddSingleton(TimeProvider.System);
+        services.ServiceCollection.AddSingleton(bearerMonitor);
+        services.ServiceCollection.AddSingleton(Options.Create(authOptions));
+        services.ServiceCollection.AddSingleton(AuthenticationClaimConfig.Default);
+        ScopeContext.InitializeForTest(services);
+
+        var user = new SampleUser { Id = "u1", Email = "user@example.com", UserName = "user@example.com" };
+        userManager.SupportsUserEmail.Returns(true);
+        userManager.SupportsUserLockout.Returns(true);
+        userManager.SupportsUserPassword.Returns(true);
+        userManager.FindByEmailAsync("user@example.com").Returns(scenario == "unknown-account" ? null : user);
+        userManager.IsLockedOutAsync(user).Returns(scenario == "already-locked-out");
+        userManager.HasPasswordAsync(user).Returns(scenario != "passwordless");
+        userManager.GetTwoFactorEnabledAsync(user).Returns(true);
+        userManager.GetValidTwoFactorProvidersAsync(user).Returns(scenario == "mfa-no-providers" ? [] : ["Authenticator"]);
+        signInManager.IsTwoFactorClientRememberedAsync(user).Returns(scenario == "mfa-remembered");
+        signInManager.PasswordSignInAsync(user, "Password!1", false, true).Returns(scenario switch
+        {
+            "not-allowed" => IdentitySignInResult.NotAllowed,
+            "already-locked-out" => IdentitySignInResult.LockedOut,
+            _ => IdentitySignInResult.Failed
+        });
+
+        var controller = new SampleIdentityLoginController
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
+        };
+
+        var result = await controller.Login(new LoginRequest { Email = "user@example.com", Password = "Password!1" },
+            useCookies: false, useSessionCookies: false);
+
+        result.Should().BeOfType<ProblemHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
+        hasher.Received(expectedDummyHashes).HashPassword(Arg.Any<SampleUser>(), Arg.Any<string>());
+    }
+
     private sealed class StubAuthHandler : IAuthenticationHandler
     {
         public Task InitializeAsync(AuthenticationScheme scheme, HttpContext context) => Task.CompletedTask;

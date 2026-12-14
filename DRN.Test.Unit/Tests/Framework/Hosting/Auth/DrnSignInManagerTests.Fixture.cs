@@ -93,13 +93,15 @@ public partial class DrnSignInManagerTests
 
         public SignInFixture(AuthenticationClaimConfig config, ILogger<DrnSignInManager<IdentityUser>>? logger = null,
             bool enableLockout = false, Action<IdentityOptions>? configureOptions = null, bool enablePasswordTwoFactor = false,
-            bool mismatchedProvider = false)
+            bool mismatchedProvider = false, IPasswordHasher<IdentityUser>? passwordHasher = null)
         {
             Http = new DefaultHttpContext();
             ScopedUser = new ScopedUser(config);
             var accessor = Substitute.For<IHttpContextAccessor>();
             accessor.HttpContext.Returns(Http);
             var services = new ServiceCollection().AddSingleton(Authentication).AddSingleton(accessor).AddSingleton<IScopedUser>(ScopedUser);
+            if (passwordHasher != null)
+                services.AddSingleton(passwordHasher);
             services.AddLogging(logging =>
             {
                 logging.SetMinimumLevel(LogLevel.Trace);
@@ -112,6 +114,7 @@ public partial class DrnSignInManagerTests
             store.GetUserIdAsync(Arg.Any<IdentityUser>(), Arg.Any<CancellationToken>()).Returns(call => ((IdentityUser)call[0]).Id);
             store.FindByIdAsync(User.Id, Arg.Any<CancellationToken>()).Returns(User);
             store.GetUserNameAsync(User, Arg.Any<CancellationToken>()).Returns(User.UserName);
+            store.FindByNameAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((IdentityUser?)null);
             store.FindByNameAsync("USER", Arg.Any<CancellationToken>()).Returns(User);
             store.UpdateAsync(Arg.Any<IdentityUser>(), Arg.Any<CancellationToken>()).Returns(IdentityResult.Success);
             RecoveryStore = (IUserTwoFactorRecoveryCodeStore<IdentityUser>)store;

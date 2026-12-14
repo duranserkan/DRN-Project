@@ -202,7 +202,7 @@ public class MfaMiddlewareTests
         var proof = selectedPrincipalIsExempt
             ? new ExemptionProof("CustomApiKey", selectedPrincipal)
             : new ExemptionProof("Cookies", cookiePrincipal);
-        MfaPolicyProof.SetSelected(http, [(proof.Scheme, proof)]);
+        MfaPolicyProof.SetSelected(http, [new(proof.Scheme, proof.Scheme, proof.Principal)]);
         var nextCalled = false;
         var middleware = new MfaRedirectionMiddleware(_ =>
         {

@@ -1,7 +1,9 @@
 using System.Security.Claims;
 using DRN.Framework.Hosting.Auth;
+using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Hosting.Logging;
 using DRN.Framework.SharedKernel.Attributes;
+using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
@@ -15,6 +17,8 @@ internal readonly record struct AuthenticatorProvision(IdentityResult Result)
     [Sensitive] internal AuthenticationTicket? Renewal { get; init; }
     internal bool Generated { get; init; }
 }
+
+internal readonly record struct CookieRenewalResult(IdentityResult Result, [property: Sensitive] AuthenticationTicket? Renewal = null);
 
 internal static class IdentityAuthenticatorSetup
 {
@@ -88,41 +92,60 @@ internal static class IdentityAuthenticatorSetup
         Code = ProvisioningUnavailable, Description = "Authenticator setup is unavailable. Please try again later."
     });
 
-    private static async Task<(IdentityResult Result, AuthenticationTicket? Renewal)> InitializeAuthenticatorAsync<TUser>(
+    private static async Task<CookieRenewalResult> InitializeAuthenticatorAsync<TUser>(
         HttpContext http, SignInManager<TUser> manager, TUser user, IStagedIdentityStore<TUser>? store, bool issuingBearer)
         where TUser : class
     {
         var users = manager.UserManager;
-        var cookie = !issuingBearer && users.SupportsUserSecurityStamp && !await UsesBearerAsync(http)
-            ? (await http.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Ticket : null;
+        if (issuingBearer || !users.SupportsUserSecurityStamp || await UsesBearerAsync(http))
+            return new(await ResetKeyAsync(users, user, store));
+
         var claims = http.RequestServices.GetRequiredService<AuthenticationClaimConfig>();
-        if (cookie != null)
-        {
-            var principal = cookie.Principal;
-            var account = AccountSubject(http.User, claims);
-            var subject = AccountSubject(principal, claims);
-            if (!SubjectClaims.SameAccount(subject, account) || subject?.Value != await users.GetUserIdAsync(user) ||
-                await manager.ValidateSecurityStampAsync(principal) == null)
-                return (IdentityResult.Failed(users.ErrorDescriber.InvalidToken()), null);
+        var requiresSetupCookie = MfaPrincipal.HasState(http.User, MfaClaimValues.MfaSetupRequired);
+        return await ExecuteWithCookieRenewalAsync(http, manager, user, claims, requiresSetupCookie,
+            (u, account) => ResetKeyAsync(u, account, store));
+    }
 
-            // Check the factory's account before rotating the key and security stamp.
-            var candidate = await TryCreateEnrollmentPrincipalAsync(manager, user);
-            if (candidate == null || !SubjectClaims.SameAccount(subject, AccountSubject(candidate, claims)))
-                return (IdentityResult.Failed(users.ErrorDescriber.InvalidToken()), null);
-        }
-
+    private static async Task<IdentityResult> ResetKeyAsync<TUser>(UserManager<TUser> users, TUser user, IStagedIdentityStore<TUser>? store)
+        where TUser : class
+    {
         var reset = store == null
             ? await users.ResetAuthenticatorKeyAsync(user)
             : await store.ApplyStagedAsync(user, () => users.ResetAuthenticatorKeyAsync(user));
-        if (!reset.Succeeded)
-        {
-            var invalid = reset.Errors.Any(error => error.Code == users.ErrorDescriber.InvalidToken().Code);
-            return (invalid ? reset : Unavailable(), null);
-        }
-        if (cookie == null) return (reset, null);
+        if (reset.Succeeded) return reset;
+
+        var invalid = IdentityApiHelper.HasErrorCode(reset, users.ErrorDescriber.InvalidToken().Code);
+        return invalid ? reset : Unavailable();
+    }
+
+    internal static async Task<CookieRenewalResult> ExecuteWithCookieRenewalAsync<TUser>(
+        HttpContext http, SignInManager<TUser> manager, TUser user, AuthenticationClaimConfig claims,
+        bool requiresSetupCookie, Func<UserManager<TUser>, TUser, Task<IdentityResult>> mutate)
+        where TUser : class
+    {
+        var users = manager.UserManager;
+        var cookie = (await TryAuthenticateApplicationCookieAsync(http))?.Ticket;
+        if (cookie == null)
+            return requiresSetupCookie
+                ? new(IdentityResult.Failed(users.ErrorDescriber.InvalidToken()))
+                : new(await mutate(users, user));
+
+        var original = cookie.Principal;
+        var accountSubject = AccountSubject(http.User, claims);
+        var cookieSubject = AccountSubject(original, claims);
+        if (!SubjectClaims.SameAccount(accountSubject, cookieSubject) ||
+            cookieSubject?.Value != await users.GetUserIdAsync(user) ||
+            MfaPrincipal.PendingState(original) != MfaPrincipal.PendingState(http.User) ||
+            await manager.ValidateSecurityStampAsync(original) == null ||
+            await CreateRenewalAsync(manager, user, original, cookie.Properties, claims) == null)
+            return new(IdentityResult.Failed(users.ErrorDescriber.InvalidToken()));
+
+        var result = await mutate(users, user);
+        if (!result.Succeeded) return new(result);
+
         // Prepare the ticket under the lock, but publish it only after the stamp commits.
-        var renewal = await CreateRenewalAsync(manager, user, cookie.Principal, cookie.Properties, claims);
-        return renewal == null ? (IdentityResult.Failed(users.ErrorDescriber.InvalidToken()), null) : (reset, renewal);
+        var renewal = await CreateRenewalAsync(manager, user, original, cookie.Properties, claims);
+        return renewal == null ? new(IdentityResult.Failed(users.ErrorDescriber.InvalidToken())) : new(result, renewal);
     }
 
     internal static async Task<AuthenticationTicket?> CreateRenewalAsync<TUser>(SignInManager<TUser> manager,

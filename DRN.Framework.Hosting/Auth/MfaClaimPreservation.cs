@@ -15,7 +15,8 @@ public static class MfaClaimPreservation
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(config);
-        return Preserve(source, target.Identities, config);
+        var targets = target.Identities is ClaimsIdentity[] array ? array : target.Identities.ToArray();
+        return Preserve(source, targets.AsSpan(), config);
     }
 
     public static bool Preserve(ClaimsPrincipal source, ClaimsIdentity target, AuthenticationClaimConfig config)
@@ -23,43 +24,83 @@ public static class MfaClaimPreservation
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(config);
-        return Preserve(source, [target], config);
+        return Preserve(source, new ReadOnlySpan<ClaimsIdentity>(in target), config);
     }
 
-    private static bool Preserve(ClaimsPrincipal source, IEnumerable<ClaimsIdentity> targets, AuthenticationClaimConfig config)
+    private static bool Preserve(ClaimsPrincipal source, ReadOnlySpan<ClaimsIdentity> targets, AuthenticationClaimConfig config)
     {
         // A factory describes the account. Only the original ticket can supply ceremony evidence.
         var (subject, ceremony, timestamp) = SelectCeremony(source, config);
-        var hasTarget = false;
+        var allMatch = ceremony != null && !targets.IsEmpty;
         foreach (var target in targets)
         {
             RemoveCeremonyClaims(target, config.Mfa);
-            if (ceremony == null || !target.IsAuthenticated || !SubjectClaims.SameAccount(subject, SubjectClaims.Find(target, config)))
-                return false;
-            hasTarget = true;
+            if (allMatch && (!target.IsAuthenticated || !SubjectClaims.SameAccount(subject, SubjectClaims.Find(target, config))))
+                allMatch = false;
+        }
+
+        if (!allMatch || ceremony == null)
+            return false;
+
+        foreach (var target in targets)
+        {
             CopyMfaClaims(ceremony, target, config.Mfa);
-            if (timestamp != null && (!target.Claims.Any(config.Mfa.Matches) || HasPairedEvidence(ceremony, timestamp, config.Mfa)))
+            if (timestamp != null && (!HasMatchingMfaClaim(target, config.Mfa) || HasPairedEvidence(ceremony, timestamp, config.Mfa)))
                 target.AddClaim(timestamp.Clone(target));
         }
-        return hasTarget;
+
+        return true;
     }
 
     // Methods from independent identities must never combine into stronger assurance.
     private static (Claim? Subject, ClaimsIdentity? Ceremony, Claim? Timestamp) SelectCeremony(
         ClaimsPrincipal source, AuthenticationClaimConfig config)
     {
-        var identities = source.Identities.Where(identity => identity.IsAuthenticated).ToArray();
-        if (!MfaPrincipal.HasSingleAccount(identities, config, requireSubject: true, out var subject))
+        List<ClaimsIdentity>? authenticated = null;
+        foreach (var identity in source.Identities)
+            if (identity.IsAuthenticated)
+                (authenticated ??= []).Add(identity);
+
+        if (authenticated == null || !MfaPrincipal.HasSingleAccount(authenticated, config, requireSubject: true, out var subject))
             return default;
 
-        var pending = identities.FirstOrDefault(MfaPrincipal.IsPending);
-        if (pending != null && MfaPrincipal.PendingState(source) is (true, true)) return default;
+        ClaimsIdentity? pending = null;
+        var hasSetup = false;
+        var hasChallenge = false;
+        foreach (var identity in authenticated)
+        {
+            var setup = identity.HasClaim(ClaimConventions.AuthenticationMethod, MfaClaimValues.MfaSetupRequired);
+            var challenge = identity.HasClaim(ClaimConventions.AuthenticationMethod, MfaClaimValues.MfaInProgress);
+            if (setup) hasSetup = true;
+            if (challenge) hasChallenge = true;
+            if (setup || challenge) pending ??= identity;
+        }
+        if (hasSetup && hasChallenge) return default;
 
-        var timestamp = GetAuthenticationTime(identities);
-        var paired = timestamp != null && timestamp.Issuer == subject?.Issuer
-            ? identities.FirstOrDefault(identity => HasPairedEvidence(identity, timestamp, config.Mfa))
-            : null;
-        var ceremony = pending ?? paired ?? identities.FirstOrDefault(identity => identity.Claims.Any(config.Mfa.Matches)) ?? identities[0];
+        var timestamp = GetAuthenticationTime(authenticated);
+        ClaimsIdentity? paired = null;
+        if (timestamp != null && timestamp.Issuer == subject?.Issuer)
+        {
+            foreach (var identity in authenticated)
+                if (HasPairedEvidence(identity, timestamp, config.Mfa))
+                {
+                    paired = identity;
+                    break;
+                }
+        }
+
+        ClaimsIdentity? completed = null;
+        if (pending == null && paired == null)
+        {
+            foreach (var identity in authenticated)
+                if (HasMatchingMfaClaim(identity, config.Mfa))
+                {
+                    completed = identity;
+                    break;
+                }
+        }
+
+        var ceremony = pending ?? paired ?? completed ?? authenticated[0];
         return (subject, ceremony, timestamp);
     }
 
@@ -67,13 +108,19 @@ public static class MfaClaimPreservation
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(config);
-        foreach (var claim in target.Claims.Where(claim => IsCeremonyClaim(claim, config)).ToArray())
+        List<Claim>? toRemove = null;
+        foreach (var claim in target.Claims)
+            if (IsCeremonyClaim(claim, config))
+                (toRemove ??= []).Add(claim);
+
+        if (toRemove == null) return;
+        foreach (var claim in toRemove)
             target.RemoveClaim(claim);
     }
 
     private static bool IsCeremonyClaim(Claim claim, MfaClaimConfig config) =>
         string.Equals(claim.Type, AuthenticationTime, StringComparison.OrdinalIgnoreCase) ||
-        IsMethodClaim(claim) || config.MatchesValue(claim.Type, claim.Value);
+        IsMethodClaim(claim) || config.MatchesValue(claim.Type, claim.Value, StringComparison.OrdinalIgnoreCase);
 
     private static bool IsMethodClaim(Claim claim) =>
         string.Equals(claim.Type, ClaimConventions.AuthenticationMethodReference, StringComparison.OrdinalIgnoreCase) ||
@@ -81,8 +128,9 @@ public static class MfaClaimPreservation
 
     private static void CopyMfaClaims(ClaimsIdentity identity, ClaimsIdentity target, MfaClaimConfig config)
     {
-        foreach (var claim in identity.Claims.Where(claim => IsTransferableMfaClaim(claim, config) && !HasEquivalentClaim(target, claim)))
-            target.AddClaim(claim.Clone(target));
+        foreach (var claim in identity.Claims)
+            if (IsTransferableMfaClaim(claim, config) && !HasEquivalentClaim(target, claim))
+                target.AddClaim(claim.Clone(target));
     }
 
     private static bool IsTransferableMfaClaim(Claim claim, MfaClaimConfig config)
@@ -90,14 +138,27 @@ public static class MfaClaimPreservation
         if (string.Equals(claim.Type, AuthenticationTime, StringComparison.OrdinalIgnoreCase))
             return false;
 
-        if (config.MatchesValue(claim.Type, claim.Value))
-            return config.MatchesIssuer(claim.Issuer);
+        if (config.MatchesValue(claim.Type, claim.Value, StringComparison.OrdinalIgnoreCase))
+            return claim.Type == config.ClaimType && config.MatchesIssuer(claim.Issuer);
 
         return IsMethodClaim(claim);
     }
 
-    private static bool HasEquivalentClaim(ClaimsIdentity target, Claim claim) =>
-        target.Claims.Any(existing => MatchesClaim(existing, claim));
+    private static bool HasMatchingMfaClaim(ClaimsIdentity identity, MfaClaimConfig config)
+    {
+        foreach (var claim in identity.Claims)
+            if (config.Matches(claim))
+                return true;
+        return false;
+    }
+
+    private static bool HasEquivalentClaim(ClaimsIdentity target, Claim claim)
+    {
+        foreach (var existing in target.Claims)
+            if (MatchesClaim(existing, claim))
+                return true;
+        return false;
+    }
 
     internal static bool MatchesClaim(Claim left, Claim right) =>
         left.Type == right.Type && SameEvidence(left, right);
@@ -106,22 +167,46 @@ public static class MfaClaimPreservation
         left.Value == right.Value && left.ValueType == right.ValueType &&
         left.Issuer == right.Issuer && left.OriginalIssuer == right.OriginalIssuer && ArePropertiesEqual(left, right);
 
-    private static bool ArePropertiesEqual(Claim a, Claim b) =>
-        a.Properties.Count == b.Properties.Count &&
-        a.Properties.All(pair => b.Properties.TryGetValue(pair.Key, out var value) && value == pair.Value);
-
-    private static Claim? GetAuthenticationTime(ClaimsIdentity[] identities)
+    private static bool ArePropertiesEqual(Claim a, Claim b)
     {
-        Claim? original = null;
-        foreach (var timestamp in identities.SelectMany(identity => identity.FindAll(AuthenticationTime)))
-        {
-            original ??= timestamp;
-            if (!SameEvidence(timestamp, original)) return null;
-        }
-        return MfaPrincipal.ParseAuthenticationTime(original) == null ? null : original;
+        if (a.Properties.Count != b.Properties.Count) return false;
+        foreach (var pair in a.Properties)
+            if (!b.Properties.TryGetValue(pair.Key, out var value) || value != pair.Value)
+                return false;
+        return true;
     }
 
-    private static bool HasPairedEvidence(ClaimsIdentity identity, Claim timestamp, MfaClaimConfig config) =>
-        identity.Claims.Any(claim => claim.Type == AuthenticationTime && claim.Issuer == timestamp.Issuer && claim.Value == timestamp.Value) &&
-        identity.Claims.Any(claim => config.Matches(claim) && claim.Issuer == timestamp.Issuer);
+    private static Claim? GetAuthenticationTime(List<ClaimsIdentity> identities)
+    {
+        Claim? first = null;
+        Claim? exact = null;
+        foreach (var identity in identities)
+        {
+            foreach (var claim in identity.Claims)
+            {
+                if (!string.Equals(claim.Type, AuthenticationTime, StringComparison.OrdinalIgnoreCase)) continue;
+                first ??= claim;
+                if (!SameEvidence(claim, first)) return null;
+                if (claim.Type == AuthenticationTime) exact ??= claim;
+            }
+        }
+
+        return MfaPrincipal.ParseAuthenticationTime(exact) == null ? null : exact;
+    }
+
+    private static bool HasPairedEvidence(ClaimsIdentity identity, Claim timestamp, MfaClaimConfig config)
+    {
+        var hasTimestamp = false;
+        var hasMfa = false;
+        foreach (var claim in identity.Claims)
+        {
+            if (!hasTimestamp && claim.Type == AuthenticationTime && claim.Issuer == timestamp.Issuer && claim.Value == timestamp.Value)
+                hasTimestamp = true;
+            if (!hasMfa && config.Matches(claim) && claim.Issuer == timestamp.Issuer)
+                hasMfa = true;
+            if (hasTimestamp && hasMfa) return true;
+        }
+
+        return false;
+    }
 }

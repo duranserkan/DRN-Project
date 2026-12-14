@@ -6,7 +6,7 @@ namespace DRN.Framework.Hosting.Identity;
 
 // Identity writes challenge cookies through HttpContext, outside the sign-in manager's virtual methods.
 internal sealed class TwoFactorCookieServices(IServiceProvider services, List<Func<Task>>? deferredSignOuts)
-    : IServiceProvider, IAuthenticationService
+    : IKeyedServiceProvider, ISupportRequiredService, IAuthenticationService
 {
     private IAuthenticationService Authentication => services.GetRequiredService<IAuthenticationService>();
 
@@ -27,6 +27,23 @@ internal sealed class TwoFactorCookieServices(IServiceProvider services, List<Fu
 
     public object? GetService(Type serviceType) =>
         serviceType == typeof(IAuthenticationService) ? this : services.GetService(serviceType);
+
+    public object GetRequiredService(Type serviceType) =>
+        serviceType == typeof(IAuthenticationService) ? this : services.GetRequiredService(serviceType);
+
+    public object? GetKeyedService(Type serviceType, object? serviceKey) =>
+        serviceKey == null && serviceType == typeof(IAuthenticationService)
+            ? this
+            : services is IKeyedServiceProvider keyed
+                ? keyed.GetKeyedService(serviceType, serviceKey)
+                : throw new InvalidOperationException("This service provider doesn't support keyed services.");
+
+    public object GetRequiredKeyedService(Type serviceType, object? serviceKey) =>
+        serviceKey == null && serviceType == typeof(IAuthenticationService)
+            ? this
+            : services is IKeyedServiceProvider keyed
+                ? keyed.GetRequiredKeyedService(serviceType, serviceKey)
+                : throw new InvalidOperationException("This service provider doesn't support keyed services.");
 
     public Task SignInAsync(HttpContext context, string? scheme, ClaimsPrincipal principal, AuthenticationProperties? properties) =>
         // Inline login uses Identity's in-request challenge. Only browser flows need a challenge cookie.

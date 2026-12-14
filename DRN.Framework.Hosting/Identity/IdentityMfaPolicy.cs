@@ -1,11 +1,13 @@
 using System.Security.Claims;
 using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Auth.Policies;
+using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Identity;
@@ -37,7 +39,44 @@ public static class IdentityMfaPolicy
     public const string Enrollment = "IdentityMfaEnrollment";
     public const string BrowserEnrollment = "IdentityBrowserMfaEnrollment";
     public const string Challenge = "IdentityMfaChallenge";
+    public static readonly TimeSpan PartialMfaLifetime = TimeSpan.FromMinutes(5);
+    public static readonly TimeSpan DefaultMaxSessionLifetime = TimeSpan.FromHours(24);
+    private static readonly TimeSpan MaxAllowedSessionLifetime = TimeSpan.FromDays(365);
     private const string CompositeScheme = "Identity.BearerAndApplication";
+
+    /// <summary>Creates non-refreshable short-lived cookie properties for pending MFA setup or challenge sessions.</summary>
+    public static AuthenticationProperties CreatePartialMfaCookieProperties(TimeProvider timeProvider)
+    {
+        ArgumentNullException.ThrowIfNull(timeProvider);
+        return new AuthenticationProperties
+        {
+            AllowRefresh = false,
+            ExpiresUtc = timeProvider.GetUtcNow().Add(PartialMfaLifetime),
+            IsPersistent = false
+        };
+    }
+
+    internal static async Task<bool> HasSchemeAsync(HttpContext httpContext, string scheme)
+    {
+        var schemes = httpContext.RequestServices?.GetService<IAuthenticationSchemeProvider>();
+        return schemes == null || await schemes.GetSchemeAsync(scheme) != null;
+    }
+
+    internal static async Task<AuthenticateResult?> TryAuthenticateApplicationCookieAsync(HttpContext httpContext)
+    {
+        var authService = httpContext.RequestServices?.GetService<IAuthenticationService>();
+        if (authService == null || !await HasSchemeAsync(httpContext, IdentityConstants.ApplicationScheme))
+            return null;
+
+        return await authService.AuthenticateAsync(httpContext, IdentityConstants.ApplicationScheme);
+    }
+
+    internal static async Task SignOutBrowserAsync<TUser>(HttpContext httpContext, SignInManager<TUser> signInManager,
+        TUser user, string reason, LogLevel level = LogLevel.Warning) where TUser : class
+    {
+        await SignOutBrowserAsync(httpContext, signInManager);
+        await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation, "forced", reason, level, httpContext);
+    }
 
     internal static async Task SignOutBrowserAsync<TUser>(HttpContext http, SignInManager<TUser> manager) where TUser : class
     {
@@ -45,8 +84,13 @@ public static class IdentityMfaPolicy
         if (options?.ForwardSignOut == null && options?.ForwardDefault == null && options?.ForwardDefaultSelector == null &&
             manager.AuthenticationScheme == IdentityConstants.ApplicationScheme)
         {
-            await manager.SignOutAsync();
-            if (manager is not DrnSignInManager<TUser>) DrnSignInManager<TUser>.ClearPrincipal(http);
+            if (manager is DrnSignInManager<TUser> drn)
+                await drn.SignOutWithoutAuditAsync(http);
+            else
+            {
+                await manager.SignOutAsync();
+                DrnSignInManager<TUser>.ClearPrincipal(http);
+            }
             return;
         }
 
@@ -71,13 +115,31 @@ public static class IdentityMfaPolicy
 
     /// <param name="services">The services containing ASP.NET Core Identity authentication.</param>
     /// <param name="identityApiScheme">The cookie/bearer composite registered by AddIdentityApiEndpoints, or an application-owned equivalent.</param>
-    public static IServiceCollection AddDrnIdentityMfaPolicies(this IServiceCollection services, string identityApiScheme = CompositeScheme)
+    public static IServiceCollection AddDrnIdentityMfaPolicies(this IServiceCollection services, string identityApiScheme = CompositeScheme) =>
+        services.AddDrnIdentityMfaPolicies(DefaultMaxSessionLifetime, identityApiScheme);
+
+    /// <summary>Registers local Identity MFA policies and enforces an absolute application-cookie session lifetime cap.</summary>
+    /// <param name="services">The services containing ASP.NET Core Identity authentication.</param>
+    /// <param name="maxSessionLifetime">Maximum absolute lifetime for Identity.Application sessions, including sliding renewal (up to 365 days).</param>
+    /// <param name="identityApiScheme">The cookie/bearer composite registered by AddIdentityApiEndpoints, or an application-owned equivalent.</param>
+    public static IServiceCollection AddDrnIdentityMfaPolicies(this IServiceCollection services, TimeSpan maxSessionLifetime,
+        string identityApiScheme = CompositeScheme)
     {
+        ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(identityApiScheme);
+        if (maxSessionLifetime <= TimeSpan.Zero || maxSessionLifetime > MaxAllowedSessionLifetime)
+            throw new ArgumentOutOfRangeException(nameof(maxSessionLifetime), maxSessionLifetime,
+                "The maximum session lifetime must be positive and at most 365 days.");
+
         ApplicationCookieStampValidator.Register(services);
         services.TryAddSingleton(AuthenticationClaimConfig.Default);
         services.AddOptions<CookieAuthenticationOptions>(IdentityConstants.ApplicationScheme)
-            .PostConfigure(options => IdentityApplicationCookieEvents.Wrap(options).EnforceFixedMfaDeadline = true)
+            .PostConfigure(options =>
+            {
+                var events = IdentityApplicationCookieEvents.Wrap(options);
+                events.EnforceFixedMfaDeadline = true;
+                events.MaxSessionLifetime = maxSessionLifetime;
+            })
             .Validate(options => options.EventsType == null && options.Events is IdentityApplicationCookieEvents { EnforceFixedMfaDeadline: true },
                 "Fixed MFA expiry requires its application cookie events. Set host events with ConfigureApplicationCookie.")
             .ValidateOnStart();

@@ -41,17 +41,7 @@ internal static class IdentityFactorProof
         if (!CanStartAttempt(http, users, owner, store, change))
             return await RejectAsync(FactorChangeStatus.Unavailable);
 
-        async Task<FactorChangeResult> VerifyAsync()
-        {
-            if (change == FactorChange.ResetSetup)
-            {
-                if (await users.GetTwoFactorEnabledAsync(user)) return new(FactorChangeStatus.Rejected);
-            }
-            else if (await VerifyProofAsync(manager, user, proof) is { } failure)
-                return failure;
-
-            return await ApplyChangeAsync(users, user, change, remove);
-        }
+        Task<FactorChangeResult> VerifyAsync() => VerifyAndApplyAsync(manager, user, proof, change, remove);
 
         FactorChangeResult result;
         try
@@ -97,6 +87,19 @@ internal static class IdentityFactorProof
             await manager.LogIdentityEventAsync(user, HostingLogEvents.IdentityFactorChanged, "failed", reason, LogLevel.Warning, http);
             return new(status);
         }
+    }
+
+    private static async Task<FactorChangeResult> VerifyAndApplyAsync<TUser>(SignInManager<TUser> manager, TUser user,
+        string proof, FactorChange change, Func<UserManager<TUser>, TUser, Task<IdentityResult>>? remove) where TUser : class
+    {
+        if (change == FactorChange.ResetSetup)
+        {
+            if (await manager.UserManager.GetTwoFactorEnabledAsync(user)) return new(FactorChangeStatus.Rejected);
+        }
+        else if (await VerifyProofAsync(manager, user, proof) is { } failure)
+            return failure;
+
+        return await ApplyChangeAsync(manager.UserManager, user, change, remove);
     }
 
     private static bool CanStartAttempt<TUser>(HttpContext http, UserManager<TUser> users, IUserStore<TUser>? owner,

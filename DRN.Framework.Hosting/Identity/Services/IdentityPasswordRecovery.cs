@@ -12,6 +12,8 @@ public static class IdentityPasswordRecovery
 {
     public const int MaxResetCodeLength = 8192;
     public const int MaxNewPasswordLength = 1024;
+    internal const string PasswordTooLongCode = "PasswordTooLong";
+    internal static readonly string PasswordTooLongMessage = $"Passwords must be at most {MaxNewPasswordLength} characters.";
     internal readonly record struct DeliveryResult(bool Delivered, IdentityEmailDeliveryWarning? Warning = null);
 
     public static async Task SendCodeAsync<TUser>(HttpContext context, UserManager<TUser> users, IEmailSender<TUser> sender, string? email)
@@ -93,8 +95,8 @@ public static class IdentityPasswordRecovery
         if (newPassword.Length > MaxNewPasswordLength)
             return await FailAsync(null, IdentityResult.Failed(new IdentityError
             {
-                Code = "PasswordTooLong",
-                Description = $"Passwords must be at most {MaxNewPasswordLength} characters."
+                Code = PasswordTooLongCode,
+                Description = PasswordTooLongMessage
             }));
         var user = await users.FindByEmailAsync(email);
         if (user == null || !await users.IsEmailConfirmedAsync(user))

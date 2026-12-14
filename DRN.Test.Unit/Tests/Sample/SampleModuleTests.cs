@@ -44,7 +44,6 @@ public class SampleModuleTests
         DrnTestContextUnit context, int bytes, bool accepted, IAppSettings settings)
     {
         settings.Features.Returns(new DrnAppFeatures());
-        settings.GetAppSpecificName("DataProtection").Returns("_Sample.DataProtection.Unit");
         context.ServiceCollection.AddSampleHostedServices(settings);
 
         using var form = new MultipartFormDataContent();
@@ -136,19 +135,19 @@ public class SampleModuleTests
     }
 
     [Theory]
-    [DataInlineUnit((string?)null)]
-    [DataInlineUnit("")]
-    [DataInlineUnit("   ")]
+    [DataInlineUnit((string?)null, (string?)null, "DRN.Sample.Identity")]
+    [DataInlineUnit("", "   ", "DRN.Sample.Identity")]
+    [DataInlineUnit("   ", "  DRN.Sample.Custom  ", "DRN.Sample.Custom")]
     public void AddSampleHostedServices_Should_Configure_DataProtection_Application_Discriminator_And_XmlEncryptor(
-        DrnTestContextUnit context, string? thumbprint, IAppSettings settings)
+        DrnTestContextUnit context, string? thumbprint, string? applicationName, string expectedDiscriminator, IAppSettings settings)
     {
         settings.Features.Returns(new DrnAppFeatures());
-        settings.GetAppSpecificName("DataProtection").Returns("_SampleIssuer.DataProtection.Unit");
+        settings.GetValue<string>("DataProtection:ApplicationName").Returns(applicationName);
         settings.GetValue<string>("DataProtection:CertificateThumbprint").Returns(thumbprint);
         context.ServiceCollection.AddSampleHostedServices(settings);
 
         var dataProtectionOptions = context.GetRequiredService<IOptions<DataProtectionOptions>>().Value;
-        dataProtectionOptions.ApplicationDiscriminator.Should().Be("DRN.Sample.Identity");
+        dataProtectionOptions.ApplicationDiscriminator.Should().Be(expectedDiscriminator);
 
         var keyManagementOptions = context.GetRequiredService<IOptions<KeyManagementOptions>>().Value;
         keyManagementOptions.XmlEncryptor.Should().BeOfType<SampleXmlEncryptor>();
@@ -164,7 +163,6 @@ public class SampleModuleTests
         DrnTestContextUnit context, IAppSettings settings)
     {
         settings.Features.Returns(new DrnAppFeatures());
-        settings.GetAppSpecificName("DataProtection").Returns("_SampleIssuer.DataProtection.Unit");
         const string thumbprint = "0123456789ABCDEF0123456789ABCDEF01234567";
         settings.GetValue<string>("DataProtection:CertificateThumbprint").Returns($"  {thumbprint}  ");
 

@@ -117,7 +117,7 @@ internal sealed class IdentityStoreUserValidator<TUser>(IdentityErrorDescriber e
         // The framework validator otherwise requests an email store even for a lockout counter update.
         var name = await manager.GetUserNameAsync(user);
         var allowed = manager.Options.User.AllowedUserNameCharacters;
-        if (string.IsNullOrWhiteSpace(name) || (!string.IsNullOrEmpty(allowed) && name.Any(c => !allowed.Contains(c))))
+        if (string.IsNullOrWhiteSpace(name) || (!string.IsNullOrEmpty(allowed) && name.AsSpan().IndexOfAnyExcept(allowed) >= 0))
             return IdentityResult.Failed(Describer.InvalidUserName(name));
 
         var owner = await manager.FindByNameAsync(name);

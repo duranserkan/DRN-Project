@@ -163,7 +163,7 @@ public class RequireMfaHandlerTests
     {
         var http = new DefaultHttpContext { User = principal };
         if (proof != null)
-            MfaPolicyProof.SetSelected(http, [(proof.Scheme, proof)]);
+            MfaPolicyProof.SetSelected(http, [new(proof.Scheme, proof.Scheme, proof.Principal)]);
         return new AuthorizationHandlerContext([new MfaRequirement()], principal, http);
     }
 

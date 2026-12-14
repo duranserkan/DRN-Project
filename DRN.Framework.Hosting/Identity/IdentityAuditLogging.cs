@@ -138,7 +138,7 @@ public static partial class IdentityManagerLogging
         }
     }
 
-    private static HttpContext? ResolveHttpContext<TUser>(SignInManager<TUser> signInManager, HttpContext? httpContext) where TUser : class
+    internal static HttpContext? ResolveHttpContext<TUser>(SignInManager<TUser> signInManager, HttpContext? httpContext) where TUser : class
     {
         if (httpContext != null)
             return httpContext;

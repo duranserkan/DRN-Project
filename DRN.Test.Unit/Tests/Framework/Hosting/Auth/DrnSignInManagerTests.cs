@@ -1,4 +1,5 @@
 using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
@@ -319,5 +320,140 @@ public partial class DrnSignInManagerTests
             logger.ByEvent(HostingLogEvents.IdentityRecovery).Should().BeEmpty();
         }
         await fixture.Authentication.DidNotReceiveWithAnyArgs().SignInAsync(default!, default, default!, default);
+    }
+
+    private sealed class CountingPasswordHasher<TUser>(bool verifySucceeds = false) : IPasswordHasher<TUser> where TUser : class
+    {
+        internal int HashCalls { get; private set; }
+        internal int VerifyCalls { get; private set; }
+        internal TUser? LastHashedUser { get; private set; }
+
+        public string HashPassword(TUser user, string password)
+        {
+            ArgumentNullException.ThrowIfNull(user);
+            ArgumentNullException.ThrowIfNull(password);
+            HashCalls++;
+            LastHashedUser = user;
+            return "dummy-hash";
+        }
+
+        public PasswordVerificationResult VerifyHashedPassword(TUser user, string hashedPassword, string providedPassword)
+        {
+            VerifyCalls++;
+            return verifySucceeds ? PasswordVerificationResult.Success : PasswordVerificationResult.Failed;
+        }
+    }
+
+    private sealed class NonDefaultCtorUser(string id)
+    {
+        public override string ToString() => id;
+    }
+
+    [Fact]
+    public void PerformMissingAccountCheck_Should_Validate_HttpContext_And_Use_Registered_PasswordHasher()
+    {
+        Action nullNonGeneric = () => IdentityApiHelper.PerformMissingAccountCheck(null!);
+        Action nullGeneric = () => IdentityApiHelper.PerformMissingAccountCheck<IdentityUser>(null!);
+        nullNonGeneric.Should().Throw<ArgumentNullException>();
+        nullGeneric.Should().Throw<ArgumentNullException>();
+
+        var hasher = new CountingPasswordHasher<IdentityUser>();
+        using var services = new ServiceCollection().AddSingleton<IPasswordHasher<IdentityUser>>(hasher).BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = services };
+
+        IdentityApiHelper.PerformMissingAccountCheck<IdentityUser>(http);
+
+        hasher.HashCalls.Should().Be(1);
+        hasher.LastHashedUser.Should().NotBeNull();
+
+        var strictHasher = new CountingPasswordHasher<NonDefaultCtorUser>();
+        using var strictServices = new ServiceCollection()
+            .AddSingleton<IPasswordHasher<NonDefaultCtorUser>>(strictHasher)
+            .Configure<PasswordHasherOptions>(options => options.IterationCount = 1)
+            .BuildServiceProvider();
+        var strictHttp = new DefaultHttpContext { RequestServices = strictServices };
+
+        Action fallback = () => IdentityApiHelper.PerformMissingAccountCheck<NonDefaultCtorUser>(strictHttp);
+        fallback.Should().NotThrow();
+        strictHasher.HashCalls.Should().Be(0);
+    }
+
+    [Theory]
+    [DataInlineUnit("unknown-account", 1, 0)]
+    [DataInlineUnit("not-allowed", 1, 0)]
+    [DataInlineUnit("already-locked-out", 1, 0)]
+    [DataInlineUnit("passwordless", 1, 0)]
+    [DataInlineUnit("wrong-password", 0, 1)]
+    [DataInlineUnit("valid-password", 0, 1)]
+    public async Task Password_SignIn_Should_Run_Dummy_Hash_Only_When_No_Stored_Hash_Was_Verified(
+        string scenario, int expectedDummyHashes, int expectedVerifications)
+    {
+        var hasher = new CountingPasswordHasher<IdentityUser>(verifySucceeds: scenario == "valid-password");
+        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, enableLockout: true,
+            configureOptions: options => options.SignIn.RequireConfirmedAccount = scenario == "not-allowed",
+            enablePasswordTwoFactor: true, passwordHasher: hasher);
+        var passwordStore = (IUserPasswordStore<IdentityUser>)fixture.RecoveryStore;
+        if (scenario == "not-allowed")
+            fixture.Confirmation.IsConfirmedAsync(Arg.Any<UserManager<IdentityUser>>(), fixture.User).Returns(false);
+        if (scenario == "already-locked-out")
+            fixture.User.LockoutEnd = DateTimeOffset.UtcNow.AddMinutes(5);
+        if (scenario == "passwordless")
+        {
+            passwordStore.GetPasswordHashAsync(fixture.User, Arg.Any<CancellationToken>()).Returns(Task.FromResult<string?>(null));
+            passwordStore.HasPasswordAsync(fixture.User, Arg.Any<CancellationToken>()).Returns(false);
+        }
+
+        var result = scenario == "unknown-account"
+            ? await fixture.Manager.PasswordSignInAsync("missing", "Password!1", isPersistent: false, lockoutOnFailure: true)
+            : await fixture.Manager.CheckPasswordSignInAsync(fixture.User, "Password!1", lockoutOnFailure: true);
+
+        result.Succeeded.Should().Be(scenario == "valid-password");
+        result.IsNotAllowed.Should().Be(scenario == "not-allowed");
+        result.IsLockedOut.Should().Be(scenario == "already-locked-out");
+        hasher.HashCalls.Should().Be(expectedDummyHashes);
+        hasher.VerifyCalls.Should().Be(expectedVerifications);
+    }
+
+    [Fact]
+    public async Task TwoFactorCookieServices_Should_Delegate_Keyed_And_Required_Service_Resolution()
+    {
+        var auth = Substitute.For<IAuthenticationService>();
+        var keyedAuth = Substitute.For<IAuthenticationService>();
+        await using var provider = new ServiceCollection()
+            .AddSingleton(auth)
+            .AddKeyedSingleton("alt-auth", keyedAuth)
+            .AddKeyedSingleton("greeting", "hello-keyed")
+            .BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = provider };
+
+        await TwoFactorCookieServices.RunAsync(http, () =>
+        {
+            var scoped = http.RequestServices;
+            scoped.Should().BeAssignableTo<IKeyedServiceProvider>();
+            scoped.Should().BeAssignableTo<ISupportRequiredService>();
+            scoped.GetKeyedService<string>("greeting").Should().Be("hello-keyed");
+            scoped.GetRequiredKeyedService<string>("greeting").Should().Be("hello-keyed");
+            scoped.GetRequiredService<IAuthenticationService>().Should().BeSameAs(scoped);
+            scoped.GetKeyedService<IAuthenticationService>(null).Should().BeSameAs(scoped);
+            scoped.GetRequiredKeyedService<IAuthenticationService>(null).Should().BeSameAs(scoped);
+            scoped.GetKeyedService<IAuthenticationService>("alt-auth").Should().BeSameAs(keyedAuth);
+            ((ISupportRequiredService)scoped).GetRequiredService(typeof(IServiceProviderIsService)).Should().NotBeNull();
+            return Task.FromResult(SignInResult.Success);
+        });
+
+        http.RequestServices.Should().BeSameAs(provider);
+
+        var plainProvider = Substitute.For<IServiceProvider>();
+        plainProvider.GetService(typeof(IAuthenticationService)).Returns(auth);
+        var plainHttp = new DefaultHttpContext { RequestServices = plainProvider };
+        await TwoFactorCookieServices.RunAsync(plainHttp, () =>
+        {
+            Action getKeyed = () => _ = plainHttp.RequestServices.GetKeyedService<string>("greeting");
+            Action getRequiredKeyed = () => _ = plainHttp.RequestServices.GetRequiredKeyedService<string>("greeting");
+            getKeyed.Should().Throw<InvalidOperationException>();
+            getRequiredKeyed.Should().Throw<InvalidOperationException>();
+            plainHttp.RequestServices.GetRequiredService<IAuthenticationService>().Should().BeSameAs(plainHttp.RequestServices);
+            return Task.FromResult(SignInResult.Success);
+        });
     }
 }

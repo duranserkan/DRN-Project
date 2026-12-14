@@ -289,7 +289,7 @@ public class BearerMfaEnforcementTests
 
     [Theory]
     [DataInline]
-    public async Task Optional_Mfa_Should_Allow_Authenticated_User_To_Start_Enrollment(DrnTestContext context)
+    public async Task Optional_Mfa_Should_Allow_Enrollment_With_One_Bearer_And_Revoke_It_After_Enable(DrnTestContext context)
     {
         using var client = await CreateOptionalMfaClientAsync(context);
         var identity = Get.Endpoint.User.Identity;
@@ -325,6 +325,19 @@ public class BearerMfaEnforcementTests
         twoFactor.Should().NotBeNull();
         twoFactor.SharedKey.Should().NotBeNullOrWhiteSpace();
         twoFactor.IsTwoFactorEnabled.Should().BeFalse();
+
+        using var enable = await client.PostAsJsonAsync(twoFactorUrl, new TwoFactorRequest
+        {
+            Enable = true,
+            TwoFactorCode = TotpUtils.GenerateTotpCode(twoFactor.SharedKey)
+        });
+        enable.StatusCode.Should().Be(HttpStatusCode.OK);
+        var enrolled = await enable.Content.ReadFromJsonAsync<TwoFactorResponse>();
+        enrolled!.IsTwoFactorEnabled.Should().BeTrue();
+        enrolled.SharedKey.Should().BeEmpty();
+
+        using var revoked = await client.GetAsync(identity.ManagementController.GetInfo.RoutePattern!);
+        revoked.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
     [Theory]

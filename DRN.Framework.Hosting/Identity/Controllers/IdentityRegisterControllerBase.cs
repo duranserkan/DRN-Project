@@ -83,7 +83,7 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
     public virtual async Task<IResult> Register([FromBody] RegisterEmailRequest registration)
     {
         if (!ModelState.IsValid)
-            return TypedResults.ValidationProblem(new ValidationProblemDetails(ModelState).Errors);
+            return IdentityApiHelper.CreateValidationProblem(ModelState);
         var userManager = SignInManager.UserManager;
         if (!userManager.SupportsUserEmail)
             throw new NotSupportedException($"{GetType().FullName}.{nameof(Register)} requires a user store with email support.");
@@ -156,8 +156,7 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
     {
         var signInManager = SignInManager;
         var (confirmed, user) = await TryConfirmEmailAsync(signInManager.UserManager, userId, code, changedEmail);
-        var changingEmail = !string.IsNullOrEmpty(changedEmail) ||
-                            (!confirmed && HttpContext.Features.Get<IFormFeature>()?.Form?.ContainsKey(nameof(changedEmail)) == true);
+        var changingEmail = !string.IsNullOrEmpty(changedEmail) || (!confirmed && ModelState.ContainsKey(nameof(changedEmail)));
 
         if (!confirmed)
         {
@@ -204,7 +203,7 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
             if (IdentityApiHelper.IsValidEmail(email) && queue.TryQueueInitialPasswordCode<TUser>(HttpContext, email))
                 return;
         }
-        catch (Exception)
+        catch (Exception) when (!HttpContext.RequestAborted.IsCancellationRequested)
         {
             // Confirmation is already committed. A fresh request through Forgot can retry delivery.
         }
@@ -262,7 +261,7 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
     public virtual Task<IResult> ResendConfirmationEmail([FromBody] ResendConfirmationEmailRequest resendRequest)
     {
         if (!ModelState.IsValid)
-            return Task.FromResult<IResult>(TypedResults.ValidationProblem(new ValidationProblemDetails(ModelState).Errors));
+            return Task.FromResult<IResult>(IdentityApiHelper.CreateValidationProblem(ModelState));
         var admission = IdentityEmailDelivery.QueueRegistrationInstructions<TUser>(HttpContext, resendRequest.Email, EmailEndpoint);
         return Task.FromResult(IdentityApiHelper.CreateEmailAdmissionResult(admission));
     }

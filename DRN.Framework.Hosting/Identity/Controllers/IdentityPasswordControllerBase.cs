@@ -22,7 +22,7 @@ public abstract class IdentityPasswordControllerBase<TUser> : ControllerBase
     public virtual async Task<IResult> Reset([FromBody] ResetPasswordRequest resetRequest)
     {
         if (!ModelState.IsValid)
-            return TypedResults.ValidationProblem(new ValidationProblemDetails(ModelState).Errors);
+            return IdentityApiHelper.CreateValidationProblem(ModelState);
 
         var users = HttpContext.RequestServices.GetRequiredService<UserManager<TUser>>();
         var result = await IdentityPasswordRecovery.ResetAsync(users, resetRequest.Email, resetRequest.ResetCode, resetRequest.NewPassword, HttpContext);
@@ -41,7 +41,7 @@ public abstract class IdentityPasswordControllerBase<TUser> : ControllerBase
     public virtual Task<IResult> Forgot([FromBody] ForgotPasswordRequest resetRequest)
     {
         if (!ModelState.IsValid)
-            return Task.FromResult<IResult>(TypedResults.ValidationProblem(new ValidationProblemDetails(ModelState).Errors));
+            return Task.FromResult<IResult>(IdentityApiHelper.CreateValidationProblem(ModelState));
 
         var admission = IdentityEmailDelivery.QueuePasswordResetCode<TUser>(HttpContext, resetRequest.Email);
         return Task.FromResult(IdentityApiHelper.CreateEmailAdmissionResult(admission));

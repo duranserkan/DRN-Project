@@ -76,6 +76,80 @@ public partial class ConfirmedEmailAuthenticationTests
     }
 
     [Theory]
+    [DataInlineUnit(null, false)]
+    [DataInlineUnit(null, true)]
+    [DataInlineUnit(8, false)]
+    [DataInlineUnit(8, true)]
+    public async Task AddDrnIdentityMfaPolicies_Should_Clamp_Issued_Expiry_And_Enforce_Configured_MaxSessionLifetime(
+        int? customHours, bool persistent)
+    {
+        var start = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        var clock = new TestTimeProvider(start);
+        var scheme = IdentityConstants.ApplicationScheme;
+        var user = new IdentityUser { Id = "user" };
+        var store = Substitute.For<IUserEmailStore<IdentityUser>>();
+        store.FindByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        store.GetEmailConfirmedAsync(user, Arg.Any<CancellationToken>()).Returns(true);
+        var expectedLifetime = customHours is { } hours ? TimeSpan.FromHours(hours) : IdentityMfaPolicy.DefaultMaxSessionLifetime;
+        var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<IdentityUser>>(store);
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddIdentityApiEndpoints<IdentityUser>();
+        services.AddSingleton(Substitute.For<ISecurityStampValidator>());
+        if (customHours is { } configured)
+            services.AddDrnIdentityMfaPolicies(TimeSpan.FromHours(configured));
+        else
+            services.AddDrnIdentityMfaPolicies();
+        services.PostConfigure<CookieAuthenticationOptions>(scheme, options => options.EventsType = typeof(CookieAuthenticationEvents));
+        services.AddScoped<CookieAuthenticationEvents>();
+        services.AddConfirmedEmailAuthentication<IdentityUser>();
+        services.ConfigureApplicationCookie(options => options.TimeProvider = clock);
+        await using var provider = services.BuildServiceProvider();
+
+        var options = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme);
+        options.ExpireTimeSpan.Should().Be(new CookieAuthenticationOptions().ExpireTimeSpan);
+
+        using var signInScope = provider.CreateScope();
+        var signInHttp = new DefaultHttpContext { RequestServices = signInScope.ServiceProvider };
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "user")], scheme));
+        await signInHttp.SignInAsync(scheme, principal, new AuthenticationProperties { IsPersistent = persistent });
+
+        var setCookie = SetCookieHeaderValue.Parse(signInHttp.Response.Headers.SetCookie.Single()!);
+        var ticket = options.TicketDataFormat.Unprotect(Uri.UnescapeDataString(setCookie.Value.Value!))!;
+        ticket.Properties.ExpiresUtc.Should().Be(start.Add(expectedLifetime));
+        if (persistent)
+            setCookie.Expires.Should().Be(start.Add(expectedLifetime));
+        else
+            setCookie.Expires.Should().BeNull();
+
+        clock.Advance(expectedLifetime - TimeSpan.FromMinutes(1));
+        using var activeScope = provider.CreateScope();
+        var activeHttp = new DefaultHttpContext { RequestServices = activeScope.ServiceProvider };
+        var activeValidation = new CookieValidatePrincipalContext(activeHttp,
+            new AuthenticationScheme(scheme, null, typeof(CookieAuthenticationHandler)), options, ticket);
+        await options.Events.ValidatePrincipal(activeValidation);
+        activeValidation.Principal.Should().NotBeNull();
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        using var expiredScope = provider.CreateScope();
+        var expiredHttp = new DefaultHttpContext { RequestServices = expiredScope.ServiceProvider };
+        var expiredValidation = new CookieValidatePrincipalContext(expiredHttp,
+            new AuthenticationScheme(scheme, null, typeof(CookieAuthenticationHandler)), options, ticket);
+        await options.Events.ValidatePrincipal(expiredValidation);
+        expiredValidation.Principal.Should().BeNull();
+    }
+
+    [Theory]
+    [DataInlineUnit(0)]
+    [DataInlineUnit(-1)]
+    [DataInlineUnit(366)]
+    public void AddDrnIdentityMfaPolicies_Should_Reject_Invalid_MaxSessionLifetime(int days)
+    {
+        var services = new ServiceCollection();
+        Action register = () => services.AddDrnIdentityMfaPolicies(TimeSpan.FromDays(days));
+        register.Should().Throw<ArgumentOutOfRangeException>().WithParameterName("maxSessionLifetime");
+    }
+
+    [Theory]
     [DataInlineUnit(true, false)]
     [DataInlineUnit(false, false)]
     [DataInlineUnit(true, true)]
