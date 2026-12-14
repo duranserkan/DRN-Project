@@ -75,3 +75,21 @@ Retry setup when safe. Repeat a non-idempotent operation only when the previous 
 ### Source To Update
 
 The transaction contract owns retry and rollback guarantees. Database tests should cover each failure boundary.
+
+## 5. Delay conversion until the consuming branch
+
+### Case
+
+A redirect helper received the same fields as a tuple and an anonymous object. The URL path discarded the object created for page routing.
+
+### General Rule
+
+Pass one named struct or class and construct only the representation the selected branch consumes.
+
+### Decision Boundary
+
+A value tuple can already be allocation-free. Check whether a struct would be boxed or a class would add an allocation. Preserve field names and binding behavior at framework boundaries.
+
+### Source To Update
+
+The [allocation guidance](.agent/skills/basic-agentic-development/SKILL.md#allocations-and-stable-lookups) owns type selection and cost checks.

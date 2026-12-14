@@ -64,6 +64,8 @@ dotnet run --project DRN.Test.Integration/DRN.Test.Integration.csproj
 
 ## Conventions
 
+- In C# code and tests, prefer small `readonly record struct` values or named classes over tuples and anonymous objects. Check [allocation costs](skills/basic-agentic-development/SKILL.md#allocations-and-stable-lookups) at call sites.
+
 Sample and Nexus require unique, confirmed email (phone opt-in) and protect MFA secrets via `AddDrnEntityFrameworkStores<TContext>()`. Users set their first password by emailed code after confirmation. In Sample, first MFA sign-in by `Identity:InitialSystemAdminEmail` grants `SystemAdmin` once per DB. Mailpit SMTP/UI ports: Sample 6025/6825, Nexus 7025/7825.
 
 - Respect `.editorconfig` (`utf-8`, `lf`, final newline, trim trailing whitespace, `dotnet_style_namespace_match_folder = true`, `IDE0130`/`IDE0028`/`IDE0037` warnings) and `Directory.Build.props` (`TreatWarningsAsErrors=true`, `EnforceCodeStyleInBuild=true`).

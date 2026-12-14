@@ -81,6 +81,9 @@ These tiers do not override workflow, command, or VCS gates.
 
 #### Allocations And Stable Lookups
 
+- Avoid tuples and anonymous objects whenever possible. Reuse a suitable named type. Prefer a small immutable struct for value semantics and a class for shared identity or large state. Use the same guidance for test fixtures and private results.
+- Carry one representation until a consumer needs a conversion. Create route values or projections only on the path that uses them. Check boxing, copying, equality and serialization. Replacing a value tuple with a class can add an allocation.
+
 - Distinguish startup, lazy first-use, and steady-state costs. Inspect dependency implementations before attributing allocations. Move stable initialization outside repeated callbacks.
 - Avoid temporary lookup keys. Use spans for string slicing and comparison when supported. Retain original strings when downstream APIs need them. Prefer direct loops when they remove verified closure or enumeration allocations without obscuring intent.
 - Cache reusable read-only views and lookup adapters. Use an immutable snapshot when later configuration changes must not affect active readers. Keep configuration builders and response headers mutable.

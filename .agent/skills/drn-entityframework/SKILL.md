@@ -1,7 +1,7 @@
 ---
 name: drn-entityframework
 description: "Configure DRN PostgreSQL contexts, identity tracking, migrations, prototype safety, repositories, and cancellation."
-last-updated: 2026-12-13
+last-updated: 2026-12-14
 difficulty: advanced
 ---
 
@@ -52,7 +52,7 @@ public class OrdersContext : DrnContext<OrdersContext>
 | JSON models | Both DRN contexts require `IEntityWithModel<T>.Model` on the first mapped Source-Known entity exposing it publicly. The `jsonb` column defaults to `model` and is nullable in TPH when only a derived type maps the document. Use `ComplexProperty(e => e.Model).ToJson("payload")` for a custom column and leave `[Owned]` off document types. |
 | Identity naming | ASP.NET Core Identity tables and columns use `snake_case`, including `user_passkeys` (`IdentitySchemaVersions.Version3+` required). Resolve duplicates before enforcing unique `users.normalized_email`. |
 | Account IDs | Keep the generated GUID string on `IdentityUser`. Protected stores reject email addresses as new account IDs with `InvalidUserId`. Keep existing IDs stable. Custom stores must enforce the rule when assigning IDs. |
-| Protected Identity stores | Use `AddDrnEntityFrameworkStores<TContext>()` in `DRN.Framework.EntityFramework.Context.Identity` (`where TContext : DbContext, IDrnContextIdentity`). Derive from `IdentityUserContext` or, with roles, `IdentityDbContext`. Match the builder's user and role types and use the default Identity entities. Keep `DrnAppFeatures:SeedKey` stable across processes. Confirm access to another factor before upgrading. Plaintext recovery codes must be regenerated. |
+| Protected Identity stores | Use `AddDrnEntityFrameworkStores<TContext>()` in `DRN.Framework.EntityFramework.Context.Identity` (`where TContext : DbContext, IDrnContextIdentity`). Derive from `IdentityUserContext` or, with roles, `IdentityDbContext`. Match the builder's user and role types and use the default Identity entities. Keep `DrnAppFeatures:SeedKey` stable across processes. Protected stores reject plaintext authenticator keys and recovery codes. Arrange verified re-enrollment and replacement codes before switching stores. Resetting an unreadable key replaces it and clears its replay marker. |
 | Identity attempts | Both stores implement `IIdentityAttemptStore<TUser>`. Use a clean scoped context, one writable database across instances and no outer transaction. Never retry a verification callback. Preserve replay markers in `user_tokens` when re-encrypting the same authenticator secret. Only replacing the secret clears its marker. Follow the EF README for retry boundaries and cutover. |
 | Inheritance | TPH/TPT/TPC mappings share root keys and properties. Each concrete entity retains its own entity-type metadata. |
 | Validation | Concrete non-private entities need unique `(EntityType, AppId)` pairs. Startup rejects multiple production partitions in one `DbContext`. |

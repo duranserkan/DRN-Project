@@ -34,6 +34,8 @@ Resolve contradictions with TRIZ first. Then evaluate every change in order:
 
 ## Architecture Checks
 
+- Flag avoidable tuples and anonymous objects in production and test code. Suggest a named struct or class that preserves the contract. Trace allocations at the call site, including boxing and unused projections. Deconstruction alone does not establish tuple use.
+
 - No dependency points from stable/core layers to volatile infrastructure layers unless the repository architecture explicitly allows it.
 - External contracts do not leak persistence internals, framework-only types, or private identifiers.
 - Flag unnecessary identifier redaction under [identifier traceability](../../../AGENTS.md#identifier-traceability). Trace proposed classifications through inherited contracts, projections and nested logs. Verify each exception against its documented evidence.

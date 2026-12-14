@@ -90,6 +90,7 @@ Per PBI:
 
 1. Read target code and established patterns.
 2. Implement the smallest complete unit.
+   Choose named structs or classes where possible and [minimize allocations](../skills/basic-agentic-development/SKILL.md#allocations-and-stable-lookups) before introducing tuples or anonymous objects.
 3. Apply Clean Code and repository conventions. Resolve findings in source. Follow the [exception approval rule](../../AGENTS.md#convention-exceptions) before applying any deviation.
 4. Add/update required tests.
    For classification changes, verify [identifier traceability](../../AGENTS.md#identifier-traceability) from the value source through redacted output and check that public exposure stays unchanged.
