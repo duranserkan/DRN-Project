@@ -19,9 +19,9 @@ public class ApplicationHostRunnerTests
     [Theory]
     [DataInlineUnit(false)]
     [DataInlineUnit(true)]
-    public async Task DiscoverServicesAsync_Should_Dispose_Replaced_File_Providers_And_NLog_On_Success_And_Failure(bool failServicesConfig)
+    public async Task Discovery_Should_Dispose_Replaced_Providers_And_Preserve_Shared_NLog(bool failServicesConfig)
     {
-        using var testContext = CreateTestContext(nameof(DiscoverServicesAsync_Should_Dispose_Replaced_File_Providers_And_NLog_On_Success_And_Failure));
+        using var testContext = CreateTestContext(nameof(Discovery_Should_Dispose_Replaced_Providers_And_Preserve_Shared_NLog));
         var contentRoot = Path.Combine(testContext.GetTempPath(), "content-root");
         var webRoot = Path.Combine(testContext.GetTempPath(), "web-root");
         Directory.CreateDirectory(contentRoot);
@@ -30,11 +30,12 @@ public class ApplicationHostRunnerTests
         var contentProvider = new TrackingFileProvider();
         var webProvider = new TrackingFileProvider();
         using var nlogFactory = new LogFactory { Configuration = new LoggingConfiguration() };
+        using var sharedProvider = new NLogLoggerProvider(new NLogAspNetCoreOptions { ShutdownOnDispose = true }, nlogFactory);
         var state = new DiscoveryProbeState
         {
             ContentRootProvider = contentProvider,
             WebRootProvider = webProvider,
-            NLogFactory = nlogFactory
+            SharedProvider = sharedProvider
         };
         DiscoveryProbeProgram.CurrentState.Value = state;
         try
@@ -74,7 +75,33 @@ public class ApplicationHostRunnerTests
 
             contentProvider.DisposeCount.Should().Be(1);
             webProvider.DisposeCount.Should().Be(1);
-            nlogFactory.Configuration.Should().BeNull();
+            nlogFactory.Configuration.Should().NotBeNull();
+        }
+        finally
+        {
+            DiscoveryProbeProgram.CurrentState.Value = null;
+        }
+    }
+
+    [Fact]
+    public async Task Failed_Discovery_Cleanup_Should_Preserve_Only_Previous_Registrations()
+    {
+        using var context = CreateTestContext(nameof(Failed_Discovery_Cleanup_Should_Preserve_Only_Previous_Registrations));
+        context.ServiceCollection.AddSingleton(new AsyncMarker("previous"));
+        var previous = context.ServiceCollection.ToArray();
+        var configuration = context.BuildConfigurationRoot();
+        using var configurationOwner = configuration as IDisposable;
+        DiscoveryProbeProgram.CurrentState.Value = new DiscoveryProbeState
+        {
+            WebRootProvider = new TrackingFileProvider { FailDisposal = true }
+        };
+        try
+        {
+            Func<Task> discover = () => DrnProgramHostRunner<DiscoveryProbeProgram>.DiscoverServicesAsync(
+                context, string.Empty, configuration, [], [],
+                [(_, services) => services.AddSingleton(new AsyncMarker("failed"))], new Dictionary<object, object>());
+            await discover.Should().ThrowExactlyAsync<InvalidOperationException>().WithMessage("Provider cleanup failed.");
+            context.ServiceCollection.Should().Equal(previous);
         }
         finally
         {
@@ -305,6 +332,7 @@ public class ApplicationHostRunnerTests
         private readonly NullFileProvider _inner = new();
 
         public int DisposeCount { get; private set; }
+        public bool FailDisposal { get; init; }
 
         public IDirectoryContents GetDirectoryContents(string subpath) => _inner.GetDirectoryContents(subpath);
 
@@ -312,14 +340,18 @@ public class ApplicationHostRunnerTests
 
         public IChangeToken Watch(string filter) => _inner.Watch(filter);
 
-        public void Dispose() => DisposeCount++;
+        public void Dispose()
+        {
+            DisposeCount++;
+            if (FailDisposal) throw new InvalidOperationException("Provider cleanup failed.");
+        }
     }
 
     private sealed class DiscoveryProbeState
     {
         public TrackingFileProvider? ContentRootProvider { get; init; }
         public TrackingFileProvider? WebRootProvider { get; init; }
-        public LogFactory? NLogFactory { get; init; }
+        public NLogLoggerProvider? SharedProvider { get; init; }
         public IAppSettings? CapturedAppSettings { get; set; }
     }
 
@@ -347,8 +379,8 @@ public class ApplicationHostRunnerTests
                 applicationBuilder.Environment.WebRootFileProvider = state.WebRootProvider;
             }
 
-            if (state?.NLogFactory is not null)
-                applicationBuilder.Logging.AddProvider(new NLogLoggerProvider(new NLogAspNetCoreOptions { ShutdownOnDispose = true }, state.NLogFactory));
+            if (state?.SharedProvider is not null)
+                applicationBuilder.Logging.AddProvider(state.SharedProvider);
         }
 
         protected override void ConfigureApplication(WebApplication application, IAppSettings appSettings)

@@ -30,6 +30,40 @@ internal sealed class IdentityApplicationCookieHandler(IOptionsMonitor<CookieAut
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_refreshExpiresUtc")]
     private static extern ref DateTimeOffset? RefreshExpiry(CookieAuthenticationHandler handler);
 
+    protected override async Task FinishResponseAsync()
+    {
+        if (Options.CookieManager is not RenewalCookieManager || RefreshExpiry(this) == null)
+        {
+            await base.FinishResponseAsync();
+            return;
+        }
+
+        Context.Features.Set(this);
+        try { await base.FinishResponseAsync(); }
+        finally { Context.Features.Set<IdentityApplicationCookieHandler>(null); }
+    }
+
+    internal static void LimitRenewalCookies(CookieAuthenticationOptions options)
+    {
+        if (options.CookieManager is not RenewalCookieManager)
+            options.CookieManager = new RenewalCookieManager(options.CookieManager ?? new ChunkingCookieManager());
+    }
+
+    private sealed class RenewalCookieManager(ICookieManager inner) : ICookieManager
+    {
+        public string? GetRequestCookie(HttpContext context, string key) => inner.GetRequestCookie(context, key);
+        public void DeleteCookie(HttpContext context, string key, CookieOptions options) => inner.DeleteCookie(context, key, options);
+
+        public void AppendResponseCookie(HttpContext context, string key, string? value, CookieOptions options)
+        {
+            // The handler rebuilds these per-write options from the scheme after ticket validation.
+            if (options.MaxAge is { } age && context.Features.Get<IdentityApplicationCookieHandler>() is { } handler &&
+                RefreshExpiry(handler) is { } expiry && age > expiry - handler.TimeProvider.GetUtcNow())
+                options.MaxAge = null;
+            inner.AppendResponseCookie(context, key, value, options);
+        }
+    }
+
     // Identity signs out immediately after rejecting a stale stamp. Only explicit sign-outs may be forwarded.
     public override Task SignOutAsync(AuthenticationProperties? properties) =>
         Context.Features.Get<CookieValidatePrincipalContext>() is { Principal: null } validation &&

@@ -14,6 +14,8 @@ namespace DRN.Framework.Testing.Contexts.Application;
 public sealed class ApplicationContext(DrnTestContext testContext) : IDisposable
 {
     private readonly Dictionary<Type, IDisposable> _factories = [];
+    private readonly List<IDisposable> _pendingDisposals = [];
+    private int _creatingApplication;
     private ServiceDescriptor[]? _initialServiceDescriptors;
 
     /// <summary>
@@ -55,28 +57,43 @@ public sealed class ApplicationContext(DrnTestContext testContext) : IDisposable
     internal async Task<WebApplicationFactory<TEntryPoint>> CreateApplicationCoreAsync<TEntryPoint>(
         ITestOutputHelper? outputHelper,
         Action<IWebHostBuilder>? webHostConfigurator = null,
-        IEnumerable<string>? additionalAddresses = null)
+        IEnumerable<string>? additionalAddresses = null,
+        bool bindDependencies = false)
         where TEntryPoint : DrnProgramBase<TEntryPoint>, IDrnProgram, new()
     {
-        var factory = CreateApplicationFactory<TEntryPoint>(outputHelper, webHostConfigurator);
+        // Discovery and binding mutate the same service collection even across different programs.
+        if (Interlocked.Exchange(ref _creatingApplication, 1) != 0)
+            throw new InvalidOperationException("An application is already being created in this test context.");
+
+        var previousServices = testContext.ServiceCollection;
+        var previousInitialDescriptors = _initialServiceDescriptors;
+        DrnWebApplicationFactory<TEntryPoint>? factory = null;
         try
         {
-            // Binding needs the registrations, but startup checks need the bound dependencies.
+            factory = CreateApplicationFactory<TEntryPoint>(outputHelper, webHostConfigurator);
+            // Binding mutates discovery registrations and startup can replace the entire collection.
+            testContext.ServiceCollection = new ServiceCollection { previousServices };
             await factory.DiscoverServicesAsync(webHostConfigurator).ConfigureAwait(false);
             RegisterApplicationFactory(factory, additionalAddresses);
+            if (bindDependencies)
+            {
+                await testContext.ContainerContext.BindExternalDependenciesAsync().ConfigureAwait(false);
+                factory.Server.PreserveExecutionContext = true;
+            }
+            return factory;
         }
         catch (Exception creationException)
         {
-            DrnProgramHostRunner.DisposeOnFailure(creationException, () =>
-            {
-                _factories.Remove(typeof(TEntryPoint));
-                RouterHandler.Unregister(typeof(TEntryPoint));
-                factory.Dispose();
-            });
+            testContext.ServiceCollection = previousServices;
+            _initialServiceDescriptors = previousInitialDescriptors;
+            if (factory != null)
+                DisposeFailedFactory(typeof(TEntryPoint), factory, creationException);
             throw;
         }
-
-        return factory;
+        finally
+        {
+            Volatile.Write(ref _creatingApplication, 0);
+        }
     }
 
     internal static void RunSync(Func<Task> action)
@@ -171,7 +188,7 @@ public sealed class ApplicationContext(DrnTestContext testContext) : IDisposable
         using var configOwner = config as IDisposable;
         ApplicationContextHelper.DiscoverConfiguredAddresses(config, typeof(TEntryPoint), extraAddresses);
 
-        _factories[typeof(TEntryPoint)] = factory;
+        _factories.Add(typeof(TEntryPoint), factory);
         RouterHandler.Register(typeof(TEntryPoint), () => factory.Server.CreateHandler(), extraAddresses);
     }
 
@@ -203,11 +220,8 @@ public sealed class ApplicationContext(DrnTestContext testContext) : IDisposable
         params string[] additionalAddresses) where TEntryPoint : DrnProgramBase<TEntryPoint>, IDrnProgram, new()
     {
         var resolvedOutputHelper = ResolveOutputHelper(outputHelper);
-        var application = await CreateApplicationCoreAsync<TEntryPoint>(resolvedOutputHelper, additionalAddresses: additionalAddresses);
-        await testContext.ContainerContext.BindExternalDependenciesAsync();
-        application.Server.PreserveExecutionContext = true;
-
-        return application;
+        return await CreateApplicationCoreAsync<TEntryPoint>(resolvedOutputHelper, additionalAddresses: additionalAddresses,
+            bindDependencies: true);
     }
 
     /// <summary>
@@ -265,10 +279,30 @@ public sealed class ApplicationContext(DrnTestContext testContext) : IDisposable
 
     public IReadOnlyCollection<IDisposable> GetCreatedApplications() => _factories.Values.ToArray();
 
-    internal bool HasCreatedApplication => _factories.Count > 0;
+    internal bool HasCreatedApplication => _factories.Count > 0 || _pendingDisposals.Count > 0;
 
     internal void UseApplicationFactory<TEntryPoint>(IDisposable factory) where TEntryPoint : DrnProgramBase<TEntryPoint>, IDrnProgram, new()
-        => _factories[typeof(TEntryPoint)] = factory;
+        => _factories.Add(typeof(TEntryPoint), factory);
+
+    internal void DisposeFailedFactory(Type type, IDisposable factory, Exception creationException)
+    {
+        if (ReferenceEquals(_factories.GetValueOrDefault(type), factory))
+        {
+            _factories.Remove(type);
+            RouterHandler.Unregister(type);
+        }
+
+        try
+        {
+            factory.Dispose();
+        }
+        catch (Exception disposalException)
+        {
+            // Retry at teardown without making a failed application available to callers or the router.
+            _pendingDisposals.Add(factory);
+            throw new AggregateException(creationException, disposalException);
+        }
+    }
 
     private void DisposeFactory(Type type)
     {
@@ -292,6 +326,7 @@ public sealed class ApplicationContext(DrnTestContext testContext) : IDisposable
     public void Dispose()
     {
         var factories = _factories.ToArray();
+        var hadFactories = HasCreatedApplication;
         _factories.Clear();
         RouterHandler.Clear();
         var exceptions = new List<Exception>();
@@ -309,9 +344,22 @@ public sealed class ApplicationContext(DrnTestContext testContext) : IDisposable
             }
         }
 
+        for (var i = _pendingDisposals.Count - 1; i >= 0; i--)
+        {
+            try
+            {
+                _pendingDisposals[i].Dispose();
+                _pendingDisposals.RemoveAt(i);
+            }
+            catch (Exception ex)
+            {
+                exceptions.Add(ex);
+            }
+        }
+
         try
         {
-            if (_initialServiceDescriptors != null && _factories.Count == 0)
+            if (_initialServiceDescriptors != null && !HasCreatedApplication)
             {
                 testContext.ServiceCollection = new ServiceCollection { _initialServiceDescriptors };
                 _initialServiceDescriptors = null;
@@ -324,7 +372,7 @@ public sealed class ApplicationContext(DrnTestContext testContext) : IDisposable
             exceptions.Add(ex);
         }
 
-        if (_factories.Count == 0 && factories.Length > 0)
+        if (!HasCreatedApplication && hadFactories)
         {
             try
             {

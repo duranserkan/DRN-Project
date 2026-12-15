@@ -63,15 +63,16 @@ internal static class DrnNLogConfigurator
 
     internal static void DisposeNLogProviders(IServiceCollection services)
     {
-        foreach (var descriptor in services)
+        for (var i = services.Count - 1; i >= 0; i--)
         {
+            var descriptor = services[i];
             if (descriptor.IsKeyedService) continue;
             if (descriptor.ImplementationInstance is HostLogging registration)
                 registration.Factory?.Dispose();
-            else if (descriptor.ServiceType == typeof(ILoggerProvider) &&
-                     descriptor.ImplementationInstance is NLogLoggerProvider nlogProvider &&
-                     !ReferenceEquals(nlogProvider.LogFactory, LogManager.LogFactory))
-                nlogProvider.Dispose();
+            // Instance registrations retain their external owner, including isolated factories.
+            else if (!services.IsReadOnly && descriptor.ServiceType == typeof(ILoggerProvider) &&
+                     descriptor.ImplementationInstance is NLogLoggerProvider)
+                services.RemoveAt(i);
         }
     }
 }

@@ -31,7 +31,7 @@ Set `NexusAppSettings:AppId` (0 to 127) and `AppInstanceId` (0 to 63) explicitly
 
 - `Validate<TEntity>` verifies the entity's declared type and application partition. `Validate(id, entityType)` uses the configured partition. Select another explicitly via `Validate<TApp>` or `EntityTypeId`. Never trust a caller-constructed `SourceKnownEntityId` record at an external boundary.
 - `ConfiguredDefault` selects `Secure` or `Plain` from `UseSecureSourceKnownIds`. `Secure` decrypts and verifies. `Plain` skips decryption. `Auto` tries plain then encrypted forms. Keep format overrides under application control and authenticate external GUIDs in the required format before converting (conversions revalidate with `Auto`). Undefined formats throw even for null GUIDs. [SharedKernel validation](../drn-sharedkernel/SKILL.md#validation-approaches)
-- Configure epoch and minimum UTC before first use and keep them consistent across a dataset. Use `EntityCreatedFilter` for date boundaries (inclusive admits the full 250 ms tick, exclusive excludes it, reversed ranges normalize).
+- Source-Known IDs use built-in defaults. Set any epoch or minimum UTC overrides before startup or first use. Keep the epoch stable across a dataset. Use `EntityCreatedFilter` for date boundaries (inclusive admits the full 250 ms tick, exclusive excludes it, reversed ranges normalize).
 
 ## Scoped Logging And Classification
 

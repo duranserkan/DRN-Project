@@ -40,6 +40,42 @@ public partial class IdentityControllersUnitTests
     [Theory]
     [DataInlineUnit(false)]
     [DataInlineUnit(true)]
+    public async Task Password_Store_Outage_Should_Match_Unknown_Account(DrnTestContextUnit services, bool enrolled)
+    {
+        var store = Substitute.For<IIdentityAttemptStore<SampleUser>>();
+        using var users = CreateUserManagerWithStore(store);
+        var http = new DefaultHttpContext { RequestServices = services };
+        var manager = CreateTestDrnSignInManager(users, http, Substitute.For<ILogger<DrnSignInManager<SampleUser>>>());
+        services.ServiceCollection.AddSingleton<SignInManager<SampleUser>>(manager);
+        services.ServiceCollection.AddSingleton(Options.Create(new AuthorizationOptions
+        {
+            DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
+        }));
+        var user = new SampleUser { Id = "u1" };
+        const string email = "user@example.com";
+        const string missingEmail = "missing@example.com";
+        users.SupportsUserEmail.Returns(true);
+        users.FindByEmailAsync(email).Returns(user);
+        users.FindByEmailAsync(missingEmail).Returns((SampleUser?)null);
+        users.GetTwoFactorEnabledAsync(user).Returns(enrolled);
+        store.ExecuteAttemptAsync(user, Arg.Any<Func<Task<IdentitySignInResult>>>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<IdentitySignInResult>(new InvalidOperationException("Store unavailable.")));
+        var controller = new SampleIdentityLoginController { ControllerContext = new ControllerContext { HttpContext = http } };
+
+        var failed = await controller.Login(new LoginRequest { Email = email, Password = "Password!1" }, false, false);
+        var missing = await controller.Login(new LoginRequest { Email = missingEmail, Password = "Password!1" }, false, false);
+
+        var problem = failed.Should().BeOfType<ProblemHttpResult>().Which;
+        problem.StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
+        var missingProblem = missing.Should().BeOfType<ProblemHttpResult>().Which;
+        missingProblem.StatusCode.Should().Be(problem.StatusCode);
+        problem.ProblemDetails.Detail.Should().Be(missingProblem.ProblemDetails.Detail);
+        await store.Received(1).ExecuteAttemptAsync(user, Arg.Any<Func<Task<IdentitySignInResult>>>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
     public async Task Optional_Bearer_Login_Should_Provision_Before_Issuance_Or_Return_Unavailable(
         DrnTestContextUnit services, bool failProvision)
     {

@@ -37,14 +37,16 @@ public partial class ConfirmedEmailAuthenticationTests
         {
             options.TimeProvider = clock;
             options.ExpireTimeSpan = TimeSpan.FromHours(24);
+            options.Cookie.MaxAge = TimeSpan.FromHours(18);
             options.SlidingExpiration = true;
         });
         await using var provider = services.BuildServiceProvider();
         using var issue = provider.CreateScope();
         var initial = new DefaultHttpContext { RequestServices = issue.ServiceProvider };
         var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id)], scheme));
-        await initial.SignInAsync(scheme, principal);
+        await initial.SignInAsync(scheme, principal, new AuthenticationProperties { IsPersistent = validateEmail });
         var cookie = SetCookieHeaderValue.Parse(initial.Response.Headers.SetCookie.Single()!);
+        cookie.MaxAge.Should().Be(TimeSpan.FromHours(18));
         var header = $"{cookie.Name}={cookie.Value}";
         if (legacy)
         {
@@ -67,8 +69,11 @@ public partial class ConfirmedEmailAuthenticationTests
 
         var renewed = SetCookieHeaderValue.Parse(http.Response.Headers.SetCookie.Single()!);
         var renewedOptions = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme);
+        renewedOptions.Cookie.MaxAge.Should().Be(TimeSpan.FromHours(18));
+        renewed.MaxAge.Should().BeNull();
         var renewedTicket = renewedOptions.TicketDataFormat.Unprotect(Uri.UnescapeDataString(renewed.Value.Value!))!;
         renewedTicket.Properties.ExpiresUtc.Should().Be(DateTimeOffset.FromUnixTimeSeconds(clock.UtcNow.AddHours(11).ToUnixTimeSeconds()));
+        if (validateEmail) renewed.Expires.Should().Be(renewedTicket.Properties.ExpiresUtc);
         clock.Advance(TimeSpan.FromHours(11));
         using var expired = provider.CreateScope();
         var (last, lastResponse) = CreateStartableHttpContext(expired.ServiceProvider);

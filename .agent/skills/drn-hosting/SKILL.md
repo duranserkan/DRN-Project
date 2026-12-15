@@ -12,8 +12,9 @@ See [installed README/XML docs](../overview-drn-framework/SKILL.md#documentation
 ## DrnProgramBase Pattern
 
 - Derive from `DrnProgramBase<TProgram>` (`IDrnProgram`, `AddServicesAsync`). Program classes end with `Program` (`DRNHOSTING002`).
-- `DrnProgramActions` hooks `ApplicationBuilderCreatedAsync`, `ApplicationBuiltAsync`, `ApplicationValidatedAsync`. `IDrnStartupCheck` runs provider-neutral async startup checks.
-- Configure Source-Known epoch and min UTC before startup or first ID use (never bypassed by temporary hosts or `SkipValidation`). Temporary apps skip endpoint validation and accessors, run service validation and `ApplicationValidatedAsync`, and exit.
+- `DrnProgramActions` hooks `ApplicationBuilderCreatedAsync`, `ApplicationBuiltAsync`, `ApplicationValidatedAsync`.
+- All hosts validate Source-Known generation time even with `SkipValidation`. Set overrides before startup or first ID/epoch use.
+- Temporary apps skip endpoint validation. `IEndpointAccessor` resolves with empty collections. Service validation honors `SkipValidation`. Async provider-neutral `IDrnStartupCheck` and `ApplicationValidatedAsync` run before exit.
 - Use `DrnDevelopmentSettings` flags for tests. Never weaken runtime checks via environment branches. [DRN testing](../drn-testing/SKILL.md)
 - Precompress static assets in frontend builds (no runtime compression or pre-warming). Razor uses IDE or `dotnet watch` Hot Reload.
 - **Forwarded headers**: Defaults use `XForwardedFor | XForwardedProto | XForwardedPrefix` (no `X-Forwarded-Host`), `ForwardLimit = 1`, loopback `KnownIPNetworks` (`TrustPrivateNetworks = false`), and empty `KnownProxies`. Set `KnownIPNetworks`/`KnownProxies`, `ForwardLimit`, or `XForwardedHost` explicitly for Kubernetes or multi-hop proxies.

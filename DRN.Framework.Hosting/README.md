@@ -157,7 +157,7 @@ Optional `DefaultEpoch` changes the origin used by generation, decoding, and dat
 }
 ```
 
-Configure before startup or first ID/epoch use, including historical reads. Both values then freeze, even if the generation-time check fails. Keep the epoch unchanged across every service and restart using the dataset: IDs do not store their origin. See the [Utils time contract](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/README.md#trusted-minimum-utc) for input formats, rounding, and historical reads.
+Omit `SourceKnownIdSettings` to use the built-in defaults. Supply any overrides before startup or first ID/epoch use, including historical reads. Both values then freeze, even if the generation-time check fails. Keep the epoch unchanged across every service and restart using the dataset because IDs do not store their origin. See the [Utils time contract](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/README.md#trusted-minimum-utc) for input formats, rounding, and historical reads.
 
 Define at most one concrete `DrnProgramActions` subclass in the application assembly, with a public parameterless constructor. Its three callbacks run at the points shown above. See [local development](#local-development-infrastructure) for an example.
 
@@ -306,7 +306,7 @@ Later sources override earlier ones. Keep local connection strings in User Secre
 
 Minimal NLog configuration for console output. Add and route a Graylog target if your deployment uses Graylog. Logging providers are cleared and NLog is added during host construction only when the `NLog` configuration section exists, while `RunAsync` still requires the section for bootstrap logging.
 
-DRN shuts down its isolated bootstrap and host logging factories on disposal by default. Keep `NLogOptions.ShutdownOnDispose` enabled when replacing the options. If application configuration or validation fails after the build, DRN disposes the application before propagating the startup error.
+DRN shuts down its isolated bootstrap and host logging factories on disposal by default. Keep `NLogOptions.ShutdownOnDispose` enabled when replacing the options. If you register an existing `NLogLoggerProvider` instance, you retain responsibility for its disposal. If application configuration or validation fails after the build, DRN disposes the application before propagating the startup error.
 
 ```json
 {
@@ -623,7 +623,9 @@ Disabling or resetting an enrolled factor rotates the key and invalidates recove
 
 For both Sample and Nexus, send a new six-digit `TwoFactorCode` in the same `TwoFactorAuth` request as `Enable = false`, `ResetSharedKey = true` or `ResetRecoveryCodes = true` for an enrolled account. Use the current authenticator. A completed session, renewed cookie, refreshed bearer token, original authentication time or recovery code cannot supply this proof. A status request with an empty object and forgetting a remembered client need no extra code.
 
-Missing proof returns HTTP 400 with `RequiresTwoFactor`. Rejected proof returns HTTP 400 with `InvalidTwoFactorCode`. Login returns HTTP 401 for rejected credentials. When `DrnSignInManager` returns `UnavailableSignInResult`, the login API and sign-in pages return HTTP 503. This includes failed authenticator provisioning before optional MFA bearer sign-in. Wait for service recovery before trying again. Never include a code in a URL or log. After a timeout, check status and use a new code for any retry.
+Missing proof returns HTTP 400 with `RequiresTwoFactor`. Rejected proof returns HTTP 400 with `InvalidTwoFactorCode`. Never include a code in a URL or log. After a timeout, check status and use a new code for any retry.
+
+`DrnSignInManager` returns `UnavailableSignInResult` when verification or provisioning is unavailable. Before password verification succeeds, the login API returns the same HTTP 401 and the login page shows the same invalid attempt as for an unknown account. After password verification, the API and sign-in pages return HTTP 503 for unavailable verification or provisioning. This includes failed authenticator provisioning before optional MFA bearer sign-in. Wait for service recovery before trying again.
 
 `TwoFactorAuth` returns HTTP 503 when key provisioning or verification is unavailable. Keep the setup session and retry later with a fresh code if required. Rejected proof returns HTTP 400 with `InvalidTwoFactorCode`. During a browser challenge, `DrnSignInManager` waits for the store to confirm success before clearing challenge cookies and issuing the application cookie.
 

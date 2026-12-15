@@ -80,9 +80,10 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
         return await RejectIncompleteSignInAsync(signInManager, user);
     }
 
-    private static IResult LoginFailure(IdentitySignInResult result) => result is UnavailableSignInResult
-        ? TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable)
-        : InvalidLogin();
+    private static IResult LoginFailure(IdentitySignInResult result, bool passwordVerified = false) =>
+        result is UnavailableSignInResult && (passwordVerified || ReferenceEquals(result, UnavailableSignInResult.AfterPasswordVerification))
+            ? TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable)
+            : InvalidLogin();
 
     private async Task<IResult> RejectIncompleteSignInAsync(SignInManager<TUser> signInManager, TUser user)
     {
@@ -154,7 +155,7 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
         if (result.Succeeded) return TypedResults.Empty;
         if (manager is not DrnSignInManager<TUser> && result is not UnavailableSignInResult)
             await manager.LogSignInResultFailureAsync(user, stage, result, HttpContext);
-        return LoginFailure(result);
+        return LoginFailure(result, passwordVerified: true);
     }
 
     private static ProblemHttpResult InvalidLogin() =>
@@ -164,7 +165,7 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
     {
         var passwordCheck = await IdentityApiHelper.RunPasswordAttemptAsync(HttpContext, signInManager, signInManager.UserManager, user,
             () => signInManager.CheckPasswordSignInAsync(user, password, lockoutOnFailure: true));
-        if (!passwordCheck.Succeeded) return LoginFailure(passwordCheck);
+        if (!passwordCheck.Succeeded) return InvalidLogin();
 
         if (useCookieScheme)
         {

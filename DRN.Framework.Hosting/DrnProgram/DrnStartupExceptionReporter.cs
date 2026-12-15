@@ -2,22 +2,22 @@ using System.Reflection;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
 using DRN.Framework.Hosting.Utils;
 using DRN.Framework.Utils.Logging;
-using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Logging;
 
 namespace DRN.Framework.Hosting.DrnProgram;
 
 internal static class DrnStartupExceptionReporter
 {
-    internal static async Task TryCreateReportAsync(Func<Task<WebApplicationBuilder>> createApplicationBuilder,
+    internal static async Task TryCreateReportAsync<TProgram>(Func<Task<DrnProgramBase<TProgram>.ApplicationSetup>> createApplicationBuilder,
         Assembly programAssembly, IAppSettings appSettings, IScopedLog scopedLog, Exception exception, ILogger logger)
+        where TProgram : DrnProgramBase<TProgram>, IDrnProgram, new()
     {
         try
         {
-            var applicationBuilder = await createApplicationBuilder();
+            var setup = await createApplicationBuilder();
             try
             {
-                await using var services = applicationBuilder.Services.BuildServiceProvider();
+                await using var services = setup.Builder.Services.BuildServiceProvider();
                 var isDevelopment = appSettings.IsDevelopmentEnvironment;
                 var handler = services.GetService<IDrnExceptionHandler>();
                 //todo send startup exception report to nexus in non-develop
@@ -44,7 +44,7 @@ internal static class DrnStartupExceptionReporter
             }
             finally
             {
-                DrnProgram.DisposeUnbuiltBuilder(applicationBuilder, suppressExceptions: true);
+                setup.DisposeUnbuilt(suppressExceptions: true);
             }
         }
         catch (Exception e)

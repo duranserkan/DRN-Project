@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.Testing.Contexts.Application;
+using DRN.Framework.Testing.Contexts.Postgres;
 using DRN.Framework.Utils.Models.Sample;
 using DRN.Nexus.Hosted;
 using DRN.Test.Integration.Tests.Sample.Controller.Helpers;
@@ -747,6 +748,86 @@ public class ApplicationContextTests
         hostedEnvironment.WebRootFileProvider.Should().BeOfType<NullFileProvider>();
         observedProviders.Should().HaveCount(2);
         Directory.Exists(missingWebRoot).Should().BeFalse();
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task Overlapping_Creation_Should_Leave_The_Pending_Factory_Registered(DrnTestContext context)
+    {
+        var applications = context.ApplicationContext;
+        Task<WebApplicationFactory<TemporaryLifecycleProgram>>? overlapping = null;
+        var first = await applications.CreateApplicationCoreAsync<TemporaryLifecycleProgram>(null, builder =>
+            builder.ConfigureServices(_ =>
+            {
+                overlapping = applications.CreateApplicationCoreAsync<TemporaryLifecycleProgram>(null);
+            }));
+
+        overlapping.Should().NotBeNull();
+        Func<Task> second = () => overlapping!;
+        await second.Should().ThrowExactlyAsync<InvalidOperationException>().WithMessage("*already being created*");
+        applications.GetCreatedApplication<TemporaryLifecycleProgram>().Should().BeSameAs(first);
+    }
+
+    [Theory]
+    [DataInline(true)]
+    [DataInline(false)]
+    public async Task Failed_Creation_Should_Restore_Registrations_Before_Another_Application_Binds(
+        DrnTestContext context, bool failBinding)
+    {
+        var applications = context.ApplicationContext;
+        var original = new HostConfiguratorRegistration("original");
+        context.ServiceCollection.AddSingleton(original);
+        var previous = context.ServiceCollection.ToArray();
+        const string bindingFailure = "Database context resolution failed.";
+        Func<Task> create = () => applications.CreateApplicationCoreAsync<TemporaryLifecycleProgram>(null, builder =>
+            builder.ConfigureServices(services =>
+            {
+                services.AddSingleton(new HostConfiguratorRegistration("failed"));
+                if (failBinding)
+                    services.AddScoped<QAContext>(_ => throw new InvalidOperationException(bindingFailure));
+                else
+                    services.AddSingleton<IHostedService>(_ => new ThrowingHostedService());
+            }), bindDependencies: true);
+
+        await create.Should().ThrowExactlyAsync<InvalidOperationException>()
+            .WithMessage(failBinding ? bindingFailure : ThrowingHostedService.FailureMessage);
+        applications.GetCreatedApplications().Should().BeEmpty();
+        context.ServiceCollection.Should().Equal(previous);
+        PostgresContext.GetDbContextCollection(context.ServiceCollection).Any.Should().BeFalse();
+
+        var addedAfterFailure = new HostConfiguratorRegistration("retry");
+        context.ServiceCollection.AddSingleton(addedAfterFailure);
+        var next = await applications.CreateApplicationAndBindDependenciesAsync<ClientAddressTestProgram>();
+        next.Services.GetServices<HostConfiguratorRegistration>().Should().Equal(original, addedAfterFailure);
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task Failed_Creation_Should_Retry_Disposal_Without_Keeping_The_Factory_Or_Route_Active(DrnTestContext context)
+    {
+        var applications = context.ApplicationContext;
+        var factory = new OneShotDisposeFailure();
+        var type = typeof(TemporaryLifecycleProgram);
+        var creationFailure = new InvalidOperationException("Creation failed.");
+        applications.UseApplicationFactory<TemporaryLifecycleProgram>(factory);
+        applications.RouterHandler.Register(type, () => throw new InvalidOperationException("Stale route."));
+
+        Action cleanup = () => applications.DisposeFailedFactory(type, factory, creationFailure);
+        var errors = cleanup.Should().ThrowExactly<AggregateException>().Which.InnerExceptions;
+        errors.Should().HaveCount(2);
+        errors[0].Should().BeSameAs(creationFailure);
+        errors[1].Message.Should().Be(OneShotDisposeFailure.FailureMessage);
+        factory.DisposeCount.Should().Be(1);
+        applications.GetCreatedApplications().Should().BeEmpty();
+        using var client = new HttpClient(applications.RouterHandler, disposeHandler: false);
+        Func<Task> send = () => client.GetAsync("http://temporarylifecycle/");
+        await send.Should().ThrowExactlyAsync<InvalidOperationException>().WithMessage("No application registered*");
+
+        applications.Dispose();
+        factory.DisposeCount.Should().Be(2);
+        applications.HasCreatedApplication.Should().BeFalse();
+        applications.Dispose();
+        factory.DisposeCount.Should().Be(2);
     }
 
     [Theory]

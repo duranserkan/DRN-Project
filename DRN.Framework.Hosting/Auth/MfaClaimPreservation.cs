@@ -55,7 +55,10 @@ public static class MfaClaimPreservation
     }
 
     // The full identity can carry a security stamp alongside the transferable evidence.
-    private readonly record struct SelectedCeremony(Claim? Subject, [property: Sensitive, IgnoreLog] ClaimsIdentity? Ceremony, Claim? Timestamp);
+    private readonly record struct SelectedCeremony(
+        [property: Sensitive, IgnoreLog] Claim? Subject,
+        [property: Sensitive, IgnoreLog] ClaimsIdentity? Ceremony,
+        [property: Sensitive, IgnoreLog] Claim? Timestamp);
 
     // Methods from independent identities must never combine into stronger assurance.
     private static SelectedCeremony SelectCeremony(

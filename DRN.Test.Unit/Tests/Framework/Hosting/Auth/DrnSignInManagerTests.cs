@@ -433,6 +433,35 @@ public partial class DrnSignInManagerTests
         hasher.VerifyCalls.Should().Be(expectedVerifications);
     }
 
+    [Theory]
+    [DataInlineUnit("nested-attempt", 1, 0)]
+    [DataInlineUnit("read", 1, 0)]
+    [DataInlineUnit("lockout-write", 0, 1)]
+    [DataInlineUnit("commit", 0, 1)]
+    public async Task Password_Store_Failure_Should_Perform_Exactly_One_Hash(
+        string failure, int expectedDummyHashes, int expectedVerifications)
+    {
+        var hasher = new CountingPasswordHasher<IdentityUser>();
+        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, enablePasswordTwoFactor: true, passwordHasher: hasher);
+        var store = (IUserPasswordStore<IdentityUser>)fixture.RecoveryStore;
+        var error = new InvalidOperationException("Password store unavailable.");
+        if (failure == "nested-attempt")
+            ((IIdentityAttemptStore<IdentityUser>)store).IsAttemptActive.Returns(true);
+        if (failure == "read")
+            store.GetPasswordHashAsync(fixture.User, Arg.Any<CancellationToken>()).Returns(Task.FromException<string?>(error));
+        if (failure == "lockout-write")
+            store.UpdateAsync(fixture.User, Arg.Any<CancellationToken>()).Returns(Task.FromException<IdentityResult>(error));
+        fixture.FailCommit = failure == "commit";
+
+        var result = await fixture.Manager.CheckPasswordSignInAsync(fixture.User, "incorrect", lockoutOnFailure: true);
+
+        result.Should().BeSameAs(UnavailableSignInResult.Instance);
+        fixture.Committed.Should().BeFalse();
+        hasher.HashCalls.Should().Be(expectedDummyHashes);
+        hasher.VerifyCalls.Should().Be(expectedVerifications);
+        fixture.Manager.UserManager.PasswordHasher.Should().BeSameAs(hasher);
+    }
+
     [Fact]
     public async Task TwoFactorCookieServices_Should_Delegate_Keyed_And_Required_Service_Resolution()
     {

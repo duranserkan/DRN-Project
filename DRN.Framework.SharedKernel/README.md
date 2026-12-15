@@ -374,12 +374,10 @@ Numeric Source-Known IDs can be negative. Their sign does not indicate validity.
 
 `SourceKnownGenerationTime` sets one process-wide epoch and minimum UTC for new IDs. The default origin is `2025-01-01T00:00:00Z`; the default minimum is `2026-09-09T00:00:00Z`. Only encoded epoch `0`, including both halves of its 33-bit timestamp range, is supported.
 
-Configure before startup or first ID/epoch use:
+The defaults apply automatically. To override only the minimum, call `Initialize` before startup or first ID/epoch use.
 
 ```csharp
-SourceKnownGenerationTime.Initialize(
-    minimumUtc: "2026-09-01T00:00:00Z",
-    defaultEpoch: "2025-01-01T00:00:00Z");
+SourceKnownGenerationTime.Initialize(minimumUtc: "2026-09-01T00:00:00Z");
 ```
 
 An override can move the minimum earlier or later. Supplying an epoch requires an explicit minimum in the same call. Both inputs require ISO 8601 UTC ending in `Z` or `+00:00`, with seconds and up to seven fractional digits. The minimum rounds upward to a 250ms boundary relative to the epoch; an unrepresentable minimum fails.

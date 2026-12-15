@@ -45,11 +45,11 @@ public partial class DrnSignInManager<TUser>
         return result;
     }
 
-    private async Task<SignInResult> VerificationUnavailableAsync(TUser user, string stage)
+    private async Task<SignInResult> VerificationUnavailableAsync(TUser user, string stage, bool passwordVerified = false)
     {
         // The in-memory failure count may reflect a write that just rolled back.
         await this.LogSignInFailureWithCountAsync(user, stage, "verification_unavailable", null);
-        return UnavailableSignInResult.Instance;
+        return passwordVerified ? UnavailableSignInResult.AfterPasswordVerification : UnavailableSignInResult.Instance;
     }
 
     public override Task<SignInResult> TwoFactorAuthenticatorSignInAsync(string code, bool isPersistent, bool rememberClient) =>

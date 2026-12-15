@@ -480,7 +480,7 @@ Changing `SeedKey` changes app-specific names, rate-limit keyed hashes, MFA secr
 - The built-in default `SeedKey` (`DrnAppFeatures.DefaultSeedKey`) is only permitted in the `Development` environment and is rejected in `Staging`, `Production`, or `NotDefined`.
 - The sample `SeedKey` (`DrnAppFeatures.SampleSeedKey`) is only permitted during test execution (`TestEnvironment.DrnTestContextEnabled == true`) and is rejected in all non-test application runs.
 
-Standalone hosts that construct `AppSecuritySettings` directly outside Development can call `AppSecuritySettings.RequirePrivateSeed()` at startup. It throws `ConfigurationException` without exposing key material when `SeedKey` is `DefaultSeedKey`, `SampleSeedKey`, or fails `SecureKey` validation (at least 58 characters).
+The `AppSecuritySettings` constructor throws `ArgumentException` for an empty or whitespace-only `SeedKey` before `RequirePrivateSeed()` can run. Standalone hosts that construct these settings directly outside Development can call `RequirePrivateSeed()` at startup. It throws `ConfigurationException` without exposing key material for `DefaultSeedKey`, `SampleSeedKey`, or other seeds that fail `SecureKey` validation (at least 58 characters).
 
 #### Settings reference
 
@@ -815,7 +815,9 @@ For stronger opt-in checks, `MfaPrincipal.IsRecent(principal, config, trustedIss
 
 Standalone hosts using rotation must register the same `DrnAppFeatures` instance used to construct `AppSecuritySettings`. Use IDs of 1 to 32 ASCII letters, digits, hyphens or underscores. Each seed must pass `SecureKey` validation. Use 58 to 256 characters with uppercase and lowercase letters, a digit and at least one space or character from `!*()-_`. Avoid sequential and repeated runs.
 
-For independent rotation, load a fresh random seed into `DrnAppFeatures:MfaProtectionKeys:blue` from a secret provider on every instance. Set `DrnAppFeatures:ActiveMfaKeyId` to `blue` to write `ae2:blue:` authenticator keys and `mac2:blue:` recovery codes. To rotate, distribute the next key everywhere before changing the active ID. Keep old keys until all dependent credentials and backups have expired or been replaced, then remove retired `MfaProtectionKeys` entries. The legacy `SeedKey`-derived `ae1:` and `mac1:` formats remain accepted for decryption and verification alongside `MfaProtectionKeys`, so retiring a compromised `SeedKey` still requires rotating `SeedKey`. Never reuse an ID for a different seed. Existing records are not rewritten on read.
+For independent rotation, load a fresh random seed into `DrnAppFeatures:MfaProtectionKeys:blue` from a secret provider on every instance. Set `DrnAppFeatures:ActiveMfaKeyId` to `blue` to write `ae2:blue:` authenticator keys and `mac2:blue:` recovery codes. To rotate, distribute the next key everywhere before changing the active ID. Keep old keys until all dependent credentials and backups have expired or been replaced, then remove retired `MfaProtectionKeys` entries. Never reuse an ID for a different seed. Existing records are not rewritten on read.
+
+**Before rotating `SeedKey`, migrate legacy records or complete user re-enrollment.** Changing `SeedKey` can prevent unmigrated `ae1:` authenticator keys from decrypting and `mac1:` recovery codes from verifying. Adding the old seed to `MfaProtectionKeys` does not restore those reads. Changing the active key ID alone leaves the legacy seed in use.
 
 - Use `ProtectAuthenticatorKey` and `UnprotectAuthenticatorKey` with the same user ID. Reading a malformed protected key or another user's key throws `CryptographicException`.
 - Plaintext keys and unknown key IDs are rejected. TOTP generation and verification require at least 16 decoded bytes.
@@ -1169,7 +1171,7 @@ New IDs use a process-wide epoch and minimum generation time:
 | `SourceKnownIdSettings:MinimumUtc` | `2026-09-09T00:00:00Z` | Earliest permitted generated timestamp; an override may be earlier or later. |
 | `SourceKnownIdSettings:DefaultEpoch` | `2025-01-01T00:00:00Z` | Origin used by generation, decoding, and date filters. Supplying it requires an explicit `MinimumUtc` in the same configuration. |
 
-Both settings require ISO 8601 UTC ending in `Z` or `+00:00`, with seconds and up to seven fractional digits. For example:
+The defaults apply automatically. Optional overrides require ISO 8601 UTC ending in `Z` or `+00:00`, with seconds and up to seven fractional digits. This example changes the epoch and supplies the required minimum.
 
 ```json
 {
@@ -1180,7 +1182,7 @@ Both settings require ISO 8601 UTC ending in `Z` or `+00:00`, with seconds and u
 }
 ```
 
-Configure before startup, generation, parsing, date-filter construction, or reading the configured epoch. These operations freeze both values; later conflicting settings fail, even after a failed generation-time check. Identical settings or omitted overrides retain the current policy. Non-hosted callers can use `SourceKnownGenerationTime.Initialize(minimumUtc, defaultEpoch)` before first use.
+Supply any overrides before startup, generation, parsing, date-filter construction, or reading the configured epoch. These operations freeze both values. Later conflicting settings fail, even after a failed generation-time check. Identical settings or omitted overrides retain the current policy. Non-hosted callers can use `SourceKnownGenerationTime.Initialize(minimumUtc, defaultEpoch)` before first use.
 
 Keep the epoch unchanged across every service and restart using a dataset. IDs do not store their origin; changing it changes the interpretation of existing timestamps.
 

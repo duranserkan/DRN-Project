@@ -30,6 +30,19 @@ internal static class DrnProgramHostRunner<TProgram> where TProgram : DrnProgram
         List<Action<HostBuilderContext, IServiceCollection>> servicesConfigs,
         IDictionary<object, object> properties)
     {
+        var services = await CollectServicesAsync(webRootPath, testConfiguration, hostConfigs, appConfigs, servicesConfigs, properties)
+            .ConfigureAwait(false);
+        testContext.ServiceCollection.Add(services);
+    }
+
+    private static async Task<IServiceCollection> CollectServicesAsync(
+        string webRootPath,
+        IConfiguration testConfiguration,
+        List<Action<IConfigurationBuilder>> hostConfigs,
+        List<Action<HostBuilderContext, IConfigurationBuilder>> appConfigs,
+        List<Action<HostBuilderContext, IServiceCollection>> servicesConfigs,
+        IDictionary<object, object> properties)
+    {
         using var configuration = new ConfigurationManager();
         configuration.AddDrnSettings(typeof(TProgram).GetAssemblyName(), []);
         configuration.AddConfiguration(testConfiguration);
@@ -42,6 +55,7 @@ internal static class DrnProgramHostRunner<TProgram> where TProgram : DrnProgram
         DrnProgramHostRunner.TrackDisposable(ownedProviders, hostEnvironment.ContentRootFileProvider);
         DrnProgramHostRunner.TrackDisposable(ownedProviders, hostEnvironment.WebRootFileProvider);
 
+        IServiceCollection discovered;
         try
         {
             // Secondary programs bind app settings before registration. The native entry point replays callbacks at Build().
@@ -52,9 +66,12 @@ internal static class DrnProgramHostRunner<TProgram> where TProgram : DrnProgram
             // An application configuration source must not turn discovery into a real startup.
             configuration.AddInMemoryCollection(new Dictionary<string, string?> { [ApplicationContextHelper.TemporaryApplicationKey] = "true" });
             using var settings = new AppSettings(configuration);
-            var (_, builder) = await DrnProgramBase<TProgram>
+            var setup = await DrnProgramBase<TProgram>
                 .CreateApplicationBuilder([], settings, new ScopedLog(settings), configureLogging: false)
                 .ConfigureAwait(false);
+            var builder = setup.Builder;
+            DrnProgramHostRunner.TrackDisposable(ownedProviders, setup.InitialContentRootProvider);
+            DrnProgramHostRunner.TrackDisposable(ownedProviders, setup.InitialWebRootProvider);
             DrnProgramHostRunner.TrackDisposable(ownedProviders, builder.Environment.ContentRootFileProvider);
             DrnProgramHostRunner.TrackDisposable(ownedProviders, builder.Environment.WebRootFileProvider);
 
@@ -73,7 +90,7 @@ internal static class DrnProgramHostRunner<TProgram> where TProgram : DrnProgram
                 foreach (var configureServices in servicesConfigs)
                     configureServices(hostContext, builder.Services);
 
-                testContext.ServiceCollection.Add(builder.Services);
+                discovered = builder.Services;
             }
         }
         catch (Exception discoveryException)
@@ -83,6 +100,7 @@ internal static class DrnProgramHostRunner<TProgram> where TProgram : DrnProgram
         }
 
         DrnProgramHostRunner.DisposeResources(ownedProviders);
+        return discovered;
     }
 
     public static IHost BuildHost(

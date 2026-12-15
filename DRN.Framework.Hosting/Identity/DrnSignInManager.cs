@@ -15,6 +15,7 @@ internal sealed class InvalidIdentityPrincipalException(string message) : System
 public sealed class UnavailableSignInResult : SignInResult
 {
     public static UnavailableSignInResult Instance { get; } = new();
+    internal static UnavailableSignInResult AfterPasswordVerification { get; } = new();
     private UnavailableSignInResult() { }
     public override string ToString() => "Unavailable";
 }
@@ -73,27 +74,42 @@ public partial class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHt
     public override async Task<SignInResult> CheckPasswordSignInAsync(TUser user, string password, bool lockoutOnFailure)
     {
         ArgumentNullException.ThrowIfNull(user);
-        var needsDummyHash = false;
+        var hasher = UserManager.PasswordHasher;
+        var verification = new PasswordVerificationTracker(hasher);
         var result = await RunAttemptAsync(user, IdentityLoginDefaults.PrimaryFactorStage, async () =>
         {
-            var wasLockedOut = UserManager.SupportsUserLockout && await UserManager.IsLockedOutAsync(user);
             if (IsMfaEnforced) _partialPasswordCheck.Value = user;
+            // Identity can throw during lockout persistence after the stored hash was already checked.
+            UserManager.PasswordHasher = verification;
             try
             {
-                var check = await base.CheckPasswordSignInAsync(user, password, lockoutOnFailure);
-                needsDummyHash = await IdentityApiHelper.HasSkippedPasswordCheckAsync(UserManager, user, check, wasLockedOut);
-                return check;
+                return await base.CheckPasswordSignInAsync(user, password, lockoutOnFailure);
             }
             finally
             {
+                UserManager.PasswordHasher = hasher;
                 _partialPasswordCheck.Value = null;
             }
         });
 
         // Compute PBKDF2 outside the attempt lock so timing equalization never holds database row locks.
-        if (needsDummyHash)
+        if (!result.Succeeded && !verification.Performed)
             IdentityApiHelper.PerformMissingAccountCheck(Context, UserManager, user);
         return result;
+    }
+
+    private sealed class PasswordVerificationTracker(IPasswordHasher<TUser> inner) : IPasswordHasher<TUser>
+    {
+        internal bool Performed { get; private set; }
+
+        public string HashPassword(TUser user, string password) => inner.HashPassword(user, password);
+
+        public PasswordVerificationResult VerifyHashedPassword(TUser user, string hashedPassword, string providedPassword)
+        {
+            var result = inner.VerifyHashedPassword(user, hashedPassword, providedPassword);
+            Performed = true;
+            return result;
+        }
     }
 
     // Identity normally resets after a valid password for an unenrolled user. Under global
@@ -115,7 +131,7 @@ public partial class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHt
             }
             catch (Exception ex) when (ex is not OperationCanceledException && AttemptStore != null)
             {
-                return await VerificationUnavailableAsync(user, IdentityLoginDefaults.PrimaryFactorStage);
+                return await VerificationUnavailableAsync(user, IdentityLoginDefaults.PrimaryFactorStage, passwordVerified: true);
             }
             if (!available)
             {
@@ -160,7 +176,7 @@ public partial class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHt
         {
             // A failed store lookup must also stop token issuance.
         }
-        return await VerificationUnavailableAsync(user, IdentityLoginDefaults.PrimaryFactorStage);
+        return await VerificationUnavailableAsync(user, IdentityLoginDefaults.PrimaryFactorStage, passwordVerified: true);
     }
 
     public override Task<bool> IsTwoFactorEnabledAsync(TUser user)

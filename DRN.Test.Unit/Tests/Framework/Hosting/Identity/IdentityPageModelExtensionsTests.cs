@@ -211,6 +211,33 @@ public class IdentityPageModelExtensionsTests
     }
 
     [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Login_Page_Should_Hide_An_Unavailable_Password_Check(bool enrolled)
+    {
+        using var users = CreateUserManager();
+        var signIn = CreateSignInManager(users);
+        var user = new SampleUser { Id = "u1" };
+        users.FindByEmailAsync("u@example.test").Returns(user);
+        signIn.CanSignInAsync(user).Returns(true);
+        users.GetTwoFactorEnabledAsync(user).Returns(enrolled);
+        signIn.CheckPasswordSignInAsync(user, "Password!1", true).Returns(UnavailableSignInResult.Instance);
+        signIn.PasswordSignInAsync(user, "Password!1", false, true).Returns(UnavailableSignInResult.Instance);
+        var auth = Options.Create(new AuthorizationOptions
+        {
+            DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
+        });
+        var page = new MinimalLoginPage(signIn, auth, TimeProvider.System, AuthenticationClaimConfig.Default)
+        {
+            Input = new LoginInput { Email = "u@example.test", Password = "Password!1" },
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext() }
+        };
+
+        (await page.OnPostAsync()).Should().BeOfType<PageResult>();
+        page.ModelState[string.Empty]!.Errors.Should().ContainSingle().Which.ErrorMessage.Should().Be("Invalid login attempt.");
+    }
+
+    [Theory]
     [DataInlineUnit]
     public async Task Minimal_Mfa_And_Login_Subclasses_Should_Resolve_Discovered_Page_Names_And_Inherit_Attributes(DrnTestContextUnit context)
     {

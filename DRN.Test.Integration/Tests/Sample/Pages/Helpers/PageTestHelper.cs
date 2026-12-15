@@ -113,7 +113,7 @@ internal static class PageTestHelper
         return user;
     }
 
-    internal readonly record struct MfaUser(SampleUser User, [property: Sensitive] TestUserCredentials Credentials,
+    internal readonly record struct MfaUser([property: Sensitive] SampleUser User, [property: Sensitive] TestUserCredentials Credentials,
         [property: Sensitive] string AuthenticatorKey)
     {
         public override string ToString() => nameof(MfaUser);

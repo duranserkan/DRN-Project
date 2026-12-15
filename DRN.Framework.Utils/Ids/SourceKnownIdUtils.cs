@@ -12,8 +12,8 @@ public interface ISourceKnownIdUtils
     /// <summary>
     /// Generates Ids for the entity.
     /// Resolves appId from the entity's [EntityType] attribute, and appInstanceId from appsettings.
-    /// Uses the process-wide epoch configured through <see cref="SourceKnownIdSettings.DefaultEpoch"/>.
-    /// Configure it before host startup or first ID/epoch use, including historical reads; the epoch is frozen thereafter.
+    /// Uses the built-in process-wide epoch unless overridden through <see cref="SourceKnownIdSettings.DefaultEpoch"/>.
+    /// Supply any override before host startup or first ID/epoch use, including historical reads. The epoch then freezes.
     /// </summary>
     /// <typeparam name="TEntity">The entity type for which Ids are generated. Must derive from <see cref="SourceKnownEntity"/>.</typeparam>
     long Next<TEntity>() where TEntity : SourceKnownEntity;
@@ -21,8 +21,8 @@ public interface ISourceKnownIdUtils
     /// <summary>
     /// Generates Ids for the specified entity.
     /// Resolves appId from the entity's [EntityType] attribute, and appInstanceId from appsettings.
-    /// Uses the process-wide epoch configured through <see cref="SourceKnownIdSettings.DefaultEpoch"/>.
-    /// Configure it before host startup or first ID/epoch use, including historical reads; the epoch is frozen thereafter.
+    /// Uses the built-in process-wide epoch unless overridden through <see cref="SourceKnownIdSettings.DefaultEpoch"/>.
+    /// Supply any override before host startup or first ID/epoch use, including historical reads. The epoch then freezes.
     /// </summary>
     /// <param name="entity">The entity for which Ids are generated. Must derive from <see cref="SourceKnownEntity"/>.</param>
     long Next(SourceKnownEntity entity);

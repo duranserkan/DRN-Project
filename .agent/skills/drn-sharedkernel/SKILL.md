@@ -28,7 +28,7 @@ Consumers infer layer and ownership from the producing project’s name, root na
 
 ## Source-Known Identity System
 
-Configure the epoch and minimum UTC through `SourceKnownGenerationTime.Initialize(minimumUtc, defaultEpoch)` before startup or first ID/epoch use. An explicit epoch requires a minimum in the same call. The minimum rounds up to a 250 ms boundary relative to the epoch. First use freezes both values even if validation fails. Historical conversion freezes them without enforcing the generation floor. Preserve the origin across services and restarts because persisted IDs omit it.
+The epoch and minimum UTC have built-in defaults. To override them, call `SourceKnownGenerationTime.Initialize(minimumUtc, defaultEpoch)` before startup or first ID/epoch use. An explicit epoch requires a minimum in the same call. The minimum rounds up to a 250 ms boundary relative to the epoch. First use freezes both values even if validation fails. Historical conversion freezes them without enforcing the generation floor. Preserve the origin across services and restarts because persisted IDs omit it.
 
 ### Validation Approaches
 

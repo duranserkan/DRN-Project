@@ -73,7 +73,6 @@ public abstract class LoginPageModel<TUser>(
         {
             var passwordCheck = await IdentityApiHelper.RunPasswordAttemptAsync(HttpContext, signInManager, userManager, user,
                 () => signInManager.CheckPasswordSignInAsync(user, Input.Password, lockoutOnFailure: true));
-            if (passwordCheck is UnavailableSignInResult) return StatusCode(StatusCodes.Status503ServiceUnavailable);
             if (!passwordCheck.Succeeded)
                 return ReturnInvalidAttempt();
 
@@ -91,7 +90,8 @@ public abstract class LoginPageModel<TUser>(
 
         var result = await IdentityApiHelper.RunPasswordAttemptAsync(HttpContext, signInManager, userManager, user,
             () => signInManager.PasswordSignInAsync(user, Input.Password, Input.RememberMe, lockoutOnFailure: true));
-        if (result is UnavailableSignInResult) return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (ReferenceEquals(result, UnavailableSignInResult.AfterPasswordVerification))
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
         if (result.Succeeded)
         {
             if (!enforceMfa)

@@ -24,13 +24,13 @@ using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using NetEscapades.AspNetCore.SecurityHeaders.Infrastructure;
 using NLog.Web;
-using HostingDrnProgram = DRN.Framework.Hosting.DrnProgram.DrnProgram;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.DrnProgram;
 
@@ -82,30 +82,30 @@ public class DrnProgramBaseCompositionTests
             });
             using var settings = new AppSettings(configuration);
 
-            var (_, skippedBuilder) = await DrnProgramBase<LoggingProbeProgram>.CreateApplicationBuilder(
+            var skipped = await DrnProgramBase<LoggingProbeProgram>.CreateApplicationBuilder(
                 [], settings, new ScopedLog(settings), configureLogging: false);
             try
             {
                 state.ConfigureLoggingCalls.Should().Be(0);
-                skippedBuilder.Services.Where(descriptor => descriptor.ServiceType == typeof(ILoggerProvider)).Should().BeEmpty();
+                skipped.Builder.Services.Where(descriptor => descriptor.ServiceType == typeof(ILoggerProvider)).Should().BeEmpty();
             }
             finally
             {
-                HostingDrnProgram.DisposeUnbuiltBuilder(skippedBuilder);
+                skipped.DisposeUnbuilt();
             }
 
-            var (_, directSkippedBuilder) = await DrnProgramBase<DirectLoggingProbeProgram>.CreateApplicationBuilder(
+            var directSkipped = await DrnProgramBase<DirectLoggingProbeProgram>.CreateApplicationBuilder(
                 [], settings, new ScopedLog(settings), configureLogging: false);
             try
             {
-                directSkippedBuilder.Services.Where(descriptor => descriptor.ServiceType == typeof(ILoggerProvider)).Should().BeEmpty();
+                directSkipped.Builder.Services.Where(descriptor => descriptor.ServiceType == typeof(ILoggerProvider)).Should().BeEmpty();
             }
             finally
             {
-                HostingDrnProgram.DisposeUnbuiltBuilder(directSkippedBuilder);
+                directSkipped.DisposeUnbuilt();
             }
 
-            var (_, enabledBuilder) = await DrnProgramBase<LoggingProbeProgram>.CreateApplicationBuilder(
+            var enabled = await DrnProgramBase<LoggingProbeProgram>.CreateApplicationBuilder(
                 [], settings, new ScopedLog(settings), configureLogging: true);
             try
             {
@@ -113,13 +113,31 @@ public class DrnProgramBaseCompositionTests
             }
             finally
             {
-                HostingDrnProgram.DisposeUnbuiltBuilder(enabledBuilder);
+                enabled.DisposeUnbuilt();
             }
         }
         finally
         {
             LoggingProbeProgram.CurrentState.Value = null;
         }
+    }
+
+    [Fact]
+    public async Task Unbuilt_Setup_Should_Retain_Original_Roots_And_Dispose_A_Shared_Replacement_Once()
+    {
+        using var settings = SettingsProvider.Development();
+        var replacement = Substitute.For<IFileProvider, IDisposable>();
+        var setup = await DirectLoggingProbeProgram.CreateApplicationBuilder([], settings, Substitute.For<IScopedLog>(), builder =>
+        {
+            builder.Environment.ContentRootFileProvider = replacement;
+            builder.Environment.WebRootFileProvider = replacement;
+        }, configureLogging: false);
+
+        setup.DisposeUnbuilt();
+
+        setup.InitialContentRootProvider.Should().BeSameAs(setup.Program.OriginalContentRoot);
+        setup.InitialWebRootProvider.Should().BeSameAs(setup.Program.OriginalWebRoot);
+        ((IDisposable)replacement).Received(1).Dispose();
     }
 
     [Fact]
@@ -135,9 +153,9 @@ public class DrnProgramBaseCompositionTests
             ["NLog:targets:probe:type"] = "NonExistentTarget"
         });
         using var settings = new AppSettings(configuration);
-        var (_, builder) = await DrnProgramBase<DirectLoggingProbeProgram>.CreateApplicationBuilder(
+        var setup = await DrnProgramBase<DirectLoggingProbeProgram>.CreateApplicationBuilder(
             [], settings, new ScopedLog(settings));
-        HostingDrnProgram.DisposeUnbuiltBuilder(builder);
+        setup.DisposeUnbuilt();
 
         configuration["NLog:targets:probe:type"] = "Null";
         var services = new ServiceCollection();
@@ -592,8 +610,10 @@ public class DrnProgramBaseCompositionTests
         await missing.Should().ThrowAsync<ConfigurationException>().WithMessage("*/GoodNotFound*");
     }
 
-    [Fact]
-    public async Task Failing_Custom_DrnStartupCheck_Should_Abort_Startup_Validation()
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Failing_Custom_DrnStartupCheck_Should_Abort_Startup_Validation(bool sharedRoot)
     {
         using var settings = SettingsProvider.Development(new
         {
@@ -602,16 +622,23 @@ public class DrnProgramBaseCompositionTests
         var probe = new ProgramActionsProbe();
         probe.ReleaseAll();
         var check = new FailingStartupCheck();
+        var webRoot = Substitute.For<IFileProvider, IDisposable>();
         Func<Task> run = () => ProgramActionsTestProgram.CreateApplicationAsync(
             ["--Environment=Development"], settings, Substitute.For<IScopedLog>(), builder =>
             {
                 probe.ConfigureBuilder(builder);
-                builder.Services.AddSingleton<IDrnStartupCheck>(_ => check);
+                builder.Environment.WebRootFileProvider = webRoot;
+                builder.Services.AddSingleton<IDrnStartupCheck>(services =>
+                {
+                    if (sharedRoot) services.GetRequiredService<IHostEnvironment>().ContentRootFileProvider = webRoot;
+                    return check;
+                });
             });
 
         await run.Should().ThrowAsync<ConfigurationException>().WithMessage("Custom startup check failed.");
         probe.Events.Should().Contain("services:end").And.NotContain("hook:2:start");
         check.Disposed.Should().BeTrue();
+        ((IDisposable)webRoot).Received(1).Dispose();
     }
 
     [Fact]
@@ -1032,10 +1059,16 @@ public class DrnProgramBaseCompositionTests
 
     private sealed class DirectLoggingProbeProgram : DrnProgramBase<DirectLoggingProbeProgram>, IDrnProgram
     {
+        internal IDisposable? OriginalContentRoot { get; private set; }
+        internal IDisposable? OriginalWebRoot { get; private set; }
+
         public static Task Main(string[] args) => Task.CompletedTask;
 
         protected override void ConfigureApplicationBuilder(WebApplicationBuilder applicationBuilder, IAppSettings appSettings)
         {
+            // Static web assets can wrap the web root before the external builder callback.
+            OriginalContentRoot = applicationBuilder.Environment.ContentRootFileProvider as IDisposable;
+            OriginalWebRoot = applicationBuilder.Environment.WebRootFileProvider as IDisposable;
             ConfigureLoggingBuilder(appSettings, applicationBuilder.Logging);
             ConfigureWebHostBuilder(appSettings, applicationBuilder.WebHost);
         }

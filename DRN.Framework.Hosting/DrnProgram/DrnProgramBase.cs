@@ -22,6 +22,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.ResponseCaching;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NetEscapades.AspNetCore.SecurityHeaders.Infrastructure;
@@ -60,8 +61,8 @@ public abstract class DrnProgram
 
     internal static void DisposeUnbuiltBuilder(
         WebApplicationBuilder applicationBuilder,
-        IDisposable? initialContentRootProvider = null,
-        IDisposable? initialWebRootProvider = null,
+        IDisposable? initialContentRootProvider,
+        IDisposable? initialWebRootProvider,
         bool suppressExceptions = false)
     {
         DisposeSafely(() => DrnNLogConfigurator.DisposeNLogProviders(applicationBuilder.Services), suppressExceptions);
@@ -229,11 +230,9 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
     }
 
     private static Task TryCreateStartupExceptionReport(string[]? args, AppSettings appSettings, IScopedLog scopedLog, Exception exception, ILogger logger) =>
-        DrnStartupExceptionReporter.TryCreateReportAsync(async () =>
-        {
-            var (_, applicationBuilder) = await CreateApplicationBuilder(args, appSettings, scopedLog, configureLogging: false).ConfigureAwait(false);
-            return applicationBuilder;
-        }, typeof(TProgram).Assembly, appSettings, scopedLog, exception, logger);
+        DrnStartupExceptionReporter.TryCreateReportAsync<TProgram>(
+            () => CreateApplicationBuilder(args, appSettings, scopedLog, configureLogging: false),
+            typeof(TProgram).Assembly, appSettings, scopedLog, exception, logger);
 
     public static Task<WebApplication> CreateApplicationAsync(string[]? args, IAppSettings appSettings, IScopedLog scopeLog)
         => CreateApplicationAsync(args, appSettings, scopeLog, null);
@@ -246,9 +245,8 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
     {
         InitializeGenerationTime(appSettings.Configuration);
         var actions = GetApplicationAssembly().CreateSubType<DrnProgramActions>();
-        var (program, applicationBuilder) = await CreateApplicationBuilder(args, appSettings, scopeLog, configureBuilder);
-        var initialContentRootProvider = applicationBuilder.Environment.ContentRootFileProvider as IDisposable;
-        var initialWebRootProvider = applicationBuilder.Environment.WebRootFileProvider as IDisposable;
+        var setup = await CreateApplicationBuilder(args, appSettings, scopeLog, configureBuilder);
+        var (program, applicationBuilder) = setup;
         WebApplication application;
         try
         {
@@ -257,7 +255,7 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
         }
         catch
         {
-            DisposeUnbuiltBuilder(applicationBuilder, initialContentRootProvider, initialWebRootProvider, suppressExceptions: true);
+            setup.DisposeUnbuilt(suppressExceptions: true);
             throw;
         }
         try
@@ -279,13 +277,36 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
         }
         catch
         {
+            var webRoot = application.Environment.WebRootFileProvider;
+            var hostEnvironment = application.Services.GetRequiredService<IHostEnvironment>();
+            var disposeWebRoot = !ReferenceEquals(webRoot, setup.InitialContentRootProvider);
+            // The service provider can re-enter host disposal. Detach a shared replacement first.
+            if (disposeWebRoot && ReferenceEquals(webRoot, hostEnvironment.ContentRootFileProvider))
+                hostEnvironment.ContentRootFileProvider = setup.InitialContentRootProvider as IFileProvider ?? new NullFileProvider();
+
             try { await application.DisposeAsync().ConfigureAwait(false); }
             catch { /* Preserve the original startup exception. */ }
+            if (disposeWebRoot)
+            {
+                try
+                {
+                    if (webRoot is IAsyncDisposable asyncProvider) await asyncProvider.DisposeAsync().ConfigureAwait(false);
+                    else (webRoot as IDisposable)?.Dispose();
+                }
+                catch { /* Preserve the original startup exception. */ }
+            }
             throw;
         }
     }
 
-    internal readonly record struct ApplicationSetup(TProgram Program, WebApplicationBuilder Builder);
+    internal readonly record struct ApplicationSetup(TProgram Program, WebApplicationBuilder Builder)
+    {
+        internal IDisposable? InitialContentRootProvider { get; } = Builder.Environment.ContentRootFileProvider as IDisposable;
+        internal IDisposable? InitialWebRootProvider { get; } = Builder.Environment.WebRootFileProvider as IDisposable;
+
+        internal void DisposeUnbuilt(bool suppressExceptions = false) =>
+            DisposeUnbuiltBuilder(Builder, InitialContentRootProvider, InitialWebRootProvider, suppressExceptions);
+    }
 
     internal static async Task<ApplicationSetup> CreateApplicationBuilder(
         string[]? args,
@@ -308,8 +329,7 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
         program.ConfigureSwaggerOptions(program.DrnProgramSwaggerOptions, appSettings);
 
         var applicationBuilder = DrnProgramConventions.GetApplicationBuilder<TProgram>(options, program.AppBuilderType);
-        var initialContentRootProvider = applicationBuilder.Environment.ContentRootFileProvider as IDisposable;
-        var initialWebRootProvider = applicationBuilder.Environment.WebRootFileProvider as IDisposable;
+        var setup = new ApplicationSetup(program, applicationBuilder);
         try
         {
             applicationBuilder.Configuration.AddDrnSettings(GetApplicationAssemblyName(), args);
@@ -317,11 +337,11 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
             program.ConfigureApplicationBuilder(applicationBuilder, appSettings);
             await program.AddServicesAsync(applicationBuilder, appSettings, scopeLog).ConfigureAwait(false);
             configureBuilder?.Invoke(applicationBuilder);
-            return new(program, applicationBuilder);
+            return setup;
         }
         catch
         {
-            DisposeUnbuiltBuilder(applicationBuilder, initialContentRootProvider, initialWebRootProvider, suppressExceptions: true);
+            setup.DisposeUnbuilt(suppressExceptions: true);
             throw;
         }
     }

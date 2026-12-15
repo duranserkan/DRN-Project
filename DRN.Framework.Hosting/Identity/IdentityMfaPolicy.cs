@@ -148,6 +148,7 @@ public static class IdentityMfaPolicy
                 var events = IdentityApplicationCookieEvents.Wrap(options);
                 events.EnforceFixedMfaDeadline = true;
                 events.MaxSessionLifetime = maxSessionLifetime;
+                IdentityApplicationCookieHandler.LimitRenewalCookies(options);
             })
             .Validate(options => options.EventsType == null && options.Events is IdentityApplicationCookieEvents { EnforceFixedMfaDeadline: true },
                 "Fixed MFA expiry requires its application cookie events. Set host events with ConfigureApplicationCookie.")
