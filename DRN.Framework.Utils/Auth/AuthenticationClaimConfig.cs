@@ -47,18 +47,10 @@ public sealed record AuthenticationClaimConfig
         public string Type { get; }
         public IReadOnlyList<string> Aliases { get; }
 
-        public bool Accepts(string type) => Type == type || Contains(_aliases, type, StringComparison.Ordinal);
+        public bool Accepts(string type) => Type == type || _aliases.Contains(type, StringComparer.Ordinal);
 
         internal bool MatchesIgnoringCase(string type) =>
             string.Equals(Type, type, StringComparison.OrdinalIgnoreCase) ||
-            Contains(_aliases, type, StringComparison.OrdinalIgnoreCase);
-
-        private static bool Contains(string[] values, string target, StringComparison comparison)
-        {
-            foreach (var value in values)
-                if (string.Equals(value, target, comparison))
-                    return true;
-            return false;
-        }
+            _aliases.Contains(type, StringComparer.OrdinalIgnoreCase);
     }
 }

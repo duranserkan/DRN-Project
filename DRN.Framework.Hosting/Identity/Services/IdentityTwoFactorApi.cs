@@ -46,7 +46,8 @@ internal static class IdentityTwoFactorApi
             : null;
         if (result != null && GetFactorError(result) is { } error) return error;
 
-        return await CompleteFactorRequestAsync(http, signInManager, user, claims, tfaRequest, isTwoFactorEnabled, change, result);
+        var transition = new FactorTransition(isTwoFactorEnabled, change);
+        return await CompleteFactorRequestAsync(http, signInManager, user, claims, tfaRequest, transition, result);
     }
 
     private static async Task<FactorChangeResult> ApplyFactorChangeAsync<TUser>(HttpContext http, SignInManager<TUser> manager,
@@ -88,16 +89,20 @@ internal static class IdentityTwoFactorApi
         _ => IdentityApiHelper.CreateValidationProblem("InvalidTwoFactorCode", "Unable to verify the authenticator code.")
     };
 
+    private readonly record struct FactorTransition(bool WasEnabled, FactorChange? Change)
+    {
+        public bool Removing => Change is FactorChange.Remove or FactorChange.ResetSetup;
+        public bool Enabled => Change.HasValue ? !Removing : WasEnabled;
+    }
+
     private static async Task<IResult> CompleteFactorRequestAsync<TUser>(HttpContext http, SignInManager<TUser> signInManager,
-        TUser user, AuthenticationClaimConfig claims, TwoFactorRequest tfaRequest, bool isTwoFactorEnabled,
-        FactorChange? change, FactorChangeResult? result) where TUser : class
+        TUser user, AuthenticationClaimConfig claims, TwoFactorRequest tfaRequest,
+        FactorTransition transition, FactorChangeResult? result) where TUser : class
     {
         // Do not revoke a client or its session on a failed verification or commit.
-        var removing = change is FactorChange.Remove or FactorChange.ResetSetup;
-        if (removing)
-            await CompleteRemovalAsync(http, signInManager, user, claims, tfaRequest.ResetSharedKey, isTwoFactorEnabled);
-        var enabled = change.HasValue ? !removing : isTwoFactorEnabled;
-        var response = await CreateFactorResponseAsync(http, signInManager, user, enabled, tfaRequest.ForgetMachine, result);
+        if (transition.Removing)
+            await CompleteRemovalAsync(http, signInManager, user, claims, tfaRequest.ResetSharedKey, transition.WasEnabled);
+        var response = await CreateFactorResponseAsync(http, signInManager, user, transition.Enabled, tfaRequest.ForgetMachine, result);
         if (response is not Ok<TwoFactorResponse>) return response;
         if (tfaRequest.ForgetMachine)
         {

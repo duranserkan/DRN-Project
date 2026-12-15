@@ -93,19 +93,22 @@ public abstract class LoginPageModel<TUser>(
         if (ReferenceEquals(result, UnavailableSignInResult.AfterPasswordVerification))
             return StatusCode(StatusCodes.Status503ServiceUnavailable);
         if (result.Succeeded)
-        {
-            if (!enforceMfa)
-                return Url?.IsLocalUrl(Input.ReturnUrl) == true ? LocalRedirect(Input.ReturnUrl) : RedirectToPage(HomePageName);
-
-            await signInManager.LogSignInFailureAsync(user, "TwoFactor", "mfa_required", HttpContext);
-            await signInManager.SignOutForRevocationAsync(user, "mfa_required_sign_out", LogLevel.Warning, HttpContext);
-            return ReturnInvalidAttempt();
-        }
+            return await HandlePasswordSignInSuccessAsync(user, enforceMfa);
         if (!result.RequiresTwoFactor)
             return ReturnInvalidAttempt();
 
         Input.ReturnUrl = Url?.IsLocalUrl(Input.ReturnUrl) == true ? Input.ReturnUrl : string.Empty;
         return await this.RedirectToMfaChallengeAsync(signInManager, user, timeProvider, MfaChallengePageName, Input.ReturnUrl, Input.RememberMe);
+    }
+
+    private async Task<IActionResult> HandlePasswordSignInSuccessAsync(TUser user, bool enforceMfa)
+    {
+        if (!enforceMfa)
+            return Url?.IsLocalUrl(Input.ReturnUrl) == true ? LocalRedirect(Input.ReturnUrl) : RedirectToPage(HomePageName);
+
+        await signInManager.LogSignInFailureAsync(user, "TwoFactor", "mfa_required", HttpContext);
+        await signInManager.SignOutForRevocationAsync(user, "mfa_required_sign_out", LogLevel.Warning, HttpContext);
+        return ReturnInvalidAttempt();
     }
 
     private bool HasSatisfiedLoginPolicy()
@@ -163,17 +166,7 @@ public abstract class LoginPageModel<TUser>(
                 var admission = IdentityEmailDelivery.QueueRegistrationInstructions<TUser>(
                     HttpContext, address ?? string.Empty, confirmationEndpoint);
                 if (admission == IdentityEmailAdmission.QueueUnavailable)
-                {
-                    const string detail = "We couldn't queue the confirmation email. Try signing in again later.";
-                    if (Request.Headers["HX-Request"] is ["true"])
-                    {
-                        ScopeContext.Problem.Detail = detail;
-                        return StatusCode(StatusCodes.Status503ServiceUnavailable);
-                    }
-                    Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-                    ModelState.AddModelError(string.Empty, detail);
-                    return Page();
-                }
+                    return ConfirmationQueueUnavailable();
                 if (admission != IdentityEmailAdmission.Acknowledged)
                 {
                     ScopeContext.Log?.AddWarning("Confirmation email skipped because the stored address is missing or invalid.");
@@ -191,6 +184,19 @@ public abstract class LoginPageModel<TUser>(
             ? $"Confirmation is required to log in. Please confirm your {string.Join(" and ", missingConfirmations)}."
             : "Sign-in is not allowed for this account.";
         ModelState.AddModelError(string.Empty, errorMessage);
+        return Page();
+    }
+
+    private IActionResult ConfirmationQueueUnavailable()
+    {
+        const string detail = "We couldn't queue the confirmation email. Try signing in again later.";
+        if (Request.Headers["HX-Request"] is ["true"])
+        {
+            ScopeContext.Problem.Detail = detail;
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+        Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        ModelState.AddModelError(string.Empty, detail);
         return Page();
     }
 

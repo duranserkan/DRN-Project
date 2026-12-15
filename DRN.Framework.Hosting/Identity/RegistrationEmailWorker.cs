@@ -37,7 +37,7 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
     private Task ReportTimeoutAsync(RegistrationEmailRequest request, TimeoutException deadline)
     {
         var active = queue.TimedOut(request);
-        // Keep draining even if a log provider blocks synchronously.
+        // Timeout diagnostics must outlive delivery cancellation without blocking the queue.
         if (_timeoutWarning.IsCompleted)
         {
             var diagnostics = active.Diagnostics;
@@ -47,7 +47,7 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
                 await LogWarningAsync(diagnostics, TimeoutWarning, deadline);
                 if (waiting is { } skipped)
                     await LogWarningAsync(skipped, "Password setup delivery could not start before the recovery deadline.");
-            });
+            }, CancellationToken.None);
         }
         return Task.CompletedTask;
     }

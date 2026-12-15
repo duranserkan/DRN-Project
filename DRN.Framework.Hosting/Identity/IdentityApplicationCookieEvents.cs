@@ -308,13 +308,17 @@ internal sealed class IssuedCookie<TUser> : IssuedCookie where TUser : class
         return await ConfirmedEmailAuthentication.IsTicketCurrentAsync(_validators, currentUser, principal);
     }
 
-    private bool HasChanged(ClaimsPrincipal principal)
+    private bool HasChanged(ClaimsPrincipal principal) =>
+        !ReferenceEquals(_original, principal) || !MatchesInOrder(Original.Identities, principal.Identities, MatchesIdentity);
+
+    private static bool MatchesInOrder<T>(IEnumerable<T> issued, IEnumerable<T> current, Func<T, T, bool> matches)
     {
-        if (!ReferenceEquals(_original, principal)) return true;
-        using var issued = Original.Identities.GetEnumerator();
-        foreach (var identity in principal.Identities)
-            if (!issued.MoveNext() || !MatchesIdentity(issued.Current, identity)) return true;
-        return issued.MoveNext();
+        using var original = issued.GetEnumerator();
+        using var candidate = current.GetEnumerator();
+        while (candidate.MoveNext())
+            if (!original.MoveNext() || !matches(original.Current, candidate.Current)) return false;
+
+        return !original.MoveNext();
     }
 
     private static bool MatchesIdentity(ClaimsIdentity issued, ClaimsIdentity current)
@@ -323,11 +327,7 @@ internal sealed class IssuedCookie<TUser> : IssuedCookie where TUser : class
             issued.RoleClaimType != current.RoleClaimType || !Equals(issued.BootstrapContext, current.BootstrapContext))
             return false;
 
-        using var claims = issued.Claims.GetEnumerator();
-        foreach (var claim in current.Claims)
-            if (!claims.MoveNext() || !MfaClaimPreservation.MatchesClaim(claims.Current, claim)) return false;
-
-        if (claims.MoveNext()) return false;
+        if (!MatchesInOrder(issued.Claims, current.Claims, MfaClaimPreservation.MatchesClaim)) return false;
         return issued.Actor == null ? current.Actor == null : current.Actor != null && MatchesIdentity(issued.Actor, current.Actor);
     }
 }

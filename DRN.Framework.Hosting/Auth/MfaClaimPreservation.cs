@@ -47,7 +47,7 @@ public static class MfaClaimPreservation
         foreach (var target in targets)
         {
             CopyMfaClaims(ceremony, target, config.Mfa);
-            if (timestamp != null && (!HasMatchingMfaClaim(target, config.Mfa) || HasPairedEvidence(ceremony, timestamp, config.Mfa)))
+            if (timestamp != null && (!MfaPrincipal.HasMatchingClaim(target.Claims, config.Mfa) || HasPairedEvidence(ceremony, timestamp, config.Mfa)))
                 target.AddClaim(timestamp.Clone(target));
         }
 
@@ -64,11 +64,7 @@ public static class MfaClaimPreservation
     private static SelectedCeremony SelectCeremony(
         ClaimsPrincipal source, AuthenticationClaimConfig config)
     {
-        List<ClaimsIdentity>? authenticated = null;
-        foreach (var identity in source.Identities)
-            if (identity.IsAuthenticated)
-                (authenticated ??= []).Add(identity);
-
+        var authenticated = GetAuthenticatedIdentities(source);
         if (authenticated == null || !MfaPrincipal.HasSingleAccount(authenticated, config, requireSubject: true, out var subject))
             return default;
 
@@ -79,37 +75,49 @@ public static class MfaClaimPreservation
         {
             var setup = identity.HasClaim(ClaimConventions.AuthenticationMethod, MfaClaimValues.MfaSetupRequired);
             var challenge = identity.HasClaim(ClaimConventions.AuthenticationMethod, MfaClaimValues.MfaInProgress);
-            if (setup) hasSetup = true;
-            if (challenge) hasChallenge = true;
+            hasSetup |= setup;
+            hasChallenge |= challenge;
             if (setup || challenge) pending ??= identity;
         }
         if (hasSetup && hasChallenge) return default;
 
         var timestamp = GetAuthenticationTime(authenticated);
-        ClaimsIdentity? paired = null;
-        if (timestamp != null && timestamp.Issuer == subject?.Issuer)
-        {
-            foreach (var identity in authenticated)
-                if (HasPairedEvidence(identity, timestamp, config.Mfa))
-                {
-                    paired = identity;
-                    break;
-                }
-        }
-
-        ClaimsIdentity? completed = null;
-        if (pending == null && paired == null)
-        {
-            foreach (var identity in authenticated)
-                if (HasMatchingMfaClaim(identity, config.Mfa))
-                {
-                    completed = identity;
-                    break;
-                }
-        }
-
-        var ceremony = pending ?? paired ?? completed ?? authenticated[0];
+        var paired = timestamp != null && timestamp.Issuer == subject?.Issuer
+            ? FindPairedCeremony(authenticated, timestamp, config.Mfa)
+            : null;
+        var ceremony = pending ?? paired ?? SelectFallbackCeremony(authenticated, config.Mfa);
         return new(subject, ceremony, timestamp);
+    }
+
+    private static List<ClaimsIdentity>? GetAuthenticatedIdentities(ClaimsPrincipal source)
+    {
+        List<ClaimsIdentity>? authenticated = null;
+        using var identities = source.Identities.GetEnumerator();
+        while (identities.MoveNext())
+        {
+            var identity = identities.Current;
+            if (!identity.IsAuthenticated) continue;
+            authenticated ??= [];
+            authenticated.Add(identity);
+        }
+
+        return authenticated;
+    }
+
+    private static ClaimsIdentity? FindPairedCeremony(List<ClaimsIdentity> identities, Claim timestamp, MfaClaimConfig config)
+    {
+        for (var i = 0; i < identities.Count; i++)
+            if (HasPairedEvidence(identities[i], timestamp, config)) return identities[i];
+
+        return null;
+    }
+
+    private static ClaimsIdentity SelectFallbackCeremony(List<ClaimsIdentity> identities, MfaClaimConfig config)
+    {
+        for (var i = 0; i < identities.Count; i++)
+            if (MfaPrincipal.HasMatchingClaim(identities[i].Claims, config)) return identities[i];
+
+        return identities[0];
     }
 
     public static void RemoveCeremonyClaims(ClaimsIdentity target, MfaClaimConfig config)
@@ -117,9 +125,16 @@ public static class MfaClaimPreservation
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(config);
         List<Claim>? toRemove = null;
-        foreach (var claim in target.Claims)
-            if (IsCeremonyClaim(claim, config))
-                (toRemove ??= []).Add(claim);
+        using (var claims = target.Claims.GetEnumerator())
+        {
+            while (claims.MoveNext())
+            {
+                var claim = claims.Current;
+                if (!IsCeremonyClaim(claim, config)) continue;
+                toRemove ??= [];
+                toRemove.Add(claim);
+            }
+        }
 
         if (toRemove == null) return;
         foreach (var claim in toRemove)
@@ -136,9 +151,13 @@ public static class MfaClaimPreservation
 
     private static void CopyMfaClaims(ClaimsIdentity identity, ClaimsIdentity target, MfaClaimConfig config)
     {
-        foreach (var claim in identity.Claims)
+        using var claims = identity.Claims.GetEnumerator();
+        while (claims.MoveNext())
+        {
+            var claim = claims.Current;
             if (IsTransferableMfaClaim(claim, config) && !HasEquivalentClaim(target, claim))
                 target.AddClaim(claim.Clone(target));
+        }
     }
 
     private static bool IsTransferableMfaClaim(Claim claim, MfaClaimConfig config)
@@ -152,19 +171,12 @@ public static class MfaClaimPreservation
         return IsMethodClaim(claim);
     }
 
-    private static bool HasMatchingMfaClaim(ClaimsIdentity identity, MfaClaimConfig config)
-    {
-        foreach (var claim in identity.Claims)
-            if (config.Matches(claim))
-                return true;
-        return false;
-    }
-
     private static bool HasEquivalentClaim(ClaimsIdentity target, Claim claim)
     {
-        foreach (var existing in target.Claims)
-            if (MatchesClaim(existing, claim))
-                return true;
+        using var existing = target.Claims.GetEnumerator();
+        while (existing.MoveNext())
+            if (MatchesClaim(existing.Current, claim)) return true;
+
         return false;
     }
 

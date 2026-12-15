@@ -248,21 +248,10 @@ internal sealed class RegistrationEmailQueue
     private static string? GetRoutePartition(RouteValueDictionary values)
     {
         // The API and Razor form have different MVC selectors. Other route parameters may select a store.
-        var hasCustomParameter = false;
-        foreach (var pair in values)
-        {
-            if (!MvcRouteSelectors.Contains(pair.Key))
-            {
-                hasCustomParameter = true;
-                break;
-            }
-        }
-        if (!hasCustomParameter) return string.Empty;
-
         var parameters = values.Where(pair => !MvcRouteSelectors.Contains(pair.Key))
             .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
             .Select(pair => KeyValuePair.Create(pair.Key.ToUpperInvariant(), Convert.ToString(pair.Value, CultureInfo.InvariantCulture)));
-        return QueryString.Create(parameters).Value;
+        return QueryString.Create(parameters).Value ?? string.Empty;
     }
 
     internal void BeginDelivery(RegistrationEmailRequest request, CancellationToken cancellationToken)

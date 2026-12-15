@@ -31,19 +31,18 @@ internal sealed class TwoFactorCookieServices(IServiceProvider services, List<Fu
     public object GetRequiredService(Type serviceType) =>
         serviceType == typeof(IAuthenticationService) ? this : services.GetRequiredService(serviceType);
 
+    private IKeyedServiceProvider KeyedServices => services as IKeyedServiceProvider ??
+        throw new InvalidOperationException("This service provider doesn't support keyed services.");
+
     public object? GetKeyedService(Type serviceType, object? serviceKey) =>
         serviceKey == null && serviceType == typeof(IAuthenticationService)
             ? this
-            : services is IKeyedServiceProvider keyed
-                ? keyed.GetKeyedService(serviceType, serviceKey)
-                : throw new InvalidOperationException("This service provider doesn't support keyed services.");
+            : KeyedServices.GetKeyedService(serviceType, serviceKey);
 
     public object GetRequiredKeyedService(Type serviceType, object? serviceKey) =>
         serviceKey == null && serviceType == typeof(IAuthenticationService)
             ? this
-            : services is IKeyedServiceProvider keyed
-                ? keyed.GetRequiredKeyedService(serviceType, serviceKey)
-                : throw new InvalidOperationException("This service provider doesn't support keyed services.");
+            : KeyedServices.GetRequiredKeyedService(serviceType, serviceKey);
 
     public Task SignInAsync(HttpContext context, string? scheme, ClaimsPrincipal principal, AuthenticationProperties? properties) =>
         // Inline login uses Identity's in-request challenge. Only browser flows need a challenge cookie.

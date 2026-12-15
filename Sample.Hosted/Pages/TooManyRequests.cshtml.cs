@@ -14,11 +14,12 @@ public class TooManyRequestsModel : TooManyRequestsPageModel
 
     protected override void OnInitialize()
     {
-        WaitText = RetryAfterSeconds is > 0
-            ? RetryAfterSeconds == 1
-                ? "Wait 1 second"
-                : string.Create(CultureInfo.InvariantCulture, $"Wait {RetryAfterSeconds.Value} seconds")
-            : "Wait one minute";
+        WaitText = RetryAfterSeconds switch
+        {
+            1 => "Wait 1 second",
+            > 1 => string.Create(CultureInfo.InvariantCulture, $"Wait {RetryAfterSeconds.Value} seconds"),
+            _ => "Wait one minute"
+        };
 
         (PageTitle, DetailText, ReturnLabel) = GetPageCopy(SourcePage);
     }

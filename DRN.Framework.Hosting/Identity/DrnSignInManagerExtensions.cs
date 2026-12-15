@@ -13,6 +13,8 @@ namespace DRN.Framework.Hosting.Identity;
 /// <summary>Extension helpers for partial MFA sign-ins and single-audit forced sign-outs.</summary>
 public static class DrnSignInManagerExtensions
 {
+    private const string ForcedOutcome = "forced";
+
     /// <summary>Issues a short-lived non-refreshable cookie for mandatory authenticator enrollment.</summary>
     public static Task SignInForMfaSetupAsync<TUser>(this SignInManager<TUser> signInManager, TUser user, TimeProvider timeProvider)
         where TUser : class
@@ -63,13 +65,13 @@ public static class DrnSignInManagerExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
         if (signInManager is DrnSignInManager<TUser> drn)
         {
-            await drn.SignOutAsync(user, "forced", reason, level, httpContext);
+            await drn.SignOutAsync(user, ForcedOutcome, reason, level, httpContext);
             return;
         }
 
         var context = httpContext ?? signInManager.Context;
         await IdentityMfaPolicy.SignOutBrowserAsync(context, signInManager);
-        await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation, "forced", reason, level, context);
+        await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation, ForcedOutcome, reason, level, context);
     }
 
     /// <summary>Signs out the current session and logs a single forced <see cref="HostingLogEvents.IdentityRevocation"/> audit event for a principal.</summary>
@@ -80,13 +82,13 @@ public static class DrnSignInManagerExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
         if (signInManager is DrnSignInManager<TUser> drn)
         {
-            await drn.SignOutAsync(principal, "forced", reason, level, httpContext);
+            await drn.SignOutAsync(principal, ForcedOutcome, reason, level, httpContext);
             return;
         }
 
         var context = httpContext ?? signInManager.Context;
         var target = principal ?? context.User;
         await IdentityMfaPolicy.SignOutBrowserAsync(context, signInManager);
-        signInManager.LogIdentityEvent(target, HostingLogEvents.IdentityRevocation, "forced", reason, level, context);
+        signInManager.LogIdentityEvent(target, HostingLogEvents.IdentityRevocation, ForcedOutcome, reason, level, context);
     }
 }

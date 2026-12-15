@@ -102,18 +102,23 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
 
     private KeyVersion? FindAuthenticatorVersion(string storedValue)
     {
-        foreach (var version in _versions.Values)
-            if (storedValue.StartsWith(version.AuthenticatorPrefix, StringComparison.Ordinal))
-                return version;
+        using var versions = _versions.Values.GetEnumerator();
+        while (versions.MoveNext())
+        {
+            var version = versions.Current;
+            if (storedValue.StartsWith(version.AuthenticatorPrefix, StringComparison.Ordinal)) return version;
+        }
+
         return null;
     }
 
     public bool IsProtectedRecoveryCode(string? storedValue)
     {
         if (storedValue == null) return false;
-        foreach (var version in _versions.Values)
-            if (IsRecoveryMac(storedValue, version.RecoveryPrefix))
-                return true;
+        using var versions = _versions.Values.GetEnumerator();
+        while (versions.MoveNext())
+            if (IsRecoveryMac(storedValue, versions.Current.RecoveryPrefix)) return true;
+
         return false;
     }
 

@@ -292,9 +292,7 @@ internal static class DrnProgramHostRunner
         if (candidate is not IDisposable disposable)
             return;
 
-        foreach (var existing in resources)
-            if (ReferenceEquals(existing, disposable))
-                return;
+        if (resources.Exists(existing => ReferenceEquals(existing, disposable))) return;
 
         resources.Add(disposable);
     }

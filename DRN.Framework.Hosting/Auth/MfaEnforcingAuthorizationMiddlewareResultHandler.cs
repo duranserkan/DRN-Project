@@ -160,11 +160,11 @@ public sealed class MfaEnforcingAuthorizationMiddlewareResultHandler(
 
     private void Audit(HttpContext context, ScopedUser? scopedUser, PolicyAuthorizationResult result, string reason)
     {
-        var (eventId, outcome) = result switch
+        ScopeEvent decision = result switch
         {
-            { Challenged: true } => (HostingLogEvents.MfaAuthorizationChallenge, "challenge"),
-            { Forbidden: true } => (HostingLogEvents.MfaAuthorizationForbid, "forbid"),
-            _ => (HostingLogEvents.MfaAuthorizationExemption, "exemption")
+            { Challenged: true } => new(HostingLogEvents.MfaAuthorizationChallenge, "challenge", reason),
+            { Forbidden: true } => new(HostingLogEvents.MfaAuthorizationForbid, "forbid", reason),
+            _ => new(HostingLogEvents.MfaAuthorizationExemption, "exemption", reason)
         };
 
         IScopedLog? scopedLog = null;
@@ -189,7 +189,7 @@ public sealed class MfaEnforcingAuthorizationMiddlewareResultHandler(
         {
             scopedLog = context.Features.Get<IScopedLog>() ?? context.RequestServices.GetService<IScopedLog>();
             if (scopedLog != null)
-                AuthAuditLogging.RecordScope(scopedLog, new ScopeEvent(eventId, outcome, reason), userId);
+                AuthAuditLogging.RecordScope(scopedLog, decision, userId);
         }
         catch (Exception error) when (IsCaptureFailure(error, requestAborted))
         {
@@ -208,7 +208,7 @@ public sealed class MfaEnforcingAuthorizationMiddlewareResultHandler(
 
         try
         {
-            TryWriteAuditLog(context, scopedUser, eventId, outcome, reason, userId, traceId, correlationId);
+            TryWriteAuditLog(context, scopedUser, decision, userId, traceId, correlationId);
         }
         catch (Exception error) when (IsCaptureFailure(error, requestAborted))
         {
@@ -224,8 +224,8 @@ public sealed class MfaEnforcingAuthorizationMiddlewareResultHandler(
     private static bool IsCaptureFailure(Exception error, CancellationToken requestAborted) =>
         error is not OperationCanceledException || !requestAborted.IsCancellationRequested;
 
-    private static void TryWriteAuditLog(HttpContext context, ScopedUser? scopedUser, EventId eventId,
-        string outcome, string reason, string? userId, string? traceId, string? correlationId)
+    private static void TryWriteAuditLog(HttpContext context, ScopedUser? scopedUser, ScopeEvent decision,
+        string? userId, string? traceId, string? correlationId)
     {
         var logger = context.RequestServices.GetService<ILogger<MfaEnforcingAuthorizationMiddlewareResultHandler>>();
         if (logger == null || !logger.IsEnabled(LogLevel.Information))
@@ -233,9 +233,9 @@ public sealed class MfaEnforcingAuthorizationMiddlewareResultHandler(
 
         var policyName = FormatPolicies(context.GetEndpoint());
         var scheme = scopedUser?.PrimaryIdentity?.AuthenticationType ?? AuthenticationFor.PrimaryIdentity(context.User)?.AuthenticationType;
-        logger.LogInformation(eventId,
+        logger.LogInformation(decision.Id,
             "Authorization decision {EventOutcome} ({EventReason}) for {UserId} with {Scheme} on {Policy}, trace {TraceId}, correlation {CorrelationId}",
-            outcome, reason, userId, scheme, policyName, traceId, correlationId);
+            decision.Outcome, decision.Reason, userId, scheme, policyName, traceId, correlationId);
     }
 
     private static string? FormatPolicies(Endpoint? endpoint)

@@ -36,6 +36,28 @@ public class IdentityMfaSecretProtectorTests
     }
 
     [Fact]
+    public void Protected_Value_Checks_Should_Not_Allocate_After_Warmup()
+    {
+        using var protector = new DrnIdentityMfaSecretProtector(CreateSecuritySettings());
+        var key = protector.ProtectAuthenticatorKey("user", "secret");
+        var code = protector.ProtectRecoveryCodes("user", ["one"])[0];
+        protector.IsProtectedAuthenticatorKey(key).Should().BeTrue();
+        protector.IsProtectedRecoveryCode(code).Should().BeTrue();
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var recognized = 0;
+        for (var i = 0; i < 1000; i++)
+        {
+            if (protector.IsProtectedAuthenticatorKey(key)) recognized++;
+            if (protector.IsProtectedRecoveryCode(code)) recognized++;
+        }
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        recognized.Should().Be(2000);
+        allocated.Should().Be(0);
+    }
+
+    [Fact]
     public void Standalone_Registration_Should_Reject_Discarded_Rotation_Settings()
     {
         var features = new DrnAppFeatures { ActiveMfaKeyId = "blue" };

@@ -119,13 +119,7 @@ public sealed record MfaClaimConfig
         return true;
     }
 
-    private static bool ContainsOrdinal(string[] values, string target)
-    {
-        foreach (var value in values)
-            if (string.Equals(value, target, StringComparison.Ordinal))
-                return true;
-        return false;
-    }
+    private static bool ContainsOrdinal(string[] values, string target) => values.Contains(target, StringComparer.Ordinal);
 
     [SuppressMessage("SonarQube", "S3236",
         Justification = "Invalid entries must identify the caller's acceptedValues or trustedIssuers parameter. CallerArgumentExpression would report the loop variable value.")]

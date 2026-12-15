@@ -9,9 +9,6 @@ public static class ApplicationUrlExtensions
     internal static bool HasAllowedOrigin(this HttpRequest request) =>
         request.HasAllowedOrigin(GetSingleHeader(request.Headers, "Sec-Fetch-Site"), GetSingleHeader(request.Headers, "Origin"));
 
-    private static string? GetSingleHeader(IHeaderDictionary headers, string name) =>
-        headers.TryGetValue(name, out var values) ? (values is [string value] ? value : string.Empty) : null;
-
     internal static bool HasAllowedOrigin(this HttpRequest request, string? fetchSite, string? origin)
     {
         if (fetchSite != null && !string.Equals(fetchSite, "same-origin", StringComparison.Ordinal))
@@ -29,6 +26,12 @@ public static class ApplicationUrlExtensions
                originUri.HostNameType == requestUri.HostNameType &&
                string.Equals(originUri.IdnHost, requestUri.IdnHost, StringComparison.OrdinalIgnoreCase) &&
                originUri.Port == requestUri.Port;
+    }
+
+    private static string? GetSingleHeader(IHeaderDictionary headers, string name)
+    {
+        if (!headers.TryGetValue(name, out var values)) return null;
+        return values is [string value] ? value : string.Empty;
     }
 
     private static bool TryParseOrigin(string value, [NotNullWhen(true)] out Uri? uri)
@@ -64,6 +67,11 @@ public static class ApplicationUrlExtensions
             if (char.IsWhiteSpace(ch) || char.IsControl(ch))
                 return false;
 
+        return HasValidPort(authority);
+    }
+
+    private static bool HasValidPort(ReadOnlySpan<char> authority)
+    {
         int portStart;
         if (authority[0] == '[')
         {

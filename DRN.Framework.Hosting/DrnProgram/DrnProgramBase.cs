@@ -277,26 +277,30 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
         }
         catch
         {
-            var webRoot = application.Environment.WebRootFileProvider;
-            var hostEnvironment = application.Services.GetRequiredService<IHostEnvironment>();
-            var disposeWebRoot = !ReferenceEquals(webRoot, setup.InitialContentRootProvider);
-            // The service provider can re-enter host disposal. Detach a shared replacement first.
-            if (disposeWebRoot && ReferenceEquals(webRoot, hostEnvironment.ContentRootFileProvider))
-                hostEnvironment.ContentRootFileProvider = setup.InitialContentRootProvider as IFileProvider ?? new NullFileProvider();
-
-            try { await application.DisposeAsync().ConfigureAwait(false); }
-            catch { /* Preserve the original startup exception. */ }
-            if (disposeWebRoot)
-            {
-                try
-                {
-                    if (webRoot is IAsyncDisposable asyncProvider) await asyncProvider.DisposeAsync().ConfigureAwait(false);
-                    else (webRoot as IDisposable)?.Dispose();
-                }
-                catch { /* Preserve the original startup exception. */ }
-            }
+            await DisposeFailedApplicationAsync(application, setup.InitialContentRootProvider).ConfigureAwait(false);
             throw;
         }
+    }
+
+    private static async Task DisposeFailedApplicationAsync(WebApplication application, IDisposable? initialContentRootProvider)
+    {
+        var webRoot = application.Environment.WebRootFileProvider;
+        var hostEnvironment = application.Services.GetRequiredService<IHostEnvironment>();
+        var disposeWebRoot = !ReferenceEquals(webRoot, initialContentRootProvider);
+        // The service provider can re-enter host disposal. Detach a shared replacement first.
+        if (disposeWebRoot && ReferenceEquals(webRoot, hostEnvironment.ContentRootFileProvider))
+            hostEnvironment.ContentRootFileProvider = initialContentRootProvider as IFileProvider ?? new NullFileProvider();
+
+        try { await application.DisposeAsync().ConfigureAwait(false); }
+        catch { /* Preserve the original startup exception. */ }
+        if (!disposeWebRoot) return;
+
+        try
+        {
+            if (webRoot is IAsyncDisposable asyncProvider) await asyncProvider.DisposeAsync().ConfigureAwait(false);
+            else (webRoot as IDisposable)?.Dispose();
+        }
+        catch { /* Preserve the original startup exception. */ }
     }
 
     internal readonly record struct ApplicationSetup(TProgram Program, WebApplicationBuilder Builder)

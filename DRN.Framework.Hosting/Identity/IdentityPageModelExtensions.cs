@@ -147,26 +147,7 @@ public static class IdentityPageModelExtensions
 
             var destination = pageModel.Request.ApplicationUrl(explicitUrl);
             if (challengeQuery is { } query)
-            {
-                var hashIndex = destination.IndexOf('#');
-                var baseAndQuery = hashIndex >= 0 ? destination[..hashIndex] : destination;
-                var fragment = hashIndex >= 0 ? destination[hashIndex..] : string.Empty;
-                var queryIndex = baseAndQuery.IndexOf('?');
-                if (queryIndex >= 0)
-                {
-                    // Keep unrelated parameters in their original order and encoding.
-                    var parts = baseAndQuery[(queryIndex + 1)..].Split('&', StringSplitOptions.RemoveEmptyEntries);
-                    var retained = string.Join('&', parts.Where(IsHostParameter));
-                    baseAndQuery = baseAndQuery[..queryIndex];
-                    if (retained.Length != 0) baseAndQuery += "?" + retained;
-                }
-                KeyValuePair<string, string?>[] parameters =
-                [
-                    new(nameof(query.ReturnUrl), query.ReturnUrl),
-                    new(nameof(query.RememberMe), query.RememberMe ? "True" : "False")
-                ];
-                destination = QueryHelpers.AddQueryString(baseAndQuery, parameters) + fragment;
-            }
+                destination = ApplyChallengeQuery(destination, query);
 
             return pageModel.LocalRedirect(destination);
         }
@@ -179,6 +160,28 @@ public static class IdentityPageModelExtensions
         return RedirectToMfaPage(pageModel, discovered, challengeQuery);
     }
 
+    private static string ApplyChallengeQuery(string destination, ChallengeQuery query)
+    {
+        var hashIndex = destination.IndexOf('#');
+        var baseAndQuery = hashIndex >= 0 ? destination[..hashIndex] : destination;
+        var fragment = hashIndex >= 0 ? destination[hashIndex..] : string.Empty;
+        var queryIndex = baseAndQuery.IndexOf('?');
+        if (queryIndex >= 0)
+        {
+            // Keep unrelated parameters in their original order and encoding.
+            var parts = baseAndQuery[(queryIndex + 1)..].Split('&', StringSplitOptions.RemoveEmptyEntries);
+            var retained = string.Join('&', parts.Where(IsHostParameter));
+            baseAndQuery = baseAndQuery[..queryIndex];
+            if (retained.Length != 0) baseAndQuery += "?" + retained;
+        }
+        KeyValuePair<string, string?>[] parameters =
+        [
+            new(nameof(query.ReturnUrl), query.ReturnUrl),
+            new(nameof(query.RememberMe), query.RememberMe ? "True" : "False")
+        ];
+        return QueryHelpers.AddQueryString(baseAndQuery, parameters) + fragment;
+    }
+
     private static bool IsHostParameter(string parameter)
     {
         var separator = parameter.IndexOf('=');
@@ -187,11 +190,5 @@ public static class IdentityPageModelExtensions
                !string.Equals(name, nameof(ChallengeQuery.RememberMe), StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool ContainsControlCharacter(string value)
-    {
-        foreach (var c in value)
-            if (char.IsControl(c))
-                return true;
-        return false;
-    }
+    private static bool ContainsControlCharacter(string value) => value.Any(char.IsControl);
 }

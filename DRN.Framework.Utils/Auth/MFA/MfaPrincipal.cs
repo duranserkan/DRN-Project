@@ -68,20 +68,11 @@ public static class MfaPrincipal
         if (!eligible || user.FindClaimGroup(config.Mfa.ClaimType) is not { } mfaGroup)
             return false;
 
-        foreach (var claim in mfaGroup.Claims)
-            if (config.Mfa.Matches(claim))
-                return true;
-        return false;
+        return HasMatchingClaim(mfaGroup.Claims, config.Mfa);
     }
 
-    private static bool HasPendingMethodClaim(ClaimGroup? methodGroup)
-    {
-        if (methodGroup == null) return false;
-        foreach (var claim in methodGroup.Claims)
-            if (claim.Value is MfaClaimValues.MfaSetupRequired or MfaClaimValues.MfaInProgress)
-                return true;
-        return false;
-    }
+    private static bool HasPendingMethodClaim(ClaimGroup? methodGroup) =>
+        methodGroup?.Claims.Any(claim => claim.Value is MfaClaimValues.MfaSetupRequired or MfaClaimValues.MfaInProgress) == true;
 
     public static bool IsCompleted(ClaimsPrincipal? principal, AuthenticationClaimConfig config) =>
         IsCompleted(principal, config, out _);
@@ -97,13 +88,21 @@ public static class MfaPrincipal
 
     internal static bool HasCompletionMarker(ClaimsPrincipal principal, MfaClaimConfig mfa)
     {
-        foreach (var identity in principal.Identities)
+        using var identities = principal.Identities.GetEnumerator();
+        while (identities.MoveNext())
         {
-            if (!identity.IsAuthenticated) continue;
-            foreach (var claim in identity.Claims)
-                if (mfa.Matches(claim))
-                    return true;
+            var identity = identities.Current;
+            if (identity.IsAuthenticated && HasMatchingClaim(identity.Claims, mfa)) return true;
         }
+
+        return false;
+    }
+
+    internal static bool HasMatchingClaim(IEnumerable<Claim> claims, MfaClaimConfig mfa)
+    {
+        using var enumerator = claims.GetEnumerator();
+        while (enumerator.MoveNext())
+            if (mfa.Matches(enumerator.Current)) return true;
 
         return false;
     }
