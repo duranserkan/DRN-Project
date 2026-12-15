@@ -6,6 +6,7 @@ using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.SharedKernel.Attributes;
+using DRN.Framework.Utils.Scope;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
@@ -61,7 +62,7 @@ public abstract class IdentityManagementControllerBase<TUser> : ControllerBase
 
         var tokens = HttpContext.RequestServices.GetRequiredService<IAntiforgery>().GetAndStoreTokens(HttpContext);
         if (string.IsNullOrEmpty(tokens.HeaderName) || string.IsNullOrEmpty(tokens.RequestToken))
-            throw new InvalidOperationException("Cookie-authenticated management requests require an antiforgery header and request token.");
+            ScopeContext.Problem.Configuration("Cookie-authenticated management requests require an antiforgery header and request token.");
 
         return TypedResults.Ok(new AntiforgeryTokenResponse { HeaderName = tokens.HeaderName, RequestToken = tokens.RequestToken });
     }

@@ -350,6 +350,25 @@ public partial class DrnSignInManagerTests
     }
 
     [Fact]
+    public void Dummy_Hash_Should_Fall_Back_Only_For_Unknown_Users_And_Propagate_Cancellation()
+    {
+        var hasher = Substitute.For<IPasswordHasher<IdentityUser>>();
+        Exception failure = new InvalidOperationException("A persisted account is required.");
+        hasher.HashPassword(Arg.Any<IdentityUser>(), Arg.Any<string>())
+            .Returns(_ => throw failure);
+        using var services = new ServiceCollection().AddSingleton(hasher)
+            .Configure<PasswordHasherOptions>(options => options.IterationCount = 1).BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = services };
+        Action missing = () => IdentityApiHelper.PerformMissingAccountCheck<IdentityUser>(http);
+        Action known = () => IdentityApiHelper.PerformMissingAccountCheck(http, user: new IdentityUser());
+
+        missing.Should().NotThrow();
+        known.Should().Throw<InvalidOperationException>();
+        failure = new OperationCanceledException();
+        missing.Should().Throw<OperationCanceledException>();
+    }
+
+    [Fact]
     public void PerformMissingAccountCheck_Should_Validate_HttpContext_And_Use_Registered_PasswordHasher()
     {
         Action nullNonGeneric = () => IdentityApiHelper.PerformMissingAccountCheck(null!);

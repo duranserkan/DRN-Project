@@ -5,13 +5,14 @@ using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
+using DRN.Framework.Utils.Scope;
 using DRN.Test.Utils.Testing;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
-using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.Extensions.Options;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 using IdentitySignInResult = Microsoft.AspNetCore.Identity.SignInResult;
@@ -64,6 +65,31 @@ public class IdentityPageModelExtensionsTests
     }
 
     [Fact]
+    public async Task Restricted_Helpers_Should_Reject_Bearer_And_Forwarded_SignIn_Before_Writing()
+    {
+        using var users = CreateUserManager();
+        var manager = CreateSignInManager(users);
+        var services = new ServiceCollection().AddLogging();
+        services.AddAuthentication().AddCookie(IdentityConstants.ApplicationScheme, options =>
+            options.ForwardSignIn = IdentityConstants.BearerScheme);
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        await using var provider = services.BuildServiceProvider();
+        manager.Context = new DefaultHttpContext { RequestServices = provider };
+        var user = new SampleUser();
+
+        foreach (var scheme in new[] { IdentityConstants.BearerScheme, IdentityConstants.ApplicationScheme })
+        {
+            manager.AuthenticationScheme = scheme;
+            Func<Task> setup = () => manager.SignInForMfaSetupAsync(user, TimeProvider.System);
+            Func<Task> challenge = () => manager.SignInForMfaChallengeAsync(user, TimeProvider.System);
+            await setup.Should().ThrowAsync<ConfigurationException>().WithMessage("*Identity.Application*");
+            await challenge.Should().ThrowAsync<ConfigurationException>().WithMessage("*Identity.Application*");
+        }
+        await manager.DidNotReceiveWithAnyArgs().SignInAsync(default!, default(AuthenticationProperties)!, default);
+        manager.Context.Response.HasStarted.Should().BeFalse();
+    }
+
+    [Fact]
     public void AddIdentityErrors_And_PageWithIdentityErrors_Should_Support_Default_And_FieldSelector()
     {
         var page = new ProbePageModel { PageContext = new PageContext { HttpContext = new DefaultHttpContext() } };
@@ -111,8 +137,9 @@ public class IdentityPageModelExtensionsTests
     [DataInlineUnit("https://evil.example/setup")]
     [DataInlineUnit("//evil.example/setup")]
     [DataInlineUnit("/setup\r\nX-Injected: 1")]
-    public async Task RedirectToMfaSetupAsync_Should_Reject_Missing_Or_NonLocal_Configured_Url(string? explicitUrl)
+    public async Task RedirectToMfaSetupAsync_Should_Reject_Missing_Or_NonLocal_Configured_Url(DrnTestContextUnit context, string? explicitUrl)
     {
+        ScopeContext.InitializeForTest(context);
         using var users = CreateUserManager();
         var signIn = CreateSignInManager(users);
         var user = new SampleUser { Id = "u1" };
@@ -128,16 +155,19 @@ public class IdentityPageModelExtensionsTests
         Func<Task> setup = () => page.RedirectToMfaSetupAsync(signIn, user, TimeProvider.System);
         Func<Task> challenge = () => page.RedirectToMfaChallengeAsync(signIn, user, TimeProvider.System);
 
-        await setup.Should().ThrowAsync<InvalidOperationException>();
-        await challenge.Should().ThrowAsync<InvalidOperationException>();
+        await setup.Should().ThrowAsync<ConfigurationException>().WithMessage("*MfaRedirection.MfaSetupUrl*");
+        await challenge.Should().ThrowAsync<ConfigurationException>().WithMessage("*MfaRedirection.MfaLoginUrl*");
+        ScopeContext.Problem.Detail.Should().BeNull();
         await signIn.DidNotReceiveWithAnyArgs().SignInAsync(default!, default(AuthenticationProperties)!, default);
     }
 
     [Theory]
     [DataInlineUnit("/Explicit/Verify", "/Orders", true, "/Orders")]
+    [DataInlineUnit(null, null, false, "")]
+    [DataInlineUnit(null, "~/Orders", true, "~/Orders")]
     [DataInlineUnit(null, "//external.example/", false, "")]
     public async Task Challenge_Page_Should_Receive_Local_ReturnUrl_And_Boolean_RememberMe(
-        string? pageName, string returnUrl, bool rememberMe, string expectedReturnUrl)
+        string? pageName, string? returnUrl, bool rememberMe, string expectedReturnUrl)
     {
         using var users = CreateUserManager();
         var options = new DrnPageOptions();
@@ -145,8 +175,7 @@ public class IdentityPageModelExtensionsTests
         using var services = new ServiceCollection().AddSingleton(Options.Create(options)).BuildServiceProvider();
         var page = new ProbePageModel
         {
-            PageContext = new PageContext { HttpContext = new DefaultHttpContext { RequestServices = services } },
-            Url = new UrlHelper(new ActionContext { RouteData = new() })
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
         };
 
         var result = await page.RedirectToMfaChallengeAsync(CreateSignInManager(users), new SampleUser { Id = "u1" },
@@ -169,27 +198,21 @@ public class IdentityPageModelExtensionsTests
         var signIn = CreateSignInManager(users);
         var user = new SampleUser { Id = "u1" };
         var pageOptions = new DrnPageOptions();
-        pageOptions.MfaRedirection.MfaLoginUrl = "~/verify?step=2#code";
+        pageOptions.MfaRedirection.MfaLoginUrl = "~/verify?step=2&returnURL=old&REMEMBERme=false&%52eturnUrl=old&step=x%20y#code";
         using var services = new ServiceCollection().AddSingleton(Options.Create(pageOptions)).BuildServiceProvider();
         var http = new DefaultHttpContext { RequestServices = services, Request = { PathBase = "/gateway" } };
-        var page = new ProbePageModel
-        {
-            PageContext = new PageContext { HttpContext = http },
-            Url = new UrlHelper(new ActionContext { RouteData = new() })
-        };
+        var page = new ProbePageModel { PageContext = new PageContext { HttpContext = http } };
 
         var result = await page.RedirectToMfaChallengeAsync(signIn, user, TimeProvider.System,
             returnUrl: submittedReturnUrl, rememberMe: rememberMe);
 
         var redirect = result.Should().BeOfType<LocalRedirectResult>().Which.Url;
-        redirect.Should().StartWith("/gateway/verify?step=2&")
-            .And.Contain($"ReturnUrl={Uri.EscapeDataString(expectedReturnUrl)}")
-            .And.Contain($"RememberMe={(rememberMe ? "True" : "False")}")
-            .And.EndWith("#code");
+        redirect.Should().Be($"/gateway/verify?step=2&step=x%20y&ReturnUrl={Uri.EscapeDataString(expectedReturnUrl)}&RememberMe={rememberMe}#code");
     }
 
-    [Fact]
-    public async Task Minimal_Mfa_And_Login_Subclasses_Should_Resolve_Discovered_Page_Names_And_Inherit_Attributes()
+    [Theory]
+    [DataInlineUnit]
+    public async Task Minimal_Mfa_And_Login_Subclasses_Should_Resolve_Discovered_Page_Names_And_Inherit_Attributes(DrnTestContextUnit context)
     {
         typeof(MinimalLoginPage).GetCustomAttribute<AllowAnonymousAttribute>(inherit: true).Should().NotBeNull();
         typeof(MinimalLoginPage).GetCustomAttribute<IdentityLoginPageAttribute>(inherit: true).Should().NotBeNull();
@@ -235,12 +258,13 @@ public class IdentityPageModelExtensionsTests
         };
         (await enrollment.OnGetAsync()).Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be("/Account/Logout");
 
+        ScopeContext.InitializeForTest(context);
         var unresolvedChallenge = new MinimalLoginWith2FaPage(signIn)
         {
             PageContext = new PageContext { HttpContext = new DefaultHttpContext() }
         };
         Action unresolved = () => _ = unresolvedChallenge.OnGet(false);
-        unresolved.Should().Throw<InvalidOperationException>().WithMessage("*LoginPageName*");
+        unresolved.Should().Throw<ConfigurationException>().WithMessage("*LoginPageName*");
     }
 
     private sealed class ProbePageModel : PageModel;

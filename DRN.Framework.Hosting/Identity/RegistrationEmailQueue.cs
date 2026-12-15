@@ -35,7 +35,9 @@ internal abstract class RegistrationEmailRequest(HttpRequest origin, string emai
     internal RouteValueDictionary RouteValues { get; } = [with(origin.RouteValues)];
     internal RequestCulture Culture { get; } = new(CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture);
     internal RegistrationEmailRequest? InitialPasswordRequest { get; set; }
-    internal bool RecoverySkipped { get; private protected set; }
+    internal CancellationToken DeliveryCancellation { get; set; }
+    internal bool DeliveringInitialPassword { get; set; }
+    internal bool RecoverySkipped { get; private protected set; } = key.IsRecovery;
 
     internal abstract Task<IdentityEmailDeliveryWarning?> DeliverAsync(HttpContext context);
 }
@@ -160,14 +162,15 @@ internal sealed class RegistrationEmailQueue
         lock (_gate)
         {
             using var reservation = TakeReservation(context);
-            if (reservation?.Admission == IdentityEmailAdmission.QueueUnavailable ||
-                (reservation?.Slot == null && !Requests.CanEnqueue)) return false;
-            if (_pending.TryGetValue(key, out var pending))
+            if (reservation?.Admission == IdentityEmailAdmission.QueueUnavailable || Requests.IsClosed) return false;
+            var pending = _pending.GetValueOrDefault(key);
+            if (initialPassword && pending != null && !pending.DeliveryCancellation.IsCancellationRequested)
             {
-                if (initialPassword)
-                    pending.InitialPasswordRequest ??= new Request<TUser>(this, origin, email, endpoint, key) { Diagnostics = diagnostics };
+                pending.InitialPasswordRequest ??= new Request<TUser>(this, origin, email, endpoint, key) { Diagnostics = diagnostics };
                 return true;
             }
+            if (reservation?.Slot == null && Requests.AvailableSlots == 0) return false;
+            if (pending != null && !initialPassword) return true;
             suppression = ResolveSuppression(context, key.Tenant, reservation, initialPassword, out var caller);
             if (suppression == null && _recent.TryGetValue(key, out var sent) && _clock.GetElapsedTime(sent) < RecipientCooldown)
                 suppression = "RecipientCooldown";
@@ -180,7 +183,8 @@ internal sealed class RegistrationEmailQueue
                 var queued = reservation?.Slot?.TryEnqueue(request) ?? Requests.TryEnqueue(request);
                 if (!queued) return false;
                 if (caller != null) RecordCallerAdmission(caller);
-                _pending.Add(key, request);
+                // A canceled delivery retains its own slot until it exits. Release checks ownership by reference.
+                _pending[key] = request;
                 return true;
             }
         }
@@ -261,12 +265,32 @@ internal sealed class RegistrationEmailQueue
         return QueryString.Create(parameters).Value;
     }
 
+    internal void BeginDelivery(RegistrationEmailRequest request, CancellationToken cancellationToken)
+    {
+        lock (_gate) request.DeliveryCancellation = cancellationToken;
+    }
+
+    internal RegistrationEmailRequest TimedOut(RegistrationEmailRequest request)
+    {
+        lock (_gate)
+        {
+            // The deadline can elapse before the handler has entered BeginDelivery.
+            request.DeliveryCancellation = new CancellationToken(canceled: true);
+            return request.DeliveringInitialPassword ? request.InitialPasswordRequest! : request;
+        }
+    }
+
     internal RegistrationEmailRequest? FinishSkippedRecovery(RegistrationEmailRequest request)
     {
         lock (_gate)
         {
             // Confirmation can commit after the first lookup. Either recheck in this slot or let a later confirmation enqueue.
-            if (request.InitialPasswordRequest != null) return request.InitialPasswordRequest;
+            if (request.DeliveryCancellation.IsCancellationRequested) return null;
+            if (request.InitialPasswordRequest != null)
+            {
+                request.DeliveringInitialPassword = true;
+                return request.InitialPasswordRequest;
+            }
             if (ReferenceEquals(_pending.GetValueOrDefault(request.Key), request))
                 _pending.Remove(request.Key);
             return null;
@@ -293,7 +317,8 @@ internal sealed class RegistrationEmailQueue
             if (Key.IsRecovery)
             {
                 var sender = services.GetRequiredService<IEmailSender<TUser>>();
-                var result = await IdentityPasswordRecovery.DeliverCodeAsync(context, users, sender, Email);
+                var result = await IdentityPasswordRecovery.DeliverCodeAsync(context, users, sender, Email,
+                    () => RecoverySkipped = false);
                 RecoverySkipped = !result.Delivered && result.Warning == null;
                 if (result.Delivered)
                     owner.MarkDelivered(Key);

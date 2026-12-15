@@ -4,11 +4,13 @@ using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
 using System.Linq.Expressions;
 using System.Text;
+using DRN.Framework.Hosting.Logging;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Identity.Services;
@@ -40,18 +42,17 @@ public static class IdentityApiHelper
         }
 
         var seed = GetDummyPassword(http);
-        var target = user ?? DummyUserFactory<TUser>.TryCreate();
-        if (target != null)
+        if (user != null)
         {
-            _ = hasher.HashPassword(target, seed);
+            _ = hasher.HashPassword(user, seed);
             return;
         }
 
         try
         {
-            _ = hasher.HashPassword(null!, seed);
+            _ = hasher.HashPassword(DummyUserFactory<TUser>.TryCreate()!, seed);
         }
-        catch (Exception ex) when (ex is ArgumentNullException or NullReferenceException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             HashWithDefaultOptions(http);
         }
@@ -95,6 +96,11 @@ public static class IdentityApiHelper
         var result = await attempt();
         if (await HasSkippedPasswordCheckAsync(userManager, user, result, wasLockedOut))
             PerformMissingAccountCheck(httpContext, userManager, user);
+        if (result.IsLockedOut)
+            await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityAccountLockedOut,
+                "locked_out", "account_locked_out", LogLevel.Warning, httpContext);
+        else if (!result.Succeeded && !result.RequiresTwoFactor && result is not UnavailableSignInResult)
+            await signInManager.LogSignInResultFailureAsync(user, IdentityLoginDefaults.PrimaryFactorStage, result, httpContext);
         return result;
     }
 

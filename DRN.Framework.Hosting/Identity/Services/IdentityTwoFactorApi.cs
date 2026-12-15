@@ -174,8 +174,7 @@ internal static class IdentityTwoFactorApi
     {
         if (http.RequestServices?.GetService<IAuthenticationService>() == null)
             return false;
-        if (await IdentityMfaPolicy.HasSchemeAsync(http, IdentityConstants.BearerScheme) &&
-            await IdentityMfaPolicy.UsesBearerAsync(http))
+        if (await IdentityMfaPolicy.UsesBearerAsync(http))
             return false;
 
         var cookie = await IdentityMfaPolicy.TryAuthenticateApplicationCookieAsync(http);

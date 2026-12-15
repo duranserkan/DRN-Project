@@ -73,14 +73,25 @@ public abstract class LoginPageModel<TUser>(
         {
             var passwordCheck = await IdentityApiHelper.RunPasswordAttemptAsync(HttpContext, signInManager, userManager, user,
                 () => signInManager.CheckPasswordSignInAsync(user, Input.Password, lockoutOnFailure: true));
+            if (passwordCheck is UnavailableSignInResult) return StatusCode(StatusCodes.Status503ServiceUnavailable);
             if (!passwordCheck.Succeeded)
                 return ReturnInvalidAttempt();
 
             return await this.RedirectToMfaSetupAsync(signInManager, user, timeProvider, MfaSetupPageName);
         }
 
+        if (enforceMfa && signInManager is not DrnSignInManager<TUser> && await signInManager.IsTwoFactorClientRememberedAsync(user))
+        {
+            // The incoming cookie is still readable until the browser processes the deletion.
+            await signInManager.ForgetTwoFactorClientAsync();
+            IdentityApiHelper.PerformMissingAccountCheck(HttpContext, userManager, user);
+            await signInManager.LogSignInFailureAsync(user, IdentityLoginDefaults.PrimaryFactorStage, "mfa_required", HttpContext);
+            return ReturnInvalidAttempt();
+        }
+
         var result = await IdentityApiHelper.RunPasswordAttemptAsync(HttpContext, signInManager, userManager, user,
             () => signInManager.PasswordSignInAsync(user, Input.Password, Input.RememberMe, lockoutOnFailure: true));
+        if (result is UnavailableSignInResult) return StatusCode(StatusCodes.Status503ServiceUnavailable);
         if (result.Succeeded)
         {
             if (!enforceMfa)
@@ -143,7 +154,8 @@ public abstract class LoginPageModel<TUser>(
     private async Task<IActionResult> BuildMissingConfirmationResultAsync(UserManager<TUser> userManager, TUser user)
     {
         List<string> missingConfirmations = [];
-        if (!await userManager.IsEmailConfirmedAsync(user))
+        var policy = signInManager.Options.SignIn;
+        if ((policy.RequireConfirmedEmail || policy.RequireConfirmedAccount) && !await userManager.IsEmailConfirmedAsync(user))
         {
             if (ConfirmationEndpoint is { } confirmationEndpoint)
             {
@@ -172,7 +184,7 @@ public abstract class LoginPageModel<TUser>(
             missingConfirmations.Add("email");
         }
 
-        if (signInManager.Options.SignIn.RequireConfirmedPhoneNumber && !await userManager.IsPhoneNumberConfirmedAsync(user))
+        if (policy.RequireConfirmedPhoneNumber && !await userManager.IsPhoneNumberConfirmedAsync(user))
             missingConfirmations.Add("phone number");
 
         var errorMessage = missingConfirmations.Count > 0

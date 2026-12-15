@@ -1,5 +1,8 @@
+using System.Net;
 using DRN.Framework.Hosting.Extensions;
 using DRN.Framework.Hosting.Middlewares;
+using DRN.Framework.Utils.Scope;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -82,7 +85,7 @@ public static class IdentityPageModelExtensions
         if (challengePageName != null)
             ArgumentException.ThrowIfNullOrWhiteSpace(challengePageName);
 
-        var safeReturnUrl = pageModel.Url?.IsLocalUrl(returnUrl) == true ? returnUrl : string.Empty;
+        var safeReturnUrl = RedirectHttpResult.IsLocalUrl(returnUrl) ? returnUrl : string.Empty;
         var redirect = RedirectToMfaDestination(
             pageModel,
             challengePageName,
@@ -102,11 +105,12 @@ public static class IdentityPageModelExtensions
         string requirement)
     {
         var routes = pageModel.HttpContext?.RequestServices?.GetService<IOptions<DrnPageOptions>>()?.Value.MfaRedirection.DiscoveredRoutes;
-        if (selector(routes) is { Length: > 0 } discovered)
-            return discovered;
+        var discovered = selector(routes);
+        if (string.IsNullOrEmpty(discovered))
+            ScopeContext.Problem.Configuration(
+                $"Unable to resolve {propertyName}. Override {propertyName} on '{pageModel.GetType().Name}' or map a unique page {requirement}.");
 
-        throw new InvalidOperationException(
-            $"Unable to resolve {propertyName}. Override {propertyName} on '{pageModel.GetType().Name}' or map a unique page {requirement}.");
+        return discovered;
     }
 
     private readonly record struct ChallengeQuery(string ReturnUrl, bool RememberMe);
@@ -139,7 +143,7 @@ public static class IdentityPageModelExtensions
         if (mfa != null && explicitUrlSelector(mfa) is { } explicitUrl)
         {
             if (ApplicationUrlExtensions.GetApplicationPath(explicitUrl) == null || ContainsControlCharacter(explicitUrl))
-                throw new InvalidOperationException($"Configured MfaRedirection.{optionName} must be a local application URL.");
+                ScopeContext.Problem.Configuration($"Configured MfaRedirection.{optionName} must be a local application URL.");
 
             var destination = pageModel.Request.ApplicationUrl(explicitUrl);
             if (challengeQuery is { } query)
@@ -147,6 +151,15 @@ public static class IdentityPageModelExtensions
                 var hashIndex = destination.IndexOf('#');
                 var baseAndQuery = hashIndex >= 0 ? destination[..hashIndex] : destination;
                 var fragment = hashIndex >= 0 ? destination[hashIndex..] : string.Empty;
+                var queryIndex = baseAndQuery.IndexOf('?');
+                if (queryIndex >= 0)
+                {
+                    // Keep unrelated parameters in their original order and encoding.
+                    var parts = baseAndQuery[(queryIndex + 1)..].Split('&', StringSplitOptions.RemoveEmptyEntries);
+                    var retained = string.Join('&', parts.Where(IsHostParameter));
+                    baseAndQuery = baseAndQuery[..queryIndex];
+                    if (retained.Length != 0) baseAndQuery += "?" + retained;
+                }
                 KeyValuePair<string, string?>[] parameters =
                 [
                     new(nameof(query.ReturnUrl), query.ReturnUrl),
@@ -158,11 +171,20 @@ public static class IdentityPageModelExtensions
             return pageModel.LocalRedirect(destination);
         }
 
-        if (discoveredPageSelector(mfa?.DiscoveredRoutes) is { Length: > 0 } discovered)
-            return RedirectToMfaPage(pageModel, discovered, challengeQuery);
+        var discovered = discoveredPageSelector(mfa?.DiscoveredRoutes);
+        if (string.IsNullOrEmpty(discovered))
+            ScopeContext.Problem.Configuration(
+                $"Unable to resolve the {destinationName} page. Supply a Razor page name or configure MfaRedirection.{optionName} in ConfigurePages.");
 
-        throw new InvalidOperationException(
-            $"Unable to resolve the {destinationName} page. Supply a Razor page name or configure MfaRedirection.{optionName} in ConfigurePages.");
+        return RedirectToMfaPage(pageModel, discovered, challengeQuery);
+    }
+
+    private static bool IsHostParameter(string parameter)
+    {
+        var separator = parameter.IndexOf('=');
+        var name = WebUtility.UrlDecode(separator < 0 ? parameter : parameter[..separator]);
+        return !string.Equals(name, nameof(ChallengeQuery.ReturnUrl), StringComparison.OrdinalIgnoreCase) &&
+               !string.Equals(name, nameof(ChallengeQuery.RememberMe), StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool ContainsControlCharacter(string value)

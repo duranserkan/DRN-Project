@@ -11,6 +11,14 @@ namespace DRN.Framework.Hosting.Identity;
 
 internal sealed class InvalidIdentityPrincipalException(string message) : System.Security.SecurityException(message);
 
+/// <summary>The sign-in attempt could not be completed because verification or provisioning was unavailable.</summary>
+public sealed class UnavailableSignInResult : SignInResult
+{
+    public static UnavailableSignInResult Instance { get; } = new();
+    private UnavailableSignInResult() { }
+    public override string ToString() => "Unavailable";
+}
+
 /// <summary>Identity sign-in integration for configured claims, unified audit logging, and original-evidence refresh.</summary>
 public partial class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHttpContextAccessor contextAccessor,
     IUserClaimsPrincipalFactory<TUser> claimsFactory, IOptions<IdentityOptions> optionsAccessor,
@@ -20,6 +28,7 @@ public partial class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHt
     where TUser : class
 {
     internal AuthenticationClaimConfig ClaimConfig => claims;
+    private IAuthenticationSchemeProvider SchemeProvider { get; } = schemes;
 
     protected DrnSignInManager(DrnSignInManagerServices<TUser> services, ILogger<DrnSignInManager<TUser>> logger)
         : this(services.Users, services.Accessor, services.ClaimsFactory, services.Options, logger, services.Schemes, services.Confirmation, services.Claims) { }
@@ -28,6 +37,7 @@ public partial class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHt
     private readonly AsyncLocal<TUser?> _passwordChallengeUser = new();
     private readonly AsyncLocal<TUser?> _partialPasswordCheck = new();
     private readonly AsyncLocal<PendingTwoFactorSignIn?> _twoFactorAttempt = new();
+    private readonly AsyncLocal<HttpContext?> _revocationContext = new();
     private (TUser User, string? LoginProvider)? _pendingChallenge;
 
     private bool IsMfaEnforced => MfaAuthorization.IsMfaEnforced(
@@ -117,8 +127,8 @@ public partial class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHt
             _passwordChallengeUser.Value = user;
         }
         else if (passwordSignIn && AuthenticationScheme == IdentityConstants.BearerScheme &&
-                 !await PrepareOptionalEnrollmentAsync(user))
-            return await VerificationUnavailableAsync(user, IdentityLoginDefaults.PrimaryFactorStage);
+                 await PrepareOptionalEnrollmentAsync(user) is { } failure)
+            return failure;
 
         try
         {
@@ -133,15 +143,24 @@ public partial class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHt
         }
     }
 
-    private async Task<bool> PrepareOptionalEnrollmentAsync(TUser user)
+    private async Task<SignInResult?> PrepareOptionalEnrollmentAsync(TUser user)
     {
         if (!UserManager.SupportsUserSecurityStamp || !UserManager.SupportsUserTwoFactor ||
-            !UserManager.SupportsUserAuthenticatorKey || await UserManager.GetTwoFactorEnabledAsync(user))
-            return true;
+            !UserManager.SupportsUserAuthenticatorKey)
+            return null;
 
-        // Creating the first key rotates the stamp. A bearer ticket cannot be renewed in place.
-        var provision = await IdentityAuthenticatorSetup.GetOrCreateKeyAsync(Context, this, user, issuingBearer: true);
-        return provision.Result.Succeeded;
+        try
+        {
+            if (await UserManager.GetTwoFactorEnabledAsync(user)) return null;
+            // Creating the first key rotates the stamp. A bearer ticket cannot be renewed in place.
+            var provision = await IdentityAuthenticatorSetup.GetOrCreateKeyAsync(Context, this, user, issuingBearer: true);
+            if (provision.Result.Succeeded) return null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // A failed store lookup must also stop token issuance.
+        }
+        return await VerificationUnavailableAsync(user, IdentityLoginDefaults.PrimaryFactorStage);
     }
 
     public override Task<bool> IsTwoFactorEnabledAsync(TUser user)
@@ -157,11 +176,21 @@ public partial class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHt
         return base.IsTwoFactorEnabledAsync(user);
     }
 
+    /// <summary>True while a forced sign-out owns the local cleanup and audit.</summary>
+    protected bool IsForcedSignOut => _revocationContext.Value != null;
+
     public override async Task SignOutAsync()
     {
         var principal = Context.User;
-        await SignOutWithoutAuditAsync();
-        if (principal.Identity?.IsAuthenticated == true)
+        var revocation = _revocationContext.Value;
+        if (revocation != null && IdentityMfaPolicy.RequiresLocalSignOut(Context, AuthenticationScheme))
+            await IdentityMfaPolicy.SignOutCookiesLocallyAsync(Context);
+        else
+            await base.SignOutAsync();
+        ClearPrincipal(Context);
+        if (revocation != null && !ReferenceEquals(revocation, Context))
+            ClearPrincipal(revocation);
+        if (revocation == null && principal.Identity?.IsAuthenticated == true)
             this.LogIdentityEvent(principal, HostingLogEvents.IdentityRevocation, "completed", "sign_out");
     }
 
@@ -189,10 +218,17 @@ public partial class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHt
 
     internal async Task SignOutWithoutAuditAsync(HttpContext? httpContext = null)
     {
-        await base.SignOutAsync();
-        ClearPrincipal(Context);
-        if (httpContext != null && !ReferenceEquals(httpContext, Context))
-            ClearPrincipal(httpContext);
+        if (IsForcedSignOut) throw new InvalidOperationException("A forced sign-out is already in progress.");
+        _revocationContext.Value = httpContext ?? Context;
+        try
+        {
+            // Invoke the host's virtual hook. The revocation caller owns the single audit.
+            await SignOutAsync();
+        }
+        finally
+        {
+            _revocationContext.Value = null;
+        }
     }
 
     internal static void ClearPrincipal(HttpContext context)

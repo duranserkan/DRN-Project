@@ -99,6 +99,8 @@ public static partial class IdentityManagerLogging
         ArgumentNullException.ThrowIfNull(result);
         if (result.Succeeded || result.IsLockedOut)
             return Task.CompletedTask;
+        if (result is UnavailableSignInResult)
+            return signInManager.LogSignInFailureWithCountAsync(user, stage, "verification_unavailable", null, httpContext);
 
         var reason = result switch
         {

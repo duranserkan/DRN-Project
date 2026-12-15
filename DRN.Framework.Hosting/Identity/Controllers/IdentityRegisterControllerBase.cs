@@ -6,6 +6,7 @@ using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.SharedKernel.Attributes;
+using DRN.Framework.Utils.Scope;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Http.Features.Authentication;
@@ -86,7 +87,7 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
             return IdentityApiHelper.CreateValidationProblem(ModelState);
         var userManager = SignInManager.UserManager;
         if (!userManager.SupportsUserEmail)
-            throw new NotSupportedException($"{GetType().FullName}.{nameof(Register)} requires a user store with email support.");
+            ScopeContext.Problem.Configuration($"{GetType().FullName}.{nameof(Register)} requires a user store with email support.");
 
         var userStore = UserStore;
         var emailStore = (IUserEmailStore<TUser>)userStore;

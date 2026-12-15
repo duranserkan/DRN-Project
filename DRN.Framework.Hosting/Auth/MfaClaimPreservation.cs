@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth.MFA;
 
 namespace DRN.Framework.Hosting.Auth;
@@ -34,6 +35,7 @@ public static class MfaClaimPreservation
         var allMatch = ceremony != null && !targets.IsEmpty;
         foreach (var target in targets)
         {
+            if (ReferenceEquals(ceremony, target)) ceremony = target.Clone();
             RemoveCeremonyClaims(target, config.Mfa);
             if (allMatch && (!target.IsAuthenticated || !SubjectClaims.SameAccount(subject, SubjectClaims.Find(target, config))))
                 allMatch = false;
@@ -52,8 +54,11 @@ public static class MfaClaimPreservation
         return true;
     }
 
+    // The full identity can carry a security stamp alongside the transferable evidence.
+    private readonly record struct SelectedCeremony(Claim? Subject, [property: Sensitive, IgnoreLog] ClaimsIdentity? Ceremony, Claim? Timestamp);
+
     // Methods from independent identities must never combine into stronger assurance.
-    private static (Claim? Subject, ClaimsIdentity? Ceremony, Claim? Timestamp) SelectCeremony(
+    private static SelectedCeremony SelectCeremony(
         ClaimsPrincipal source, AuthenticationClaimConfig config)
     {
         List<ClaimsIdentity>? authenticated = null;
@@ -101,7 +106,7 @@ public static class MfaClaimPreservation
         }
 
         var ceremony = pending ?? paired ?? completed ?? authenticated[0];
-        return (subject, ceremony, timestamp);
+        return new(subject, ceremony, timestamp);
     }
 
     public static void RemoveCeremonyClaims(ClaimsIdentity target, MfaClaimConfig config)

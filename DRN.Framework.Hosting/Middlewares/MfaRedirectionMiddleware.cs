@@ -29,9 +29,9 @@ public class MfaRedirectionMiddleware
         if (!redirection.Enabled) return;
 
         if (!redirection.HasMfaDestinations)
-            throw new ConfigurationException(MfaRedirectionConfig.MissingDestinationsMessage);
+            throw ExceptionFor.Configuration(MfaRedirectionConfig.MissingDestinationsMessage);
         if (!redirection.HasAccountPaths)
-            throw new ConfigurationException(MfaRedirectionConfig.MissingPathsMessage);
+            throw ExceptionFor.Configuration(MfaRedirectionConfig.MissingPathsMessage);
         _mfaSetupUrl = redirection.MfaSetupUrl;
         _mfaLoginUrl = redirection.MfaLoginUrl;
         _mfaSetupPath = ApplicationUrlExtensions.GetApplicationPath(_mfaSetupUrl);

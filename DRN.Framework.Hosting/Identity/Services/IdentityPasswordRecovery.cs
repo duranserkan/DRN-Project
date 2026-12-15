@@ -40,15 +40,15 @@ public static class IdentityPasswordRecovery
     }
 
     internal static async Task<DeliveryResult> DeliverCodeAsync<TUser>(
-        HttpContext context, UserManager<TUser> users, IEmailSender<TUser> sender, string email)
+        HttpContext context, UserManager<TUser> users, IEmailSender<TUser> sender, string email, Action? onDispatch = null)
         where TUser : class
     {
         var user = await users.FindByEmailAsync(email);
-        return user == null ? default : await DeliverCodeForUserAsync(context, users, sender, user);
+        return user == null ? default : await DeliverCodeForUserAsync(context, users, sender, user, onDispatch);
     }
 
     private static async Task<DeliveryResult> DeliverCodeForUserAsync<TUser>(
-        HttpContext context, UserManager<TUser> users, IEmailSender<TUser> sender, TUser user)
+        HttpContext context, UserManager<TUser> users, IEmailSender<TUser> sender, TUser user, Action? onDispatch = null)
         where TUser : class
     {
         if (!await users.IsEmailConfirmedAsync(user))
@@ -66,6 +66,7 @@ public static class IdentityPasswordRecovery
         context.RequestAborted.ThrowIfCancellationRequested();
         try
         {
+            onDispatch?.Invoke();
             await IdentityEmailDelivery.SendAsync(context, () => sender.SendPasswordResetCodeAsync(user, recipient, code));
             await users.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "dispatched", "password_reset_dispatched", LogLevel.Information, context);
             return new(true);

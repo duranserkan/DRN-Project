@@ -279,7 +279,7 @@ public partial class DrnSignInManagerTests
     [Theory]
     [DataInlineUnit(true, "phone_number_changed", LogLevel.Information)]
     [DataInlineUnit(false, "expired_two_factor_sign_out", LogLevel.Warning)]
-    public async Task Forced_SignOut_Overloads_Should_Clear_Principal_And_Audit_Once_Without_Default_SignOut(
+    public async Task Forced_SignOut_Overloads_Should_Invoke_Host_Override_Clear_Principal_And_Audit_Once(
         bool useUserOverload, string expectedReason, LogLevel expectedLevel)
     {
         var logger = new RecordingLogger<DrnSignInManager<IdentityUser>>();
@@ -300,6 +300,7 @@ public partial class DrnSignInManagerTests
         else
             await ((SignInManager<IdentityUser>)fixture.Manager).SignOutForRevocationAsync(authenticated, expectedReason, expectedLevel, fixture.Http);
 
+        fixture.Manager.ForcedSignOuts.Should().Be(1);
         await fixture.Authentication.Received(1).SignOutAsync(fixture.Http, IdentityConstants.ApplicationScheme, Arg.Any<AuthenticationProperties?>());
         fixture.Http.User.Identity!.IsAuthenticated.Should().BeFalse();
         fixture.ScopedUser.Authenticated.Should().BeFalse();
@@ -313,6 +314,10 @@ public partial class DrnSignInManagerTests
         entry.Level.Should().Be(expectedLevel);
         entry.Property("EventOutcome").Should().Be("forced");
         entry.Property("EventReason").Should().Be(expectedReason);
+        fixture.Http.User = authenticated;
+        await fixture.Manager.SignOutAsync();
+        fixture.Manager.ForcedSignOuts.Should().Be(1);
+        logger.ByEvent(HostingLogEvents.IdentityRevocation).Last().Property("EventReason").Should().Be("sign_out");
     }
 
     [Theory]

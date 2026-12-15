@@ -92,6 +92,7 @@ public abstract class LoginWith2FaPageModel<TUser>(SignInManager<TUser> signInMa
 
     private async Task<IActionResult> HandleFailureAsync(TUser pendingUser, IdentitySignInResult result)
     {
+        if (result is UnavailableSignInResult) return StatusCode(StatusCodes.Status503ServiceUnavailable);
         if (result.IsLockedOut)
         {
             OnChallengeEnded();

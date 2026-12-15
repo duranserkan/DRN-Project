@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using DRN.Framework.Hosting.Auth;
@@ -13,6 +14,22 @@ namespace DRN.Framework.Hosting.Identity;
 internal sealed class IdentityApplicationCookieHandler(IOptionsMonitor<CookieAuthenticationOptions> options,
     ILoggerFactory logger, UrlEncoder encoder) : CookieAuthenticationHandler(options, logger, encoder)
 {
+    protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
+    {
+        var result = await base.HandleAuthenticateAsync();
+        // Sliding and stamp refresh bypass SigningIn. FinishResponseAsync uses this expiry for both store and browser.
+        if (Events is IdentityApplicationCookieEvents { EnforceFixedMfaDeadline: true } events &&
+            result.Properties is { } properties && RefreshExpiry(this) is { } expiry)
+        {
+            var deadline = events.SessionDeadline(IdentityApplicationCookieEvents.RecordSessionStart(properties, TimeProvider));
+            if (expiry > deadline) RefreshExpiry(this) = deadline;
+        }
+        return result;
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_refreshExpiresUtc")]
+    private static extern ref DateTimeOffset? RefreshExpiry(CookieAuthenticationHandler handler);
+
     // Identity signs out immediately after rejecting a stale stamp. Only explicit sign-outs may be forwarded.
     public override Task SignOutAsync(AuthenticationProperties? properties) =>
         Context.Features.Get<CookieValidatePrincipalContext>() is { Principal: null } validation &&

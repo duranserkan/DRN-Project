@@ -36,11 +36,18 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
 
     private Task ReportTimeoutAsync(RegistrationEmailRequest request, TimeoutException deadline)
     {
+        var active = queue.TimedOut(request);
         // Keep draining even if a log provider blocks synchronously.
         if (_timeoutWarning.IsCompleted)
         {
-            var diagnostics = request.Diagnostics;
-            _timeoutWarning = Task.Run(() => LogWarningAsync(diagnostics, TimeoutWarning, deadline));
+            var diagnostics = active.Diagnostics;
+            var waiting = active.RecoverySkipped ? active.InitialPasswordRequest?.Diagnostics : null;
+            _timeoutWarning = Task.Run(async () =>
+            {
+                await LogWarningAsync(diagnostics, TimeoutWarning, deadline);
+                if (waiting is { } skipped)
+                    await LogWarningAsync(skipped, "Password setup delivery could not start before the recovery deadline.");
+            });
         }
         return Task.CompletedTask;
     }
@@ -86,15 +93,18 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
 
     private async Task DeliverAsync(RegistrationEmailRequest request, CancellationToken cancellationToken)
     {
+        queue.BeginDelivery(request, cancellationToken);
+        await TryDeliverAsync(request, cancellationToken);
+        if (request.RecoverySkipped && queue.FinishSkippedRecovery(request) is { } initialPassword)
+            await TryDeliverAsync(initialPassword, cancellationToken);
+    }
+
+    private async Task TryDeliverAsync(RegistrationEmailRequest request, CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
             await DeliverInScopeAsync(request, cancellationToken);
-            if (request.RecoverySkipped && queue.FinishSkippedRecovery(request) is { } initialPassword)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                await DeliverInScopeAsync(initialPassword, cancellationToken);
-            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -126,11 +136,18 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
         CultureInfo.CurrentCulture = request.Culture.Culture;
         CultureInfo.CurrentUICulture = request.Culture.UICulture;
         accessor.HttpContext = http;
+        var processed = false;
         try
         {
             await using var scope = scopes.CreateAsyncScope();
             http.RequestServices = scope.ServiceProvider;
             await DeliverAndLogAsync(request, http);
+            processed = true;
+        }
+        catch (Exception) when (processed)
+        {
+            // Disposal must not turn a completed send into a retry or suppress a skipped lookup's follow-up.
+            LogFallbackWarning(request.Diagnostics, "Queued email scope cleanup failed after processing.");
         }
         finally
         {
@@ -140,12 +157,17 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
 
     private async Task DeliverAndLogAsync(RegistrationEmailRequest request, HttpContext http)
     {
-        var log = http.RequestServices.GetService<IScopedLog>();
-        if (log != null)
+        IScopedLog? log = null;
+        try
         {
-            http.Features.Set(log);
-            request.Diagnostics.AddTo(log);
+            log = http.RequestServices.GetService<IScopedLog>();
+            if (log != null)
+            {
+                http.Features.Set(log);
+                request.Diagnostics.AddTo(log);
+            }
         }
+        catch (Exception) { LogFallbackWarning(request.Diagnostics, "Queued email diagnostics unavailable."); }
         IdentityEmailDeliveryWarning? warning;
         try
         {
@@ -155,12 +177,19 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
         {
             warning = ex.GetDeliveryWarning(log);
         }
-        if (warning is { } deliveryWarning)
+        var message = warning?.GetMessage(request.Key.IsRecovery);
+        try
         {
-            var message = deliveryWarning.GetMessage(request.Key.IsRecovery);
-            if (log == null) LogFallbackWarning(request.Diagnostics, message);
-            else log.AddWarning(message);
+            if (message != null)
+            {
+                if (log == null) LogFallbackWarning(request.Diagnostics, message);
+                else log.AddWarning(message);
+            }
+            if (log?.HasWarning == true) logger.LogScoped(log);
         }
-        if (log?.HasWarning == true) logger.LogScoped(log);
+        catch (Exception)
+        {
+            LogFallbackWarning(request.Diagnostics, message ?? "Queued email diagnostics unavailable.");
+        }
     }
 }

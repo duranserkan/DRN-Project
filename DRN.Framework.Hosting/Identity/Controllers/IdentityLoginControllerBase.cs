@@ -33,6 +33,7 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
 
     [HttpPost(nameof(Login))]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     [ProducesResponseType(typeof(AccessTokenResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     public virtual async Task<IResult> Login([FromBody] LoginRequest login, [FromQuery] bool? useCookies, [FromQuery] bool? useSessionCookies)
@@ -65,28 +66,23 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
         if (isMfaEnforced && await CheckMfaRequirementsAsync(signInManager, user, login.Password, useCookieScheme) is { } response)
             return response;
 
-        var result = await RunPasswordAttemptAsync(signInManager, user, () => TwoFactorCookieServices.RunAsync(HttpContext,
-            () => signInManager.PasswordSignInAsync(user, login.Password, isPersistent, lockoutOnFailure: true)));
+        var result = await IdentityApiHelper.RunPasswordAttemptAsync(HttpContext, signInManager, signInManager.UserManager, user,
+            () => TwoFactorCookieServices.RunAsync(HttpContext,
+                () => signInManager.PasswordSignInAsync(user, login.Password, isPersistent, lockoutOnFailure: true)));
         if (result.RequiresTwoFactor)
         {
             signInManager.AuthenticationScheme = targetScheme;
             return await CompleteChallengeAsync(signInManager, user, login, isPersistent, isMfaEnforced);
         }
 
-        if (!result.Succeeded) return InvalidLogin();
+        if (!result.Succeeded) return LoginFailure(result);
         if (!isMfaEnforced) return TypedResults.Empty;
         return await RejectIncompleteSignInAsync(signInManager, user);
     }
 
-    private async Task<IdentitySignInResult> RunPasswordAttemptAsync(SignInManager<TUser> manager, TUser user,
-        Func<Task<IdentitySignInResult>> attempt)
-    {
-        // The DRN manager already accounts for skipped hashes and audits failed password checks.
-        var result = await IdentityApiHelper.RunPasswordAttemptAsync(HttpContext, manager, manager.UserManager, user, attempt);
-        if (manager is not DrnSignInManager<TUser> && !result.Succeeded && !result.RequiresTwoFactor)
-            await manager.LogSignInResultFailureAsync(user, IdentityLoginDefaults.PrimaryFactorStage, result, HttpContext);
-        return result;
-    }
+    private static IResult LoginFailure(IdentitySignInResult result) => result is UnavailableSignInResult
+        ? TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable)
+        : InvalidLogin();
 
     private async Task<IResult> RejectIncompleteSignInAsync(SignInManager<TUser> signInManager, TUser user)
     {
@@ -94,7 +90,13 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
             !HttpContext.Response.HasStarted &&
             HttpContext.RequestServices?.GetService<IAuthenticationService>() is { } authenticationService &&
             await IdentityMfaPolicy.HasSchemeAsync(HttpContext, IdentityConstants.ApplicationScheme))
-            await authenticationService.SignOutAsync(HttpContext, IdentityConstants.ApplicationScheme, properties: null);
+        {
+            if (IdentityMfaPolicy.RequiresLocalSignOut(HttpContext, signInManager.AuthenticationScheme))
+                await IdentityApplicationCookieEvents.SignOutApplicationLocallyAsync(HttpContext);
+            else
+                await authenticationService.SignOutAsync(HttpContext, IdentityConstants.ApplicationScheme, properties: null);
+        }
+        DrnSignInManager<TUser>.ClearPrincipal(HttpContext);
         await signInManager.LogSignInFailureAsync(user, IdentityLoginDefaults.PrimaryFactorStage, "mfa_required", HttpContext);
         return InvalidLogin();
     }
@@ -150,9 +152,9 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
         }
 
         if (result.Succeeded) return TypedResults.Empty;
-        if (manager is not DrnSignInManager<TUser>)
+        if (manager is not DrnSignInManager<TUser> && result is not UnavailableSignInResult)
             await manager.LogSignInResultFailureAsync(user, stage, result, HttpContext);
-        return InvalidLogin();
+        return LoginFailure(result);
     }
 
     private static ProblemHttpResult InvalidLogin() =>
@@ -160,9 +162,9 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
 
     private async Task<IResult> SignInForMfaSetupAsync(SignInManager<TUser> signInManager, TUser user, string password, bool useCookieScheme)
     {
-        var passwordCheck = await RunPasswordAttemptAsync(signInManager, user,
+        var passwordCheck = await IdentityApiHelper.RunPasswordAttemptAsync(HttpContext, signInManager, signInManager.UserManager, user,
             () => signInManager.CheckPasswordSignInAsync(user, password, lockoutOnFailure: true));
-        if (!passwordCheck.Succeeded) return InvalidLogin();
+        if (!passwordCheck.Succeeded) return LoginFailure(passwordCheck);
 
         if (useCookieScheme)
         {

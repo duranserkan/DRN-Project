@@ -280,6 +280,17 @@ public partial class IdentityControllersUnitTests
     }
 
     [Theory]
+    [DataInlineUnit]
+    public async Task Missing_Bearer_Scheme_Should_Not_Exempt_Custom_Hosts_From_Antiforgery(DrnTestContextUnit services)
+    {
+        services.ServiceCollection.AddLogging();
+        services.ServiceCollection.AddAuthentication().AddCookie("CustomCookie");
+        var http = new DefaultHttpContext { RequestServices = services };
+        http.Request.Headers.Authorization = "Bearer ignored";
+        (await IdentityMfaPolicy.UsesBearerAsync(http)).Should().BeFalse();
+    }
+
+    [Theory]
     [DataInlineUnit("u1", ClaimsIdentity.DefaultIssuer, true)]
     [DataInlineUnit("u1", "unrelated", false)]
     [DataInlineUnit("different", ClaimsIdentity.DefaultIssuer, false)]

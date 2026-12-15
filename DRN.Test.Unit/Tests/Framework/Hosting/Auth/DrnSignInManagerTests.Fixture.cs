@@ -46,7 +46,14 @@ public partial class DrnSignInManagerTests
     {
         public int VerifiedSignIns { get; private set; }
         public int LockoutCallbacks { get; private set; }
+        internal int ForcedSignOuts { get; private set; }
         public Action<IdentityUser>? OnVerified { get; set; }
+
+        public override Task SignOutAsync()
+        {
+            if (IsForcedSignOut) ForcedSignOuts++;
+            return base.SignOutAsync();
+        }
 
         protected override Task<SignInResult> LockedOut(IdentityUser user)
         {
@@ -81,6 +88,7 @@ public partial class DrnSignInManagerTests
         [IgnoreLog, Sensitive(false, Justification = "Mock authentication service, not credentials.")]
         public IAuthenticationService Authentication { get; } = Substitute.For<IAuthenticationService>();
         internal IUserTwoFactorRecoveryCodeStore<IdentityUser> RecoveryStore { get; }
+        internal IAuthenticationSchemeProvider Schemes { get; } = Substitute.For<IAuthenticationSchemeProvider>();
         internal IUserConfirmation<IdentityUser> Confirmation { get; } = Substitute.For<IUserConfirmation<IdentityUser>>();
         public ScopedUser ScopedUser { get; }
         public DefaultHttpContext Http { get; }
@@ -168,12 +176,11 @@ public partial class DrnSignInManagerTests
                 IdentityConstants.ApplicationScheme);
             var factory = Substitute.For<IUserClaimsPrincipalFactory<IdentityUser>>();
             factory.CreateAsync(User).Returns(_ => new ClaimsPrincipal(FactoryIdentity.Clone()));
-            var schemes = Substitute.For<IAuthenticationSchemeProvider>();
-            schemes.GetSchemeAsync(Arg.Any<string>()).Returns((AuthenticationScheme?)null);
+            Schemes.GetSchemeAsync(Arg.Any<string>()).Returns((AuthenticationScheme?)null);
             Manager = new TestSignInManager(_users, accessor, factory,
                 _services.GetRequiredService<IOptions<IdentityOptions>>(),
                 _services.GetRequiredService<ILogger<DrnSignInManager<IdentityUser>>>(),
-                schemes, Confirmation, config);
+                Schemes, Confirmation, config);
         }
 
         private async Task<SignInResult> ExecuteAttemptAsync(Func<Task<SignInResult>> attempt)

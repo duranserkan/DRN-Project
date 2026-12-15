@@ -7,6 +7,23 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Auth;
 public class MfaClaimPreservationTests
 {
     [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public void Preserve_Should_Retain_Restrictions_When_Identities_Are_Shared(bool samePrincipal)
+    {
+        var identity = Account("user", "issuer");
+        identity.AddClaim(new Claim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaSetupRequired));
+        var source = new ClaimsPrincipal(identity);
+
+        var preserved = samePrincipal
+            ? MfaClaimPreservation.Preserve(source, source, AuthenticationClaimConfig.Default)
+            : MfaClaimPreservation.Preserve(source, identity, AuthenticationClaimConfig.Default);
+
+        preserved.Should().BeTrue();
+        MfaPrincipal.HasState(source, MfaClaimValues.MfaSetupRequired).Should().BeTrue();
+    }
+
+    [Theory]
     [DataInlineUnit("issuer", true)]
     [DataInlineUnit("different", false)]
     public void Renewal_Should_Bind_Each_Target_Identity_To_The_Original_Account(string secondIssuer, bool accepted)

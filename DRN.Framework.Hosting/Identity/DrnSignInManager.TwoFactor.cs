@@ -49,7 +49,7 @@ public partial class DrnSignInManager<TUser>
     {
         // The in-memory failure count may reflect a write that just rolled back.
         await this.LogSignInFailureWithCountAsync(user, stage, "verification_unavailable", null);
-        return SignInResult.Failed;
+        return UnavailableSignInResult.Instance;
     }
 
     public override Task<SignInResult> TwoFactorAuthenticatorSignInAsync(string code, bool isPersistent, bool rememberClient) =>
@@ -149,7 +149,7 @@ public partial class DrnSignInManager<TUser>
                     throw new InvalidOperationException("Unable to reset failed recovery sign-in attempts.");
                 await this.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, "failed",
                     "recovery_lockout_reset_failed", LogLevel.Warning);
-                return SignInResult.Failed;
+                return UnavailableSignInResult.Instance;
             }
         }
 
@@ -159,10 +159,12 @@ public partial class DrnSignInManager<TUser>
         if (!string.IsNullOrEmpty(loginProvider))
         {
             additionalClaims.Add(new Claim(ClaimTypes.AuthenticationMethod, loginProvider));
-            attempt.SignOuts.Add(() => Context.SignOutAsync(IdentityConstants.ExternalScheme));
+            if (await SchemeProvider.GetSchemeAsync(IdentityConstants.ExternalScheme) != null)
+                attempt.SignOuts.Add(() => Context.SignOutAsync(IdentityConstants.ExternalScheme));
         }
 
-        attempt.SignOuts.Add(() => Context.SignOutAsync(IdentityConstants.TwoFactorUserIdScheme));
+        if (await SchemeProvider.GetSchemeAsync(IdentityConstants.TwoFactorUserIdScheme) != null)
+            attempt.SignOuts.Add(() => Context.SignOutAsync(IdentityConstants.TwoFactorUserIdScheme));
         await SignInWithClaimsAsync(user, isPersistent: false, additionalClaims);
         return SignInResult.Success;
     }

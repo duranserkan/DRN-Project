@@ -80,24 +80,33 @@ public static class IdentityMfaPolicy
 
     internal static async Task SignOutBrowserAsync<TUser>(HttpContext http, SignInManager<TUser> manager) where TUser : class
     {
-        var options = http.RequestServices?.GetService<IOptionsMonitor<CookieAuthenticationOptions>>()?.Get(IdentityConstants.ApplicationScheme);
-        if (options?.ForwardSignOut == null && options?.ForwardDefault == null && options?.ForwardDefaultSelector == null &&
-            manager.AuthenticationScheme == IdentityConstants.ApplicationScheme)
+        if (manager is DrnSignInManager<TUser> drn)
         {
-            if (manager is DrnSignInManager<TUser> drn)
-                await drn.SignOutWithoutAuditAsync(http);
-            else
-            {
-                await manager.SignOutAsync();
-                DrnSignInManager<TUser>.ClearPrincipal(http);
-            }
+            await drn.SignOutWithoutAuditAsync(http);
             return;
         }
 
+        var managerContext = IdentityManagerLogging.ResolveHttpContext(manager, null) ?? http;
+        if (RequiresLocalSignOut(managerContext, manager.AuthenticationScheme))
+            await SignOutCookiesLocallyAsync(managerContext);
+        else
+            await manager.SignOutAsync();
+        DrnSignInManager<TUser>.ClearPrincipal(http);
+        if (!ReferenceEquals(managerContext, http)) DrnSignInManager<TUser>.ClearPrincipal(managerContext);
+    }
+
+    internal static bool RequiresLocalSignOut(HttpContext http, string scheme)
+    {
+        var options = http.RequestServices?.GetService<IOptionsMonitor<CookieAuthenticationOptions>>()?.Get(IdentityConstants.ApplicationScheme);
+        return scheme != IdentityConstants.ApplicationScheme || options?.ForwardSignOut != null ||
+               options?.ForwardDefault != null || options?.ForwardDefaultSelector != null;
+    }
+
+    internal static async Task SignOutCookiesLocallyAsync(HttpContext http)
+    {
         // Forced revocation targets the local ticket even when an ordinary logout is forwarded.
         ArgumentNullException.ThrowIfNull(http.RequestServices);
         await IdentityApplicationCookieEvents.SignOutApplicationLocallyAsync(http);
-        DrnSignInManager<TUser>.ClearPrincipal(http);
         var schemes = http.RequestServices.GetRequiredService<IAuthenticationSchemeProvider>();
         if (await schemes.GetSchemeAsync(IdentityConstants.ExternalScheme) != null)
             await http.SignOutAsync(IdentityConstants.ExternalScheme);
@@ -120,16 +129,16 @@ public static class IdentityMfaPolicy
 
     /// <summary>Registers local Identity MFA policies and enforces an absolute application-cookie session lifetime cap.</summary>
     /// <param name="services">The services containing ASP.NET Core Identity authentication.</param>
-    /// <param name="maxSessionLifetime">Maximum absolute lifetime for Identity.Application sessions, including sliding renewal (up to 365 days).</param>
+    /// <param name="maxSessionLifetime">Maximum absolute lifetime for Identity.Application sessions, including sliding renewal (one second to 365 days).</param>
     /// <param name="identityApiScheme">The cookie/bearer composite registered by AddIdentityApiEndpoints, or an application-owned equivalent.</param>
     public static IServiceCollection AddDrnIdentityMfaPolicies(this IServiceCollection services, TimeSpan maxSessionLifetime,
         string identityApiScheme = CompositeScheme)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(identityApiScheme);
-        if (maxSessionLifetime <= TimeSpan.Zero || maxSessionLifetime > MaxAllowedSessionLifetime)
+        if (maxSessionLifetime < TimeSpan.FromSeconds(1) || maxSessionLifetime > MaxAllowedSessionLifetime)
             throw new ArgumentOutOfRangeException(nameof(maxSessionLifetime), maxSessionLifetime,
-                "The maximum session lifetime must be positive and at most 365 days.");
+                "The maximum session lifetime must be at least one second and at most 365 days.");
 
         ApplicationCookieStampValidator.Register(services);
         services.TryAddSingleton(AuthenticationClaimConfig.Default);
@@ -180,7 +189,8 @@ public static class IdentityMfaPolicy
             return false;
 
         var selected = http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult?.Ticket?.AuthenticationScheme;
-        if (selected == IdentityConstants.ApplicationScheme) return false;
+        if (selected == IdentityConstants.ApplicationScheme || http.RequestServices?.GetService<IAuthenticationService>() == null ||
+            !await HasSchemeAsync(http, IdentityConstants.BearerScheme)) return false;
         var ticket = (await http.AuthenticateAsync(IdentityConstants.BearerScheme)).Ticket;
         if (ticket == null || (ticket.AuthenticationScheme != IdentityConstants.BearerScheme &&
                                ticket.AuthenticationScheme != $"{IdentityConstants.BearerScheme}:AccessToken"))

@@ -106,6 +106,84 @@ public class IdentityPagesUnitTests
     }
 
     [Theory]
+    [DataInlineUnit(false, false)]
+    [DataInlineUnit(false, true)]
+    [DataInlineUnit(true, false)]
+    [DataInlineUnit(true, true)]
+    public async Task Stock_Manager_Should_Audit_Confirmed_Password_Failures_Once(bool enrolled, bool lockedOut)
+    {
+        using var users = CreateUserManager();
+        var manager = CreateSignInManager(users);
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(LogLevel.Warning).Returns(true);
+        manager.Logger = logger;
+        var user = new SampleUser { Id = "u1" };
+        const string email = "user@example.com";
+        users.FindByEmailAsync(email).Returns(user);
+        users.GetUserIdAsync(user).Returns(user.Id);
+        manager.CanSignInAsync(user).Returns(true);
+        users.GetTwoFactorEnabledAsync(user).Returns(enrolled);
+        var failure = lockedOut ? IdentitySignInResult.LockedOut : IdentitySignInResult.Failed;
+        manager.PasswordSignInAsync(user, "wrong", false, true).Returns(failure);
+        manager.CheckPasswordSignInAsync(user, "wrong", true).Returns(failure);
+        var page = new LoginModel(manager, CreateAuthorizationOptions(true), TimeProvider.System, AuthenticationClaimConfig.Default)
+        {
+            Input = new LoginInput { Email = email, Password = "wrong" },
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext() }
+        };
+
+        (await page.OnPostAsync()).Should().BeOfType<PageResult>();
+        CountLoggedEvents(logger, HostingLogEvents.IdentityAccountLockedOut).Should().Be(lockedOut ? 1 : 0);
+        CountLoggedEvents(logger, HostingLogEvents.IdentitySignInFailed).Should().Be(lockedOut ? 0 : 1);
+    }
+
+    [Fact]
+    public async Task Mandatory_Mfa_Should_Clear_A_Stock_Remembered_Client_And_Challenge_On_Retry()
+    {
+        using var users = CreateUserManager();
+        var manager = CreateSignInManager(users);
+        var user = new SampleUser();
+        const string email = "user@example.com";
+        users.FindByEmailAsync(email).Returns(user);
+        users.GetTwoFactorEnabledAsync(user).Returns(true);
+        manager.CanSignInAsync(user).Returns(true);
+        manager.IsTwoFactorClientRememberedAsync(user).Returns(true, false);
+        manager.PasswordSignInAsync(user, "Password!1", false, true).Returns(IdentitySignInResult.TwoFactorRequired);
+        LoginModel Login() => new(manager, CreateAuthorizationOptions(true), TimeProvider.System, AuthenticationClaimConfig.Default)
+        {
+            Input = new LoginInput { Email = email, Password = "Password!1" },
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext() },
+            Url = CreateUrlHelper()
+        };
+
+        (await Login().OnPostAsync()).Should().BeOfType<PageResult>();
+        await manager.Received(1).ForgetTwoFactorClientAsync();
+        await manager.DidNotReceive().PasswordSignInAsync(user, "Password!1", false, true);
+        (await Login().OnPostAsync()).Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be("/User/LoginWith2Fa");
+    }
+
+    [Fact]
+    public async Task Phone_Only_Confirmation_Should_Not_Request_An_Email_Resend()
+    {
+        using var users = CreateUserManager();
+        var manager = CreateSignInManager(users);
+        manager.Options.SignIn.RequireConfirmedPhoneNumber = true;
+        var user = new SampleUser();
+        const string email = "user@example.com";
+        users.FindByEmailAsync(email).Returns(user);
+        manager.CanSignInAsync(user).Returns(false);
+        users.CheckPasswordAsync(user, "Password!1").Returns(true);
+        var page = new LoginModel(manager, CreateAuthorizationOptions(true), TimeProvider.System, AuthenticationClaimConfig.Default)
+        {
+            Input = new LoginInput { Email = email, Password = "Password!1" },
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext() }
+        };
+        (await page.OnPostAsync()).Should().BeOfType<PageResult>();
+        page.ModelState[string.Empty]!.Errors.Should().ContainSingle().Which.ErrorMessage.Should().EndWith("your phone number.");
+        await users.DidNotReceive().IsEmailConfirmedAsync(user);
+    }
+
+    [Theory]
     [DataInlineUnit(false, IdentityEmailAdmission.Acknowledged, "stored@example.com", "Invalid login attempt.", false)]
     [DataInlineUnit(true, IdentityEmailAdmission.Acknowledged, "stored@example.com", "Confirmation is required to log in. Please confirm your email.", false)]
     [DataInlineUnit(true, IdentityEmailAdmission.QueueUnavailable, "stored@example.com", "We couldn't queue the confirmation email. Try signing in again later.", false)]

@@ -12,6 +12,7 @@ using DRN.Framework.Utils.Scope;
 using static DRN.Test.Unit.Tests.Framework.Hosting.Identity.IdentityUnitTestSupport;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.BearerToken;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -24,6 +25,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
 using Sample.Hosted.Controllers.User;
 using Sample.Hosted.Identity;
 using Sample.Hosted.Settings;
@@ -35,6 +37,105 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 
 public partial class IdentityControllersUnitTests
 {
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Optional_Bearer_Login_Should_Provision_Before_Issuance_Or_Return_Unavailable(
+        DrnTestContextUnit services, bool failProvision)
+    {
+        var store = Substitute.For<IUserStore<SampleUser>>();
+        using var users = CreateUserManagerWithStore(store);
+        var http = new DefaultHttpContext { RequestServices = services };
+        var manager = CreateTestDrnSignInManager(users, http, Substitute.For<ILogger<DrnSignInManager<SampleUser>>>());
+        var auth = Substitute.For<IAuthenticationService>();
+        services.ServiceCollection.AddSingleton(store);
+        services.ServiceCollection.AddSingleton<SignInManager<SampleUser>>(manager);
+        services.ServiceCollection.AddSingleton(auth);
+        services.ServiceCollection.AddSingleton(Options.Create(new AuthorizationOptions()));
+        const string email = "user@example.com";
+        var user = new SampleUser { Id = "u1", SecurityStamp = "original" };
+        users.SupportsUserEmail.Returns(true);
+        users.SupportsUserSecurityStamp.Returns(true);
+        users.SupportsUserAuthenticatorKey.Returns(true);
+        users.SupportsUserTwoFactor.Returns(true);
+        users.FindByEmailAsync(email).Returns(user);
+        users.GetUserIdAsync(user).Returns(user.Id);
+        users.CheckPasswordAsync(user, "Password!1").Returns(true);
+        users.GetTwoFactorEnabledAsync(user).Returns(false);
+        users.GetAuthenticatorKeyAsync(user).Returns(_ => user.SecurityStamp == "original" ? null : "key");
+        users.ResetAuthenticatorKeyAsync(user).Returns(_ =>
+        {
+            if (failProvision) return IdentityResult.Failed(new IdentityError { Code = "StoreUnavailable" });
+            user.SecurityStamp = "rotated";
+            return IdentityResult.Success;
+        });
+        var stampType = manager.Options.ClaimsIdentity.SecurityStampClaimType;
+        manager.ClaimsFactory.CreateAsync(user).Returns(_ => new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim(ClaimTypes.NameIdentifier, user.Id), new Claim(stampType, user.SecurityStamp!)
+        ], IdentityConstants.ApplicationScheme)));
+        var controller = new SampleIdentityLoginController { ControllerContext = new ControllerContext { HttpContext = http } };
+
+        var result = await controller.Login(new LoginRequest { Email = email, Password = "Password!1" }, false, false);
+
+        await users.Received(1).ResetAuthenticatorKeyAsync(user);
+        if (failProvision)
+        {
+            result.Should().BeOfType<StatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+            await auth.DidNotReceiveWithAnyArgs().SignInAsync(default!, default, default!, default);
+        }
+        else
+        {
+            await auth.Received(1).SignInAsync(http, IdentityConstants.BearerScheme,
+                Arg.Is<ClaimsPrincipal>(p => p.HasClaim(stampType, "rotated")), Arg.Any<AuthenticationProperties?>());
+        }
+    }
+
+    [Theory]
+    [DataInlineUnit]
+    public async Task Rejected_Login_Should_Revoke_The_Local_Ticket_Even_When_Logout_Is_Forwarded(DrnTestContextUnit services)
+    {
+        var tickets = Substitute.For<ITicketStore>();
+        tickets.StoreAsync(Arg.Any<AuthenticationTicket>(), Arg.Any<HttpContext>(), Arg.Any<CancellationToken>()).Returns("session");
+        var scheme = IdentityConstants.ApplicationScheme;
+        services.ServiceCollection.AddLogging();
+        services.ServiceCollection.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.ServiceCollection.AddAuthentication().AddCookie(scheme, cookie =>
+        {
+            cookie.SessionStore = tickets;
+            cookie.ForwardSignOut = "RemoteLogout";
+        });
+        services.ServiceCollection.AddSingleton(Options.Create(new AuthorizationOptions
+        {
+            DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
+        }));
+        using var users = CreateUserManager();
+        var manager = CreateSignInManager(users);
+        services.ServiceCollection.AddSingleton(manager);
+        const string email = "user@example.com";
+        var user = new SampleUser();
+        users.SupportsUserEmail.Returns(true);
+        users.FindByEmailAsync(email).Returns(user);
+        users.GetTwoFactorEnabledAsync(user).Returns(true);
+        users.GetValidTwoFactorProvidersAsync(user).Returns(["Authenticator"]);
+        var http = new DefaultHttpContext { RequestServices = services };
+        manager.Context = http;
+        manager.PasswordSignInAsync(user, "Password!1", false, true).Returns(async _ =>
+        {
+            http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id)], scheme));
+            await http.SignInAsync(scheme, http.User);
+            return IdentitySignInResult.Success;
+        });
+        var controller = new SampleIdentityLoginController { ControllerContext = new ControllerContext { HttpContext = http } };
+
+        var result = await controller.Login(new LoginRequest { Email = email, Password = "Password!1" }, false, false);
+
+        result.Should().BeOfType<ProblemHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
+        http.User.Identity!.IsAuthenticated.Should().BeFalse();
+        await tickets.Received(1).RemoveAsync("session", http, Arg.Any<CancellationToken>());
+        var deletion = SetCookieHeaderValue.Parse(http.Response.Headers.SetCookie.Single()!);
+        (deletion.Expires < DateTimeOffset.UtcNow || deletion.MaxAge < TimeSpan.Zero).Should().BeTrue();
+    }
+
     [Theory]
     [DataInlineUnit(true, false)]
     [DataInlineUnit(false, true)]
@@ -182,6 +283,7 @@ public partial class IdentityControllersUnitTests
     [DataInlineUnit("missing")]
     [DataInlineUnit("oversized")]
     [DataInlineUnit("failed-authenticator")]
+    [DataInlineUnit("unavailable-authenticator")]
     [DataInlineUnit("locked-out-recovery")]
     public async Task Inline_Login_Should_Leave_Browser_Challenge_Cookies_Untouched_On_Failure(
         DrnTestContextUnit services, string scenario)
@@ -204,7 +306,8 @@ public partial class IdentityControllersUnitTests
         userManager.FindByEmailAsync("user@example.com").Returns(user);
         userManager.GetUserIdAsync(user).Returns(user.Id);
         signInManager.PasswordSignInAsync(user, "Password!1", false, true).Returns(IdentitySignInResult.TwoFactorRequired);
-        signInManager.TwoFactorAuthenticatorSignInAsync("000000", false, false).Returns(IdentitySignInResult.Failed);
+        signInManager.TwoFactorAuthenticatorSignInAsync("000000", false, false).Returns(
+            scenario == "unavailable-authenticator" ? UnavailableSignInResult.Instance : IdentitySignInResult.Failed);
         signInManager.TwoFactorRecoveryCodeSignInAsync("BAD-CODE").Returns(IdentitySignInResult.LockedOut);
 
         var http = new DefaultHttpContext { RequestServices = services };
@@ -213,13 +316,16 @@ public partial class IdentityControllersUnitTests
         {
             "missing" => new LoginRequest { Email = "user@example.com", Password = "Password!1" },
             "oversized" => new LoginRequest { Email = "user@example.com", Password = "Password!1", TwoFactorRecoveryCode = new string('R', 65) },
-            "failed-authenticator" => new LoginRequest { Email = "user@example.com", Password = "Password!1", TwoFactorCode = "000000" },
+            "failed-authenticator" or "unavailable-authenticator" => new LoginRequest { Email = "user@example.com", Password = "Password!1", TwoFactorCode = "000000" },
             _ => new LoginRequest { Email = "user@example.com", Password = "Password!1", TwoFactorRecoveryCode = "BAD-CODE" }
         };
 
         var result = await controller.Login(request, useCookies: false, useSessionCookies: false);
 
-        result.Should().BeOfType<ProblemHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
+        if (scenario == "unavailable-authenticator")
+            result.Should().BeOfType<StatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        else
+            result.Should().BeOfType<ProblemHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
         await authService.DidNotReceive().SignOutAsync(http, IdentityConstants.TwoFactorUserIdScheme, null);
         await authService.DidNotReceive().SignInAsync(http, IdentityConstants.TwoFactorUserIdScheme,
             Arg.Any<ClaimsPrincipal>(), Arg.Any<AuthenticationProperties?>());
@@ -372,7 +478,7 @@ public partial class IdentityControllersUnitTests
             return IdentitySignInResult.Success;
         });
 
-        var http = new DefaultHttpContext { RequestServices = services };
+        var http = new DefaultHttpContext { RequestServices = services, User = new ClaimsPrincipal(new ClaimsIdentity("single-factor")) };
         var controller = new SampleIdentityLoginController { ControllerContext = new ControllerContext { HttpContext = http } };
 
         var result = await controller.Login(new LoginRequest { Email = "user@example.com", Password = "Password!1" },
@@ -380,6 +486,7 @@ public partial class IdentityControllersUnitTests
 
         result.Should().BeOfType<ProblemHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
         schemeDuringPasswordSignIn.Should().Be(IdentityConstants.ApplicationScheme);
+        http.User.Identity!.IsAuthenticated.Should().BeFalse();
         await authService.DidNotReceive().SignOutAsync(http, IdentityConstants.BearerScheme, Arg.Any<AuthenticationProperties?>());
         await authService.Received(applicationSchemeRegistered ? 1 : 0)
             .SignOutAsync(http, IdentityConstants.ApplicationScheme, null);

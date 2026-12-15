@@ -14,7 +14,8 @@ public sealed class BoundedWorkQueue<T>(int capacity)
     internal BoundedWorkQueue(int capacity, Action<T> onReleased) : this(capacity) => _onReleased = onReleased;
 
     internal int AvailableSlots => Volatile.Read(ref _available);
-    internal bool CanEnqueue => !Volatile.Read(ref _completed) && AvailableSlots > 0;
+    internal bool IsClosed => Volatile.Read(ref _completed);
+    internal bool CanEnqueue => !IsClosed && AvailableSlots > 0;
 
     // A producer that must await a write before constructing the item keeps its slot across the await.
     internal Reservation? TryReserve() => TryReserveSlot() ? new Reservation(this) : null;

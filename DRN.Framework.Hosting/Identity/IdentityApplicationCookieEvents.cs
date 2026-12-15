@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Logging;
+using DRN.Framework.SharedKernel;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -76,21 +77,47 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
             !long.TryParse(start, CultureInfo.InvariantCulture, out var seconds) ||
             seconds <= (options.TimeProvider ?? TimeProvider.System).GetUtcNow().Subtract(MaxSessionLifetime).ToUnixTimeSeconds());
 
-    public override Task SigningIn(CookieSigningInContext context)
+    internal DateTimeOffset SessionDeadline(DateTimeOffset start) =>
+        start <= DateTimeOffset.MaxValue - MaxSessionLifetime ? start.Add(MaxSessionLifetime) : DateTimeOffset.MaxValue;
+
+    public override async Task SigningIn(CookieSigningInContext context)
     {
-        if (EnforceFixedMfaDeadline)
-        {
-            var start = RecordSessionStart(context.Properties, context.Options.TimeProvider ?? TimeProvider.System);
-            var deadline = start <= DateTimeOffset.MaxValue - MaxSessionLifetime
-                ? start.Add(MaxSessionLifetime)
-                : DateTimeOffset.MaxValue;
-            if (context.Properties.ExpiresUtc > deadline)
-                context.Properties.ExpiresUtc = deadline;
-            if (context.CookieOptions.Expires > deadline)
-                context.CookieOptions.Expires = deadline;
-        }
         if (context.HttpContext.Features.Get<IssuedCookie>() is { } cookie) cookie.ExplicitWrite = true;
-        return base.SigningIn(context);
+        if (!EnforceFixedMfaDeadline)
+        {
+            await base.SigningIn(context);
+            return;
+        }
+
+        var clock = context.Options.TimeProvider ?? TimeProvider.System;
+        var start = RecordSessionStart(context.Properties, clock);
+        var originalStart = context.Properties.Items[SessionStart];
+        var deadline = SessionDeadline(start);
+        var restricted = MfaPrincipal.IsRestricted(context.Principal);
+        var issued = context.Properties.IssuedUtc;
+        var originalExpiry = context.Properties.ExpiresUtc;
+        await base.SigningIn(context);
+
+        // A host may shorten a session. Reapply the original bounds after it finishes editing the ticket.
+        context.Properties.Items[SessionStart] = originalStart;
+        if (restricted)
+        {
+            if (deadline - start > IdentityMfaPolicy.PartialMfaLifetime)
+                deadline = start.Add(IdentityMfaPolicy.PartialMfaLifetime);
+            if (originalExpiry is { } expiry && expiry < deadline) deadline = expiry;
+            context.Properties.IssuedUtc = issued;
+            context.Properties.AllowRefresh = false;
+            context.Properties.IsPersistent = false;
+            context.CookieOptions.Expires = null;
+            context.CookieOptions.MaxAge = null;
+        }
+        if (context.Properties.ExpiresUtc is { } shorter && shorter < deadline) deadline = shorter;
+        context.Properties.ExpiresUtc = deadline;
+        if (context.CookieOptions.Expires > deadline)
+            context.CookieOptions.Expires = deadline;
+        // Max-Age takes precedence over Expires in browsers.
+        if (context.CookieOptions.MaxAge is { } age && age > deadline - clock.GetUtcNow())
+            context.CookieOptions.MaxAge = null;
     }
 
     public override Task SigningOut(CookieSigningOutContext context)
@@ -148,15 +175,16 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
             var restricted = pending.Setup || pending.Challenge;
             var claims = restricted ? http.RequestServices.GetRequiredService<AuthenticationClaimConfig>() : null;
             var subject = claims == null ? null : IdentityMfaPolicy.AccountSubject(context.Principal, claims);
-            var fixedDeadline = restricted && context.Properties.AllowRefresh == false;
+            var originalStart = EnforceFixedMfaDeadline ? context.Properties.Items[SessionStart] : null;
             var expires = context.Properties.ExpiresUtc;
             var issued = context.Properties.IssuedUtc;
             await base.ValidatePrincipal(context);
+            if (originalStart != null) context.Properties.Items[SessionStart] = originalStart;
             if (claims != null && context.Principal is { } validated &&
                 (pending is { Setup: true, Challenge: true } || pending != MfaPrincipal.PendingState(validated) ||
                  !SubjectClaims.SameAccount(subject, IdentityMfaPolicy.AccountSubject(validated, claims))))
                 context.RejectPrincipal();
-            if (fixedDeadline)
+            if (restricted)
             {
                 context.Properties.AllowRefresh = false;
                 context.Properties.IssuedUtc = issued;
@@ -205,7 +233,7 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
     {
         var handlers = http.RequestServices.GetRequiredService<IAuthenticationHandlerProvider>();
         return await handlers.GetHandlerAsync(http, scheme) as CookieAuthenticationHandler
-            ?? throw new InvalidOperationException("Identity requires an application cookie handler.");
+            ?? throw ExceptionFor.Configuration("Identity requires an application cookie handler.");
     }
 
     // Keep ticket protection, session state, write suppression and cache headers on the request's own handler.

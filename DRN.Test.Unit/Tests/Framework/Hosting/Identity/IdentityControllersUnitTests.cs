@@ -52,6 +52,28 @@ public partial class IdentityControllersUnitTests
     }
 
     [Theory]
+    [DataInlineUnit(null, "RequestVerificationToken")]
+    [DataInlineUnit("req-token", null)]
+    public void Management_Should_Reject_Incomplete_Antiforgery_Configuration(
+        DrnTestContextUnit services, string? token, string? header)
+    {
+        var antiforgery = Substitute.For<IAntiforgery>();
+        antiforgery.GetAndStoreTokens(Arg.Any<HttpContext>())
+            .Returns(new AntiforgeryTokenSet(token, "cookie-token", "__RequestVerificationToken", header));
+        services.ServiceCollection.AddSingleton(antiforgery);
+        ScopeContext.InitializeForTest(services);
+        var http = new DefaultHttpContext { RequestServices = services };
+        http.Request.Scheme = "https";
+        http.Request.Host = new HostString("app.example.test");
+        http.Request.Headers.Origin = "https://app.example.test";
+        var controller = new SampleIdentityManagementController { ControllerContext = new ControllerContext { HttpContext = http } };
+
+        Action getToken = () => controller.GetAntiforgeryToken();
+        getToken.Should().ThrowExactly<ConfigurationException>().WithMessage("*antiforgery header*request token*");
+        ScopeContext.Problem.Detail.Should().BeNull();
+    }
+
+    [Theory]
     [DataInlineUnit("same-origin", true)]
     [DataInlineUnit("cross-site", false)]
     [DataInlineUnit("empty-origin", false)]
