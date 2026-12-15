@@ -29,7 +29,8 @@ Tooling targets `net10.0` (`Hosting.Generators`, `SharedKernel.Analyzers/CodeFix
 
 ## Skill Routing
 
-- Framework: `overview-drn-framework`, `drn-roslyn` (for warnings, errors, `.editorconfig`, and conventions), then relevant `drn-*`.
+- Framework: `overview-drn-framework`, `drn-roslyn` for diagnostics, `.editorconfig` and conventions, then relevant `drn-*`.
+- [Exception helpers](skills/drn-sharedkernel/SKILL.md#choosing-an-exception)
 - Testing: `drn-testing` before generic `test-*`.
 - Frontend: relevant `drn-buildwww-*` and `frontend-razor`. DRN hosted accessors: `drn-hosting`.
 - Package docs: `.agent/workflows/documentation.md`.

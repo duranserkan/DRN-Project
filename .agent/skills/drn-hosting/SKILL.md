@@ -1,7 +1,7 @@
 ---
 name: drn-hosting
 description: "Configure DRN hosts, MFA, API errors, rate limits, Razor endpoints, CSP, static assets, and TagHelpers."
-last-updated: 2026-12-14
+last-updated: 2026-12-15
 difficulty: advanced
 ---
 
@@ -24,7 +24,7 @@ See [installed README/XML docs](../overview-drn-framework/SKILL.md#documentation
 
 Global MFA covers roles and named policies. Use `[AllowAnonymous]` for public routes and `AuthPolicy.MfaExempt` for authenticated access without MFA.
 
-- `AddDrnIdentity<TUser>()` enforces confirmed email and MFA. Customize `ConfigureIdentity`, `EmailConfirmation`, `Renewal`, and `ApplicationCookie.Configure` (24h default) in `ConfigureIdentityOptions`. Mark unique login/logout pages with `[IdentityLoginPage]`/`[IdentityLogoutPage]`. With `AddDrnIdentityApiEndpoints<TUser>()`, opt into `AddConfirmedEmailAuthentication<TUser>()` and `AddDrnIdentityMfaPolicies()`. Both queue mail and require unique email. Standalone hosts supply `SmtpEmailSettings` or a sender and name confirmation `EmailEndpoint.EndpointName`. Cookie clients call `GetAntiforgeryToken` after sign-in/setup for management POSTs. Keep stamp checks and local revocation.
+- `AddDrnIdentity<TUser>()` enforces confirmed email and MFA. Override its 24h cap afterward with `AddDrnIdentityMfaPolicies(maxSessionLifetime)`. Customize `ConfigureIdentity`, `EmailConfirmation`, `Renewal` and `ApplicationCookie.Configure` in `ConfigureIdentityOptions`. Mark unique login/logout pages with `[IdentityLoginPage]`/`[IdentityLogoutPage]`. With `AddDrnIdentityApiEndpoints<TUser>()`, opt into `AddConfirmedEmailAuthentication<TUser>()` and `AddDrnIdentityMfaPolicies()`. Both queue mail and require unique email. Standalone hosts supply `SmtpEmailSettings` or a sender and name confirmation `EmailEndpoint.EndpointName`. Cookie clients call `GetAntiforgeryToken` after sign-in/setup for management POSTs. Keep stamp checks and local revocation.
 - Require unused `TwoFactorCode` for enrolled changes. Use `IIdentityAttemptStore<TUser>` and lockout. Sign-in and factor changes own the transaction. See Hosting README for cutover.
 - **SMTP and confirmation UI**: Accept bare `Smtp:FromAddress` (e.g. `accounts@example.org`). Staging/Production require a non-local DNS domain and encrypted relay when `Smtp:Enabled = true` or fallback `SmtpEmailSender` is active. Custom non-SMTP senders need no SMTP config. Development Mailpit/test inboxes use `noreply@localhost`. Configure `DrnPageOptions.Confirmation` for `ResultPage` (`ConfirmationResultModel` + resolvable `IPageUtils`) and local `SuccessRedirectUrl`/`FailureRedirectUrl`. Apps own views and use `ResendConfirmationEmailPageModel<TUser>`.
 - OIDC (Keycloak) works without Identity. External MFA claims need a validating handler. Set multi-value `MfaClaimConfig` and `TrustedIssuers` in `ConfigureAuthenticationClaims()`. Use `IMfaChallengeHandler` for MFA step-up (`true` owns response, `false` falls back), `[NoReferrer]` (`INoReferrerMetadata`), and `MfaClaimPreservation`. Compose extra `IAuthorizationRequirement` types beside sealed `MfaRequirement`.
@@ -52,9 +52,9 @@ Global MFA covers roles and named policies. Use `[AllowAnonymous]` for public ro
 
 ## Error Responses
 
-Map status from the caught exception (not its name, inner exception, or Problem Details `Type`). `SanitizeText` bounds free text. Review captures via [diagnostic guidance](../drn-utils/SKILL.md#scoped-logging-and-classification).
+Prefer [ScopeProblem helpers](../drn-sharedkernel/SKILL.md#choosing-an-exception) in requests. The caught exception sets status. `SanitizeText` bounds free text. [Capture rules](../drn-utils/SKILL.md#scoped-logging-and-classification)
 
-- **Status mapping**: `DrnException` keeps status (default 500). Flurl keeps 400-499, 503, 504 (others -> 502). `BadHttpRequestException` keeps `StatusCode` (default 400). Others return 500. Preserve cancellation/aborts and never replace started responses.
+- `DrnException` keeps its status (default 500). Flurl keeps 400-499, 503, 504 (others -> 502). `BadHttpRequestException` keeps `StatusCode` (default 400). Others map to 500. Preserve cancellation, aborts and started responses.
 - **API Problem Details**: API 400-599 responses emit `application/problem+json` with `JsonConventions.DefaultOptions`. Unmatched API routes/405s use `DrnApiErrorOptions.PathPrefixes` (default empty). `requestId` is `TraceIdentifier`. `instance` defaults to `PathBase + Path`. Leave `Type` unset for routine failures and never expose CLR names, routes, or request data. `ScopeContext.Problem` fills missing fields. `[DisableDrnProblemDetails]` opts out.
 - **HTMX requests**: Enable `DrnApiErrorOptions.HandleHtmxRequests` (default `false`) for HTMX Problem Details while keeping redirects, auth, opt-outs, and custom bodies. Razor `Page()` returns HTML. `ObjectResult` with `ValidationProblemDetails(ModelState)` returns JSON at 400/422. [Browser Problem Details](../drn-buildwww-libraries/SKILL.md#problem-details-consumer)
 - **Browser pages**: `ConfigurePages` discovers unique `BadRequestPageModel`, `NotFoundPageModel`, `TooManyRequestsPageModel` (429: `RetryAfterSeconds`, `SourcePage`, local `ReturnPath`), `ServerErrorPageModel`, and (with confirmation services) `ConfirmationResultModel`. Startup checks mappings. Name a page or set null to disable. `FaviconUrl` normalizes `~/` to `/`. Keep errors anonymous and uncached. Override `OnInitialize()` for page data. `AddDrnIdentity` discovers `AccessDeniedPageModel` in DRN hosts and keeps 403 references via TempData.

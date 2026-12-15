@@ -50,7 +50,7 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
         var cookies = Resolve(services, pages, routes, endpoints);
         DrnApplicationCookieConfigurator.ValidateMappedPaths(services, cookies);
         if (pages.MfaRedirection.Enabled && !pages.MfaRedirection.HasMfaDestinations)
-            throw new ConfigurationException(MfaRedirectionConfig.MissingDestinationsMessage);
+            throw ExceptionFor.Configuration(MfaRedirectionConfig.MissingDestinationsMessage);
         return mappedPages;
     }
 
@@ -66,20 +66,22 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
         (route.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods is not { Count: > 0 } methods ||
          methods.Contains(HttpMethods.Get, StringComparer.OrdinalIgnoreCase));
 
+    private readonly record struct PageSelection(string Option, RazorPageSelection Page, Type Model);
+
     private static IdentityCookiePaths Resolve(IServiceProvider services, DrnPageOptions pages,
         IEnumerable<(PageActionDescriptor Page, string? Template)> routes, IReadOnlyList<Endpoint>? mapped)
     {
-        var selections = new List<(string Option, RazorPageSelection Page, Type Model)>
+        var selections = new List<PageSelection>
         {
-            (nameof(pages.BadRequestPage), pages.BadRequest, typeof(BadRequestPageModel)),
-            (nameof(pages.NotFoundPage), pages.NotFound, typeof(NotFoundPageModel)),
-            (nameof(pages.ServerErrorPage), pages.ServerError, typeof(ServerErrorPageModel)),
-            (nameof(pages.TooManyRequestsPage), pages.TooManyRequests, typeof(TooManyRequestsPageModel))
+            new(nameof(pages.BadRequestPage), pages.BadRequest, typeof(BadRequestPageModel)),
+            new(nameof(pages.NotFoundPage), pages.NotFound, typeof(NotFoundPageModel)),
+            new(nameof(pages.ServerErrorPage), pages.ServerError, typeof(ServerErrorPageModel)),
+            new(nameof(pages.TooManyRequestsPage), pages.TooManyRequests, typeof(TooManyRequestsPageModel))
         };
 
         // Resolving the view service here would recursively request the page options being configured.
         if (services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(IdentityConfirmationViews)))
-            selections.Add(($"{nameof(pages.Confirmation)}.{nameof(pages.Confirmation.ResultPage)}",
+            selections.Add(new($"{nameof(pages.Confirmation)}.{nameof(pages.Confirmation.ResultPage)}",
                 pages.Confirmation.Result, typeof(ConfirmationResultModel)));
 
         var viewEngine = new Lazy<IRazorViewEngine?>(() => services.GetService<IRazorViewEngine>());
@@ -90,11 +92,11 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
 
             var path = $"/Pages{name}.cshtml";
             if (!byPath.Contains(path))
-                throw new ConfigurationException($"Configured {option} '{name}' could not be found at '{path}'.");
+                throw ExceptionFor.Configuration($"Configured {option} '{name}' could not be found at '{path}'.");
 
             var declaredModel = GetModel(byPath[path].First().Page, viewEngine, option);
             if (declaredModel != null && !model.IsAssignableFrom(declaredModel))
-                throw new ConfigurationException(
+                throw ExceptionFor.Configuration(
                     $"Configured {option} '{name}' uses model '{declaredModel.Name}', which must derive from '{model.Name}'.");
         }
 
@@ -107,7 +109,7 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
         {
             var matches = candidates.Where(candidate => model.IsAssignableFrom(candidate.Model)).Take(2).ToArray();
             if (mapped != null && matches.Length > 1)
-                throw new ConfigurationException(
+                throw ExceptionFor.Configuration(
                     $"Both '{matches[0].Name}' and '{matches[1].Name}' use {model.Name}. Set {option} in ConfigurePages to choose a page or null to disable it.");
             page.Name = matches.Length == 1 ? matches[0].Name : null;
         }
@@ -177,7 +179,7 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
     internal static string ToBrowserUrl(PathString path) => new PathString(path.Value?.Replace("%", "%25")).ToUriComponent();
 
     private static ConfigurationException AmbiguousRoute(string option, string path) =>
-        new($"Multiple endpoints accept GET at '{path}'. Set MfaRedirection.{option} to a unique browser path in ConfigurePages.");
+        ExceptionFor.Configuration($"Multiple endpoints accept GET at '{path}'. Set MfaRedirection.{option} to a unique browser path in ConfigurePages.");
 
     private sealed record PageCandidate(string Name, Type Model, string[] Paths);
 
@@ -240,7 +242,7 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
         var path = descriptor.RelativePath;
         var view = engine.GetView(null, path, isMainPage: true).View;
         if (view == null && option != null)
-            throw new ConfigurationException($"Configured {option} could not be resolved by the Razor view engine at '{path}'.");
+            throw ExceptionFor.Configuration($"Configured {option} could not be resolved by the Razor view engine at '{path}'.");
         return view is RazorView { RazorPage: Page page } ? PageUtils.GetDeclaredModelType(page) : null;
     }
 }

@@ -78,18 +78,10 @@ public static class EntityTypeRegistry
                 if (typeToIdMap.ContainsKey(type)) continue;
                 anyNew = true;
 
-                var attribute = type.GetCustomAttribute<EntityTypeAttribute>()
-                    ?? throw new InvalidOperationException($"{type.Name} must use {nameof(EntityTypeAttribute)}");
-
-                ArgumentOutOfRangeException.ThrowIfGreaterThan(attribute.AppId, IAppId.MaxAppId);
-                var entityTypeId = new EntityTypeId(attribute.EntityType, attribute.AppId);
+                var entityTypeId = ReadEntityTypeId(type);
 
                 if (idToTypeMap.TryGetValue(entityTypeId, out var existingType) && existingType != type)
-                {
-                    throw new InvalidOperationException(
-                        $"Entity type value: {entityTypeId.EntityType} with AppId: {entityTypeId.AppId} " +
-                        $"is used by both {existingType.FullName} and {type.FullName}");
-                }
+                    throw DuplicateEntityType(entityTypeId, existingType, type);
 
                 typeToIdMap[type] = entityTypeId;
                 idToTypeMap[entityTypeId] = type;
@@ -143,21 +135,13 @@ public static class EntityTypeRegistry
             if (snapshot.TypeToId.TryGetValue(type, out var entityTypeId) || snapshot.DynamicTypeToId.TryGetValue(type, out entityTypeId))
                 return entityTypeId;
 
-            var attribute = type.GetCustomAttribute<EntityTypeAttribute>()
-                            ?? throw new InvalidOperationException($"{type.Name} must use {nameof(EntityTypeAttribute)}");
-
-            ArgumentOutOfRangeException.ThrowIfGreaterThan(attribute.AppId, IAppId.MaxAppId);
-            entityTypeId = new EntityTypeId(attribute.EntityType, attribute.AppId);
+            entityTypeId = ReadEntityTypeId(type);
 
             if (snapshot.IdToType.TryGetValue(entityTypeId, out var existingType) && existingType != type)
-                throw new InvalidOperationException(
-                    $"Entity type value: {entityTypeId.EntityType} with AppId: {entityTypeId.AppId} " +
-                    $"is used by both {existingType.FullName} and {type.FullName}");
+                throw DuplicateEntityType(entityTypeId, existingType, type);
 
             if (snapshot.DynamicIdToType.TryGetValue(entityTypeId, out var dynamicType) && dynamicType != type)
-                throw new InvalidOperationException(
-                    $"Entity type value: {entityTypeId.EntityType} with AppId: {entityTypeId.AppId} " +
-                    $"is used by both {dynamicType.FullName} and {type.FullName}");
+                throw DuplicateEntityType(entityTypeId, dynamicType, type);
 
             snapshot.DynamicIdToType[entityTypeId] = type;
             snapshot.DynamicTypeToId[type] = entityTypeId;
@@ -165,4 +149,16 @@ public static class EntityTypeRegistry
             return entityTypeId;
         }
     }
+
+    private static EntityTypeId ReadEntityTypeId(Type type)
+    {
+        var attribute = type.GetCustomAttribute<EntityTypeAttribute>()
+                        ?? throw ExceptionFor.Configuration($"{type.Name} must use {nameof(EntityTypeAttribute)}");
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(attribute.AppId, IAppId.MaxAppId);
+        return new EntityTypeId(attribute.EntityType, attribute.AppId);
+    }
+
+    private static ConfigurationException DuplicateEntityType(EntityTypeId id, Type existing, Type type) =>
+        ExceptionFor.Configuration($"Entity type value: {id.EntityType} with AppId: {id.AppId} " +
+                                   $"is used by both {existing.FullName} and {type.FullName}");
 }

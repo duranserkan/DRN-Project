@@ -137,11 +137,11 @@ internal static class DrnContextServiceRegistrationHelper
             changeModel.AppliedMigrations.Count > 0 &&
             !changeModel.Flags.UsePrototypeModeWhenMigrationExists)
         {
-            throw new ConfigurationException(
+            throw ExceptionFor.Configuration(
                 $"{changeModel.Name} has pending model changes, but prototype recreation is blocked because migrations are applied to the database. Create migration or enable UsePrototypeModeWhenMigrationExists.");
         }
 
-        throw new ConfigurationException(
+        throw ExceptionFor.Configuration(
             $"{changeModel.Name} has pending model changes. Create migration or enable Prototype Mode in DrnDevelopmentSettings.");
     }
 
@@ -178,7 +178,7 @@ internal static class DrnContextServiceRegistrationHelper
             return;
 
         var validationDetails = BuildValidationDetails(hostValidation, scopedLog, includeMultipleAppIds: false);
-        throw new UnprocessableEntityException($"Invalid Host Entity Type Configuration: {validationDetails}");
+        throw ExceptionFor.Configuration($"Invalid Host Entity Type Configuration: {validationDetails}");
     }
 
     internal static void ValidateModelEntityTypes(EntityTypeValidationResult idValidation, IScopedLog? scopedLog)
@@ -198,7 +198,7 @@ internal static class DrnContextServiceRegistrationHelper
             return;
 
         var validationDetails = BuildValidationDetails(idValidation, scopedLog, includeMultipleAppIds: true);
-        throw new UnprocessableEntityException($"Invalid Entity Type Configuration: {validationDetails}");
+        throw ExceptionFor.Configuration($"Invalid Entity Type Configuration: {validationDetails}");
     }
 
     private static string BuildValidationDetails(
@@ -236,7 +236,7 @@ internal static class DrnContextServiceRegistrationHelper
 
         if (!isMatched)
         {
-            throw new ConfigurationException(
+            throw ExceptionFor.Configuration(
                 $"NexusAppSettings:AppId ({configuredAppId}) does not match {context.GetType().Name} domain partition AppId ({domainAppId}) or any registered domain partition in the host.");
         }
     }
@@ -334,7 +334,7 @@ internal static class DrnContextServiceRegistrationHelper
 
             var assemblyName = assembly.GetName().Name ?? assembly.FullName ?? "Unknown";
 
-            throw new InvalidOperationException(
+            throw ExceptionFor.Configuration(
                 $"Failed to load types from assembly '{assemblyName}' for domain entity validation. Loader exceptions: {diagnostics}",
                 ex);
         }

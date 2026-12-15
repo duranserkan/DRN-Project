@@ -32,7 +32,7 @@ public class DrnProgramSwaggerOptions
         if (pageOptions?.FaviconUrl is { } faviconUrl)
         {
             if (!DrnPageOptions.IsValidFaviconUrl(faviconUrl))
-                throw new ConfigurationException("FaviconUrl must be an application-root-relative asset path, such as /images/icon.svg.");
+                throw ExceptionFor.Configuration("FaviconUrl must be an application-root-relative asset path, such as /images/icon.svg.");
             var parents = string.Concat(Enumerable.Repeat("../", options.RoutePrefix.Split('/').Length));
             options.HeadContent += $"<link rel=\"icon\" href=\"{parents}{faviconUrl.TrimStart('/')}\">";
         }
@@ -47,10 +47,10 @@ public class DrnProgramSwaggerOptions
     {
         var prefix = routePrefix?.Trim('/');
         if (string.IsNullOrEmpty(prefix))
-            throw new ConfigurationException($"{ui} RoutePrefix must be nonempty after trimming slashes. Root mounts are not supported.");
+            throw ExceptionFor.Configuration($"{ui} RoutePrefix must be nonempty after trimming slashes. Root mounts are not supported.");
         if (prefix.Split('/').Any(segment =>
                 segment.Length == 0 || segment.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '-' and not '_')))
-            throw new ConfigurationException($"{ui} RoutePrefix must contain nonempty path segments using letters, digits, hyphens or underscores.");
+            throw ExceptionFor.Configuration($"{ui} RoutePrefix must contain nonempty path segments using letters, digits, hyphens or underscores.");
 
         return prefix;
     }

@@ -1,7 +1,7 @@
 ---
 name: drn-testing
 description: "Choose DRN test types under Duran's Testing Technique (DTT), data attributes, contexts, fixtures, and MTP entry points."
-last-updated: 2026-12-13
+last-updated: 2026-12-15
 difficulty: intermediate
 ---
 
@@ -43,6 +43,7 @@ Duran's Testing Technique (DTT) favors honest feedback with the least necessary 
 - For one null inline value, use an explicit cast such as `[DataInlineUnit((string?)null)]`. Bare `null` can bind to the entire `params` array.
 - Auto-mocked interface or abstract parameters can replace matching `ServiceCollection` registrations. Use substitutes for dependencies, never for concrete methods under test.
 - Assertions use `AwesomeAssertions`.
+- For [request failures](../drn-sharedkernel/SKILL.md#choosing-an-exception), call `ScopeContext.InitializeForTest(context)` before invoking scoped code directly. Reset between independent requests. Check the exception type and public detail separately. Keep deliberate native failures and `ExceptionFor` probes when testing distinct producers. Verify HTTP status, redaction or abort through the host.
 - **Diagnostic classification (v0.11.0)**: `TestUserCredentials`, `PostgresContainerSettings`, `RabbitMQContainerSettings`, and `ExternalDependencyLaunchResult` carry explicit `[Personal]` and `[Sensitive]` classifications. Test models with catalog-matching property names require the same SharedKernel annotations as production models. [DRN Roslyn](../drn-roslyn/SKILL.md)
 - Never bypass runtime invariants with environment branches for tests. Use explicit `TemporaryApplication`, `SkipValidation`, or dedicated contexts.
 

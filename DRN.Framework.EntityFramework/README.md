@@ -275,6 +275,8 @@ When the framework startup validation lifecycle runs, registered contexts are va
 - Pending model changes fail validation even when auto-migration is disabled, unless the [prototype recreation conditions](#prototype-mode) are satisfied.
 - Eligible automatic migration runs invoke [seeding](#seeding), including when no migrations remain.
 
+Invalid entity mappings, conflicting partitions and assembly type discovery failures throw `ConfigurationException`. For a type load failure, inspect the inner `ReflectionTypeLoadException` for loader diagnostics.
+
 ## Context-Specific Migrations
 
 `DrnMigrationsScaffolder` uses the context's namespace relative to the project's declared root namespace. For example, `Sample.Infra.Databases.QA.QAContext` uses `Databases/QA/Migrations`. Assemblies without DRN project metadata use their assembly name as the root. An explicit output directory overrides the default location.
@@ -333,6 +335,8 @@ Before migrating an existing database, back it up and check the following.
 ### Protected Identity Stores (`AddDrnEntityFrameworkStores`)
 
 Call `AddDrnEntityFrameworkStores<TContext>()` from `DRN.Framework.EntityFramework.Context.Identity` in place of `AddEntityFrameworkStores<TContext>()`. The `DbContext` must implement `IDrnContextIdentity` and derive from `IdentityUserContext` or, when roles are enabled, `IdentityDbContext`. The builder's user and optional role types must match the context. Use the default Identity claim, login, token, passkey, user-role and role-claim entity types for the context key. `DrnContextIdentity<TContext, TUser>` supplies these defaults.
+
+An incompatible context, user, role or Identity entity type raises `ConfigurationException` during registration.
 
 ```csharp
 using DRN.Framework.EntityFramework.Context.Identity;

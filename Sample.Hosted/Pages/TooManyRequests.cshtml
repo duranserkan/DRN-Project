@@ -16,9 +16,9 @@
     <p class="small text-body-secondary mt-2 mb-0">If you contact support, share this reference so they can find the request.</p>
 </div>
 <nav class="mt-4 d-grid d-sm-flex gap-2" aria-label="Recovery actions">
-    @if (!string.IsNullOrEmpty(Model.ReturnPath))
+    @if (Model.ShowReturnLink)
     {
         <a class="btn btn-primary d-inline-flex align-items-center justify-content-center gap-3 px-3 py-2" href="@Model.ReturnPath">@Model.ReturnLabel</a>
     }
-    <a class="btn @(string.IsNullOrEmpty(Model.ReturnPath) ? "btn-primary" : "btn-outline-secondary") d-inline-flex align-items-center justify-content-center gap-3 px-3 py-2" asp-page="@Get.Page.Root.HomeAnonymous">Return home <span aria-hidden="true">→</span></a>
+    <a class="btn @(Model.ShowReturnLink ? "btn-outline-secondary" : "btn-primary") d-inline-flex align-items-center justify-content-center gap-3 px-3 py-2" asp-page="@Get.Page.Root.HomeAnonymous">Return home <span aria-hidden="true">→</span></a>
 </nav>

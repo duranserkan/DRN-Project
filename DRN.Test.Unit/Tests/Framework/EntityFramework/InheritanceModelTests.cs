@@ -73,8 +73,13 @@ public class InheritanceModelTests
 
         DrnContextServiceRegistrationAttribute.GetModelDomainEntityTypes(context)
             .Should().BeEquivalentTo([typeof(MissingMetadataEntity)]);
+        Action register = () => EntityTypeRegistry.Register([typeof(MissingMetadataEntity)]);
+        Action resolve = () => EntityTypeRegistry.GetEntityTypeId(typeof(MissingMetadataEntity));
+        register.Should().ThrowExactly<ConfigurationException>().WithMessage("*MissingMetadataEntity*EntityTypeAttribute*");
+        resolve.Should().ThrowExactly<ConfigurationException>().WithMessage("*MissingMetadataEntity*EntityTypeAttribute*");
+
         var validate = () => DrnContextServiceRegistrationAttribute.ValidateEntityTypes(context, scopedLog: null);
-        validate.Should().ThrowExactly<UnprocessableEntityException>()
+        validate.Should().ThrowExactly<ConfigurationException>()
             .WithMessage($"*{nameof(MissingMetadataEntity)}*");
     }
 
@@ -115,7 +120,7 @@ public class InheritanceModelTests
         var validation = DrnContextServiceRegistrationAttribute.GetEntityTypeValidationResult(entities);
         validation.MissingEntityTypes.Should().Equal(typeof(MissingMetadataEntity).FullName!);
         var validate = () => DrnContextServiceRegistrationHelper.ValidateHostEntityTypes(validation, null);
-        validate.Should().ThrowExactly<UnprocessableEntityException>()
+        validate.Should().ThrowExactly<ConfigurationException>()
             .WithMessage($"*{nameof(MissingMetadataEntity)}*");
     }
 

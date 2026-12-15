@@ -1,4 +1,5 @@
 using DRN.Framework.Utils.DependencyInjection.Attributes;
+using DRN.Framework.Utils.Scope;
 using DRN.Framework.Utils.Validators;
 using Sample.Domain.SampleIdentity.ProfilePictures;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
@@ -21,7 +22,7 @@ public class ProfilePictureService(IProfilePictureRepository repository) : IProf
     {
         var validation = await JpegValidator.ValidateAsync(pictureStream, maxSize);
         if (!validation.IsValid)
-            throw ExceptionFor.Validation(validation.ErrorReason switch
+            ScopeContext.Problem.Validation(validation.ErrorReason switch
             {
                 JpegValidationErrorReason.MaxLengthExceeded => MaxSizeExceededMessage,
                 JpegValidationErrorReason.InvalidMaxLength => InvalidMaxSizeMessage,

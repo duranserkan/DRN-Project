@@ -1,3 +1,4 @@
+using DRN.Framework.Utils.Scope;
 using Sample.Application.Services.SampleIdentity;
 using Sample.Domain.SampleIdentity.ProfilePictures;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
@@ -30,8 +31,9 @@ public class ProfilePictureServiceTests
 
     [Theory]
     [DataMemberUnit(nameof(InvalidJpegPayloads))]
-    public async Task CreateProfilePictureAsync_Should_Reject_Invalid_Jpeg_Payload(byte[] payload)
+    public async Task CreateProfilePictureAsync_Should_Reject_Invalid_Jpeg_Payload(DrnTestContextUnit context, byte[] payload)
     {
+        ScopeContext.InitializeForTest(context);
         var repository = Substitute.For<IProfilePictureRepository>();
         repository.UpdateProfilePictureAsync(Arg.Any<ProfilePicture>(), Arg.Any<SampleUser>()).Returns(Task.CompletedTask);
         var service = new ProfilePictureService(repository);
@@ -42,12 +44,15 @@ public class ProfilePictureServiceTests
 
         await upload.Should().ThrowExactlyAsync<ValidationException>()
             .WithMessage("Profile picture must be a valid JPEG image.");
+        ScopeContext.Problem.Detail.Should().BeNull();
         await repository.DidNotReceive().UpdateProfilePictureAsync(Arg.Any<ProfilePicture>(), Arg.Any<SampleUser>());
     }
 
-    [Fact]
-    public async Task CreateProfilePictureAsync_Should_Reject_Payload_Over_MaxSize()
+    [Theory]
+    [DataInlineUnit]
+    public async Task CreateProfilePictureAsync_Should_Reject_Payload_Over_MaxSize(DrnTestContextUnit context)
     {
+        ScopeContext.InitializeForTest(context);
         var repository = Substitute.For<IProfilePictureRepository>();
         repository.UpdateProfilePictureAsync(Arg.Any<ProfilePicture>(), Arg.Any<SampleUser>()).Returns(Task.CompletedTask);
         var service = new ProfilePictureService(repository);
@@ -62,9 +67,11 @@ public class ProfilePictureServiceTests
         await repository.DidNotReceive().UpdateProfilePictureAsync(Arg.Any<ProfilePicture>(), Arg.Any<SampleUser>());
     }
 
-    [Fact]
-    public async Task CreateProfilePictureAsync_Should_Reject_Invalid_MaxSize()
+    [Theory]
+    [DataInlineUnit]
+    public async Task CreateProfilePictureAsync_Should_Reject_Invalid_MaxSize(DrnTestContextUnit context)
     {
+        ScopeContext.InitializeForTest(context);
         var repository = Substitute.For<IProfilePictureRepository>();
         repository.UpdateProfilePictureAsync(Arg.Any<ProfilePicture>(), Arg.Any<SampleUser>()).Returns(Task.CompletedTask);
         var service = new ProfilePictureService(repository);

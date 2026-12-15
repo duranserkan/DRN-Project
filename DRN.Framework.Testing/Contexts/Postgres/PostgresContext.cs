@@ -1,5 +1,6 @@
 using DRN.Framework.EntityFramework;
 using DRN.Framework.EntityFramework.Context;
+using DRN.Framework.SharedKernel;
 using DRN.Framework.SharedKernel.Extensions;
 using DRN.Framework.Testing.Extensions;
 using DRN.Framework.Utils.Configurations;
@@ -8,7 +9,6 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Testcontainers.PostgreSql;
-using ConfigurationException = DRN.Framework.SharedKernel.ConfigurationException;
 
 namespace DRN.Framework.Testing.Contexts.Postgres;
 
@@ -146,7 +146,7 @@ public class PostgresContext(DrnTestContext testContext)
         if (prototypeDbContextTypes.Length > 1)
         {
             var prototypeContextNames = string.Join(' ', prototypeDbContextTypes.Select(t => t.Name));
-            throw new ConfigurationException($"PrototypeModeUse count cannot be more than 1. Following DbContexts' use PrototypeMode: {prototypeContextNames}");
+            throw ExceptionFor.Configuration($"PrototypeModeUse count cannot be more than 1. Following DbContexts' use PrototypeMode: {prototypeContextNames}");
         }
     }
 }

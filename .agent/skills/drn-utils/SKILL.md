@@ -1,7 +1,7 @@
 ---
 name: drn-utils
 description: "DRN utilities for DI, configuration, scoped diagnostics, HTTP, Source-Known IDs, cancellation, and MFA."
-last-updated: 2026-12-13
+last-updated: 2026-12-15
 difficulty: intermediate
 ---
 
@@ -50,7 +50,7 @@ Set `NexusAppSettings:AppId` (0 to 127) and `AppInstanceId` (0 to 63) explicitly
 - Inject `IExternalRequest` for external endpoints or `IInternalRequest` for internal service traffic, injecting an optional `HttpMessageHandler` for test routing. Buffered converters dispose responses even on read failure. Dispose streaming wrappers after use.
 - Flurl exception logs sanitize URLs, capture Linkerd proxy headers, and record bounded UTF-8 error bodies. Call `AddLinkerdProxyDiagnostics(IScopedLog)` on explicitly handled responses when proxy diagnostics are needed.
 - Non-throwing `Try*` converters preserve readable HTTP statuses and payloads, capture processing failures separately, and propagate cancellation. `ThrowIfFailure()` rethrows a captured failure with its original stack. Check HTTP status explicitly and keep raw failure details out of public responses.
-- Use `ScopeContext` only inside Hosting requests or after `ScopeContext.InitializeForTest(...)`. Use injected services elsewhere. `ScopeContext.Problem` supplies public Problem Details defaults and `ExceptionFor`-matching throwing helpers while keeping diagnostics private. [Hosting error mapping](../drn-hosting/SKILL.md#error-responses)
+- Use `ScopeContext` in DRN requests or after `ScopeContext.InitializeForTest(...)`. Use injected services elsewhere. Prefer [ScopeProblem helpers](../drn-sharedkernel/SKILL.md#choosing-an-exception) for request failures. `ScopeContext.Problem` holds shared public defaults. [HTTP mapping](../drn-hosting/SKILL.md#error-responses)
 
 ## Scoped Cancellation
 

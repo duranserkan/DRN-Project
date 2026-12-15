@@ -161,7 +161,7 @@ public static class DbContextConventions
         // The base AttributeUsage already prevents duplicates. This also rejects derived types that opt back into AllowMultiple.
         var duplicate = attributes.GroupBy(attribute => attribute.GetType()).FirstOrDefault(group => group.Count() > 1);
         if (duplicate is not null)
-            throw new ConfigurationException(
+            throw ExceptionFor.Configuration(
                 $"{contextType.FullName} applies {duplicate.Key.FullName} more than once. Apply each NpgsqlDbContextOptionsAttribute type at most once per context.");
 
         return attributes;

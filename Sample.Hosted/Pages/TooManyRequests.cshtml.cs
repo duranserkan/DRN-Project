@@ -9,6 +9,8 @@ public class TooManyRequestsModel : TooManyRequestsPageModel
     public string WaitText { get; private set; } = "Wait one minute";
     public string DetailText { get; private set; } = "before trying again.";
     public string ReturnLabel { get; private set; } = "Return to page";
+    public bool ShowReturnLink => !string.IsNullOrEmpty(ReturnPath) &&
+                                  !string.Equals(SourcePage, Get.Page.Root.HomeAnonymous, StringComparison.OrdinalIgnoreCase);
 
     protected override void OnInitialize()
     {

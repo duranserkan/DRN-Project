@@ -96,7 +96,7 @@ public class ViteManifest(IWebHostEnvironment environment) : IViteManifest
                 }
                 catch (Exception e)
                 {
-                    throw new ConfigurationException($"Failed to parse Vite manifest at {manifestFile}", e);
+                    throw ExceptionFor.Configuration($"Failed to parse Vite manifest at {manifestFile}", e);
                 }
 
             Volatile.Write(ref _manifestCache, cache.ToFrozenDictionary());
@@ -157,10 +157,10 @@ public class ViteManifest(IWebHostEnvironment environment) : IViteManifest
             var deployedPath = value.BrotliOnly ? sidecarPath : originalPath;
 
             if (!File.Exists(deployedPath))
-                throw new ConfigurationException($"Vite manifest at {manifestFile} references missing file: {deployedFile} (resolved path: {deployedPath})");
+                throw ExceptionFor.Configuration($"Vite manifest at {manifestFile} references missing file: {deployedFile} (resolved path: {deployedPath})");
 
             if (value.Hash is not { Length: 44 } || !Convert.TryFromBase64String(value.Hash, digest, out var written) || written != digest.Length)
-                throw new ConfigurationException($"Vite manifest at {manifestFile} requires a base64 SHA-256 hash for {value.File}. Configure the frontend build to hash the uncompressed bytes and regenerate the manifest.");
+                throw ExceptionFor.Configuration($"Vite manifest at {manifestFile} requires a base64 SHA-256 hash for {value.File}. Configure the frontend build to hash the uncompressed bytes and regenerate the manifest.");
 
             cache[key] = value.WithOutputDirectory(outputDir, value.BrotliOnly || File.Exists(sidecarPath));
         }
@@ -173,7 +173,7 @@ public class ViteManifest(IWebHostEnvironment environment) : IViteManifest
             }
             catch (ArgumentException e)
             {
-                throw new ConfigurationException($"Vite manifest at {manifestFile} references file outside its output directory: {file}", e);
+                throw ExceptionFor.Configuration($"Vite manifest at {manifestFile} references file outside its output directory: {file}", e);
             }
         }
     }

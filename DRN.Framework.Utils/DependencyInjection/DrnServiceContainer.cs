@@ -129,7 +129,7 @@ public class DrnServiceContainer
                 // ignored
             }
 
-            return configObject ?? throw new ConfigurationException($"ConfigKey: {configKey} is not configured");
+            return configObject ?? throw ExceptionFor.Configuration($"ConfigKey: {configKey} is not configured");
         }
         catch (TargetInvocationException e)
         {

@@ -4,6 +4,7 @@ using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
 using DRN.Framework.Hosting.Utils.Vite;
+using DRN.Framework.Utils.Scope;
 using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Hosting;
@@ -18,6 +19,8 @@ namespace DRN.Test.Integration.Tests.Sample.Pages;
 
 public class ErrorPageTests
 {
+    private readonly record struct ErrorPageCase(string Path, HttpStatusCode Status, string ExpectedMessage);
+
     private const string SensitiveMessage = "private-error-probe-password";
 
     [Theory]
@@ -107,13 +110,13 @@ public class ErrorPageTests
         bootstrap.Path.Should().NotBeNullOrEmpty();
         var stylesheetPath = pathBase + bootstrap.BrowserPath;
 
-        foreach (var (path, status, message) in new[]
+        foreach (var (path, status, message) in new ErrorPageCase[]
                  {
-                     ("/BadRequest", HttpStatusCode.BadRequest, "Bad request"),
-                     ("/AccessDenied", HttpStatusCode.Forbidden, "You do not have permission"),
-                     ("/NotFound", HttpStatusCode.NotFound, "Page not found"),
-                     ("/TooManyRequests", HttpStatusCode.TooManyRequests, "Too many attempts"),
-                     ("/SomethingWentWrong", HttpStatusCode.InternalServerError, "Please try again later")
+                     new("/BadRequest", HttpStatusCode.BadRequest, "Bad request"),
+                     new("/AccessDenied", HttpStatusCode.Forbidden, "You do not have permission"),
+                     new("/NotFound", HttpStatusCode.NotFound, "Page not found"),
+                     new("/TooManyRequests", HttpStatusCode.TooManyRequests, "Too many attempts"),
+                     new("/SomethingWentWrong", HttpStatusCode.InternalServerError, "Please try again later")
                  })
         {
             using var response = await client.GetAsync(pathBase + path + "?ReturnUrl=https://untrusted.example/&message=" + SensitiveMessage);
@@ -205,6 +208,7 @@ public class ErrorPageTests
         tooManyRequests.Headers.Location.Should().BeNull();
         tooManyRequests.Headers.CacheControl!.NoStore.Should().BeTrue();
         (await tooManyRequests.Content.ReadAsStringAsync()).Should().Contain("Too many attempts")
+            .And.NotContain("Return to page").And.NotContain("aria-current=\"page\"")
             .And.Contain("aria-label=\"Request reference\">error-page-test-reference</code>")
             .And.Contain($"href=\"{expectedHomePath}\"");
 
@@ -371,9 +375,9 @@ public class ErrorPageTests
             if (probe == "throw")
                 throw new InvalidOperationException(SensitiveMessage);
             if (probe == "throw404")
-                throw new NotFoundException(SensitiveMessage);
+                ScopeContext.Problem.NotFound(SensitiveMessage);
             if (probe == "throw400")
-                throw new ValidationException(SensitiveMessage);
+                ScopeContext.Problem.Validation(SensitiveMessage);
             if (probe == "forbid403")
             {
                 context.HttpContext.TraceIdentifier = "denied-request-reference";

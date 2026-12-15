@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.DependencyInjection.Attributes;
+using DRN.Framework.Utils.Scope;
 using Microsoft.AspNetCore.Identity;
 using Sample.Domain.SampleIdentity.Users;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
@@ -29,8 +30,14 @@ public class UserProfileService(UserManager<SampleUser> userManager, IUserProfil
         return await repository.UpdateUserProfileAsync(editModel.ToUserProfileModel(), user);
     }
 
-    private async Task<SampleUser> GetUserAsync(ClaimsPrincipal principal) =>
-        await userManager.GetUserAsync(principal) ?? throw ExceptionFor.NotFound("User not found");
+    private async Task<SampleUser> GetUserAsync(ClaimsPrincipal principal)
+    {
+        var user = await userManager.GetUserAsync(principal);
+        if (user == null)
+            ScopeContext.Problem.NotFound("User not found");
+
+        return user;
+    }
 }
 
 public class UserProfileEditModel

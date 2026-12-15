@@ -1,7 +1,7 @@
 ---
 name: drn-sharedkernel
 description: "DRN domain primitives, Source-Known identity and time, repository and service contracts, pagination, exceptions, and attributes."
-last-updated: 2026-12-13
+last-updated: 2026-12-15
 difficulty: intermediate
 ---
 
@@ -54,7 +54,15 @@ Configure the epoch and minimum UTC through `SourceKnownGenerationTime.Initializ
 
 ## Exceptions, JSON, And Paths
 
-- Create semantic exceptions through `ExceptionFor` factories. Custom subclasses inherit status, and direct `DrnException` subclasses default to 500. [Hosting error handling](../drn-hosting/SKILL.md#error-responses)
+### Choosing An Exception
+
+- In a DRN request, prefer the throwing helpers on `ScopeContext.Problem` (`ScopeProblem` in `DRN.Framework.Utils.Scope`). Call `ScopeContext.Problem.NotFound("Order missing")` directly. The helper throws immediately and leaves public defaults unchanged. Set only client-safe fields explicitly. [Request scope](../drn-utils/SKILL.md#http-and-ambient-context)
+- Use `throw ExceptionFor.NotFound("Order missing")` in SharedKernel, startup, workers, repositories and other code that can run outside a request. Use the factory when an exception value is needed for a throw expression, diagnostic `Data`, or a faulted task. Avoid direct construction of built-in DRN exceptions. Keep lower layers independent of ambient request state.
+- Choose `Configuration` (500) for invalid server settings, registrations and mappings. Use `Validation` (400) for invalid submitted data. Preserve argument checks, cancellation, disposal, operational failures and provider-specific exceptions when their native behavior matters. Check callers, catch filters and tests before changing a type.
+- Keep inner exceptions, categories and diagnostic data private. Preserve intentional HTTP results, authentication challenges, aborts and form errors. Custom subclasses inherit status. Direct `DrnException` subclasses default to 500. [Hosting error handling](../drn-hosting/SKILL.md#error-responses)
+
+### JSON And Paths
+
 - `JsonConventions.DefaultOptions` uses camelCase, string enums, trailing commas and max depth 32. It writes `long` values as numbers within JavaScript's safe integer range and strings outside it. Conversion errors omit the submitted input.
 - Use `GetPathWithinDirectory()` to reject parent traversal and symbolic links. It accepts missing child paths while checking existing ancestors for symlinks. [Utils app data](../drn-utils/SKILL.md#registration-and-configuration)
 

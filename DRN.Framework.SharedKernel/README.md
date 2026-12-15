@@ -174,6 +174,8 @@ Entity and aggregate base constructors accept an optional internal `long id = 0`
 
 `IAppId` requires `static abstract byte AppId { get; }` in the range `0..127`. Define an attribute for the domain and apply it to each eligible concrete entity with its enum member. The attribute accepts a byte-backed enum and forwards the value to `EntityTypeAttribute<TApp>(byte)`.
 
+`EntityTypeRegistry.Register` and `GetEntityTypeId(Type)` throw `ConfigurationException` for a missing entity attribute or two types sharing an `(EntityType, AppId)` pair. Invalid submitted IDs still raise `ValidationException` during validation.
+
 | Partition | `AppId` and `Value` | Attribute example |
 |---|---|---|
 | `DefaultApp` | 0 | `[UserEntityType(UserEntityTypes.User)]` in the QuickStart |
@@ -625,6 +627,8 @@ if (result.Info.HasNext)
 ## Exceptions
 
 `ExceptionFor` creates `DrnException` subclasses with `Status` and `Category`. DRN Hosting's `HttpScopeMiddleware` maps the status to an HTTP response and aborts invalid status values. SharedKernel alone does not handle HTTP requests.
+
+In a DRN request, prefer [`ScopeContext.Problem` throwing helpers](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/README.md#scope--ambient-context-scopecontext) when available. Use `ExceptionFor` in scope-independent code and when you need the exception object. Choose `Configuration` for invalid server setup and `Validation` for invalid input.
 
 | Factory Method | Exception Type | HTTP Status |
 |---------------|----------------|-------------|

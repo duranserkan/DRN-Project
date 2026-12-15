@@ -30,9 +30,9 @@ public class PaginationUtils(ISourceKnownEntityIdUtils utils) : IPaginationUtils
             var lastEntityId = utils.Parse(request.PageCursor.LastId);
 
             if (!firstEntityId.Valid)
-                throw new ValidationException($"Invalid PaginationRequest.PageCursor.FirstId: {request.PageCursor.FirstId}");
+                throw ExceptionFor.Validation($"Invalid PaginationRequest.PageCursor.FirstId: {request.PageCursor.FirstId}");
             if (!lastEntityId.Valid)
-                throw new ValidationException($"Invalid PaginationRequest.PageCursor.LastId: {request.PageCursor.LastId}");
+                throw ExceptionFor.Validation($"Invalid PaginationRequest.PageCursor.LastId: {request.PageCursor.LastId}");
 
             filteredQuery = FilterQueryByCursor(query, firstEntityId, lastEntityId, navigationDirection, sortDirection);
         }

@@ -89,6 +89,7 @@ VCS preflight: inspect branch, dirty state, and base. Create a branch, commit, p
 Per PBI:
 
 1. Read target code and established patterns.
+   For failures, use the profile's exception guidance. Check where a request scope exists and whether the caller needs an exception object. Use the matching shared helper and preserve native contracts.
 2. Implement the smallest complete unit.
    Choose named structs or classes where possible and [minimize allocations](../skills/basic-agentic-development/SKILL.md#allocations-and-stable-lookups) before introducing tuples or anonymous objects.
 3. Apply Clean Code and repository conventions. Resolve findings in source. Follow the [exception approval rule](../../AGENTS.md#convention-exceptions) before applying any deviation.

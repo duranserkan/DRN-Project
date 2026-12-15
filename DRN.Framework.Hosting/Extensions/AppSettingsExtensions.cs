@@ -23,7 +23,7 @@ public static class AppSettingsExtensions
 
         var name = settings.GetAppSpecificName(purpose);
         if (string.IsNullOrWhiteSpace(name))
-            throw new ConfigurationException("GetAppSpecificName must return a nonblank cookie name.");
+            throw ExceptionFor.Configuration("GetAppSpecificName must return a nonblank cookie name.");
 
         // Hash the entire name so distinct Unicode application names retain their own cookies.
         return HttpToken.IsValid(name) ? name : $"_{purpose}.{name.Hash(HashAlgorithm.Sha256, ByteEncoding.Hex)}";
