@@ -1,3 +1,4 @@
+using DRN.Framework.SharedKernel;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Swashbuckle.AspNetCore.SwaggerUI;
@@ -22,5 +23,5 @@ internal static class OpenApiDocumentEndpoints
     private static string GetDocumentPath(LinkGenerator links, DrnProgramSwaggerOptions options, PathString pathBase) =>
         links.GetPathByName(DocumentEndpointName,
             new { documentName = options.OpenApiInfo.Version, extension = "json" }, pathBase: pathBase)
-        ?? throw new InvalidOperationException("Cannot generate the configured OpenAPI document URL.");
+        ?? throw ExceptionFor.Configuration("Cannot generate the configured OpenAPI document URL.");
 }

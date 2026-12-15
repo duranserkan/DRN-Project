@@ -66,13 +66,13 @@ public sealed class AppSettings : IAppSettings, IDisposable
             : AppConstants.EntryAssemblyName;
 
         Features = Get<DrnAppFeatures>(nameof(DrnAppFeatures)) ?? new DrnAppFeatures();
-        Features.ValidateDataAnnotationsThrowIfInvalid();
+        Features.ValidateConfiguration();
 
         Localization = Get<DrnLocalizationSettings>(nameof(DrnLocalizationSettings)) ?? new DrnLocalizationSettings();
-        Localization.ValidateDataAnnotationsThrowIfInvalid();
+        Localization.ValidateConfiguration();
 
         DevelopmentSettings = Get<DrnDevelopmentSettings>(nameof(DrnDevelopmentSettings)) ?? new DrnDevelopmentSettings();
-        DevelopmentSettings.ValidateDataAnnotationsThrowIfInvalid();
+        DevelopmentSettings.ValidateConfiguration();
 
         if (string.IsNullOrWhiteSpace(configuration["NexusAppSettings:AppId"]))
             throw ExceptionFor.Configuration("NexusAppSettings:AppId must be explicitly configured, including when using AppId 0.");
@@ -82,7 +82,7 @@ public sealed class AppSettings : IAppSettings, IDisposable
         NexusAppSettings = Get<NexusAppSettings>(nameof(NexusAppSettings)) ?? new NexusAppSettings();
         try
         {
-            NexusAppSettings.ValidateDataAnnotationsThrowIfInvalid();
+            NexusAppSettings.ValidateConfiguration();
             ThrowIfLegacyNexusMacKeysConfigured();
             ThrowIfInvalidSeedKeyConfigured();
             var securitySettings = new AppSecuritySettings(Features);

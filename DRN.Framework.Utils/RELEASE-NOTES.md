@@ -5,6 +5,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 ### Breaking Changes
 
 - Requires .NET 11.
+- **Settings validation.** Catch `ConfigurationException` for invalid annotations on app settings, registered configuration and diagnostic options. This includes invalid Nexus identifiers and rate limits. Direct calls to `ValidateDataAnnotationsThrowIfInvalid()` still throw `ValidationException` for invalid input.
 - **Authenticator secrets.** `UnprotectAuthenticatorKey` now throws `CryptographicException` for unprefixed plaintext keys. Re-enroll users with existing plaintext authenticator keys before upgrading. `TotpUtils` rejects Base32 keys shorter than 16 decoded bytes. Use at least 128 bits of random key material.
 - **Scoped users.** JSON serialization omits raw claim groups and `ClaimsByType`. Diagnostics retain `Id`, redact names and email addresses including those in user summaries, and skip raw principals, identities, claims, `AmrClaim` and `RoleClaim`. Select the individual public fields your client needs.
 - **Diagnostic output.** SharedKernel checks classification at compile time. Scoped logs redact explicitly classified data and limit capture size. Classify or omit sensitive values in dynamic keys, free text and HTTP bodies. Runtime capture does not infer sensitivity from names.

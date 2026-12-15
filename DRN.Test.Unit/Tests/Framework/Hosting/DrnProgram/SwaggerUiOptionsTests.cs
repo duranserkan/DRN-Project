@@ -8,6 +8,18 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.DrnProgram;
 
 public class SwaggerUiOptionsTests
 {
+    [Fact]
+    public void Missing_OpenApi_Document_Route_Should_Report_A_Configuration_Error()
+    {
+        var services = new ServiceCollection().AddLogging().AddRouting();
+        using var provider = services.BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = provider };
+
+        Action resolve = () => OpenApiDocumentEndpoints.GetDocumentUrl(http, new DrnProgramSwaggerOptions());
+
+        resolve.Should().ThrowExactly<ConfigurationException>().WithMessage("*configured OpenAPI document URL*");
+    }
+
     [Theory]
     [DataInlineUnit(true)]
     [DataInlineUnit(false)]

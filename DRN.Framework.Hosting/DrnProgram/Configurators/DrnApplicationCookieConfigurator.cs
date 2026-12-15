@@ -83,11 +83,12 @@ internal static class DrnApplicationCookieConfigurator
                 context.Request.PathBase.HasValue ||
                 !string.IsNullOrEmpty(cookie.Domain) ||
                 cookie.Path is not (null or "" or "/") ||
-                options is { Secure: false } or { Path: not "/" } ||
-                !string.IsNullOrEmpty(options?.Domain) ||
                 key.StartsWith("__Host-", StringComparison.OrdinalIgnoreCase) ||
                 key.StartsWith("__Secure-", StringComparison.OrdinalIgnoreCase))
                 return key;
+
+            if (options is { Secure: false } or { Path: not "/" } || !string.IsNullOrEmpty(options?.Domain))
+                throw ExceptionFor.Configuration("Configure the cookie path, domain and secure policy on the scheme before issuing a __Host- cookie.");
 
             var cached = _cachedPrefixedName;
             if (cached != null && string.Equals(cached.OriginalName, key, StringComparison.Ordinal))
@@ -150,7 +151,7 @@ internal static class DrnApplicationCookieConfigurator
         static void Validate(string option, PathString actual, PathString discovered, PathString final)
         {
             if (discovered.HasValue && ReferenceEquals(actual.Value, discovered.Value) && discovered != final)
-                throw new ConfigurationException($"Inferred {option} '{discovered}' no longer identifies a unique GET page. Set {option} in ConfigureApplicationCookie.");
+                throw ExceptionFor.Configuration($"Inferred {option} '{discovered}' no longer identifies a unique GET page. Set {option} in ConfigureApplicationCookie.");
         }
     }
 }

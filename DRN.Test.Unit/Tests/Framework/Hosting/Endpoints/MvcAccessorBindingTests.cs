@@ -58,10 +58,10 @@ public class MvcAccessorBindingTests
         Bind(nameof(AccessorProbeController.MultipleAsync), []).RouteEndpoints.Should().HaveCount(2);
         actions.Should().NotContain(action => action.MethodInfo.Name == nameof(AccessorProbeController.DisabledAsync));
         Action bindExcluded = () => Bind(nameof(AccessorProbeController.DisabledAsync), []);
-        bindExcluded.Should().Throw<ValidationException>().WithMessage("*NonAction*");
+        bindExcluded.Should().Throw<ConfigurationException>().WithMessage("*NonAction*");
         actions.Should().NotContain(action => action.MethodInfo.Name == nameof(AccessorProbeController.RemovedByConventionAsync));
         Action bindRemoved = () => Bind(nameof(AccessorProbeController.RemovedByConventionAsync), []);
-        bindRemoved.Should().Throw<ValidationException>().WithMessage("*RemovedByConventionAsync*not discovered*");
+        bindRemoved.Should().Throw<ConfigurationException>().WithMessage("*RemovedByConventionAsync*not discovered*");
 
         ApiEndpoint Bind(string method, Type[] parameters)
         {
@@ -105,7 +105,7 @@ public class MvcAccessorBindingTests
         {
             actions.Should().BeEmpty();
             Action bind = () => endpoint.SetEndPoint(source);
-            bind.Should().Throw<ValidationException>().WithMessage("*Status.Status*application part*");
+            bind.Should().Throw<ConfigurationException>().WithMessage("*Status.Status*application part*");
         }
     }
 

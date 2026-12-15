@@ -1,6 +1,7 @@
 using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.DrnProgram.Configurators;
+using DRN.Framework.SharedKernel;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -77,7 +78,7 @@ public static class DrnIdentityRegistration
             {
                 var name = options.Tokens.AuthenticatorTokenProvider;
                 if (name != TokenOptions.DefaultAuthenticatorProvider && options.Tokens.ProviderMap.ContainsKey(name))
-                    throw new InvalidOperationException("The authenticator provider name is already in use.");
+                    throw ExceptionFor.Configuration("The authenticator provider name is already in use.");
                 var provider = new TokenProviderDescriptor(typeof(DrnAuthenticatorTokenProvider<TUser>));
                 options.Tokens.ProviderMap[TokenOptions.DefaultAuthenticatorProvider] = provider;
                 options.Tokens.ProviderMap[name] = provider;

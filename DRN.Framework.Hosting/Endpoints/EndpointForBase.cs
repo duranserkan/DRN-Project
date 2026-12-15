@@ -123,7 +123,7 @@ public class ApiEndpoint
                        action.MethodInfo.GetParameters().Select(parameter => parameter.ParameterType).SequenceEqual(_parameterTypes!);
             }).ToArray();
         if (routeEndpoints is not { Length: > 0 })
-            throw new ValidationException($"Endpoint '{EndpointKey}' was not discovered. Check the controller's application part, action name and NonAction exclusions.");
+            throw ExceptionFor.Configuration($"Endpoint '{EndpointKey}' was not discovered. Check the controller's application part, action name and NonAction exclusions.");
         RouteEndpoints = routeEndpoints;
         RoutePatterns = RouteEndpoints.Select(route => route.RoutePattern.RawText!).Where(x => !string.IsNullOrWhiteSpace(x)).ToArray();
         RoutePattern = RoutePatterns.FirstOrDefault();

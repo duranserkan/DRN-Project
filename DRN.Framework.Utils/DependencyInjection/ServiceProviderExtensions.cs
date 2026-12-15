@@ -62,7 +62,7 @@ public static class ServiceProviderExtensions
             // TODO: Generate equivalent DataAnnotations validation for known configuration types to avoid reflective member lookup.
             var config = serviceProvider.GetRequiredService(attribute.ImplementationType);
             if (ca.ValidateAnnotations)
-                config.ValidateDataAnnotationsThrowIfInvalid(
+                config.ValidateConfiguration(
                     $"Startup Validation for {attribute.ImplementationType.FullName} triggered by {nameof(ConfigAttribute)}.{nameof(ConfigAttribute.ValidateAnnotations)}");
             return true;
         }

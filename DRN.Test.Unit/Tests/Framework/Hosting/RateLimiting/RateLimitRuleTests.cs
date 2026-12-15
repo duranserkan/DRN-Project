@@ -109,7 +109,7 @@ public class RateLimitRuleTests
     {
         var createSettings = () => CreateRateLimitSettings(new DrnRateLimitOptions { IdentityPermitLimit = permitLimit });
 
-        createSettings.Should().Throw<ValidationException>().WithMessage($"*{nameof(DrnRateLimitOptions.IdentityPermitLimit)}*");
+        createSettings.Should().Throw<ConfigurationException>().WithMessage($"*{nameof(DrnRateLimitOptions.IdentityPermitLimit)}*");
     }
 
     [Theory]
@@ -168,7 +168,7 @@ public class RateLimitRuleTests
             ClientErrorWindowSeconds = windowSeconds
         });
 
-        createSettings.Should().Throw<ValidationException>().WithMessage($"*{setting}*");
+        createSettings.Should().Throw<ConfigurationException>().WithMessage($"*{setting}*");
     }
 
     [Fact]
@@ -807,7 +807,7 @@ public class RateLimitRuleTests
 
         Action act = () => provider.GetRequiredService<RateLimitRuleRegistry>();
 
-        act.Should().Throw<InvalidOperationException>()
+        act.Should().Throw<ConfigurationException>()
             .WithMessage("*PolicyName*non-empty*");
     }
 

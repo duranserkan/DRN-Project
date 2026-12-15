@@ -44,6 +44,7 @@ public class DrnProgramBaseCompositionTests
         first.Should().NotBeSameAs(second);
         first.ReplaceLoggerFactory.Should().BeFalse();
         first.RemoveLoggerFactoryFilter.Should().BeFalse();
+        first.ShutdownOnDispose.Should().BeTrue();
         second.ReplaceLoggerFactory.Should().BeFalse();
         second.RemoveLoggerFactoryFilter.Should().BeFalse();
 
@@ -119,6 +120,36 @@ public class DrnProgramBaseCompositionTests
         {
             LoggingProbeProgram.CurrentState.Value = null;
         }
+    }
+
+    [Fact]
+    public async Task Host_Logging_Should_Defer_Configuration_And_Shut_Down_Its_Isolated_Factory()
+    {
+        using var configuration = new ConfigurationManager();
+        configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Environment"] = "Development",
+            ["NexusAppSettings:AppId"] = "0",
+            ["NexusAppSettings:AppInstanceId"] = "0",
+            ["NLog:throwConfigExceptions"] = "true",
+            ["NLog:targets:probe:type"] = "NonExistentTarget"
+        });
+        using var settings = new AppSettings(configuration);
+        var (_, builder) = await DrnProgramBase<DirectLoggingProbeProgram>.CreateApplicationBuilder(
+            [], settings, new ScopedLog(settings));
+        HostingDrnProgram.DisposeUnbuiltBuilder(builder);
+
+        configuration["NLog:targets:probe:type"] = "Null";
+        var services = new ServiceCollection();
+        services.AddLogging(logging => DrnNLogConfigurator.ConfigureLoggingBuilder(settings, logging, "NLog",
+            DrnNLogConfigurator.CreateDefaultOptions()));
+        NLog.LogFactory factory;
+        await using (var provider = services.BuildServiceProvider())
+        {
+            factory = provider.GetServices<ILoggerProvider>().OfType<NLog.Extensions.Logging.NLogLoggerProvider>().Single().LogFactory;
+            factory.Configuration.Should().NotBeNull();
+        }
+        factory.Configuration.Should().BeNull();
     }
 
     [Fact]
@@ -304,7 +335,7 @@ public class DrnProgramBaseCompositionTests
     }
 
     [Fact]
-    public async Task Production_Host_Cookie_Manager_Should_Skip_Prefix_When_Per_Call_CookieOptions_Violate_Preconditions()
+    public async Task Production_Host_Cookie_Manager_Should_Reject_Incompatible_Per_Call_Overrides()
     {
         var host = Substitute.For<IHostEnvironment>();
         host.EnvironmentName.Returns(Environments.Production);
@@ -327,14 +358,11 @@ public class DrnProgramBaseCompositionTests
         {
             var http = new DefaultHttpContext();
             http.Request.Scheme = "https";
-            manager.AppendResponseCookie(http, "DirectCookie", "val", violating);
-            var appended = SetCookieHeaderValue.Parse(http.Response.Headers.SetCookie.Single()!);
-            appended.Name.Value.Should().Be("DirectCookie");
-
-            http.Response.Headers.Remove(HeaderNames.SetCookie);
-            manager.DeleteCookie(http, "DirectCookie", violating);
-            var deleted = SetCookieHeaderValue.Parse(http.Response.Headers.SetCookie.Single()!);
-            deleted.Name.Value.Should().Be("DirectCookie");
+            Action append = () => manager.AppendResponseCookie(http, "DirectCookie", "val", violating);
+            Action delete = () => manager.DeleteCookie(http, "DirectCookie", violating);
+            append.Should().Throw<ConfigurationException>().WithMessage("*__Host-*");
+            delete.Should().Throw<ConfigurationException>().WithMessage("*__Host-*");
+            http.Response.Headers.SetCookie.Should().BeEmpty();
         }
     }
 
@@ -376,6 +404,18 @@ public class DrnProgramBaseCompositionTests
             settings.GetCookieName("CookieConsent"), settings.GetCookieName("Culture"));
         names.Should().OnlyHaveUniqueItems();
         names.Should().AllSatisfy(name => name.Should().MatchRegex("^[A-Za-z0-9_.-]+$"));
+    }
+
+    [Fact]
+    public void Identity_Should_Reject_An_Authenticator_Provider_Name_Already_In_Use()
+    {
+        var services = new ServiceCollection();
+        services.AddDrnIdentityApiEndpoints<IdentityUser>(options =>
+            options.Tokens.AuthenticatorTokenProvider = TokenOptions.DefaultEmailProvider);
+        using var provider = services.BuildServiceProvider();
+
+        Action resolve = () => _ = provider.GetRequiredService<IOptions<IdentityOptions>>().Value;
+        resolve.Should().ThrowExactly<ConfigurationException>().WithMessage("*authenticator provider name*");
     }
 
     [Fact]
@@ -561,23 +601,17 @@ public class DrnProgramBaseCompositionTests
         });
         var probe = new ProgramActionsProbe();
         probe.ReleaseAll();
-        try
-        {
-            Func<Task> run = () => ProgramActionsTestProgram.CreateApplicationAsync(
-                ["--Environment=Development"], settings, Substitute.For<IScopedLog>(), builder =>
-                {
-                    probe.ConfigureBuilder(builder);
-                    builder.Services.AddSingleton<IDrnStartupCheck, FailingStartupCheck>();
-                });
+        var check = new FailingStartupCheck();
+        Func<Task> run = () => ProgramActionsTestProgram.CreateApplicationAsync(
+            ["--Environment=Development"], settings, Substitute.For<IScopedLog>(), builder =>
+            {
+                probe.ConfigureBuilder(builder);
+                builder.Services.AddSingleton<IDrnStartupCheck>(_ => check);
+            });
 
-            await run.Should().ThrowAsync<ConfigurationException>().WithMessage("Custom startup check failed.");
-            probe.Events.Should().Contain("services:end").And.NotContain("hook:2:start");
-        }
-        finally
-        {
-            if (probe.Application != null)
-                await probe.Application.DisposeAsync();
-        }
+        await run.Should().ThrowAsync<ConfigurationException>().WithMessage("Custom startup check failed.");
+        probe.Events.Should().Contain("services:end").And.NotContain("hook:2:start");
+        check.Disposed.Should().BeTrue();
     }
 
     [Fact]
@@ -857,10 +891,17 @@ public class DrnProgramBaseCompositionTests
         }
     }
 
-    private sealed class FailingStartupCheck : IDrnStartupCheck
+    private sealed class FailingStartupCheck : IDrnStartupCheck, IAsyncDisposable
     {
+        internal bool Disposed { get; private set; }
         public Task ValidateAsync(CancellationToken cancellationToken = default) =>
             throw ExceptionFor.Configuration("Custom startup check failed.");
+
+        public ValueTask DisposeAsync()
+        {
+            Disposed = true;
+            return ValueTask.CompletedTask;
+        }
     }
 
     // These programs expose isolated options hooks; neither starts an application or serves as a test host.

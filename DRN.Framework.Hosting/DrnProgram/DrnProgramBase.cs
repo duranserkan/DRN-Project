@@ -260,20 +260,29 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
             DisposeUnbuiltBuilder(applicationBuilder, initialContentRootProvider, initialWebRootProvider, suppressExceptions: true);
             throw;
         }
-        program.ConfigureApplication(application, appSettings);
-        await (actions?.ApplicationBuiltAsync(program, application, appSettings, scopeLog) ?? Task.CompletedTask);
+        try
+        {
+            program.ConfigureApplication(application, appSettings);
+            await (actions?.ApplicationBuiltAsync(program, application, appSettings, scopeLog) ?? Task.CompletedTask);
 
-        var requestPipelineSummary = application.GetRequestPipelineSummary();
-        if (appSettings.IsDevelopmentEnvironment) //todo send application summaries to nexus for auditing, implement application dependency summary as well
-            scopeLog.Add(nameof(RequestPipelineSummary), requestPipelineSummary);
+            var requestPipelineSummary = application.GetRequestPipelineSummary();
+            if (appSettings.IsDevelopmentEnvironment)
+                scopeLog.Add(nameof(RequestPipelineSummary), requestPipelineSummary);
 
-        program.ValidateEndpoints(application, appSettings);
-        await program.ValidateServicesAsync(application, scopeLog);
-        foreach (var check in application.Services.GetServices<IDrnStartupCheck>())
-            await check.ValidateAsync(application.Lifetime.ApplicationStopping);
-        await (actions?.ApplicationValidatedAsync(program, application, appSettings, scopeLog) ?? Task.CompletedTask);
+            program.ValidateEndpoints(application, appSettings);
+            await program.ValidateServicesAsync(application, scopeLog);
+            foreach (var check in application.Services.GetServices<IDrnStartupCheck>())
+                await check.ValidateAsync(application.Lifetime.ApplicationStopping);
+            await (actions?.ApplicationValidatedAsync(program, application, appSettings, scopeLog) ?? Task.CompletedTask);
 
-        return application;
+            return application;
+        }
+        catch
+        {
+            try { await application.DisposeAsync().ConfigureAwait(false); }
+            catch { /* Preserve the original startup exception. */ }
+            throw;
+        }
     }
 
     internal readonly record struct ApplicationSetup(TProgram Program, WebApplicationBuilder Builder);

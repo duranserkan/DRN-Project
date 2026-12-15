@@ -152,8 +152,8 @@ public class UrlHelperEndpointTests
         {
             Action path = () => url.Endpoint(endpoint, values);
             Action uri = () => generator.GetUriByEndpoint(http, endpoint, values);
-            path.Should().Throw<InvalidOperationException>().WithMessage("*shares its MVC address*explicitly named routing*");
-            uri.Should().Throw<InvalidOperationException>().WithMessage("*shares its MVC address*explicitly named routing*");
+            path.Should().Throw<ConfigurationException>().WithMessage("*shares its MVC address*explicitly named routing*");
+            uri.Should().Throw<ConfigurationException>().WithMessage("*shares its MVC address*explicitly named routing*");
         }
         else
         {
@@ -200,7 +200,7 @@ public class UrlHelperEndpointTests
 
         Action generate = () => url.Endpoint(endpoint);
 
-        generate.Should().Throw<InvalidOperationException>().WithMessage("*no initialized MVC action metadata*");
+        generate.Should().Throw<ConfigurationException>().WithMessage("*no initialized MVC action metadata*");
         url.DidNotReceive().Action(Arg.Any<UrlActionContext>());
     }
 
@@ -214,7 +214,7 @@ public class UrlHelperEndpointTests
 
         Action generate = () => url.Endpoint(endpoint);
 
-        generate.Should().Throw<InvalidOperationException>().WithMessage("*multiple MVC actions*");
+        generate.Should().Throw<ConfigurationException>().WithMessage("*multiple MVC actions*");
     }
 
     [Fact]

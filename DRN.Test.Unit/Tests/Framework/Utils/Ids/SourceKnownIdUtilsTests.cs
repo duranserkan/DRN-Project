@@ -146,10 +146,10 @@ public class SourceKnownIdUtilsTests
     }
 
     [Theory]
-    [DataInlineUnit((byte)128, (byte)1)]
-    [DataInlineUnit((byte)1, (byte)64)]
+    [DataInlineUnit((byte)128, (byte)1, nameof(NexusAppSettings.AppId))]
+    [DataInlineUnit((byte)1, (byte)64, nameof(NexusAppSettings.AppInstanceId))]
     public void Constructor_With_Invalid_AppId_Or_AppInstanceId_In_Settings_Should_Throw(
-        DrnTestContextUnit context, byte appId, byte appInstanceId)
+        DrnTestContextUnit context, byte appId, byte appInstanceId, string invalidSetting)
     {
         var invalidSettings = new
         {
@@ -162,7 +162,7 @@ public class SourceKnownIdUtilsTests
 
         context.AddToConfiguration(invalidSettings);
         var act = () => context.GetRequiredService<ISourceKnownIdUtils>();
-        act.Should().Throw<ValidationException>();
+        act.Should().ThrowExactly<ConfigurationException>().WithMessage($"*{invalidSetting}*");
     }
 
     [Theory]

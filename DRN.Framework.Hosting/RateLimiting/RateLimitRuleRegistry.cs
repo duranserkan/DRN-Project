@@ -1,3 +1,5 @@
+using DRN.Framework.SharedKernel;
+
 namespace DRN.Framework.Hosting.RateLimiting;
 
 /// <summary>
@@ -68,7 +70,7 @@ public class RateLimitRuleRegistry
         if (policyName == null || !string.IsNullOrWhiteSpace(policyName))
             return;
 
-        throw new InvalidOperationException(
+        throw ExceptionFor.Configuration(
             $"{rule.GetType().FullName} rate limit rule {nameof(IRateLimitRule.PolicyName)} must be null or a non-empty value.");
     }
 

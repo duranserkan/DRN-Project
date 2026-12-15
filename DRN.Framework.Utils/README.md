@@ -363,6 +363,8 @@ public class RootSettings { public string Environment { get; set; } = string.Emp
 
 `[Config]` defaults to annotation validation, binding non-public properties, and rejecting unknown configuration keys. `[ConfigRoot]` binds the root and disables unknown-key rejection. Startup annotation validation runs through `ValidateServicesAddedByAttributesAsync()`.
 
+Annotation failures in `AppSettings`, registered configuration and `DiagnosticSanitizer` options throw `ConfigurationException`. These include invalid Nexus identifiers and rate limits. Native configuration binding and options validation retain their own exception types.
+
 ### Configuration Sources
 
 DRN Hosting's `AddDrnSettings` loads configuration in this order, with later sources taking precedence. `AddDrnUtils()` alone does not load these sources:
@@ -746,7 +748,7 @@ await response.Payload!.CopyToAsync(destination);
 
 `ScopeContext` provides ambient access to request-scoped data after a DRN Hosting request scope has been initialized. Use injected services during startup, in background work, and outside request scopes.
 
-Throwing helpers and `ExceptionFor` factories produce the same DRN exceptions. Hosting infers standard problem types from their status: NotFound -> 404, Conflict -> 409. Routine failures need no Type assignment. Set only safe public fields that add context. Assigning Type does not change status. See [Hosting defaults and overrides](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Hosting/README.md#api-failure-responses).
+Prefer `ScopeContext.Problem` helpers to throw during a DRN request. Use `ExceptionFor` in scope-independent code or when you need an exception object. Both produce the same DRN exceptions. Hosting infers standard problem types from status. Leave `Type` unset for routine failures. Assigning it does not change status. See [Hosting defaults and overrides](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Hosting/README.md#api-failure-responses).
 
 Set public defaults on `ScopeContext.Problem` for `Type`, `Title`, `Detail`, `Instance` and `Extensions`. Hosting fills only missing values and keeps control of the status, request ID and validation errors. Exception messages and logs stay private. Concurrent operations in a request share these defaults.
 
@@ -968,8 +970,7 @@ The stream helpers default to a 10 MiB limit and throw `ValidationException` whe
 
 ### Programmatic Validation
 
-Extensions for programmatic validation using `System.ComponentModel.DataAnnotations`.
-*   **Contextual**: Integrates with `DRN.Framework.SharedKernel.ValidationException` for standardized error reporting across layers.
+`ValidateDataAnnotations()` returns the validation result. For ordinary input, `ValidateDataAnnotationsThrowIfInvalid()` raises `DRN.Framework.SharedKernel.ValidationException` with an optional message prefix. [Settings validation](#configuration-attributes-config) raises `ConfigurationException`.
 
 ### Entity Creation-Date Filters (`IEntityDateTimeUtils`)
 
@@ -1043,6 +1044,7 @@ Use the same `NumberBuildDirection` and residue-bit settings for packing and par
 Reusable validators live under `DRN.Framework.Utils.Validators`.
 
 ```csharp
+using DRN.Framework.Utils.Scope;
 using DRN.Framework.Utils.Validators;
 
 var validation = await JpegValidator.ValidateAsync(requestStream, maxLength: 1024 * 1024);
@@ -1054,7 +1056,7 @@ if (!validation.IsValid)
         JpegValidationErrorReason.InvalidMaxLength => "Profile picture maximum size must be zero or greater.",
         _ => "Profile picture must be a valid JPEG image."
     };
-    throw ExceptionFor.Validation(message);
+    ScopeContext.Problem.Validation(message);
 }
 
 var imageBytes = validation.ImageData;

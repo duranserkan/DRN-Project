@@ -1,3 +1,4 @@
+using DRN.Framework.SharedKernel;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Routing;
 
@@ -10,14 +11,14 @@ internal static class EndpointActionMetadata
         ArgumentNullException.ThrowIfNull(endpoint);
         var actions = endpoint.ActionDescriptor;
         if (actions is not { Length: > 0 })
-            throw new InvalidOperationException($"Endpoint '{endpoint.EndpointName}' has no initialized MVC action metadata.");
+            throw ExceptionFor.Configuration($"Endpoint '{endpoint.EndpointName}' has no initialized MVC action metadata.");
         if (endpoint.HasAmbiguousActionAddress)
-            throw new InvalidOperationException($"Endpoint '{endpoint.EndpointName}' shares its MVC address with another action. Use distinct controller/action names or areas, or explicitly named routing.");
+            throw ExceptionFor.Configuration($"Endpoint '{endpoint.EndpointName}' shares its MVC address with another action. Use distinct controller/action names or areas, or explicitly named routing.");
         var action = actions[0];
         var area = Area(action);
         if (actions.Any(candidate => candidate.ActionName != action.ActionName ||
                                      candidate.ControllerName != action.ControllerName || Area(candidate) != area))
-            throw new InvalidOperationException($"Endpoint '{endpoint.EndpointName}' identifies multiple MVC actions.");
+            throw ExceptionFor.Configuration($"Endpoint '{endpoint.EndpointName}' identifies multiple MVC actions.");
         // Copy caller values and bind the destination area, including the empty non-area destination.
         return (action, new RouteValueDictionary(values) { ["area"] = area });
     }

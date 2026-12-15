@@ -254,14 +254,14 @@ public class AppSettingsTests
     [Theory]
     [DataInlineUnit((byte)128, (byte)21)]
     [DataInlineUnit((byte)61, (byte)64)]
-    public void AppSettings_Should_Throw_Validation_Exception_For_Invalid_Nexus_Identifiers(byte appId, byte appInstanceId)
+    public void AppSettings_Should_Throw_Configuration_Exception_For_Invalid_Nexus_Identifiers(byte appId, byte appInstanceId)
     {
         var custom = GetCustomSettings(appId, appInstanceId);
         var configuration = new ConfigurationBuilder()
             .AddObjectToJsonConfiguration(new { Environment = "Development" })
             .AddObjectToJsonConfiguration(custom).Build();
         var action = () => new AppSettings(configuration);
-        action.Should().ThrowExactly<ValidationException>();
+        action.Should().ThrowExactly<ConfigurationException>();
     }
 
     [SuppressMessage("Performance", "CA1859", Justification = "The anonymous configuration object cannot be named in a return type.")]
