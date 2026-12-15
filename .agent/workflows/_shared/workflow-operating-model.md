@@ -19,7 +19,7 @@ All workflows operate under scrutiny:
 1. Back every action, diff, tool call, command proposal, and recommendation with repository evidence and clear rationale. Use execution evidence only when authorized. Otherwise use static verification and report "not run per repo rule."
 2. Unverified claims or context must be explicitly tagged as `[ASSUMPTION - unverified]`.
 3. Never bypass verification, safety gates, or approval records under any circumstances.
-4. Apply the [convention exception rule](../../../AGENTS.md#convention-exceptions) in every route. Autonomous progression and general apply approval cannot authorize a downgrade, relaxed enforcement, or deviation without the user's explicit allowance for that change.
+4. Apply the [convention exception rule](../../../AGENTS.md#convention-exceptions) in every route. Autonomous progression and general apply approval never expand standing approval or replace required user confirmation.
 
 ## Repository Extension Gate
 

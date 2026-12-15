@@ -70,7 +70,7 @@ dotnet run --project DRN.Test.Integration/DRN.Test.Integration.csproj
 Sample and Nexus require unique, confirmed email (phone opt-in) and protect MFA secrets via `AddDrnEntityFrameworkStores<TContext>()`. Users set their first password by emailed code after confirmation. In Sample, first MFA sign-in by `Identity:InitialSystemAdminEmail` grants `SystemAdmin` once per DB. Mailpit SMTP/UI ports: Sample 6025/6825, Nexus 7025/7825.
 
 - Respect `.editorconfig` (`utf-8`, `lf`, final newline, trim trailing whitespace, `dotnet_style_namespace_match_folder = true`, `IDE0130`/`IDE0028`/`IDE0037` warnings) and `Directory.Build.props` (`TreatWarningsAsErrors=true`, `EnforceCodeStyleInBuild=true`).
-- Downgrades, weaker enforcement, and convention exceptions require [explicit user approval](../AGENTS.md#convention-exceptions).
+- Apply the [convention exception rule](../AGENTS.md#convention-exceptions) to deviations, enforcement changes and downgrades.
 - DI/config: use DRN attributes, not manual duplicates (`overview-drn-framework`, `drn-utils`).
 - `DRN.Framework.SharedKernel/CONVENTIONS.md` owns DDD layers, multipart org aliases, optional modules, and root namespaces. Infer context destinations from the owner folder.
 - Identity/contracts: require explicit `NexusAppSettings:AppId` and `AppInstanceId` everywhere (`0` is valid). Use Source-Known IDs for domain entities. `SampleUser` and `NexusUser` keep Identity's generated GUID strings. Email addresses are login names and cannot be new account IDs. Contract DTOs derive from `Dto` and map via `SourceKnownEntity.ToDto()`. Public HTTP endpoints use `*Request`/`*Response` with `Guid` IDs, never `Dto` or entities (`drn-sharedkernel`, `drn-utils`).

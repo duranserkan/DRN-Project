@@ -247,10 +247,24 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
 
 internal abstract class IssuedCookie
 {
+    protected static EqualityComparer<ClaimsIdentity> IdentityComparer { get; } = EqualityComparer<ClaimsIdentity>.Create(
+        MatchesIdentity, static identity => HashCode.Combine(identity.AuthenticationType, identity.NameClaimType, identity.RoleClaimType));
+
     internal abstract ClaimsPrincipal Original { get; }
     internal AuthenticationTicket? SlidingRenewal { get; set; }
     internal bool ExplicitWrite { get; set; }
     internal abstract Task<bool> ValidateAsync(HttpContext http, ClaimsPrincipal principal);
+
+    private static bool MatchesIdentity(ClaimsIdentity? issued, ClaimsIdentity? current)
+    {
+        if (issued == null || current == null) return issued == current;
+        if (issued.AuthenticationType != current.AuthenticationType || issued.NameClaimType != current.NameClaimType ||
+            issued.RoleClaimType != current.RoleClaimType || !Equals(issued.BootstrapContext, current.BootstrapContext))
+            return false;
+
+        return issued.Claims.SequenceEqual(current.Claims, MfaClaimPreservation.ClaimComparer) &&
+               MatchesIdentity(issued.Actor, current.Actor);
+    }
 }
 
 internal sealed class IssuedCookie<TUser> : IssuedCookie where TUser : class
@@ -309,25 +323,5 @@ internal sealed class IssuedCookie<TUser> : IssuedCookie where TUser : class
     }
 
     private bool HasChanged(ClaimsPrincipal principal) =>
-        !ReferenceEquals(_original, principal) || !MatchesInOrder(Original.Identities, principal.Identities, MatchesIdentity);
-
-    private static bool MatchesInOrder<T>(IEnumerable<T> issued, IEnumerable<T> current, Func<T, T, bool> matches)
-    {
-        using var original = issued.GetEnumerator();
-        using var candidate = current.GetEnumerator();
-        while (candidate.MoveNext())
-            if (!original.MoveNext() || !matches(original.Current, candidate.Current)) return false;
-
-        return !original.MoveNext();
-    }
-
-    private static bool MatchesIdentity(ClaimsIdentity issued, ClaimsIdentity current)
-    {
-        if (issued.AuthenticationType != current.AuthenticationType || issued.NameClaimType != current.NameClaimType ||
-            issued.RoleClaimType != current.RoleClaimType || !Equals(issued.BootstrapContext, current.BootstrapContext))
-            return false;
-
-        if (!MatchesInOrder(issued.Claims, current.Claims, MfaClaimPreservation.MatchesClaim)) return false;
-        return issued.Actor == null ? current.Actor == null : current.Actor != null && MatchesIdentity(issued.Actor, current.Actor);
-    }
+        !ReferenceEquals(_original, principal) || !Original.Identities.SequenceEqual(principal.Identities, IdentityComparer);
 }

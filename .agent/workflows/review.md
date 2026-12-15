@@ -53,7 +53,7 @@ For classification and logging changes, check [identifier traceability](../../AG
 
 For exception changes, check the profile's helper conventions and trace both request and standalone callers. Verify catch behavior, status and public details. Flag server configuration errors reported as client input failures.
 
-Verify [explicit approval for downgrades and convention exceptions](../skills/basic-code-review/SKILL.md#diagnostic-suppressions) before returning a passing verdict.
+Verify the [approval basis for downgrades, enforcement changes and convention exceptions](../skills/basic-code-review/SKILL.md#diagnostic-suppressions) before returning a passing verdict.
 
 For changed CLI inputs, apply the [path and child-process checks](../skills/basic-security-checklist/SKILL.md#cli-paths-and-child-process-arguments). For input-controlled redirects, apply the [destination checks](../skills/basic-security-checklist/SKILL.md#redirect-destinations). Review test setup against [fixture constraints](../skills/basic-code-review/SKILL.md#test-coverage-expectations) before accepting coverage claims.
 

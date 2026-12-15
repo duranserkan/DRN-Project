@@ -1,7 +1,7 @@
 ---
 name: basic-code-review
 description: Use when reviewing code changes, pull requests, staged diffs, or self-reviewing work for security, correctness, clarity, simplicity, performance, breaking changes, and missing verification.
-last-updated: 2026-12-14
+last-updated: 2026-12-15
 difficulty: intermediate
 ---
 
@@ -52,9 +52,13 @@ Resolve contradictions with TRIZ first. Then evaluate every change in order:
 
 ## Diagnostic Suppressions
 
-Check that changes respect the repository's `.editorconfig` and compiler/style enforcement settings (`TreatWarningsAsErrors`, `EnforceCodeStyleInBuild`, `IDE*`/`CA*`, and linter rules). Check [explicit user approval](../../../AGENTS.md#convention-exceptions) for any proposed downgrade, weaker enforcement, or convention deviation. Report a missing or out-of-scope approval as a blocking finding. Check `.editorconfig`, build settings, severity overrides, exclusions and source suppressions as well as the code.
+Check that changes respect the repository's `.editorconfig` and compiler/style enforcement settings (`TreatWarningsAsErrors`, `EnforceCodeStyleInBuild`, `IDE*`/`CA*`, and linter rules). Inspect build settings, severity overrides, exclusions and source suppressions as well as the code.
+
+Verify and record the [approval basis](../../../AGENTS.md#convention-exceptions) for each deviation, enforcement change or downgrade. Accept standing approval only when repository evidence meets all its conditions. Otherwise require explicit approval for the specific change. Report missing or out-of-scope approval as a blocking finding.
 
 For an approved suppression, prefer an attribute on the narrowest applicable member. In C#, use `[SuppressMessage]` with the exact rule ID and a concrete `Justification`. Use the containing method for local-variable diagnostics. Use `#pragma warning disable` only when attributes cannot suppress the diagnostic at the required location. Explain why and restore it immediately afterward. Preserve instance getters used by reflection and interface dispatch coverage.
+
+Apply the [tradeoff guidance](../basic-agentic-development/SKILL.md#evaluating-tradeoffs) to both fixes and exceptions. Check whether the fix addresses the cause. For every exception, verify the TRIZ analysis considered a conforming solution that meets both requirements. Check any remaining conflict against the Priority Stack. Block exceptions that skip TRIZ or violate the priority order, even with explicit approval.
 
 ## UI Accessibility
 

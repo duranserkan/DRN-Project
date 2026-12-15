@@ -1,7 +1,7 @@
 ---
 name: basic-agentic-development
 description: Use when planning, implementing, refactoring, or verifying work under repository autonomy and execution rules.
-last-updated: 2026-12-14
+last-updated: 2026-12-15
 difficulty: basic
 ---
 
@@ -70,6 +70,12 @@ These tiers do not override workflow, command, or VCS gates.
 - Respect the repository's `.editorconfig` and build-time style or warning enforcement (`TreatWarningsAsErrors`, `EnforceCodeStyleInBuild`, `IDE*`/`CA*`, and frontend linter configs). Fix violations instead of weakening enforcement or adding unapproved suppressions.
 - **No Unapproved Helper Scripts**: Ad-hoc helper scripts or code are prohibited under the sync safety contract. For non-sync tasks, first provide purpose, full content, exact commands, and risks. Obtain explicit approval before writing or executing them.
 
+#### Evaluating Tradeoffs
+
+- Use TRIZ before proposing a fix or [convention exception](../../../AGENTS.md#convention-exceptions). Name the conflicting requirements and the ideal outcome. Seek a conforming solution that satisfies both. Compare alternatives against the same constraints.
+- If a conflict remains, apply the [Priority Stack](../../../AGENTS.md#priority-stack). State what improves, what gets worse and what evidence supports the choice. Avoid changes that only improve a metric or silence a diagnostic.
+- For every exception, record why conforming options fall short and which priority decides any remaining conflict. Never trade a higher priority for a lower one.
+
 #### Refactoring for Clarity
 
 - Name meaningful compound or repeated conditions and coherent operations, especially in UI rendering. Keep simple checks inline. Use ordinary branches when nested expressions obscure intent.
@@ -77,7 +83,7 @@ These tiers do not override workflow, command, or VCS gates.
 - Extend an existing owner first. Generalize only for demonstrated reuse or a clear ownership benefit. Keep policy with its caller and remove superseded paths. Similar syntax alone does not justify an abstraction.
 - Put decisions on the owning model or module. Use properties for cheap state checks and methods for arguments or generated values. Resolve and validate generated content together to avoid duplicate calls.
 - Preserve short-circuiting, null handling, evaluation count, captured state, callback identity, and mutation/disposal order. Move helpers outside closures only when they do not need local state.
-- Fix the underlying finding. Get [explicit approval for exceptions](../../../AGENTS.md#convention-exceptions) before using the [suppression guidance](../basic-code-review/SKILL.md#diagnostic-suppressions).
+- Fix the underlying finding. Check [standing approval](../../../AGENTS.md#convention-exceptions) before using the [suppression guidance](../basic-code-review/SKILL.md#diagnostic-suppressions). Ask first if coverage is unclear or absent.
 
 #### Allocations And Stable Lookups
 

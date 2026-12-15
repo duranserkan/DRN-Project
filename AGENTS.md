@@ -95,9 +95,9 @@ Use verified account evidence. Keep diagnostic visibility independent of public 
 
 ### Convention exceptions
 
-Fix the underlying issue and keep enforcement enabled. Obtain explicit user approval before downgrading a dependency or tool, weakening an enforcement rule, or introducing, importing, or extending a convention exception. This includes temporary warning downgrades, suppressions, exclusions, baselines, and code that departs from a convention even when no diagnostic fires.
+Fix the cause first. For every exception, use TRIZ first, then the [Priority Stack](#priority-stack) for unresolved conflicts. The user grants standing approval only for narrow exceptions, including local suppressions, when repository evidence shows safety, correctness and a compelling advantage over conforming alternatives.
 
-Identify the rule or version, affected scope, reason, and conforming alternative. Record what the user explicitly allowed and keep the change within that scope. A general request to sync, migrate, or make a build pass does not authorize an exception. Continue independent conforming work while an exception is pending.
+Record the rule, scope, alternatives, resolution, evidence and approval basis in the review or handoff. Ask first for other exceptions, tool or dependency downgrades, broader enforcement changes or uncertainty. Reassess imported or extended exceptions even without diagnostics. Keep other gates and continue independent conforming work.
 
 ## Lessons Learned
 

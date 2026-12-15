@@ -10,6 +10,8 @@ namespace DRN.Test.Unit.Tests.Framework.Utils.Auth.MFA;
 
 public class IdentityMfaSecretProtectorTests
 {
+    private const string RotationSeed = "WQ4NQf!kB7sXUS28GrHk!Km9yLVqwP64JstdR_8U1s9cuZ6jNYw0bn3QKx2x8H";
+
     private static AppSecuritySettings CreateSecuritySettings(string seed = "UnitTestMfaSecretProtectorSeed_1234567890!Aa") =>
         new(new DrnAppFeatures { SeedKey = seed });
 
@@ -35,10 +37,14 @@ public class IdentityMfaSecretProtectorTests
         readPlaintext.Should().Throw<CryptographicException>();
     }
 
-    [Fact]
-    public void Protected_Value_Checks_Should_Not_Allocate_After_Warmup()
+    [Theory]
+    [DataInlineUnit((string?)null)]
+    [DataInlineUnit("0123456789abcdef0123456789abcdef")]
+    public void Protected_Value_Checks_Should_Not_Allocate_After_Warmup(string? keyId)
     {
-        using var protector = new DrnIdentityMfaSecretProtector(CreateSecuritySettings());
+        var features = new DrnAppFeatures { ActiveMfaKeyId = keyId };
+        if (keyId != null) features.MfaProtectionKeys.Add(keyId, RotationSeed);
+        using var protector = new DrnIdentityMfaSecretProtector(CreateSecuritySettings(), features);
         var key = protector.ProtectAuthenticatorKey("user", "secret");
         var code = protector.ProtectRecoveryCodes("user", ["one"])[0];
         protector.IsProtectedAuthenticatorKey(key).Should().BeTrue();
@@ -83,14 +89,13 @@ public class IdentityMfaSecretProtectorTests
     [Fact]
     public void Rotation_Should_Read_Retained_Versions_And_Reject_Retired_Keys()
     {
-        const string first = "WQ4NQf!kB7sXUS28GrHk!Km9yLVqwP64JstdR_8U1s9cuZ6jNYw0bn3QKx2x8H";
         const string second = "6QAP6sj2Kr3Wz!tSE3W0hG347_-b3TJmPqF8mw0JZTK05wVPGvLQq3Y2jabMTm";
         var seedSettings = CreateSecuritySettings();
         using var legacy = new DrnIdentityMfaSecretProtector(seedSettings);
         using var original = new DrnIdentityMfaSecretProtector(seedSettings,
-            new DrnAppFeatures { ActiveMfaKeyId = "first", MfaProtectionKeys = new() { ["first"] = first } });
+            new DrnAppFeatures { ActiveMfaKeyId = "first", MfaProtectionKeys = new() { ["first"] = RotationSeed } });
         using var rotated = new DrnIdentityMfaSecretProtector(seedSettings,
-            new DrnAppFeatures { ActiveMfaKeyId = "second", MfaProtectionKeys = new() { ["first"] = first, ["second"] = second } });
+            new DrnAppFeatures { ActiveMfaKeyId = "second", MfaProtectionKeys = new() { ["first"] = RotationSeed, ["second"] = second } });
         using var retired = new DrnIdentityMfaSecretProtector(seedSettings,
             new DrnAppFeatures { ActiveMfaKeyId = "second", MfaProtectionKeys = new() { ["second"] = second } });
         var legacyKey = legacy.ProtectAuthenticatorKey("user", "legacy-secret");
@@ -98,6 +103,12 @@ public class IdentityMfaSecretProtectorTests
         var key = original.ProtectAuthenticatorKey("user", "secret");
         var codes = original.ProtectRecoveryCodes("user", ["one"]).ToArray();
         rotated.UnprotectAuthenticatorKey("user", key).Should().Be("secret");
+        rotated.IsProtectedRecoveryCode(codes[0]).Should().BeTrue();
+        rotated.IsProtectedAuthenticatorKey("ae2::payload").Should().BeFalse();
+        rotated.IsProtectedAuthenticatorKey("ae2:first").Should().BeFalse();
+        rotated.IsProtectedAuthenticatorKey("ae2:First:payload").Should().BeFalse();
+        rotated.IsProtectedAuthenticatorKey("ae2:first-extra:payload").Should().BeFalse();
+        retired.IsProtectedAuthenticatorKey(key).Should().BeFalse();
         rotated.FindMatchingRecoveryCodeIndex("user", codes, "one").Should().Be(0);
         rotated.ProtectAuthenticatorKey("user", "secret").Should().StartWith("ae2:second:");
         retired.IsProtectedRecoveryCode(codes[0]).Should().BeFalse();

@@ -112,7 +112,7 @@ For `auto`, plan each unit as one coherent commit per modified Git root.
 
 Check [published package reuse](./_shared/sync-shared.md#reuse-published-packages) before proposing source copies. Include the selected package version and affected callers in the preview.
 
-If adopting a source change would downgrade the target, weaken enforcement, or depart from a target convention, use a conforming adaptation or obtain [explicit user approval for that exception](../../AGENTS.md#convention-exceptions).
+If adopting a source change would downgrade the target, weaken enforcement, or depart from a target convention, prefer a conforming adaptation. Reassess each remaining exception under the [target's approval rule](../../AGENTS.md#convention-exceptions). Source approval does not transfer.
 
 On initial planning, persist the bound pair, scope, and ordered units with run status `planned`. Before first-unit processing, transition `planned` to `syncing`, including on resume. Already `syncing` runs retain that state. This does not authorize target mutation.
 

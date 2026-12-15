@@ -26,6 +26,9 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
 {
     private const string ProtectedKeyPrefix = "ae1:";
     private const string RecoveryHashPrefix = "mac1:";
+    private const string VersionedKeyPrefix = "ae2:";
+    private const string VersionedRecoveryPrefix = "mac2:";
+    private const int MaxKeyIdLength = 32;
     private const int NonceSize = 12;
     private const int TagSize = 16;
     private const int RecoveryMacSize = SecretKey32.KeyLength;
@@ -34,8 +37,8 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
 
     private sealed class KeyVersion(IAppSecuritySettings settings, string id) : IDisposable
     {
-        internal string AuthenticatorPrefix { get; } = id.Length == 0 ? ProtectedKeyPrefix : $"ae2:{id}:";
-        internal string RecoveryPrefix { get; } = id.Length == 0 ? RecoveryHashPrefix : $"mac2:{id}:";
+        internal string AuthenticatorPrefix { get; } = id.Length == 0 ? ProtectedKeyPrefix : $"{VersionedKeyPrefix}{id}:";
+        internal string RecoveryPrefix { get; } = id.Length == 0 ? RecoveryHashPrefix : $"{VersionedRecoveryPrefix}{id}:";
         internal Lazy<AesGcm> Cipher { get; } = new(() => settings.CreateAesGcm(Context(AuthenticatorKeyContext, id)));
         internal Lazy<SecretKey32> Mac { get; } = new(() => DeriveRecoveryCodeKey(settings, Context(RecoveryCodeKeyContext, id)));
 
@@ -63,6 +66,7 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
     }
 
     private readonly Dictionary<string, KeyVersion> _versions = [with(StringComparer.Ordinal)];
+    private readonly Dictionary<string, KeyVersion>.AlternateLookup<ReadOnlySpan<char>> _versionsById;
     private readonly KeyVersion _active;
     private readonly Lock _disposeLock = new();
     private int _disposed;
@@ -80,13 +84,14 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
         _versions.Add("", new KeyVersion(securitySettings, ""));
         foreach (var (id, seed) in features.MfaProtectionKeys)
         {
-            if (id.Length is < 1 or > 32 || !id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+            if (id.Length is < 1 or > MaxKeyIdLength || !id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
                 throw ExceptionFor.Configuration("Use 1 to 32 ASCII letters, digits, hyphens or underscores for each MFA key ID.");
             _versions.Add(id, new KeyVersion(PrivateSettings(seed), id));
         }
         if (!_versions.TryGetValue(features.ActiveMfaKeyId ?? "", out var active))
             throw ExceptionFor.Configuration("ActiveMfaKeyId must name an entry in MfaProtectionKeys.");
         _active = active;
+        _versionsById = _versions.GetAlternateLookup<ReadOnlySpan<char>>();
     }
 
     private static AppSecuritySettings PrivateSettings(string seed)
@@ -100,27 +105,24 @@ public sealed class DrnIdentityMfaSecretProtector : IIdentityMfaSecretProtector,
 
     public bool IsProtectedAuthenticatorKey(string? storedValue) => storedValue != null && FindAuthenticatorVersion(storedValue) != null;
 
-    private KeyVersion? FindAuthenticatorVersion(string storedValue)
-    {
-        using var versions = _versions.Values.GetEnumerator();
-        while (versions.MoveNext())
-        {
-            var version = versions.Current;
-            if (storedValue.StartsWith(version.AuthenticatorPrefix, StringComparison.Ordinal)) return version;
-        }
+    private KeyVersion? FindAuthenticatorVersion(string storedValue) =>
+        FindVersion(storedValue, ProtectedKeyPrefix, VersionedKeyPrefix);
 
-        return null;
+    private KeyVersion? FindVersion(string storedValue, string legacyPrefix, string versionedPrefix)
+    {
+        if (storedValue.StartsWith(legacyPrefix, StringComparison.Ordinal)) return _versions[""];
+        if (!storedValue.StartsWith(versionedPrefix, StringComparison.Ordinal)) return null;
+
+        var remainder = storedValue.AsSpan(versionedPrefix.Length);
+        var separator = remainder[..Math.Min(remainder.Length, MaxKeyIdLength + 1)].IndexOf(':');
+        if (separator <= 0) return null;
+
+        return _versionsById.TryGetValue(remainder[..separator], out var version) ? version : null;
     }
 
-    public bool IsProtectedRecoveryCode(string? storedValue)
-    {
-        if (storedValue == null) return false;
-        using var versions = _versions.Values.GetEnumerator();
-        while (versions.MoveNext())
-            if (IsRecoveryMac(storedValue, versions.Current.RecoveryPrefix)) return true;
-
-        return false;
-    }
+    public bool IsProtectedRecoveryCode(string? storedValue) =>
+        storedValue != null && FindVersion(storedValue, RecoveryHashPrefix, VersionedRecoveryPrefix) is { } version &&
+        IsRecoveryMac(storedValue, version.RecoveryPrefix);
 
     private static bool IsRecoveryMac(string? value, string prefix) =>
         value != null && value.Length == prefix.Length + Base64Url.GetEncodedLength(RecoveryMacSize) &&

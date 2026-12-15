@@ -1,7 +1,7 @@
 ---
 name: drn-roslyn
 description: "DRN Roslyn warnings, errors, .editorconfig severity controls, MSBuild convention inputs, code fixes, and IDE refactorings."
-last-updated: 2026-12-13
+last-updated: 2026-12-15
 difficulty: intermediate
 ---
 
@@ -14,7 +14,7 @@ Consumer guide for DRN Roslyn analyzers, generators, code fixes, IDE refactoring
 For changes to the tooling itself, follow the [analyzer and generator authoring guidance](references/authoring.md).
 
 - Packaged analyzer, code-fix, and generator assemblies target `net10.0` (Roslyn 5.12 APIs) for IDE host compatibility while runtime packages and apps target `net11.0`. Reload the IDE solution if tooling fails to load after an upgrade.
-- Respect the repository's `.editorconfig` and build enforcement (`TreatWarningsAsErrors`, `EnforceCodeStyleInBuild`). Never weaken severities or suppress rules without [explicit exception approval](../../../AGENTS.md#convention-exceptions).
+- Respect the repository's `.editorconfig` and build enforcement (`TreatWarningsAsErrors`, `EnforceCodeStyleInBuild`). Apply the [convention exception rule](../../../AGENTS.md#convention-exceptions) before lowering severities or suppressing rules.
 - Configure per-rule or category severities in `.editorconfig` under `[*.cs]`:
 
 ```ini

@@ -92,10 +92,8 @@ public static class MfaClaimPreservation
     private static List<ClaimsIdentity>? GetAuthenticatedIdentities(ClaimsPrincipal source)
     {
         List<ClaimsIdentity>? authenticated = null;
-        using var identities = source.Identities.GetEnumerator();
-        while (identities.MoveNext())
+        foreach (var identity in source.Identities)
         {
-            var identity = identities.Current;
             if (!identity.IsAuthenticated) continue;
             authenticated ??= [];
             authenticated.Add(identity);
@@ -104,18 +102,20 @@ public static class MfaClaimPreservation
         return authenticated;
     }
 
+    [SuppressMessage("SonarQube", "S3267", Justification = "A Find predicate would capture the timestamp and MFA configuration on each renewal.")]
     private static ClaimsIdentity? FindPairedCeremony(List<ClaimsIdentity> identities, Claim timestamp, MfaClaimConfig config)
     {
-        for (var i = 0; i < identities.Count; i++)
-            if (HasPairedEvidence(identities[i], timestamp, config)) return identities[i];
+        foreach (var identity in identities)
+            if (HasPairedEvidence(identity, timestamp, config)) return identity;
 
         return null;
     }
 
+    [SuppressMessage("SonarQube", "S3267", Justification = "The direct scan avoids capturing the MFA configuration in a Find predicate.")]
     private static ClaimsIdentity SelectFallbackCeremony(List<ClaimsIdentity> identities, MfaClaimConfig config)
     {
-        for (var i = 0; i < identities.Count; i++)
-            if (MfaPrincipal.HasMatchingClaim(identities[i].Claims, config)) return identities[i];
+        foreach (var identity in identities)
+            if (MfaPrincipal.HasMatchingClaim(identity.Claims, config)) return identity;
 
         return identities[0];
     }
@@ -125,15 +125,11 @@ public static class MfaClaimPreservation
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(config);
         List<Claim>? toRemove = null;
-        using (var claims = target.Claims.GetEnumerator())
+        foreach (var claim in target.Claims)
         {
-            while (claims.MoveNext())
-            {
-                var claim = claims.Current;
-                if (!IsCeremonyClaim(claim, config)) continue;
-                toRemove ??= [];
-                toRemove.Add(claim);
-            }
+            if (!IsCeremonyClaim(claim, config)) continue;
+            toRemove ??= [];
+            toRemove.Add(claim);
         }
 
         if (toRemove == null) return;
@@ -151,12 +147,11 @@ public static class MfaClaimPreservation
 
     private static void CopyMfaClaims(ClaimsIdentity identity, ClaimsIdentity target, MfaClaimConfig config)
     {
-        using var claims = identity.Claims.GetEnumerator();
-        while (claims.MoveNext())
+        foreach (var claim in identity.Claims)
         {
-            var claim = claims.Current;
-            if (IsTransferableMfaClaim(claim, config) && !HasEquivalentClaim(target, claim))
-                target.AddClaim(claim.Clone(target));
+            if (!IsTransferableMfaClaim(claim, config)) continue;
+            if (target.Claims.Contains(claim, ClaimComparer)) continue;
+            target.AddClaim(claim.Clone(target));
         }
     }
 
@@ -171,17 +166,14 @@ public static class MfaClaimPreservation
         return IsMethodClaim(claim);
     }
 
-    private static bool HasEquivalentClaim(ClaimsIdentity target, Claim claim)
+    internal static EqualityComparer<Claim> ClaimComparer { get; } = EqualityComparer<Claim>.Create(
+        MatchesClaim, static claim => HashCode.Combine(claim.Type, claim.Value, claim.Issuer));
+
+    private static bool MatchesClaim(Claim? left, Claim? right)
     {
-        using var existing = target.Claims.GetEnumerator();
-        while (existing.MoveNext())
-            if (MatchesClaim(existing.Current, claim)) return true;
-
-        return false;
+        if (left == null || right == null) return left == right;
+        return left.Type == right.Type && SameEvidence(left, right);
     }
-
-    internal static bool MatchesClaim(Claim left, Claim right) =>
-        left.Type == right.Type && SameEvidence(left, right);
 
     private static bool SameEvidence(Claim left, Claim right) =>
         left.Value == right.Value && left.ValueType == right.ValueType &&

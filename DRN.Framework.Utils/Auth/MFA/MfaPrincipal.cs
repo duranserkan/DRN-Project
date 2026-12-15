@@ -88,21 +88,23 @@ public static class MfaPrincipal
 
     internal static bool HasCompletionMarker(ClaimsPrincipal principal, MfaClaimConfig mfa)
     {
-        using var identities = principal.Identities.GetEnumerator();
-        while (identities.MoveNext())
+        foreach (var identity in principal.Identities)
         {
-            var identity = identities.Current;
-            if (identity.IsAuthenticated && HasMatchingClaim(identity.Claims, mfa)) return true;
+            if (!identity.IsAuthenticated) continue;
+            if (HasMatchingClaim(identity.Claims, mfa)) return true;
         }
 
         return false;
     }
 
+    // TODO: Evaluate ZLinq as a drop-in replacement for the claim and ceremony scans.
+    // Also try ZLinq.Simd where existing arrays or spans support vectorization without copying.
+    // Verify first-match order and short-circuiting. Compare allocations and throughput against the current loops.
+    [SuppressMessage("SonarQube", "S3267", Justification = "Calling Matches directly avoids creating a delegate bound to the MFA configuration for each claim scan.")]
     internal static bool HasMatchingClaim(IEnumerable<Claim> claims, MfaClaimConfig mfa)
     {
-        using var enumerator = claims.GetEnumerator();
-        while (enumerator.MoveNext())
-            if (mfa.Matches(enumerator.Current)) return true;
+        foreach (var claim in claims)
+            if (mfa.Matches(claim)) return true;
 
         return false;
     }
