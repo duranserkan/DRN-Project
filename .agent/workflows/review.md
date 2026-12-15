@@ -47,9 +47,11 @@ Never restore, build, run apps/tests/benchmarks/load tests. Route explicitly req
 
 Resolve contradictions with TRIZ, then apply Security -> Correctness -> Clarity -> Simplicity -> Performance with relevant lenses.
 
-Check rendering conditions and refactors against [basic-code-review](../skills/basic-code-review/SKILL.md#architecture-checks).
+Check rendering conditions, refactors, tuples, anonymous objects and avoidable allocations against [basic-code-review](../skills/basic-code-review/SKILL.md#architecture-checks). Identify a suitable named struct or class where possible.
 
 For classification and logging changes, check [identifier traceability](../../AGENTS.md#identifier-traceability). Report unjustified redaction and unverified account attribution alongside data leaks.
+
+For exception changes, check the profile's helper conventions and trace both request and standalone callers. Verify catch behavior, status and public details. Flag server configuration errors reported as client input failures.
 
 Verify [explicit approval for downgrades and convention exceptions](../skills/basic-code-review/SKILL.md#diagnostic-suppressions) before returning a passing verdict.
 

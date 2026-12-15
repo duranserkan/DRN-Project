@@ -79,7 +79,7 @@ public class EndpointCollectionLifecycleTests
 
         var missing = Helper(new DefaultEndpointDataSource(Array.Empty<Endpoint>()));
         Action initializeMissing = () => EndpointCatalog<FirstCatalogProgram>.SetEndpointDataSource(missing, FirstCatalog.EndpointCollection);
-        initializeMissing.Should().Throw<ValidationException>().WithMessage("*Read*not discovered*");
+        initializeMissing.Should().Throw<ConfigurationException>().WithMessage("*Read*not discovered*");
 
         var firstRoute = Route("/first/{id:guid}");
         var first = Helper(new DefaultEndpointDataSource(firstRoute));

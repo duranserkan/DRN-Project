@@ -82,14 +82,14 @@ public static class ConfigurationExtensions
         var envString = configuration[nameof(AppSettings.Environment)];
         if (string.IsNullOrWhiteSpace(envString))
         {
-            throw new ConfigurationException("Environment setting is missing. Please provide a valid Environment value (e.g. Development, Staging, Production) in appsettings.json or via environment variables.");
+            throw ExceptionFor.Configuration("Environment setting is missing. Please provide a valid Environment value (e.g. Development, Staging, Production) in appsettings.json or via environment variables.");
         }
 
         var validNamesArray = Enum.GetNames<AppEnvironment>().Where(n => n != nameof(AppEnvironment.NotDefined)).ToArray();
         if (!validNamesArray.Contains(envString, StringComparer.OrdinalIgnoreCase))
         {
             var validNames = string.Join(", ", validNamesArray);
-            throw new ConfigurationException($"Invalid Environment value: '{envString}'. Valid values are: {validNames}.");
+            throw ExceptionFor.Configuration($"Invalid Environment value: '{envString}'. Valid values are: {validNames}.");
         }
 
         return Enum.Parse<AppEnvironment>(envString, true);

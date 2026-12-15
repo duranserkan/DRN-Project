@@ -1,6 +1,8 @@
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Logging;
+using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth;
+using DRN.Framework.Utils.Auth.MFA;
 using static DRN.Test.Unit.Tests.Framework.Hosting.Identity.IdentityUnitTestSupport;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
@@ -275,6 +277,17 @@ public partial class IdentityControllersUnitTests
             Removed = true;
             return Task.FromResult(IdentityResult.Success);
         }
+    }
+
+    [Theory]
+    [DataInlineUnit]
+    public async Task Missing_Bearer_Scheme_Should_Not_Exempt_Custom_Hosts_From_Antiforgery(DrnTestContextUnit services)
+    {
+        services.ServiceCollection.AddLogging();
+        services.ServiceCollection.AddAuthentication().AddCookie("CustomCookie");
+        var http = new DefaultHttpContext { RequestServices = services };
+        http.Request.Headers.Authorization = "Bearer ignored";
+        (await IdentityMfaPolicy.UsesBearerAsync(http)).Should().BeFalse();
     }
 
     [Theory]
@@ -581,5 +594,128 @@ public partial class IdentityControllersUnitTests
         response.RecoveryCodesLeft.Should().Be(5);
         await users.DidNotReceive().SetTwoFactorEnabledAsync(Arg.Any<SampleUser>(), Arg.Any<bool>());
         log.Event.Should().BeNull();
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task ResetSetup_Should_Renew_Cookie_After_Stamp_Rotation_For_Both_Mandatory_Setup_And_Optional_Mfa(
+        DrnTestContextUnit services, bool mandatorySetup)
+    {
+        var (controller, user, users, store, signInManager, authService, properties) =
+            CreateResetSetupContext(services, mandatorySetup);
+        using var managedUsers = users;
+        var http = controller.HttpContext;
+        var preFlight = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id)], IdentityConstants.ApplicationScheme));
+        var renewed = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id)], IdentityConstants.ApplicationScheme));
+        signInManager.CreateUserPrincipalAsync(user).Returns(preFlight, renewed);
+
+        var result = await controller.TwoFactorAuth(new TwoFactorRequest { ResetSharedKey = true });
+
+        var response = result.Should().BeOfType<Ok<TwoFactorResponse>>().Which.Value!;
+        response.IsTwoFactorEnabled.Should().BeFalse();
+        response.SharedKey.Should().Be("NEWKEY123456");
+        await store.Received(1).SetAuthenticatorKeyAsync(user, "NEWKEY123456", Arg.Any<CancellationToken>());
+        await users.Received(1).SetTwoFactorEnabledAsync(user, false);
+        await authService.Received(1).SignInAsync(http, IdentityConstants.ApplicationScheme, renewed, properties);
+        MfaPrincipal.HasState(renewed, MfaClaimValues.MfaSetupRequired).Should().Be(mandatorySetup);
+    }
+
+    [Theory]
+    [DataInlineUnit("missing-setup-cookie")]
+    [DataInlineUnit("other-account")]
+    [DataInlineUnit("mismatched-pending-state")]
+    [DataInlineUnit("stale-stamp")]
+    [DataInlineUnit("invalid-pre-renewal")]
+    [DataInlineUnit("invalid-post-renewal")]
+    public async Task ResetSetup_Should_Audit_And_Return_InvalidToken_Before_Writing_When_Cookie_Or_Renewal_Is_Invalid(
+        DrnTestContextUnit services, string scenario)
+    {
+        var (controller, user, users, store, signInManager, authService, _) =
+            CreateResetSetupContext(services, mandatorySetup: true, scenario);
+        using var managedUsers = users;
+        var http = controller.HttpContext;
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        http.Features.Set<IScopedLog>(log);
+        var matching = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id)], IdentityConstants.ApplicationScheme));
+        var wrongUser = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "other-user")], IdentityConstants.ApplicationScheme));
+        signInManager.CreateUserPrincipalAsync(user).Returns(
+            scenario == "invalid-pre-renewal" ? wrongUser : matching,
+            wrongUser);
+
+        var result = await controller.TwoFactorAuth(new TwoFactorRequest { ResetSharedKey = true });
+
+        var errors = result.Should().BeOfType<ValidationProblem>().Which.ProblemDetails.Errors;
+        errors.Should().ContainKey("InvalidToken").And.NotContainKey("InvalidTwoFactorCode");
+        log.Event.Should().Be(new ScopeEvent(HostingLogEvents.IdentityFactorChanged, "failed", "authenticator_setup_reset_write_failed"));
+        var expectedWrites = scenario == "invalid-post-renewal" ? 1 : 0;
+        await store.Received(expectedWrites).SetAuthenticatorKeyAsync(user, Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await users.Received(expectedWrites).SetTwoFactorEnabledAsync(user, false);
+        await authService.DidNotReceiveWithAnyArgs().SignInAsync(default!, default, default!, default);
+    }
+
+    [Theory]
+    [DataInlineUnit("missing-setup-cookie")]
+    [DataInlineUnit("mismatched-pending-state")]
+    public async Task GetOrCreateAuthenticatorKeyAsync_Should_Reject_Missing_Or_Mismatched_Setup_Cookie_Before_Rotating_Key(
+        DrnTestContextUnit services, string scenario)
+    {
+        var (controller, user, users, _, signInManager, authService, _) =
+            CreateResetSetupContext(services, mandatorySetup: true, scenario);
+        using var managedUsers = users;
+        users.GetAuthenticatorKeyAsync(user).Returns((string?)null);
+
+        var provision = await IdentityMfaPolicy.GetOrCreateAuthenticatorKeyAsync(controller.HttpContext, signInManager, user);
+
+        provision.Result.Succeeded.Should().BeFalse();
+        provision.Result.Errors.Should().ContainSingle().Which.Code.Should().Be(users.ErrorDescriber.InvalidToken().Code);
+        provision.Key.Should().BeNull();
+        await users.DidNotReceive().ResetAuthenticatorKeyAsync(user);
+        await authService.DidNotReceiveWithAnyArgs().SignInAsync(default!, default, default!, default);
+    }
+
+    private readonly record struct ResetSetupContext(SampleIdentityManagementController Controller, SampleUser User, UserManager<SampleUser> Users,
+        IStagedIdentityStore<SampleUser> Store, SignInManager<SampleUser> SignInManager,
+        [property: Sensitive, IgnoreLog] IAuthenticationService AuthService,
+        AuthenticationProperties Properties);
+
+    private static ResetSetupContext CreateResetSetupContext(DrnTestContextUnit services, bool mandatorySetup, string? scenario = null)
+    {
+        var store = Substitute.For<IStagedIdentityStore<SampleUser>, IIdentityAttemptStore<SampleUser>>();
+        var users = CreateUserManagerWithStore(store);
+        var authService = Substitute.For<IAuthenticationService>();
+        services.ServiceCollection.AddSingleton(authService);
+        var (controller, user, signInManager) = CreateMfaController(services, users, IdentityConstants.ApplicationScheme, enforceMfa: mandatorySetup);
+        var http = controller.HttpContext;
+        List<Claim> userClaims = [new Claim(ClaimTypes.NameIdentifier, user.Id)];
+        if (mandatorySetup)
+            userClaims.Add(new Claim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaSetupRequired));
+        http.User = new ClaimsPrincipal(new ClaimsIdentity(userClaims, IdentityConstants.ApplicationScheme));
+        var properties = new AuthenticationProperties { AllowRefresh = !mandatorySetup, ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(5) };
+
+        Claim[] cookieClaims = scenario switch
+        {
+            "other-account" =>
+            [
+                new Claim(ClaimTypes.NameIdentifier, "other-user"),
+                new Claim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaSetupRequired)
+            ],
+            "mismatched-pending-state" => [new Claim(ClaimTypes.NameIdentifier, user.Id)],
+            _ => [.. userClaims]
+        };
+        var cookiePrincipal = scenario == null
+            ? http.User
+            : new ClaimsPrincipal(new ClaimsIdentity(cookieClaims, IdentityConstants.ApplicationScheme));
+        authService.AuthenticateAsync(http, IdentityConstants.ApplicationScheme).Returns(scenario == "missing-setup-cookie"
+            ? AuthenticateResult.NoResult()
+            : AuthenticateResult.Success(new AuthenticationTicket(cookiePrincipal, properties, IdentityConstants.ApplicationScheme)));
+        users.SupportsUserSecurityStamp.Returns(true);
+        users.GetTwoFactorEnabledAsync(user).Returns(false);
+        users.SetTwoFactorEnabledAsync(user, false).Returns(IdentityResult.Success);
+        users.GenerateNewAuthenticatorKey().Returns("NEWKEY123456");
+        users.GetAuthenticatorKeyAsync(user).Returns("NEWKEY123456");
+        signInManager.ValidateSecurityStampAsync(cookiePrincipal).Returns(scenario == "stale-stamp" ? (SampleUser?)null : user);
+        return new(controller, user, users, store, signInManager, authService, properties);
     }
 }

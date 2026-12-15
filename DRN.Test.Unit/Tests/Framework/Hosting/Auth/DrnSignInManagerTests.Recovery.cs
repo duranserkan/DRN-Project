@@ -242,6 +242,8 @@ public partial class DrnSignInManagerTests
     public async Task Same_Request_External_Recovery_Should_Use_The_Challenging_Provider_And_Ignore_An_Incoming_Cookie()
     {
         using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, enablePasswordTwoFactor: true);
+        fixture.Schemes.GetSchemeAsync(IdentityConstants.ExternalScheme).Returns(new AuthenticationScheme(
+            IdentityConstants.ExternalScheme, null, typeof(Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationHandler)));
         var store = (IUserLoginStore<IdentityUser>)fixture.Http.RequestServices.GetRequiredService<IUserStore<IdentityUser>>();
         store.FindByLoginAsync("CurrentProvider", "account", Arg.Any<CancellationToken>()).Returns(fixture.User);
         var scheme = IdentityConstants.TwoFactorUserIdScheme;
@@ -263,6 +265,23 @@ public partial class DrnSignInManagerTests
         await fixture.Authentication.Received(1).SignInAsync(fixture.Http, IdentityConstants.ApplicationScheme,
             Arg.Is<ClaimsPrincipal>(principal => principal.HasClaim(ClaimTypes.AuthenticationMethod, "CurrentProvider") &&
                 !principal.HasClaim(ClaimTypes.AuthenticationMethod, "PreviousProvider")), Arg.Any<AuthenticationProperties?>());
+    }
+
+    [Fact]
+    public async Task Inline_Bearer_Recovery_Should_Complete_Without_Cookie_Schemes()
+    {
+        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, enablePasswordTwoFactor: true);
+        fixture.Manager.AuthenticationScheme = IdentityConstants.BearerScheme;
+        var challenge = await fixture.Manager.PasswordSignInAsync(fixture.User, "Password!1", false, true);
+        challenge.RequiresTwoFactor.Should().BeTrue();
+
+        var result = await fixture.Manager.TwoFactorRecoveryCodeSignInAsync("valid-recovery");
+
+        result.Succeeded.Should().BeTrue();
+        await fixture.RecoveryStore.Received(1).RedeemCodeAsync(fixture.User, "valid-recovery", Arg.Any<CancellationToken>());
+        await fixture.Authentication.DidNotReceiveWithAnyArgs().SignOutAsync(default!, default, default);
+        await fixture.Authentication.Received(1).SignInAsync(fixture.Http, IdentityConstants.BearerScheme,
+            Arg.Any<ClaimsPrincipal>(), Arg.Any<AuthenticationProperties?>());
     }
 
     [Fact]

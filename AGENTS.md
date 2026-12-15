@@ -71,6 +71,7 @@ Use the profile first. If it is missing or silent, discover by convention:
 - Never use em dashes or en dashes.
 - Preserve user changes and unrelated worktree changes.
 - Prefer established local patterns over new abstractions.
+- Prefer named structs or classes over tuples and anonymous objects. Minimize allocations.
 - Name meaningful conditions and operations, especially in UI rendering. Keep simple checks inline.
 - Design and optimize for pit of success
 - Comment only to explain non-obvious intent.

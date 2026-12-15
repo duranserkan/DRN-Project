@@ -62,20 +62,48 @@ internal static class DrnApplicationCookieConfigurator
         cookie.CookieManager ??= new HostCookieManager(cookie);
     }
 
-    // Forwarded prefixes can differ across requests. A __Host- cookie is only valid on the root path.
+    // Forwarded prefixes and transport policies can vary. RFC 6265bis __Host- cookies require Secure, Path=/, and no Domain.
     private sealed class HostCookieManager(CookieAuthenticationOptions configuration) : ICookieManager
     {
-        private readonly ChunkingCookieManager _cookies = new();
+        private sealed class PrefixedCookieName(string originalName, string prefixedName)
+        {
+            internal string OriginalName { get; } = originalName;
+            internal string PrefixedName { get; } = prefixedName;
+        }
 
-        private string Name(HttpContext context, string key) =>
-            context.Request.PathBase.HasValue || configuration.Cookie.Domain != null || configuration.Cookie.Path is not (null or "/") ||
-            key.StartsWith("__Host-", StringComparison.Ordinal) ? key : $"__Host-{key}";
+        private readonly ChunkingCookieManager _cookies = new();
+        private volatile PrefixedCookieName? _cachedPrefixedName;
+
+        private string Name(HttpContext context, string key, CookieOptions? options = null)
+        {
+            var cookie = configuration.Cookie;
+            var isSecure = cookie.SecurePolicy == CookieSecurePolicy.Always ||
+                           (cookie.SecurePolicy == CookieSecurePolicy.SameAsRequest && context.Request.IsHttps);
+            if (!isSecure ||
+                context.Request.PathBase.HasValue ||
+                !string.IsNullOrEmpty(cookie.Domain) ||
+                cookie.Path is not (null or "" or "/") ||
+                key.StartsWith("__Host-", StringComparison.OrdinalIgnoreCase) ||
+                key.StartsWith("__Secure-", StringComparison.OrdinalIgnoreCase))
+                return key;
+
+            if (options is { Secure: false } or { Path: not "/" } || !string.IsNullOrEmpty(options?.Domain))
+                throw ExceptionFor.Configuration("Configure the cookie path, domain and secure policy on the scheme before issuing a __Host- cookie.");
+
+            var cached = _cachedPrefixedName;
+            if (cached != null && string.Equals(cached.OriginalName, key, StringComparison.Ordinal))
+                return cached.PrefixedName;
+
+            var prefixed = $"__Host-{key}";
+            _cachedPrefixedName = new PrefixedCookieName(key, prefixed);
+            return prefixed;
+        }
 
         public string? GetRequestCookie(HttpContext context, string key) => _cookies.GetRequestCookie(context, Name(context, key));
         public void AppendResponseCookie(HttpContext context, string key, string? value, CookieOptions options) =>
-            _cookies.AppendResponseCookie(context, Name(context, key), value, options);
+            _cookies.AppendResponseCookie(context, Name(context, key, options), value, options);
         public void DeleteCookie(HttpContext context, string key, CookieOptions options) =>
-            _cookies.DeleteCookie(context, Name(context, key), options);
+            _cookies.DeleteCookie(context, Name(context, key, options), options);
     }
 
     private static void PostConfigure(CookieAuthenticationOptions cookie, IServiceProvider services)
@@ -123,7 +151,7 @@ internal static class DrnApplicationCookieConfigurator
         static void Validate(string option, PathString actual, PathString discovered, PathString final)
         {
             if (discovered.HasValue && ReferenceEquals(actual.Value, discovered.Value) && discovered != final)
-                throw new ConfigurationException($"Inferred {option} '{discovered}' no longer identifies a unique GET page. Set {option} in ConfigureApplicationCookie.");
+                throw ExceptionFor.Configuration($"Inferred {option} '{discovered}' no longer identifies a unique GET page. Set {option} in ConfigureApplicationCookie.");
         }
     }
 }

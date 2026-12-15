@@ -91,7 +91,7 @@ public readonly record struct SourceKnownEntityId(SourceKnownId Source, Guid Ent
         var actualType = SourceKnownEntity.GetEntityType(EntityTypeId);
         var actualName = actualType == null ? EntityTypeId.ToString() : actualType.FullName ?? actualType.Name;
 
-        var ex = new ValidationException($"Invalid Entity Type: EntityId:{EntityId:N}");
+        var ex = ExceptionFor.Validation($"Invalid Entity Type: EntityId:{EntityId:N}");
         ex.Data.Add($"Expected_{nameof(EntityType)}", expectedName);
         ex.Data.Add($"Found_{nameof(EntityType)}", actualName);
 

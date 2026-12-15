@@ -1,3 +1,4 @@
+using DRN.Framework.SharedKernel;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
@@ -14,7 +15,7 @@ public static class DrnIdentityEntityFrameworkBuilderExtensions
 
         var contextType = typeof(TContext);
         var identityUserContext = FindGenericBaseType(contextType, typeof(IdentityUserContext<,,,,,>))
-            ?? throw new InvalidOperationException(
+            ?? throw ExceptionFor.Configuration(
                 $"{nameof(AddDrnEntityFrameworkStores)} can only be called with a context deriving from IdentityUserContext.");
 
         var userContextArgs = identityUserContext.GenericTypeArguments;
@@ -23,7 +24,7 @@ public static class DrnIdentityEntityFrameworkBuilderExtensions
 
         var userType = builder.UserType;
         if (userType != contextUserType)
-            throw new InvalidOperationException(
+            throw ExceptionFor.Configuration(
                 $"The IdentityBuilder user type '{userType.FullName}' does not match '{contextType.FullName}' user type '{contextUserType.FullName}'.");
 
         ValidateDefaultUserContextEntityTypes(contextType, keyType, userContextArgs);
@@ -35,13 +36,13 @@ public static class DrnIdentityEntityFrameworkBuilderExtensions
         if (builder.RoleType is { } roleType)
         {
             var identityDbContext = FindGenericBaseType(contextType, typeof(IdentityDbContext<,,,,,,,,>))
-                ?? throw new InvalidOperationException(
+                ?? throw ExceptionFor.Configuration(
                     $"{nameof(AddDrnEntityFrameworkStores)} with roles requires '{contextType.FullName}' to derive from IdentityDbContext.");
 
             var dbContextArgs = identityDbContext.GenericTypeArguments;
             var contextRoleType = dbContextArgs[1];
             if (roleType != contextRoleType)
-                throw new InvalidOperationException(
+                throw ExceptionFor.Configuration(
                     $"The IdentityBuilder role type '{roleType.FullName}' does not match '{contextType.FullName}' role type '{contextRoleType.FullName}'.");
 
             ValidateDefaultRoleContextEntityTypes(contextType, keyType, dbContextArgs);
@@ -108,7 +109,7 @@ public static class DrnIdentityEntityFrameworkBuilderExtensions
             args[4] != typeof(IdentityUserToken<>).MakeGenericType(keyType) ||
             args[5] != typeof(IdentityUserPasskey<>).MakeGenericType(keyType))
         {
-            throw new InvalidOperationException(
+            throw ExceptionFor.Configuration(
                 $"{nameof(AddDrnEntityFrameworkStores)} requires '{contextType.FullName}' to use default Identity user entity types for key '{keyType.FullName}'.");
         }
     }
@@ -118,7 +119,7 @@ public static class DrnIdentityEntityFrameworkBuilderExtensions
         if (args[4] != typeof(IdentityUserRole<>).MakeGenericType(keyType) ||
             args[6] != typeof(IdentityRoleClaim<>).MakeGenericType(keyType))
         {
-            throw new InvalidOperationException(
+            throw ExceptionFor.Configuration(
                 $"{nameof(AddDrnEntityFrameworkStores)} requires '{contextType.FullName}' to use default Identity role entity types for key '{keyType.FullName}'.");
         }
     }

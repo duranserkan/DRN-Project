@@ -46,7 +46,14 @@ public partial class DrnSignInManagerTests
     {
         public int VerifiedSignIns { get; private set; }
         public int LockoutCallbacks { get; private set; }
+        internal int ForcedSignOuts { get; private set; }
         public Action<IdentityUser>? OnVerified { get; set; }
+
+        public override Task SignOutAsync()
+        {
+            if (IsForcedSignOut) ForcedSignOuts++;
+            return base.SignOutAsync();
+        }
 
         protected override Task<SignInResult> LockedOut(IdentityUser user)
         {
@@ -81,6 +88,7 @@ public partial class DrnSignInManagerTests
         [IgnoreLog, Sensitive(false, Justification = "Mock authentication service, not credentials.")]
         public IAuthenticationService Authentication { get; } = Substitute.For<IAuthenticationService>();
         internal IUserTwoFactorRecoveryCodeStore<IdentityUser> RecoveryStore { get; }
+        internal IAuthenticationSchemeProvider Schemes { get; } = Substitute.For<IAuthenticationSchemeProvider>();
         internal IUserConfirmation<IdentityUser> Confirmation { get; } = Substitute.For<IUserConfirmation<IdentityUser>>();
         public ScopedUser ScopedUser { get; }
         public DefaultHttpContext Http { get; }
@@ -93,13 +101,15 @@ public partial class DrnSignInManagerTests
 
         public SignInFixture(AuthenticationClaimConfig config, ILogger<DrnSignInManager<IdentityUser>>? logger = null,
             bool enableLockout = false, Action<IdentityOptions>? configureOptions = null, bool enablePasswordTwoFactor = false,
-            bool mismatchedProvider = false)
+            bool mismatchedProvider = false, IPasswordHasher<IdentityUser>? passwordHasher = null)
         {
             Http = new DefaultHttpContext();
             ScopedUser = new ScopedUser(config);
             var accessor = Substitute.For<IHttpContextAccessor>();
             accessor.HttpContext.Returns(Http);
             var services = new ServiceCollection().AddSingleton(Authentication).AddSingleton(accessor).AddSingleton<IScopedUser>(ScopedUser);
+            if (passwordHasher != null)
+                services.AddSingleton(passwordHasher);
             services.AddLogging(logging =>
             {
                 logging.SetMinimumLevel(LogLevel.Trace);
@@ -112,6 +122,7 @@ public partial class DrnSignInManagerTests
             store.GetUserIdAsync(Arg.Any<IdentityUser>(), Arg.Any<CancellationToken>()).Returns(call => ((IdentityUser)call[0]).Id);
             store.FindByIdAsync(User.Id, Arg.Any<CancellationToken>()).Returns(User);
             store.GetUserNameAsync(User, Arg.Any<CancellationToken>()).Returns(User.UserName);
+            store.FindByNameAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((IdentityUser?)null);
             store.FindByNameAsync("USER", Arg.Any<CancellationToken>()).Returns(User);
             store.UpdateAsync(Arg.Any<IdentityUser>(), Arg.Any<CancellationToken>()).Returns(IdentityResult.Success);
             RecoveryStore = (IUserTwoFactorRecoveryCodeStore<IdentityUser>)store;
@@ -165,12 +176,11 @@ public partial class DrnSignInManagerTests
                 IdentityConstants.ApplicationScheme);
             var factory = Substitute.For<IUserClaimsPrincipalFactory<IdentityUser>>();
             factory.CreateAsync(User).Returns(_ => new ClaimsPrincipal(FactoryIdentity.Clone()));
-            var schemes = Substitute.For<IAuthenticationSchemeProvider>();
-            schemes.GetSchemeAsync(Arg.Any<string>()).Returns((AuthenticationScheme?)null);
+            Schemes.GetSchemeAsync(Arg.Any<string>()).Returns((AuthenticationScheme?)null);
             Manager = new TestSignInManager(_users, accessor, factory,
                 _services.GetRequiredService<IOptions<IdentityOptions>>(),
                 _services.GetRequiredService<ILogger<DrnSignInManager<IdentityUser>>>(),
-                schemes, Confirmation, config);
+                Schemes, Confirmation, config);
         }
 
         private async Task<SignInResult> ExecuteAttemptAsync(Func<Task<SignInResult>> attempt)

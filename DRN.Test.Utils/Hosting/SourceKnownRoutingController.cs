@@ -2,6 +2,7 @@ using DRN.Framework.Hosting.Controllers;
 using DRN.Framework.SharedKernel;
 using DRN.Framework.SharedKernel.Domain;
 using DRN.Framework.SharedKernel.Domain.Repository;
+using DRN.Framework.Utils.Scope;
 using DRN.Test.Utils.Testing;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -94,7 +95,7 @@ public sealed class SourceKnownWritableRoutingController(ISourceKnownRoutingServ
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (request.Label == "denied")
-            throw ExceptionFor.Forbidden("Creation denied for this resource.");
+            ScopeContext.Problem.Forbidden("Creation denied for this resource.");
 
         return base.PostAsync(request, cancellationToken);
     }
@@ -104,7 +105,7 @@ public sealed class SourceKnownWritableRoutingController(ISourceKnownRoutingServ
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (id == Guid.Empty)
-            throw ExceptionFor.Forbidden("Deletion denied for this resource.");
+            ScopeContext.Problem.Forbidden("Deletion denied for this resource.");
 
         return base.DeleteAsync(id, cancellationToken);
     }

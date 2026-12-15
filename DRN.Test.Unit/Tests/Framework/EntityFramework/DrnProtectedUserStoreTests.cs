@@ -247,24 +247,24 @@ public class DrnProtectedUserStoreTests
         var nonIdentityServices = new ServiceCollection();
         var nonIdentityAct = () => nonIdentityServices.AddIdentityCore<IdentityUser>()
             .AddDrnEntityFrameworkStores<TestNonIdentityDrnContext>();
-        nonIdentityAct.Should().Throw<InvalidOperationException>();
+        nonIdentityAct.Should().Throw<ConfigurationException>().WithMessage("*IdentityUserContext*");
 
         var userOnlyWithRolesServices = new ServiceCollection();
         var userOnlyWithRolesAct = () => userOnlyWithRolesServices.AddIdentityCore<IdentityUser>()
             .AddRoles<IdentityRole>()
             .AddDrnEntityFrameworkStores<TestDrnIdentityUserOnlyContext>();
-        userOnlyWithRolesAct.Should().Throw<InvalidOperationException>();
+        userOnlyWithRolesAct.Should().Throw<ConfigurationException>().WithMessage("*IdentityDbContext*");
 
         var mismatchedUserServices = new ServiceCollection();
         var mismatchedUserAct = () => mismatchedUserServices.AddIdentityCore<CustomIdentityUser>()
             .AddDrnEntityFrameworkStores<TestDrnIdentityContext>();
-        mismatchedUserAct.Should().Throw<InvalidOperationException>();
+        mismatchedUserAct.Should().Throw<ConfigurationException>().WithMessage("*user type*does not match*");
 
         var mismatchedRoleServices = new ServiceCollection();
         var mismatchedRoleAct = () => mismatchedRoleServices.AddIdentityCore<IdentityUser>()
             .AddRoles<CustomIdentityRole>()
             .AddDrnEntityFrameworkStores<TestDrnIdentityContext>();
-        mismatchedRoleAct.Should().Throw<InvalidOperationException>();
+        mismatchedRoleAct.Should().Throw<ConfigurationException>().WithMessage("*role type*does not match*");
     }
 
     [Fact]

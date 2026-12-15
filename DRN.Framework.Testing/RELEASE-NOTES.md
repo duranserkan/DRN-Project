@@ -5,6 +5,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 ### Breaking Changes
 
 - Requires .NET 11.
+- Await each application creation before starting another in the same test context. Overlapping creation throws `InvalidOperationException`. Existing applications can still run together.
 - SharedKernel now checks test models for unclassified properties. Mark personal data with `[Personal]` and secrets with `[Sensitive]`. DRN scoped logs redact test credentials and container connection strings.
 - The default PostgreSQL image is now `19.0-alpine3.25`. Recreate disposable PostgreSQL 18 containers when using `Reuse = true`. To keep existing data, [migrate the cluster](https://github.com/duranserkan/DRN-Project/blob/master/Docker/README.md#existing-data-and-migration) before reusing its storage.
 
@@ -22,7 +23,8 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 - Hosted tests can bind database connections before startup checks resolve services such as Identity stores. Creating the factory no longer starts hosted services. Startup failures surface when the host starts.
 - Isolated PostgreSQL startup retries once when Docker assigns a busy host port to an unnamed, non-reusable container.
-- `CreateApplication` uses the factory's content root or a `UseContentRoot` override and exposes web-root files during discovery. Host configurators see `TemporaryApplication=true` during discovery and current test settings at startup. Secondary programs apply app configuration before service registration in both phases.
+- Failed application creation restores prior service registrations, including when automatic binding or startup fails. The failed factory and its routes are removed immediately. Context disposal retries failed cleanup.
+- `CreateApplication` uses the factory's content root or `UseContentRoot`/`UseWebRoot` overrides. Discovery and secondary program startup use `NullFileProvider` for missing web roots. Native startup of the default entry point can create the directory. Host configurators see `TemporaryApplication=true` during discovery and current test settings at startup. Secondary programs apply app configuration before service registration in both phases.
 
 ## Version 0.10.0
 

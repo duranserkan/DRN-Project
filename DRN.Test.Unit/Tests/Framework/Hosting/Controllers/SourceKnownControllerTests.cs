@@ -231,9 +231,11 @@ public class SourceKnownControllerTests
         requests.Should().OnlyContain(request => request.PageSize.MaxSize == 100 && request.TotalCount == -1);
     }
 
-    [Fact]
-    public async Task Application_Overrides_Should_Reject_Writes_Before_Service_Mapping_And_Mutation()
+    [Theory]
+    [DataInlineUnit]
+    public async Task Application_Overrides_Should_Reject_Writes_Before_Service_Mapping_And_Mutation(DrnTestContextUnit context)
     {
+        ScopeContext.InitializeForTest(context);
         var repository = Substitute.For<ISourceKnownRepository<Tag>>();
         var service = CreateTagService(repository);
         var controller = new WriteProbeController(service);
@@ -244,6 +246,7 @@ public class SourceKnownControllerTests
 
         await create.Should().ThrowAsync<ForbiddenException>();
         await delete.Should().ThrowAsync<ForbiddenException>();
+        ScopeContext.Problem.Detail.Should().BeNull();
         service.CreateCalls.Should().Be(0);
         await repository.DidNotReceive().CreateAsync(Arg.Any<IReadOnlyCollection<Tag>>());
         await repository.DidNotReceive().DeleteAsync(Arg.Any<IReadOnlyCollection<Guid>>());
@@ -566,7 +569,7 @@ public class SourceKnownControllerTests
         {
             AuthorizationCalls++;
             if (!AllowWrite)
-                throw ExceptionFor.Forbidden("Write not allowed.");
+                ScopeContext.Problem.Forbidden("Write not allowed.");
         }
     }
 

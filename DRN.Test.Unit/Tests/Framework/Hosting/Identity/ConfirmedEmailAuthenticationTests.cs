@@ -1,4 +1,5 @@
 using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Test.Utils.Testing;
 using Microsoft.AspNetCore.Authentication;
@@ -396,6 +397,54 @@ public partial class ConfirmedEmailAuthenticationTests
         await handler.InitializeAsync(scheme, new DefaultHttpContext { RequestServices = scope.ServiceProvider });
         (await handler.AuthenticateAsync()).Succeeded.Should().BeTrue();
         await store.Received(2).GetEmailConfirmedAsync(user, Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Bearer_Rejection_Should_Correlate_Audit_With_Request_ScopedLog_Without_HttpContextAccessor(bool accountExists)
+    {
+        var user = new IdentityUser { Id = "u-bearer" };
+        var store = Substitute.For<IUserEmailStore<IdentityUser>>();
+        store.FindByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(accountExists ? user : null);
+        store.GetUserIdAsync(user, Arg.Any<CancellationToken>()).Returns(user.Id);
+        store.GetEmailConfirmedAsync(user, Arg.Any<CancellationToken>()).Returns(false);
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id)], IdentityConstants.BearerScheme));
+        var stub = new StubSignInHandler(AuthenticateResult.Success(new AuthenticationTicket(principal, IdentityConstants.BearerScheme)));
+
+        var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<IdentityUser>>(store).AddSingleton(stub);
+        services.AddIdentityCore<IdentityUser>();
+        await using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        scope.ServiceProvider.GetService<IHttpContextAccessor>().Should().BeNull();
+        var handler = new ConfirmedEmailHandler<IdentityUser, StubSignInHandler>(scope.ServiceProvider);
+        var scheme = new AuthenticationScheme(IdentityConstants.BearerScheme, null, typeof(ConfirmedEmailHandler<IdentityUser, StubSignInHandler>));
+
+        using var settings = SettingsProvider.Development();
+        var firstLog = new ScopedLog(settings);
+        var firstHttp = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        firstHttp.Features.Set<IScopedLog>(firstLog);
+        await handler.InitializeAsync(scheme, firstHttp);
+
+        (await handler.AuthenticateAsync()).Succeeded.Should().BeFalse();
+
+        firstLog.EventId.Should().Be(HostingLogEvents.IdentityRevocation.Id);
+        firstLog.EventOutcome.Should().Be("rejected");
+        firstLog.EventReason.Should().Be("bearer_rejected");
+        if (accountExists)
+            firstLog.GetLogs()["IdentityAuditUserId"].Should().Be(user.Id);
+        else
+            firstLog.GetLogs().Should().NotContainKey("IdentityAuditUserId");
+
+        var secondLog = new ScopedLog(settings);
+        var secondHttp = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        secondHttp.Features.Set<IScopedLog>(secondLog);
+        await handler.InitializeAsync(scheme, secondHttp);
+
+        (await handler.AuthenticateAsync()).Succeeded.Should().BeFalse();
+
+        secondLog.EventReason.Should().Be("bearer_rejected");
+        firstLog.GetLogs().Should().NotContainKey("AdditionalEvents");
     }
 
     private sealed class StubSignInHandler(AuthenticateResult result) : IAuthenticationSignInHandler

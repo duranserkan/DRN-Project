@@ -7,6 +7,23 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Auth;
 public class MfaClaimPreservationTests
 {
     [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public void Preserve_Should_Retain_Restrictions_When_Identities_Are_Shared(bool samePrincipal)
+    {
+        var identity = Account("user", "issuer");
+        identity.AddClaim(new Claim(ClaimTypes.AuthenticationMethod, MfaClaimValues.MfaSetupRequired));
+        var source = new ClaimsPrincipal(identity);
+
+        var preserved = samePrincipal
+            ? MfaClaimPreservation.Preserve(source, source, AuthenticationClaimConfig.Default)
+            : MfaClaimPreservation.Preserve(source, identity, AuthenticationClaimConfig.Default);
+
+        preserved.Should().BeTrue();
+        MfaPrincipal.HasState(source, MfaClaimValues.MfaSetupRequired).Should().BeTrue();
+    }
+
+    [Theory]
     [DataInlineUnit("issuer", true)]
     [DataInlineUnit("different", false)]
     public void Renewal_Should_Bind_Each_Target_Identity_To_The_Original_Account(string secondIssuer, bool accepted)
@@ -15,16 +32,49 @@ public class MfaClaimPreservationTests
         original.AddClaim(new Claim("amr", "mfa", ClaimValueTypes.String, "issuer"));
         original.AddClaim(new Claim("auth_time", "1700000000", ClaimValueTypes.Integer64, "issuer"));
         var first = Account("user", "issuer");
+        first.AddClaim(new Claim("auth_time", "1800000000"));
         var second = Account("user", secondIssuer, "secondary");
         second.AddClaim(new Claim("auth_time", "1800000000"));
-        var renewed = new ClaimsPrincipal([first, second]);
+        var third = Account("user", "issuer", "tertiary");
+        third.AddClaim(new Claim("amr", "mfa"));
+        third.AddClaim(new Claim("auth_time", "1800000000"));
+        var renewed = new ClaimsPrincipal([first, second, third]);
 
         MfaClaimPreservation.Preserve(new ClaimsPrincipal(original), renewed, AuthenticationClaimConfig.Default).Should().Be(accepted);
 
-        second.HasClaim("auth_time", "1800000000").Should().BeFalse();
-        second.HasClaim("amr", "mfa").Should().Be(accepted);
-        second.HasClaim("auth_time", "1700000000").Should().Be(accepted);
+        ClaimsIdentity[] targets = [first, second, third];
+        foreach (var target in targets)
+        {
+            target.HasClaim("auth_time", "1800000000").Should().BeFalse();
+            target.HasClaim("amr", "mfa").Should().Be(accepted);
+            target.HasClaim("auth_time", "1700000000").Should().Be(accepted);
+        }
         MfaPrincipal.IsCompleted(renewed, AuthenticationClaimConfig.Default).Should().Be(accepted);
+    }
+
+    [Fact]
+    public void Renewal_Should_Strip_All_Targets_When_Source_Ceremony_Is_Invalid()
+    {
+        var invalidSource = new ClaimsPrincipal([
+            Account("user", "issuer"),
+            Account("other-user", "issuer", "secondary")
+        ]);
+        var first = Account("user", "issuer");
+        first.AddClaim(new Claim("amr", "mfa"));
+        first.AddClaim(new Claim("auth_time", "1800000000"));
+        var second = Account("user", "issuer", "secondary");
+        second.AddClaim(new Claim("amr", "mfa"));
+        second.AddClaim(new Claim("auth_time", "1800000000"));
+        var renewed = new ClaimsPrincipal([first, second]);
+
+        MfaClaimPreservation.Preserve(invalidSource, renewed, AuthenticationClaimConfig.Default).Should().BeFalse();
+
+        ClaimsIdentity[] targets = [first, second];
+        foreach (var target in targets)
+        {
+            target.FindAll("amr").Should().BeEmpty();
+            target.FindAll("auth_time").Should().BeEmpty();
+        }
     }
 
     [Theory]
@@ -480,8 +530,9 @@ public class MfaClaimPreservationTests
 
         MfaClaimPreservation.Preserve(source, target, config).Should().BeTrue();
 
-        target.FindAll("amr").Select(c => (c.Value, c.Issuer)).Should().BeEquivalentTo(
-            [("pwd", "https://other.idp"), ("hwk", "https://trusted.idp")]);
+        target.FindAll("amr").Should().HaveCount(2)
+            .And.Contain(c => c.Value == "pwd" && c.Issuer == "https://other.idp")
+            .And.Contain(c => c.Value == "hwk" && c.Issuer == "https://trusted.idp");
         target.FindAll("auth_time").Should().BeEmpty();
         target.FindAll(ClaimTypes.AuthenticationMethod).Should().BeEmpty();
 
@@ -492,5 +543,102 @@ public class MfaClaimPreservationTests
         nullSource.Should().Throw<ArgumentNullException>().WithParameterName("source");
         var nullTarget = () => MfaClaimPreservation.RemoveCeremonyClaims(null!, config.Mfa);
         nullTarget.Should().Throw<ArgumentNullException>().WithParameterName("target");
+    }
+
+    [Fact]
+    public void Preserve_Should_Reject_CaseVariant_Mfa_Markers_And_Strip_CaseVariant_Custom_Markers()
+    {
+        var trustedConfig = new AuthenticationClaimConfig
+        {
+            Mfa = new("amr", ["mfa", "hwk"], ["https://trusted.idp"])
+        };
+        var trustedSource = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim(ClaimTypes.NameIdentifier, "user", ClaimValueTypes.String, "https://trusted.idp"),
+            new Claim("amr", "pwd", ClaimValueTypes.String, "https://other.idp"),
+            new Claim("AMR", "mfa", ClaimValueTypes.String, "https://other.idp"),
+            new Claim("AMR", "hwk", ClaimValueTypes.String, "https://trusted.idp")
+        ], "oidc"));
+        var trustedTarget = Account("user", "https://trusted.idp");
+
+        MfaClaimPreservation.Preserve(trustedSource, trustedTarget, trustedConfig).Should().BeTrue();
+
+        var preserved = trustedTarget.FindAll("amr").Should().ContainSingle().Which;
+        preserved.Type.Should().Be("amr");
+        preserved.Value.Should().Be("pwd");
+        preserved.Issuer.Should().Be("https://other.idp");
+        trustedTarget.HasClaim("amr", "mfa").Should().BeFalse();
+        trustedTarget.HasClaim("amr", "hwk").Should().BeFalse();
+        var trustedScoped = ScopedUser.FromClaimsPrincipal(new ClaimsPrincipal(trustedTarget));
+        trustedScoped.Amr.Should().Be("pwd");
+        trustedScoped.ValueExists("amr", "mfa").Should().BeFalse();
+        MfaPrincipal.IsCompleted(new ClaimsPrincipal(trustedTarget), trustedConfig).Should().BeFalse();
+
+        var defaultSource = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim(ClaimTypes.NameIdentifier, "user", ClaimValueTypes.String, "issuer"),
+            new Claim("AMR", "mfa", ClaimValueTypes.String, "issuer")
+        ], "cookie"));
+        var defaultTarget = Account("user", "issuer");
+
+        MfaClaimPreservation.Preserve(defaultSource, defaultTarget, AuthenticationClaimConfig.Default).Should().BeTrue();
+
+        defaultTarget.FindAll("amr").Should().BeEmpty();
+        ScopedUser.FromClaimsPrincipal(new ClaimsPrincipal(defaultTarget)).Amr.Should().BeNull();
+
+        var customConfig = new AuthenticationClaimConfig { Mfa = new("acr", "urn:test:mfa") };
+        var customSource = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim(ClaimTypes.NameIdentifier, "user", ClaimValueTypes.String, "issuer"),
+            new Claim("ACR", "urn:test:mfa", ClaimValueTypes.String, "issuer")
+        ], "oidc"));
+        var customTarget = Account("user", "issuer");
+        customTarget.AddClaim(new Claim("ACR", "urn:test:mfa", ClaimValueTypes.String, "issuer"));
+
+        MfaClaimPreservation.Preserve(customSource, customTarget, customConfig).Should().BeTrue();
+
+        customTarget.FindAll("acr").Should().BeEmpty();
+        MfaPrincipal.IsCompleted(new ClaimsPrincipal(customTarget), customConfig).Should().BeFalse();
+    }
+
+    [Theory]
+    [DataInlineUnit("uppercase-only", false)]
+    [DataInlineUnit("conflicting-uppercase", false)]
+    [DataInlineUnit("matching-uppercase-first", true)]
+    public void Preserve_Should_Require_Exact_AuthenticationTime_And_Fail_Closed_On_CaseVariant_Conflicts(
+        string scenario, bool expectTimestamp)
+    {
+        var now = DateTimeOffset.FromUnixTimeSeconds(1700000000);
+        var identity = Account("user", "issuer");
+        if (scenario == "uppercase-only")
+            identity.AddClaim(new Claim("AUTH_TIME", "1700000000", ClaimValueTypes.Integer64, "issuer"));
+        if (scenario == "conflicting-uppercase")
+        {
+            identity.AddClaim(new Claim("amr", "mfa", ClaimValueTypes.String, "issuer"));
+            identity.AddClaim(new Claim("auth_time", "1700000000", ClaimValueTypes.Integer64, "issuer"));
+            identity.AddClaim(new Claim("AUTH_TIME", "1800000000", ClaimValueTypes.Integer64, "issuer"));
+        }
+        if (scenario == "matching-uppercase-first")
+        {
+            identity.AddClaim(new Claim("amr", "mfa", ClaimValueTypes.String, "issuer"));
+            identity.AddClaim(new Claim("AUTH_TIME", "1700000000", ClaimValueTypes.Integer64, "issuer"));
+            identity.AddClaim(new Claim("auth_time", "1700000000", ClaimValueTypes.Integer64, "issuer"));
+        }
+
+        var target = Account("user", "issuer");
+
+        MfaClaimPreservation.Preserve(new ClaimsPrincipal(identity), target, AuthenticationClaimConfig.Default).Should().BeTrue();
+
+        if (expectTimestamp)
+        {
+            var preserved = target.FindAll("auth_time").Should().ContainSingle().Which;
+            preserved.Type.Should().Be("auth_time");
+            preserved.Value.Should().Be("1700000000");
+            MfaPrincipal.IsRecent(new ClaimsPrincipal(target), AuthenticationClaimConfig.Default, "issuer", TimeSpan.Zero, now)
+                .Should().BeTrue();
+        }
+        else
+        {
+            target.FindAll("auth_time").Should().BeEmpty();
+            MfaPrincipal.IsRecent(new ClaimsPrincipal(target), AuthenticationClaimConfig.Default, "issuer", TimeSpan.Zero, now)
+                .Should().BeFalse();
+        }
     }
 }

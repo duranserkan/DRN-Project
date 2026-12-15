@@ -29,7 +29,8 @@ Tooling targets `net10.0` (`Hosting.Generators`, `SharedKernel.Analyzers/CodeFix
 
 ## Skill Routing
 
-- Framework: `overview-drn-framework`, `drn-roslyn` (for warnings, errors, `.editorconfig`, and conventions), then relevant `drn-*`.
+- Framework: `overview-drn-framework`, `drn-roslyn` for diagnostics, `.editorconfig` and conventions, then relevant `drn-*`.
+- [Exception helpers](skills/drn-sharedkernel/SKILL.md#choosing-an-exception)
 - Testing: `drn-testing` before generic `test-*`.
 - Frontend: relevant `drn-buildwww-*` and `frontend-razor`. DRN hosted accessors: `drn-hosting`.
 - Package docs: `.agent/workflows/documentation.md`.
@@ -63,6 +64,8 @@ dotnet run --project DRN.Test.Integration/DRN.Test.Integration.csproj
 ```
 
 ## Conventions
+
+- In C# code and tests, prefer small `readonly record struct` values or named classes over tuples and anonymous objects. Check [allocation costs](skills/basic-agentic-development/SKILL.md#allocations-and-stable-lookups) at call sites.
 
 Sample and Nexus require unique, confirmed email (phone opt-in) and protect MFA secrets via `AddDrnEntityFrameworkStores<TContext>()`. Users set their first password by emailed code after confirmation. In Sample, first MFA sign-in by `Identity:InitialSystemAdminEmail` grants `SystemAdmin` once per DB. Mailpit SMTP/UI ports: Sample 6025/6825, Nexus 7025/7825.
 

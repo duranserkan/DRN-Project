@@ -10,6 +10,7 @@ using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Scope;
 using static DRN.Test.Unit.Tests.Framework.Hosting.Identity.IdentityUnitTestSupport;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.BearerToken;
 using Microsoft.AspNetCore.Authorization;
@@ -48,6 +49,72 @@ public partial class IdentityControllersUnitTests
         errors.Should().HaveCount(2);
         errors["Password"].Should().Equal("Too short", "Missing digit");
         errors["Email"].Should().Equal("Invalid address");
+    }
+
+    [Theory]
+    [DataInlineUnit(null, "RequestVerificationToken")]
+    [DataInlineUnit("req-token", null)]
+    public void Management_Should_Reject_Incomplete_Antiforgery_Configuration(
+        DrnTestContextUnit services, string? token, string? header)
+    {
+        var antiforgery = Substitute.For<IAntiforgery>();
+        antiforgery.GetAndStoreTokens(Arg.Any<HttpContext>())
+            .Returns(new AntiforgeryTokenSet(token, "cookie-token", "__RequestVerificationToken", header));
+        services.ServiceCollection.AddSingleton(antiforgery);
+        ScopeContext.InitializeForTest(services);
+        var http = new DefaultHttpContext { RequestServices = services };
+        http.Request.Scheme = "https";
+        http.Request.Host = new HostString("app.example.test");
+        http.Request.Headers.Origin = "https://app.example.test";
+        var controller = new SampleIdentityManagementController { ControllerContext = new ControllerContext { HttpContext = http } };
+
+        Action getToken = () => controller.GetAntiforgeryToken();
+        getToken.Should().ThrowExactly<ConfigurationException>().WithMessage("*antiforgery header*request token*");
+        ScopeContext.Problem.Detail.Should().BeNull();
+    }
+
+    [Theory]
+    [DataInlineUnit("same-origin", true)]
+    [DataInlineUnit("cross-site", false)]
+    [DataInlineUnit("empty-origin", false)]
+    [DataInlineUnit("repeated-fetch-site", false)]
+    public void GetAntiforgeryToken_Should_Enforce_Request_Origin_Headers_Directly(
+        DrnTestContextUnit services, string scenario, bool allowed)
+    {
+        var antiforgery = Substitute.For<IAntiforgery>();
+        antiforgery.GetAndStoreTokens(Arg.Any<HttpContext>())
+            .Returns(new AntiforgeryTokenSet("req-token", "cookie-token", "__RequestVerificationToken", "RequestVerificationToken"));
+        services.ServiceCollection.AddSingleton(antiforgery);
+        var http = new DefaultHttpContext { RequestServices = services };
+        http.Request.Scheme = "https";
+        http.Request.Host = new HostString("app.example.test");
+        if (scenario == "same-origin")
+        {
+            http.Request.Headers["Sec-Fetch-Site"] = "same-origin";
+            http.Request.Headers.Origin = "https://app.example.test";
+        }
+        else if (scenario == "cross-site")
+            http.Request.Headers["Sec-Fetch-Site"] = "cross-site";
+        else if (scenario == "empty-origin")
+            http.Request.Headers.Origin = "";
+        else if (scenario == "repeated-fetch-site")
+            http.Request.Headers["Sec-Fetch-Site"] = new Microsoft.Extensions.Primitives.StringValues(["same-origin", "same-origin"]);
+
+        var controller = new SampleIdentityManagementController { ControllerContext = new ControllerContext { HttpContext = http } };
+
+        var result = controller.GetAntiforgeryToken();
+
+        if (allowed)
+        {
+            var token = result.Should().BeOfType<Ok<AntiforgeryTokenResponse>>().Which.Value!;
+            token.HeaderName.Should().Be("RequestVerificationToken");
+            token.RequestToken.Should().Be("req-token");
+        }
+        else
+        {
+            result.Should().BeOfType<StatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+            antiforgery.DidNotReceiveWithAnyArgs().GetAndStoreTokens(default!);
+        }
     }
 
     [Theory]
@@ -218,6 +285,63 @@ public partial class IdentityControllersUnitTests
     }
 
     [Theory]
+    [DataInlineUnit("caller-limit")]
+    [DataInlineUnit("custom-policy")]
+    [DataInlineUnit("caller-limit-password-failed")]
+    public async Task PostInfo_Should_Audit_EmailChangeSuppressed_On_CallerLimit_And_Custom_Suppression_Only_When_Accepted(
+        DrnTestContextUnit services, string scenario)
+    {
+        const string destination = "reserved@example.com";
+        using var users = CreateUserManager();
+        var config = new IdentityConfig { InitialSystemAdminEmail = scenario == "custom-policy" ? destination : null };
+        var admins = Substitute.For<IUserAdminRepository>();
+        admins.IsInitialSetupCompleteAsync().Returns(false);
+        services.ServiceCollection.AddSingleton(new InitialAdminRegistration(config, admins, users));
+        var (controller, user, _) = CreateMfaController(services, users);
+        users.GetEmailAsync(user).Returns("old@example.com");
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        var http = controller.HttpContext;
+        http.Features.Set<IScopedLog>(log);
+        var queue = services.GetRequiredService<RegistrationEmailQueue>();
+        if (scenario is "caller-limit" or "caller-limit-password-failed")
+        {
+            var ip = System.Net.IPAddress.Parse("198.51.100.77");
+            http.Connection.RemoteIpAddress = ip;
+            for (var i = 0; i < 5; i++)
+            {
+                var probe = new DefaultHttpContext { Connection = { RemoteIpAddress = ip } };
+                queue.TryEnqueue<SampleUser>(probe, $"probe-{i}@example.com", controller.EmailEndpoint).Should().BeTrue();
+            }
+        }
+        if (scenario == "caller-limit-password-failed")
+            users.ChangePasswordAsync(user, "old", "weak").Returns(
+                IdentityResult.Failed(new IdentityError { Code = "PasswordTooShort", Description = "Too short." }));
+
+        var result = await controller.PostInfo(new InfoRequest
+        {
+            OldPassword = "old",
+            NewEmail = destination,
+            NewPassword = scenario == "caller-limit-password-failed" ? "weak" : null
+        });
+
+        if (scenario == "caller-limit-password-failed")
+        {
+            result.Should().BeOfType<ValidationProblem>().Which.ProblemDetails.Errors.Should().ContainKey("PasswordTooShort");
+            log.Event.Should().BeNull();
+            return;
+        }
+
+        result.Should().BeOfType<Ok<InfoResponse>>();
+        log.EventId.Should().Be(HostingLogEvents.IdentityRevocation.Id);
+        log.EventOutcome.Should().Be("suppressed");
+        log.EventReason.Should().Be("email_change_suppressed");
+        log.GetLogs()["IdentityAuditUserId"].Should().Be(user.Id);
+        if (scenario == "caller-limit")
+            log.GetLogs()["IdentityMailSuppressionReason"].Should().Be("CallerLimit");
+    }
+
+    [Theory]
     [DataInlineUnit(false, false)]
     [DataInlineUnit(false, true)]
     [DataInlineUnit(true, false)]
@@ -317,8 +441,11 @@ public partial class IdentityControllersUnitTests
         processed.Should().Be(3);
     }
 
-    private static (SampleIdentityManagementController Controller, SampleUser User, SignInManager<SampleUser> SignInManager)
-        CreateMfaController(DrnTestContextUnit services, UserManager<SampleUser> users, string? scheme = null, string userId = "u1")
+    private readonly record struct MfaControllerContext(SampleIdentityManagementController Controller, SampleUser User,
+        SignInManager<SampleUser> SignInManager);
+
+    private static MfaControllerContext CreateMfaController(DrnTestContextUnit services, UserManager<SampleUser> users,
+        string? scheme = null, string userId = "u1", bool enforceMfa = true)
     {
         var store = ConfigureFactorAttempts(users);
         services.ServiceCollection.AddSingleton<IUserStore<SampleUser>>(store);
@@ -326,7 +453,9 @@ public partial class IdentityControllersUnitTests
         var claims = AuthenticationClaimConfig.Default;
         var authOptions = new AuthorizationOptions
         {
-            DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
+            DefaultPolicy = enforceMfa
+                ? new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
+                : new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build()
         };
         var user = new SampleUser { Id = userId };
         users.GetUserAsync(Arg.Any<ClaimsPrincipal>()).Returns(user);
@@ -357,7 +486,7 @@ public partial class IdentityControllersUnitTests
         var controller = new SampleIdentityManagementController { ControllerContext = new ControllerContext { HttpContext = http } };
         http.RequestServices.GetRequiredService<IUserStore<SampleUser>>().Should().BeSameAs(store);
 
-        return (controller, user, signInManager);
+        return new(controller, user, signInManager);
     }
 
     private static void AssertValidationProblem400Metadata(Type controllerType, string methodName)

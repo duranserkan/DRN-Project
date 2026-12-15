@@ -5,6 +5,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 ### Breaking Changes
 
 - Requires .NET 11. Analyzers and code fixes require a .NET 10 or newer host with Roslyn 5.12.
+- **Entity registration.** Catch `ConfigurationException` for missing entity attributes and duplicate `(EntityType, AppId)` pairs during registration or dynamic lookup. These failures previously raised `InvalidOperationException`.
 - **Diagnostic IDs.** Update build settings and suppressions from `DRN0001` through `DRN0014` to `DRNENTITY001` through `DRNENTITY014` respectively.
 - **Entity IDs.** Replace numeric entity attributes with a domain attribute that accepts a byte-backed enum. Preserve each byte value and `TApp` partition, then rebuild referenced domain assemblies. `DRNENTITY006` and `DRNENTITY007` now check concrete `IAppId` implementations even in projects without entities.
 - **DTOs.** Override `SourceKnownEntity.ToDto()` in each concrete entity and return its specific Contract DTO.

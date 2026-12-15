@@ -42,5 +42,19 @@ public class ClientErrorControllerTests
 
         using var invalid = await client.PostAsJsonAsync(path, payload with { ClientErrorId = "invalid" });
         invalid.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        client.DefaultRequestHeaders.Add("Sec-Fetch-Site", "cross-site");
+        using var crossSite = await client.PostAsJsonAsync(path, payload);
+        crossSite.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        client.DefaultRequestHeaders.Remove("Sec-Fetch-Site");
+        client.DefaultRequestHeaders.Add("Origin", "https://foreign.example");
+        using var foreign = await client.PostAsJsonAsync(path, payload);
+        foreign.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        client.DefaultRequestHeaders.Remove("Origin");
+        client.DefaultRequestHeaders.Add("Sec-Fetch-Site", ["same-origin", "same-origin"]);
+        using var repeated = await client.PostAsJsonAsync(path, payload);
+        repeated.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 }

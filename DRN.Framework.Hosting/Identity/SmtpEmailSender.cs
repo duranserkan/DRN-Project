@@ -66,47 +66,62 @@ internal sealed class SmtpEmailSender(SmtpEmailSettings settings, IHttpContextAc
 
     private async Task DeliverAsync(MimeMessage message, CancellationToken token, CancellationToken requestAborted)
     {
-        var stage = SmtpDeliveryStage.Connect;
-        for (var attempt = 0; ; attempt++)
+        const int maxAttempts = 3;
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            var accepted = false;
             try
             {
-                if (attempt > 0) await Task.Delay(TimeSpan.FromSeconds(attempt), token);
-                stage = SmtpDeliveryStage.Connect;
-                using var smtp = new SmtpClient { Timeout = (int)Math.Min(timeout.TotalMilliseconds, int.MaxValue) };
-                await smtp.ConnectAsync(settings.Host, settings.Port, settings.Security, token);
-                if (!string.IsNullOrWhiteSpace(settings.Username))
+                await SendAttemptAsync(message, token, requestAborted);
+                return;
+            }
+            // Only an explicit temporary rejection is safe to retry.
+            catch (SmtpDeliveryException ex) when (attempt < maxAttempts && ex.Status is >= 400 and < 500)
+            {
+                try
                 {
-                    stage = SmtpDeliveryStage.Authenticate;
-                    await smtp.AuthenticateAsync(settings.Username, settings.Password!, token);
+                    await Task.Delay(TimeSpan.FromSeconds(attempt), token);
                 }
-                stage = SmtpDeliveryStage.Send;
-                await smtp.SendAsync(new SmtpSendRequest(message), token);
-                accepted = true;
-                await smtp.DisconnectAsync(true, token);
-                return;
+                catch (OperationCanceledException) when (!requestAborted.IsCancellationRequested)
+                {
+                    throw new SmtpDeliveryException(ex.Stage);
+                }
             }
-            catch (Exception) when (accepted)
+        }
+    }
+
+    private async Task SendAttemptAsync(MimeMessage message, CancellationToken token, CancellationToken requestAborted)
+    {
+        var stage = SmtpDeliveryStage.Connect;
+        var accepted = false;
+        try
+        {
+            using var smtp = new SmtpClient { Timeout = (int)Math.Min(timeout.TotalMilliseconds, int.MaxValue) };
+            await smtp.ConnectAsync(settings.Host, settings.Port, settings.Security, token);
+            if (!string.IsNullOrWhiteSpace(settings.Username))
             {
-                // A failed disconnect cannot undo delivery.
-                return;
+                stage = SmtpDeliveryStage.Authenticate;
+                await smtp.AuthenticateAsync(settings.Username, settings.Password!, token);
             }
-            catch (OperationCanceledException) when (requestAborted.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (SmtpCommandException ex)
-            {
-                // Only an explicit temporary rejection is safe to retry.
-                var status = (int)ex.StatusCode;
-                if (attempt >= 2 || status is < 400 or >= 500)
-                    throw new SmtpDeliveryException(stage, status);
-            }
-            catch (Exception)
-            {
-                throw new SmtpDeliveryException(stage);
-            }
+            stage = SmtpDeliveryStage.Send;
+            await smtp.SendAsync(new SmtpSendRequest(message), token);
+            accepted = true;
+            await smtp.DisconnectAsync(true, token);
+        }
+        catch (Exception) when (accepted)
+        {
+            // A failed disconnect cannot undo delivery.
+        }
+        catch (OperationCanceledException) when (requestAborted.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (SmtpCommandException ex)
+        {
+            throw new SmtpDeliveryException(stage, (int)ex.StatusCode);
+        }
+        catch (Exception)
+        {
+            throw new SmtpDeliveryException(stage);
         }
     }
 }

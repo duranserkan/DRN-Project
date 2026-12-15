@@ -1,4 +1,5 @@
 using DRN.Framework.Hosting.Logging;
+using DRN.Framework.SharedKernel;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
@@ -26,7 +27,7 @@ internal sealed class DrnAuthenticatorTokenProvider<TUser>(IUserStore<TUser> sto
         {
             // Identity charges a failed guess for false. An unavailable nested verifier must abort its owner.
             if (owner?.IsAttemptActive == true || store is IIdentityAttemptStore<TUser> { IsAttemptActive: true })
-                throw new InvalidOperationException("Authenticator verification requires the same scoped attempt store.");
+                throw ExceptionFor.Configuration("Authenticator verification requires the same scoped attempt store.");
             return false;
         }
 

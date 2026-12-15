@@ -8,8 +8,6 @@ using DRN.Framework.Utils.Logging;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Localization;
 using Microsoft.AspNetCore.Routing;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Identity;
@@ -36,6 +34,10 @@ internal abstract class RegistrationEmailRequest(HttpRequest origin, string emai
     internal Endpoint? Endpoint { get; } = origin.HttpContext.GetEndpoint();
     internal RouteValueDictionary RouteValues { get; } = [with(origin.RouteValues)];
     internal RequestCulture Culture { get; } = new(CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture);
+    internal RegistrationEmailRequest? InitialPasswordRequest { get; set; }
+    internal CancellationToken DeliveryCancellation { get; set; }
+    internal bool DeliveringInitialPassword { get; set; }
+    internal bool RecoverySkipped { get; private protected set; } = key.IsRecovery;
 
     internal abstract Task<IdentityEmailDeliveryWarning?> DeliverAsync(HttpContext context);
 }
@@ -65,7 +67,7 @@ internal sealed class RegistrationEmailQueue
     private readonly string? _tenantRouteParameter;
     private readonly bool _ignorePathBaseCase;
     private readonly Lock _gate = new();
-    private readonly HashSet<RegistrationEmailKey> _pending = [];
+    private readonly Dictionary<RegistrationEmailKey, RegistrationEmailRequest> _pending = [];
     private readonly Dictionary<string, int> _callerAdmissions = [];
     private readonly Dictionary<RegistrationEmailKey, long> _recent = [];
     private readonly Queue<RegistrationEmailKey> _deliveryOrder = new();
@@ -100,15 +102,22 @@ internal sealed class RegistrationEmailQueue
 
     private IdentityMailReservation ReserveSubmission(HttpContext context, bool holdSlot)
     {
-        if (!Requests.CanEnqueue) return new(this, IdentityEmailAdmission.QueueUnavailable);
-        var reason = CheckCallerAdmission(context, out var partition);
-        if (reason == null) RecordCallerAdmission(partition);
-        if (_tenantRouteParameter != null && string.IsNullOrWhiteSpace(GetTenant(context.Request))) reason = "MissingTenant";
-        if (!holdSlot || reason != null) return new(this, IdentityEmailAdmission.Acknowledged, reason);
+        if (!Requests.CanEnqueue) return new(this, IdentityEmailAdmission.QueueUnavailable, context: context);
+        if (_tenantRouteParameter != null && string.IsNullOrWhiteSpace(GetTenant(context.Request)))
+            return new(this, IdentityEmailAdmission.Acknowledged, "MissingTenant", context: context);
 
-        return Requests.TryReserve() is { } slot
-            ? new(this, IdentityEmailAdmission.Acknowledged, slot: slot)
-            : new(this, IdentityEmailAdmission.QueueUnavailable);
+        var reason = CheckCallerAdmission(context, out var partition);
+        if (reason != null) return new(this, IdentityEmailAdmission.Acknowledged, reason, context: context);
+
+        BoundedWorkQueue<RegistrationEmailRequest>.Reservation? slot = null;
+        if (holdSlot)
+        {
+            slot = Requests.TryReserve();
+            if (slot == null) return new(this, IdentityEmailAdmission.QueueUnavailable, context: context);
+        }
+
+        RecordCallerAdmission(partition);
+        return new(this, IdentityEmailAdmission.Acknowledged, slot: slot, context: context);
     }
 
     private IdentityMailReservation? TakeReservation(HttpContext context)
@@ -116,7 +125,7 @@ internal sealed class RegistrationEmailQueue
         var reservation = context.Features.Get<IdentityMailReservation>();
         if (reservation?.Queue != this) return null;
         context.Features.Set<IdentityMailReservation>(null);
-        return reservation;
+        return reservation.IsDisposed ? null : reservation;
     }
 
     private string? CheckCallerAdmission(HttpContext context, out string partition)
@@ -136,11 +145,11 @@ internal sealed class RegistrationEmailQueue
     private void RecordCallerAdmission(string caller) =>
         _callerAdmissions[caller] = _callerAdmissions.GetValueOrDefault(caller) + 1;
 
-    internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint? endpoint) where TUser : class =>
-        TryEnqueue<TUser>(context, email, endpoint, null, null, out _);
-
     internal bool TryQueueInitialPasswordCode<TUser>(HttpContext context, string email) where TUser : class =>
         TryEnqueue<TUser>(context, email, null, null, null, out _, initialPassword: true);
+
+    internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint? endpoint) where TUser : class =>
+        TryEnqueue<TUser>(context, email, endpoint, null, null, out _);
 
     internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint? endpoint,
         string? changeUserId, string? stamp, out bool suppressed, bool initialPassword = false) where TUser : class
@@ -153,9 +162,15 @@ internal sealed class RegistrationEmailQueue
         lock (_gate)
         {
             using var reservation = TakeReservation(context);
-            if (reservation?.Admission == IdentityEmailAdmission.QueueUnavailable ||
-                (reservation?.Slot == null && !Requests.CanEnqueue)) return false;
-            if (_pending.Contains(key)) return true;
+            if (reservation?.Admission == IdentityEmailAdmission.QueueUnavailable || Requests.IsClosed) return false;
+            var pending = _pending.GetValueOrDefault(key);
+            if (initialPassword && pending != null && !pending.DeliveryCancellation.IsCancellationRequested)
+            {
+                pending.InitialPasswordRequest ??= new Request<TUser>(this, origin, email, endpoint, key) { Diagnostics = diagnostics };
+                return true;
+            }
+            if (reservation?.Slot == null && Requests.AvailableSlots == 0) return false;
+            if (pending != null && !initialPassword) return true;
             suppression = ResolveSuppression(context, key.Tenant, reservation, initialPassword, out var caller);
             if (suppression == null && _recent.TryGetValue(key, out var sent) && _clock.GetElapsedTime(sent) < RecipientCooldown)
                 suppression = "RecipientCooldown";
@@ -168,7 +183,8 @@ internal sealed class RegistrationEmailQueue
                 var queued = reservation?.Slot?.TryEnqueue(request) ?? Requests.TryEnqueue(request);
                 if (!queued) return false;
                 if (caller != null) RecordCallerAdmission(caller);
-                _pending.Add(key);
+                // A canceled delivery retains its own slot until it exits. Release checks ownership by reference.
+                _pending[key] = request;
                 return true;
             }
         }
@@ -232,15 +248,62 @@ internal sealed class RegistrationEmailQueue
     private static string? GetRoutePartition(RouteValueDictionary values)
     {
         // The API and Razor form have different MVC selectors. Other route parameters may select a store.
+        var hasCustomParameter = false;
+        foreach (var pair in values)
+        {
+            if (!MvcRouteSelectors.Contains(pair.Key))
+            {
+                hasCustomParameter = true;
+                break;
+            }
+        }
+        if (!hasCustomParameter) return string.Empty;
+
         var parameters = values.Where(pair => !MvcRouteSelectors.Contains(pair.Key))
             .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
             .Select(pair => KeyValuePair.Create(pair.Key.ToUpperInvariant(), Convert.ToString(pair.Value, CultureInfo.InvariantCulture)));
         return QueryString.Create(parameters).Value;
     }
 
+    internal void BeginDelivery(RegistrationEmailRequest request, CancellationToken cancellationToken)
+    {
+        lock (_gate) request.DeliveryCancellation = cancellationToken;
+    }
+
+    internal RegistrationEmailRequest TimedOut(RegistrationEmailRequest request)
+    {
+        lock (_gate)
+        {
+            // The deadline can elapse before the handler has entered BeginDelivery.
+            request.DeliveryCancellation = new CancellationToken(canceled: true);
+            return request.DeliveringInitialPassword ? request.InitialPasswordRequest! : request;
+        }
+    }
+
+    internal RegistrationEmailRequest? FinishSkippedRecovery(RegistrationEmailRequest request)
+    {
+        lock (_gate)
+        {
+            // Confirmation can commit after the first lookup. Either recheck in this slot or let a later confirmation enqueue.
+            if (request.DeliveryCancellation.IsCancellationRequested) return null;
+            if (request.InitialPasswordRequest != null)
+            {
+                request.DeliveringInitialPassword = true;
+                return request.InitialPasswordRequest;
+            }
+            if (ReferenceEquals(_pending.GetValueOrDefault(request.Key), request))
+                _pending.Remove(request.Key);
+            return null;
+        }
+    }
+
     private void Release(RegistrationEmailRequest request)
     {
-        lock (_gate) _pending.Remove(request.Key);
+        lock (_gate)
+        {
+            if (ReferenceEquals(_pending.GetValueOrDefault(request.Key), request))
+                _pending.Remove(request.Key);
+        }
     }
 
     private sealed class Request<TUser>(RegistrationEmailQueue owner, HttpRequest origin, string email, ApiEndpoint? endpoint, RegistrationEmailKey key)
@@ -254,16 +317,15 @@ internal sealed class RegistrationEmailQueue
             if (Key.IsRecovery)
             {
                 var sender = services.GetRequiredService<IEmailSender<TUser>>();
-                var result = await IdentityPasswordRecovery.DeliverCodeAsync(context, users, sender, Email);
+                var result = await IdentityPasswordRecovery.DeliverCodeAsync(context, users, sender, Email,
+                    () => RecoverySkipped = false);
+                RecoverySkipped = !result.Delivered && result.Warning == null;
                 if (result.Delivered)
                     owner.MarkDelivered(Key);
                 return result.Warning;
             }
             if (Key.StoreUserId is { } id)
-            {
-                await DeliverChangeAsync(context, users, id);
-                return null;
-            }
+                return await DeliverChangeAsync(context, users, id);
             var user = await users.FindByEmailAsync(Email);
             if (user == null || await users.IsEmailConfirmedAsync(user)) return null;
 
@@ -278,174 +340,32 @@ internal sealed class RegistrationEmailQueue
             return null;
         }
 
-        private async Task DeliverChangeAsync(HttpContext context, UserManager<TUser> users, string id)
+        private async Task<IdentityEmailDeliveryWarning?> DeliverChangeAsync(HttpContext context, UserManager<TUser> users, string id)
         {
             var user = await users.FindByIdAsync(id);
             if (user == null || !await users.IsEmailConfirmedAsync(user) ||
                 (users.SupportsUserSecurityStamp && await users.GetSecurityStampAsync(user) != Key.SecurityStamp) ||
                 await users.FindByEmailAsync(Email) != null || await users.FindByNameAsync(Email) != null)
-                return;
+                return null;
 
             context.RequestAborted.ThrowIfCancellationRequested();
             var confirmation = context.RequestServices.GetRequiredService<IIdentityConfirmationService>();
             await confirmation.SendConfirmationEmailAsync(user, users, context, endpoint!, Email, isChange: true);
             owner.MarkDelivered(Key);
             var current = await users.GetEmailAsync(user);
-            if (!string.IsNullOrEmpty(current) && context.RequestServices.GetService<IEmailSender<TUser>>() is IdentityMessageSender<TUser> notifications)
-                await notifications.NotifyChangeAsync(current);
-        }
-    }
-}
+            if (string.IsNullOrEmpty(current) || context.RequestServices.GetService<IEmailSender<TUser>>() is not IdentityMessageSender<TUser> notifications)
+                return null;
 
-internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, IServiceScopeFactory scopes,
-    ILogger<RegistrationEmailWorker> logger, IHttpContextAccessor accessor, IOptions<IdentityConfirmationOptions> options) : BackgroundService
-{
-    private const string TimeoutWarning = "Queued email delivery timed out.";
-    private const string DeliveryFailureWarning = "The queued email could not be processed.";
-    private Task _timeoutWarning = Task.CompletedTask;
-
-    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
-        queue.Requests.RunAsync(DeliverAsync, options.Value.ResendDeliveryTimeout, ReportTimeoutAsync, stoppingToken);
-
-    public override async Task StopAsync(CancellationToken cancellationToken)
-    {
-        queue.Requests.Complete();
-        try
-        {
-            if (ExecuteTask != null) await ExecuteTask.WaitAsync(cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            // The host drain period ended. Cancel remaining work.
-        }
-        finally
-        {
-            await base.StopAsync(cancellationToken);
-        }
-    }
-
-    private Task ReportTimeoutAsync(RegistrationEmailRequest request, TimeoutException deadline)
-    {
-        // Keep draining even if a log provider blocks synchronously.
-        if (_timeoutWarning.IsCompleted)
-        {
-            var diagnostics = request.Diagnostics;
-            _timeoutWarning = Task.Run(() => LogWarningAsync(diagnostics, TimeoutWarning, deadline));
-        }
-        return Task.CompletedTask;
-    }
-
-    private async Task LogWarningAsync(RegistrationEmailDiagnostics diagnostics, string warning, Exception? exception = null)
-    {
-        try
-        {
-            if (!logger.IsEnabled(LogLevel.Warning)) return;
-            // Delivery still owns its scope if it outlives the deadline.
-            await using var scope = scopes.CreateAsyncScope();
-            if (scope.ServiceProvider.GetService<IScopedLog>() is { } log)
+            context.RequestAborted.ThrowIfCancellationRequested();
+            try
             {
-                diagnostics.AddTo(log);
-                log.AddWarning(warning, exception);
-                logger.LogScoped(log);
-                return;
+                await IdentityEmailDelivery.SendAsync(context, () => notifications.NotifyChangeAsync(current));
+                return null;
+            }
+            catch (SmtpDeliveryException ex)
+            {
+                return ex.GetDeliveryWarning(context.Features.Get<IScopedLog>()) with { IsChangeNotice = true };
             }
         }
-        catch (Exception)
-        {
-            // A host's scoped diagnostics may require a request. Use the worker logger below.
-        }
-
-        LogFallbackWarning(diagnostics, warning, exception);
-    }
-
-    private void LogFallbackWarning(RegistrationEmailDiagnostics diagnostics, string warning, Exception? exception = null)
-    {
-        try
-        {
-            if (diagnostics == default)
-                logger.LogWarning(exception, "{DeliveryWarning}", warning);
-            else
-                logger.LogWarning(exception, "{DeliveryWarning} OriginCorrelationId={OriginCorrelationId} ChangeUserId={ChangeUserId}",
-                    warning, diagnostics.OriginCorrelationId, diagnostics.ChangeUserId);
-        }
-        catch (Exception)
-        {
-            // Keep processing the queue even when the fallback provider fails.
-        }
-    }
-
-    private async Task DeliverAsync(RegistrationEmailRequest request, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        try
-        {
-            await DeliverInScopeAsync(request, cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception)
-        {
-            // Host stores, diagnostic providers, and async disposers can include private data in exceptions.
-            await LogWarningAsync(request.Diagnostics, DeliveryFailureWarning);
-        }
-    }
-
-    private async Task DeliverInScopeAsync(RegistrationEmailRequest request, CancellationToken cancellationToken)
-    {
-        var http = new DefaultHttpContext
-        {
-            RequestAborted = cancellationToken,
-            Request =
-            {
-                Scheme = request.Scheme,
-                Host = request.Key.Host,
-                PathBase = request.PathBase,
-                Path = request.Path,
-                RouteValues = request.RouteValues
-            }
-        };
-        http.SetEndpoint(request.Endpoint);
-        http.Features.Set<IRequestCultureFeature>(new RequestCultureFeature(request.Culture, null));
-        CultureInfo.CurrentCulture = request.Culture.Culture;
-        CultureInfo.CurrentUICulture = request.Culture.UICulture;
-        accessor.HttpContext = http;
-        try
-        {
-            await using var scope = scopes.CreateAsyncScope();
-            http.RequestServices = scope.ServiceProvider;
-            await DeliverAndLogAsync(request, http);
-        }
-        finally
-        {
-            accessor.HttpContext = null;
-        }
-    }
-
-    private async Task DeliverAndLogAsync(RegistrationEmailRequest request, HttpContext http)
-    {
-        var log = http.RequestServices.GetService<IScopedLog>();
-        if (log != null)
-        {
-            http.Features.Set(log);
-            request.Diagnostics.AddTo(log);
-        }
-        IdentityEmailDeliveryWarning? warning;
-        try
-        {
-            warning = await request.DeliverAsync(http);
-        }
-        catch (SmtpDeliveryException ex)
-        {
-            warning = ex.GetDeliveryWarning(log);
-        }
-        if (warning is { } deliveryWarning)
-        {
-            var message = deliveryWarning.GetMessage(request.Key.IsRecovery);
-            if (log == null) LogFallbackWarning(request.Diagnostics, message);
-            else log.AddWarning(message);
-        }
-        if (log?.HasWarning == true) logger.LogScoped(log);
     }
 }

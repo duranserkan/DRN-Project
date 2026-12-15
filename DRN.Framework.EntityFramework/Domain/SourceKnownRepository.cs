@@ -169,11 +169,11 @@ public abstract class SourceKnownRepository<TContext, TEntity>(TContext context,
     public virtual async Task<TEntity> GetAsync(Guid id,
         SourceKnownEntityIdFormat format = SourceKnownEntityIdFormat.ConfiguredDefault)
         => await GetOrDefaultAsync(id, format: format)
-           ?? throw new NotFoundException($"{typeof(TEntity).FullName} not found: {id}");
+           ?? throw ExceptionFor.NotFound($"{typeof(TEntity).FullName} not found: {id}");
 
     public virtual async Task<TEntity> GetAsync(SourceKnownEntityId id)
         => await GetOrDefaultAsync(id)
-           ?? throw new NotFoundException($"{typeof(TEntity).FullName} not found: {id}");
+           ?? throw ExceptionFor.NotFound($"{typeof(TEntity).FullName} not found: {id}");
 
     /// <summary>
     /// Finds an entity with the given source known id
@@ -496,7 +496,7 @@ public abstract class SourceKnownRepository<TContext, TEntity>(TContext context,
     protected static IQueryable<TEntity> Filter(IQueryable<TEntity> query, params IReadOnlyCollection<long> ids)
     {
         if (ids.Count == 0)
-            throw new ValidationException("Id count must be greater than 0");
+            throw ExceptionFor.Validation("Id count must be greater than 0");
         if (ids.Count != 1)
             return query.Where(entity => ids.Contains(entity.Id));
 

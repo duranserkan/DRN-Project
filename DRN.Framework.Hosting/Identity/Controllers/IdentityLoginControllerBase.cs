@@ -33,12 +33,13 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
 
     [HttpPost(nameof(Login))]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     [ProducesResponseType(typeof(AccessTokenResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     public virtual async Task<IResult> Login([FromBody] LoginRequest login, [FromQuery] bool? useCookies, [FromQuery] bool? useSessionCookies)
     {
         if (!ModelState.IsValid)
-            return TypedResults.ValidationProblem(new ValidationProblemDetails(ModelState).Errors);
+            return IdentityApiHelper.CreateValidationProblem(ModelState);
 
         if (login.Password is not { Length: > 0 and <= IdentityPasswordRecovery.MaxNewPasswordLength })
             return InvalidLogin();
@@ -57,7 +58,7 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
         var user = await FindAccountAsync(signInManager.UserManager, login.Email, isMfaEnforced);
         if (user == null)
         {
-            IdentityApiHelper.PerformMissingAccountCheck(HttpContext);
+            IdentityApiHelper.PerformMissingAccountCheck(HttpContext, signInManager.UserManager);
             await signInManager.LogSignInFailureAsync(user: null, IdentityLoginDefaults.PrimaryFactorStage, "unknown_account", HttpContext);
             return InvalidLogin();
         }
@@ -65,32 +66,38 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
         if (isMfaEnforced && await CheckMfaRequirementsAsync(signInManager, user, login.Password, useCookieScheme) is { } response)
             return response;
 
-        var result = await TwoFactorCookieServices.RunAsync(HttpContext,
-            () => signInManager.PasswordSignInAsync(user, login.Password, isPersistent, lockoutOnFailure: true));
+        var result = await IdentityApiHelper.RunPasswordAttemptAsync(HttpContext, signInManager, signInManager.UserManager, user,
+            () => TwoFactorCookieServices.RunAsync(HttpContext,
+                () => signInManager.PasswordSignInAsync(user, login.Password, isPersistent, lockoutOnFailure: true)));
         if (result.RequiresTwoFactor)
         {
             signInManager.AuthenticationScheme = targetScheme;
             return await CompleteChallengeAsync(signInManager, user, login, isPersistent, isMfaEnforced);
         }
 
-        if (!result.Succeeded)
-        {
-            if (signInManager is not DrnSignInManager<TUser>)
-                await signInManager.LogSignInResultFailureAsync(user, IdentityLoginDefaults.PrimaryFactorStage, result, HttpContext);
-            return InvalidLogin();
-        }
-
+        if (!result.Succeeded) return LoginFailure(result);
         if (!isMfaEnforced) return TypedResults.Empty;
         return await RejectIncompleteSignInAsync(signInManager, user);
     }
+
+    private static IResult LoginFailure(IdentitySignInResult result, bool passwordVerified = false) =>
+        result is UnavailableSignInResult && (passwordVerified || ReferenceEquals(result, UnavailableSignInResult.AfterPasswordVerification))
+            ? TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable)
+            : InvalidLogin();
 
     private async Task<IResult> RejectIncompleteSignInAsync(SignInManager<TUser> signInManager, TUser user)
     {
         if (signInManager.AuthenticationScheme == IdentityConstants.ApplicationScheme &&
             !HttpContext.Response.HasStarted &&
             HttpContext.RequestServices?.GetService<IAuthenticationService>() is { } authenticationService &&
-            await CanSignOutApplicationSchemeAsync())
-            await authenticationService.SignOutAsync(HttpContext, IdentityConstants.ApplicationScheme, properties: null);
+            await IdentityMfaPolicy.HasSchemeAsync(HttpContext, IdentityConstants.ApplicationScheme))
+        {
+            if (IdentityMfaPolicy.RequiresLocalSignOut(HttpContext, signInManager.AuthenticationScheme))
+                await IdentityApplicationCookieEvents.SignOutApplicationLocallyAsync(HttpContext);
+            else
+                await authenticationService.SignOutAsync(HttpContext, IdentityConstants.ApplicationScheme, properties: null);
+        }
+        DrnSignInManager<TUser>.ClearPrincipal(HttpContext);
         await signInManager.LogSignInFailureAsync(user, IdentityLoginDefaults.PrimaryFactorStage, "mfa_required", HttpContext);
         return InvalidLogin();
     }
@@ -110,11 +117,13 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
 
         if ((await manager.UserManager.GetValidTwoFactorProvidersAsync(user)).Count == 0)
         {
+            IdentityApiHelper.PerformMissingAccountCheck(HttpContext, manager.UserManager, user);
             await manager.LogSignInFailureAsync(user, IdentityLoginDefaults.PrimaryFactorStage, "not_allowed", HttpContext);
             return InvalidLogin();
         }
         if (!await manager.IsTwoFactorClientRememberedAsync(user)) return null;
         await manager.ForgetTwoFactorClientAsync();
+        IdentityApiHelper.PerformMissingAccountCheck(HttpContext, manager.UserManager, user);
         await manager.LogSignInFailureAsync(user, IdentityLoginDefaults.PrimaryFactorStage, "mfa_required", HttpContext);
         return InvalidLogin();
     }
@@ -144,46 +153,27 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
         }
 
         if (result.Succeeded) return TypedResults.Empty;
-        if (manager is not DrnSignInManager<TUser>)
+        if (manager is not DrnSignInManager<TUser> && result is not UnavailableSignInResult)
             await manager.LogSignInResultFailureAsync(user, stage, result, HttpContext);
-        return InvalidLogin();
+        return LoginFailure(result, passwordVerified: true);
     }
 
     private static ProblemHttpResult InvalidLogin() =>
         TypedResults.Problem(IdentityLoginDefaults.InvalidLoginMessage, statusCode: StatusCodes.Status401Unauthorized);
 
-    private async Task<bool> CanSignOutApplicationSchemeAsync()
-    {
-        var schemes = HttpContext.RequestServices?.GetService<IAuthenticationSchemeProvider>();
-        return schemes == null || await schemes.GetSchemeAsync(IdentityConstants.ApplicationScheme) != null;
-    }
-
     private async Task<IResult> SignInForMfaSetupAsync(SignInManager<TUser> signInManager, TUser user, string password, bool useCookieScheme)
     {
-        var passwordCheck = await signInManager.CheckPasswordSignInAsync(user, password, lockoutOnFailure: true);
-        if (!passwordCheck.Succeeded)
+        var passwordCheck = await IdentityApiHelper.RunPasswordAttemptAsync(HttpContext, signInManager, signInManager.UserManager, user,
+            () => signInManager.CheckPasswordSignInAsync(user, password, lockoutOnFailure: true));
+        if (!passwordCheck.Succeeded) return InvalidLogin();
+
+        if (useCookieScheme)
         {
-            if (signInManager is not DrnSignInManager<TUser>)
-                await signInManager.LogSignInResultFailureAsync(user, IdentityLoginDefaults.PrimaryFactorStage, passwordCheck, HttpContext);
-            return InvalidLogin();
+            await signInManager.SignInForMfaSetupAsync(user, TimeProvider);
+            return TypedResults.Empty;
         }
 
-        var expiresUtc = TimeProvider.GetUtcNow().Add(IdentityLoginDefaults.MfaSetupCredentialLifetime);
-        return useCookieScheme
-            ? await IssueSetupCookieAsync(signInManager, user, expiresUtc)
-            : await IssueSetupBearerTokenAsync(signInManager, user, expiresUtc);
-    }
-
-    private static async Task<IResult> IssueSetupCookieAsync(SignInManager<TUser> signInManager, TUser user, DateTimeOffset expiresUtc)
-    {
-        await signInManager.SignInAsync(user, new AuthenticationProperties
-        {
-            AllowRefresh = false,
-            ExpiresUtc = expiresUtc,
-            IsPersistent = false
-        }, MfaClaimValues.MfaSetupRequired);
-
-        return TypedResults.Empty;
+        return await IssueSetupBearerTokenAsync(signInManager, user, TimeProvider.GetUtcNow().Add(IdentityMfaPolicy.PartialMfaLifetime));
     }
 
     private async Task<IResult> IssueSetupBearerTokenAsync(SignInManager<TUser> signInManager, TUser user, DateTimeOffset expiresUtc)
@@ -208,7 +198,7 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
         return TypedResults.Ok(new AccessTokenResponse
         {
             AccessToken = protector.Protect(ticket),
-            ExpiresIn = (long)IdentityLoginDefaults.MfaSetupCredentialLifetime.TotalSeconds,
+            ExpiresIn = (long)IdentityMfaPolicy.PartialMfaLifetime.TotalSeconds,
             RefreshToken = string.Empty
         });
     }
@@ -220,7 +210,7 @@ public abstract class IdentityLoginControllerBase<TUser> : ControllerBase where 
     public virtual async Task<IResult> Refresh([FromBody] RefreshRequest refreshRequest)
     {
         if (!ModelState.IsValid)
-            return TypedResults.ValidationProblem(new ValidationProblemDetails(ModelState).Errors);
+            return IdentityApiHelper.CreateValidationProblem(ModelState);
 
         var signInManager = SignInManager;
         var claimConfig = ClaimConfig;

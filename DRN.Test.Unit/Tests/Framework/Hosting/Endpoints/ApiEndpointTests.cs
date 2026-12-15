@@ -44,7 +44,7 @@ public class ApiEndpointTests
 
         Action bind = () => endpoint.SetEndPoint(source);
 
-        bind.Should().Throw<ValidationException>().WithMessage("*Items.Read*application part*NonAction*");
+        bind.Should().Throw<ConfigurationException>().WithMessage("*Items.Read*application part*NonAction*");
     }
 
     [Fact]

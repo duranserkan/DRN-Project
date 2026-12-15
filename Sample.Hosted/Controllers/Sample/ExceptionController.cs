@@ -16,10 +16,10 @@ public class ExceptionController(IExceptionUtils exceptionUtils, IAppSettings ap
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public ActionResult ValidationException()
     {
-        if (!appSettings.IsDevelopmentEnvironment)
-            return NotFound();
+        if (appSettings.IsDevelopmentEnvironment)
+            ScopeContext.Problem.Validation(ExceptionMessage);
 
-        throw new ValidationException(ExceptionMessage);
+        return NotFound();
     }
 
     [AllowAnonymous]
@@ -28,10 +28,10 @@ public class ExceptionController(IExceptionUtils exceptionUtils, IAppSettings ap
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public ActionResult UnauthorizedException()
     {
-        if (!appSettings.IsDevelopmentEnvironment)
-            return NotFound();
+        if (appSettings.IsDevelopmentEnvironment)
+            ScopeContext.Problem.Unauthorized(ExceptionMessage);
 
-        throw new UnauthorizedException(ExceptionMessage);
+        return NotFound();
     }
 
     [AllowAnonymous]
@@ -40,10 +40,10 @@ public class ExceptionController(IExceptionUtils exceptionUtils, IAppSettings ap
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public ActionResult ForbiddenException()
     {
-        if (!appSettings.IsDevelopmentEnvironment)
-            return NotFound();
+        if (appSettings.IsDevelopmentEnvironment)
+            ScopeContext.Problem.Forbidden(ExceptionMessage);
 
-        throw new ForbiddenException(ExceptionMessage);
+        return NotFound();
     }
 
     [AllowAnonymous]
@@ -51,10 +51,10 @@ public class ExceptionController(IExceptionUtils exceptionUtils, IAppSettings ap
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public ActionResult NotFoundException()
     {
-        if (!appSettings.IsDevelopmentEnvironment)
-            return NotFound();
+        if (appSettings.IsDevelopmentEnvironment)
+            ScopeContext.Problem.NotFound(ExceptionMessage);
 
-        throw new NotFoundException(ExceptionMessage);
+        return NotFound();
     }
 
     [AllowAnonymous]
@@ -63,10 +63,10 @@ public class ExceptionController(IExceptionUtils exceptionUtils, IAppSettings ap
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public ActionResult ConflictException()
     {
-        if (!appSettings.IsDevelopmentEnvironment)
-            return NotFound();
+        if (appSettings.IsDevelopmentEnvironment)
+            ScopeContext.Problem.Conflict(ExceptionMessage);
 
-        throw new ConflictException(ExceptionMessage);
+        return NotFound();
     }
 
     [AllowAnonymous]
@@ -75,10 +75,10 @@ public class ExceptionController(IExceptionUtils exceptionUtils, IAppSettings ap
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public ActionResult ExpiredException()
     {
-        if (!appSettings.IsDevelopmentEnvironment)
-            return NotFound();
+        if (appSettings.IsDevelopmentEnvironment)
+            ScopeContext.Problem.Expired(ExceptionMessage);
 
-        throw new ExpiredException(ExceptionMessage);
+        return NotFound();
     }
 
     [AllowAnonymous]
@@ -87,10 +87,10 @@ public class ExceptionController(IExceptionUtils exceptionUtils, IAppSettings ap
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public ActionResult ConfigurationException()
     {
-        if (!appSettings.IsDevelopmentEnvironment)
-            return NotFound();
+        if (appSettings.IsDevelopmentEnvironment)
+            ScopeContext.Problem.Configuration(ExceptionMessage);
 
-        throw new ConfigurationException(ExceptionMessage);
+        return NotFound();
     }
 
     [AllowAnonymous]
@@ -99,10 +99,10 @@ public class ExceptionController(IExceptionUtils exceptionUtils, IAppSettings ap
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public ActionResult UnprocessableEntityException()
     {
-        if (!appSettings.IsDevelopmentEnvironment)
-            return NotFound();
+        if (appSettings.IsDevelopmentEnvironment)
+            ScopeContext.Problem.UnprocessableEntity(ExceptionMessage);
 
-        throw new UnprocessableEntityException(ExceptionMessage);
+        return NotFound();
     }
 
     [AllowAnonymous]
@@ -111,10 +111,10 @@ public class ExceptionController(IExceptionUtils exceptionUtils, IAppSettings ap
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public ActionResult MaliciousRequestException()
     {
-        if (!appSettings.IsDevelopmentEnvironment)
-            return NotFound();
+        if (appSettings.IsDevelopmentEnvironment)
+            ScopeContext.Problem.MaliciousRequest(ExceptionMessage);
 
-        throw new MaliciousRequestException(ExceptionMessage);
+        return NotFound();
     }
 
     [DeveloperExceptionPreview]
@@ -125,18 +125,19 @@ public class ExceptionController(IExceptionUtils exceptionUtils, IAppSettings ap
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<ActionResult<DrnExceptionModel>> GetErrorPageModel()
     {
-        if (!appSettings.IsDevelopmentEnvironment)
-            return NotFound();
-
-        try
+        if (appSettings.IsDevelopmentEnvironment)
         {
-            throw new ConfigurationException(ExceptionMessage);
+            try
+            {
+                ScopeContext.Problem.Configuration(ExceptionMessage);
+            }
+            catch (Exception e)
+            {
+                var model = await exceptionUtils.CreateErrorPageModelAsync(HttpContext, e);
+                return Ok(model);
+            }
         }
-        catch (Exception e)
-        {
-            var model = await exceptionUtils.CreateErrorPageModelAsync(HttpContext, e);
 
-            return Ok(model);
-        }
+        return NotFound();
     }
 }

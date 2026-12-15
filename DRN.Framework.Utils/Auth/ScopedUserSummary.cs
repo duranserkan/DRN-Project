@@ -16,12 +16,12 @@ public class ScopedUserSummary : IScopedUserSummary
 public interface IScopedUserSummary
 {
     [Sensitive]
-    public IReadOnlyDictionary<string, ClaimGroupSummary> ClaimsByType { get; }
+    IReadOnlyDictionary<string, ClaimGroupSummary> ClaimsByType { get; }
     [Sensitive(false, Justification = "Authentication outcome flag.")]
     bool Authenticated { get; }
-    public string? Id { get; }
+    string? Id { get; }
     [Personal]
-    public string? Name { get; }
+    string? Name { get; }
     [Personal]
-    public string? Email { get; }
+    string? Email { get; }
 }

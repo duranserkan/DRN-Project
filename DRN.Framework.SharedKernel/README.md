@@ -174,6 +174,8 @@ Entity and aggregate base constructors accept an optional internal `long id = 0`
 
 `IAppId` requires `static abstract byte AppId { get; }` in the range `0..127`. Define an attribute for the domain and apply it to each eligible concrete entity with its enum member. The attribute accepts a byte-backed enum and forwards the value to `EntityTypeAttribute<TApp>(byte)`.
 
+`EntityTypeRegistry.Register` and `GetEntityTypeId(Type)` throw `ConfigurationException` for a missing entity attribute or two types sharing an `(EntityType, AppId)` pair. Invalid submitted IDs still raise `ValidationException` during validation.
+
 | Partition | `AppId` and `Value` | Attribute example |
 |---|---|---|
 | `DefaultApp` | 0 | `[UserEntityType(UserEntityTypes.User)]` in the QuickStart |
@@ -372,12 +374,10 @@ Numeric Source-Known IDs can be negative. Their sign does not indicate validity.
 
 `SourceKnownGenerationTime` sets one process-wide epoch and minimum UTC for new IDs. The default origin is `2025-01-01T00:00:00Z`; the default minimum is `2026-09-09T00:00:00Z`. Only encoded epoch `0`, including both halves of its 33-bit timestamp range, is supported.
 
-Configure before startup or first ID/epoch use:
+The defaults apply automatically. To override only the minimum, call `Initialize` before startup or first ID/epoch use.
 
 ```csharp
-SourceKnownGenerationTime.Initialize(
-    minimumUtc: "2026-09-01T00:00:00Z",
-    defaultEpoch: "2025-01-01T00:00:00Z");
+SourceKnownGenerationTime.Initialize(minimumUtc: "2026-09-01T00:00:00Z");
 ```
 
 An override can move the minimum earlier or later. Supplying an epoch requires an explicit minimum in the same call. Both inputs require ISO 8601 UTC ending in `Z` or `+00:00`, with seconds and up to seven fractional digits. The minimum rounds upward to a 250ms boundary relative to the epoch; an unrepresentable minimum fails.
@@ -625,6 +625,8 @@ if (result.Info.HasNext)
 ## Exceptions
 
 `ExceptionFor` creates `DrnException` subclasses with `Status` and `Category`. DRN Hosting's `HttpScopeMiddleware` maps the status to an HTTP response and aborts invalid status values. SharedKernel alone does not handle HTTP requests.
+
+In a DRN request, prefer [`ScopeContext.Problem` throwing helpers](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/README.md#scope--ambient-context-scopecontext) when available. Use `ExceptionFor` in scope-independent code and when you need the exception object. Choose `Configuration` for invalid server setup and `Validation` for invalid input.
 
 | Factory Method | Exception Type | HTTP Status |
 |---------------|----------------|-------------|

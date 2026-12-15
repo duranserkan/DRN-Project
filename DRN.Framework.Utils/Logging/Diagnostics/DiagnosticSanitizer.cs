@@ -1,6 +1,6 @@
-using System.ComponentModel.DataAnnotations;
 using System.Reflection;
 using System.Text;
+using DRN.Framework.Utils.Data.Validation;
 
 namespace DRN.Framework.Utils.Logging.Diagnostics;
 
@@ -55,7 +55,7 @@ public sealed class DiagnosticSanitizer : IDiagnosticSanitizer
     {
         _timeProvider = timeProvider;
         RedactionEnabled = redact;
-        Validator.ValidateObject(options, new ValidationContext(options), true);
+        options.ValidateConfiguration();
         options.ValidateRuleSources();
         Options = options with
         {

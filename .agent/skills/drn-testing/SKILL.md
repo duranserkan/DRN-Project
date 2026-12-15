@@ -1,7 +1,7 @@
 ---
 name: drn-testing
 description: "Choose DRN test types under Duran's Testing Technique (DTT), data attributes, contexts, fixtures, and MTP entry points."
-last-updated: 2026-12-13
+last-updated: 2026-12-15
 difficulty: intermediate
 ---
 
@@ -43,6 +43,7 @@ Duran's Testing Technique (DTT) favors honest feedback with the least necessary 
 - For one null inline value, use an explicit cast such as `[DataInlineUnit((string?)null)]`. Bare `null` can bind to the entire `params` array.
 - Auto-mocked interface or abstract parameters can replace matching `ServiceCollection` registrations. Use substitutes for dependencies, never for concrete methods under test.
 - Assertions use `AwesomeAssertions`.
+- For [request failures](../drn-sharedkernel/SKILL.md#choosing-an-exception), call `ScopeContext.InitializeForTest(context)` before invoking scoped code directly. Reset between independent requests. Check the exception type and public detail separately. Keep deliberate native failures and `ExceptionFor` probes when testing distinct producers. Verify HTTP status, redaction or abort through the host.
 - **Diagnostic classification (v0.11.0)**: `TestUserCredentials`, `PostgresContainerSettings`, `RabbitMQContainerSettings`, and `ExternalDependencyLaunchResult` carry explicit `[Personal]` and `[Sensitive]` classifications. Test models with catalog-matching property names require the same SharedKernel annotations as production models. [DRN Roslyn](../drn-roslyn/SKILL.md)
 - Never bypass runtime invariants with environment branches for tests. Use explicit `TemporaryApplication`, `SkipValidation`, or dedicated contexts.
 
@@ -58,7 +59,7 @@ Use `SettingsProvider.Development()` for AppId 0 or `Development<TApp>()` for a 
 | `ApplicationContext` | API and E2E tests | `CreateClientAsync<T>()`, `CreateClientForServiceAsync<T>()`, `CreateApplicationAndBindDependenciesAsync<T>()`, `MapAddress<T>()`, `ApplicationContextRouterHandler`, debugger-gated `Xunit.TestContext.Current.TestOutputHelper` logging |
 | `FlurlHttpTest` | Outbound HTTP mocks | `ForCallsTo(...).RespondWithJson(...)`, `ShouldHaveCalled(...)` |
 
-- `DrnTestContext` owns its providers. `ApplicationContext` hosts one active factory per application type and routes service calls in memory. Re-creating a type replaces only its instance and routes using current configuration. Failed factory shutdown retries during disposal.
+- `DrnTestContext` owns its providers. Create applications sequentially in each context. `ApplicationContext` hosts one active factory per application type and routes service calls in memory. Re-creating a type replaces only its instance and routes using current configuration. Failed factory shutdown retries during disposal.
 - `CreateClientAsync<TProgram>()` and `CreateApplicationAndBindDependenciesAsync<TProgram>()` start the default shared PostgreSQL container even with no registered contexts. Use `CreateApplication<TProgram>()` for a factory with application-owned dependency setup.
 - `CreateClientAsync<TProgram>()` defaults to HTTP. Use `https: true` for HTTPS. Explicit `clientOptions` take precedence. Pass `outputHelper`, `clientOptions` and `additionalAddresses` by name when omitting `https`.
 - Start RabbitMQ and Mailpit explicitly. Call `ContainerContext.Mailpit.StartAsync()` before creating the host for an isolated, loopback SMTP inbox. Use `WaitForMessageAsync`, `GetMessagesAsync`, `GetMessageAsync`, and `ClearAsync` on the returned inbox. The Testing README owns port and image configuration.

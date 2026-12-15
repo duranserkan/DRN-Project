@@ -5,6 +5,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 ### Breaking Changes
 
 - Requires .NET 11.
+- **Configuration failures.** Catch `ConfigurationException` for invalid entity metadata, conflicting application partitions, assembly type discovery failures and incompatible `AddDrnEntityFrameworkStores` registrations. Update handlers for `UnprocessableEntityException` or `InvalidOperationException` on these paths. Loader exceptions remain available as the inner exception.
 - **JSON models.** Both DRN contexts now track `IEntityWithModel<TModel>.Model` as a required complex property on the entity. Replace custom `OwnsOne` mappings with `ComplexProperty` and remove `[Owned]` from document types. The `jsonb` column defaults to `model`. Use `ToJson("payload")` to keep a custom column named `payload`.
 - **Identity schema.** `DrnContextIdentity` requires Identity schema v3 or later. Resolve duplicate normalized emails before adding the unique `EmailIndex`. Migrate to add `user_passkeys`. Rolling back drops stored passkeys.
 - **Account IDs.** Protected stores reject new email-based account IDs with `InvalidUserId`. Keep the default GUID string for new users. Existing IDs need no migration.

@@ -363,6 +363,8 @@ public class RootSettings { public string Environment { get; set; } = string.Emp
 
 `[Config]` defaults to annotation validation, binding non-public properties, and rejecting unknown configuration keys. `[ConfigRoot]` binds the root and disables unknown-key rejection. Startup annotation validation runs through `ValidateServicesAddedByAttributesAsync()`.
 
+Annotation failures in `AppSettings`, registered configuration and `DiagnosticSanitizer` options throw `ConfigurationException`. These include invalid Nexus identifiers and rate limits. Native configuration binding and options validation retain their own exception types.
+
 ### Configuration Sources
 
 DRN Hosting's `AddDrnSettings` loads configuration in this order, with later sources taking precedence. `AddDrnUtils()` alone does not load these sources:
@@ -450,6 +452,7 @@ This JSON shows Development defaults. Replace `SeedKey` with private key materia
       "PostAuthTokenLimit": 0,
       "PostAuthReplenishmentSeconds": 0,
       "PostAuthTokensPerPeriod": 0,
+      "IdentityPermitLimit": 20,
       "ClientErrorPermitLimit": 5,
       "ClientErrorWindowSeconds": 60
     }
@@ -477,6 +480,8 @@ Changing `SeedKey` changes app-specific names, rate-limit keyed hashes, MFA secr
 - The built-in default `SeedKey` (`DrnAppFeatures.DefaultSeedKey`) is only permitted in the `Development` environment and is rejected in `Staging`, `Production`, or `NotDefined`.
 - The sample `SeedKey` (`DrnAppFeatures.SampleSeedKey`) is only permitted during test execution (`TestEnvironment.DrnTestContextEnabled == true`) and is rejected in all non-test application runs.
 
+The `AppSecuritySettings` constructor throws `ArgumentException` for an empty or whitespace-only `SeedKey` before `RequirePrivateSeed()` can run. Standalone hosts that construct these settings directly outside Development can call `RequirePrivateSeed()` at startup. It throws `ConfigurationException` without exposing key material for `DefaultSeedKey`, `SampleSeedKey`, or other seeds that fail `SecureKey` validation (at least 58 characters).
+
 #### Settings reference
 
 | Property | Type | Default | Description |
@@ -503,7 +508,7 @@ Changing `SeedKey` changes app-specific names, rate-limit keyed hashes, MFA secr
 | `DrnRateLimit.PostAuthTokenLimit` | `int` | `0` | Optional post-auth burst capacity. 0 inherits `TokenLimit`. |
 | `DrnRateLimit.PostAuthReplenishmentSeconds` | `int` | `0` | Optional post-auth replenishment period. 0 inherits `ReplenishmentSeconds`. |
 | `DrnRateLimit.PostAuthTokensPerPeriod` | `int` | `0` | Optional post-auth tokens per period. 0 inherits `TokensPerPeriod`. |
-| `DrnRateLimit.IdentityPermitLimit` | `int` | `20` | Identity POST requests per client IP per minute on each host. |
+| `DrnRateLimit.IdentityPermitLimit` | `int` | `20` | Identity POST requests per client IP per minute on each host. Must be positive. |
 | `DrnRateLimit.ClientErrorPermitLimit` | `int` | `5` | Requests per authenticated user across client error controllers in each sliding window. Must be positive. |
 | `DrnRateLimit.ClientErrorWindowSeconds` | `int` | `60` | Client error sliding window length in seconds. Must be positive. |
 
@@ -743,7 +748,7 @@ await response.Payload!.CopyToAsync(destination);
 
 `ScopeContext` provides ambient access to request-scoped data after a DRN Hosting request scope has been initialized. Use injected services during startup, in background work, and outside request scopes.
 
-Throwing helpers and `ExceptionFor` factories produce the same DRN exceptions. Hosting infers standard problem types from their status: NotFound -> 404, Conflict -> 409. Routine failures need no Type assignment. Set only safe public fields that add context. Assigning Type does not change status. See [Hosting defaults and overrides](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Hosting/README.md#api-failure-responses).
+Prefer `ScopeContext.Problem` helpers to throw during a DRN request. Use `ExceptionFor` in scope-independent code or when you need an exception object. Both produce the same DRN exceptions. Hosting infers standard problem types from status. Leave `Type` unset for routine failures. Assigning it does not change status. See [Hosting defaults and overrides](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Hosting/README.md#api-failure-responses).
 
 Set public defaults on `ScopeContext.Problem` for `Type`, `Title`, `Detail`, `Instance` and `Extensions`. Hosting fills only missing values and keeps control of the status, request ID and validation errors. Exception messages and logs stay private. Concurrent operations in a request share these defaults.
 
@@ -810,7 +815,9 @@ For stronger opt-in checks, `MfaPrincipal.IsRecent(principal, config, trustedIss
 
 Standalone hosts using rotation must register the same `DrnAppFeatures` instance used to construct `AppSecuritySettings`. Use IDs of 1 to 32 ASCII letters, digits, hyphens or underscores. Each seed must pass `SecureKey` validation. Use 58 to 256 characters with uppercase and lowercase letters, a digit and at least one space or character from `!*()-_`. Avoid sequential and repeated runs.
 
-For independent rotation, load a fresh random seed into `DrnAppFeatures:MfaProtectionKeys:blue` from a secret provider on every instance. Set `DrnAppFeatures:ActiveMfaKeyId` to `blue` to write `ae2:blue:` authenticator keys and `mac2:blue:` recovery codes. To rotate, distribute the next key everywhere before changing the active ID. Keep old keys until all dependent credentials and backups have expired or been replaced. Never reuse an ID for a different seed. Existing records are not rewritten on read.
+For independent rotation, load a fresh random seed into `DrnAppFeatures:MfaProtectionKeys:blue` from a secret provider on every instance. Set `DrnAppFeatures:ActiveMfaKeyId` to `blue` to write `ae2:blue:` authenticator keys and `mac2:blue:` recovery codes. To rotate, distribute the next key everywhere before changing the active ID. Keep old keys until all dependent credentials and backups have expired or been replaced, then remove retired `MfaProtectionKeys` entries. Never reuse an ID for a different seed. Existing records are not rewritten on read.
+
+**Before rotating `SeedKey`, migrate legacy records or complete user re-enrollment.** Changing `SeedKey` can prevent unmigrated `ae1:` authenticator keys from decrypting and `mac1:` recovery codes from verifying. Adding the old seed to `MfaProtectionKeys` does not restore those reads. Changing the active key ID alone leaves the legacy seed in use.
 
 - Use `ProtectAuthenticatorKey` and `UnprotectAuthenticatorKey` with the same user ID. Reading a malformed protected key or another user's key throws `CryptographicException`.
 - Plaintext keys and unknown key IDs are rejected. TOTP generation and verification require at least 16 decoded bytes.
@@ -965,8 +972,7 @@ The stream helpers default to a 10 MiB limit and throw `ValidationException` whe
 
 ### Programmatic Validation
 
-Extensions for programmatic validation using `System.ComponentModel.DataAnnotations`.
-*   **Contextual**: Integrates with `DRN.Framework.SharedKernel.ValidationException` for standardized error reporting across layers.
+`ValidateDataAnnotations()` returns the validation result. For ordinary input, `ValidateDataAnnotationsThrowIfInvalid()` raises `DRN.Framework.SharedKernel.ValidationException` with an optional message prefix. [Settings validation](#configuration-attributes-config) raises `ConfigurationException`.
 
 ### Entity Creation-Date Filters (`IEntityDateTimeUtils`)
 
@@ -1040,6 +1046,7 @@ Use the same `NumberBuildDirection` and residue-bit settings for packing and par
 Reusable validators live under `DRN.Framework.Utils.Validators`.
 
 ```csharp
+using DRN.Framework.Utils.Scope;
 using DRN.Framework.Utils.Validators;
 
 var validation = await JpegValidator.ValidateAsync(requestStream, maxLength: 1024 * 1024);
@@ -1051,7 +1058,7 @@ if (!validation.IsValid)
         JpegValidationErrorReason.InvalidMaxLength => "Profile picture maximum size must be zero or greater.",
         _ => "Profile picture must be a valid JPEG image."
     };
-    throw ExceptionFor.Validation(message);
+    ScopeContext.Problem.Validation(message);
 }
 
 var imageBytes = validation.ImageData;
@@ -1164,7 +1171,7 @@ New IDs use a process-wide epoch and minimum generation time:
 | `SourceKnownIdSettings:MinimumUtc` | `2026-09-09T00:00:00Z` | Earliest permitted generated timestamp; an override may be earlier or later. |
 | `SourceKnownIdSettings:DefaultEpoch` | `2025-01-01T00:00:00Z` | Origin used by generation, decoding, and date filters. Supplying it requires an explicit `MinimumUtc` in the same configuration. |
 
-Both settings require ISO 8601 UTC ending in `Z` or `+00:00`, with seconds and up to seven fractional digits. For example:
+The defaults apply automatically. Optional overrides require ISO 8601 UTC ending in `Z` or `+00:00`, with seconds and up to seven fractional digits. This example changes the epoch and supplies the required minimum.
 
 ```json
 {
@@ -1175,7 +1182,7 @@ Both settings require ISO 8601 UTC ending in `Z` or `+00:00`, with seconds and u
 }
 ```
 
-Configure before startup, generation, parsing, date-filter construction, or reading the configured epoch. These operations freeze both values; later conflicting settings fail, even after a failed generation-time check. Identical settings or omitted overrides retain the current policy. Non-hosted callers can use `SourceKnownGenerationTime.Initialize(minimumUtc, defaultEpoch)` before first use.
+Supply any overrides before startup, generation, parsing, date-filter construction, or reading the configured epoch. These operations freeze both values. Later conflicting settings fail, even after a failed generation-time check. Identical settings or omitted overrides retain the current policy. Non-hosted callers can use `SourceKnownGenerationTime.Initialize(minimumUtc, defaultEpoch)` before first use.
 
 Keep the epoch unchanged across every service and restart using a dataset. IDs do not store their origin; changing it changes the interpretation of existing timestamps.
 

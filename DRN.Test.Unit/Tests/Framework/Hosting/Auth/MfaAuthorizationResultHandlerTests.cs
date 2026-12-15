@@ -57,9 +57,9 @@ public class MfaAuthorizationResultHandlerTests
             ? new AuthorizationPolicyBuilder("Test").AddRequirements(new MfaExemptRequirement()).Build()
             : new AuthorizationPolicyBuilder("Test").RequireAuthenticatedUser().Build();
         if (scenario == "scheme")
-            MfaPolicyProof.SetSelected(http, [("Test", new ExemptionProof("Test", user))]);
+            MfaPolicyProof.SetSelected(http, [new("Test", "Test", user)]);
         if (scenario == "unselected")
-            MfaPolicyProof.SetSelected(http, [("Other", new ExemptionProof("Other", user))]);
+            MfaPolicyProof.SetSelected(http, [new("Other", "Other", user)]);
         var options = scenario == "disabled" ? new AuthorizationOptions { DefaultPolicy = policy } : EnforcedOptions();
         var handler = new MfaEnforcingAuthorizationMiddlewareResultHandler(Options.Create(options), exemptionOptions: Exemptions("Test"));
         var result = scenario switch
@@ -264,7 +264,7 @@ public class MfaAuthorizationResultHandlerTests
             new Claim(ClaimTypes.NameIdentifier, subject), new Claim("transformed", "true")
         ], scheme));
         var http = new DefaultHttpContext { RequestServices = ScopeContext.Services, User = transformed };
-        MfaPolicyProof.SetSelected(http, [(scheme, new ExemptionProof(scheme, exempt))]);
+        MfaPolicyProof.SetSelected(http, [new(scheme, scheme, exempt)]);
         var policy = new AuthorizationPolicyBuilder(scheme).RequireAuthenticatedUser().Build();
         var handler = new MfaEnforcingAuthorizationMiddlewareResultHandler(
             Options.Create(EnforcedOptions()), exemptionOptions: Exemptions(scheme));
@@ -289,7 +289,7 @@ public class MfaAuthorizationResultHandlerTests
         scopedUser.SetExemption(scheme, principal);
         ScopeContext.InitializeForTest(context, scopedUser: scopedUser);
         var http = new DefaultHttpContext { RequestServices = ScopeContext.Services, User = principal };
-        MfaPolicyProof.SetSelected(http, [(scheme, new ExemptionProof(scheme, principal))]);
+        MfaPolicyProof.SetSelected(http, [new(scheme, scheme, principal)]);
         var policy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
         var handler = new MfaEnforcingAuthorizationMiddlewareResultHandler(
             Options.Create(EnforcedOptions()), exemptionOptions: Exemptions(scheme));
@@ -473,6 +473,56 @@ public class MfaAuthorizationResultHandlerTests
             .TryHandleChallengeAsync(http, policy, Arg.Any<PolicyAuthorizationResult>());
         scopedLog.EventReason.Should().Be(expectedReason);
         logger.Events.Should().ContainSingle().Which.Fields["EventReason"].Should().Be(expectedReason);
+    }
+
+    [Theory]
+    [DataInlineUnit(true, "none", null)]
+    [DataInlineUnit(true, "no-auth-metadata", null)]
+    [DataInlineUnit(true, "bare-authorize", null)]
+    [DataInlineUnit(true, "named-policies", "Admin,Audit")]
+    [DataInlineUnit(false, "bare-authorize", null)]
+    [DataInlineUnit(false, "named-policies", "Admin,Audit")]
+    public async Task Audit_Should_Log_Primary_Authenticated_Scheme_And_Null_Policy_When_Empty(
+        bool registerScopedUser, string endpointKind, string? expectedPolicy)
+    {
+        var logger = new AuditLogger();
+        var services = new ServiceCollection();
+        services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        services.AddSingleton<ILogger<MfaEnforcingAuthorizationMiddlewareResultHandler>>(logger);
+        if (registerScopedUser)
+            services.AddSingleton<IScopedUser>(new ScopedUser());
+        services.AddAuthentication("Test")
+            .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("Test", _ => { });
+        await using var provider = services.BuildServiceProvider();
+        var http = new DefaultHttpContext
+        {
+            RequestServices = provider,
+            User = new ClaimsPrincipal([
+                new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "untrusted")]),
+                new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "user-1")], "Test")
+            ])
+        };
+        Endpoint? endpoint = endpointKind switch
+        {
+            "none" => null,
+            "no-auth-metadata" => new Endpoint(null, EndpointMetadataCollection.Empty, "plain"),
+            "bare-authorize" => new Endpoint(null,
+                new EndpointMetadataCollection(new AuthorizeAttribute(), new AuthorizeAttribute { Policy = " " }), "bare"),
+            "named-policies" => new Endpoint(null,
+                new EndpointMetadataCollection(new AuthorizeAttribute("Admin"), new AuthorizeAttribute("Audit")), "named"),
+            _ => throw new ArgumentOutOfRangeException(nameof(endpointKind), endpointKind, null)
+        };
+        if (endpoint != null)
+            http.SetEndpoint(endpoint);
+        var options = EnforcedOptions();
+        var handler = new MfaEnforcingAuthorizationMiddlewareResultHandler(Options.Create(options));
+
+        await handler.HandleAsync(_ => Task.CompletedTask, http, options.DefaultPolicy, PolicyAuthorizationResult.Forbid());
+
+        var logged = logger.Events.Should().ContainSingle().Which;
+        logged.Fields["UserId"].Should().Be("user-1");
+        logged.Fields["Scheme"].Should().Be("Test");
+        logged.Fields["Policy"].Should().Be(expectedPolicy);
     }
 
     private static ClaimsPrincipal Principal(string scheme, string subject) =>

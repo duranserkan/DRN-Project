@@ -18,7 +18,8 @@ namespace DRN.Framework.Hosting.Identity;
 [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
 public abstract class LoginWith2FaPageModel<TUser>(SignInManager<TUser> signInManager) : PageModel where TUser : class
 {
-    protected abstract string LoginPageName { get; }
+    protected virtual string LoginPageName => IdentityPageModelExtensions.ResolveDiscoveredPageName(
+        this, static routes => routes?.LoginPageName, nameof(LoginPageName), "marked with [IdentityLoginPage]");
     protected abstract string LockoutPageName { get; }
     protected abstract string HomePageName { get; }
 
@@ -91,12 +92,11 @@ public abstract class LoginWith2FaPageModel<TUser>(SignInManager<TUser> signInMa
 
     private async Task<IActionResult> HandleFailureAsync(TUser pendingUser, IdentitySignInResult result)
     {
+        if (result is UnavailableSignInResult) return StatusCode(StatusCodes.Status503ServiceUnavailable);
         if (result.IsLockedOut)
         {
             OnChallengeEnded();
-            await IdentityMfaPolicy.SignOutBrowserAsync(HttpContext, signInManager);
-            await signInManager.LogIdentityEventAsync(pendingUser, HostingLogEvents.IdentityRevocation, "forced",
-                "lockout_sign_out", LogLevel.Warning, HttpContext);
+            await IdentityMfaPolicy.SignOutBrowserAsync(HttpContext, signInManager, pendingUser, "lockout_sign_out");
             return RedirectToPage(LockoutPageName);
         }
 

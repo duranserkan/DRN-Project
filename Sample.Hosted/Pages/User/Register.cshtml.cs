@@ -1,9 +1,9 @@
 using System.ComponentModel.DataAnnotations;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.SharedKernel.Attributes;
 using Microsoft.AspNetCore.Identity;
-using Sample.Hosted.Extensions;
 using Sample.Hosted.Identity;
 
 namespace Sample.Hosted.Pages.User;
@@ -25,7 +25,7 @@ public class RegisterModel(InitialAdminRegistration initialAdmin) : PageModel
             ScopeContext.Problem.Detail = "We couldn't queue the confirmation email. Please try again later.";
             return StatusCode(StatusCodes.Status503ServiceUnavailable);
         }
-        if (!result.Succeeded) return this.ReturnPageWithUserRegisterErrors(result.IdentityResult);
+        if (!result.Succeeded) return this.PageWithIdentityErrors(result.IdentityResult);
 
         TempData[Get.TempDataKeys.StatusMessage] = InitialAdminRegistration.RegistrationAcknowledgement;
         return RedirectToPage(Get.Page.User.Login);

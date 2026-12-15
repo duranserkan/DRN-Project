@@ -30,7 +30,7 @@ public abstract class LifetimeAttribute(ServiceLifetime serviceLifetime, Type se
         var attribute = attributes.Single();
         if (attribute.ServiceLifetime != ServiceLifetime.Transient &&
             (typeof(IDomainService).IsAssignableFrom(type) || type.GetInterfaces().Any(IsSourceKnownService)))
-            throw new ConfigurationException($"Service '{type.FullName}' must be registered as transient.");
+            throw ExceptionFor.Configuration($"Service '{type.FullName}' must be registered as transient.");
         attribute.ImplementationType = type;
 
         return attribute;

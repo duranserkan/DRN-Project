@@ -2,6 +2,7 @@ using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.SharedKernel;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.AspNetCore.DataProtection.XmlEncryption;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Hosting;
@@ -48,12 +49,60 @@ internal sealed class IdentityStorageCheck<TUser>(IServiceProvider services)
         else
         {
             var keys = provider.GetRequiredService<IOptions<KeyManagementOptions>>().Value;
-            if (keys.XmlRepository == null || keys.XmlEncryptor is null or NullXmlEncryptor ||
-                provider.GetService<IDataProtectionProvider>() is null or EphemeralDataProtectionProvider)
+            if (!HasConfiguredDataProtection(provider, keys))
                 throw ExceptionFor.Configuration("Identity requires a persistent, protected Data Protection key ring outside Development. " +
                     "Configure key storage and encryption or supply DrnIdentityOptions.ValidateDataProtection for platform-managed keys.");
         }
-        if (provider.GetService<IUserStore<TUser>>() is not (IIdentityAttemptStore<TUser> and IStagedIdentityStore<TUser>))
+        var store = ResolveStore(provider);
+        await using var otherScope = services.CreateAsyncScope();
+        if (!ReferenceEquals(store, ResolveStore(provider)) || ReferenceEquals(store, ResolveStore(otherScope.ServiceProvider)))
+            throw ExceptionFor.Configuration("Identity requires a scoped IUserStore<TUser> shared within each request and isolated across requests.");
+    }
+
+    private static IUserStore<TUser> ResolveStore(IServiceProvider provider)
+    {
+        var store = provider.GetService<IUserStore<TUser>>();
+        if (store is not (IIdentityAttemptStore<TUser> and IStagedIdentityStore<TUser>))
             throw ExceptionFor.Configuration("Identity requires an attempt store with staged updates. Register AddDrnEntityFrameworkStores or equivalent.");
+        return store;
+    }
+
+    internal static bool HasConfiguredDataProtection(IServiceProvider provider, KeyManagementOptions keys) =>
+        HasPersistentKeyRepository(keys) &&
+        HasExplicitKeyEncryptor(keys) &&
+        provider.GetService<IDataProtectionProvider>() is not (null or EphemeralDataProtectionProvider);
+
+    internal static bool HasPersistentKeyRepository(KeyManagementOptions keys)
+    {
+        if (keys.XmlRepository == null)
+            return false;
+        if (keys.XmlRepository is FileSystemXmlRepository fileSystem && IsDefaultKeyStorageDirectory(fileSystem.Directory))
+            return false;
+        if (OperatingSystem.IsWindows() && keys.XmlRepository is RegistryXmlRepository)
+            return false;
+        return true;
+    }
+
+    internal static bool HasExplicitKeyEncryptor(KeyManagementOptions keys)
+    {
+        if (keys.XmlEncryptor is null or NullXmlEncryptor)
+            return false;
+        if (OperatingSystem.IsWindows() && keys.XmlEncryptor is DpapiXmlEncryptor)
+            return false;
+        return true;
+    }
+
+    private static bool IsDefaultKeyStorageDirectory(DirectoryInfo directory)
+    {
+        if (FileSystemXmlRepository.DefaultKeyStorageDirectory is not { } defaultDirectory)
+            return false;
+
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        return string.Equals(
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory.FullName)),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(defaultDirectory.FullName)),
+            comparison);
     }
 }

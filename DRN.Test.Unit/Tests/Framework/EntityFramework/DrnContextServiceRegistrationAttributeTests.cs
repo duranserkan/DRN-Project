@@ -40,6 +40,11 @@ public class DrnContextServiceRegistrationAttributeTests
             d.ToString().Should().StartWith("AppId 121, EntityType 250:");
         });
         result.MultipleAppIds.Should().BeEmpty();
+
+        Action register = () => EntityTypeRegistry.Register(domainTypes);
+        var failure = register.Should().ThrowExactly<ConfigurationException>().Which;
+        failure.Status.Should().Be(500);
+        failure.Message.Should().Contain(nameof(FirstPartitionEntity)).And.Contain(nameof(FirstPartitionDuplicateEntity));
     }
 
     [Fact]
@@ -167,7 +172,7 @@ public class DrnContextServiceRegistrationAttributeTests
     }
 
     [Fact]
-    public void ValidateEntityTypes_With_Multiple_Production_AppIds_In_Same_DbContext_Should_Throw_UnprocessableEntityException()
+    public void ValidateEntityTypes_With_Multiple_Production_AppIds_In_Same_DbContext_Should_Throw_ConfigurationException()
     {
         var options = new DbContextOptionsBuilder<TestMultiAppValidationDbContext>()
             .UseNpgsql("Host=localhost;Database=test")
@@ -178,12 +183,12 @@ public class DrnContextServiceRegistrationAttributeTests
         matchingAppSettings.NexusAppSettings.Returns(new NexusAppSettings { AppId = 121 });
 
         var actNullLog = () => DrnContextServiceRegistrationAttribute.ValidateEntityTypes(dbContext, scopedLog: null, matchingAppSettings);
-        actNullLog.Should().ThrowExactly<UnprocessableEntityException>()
+        actNullLog.Should().ThrowExactly<ConfigurationException>()
             .WithMessage("*multipleAppIds*");
 
         var scopedLog = Substitute.For<IScopedLog>();
         var actWithLog = () => DrnContextServiceRegistrationAttribute.ValidateEntityTypes(dbContext, scopedLog, matchingAppSettings);
-        actWithLog.Should().ThrowExactly<UnprocessableEntityException>()
+        actWithLog.Should().ThrowExactly<ConfigurationException>()
             .WithMessage("*MultipleAppIds (121, 122)*");
     }
 
@@ -274,7 +279,7 @@ public class DrnContextServiceRegistrationAttributeTests
 
         var act = () => DrnContextServiceRegistrationAttribute.GetAssemblyDomainEntityTypes(assembly);
 
-        act.Should().ThrowExactly<InvalidOperationException>()
+        act.Should().ThrowExactly<ConfigurationException>()
             .WithMessage("*Failed to load types from assembly 'BrokenTestAssembly' for domain entity validation*")
             .WithMessage("*Could not load type 'BrokenType'*")
             .WithInnerExceptionExactly<ReflectionTypeLoadException>();
@@ -290,7 +295,7 @@ public class DrnContextServiceRegistrationAttributeTests
 
         var act = () => DrnContextServiceRegistrationAttribute.GetAssemblyDomainEntityTypes(assembly);
 
-        var exception = act.Should().ThrowExactly<InvalidOperationException>().Which;
+        var exception = act.Should().ThrowExactly<ConfigurationException>().Which;
         exception.Message.Should().Contain("Failed to load types from assembly 'BrokenTestAssemblyWithoutLoaders' for domain entity validation");
         exception.Message.Should().Contain(reflectionException.Message);
         exception.InnerException.Should().BeOfType<ReflectionTypeLoadException>();
@@ -311,7 +316,7 @@ public class DrnContextServiceRegistrationAttributeTests
 
         var act = () => DrnContextServiceRegistrationAttribute.GetHostDomainEntityTypes(serviceProvider, []);
 
-        act.Should().ThrowExactly<InvalidOperationException>()
+        act.Should().ThrowExactly<ConfigurationException>()
             .WithMessage("*Failed to load types from assembly 'BrokenHostAssembly' for domain entity validation*")
             .WithMessage("*Could not load type 'HostBrokenType'*")
             .WithInnerExceptionExactly<ReflectionTypeLoadException>();

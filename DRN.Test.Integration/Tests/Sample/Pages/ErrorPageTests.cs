@@ -4,6 +4,7 @@ using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
 using DRN.Framework.Hosting.Utils.Vite;
+using DRN.Framework.Utils.Scope;
 using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Hosting;
@@ -18,6 +19,8 @@ namespace DRN.Test.Integration.Tests.Sample.Pages;
 
 public class ErrorPageTests
 {
+    private readonly record struct ErrorPageCase(string Path, HttpStatusCode Status, string ExpectedMessage);
+
     private const string SensitiveMessage = "private-error-probe-password";
 
     [Theory]
@@ -107,12 +110,13 @@ public class ErrorPageTests
         bootstrap.Path.Should().NotBeNullOrEmpty();
         var stylesheetPath = pathBase + bootstrap.BrowserPath;
 
-        foreach (var (path, status, message) in new[]
+        foreach (var (path, status, message) in new ErrorPageCase[]
                  {
-                     ("/BadRequest", HttpStatusCode.BadRequest, "Bad request"),
-                     ("/AccessDenied", HttpStatusCode.Forbidden, "You do not have permission"),
-                     ("/NotFound", HttpStatusCode.NotFound, "Page not found"),
-                     ("/SomethingWentWrong", HttpStatusCode.InternalServerError, "Please try again later")
+                     new("/BadRequest", HttpStatusCode.BadRequest, "Bad request"),
+                     new("/AccessDenied", HttpStatusCode.Forbidden, "You do not have permission"),
+                     new("/NotFound", HttpStatusCode.NotFound, "Page not found"),
+                     new("/TooManyRequests", HttpStatusCode.TooManyRequests, "Too many attempts"),
+                     new("/SomethingWentWrong", HttpStatusCode.InternalServerError, "Please try again later")
                  })
         {
             using var response = await client.GetAsync(pathBase + path + "?ReturnUrl=https://untrusted.example/&message=" + SensitiveMessage);
@@ -199,6 +203,15 @@ public class ErrorPageTests
             .And.Contain("aria-label=\"Request reference\">error-page-test-reference</code>")
             .And.NotContain(SensitiveMessage);
 
+        using var tooManyRequests = await client.GetAsync(pathBase + "/?errorProbe=429");
+        tooManyRequests.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        tooManyRequests.Headers.Location.Should().BeNull();
+        tooManyRequests.Headers.CacheControl!.NoStore.Should().BeTrue();
+        (await tooManyRequests.Content.ReadAsStringAsync()).Should().Contain("Too many attempts")
+            .And.NotContain("Return to page").And.NotContain("aria-current=\"page\"")
+            .And.Contain("aria-label=\"Request reference\">error-page-test-reference</code>")
+            .And.Contain($"href=\"{expectedHomePath}\"");
+
         // This anonymous API action returns NotFound outside Development, even when HTML is requested.
         using var apiNotFound = await client.GetAsync(pathBase + "/Api/Sample/Exception/NotFoundException");
         apiNotFound.Headers.Location.Should().BeNull();
@@ -270,6 +283,8 @@ public class ErrorPageTests
             .Returns(_ => Task.FromException<string>(new InvalidOperationException(SensitiveMessage)));
         pageUtils.RenderPageAsync(Arg.Any<string>(), Arg.Any<Action<NotFoundPageModel>>(), Arg.Any<HttpContext>())
             .Returns(_ => Task.FromException<string>(new InvalidOperationException(SensitiveMessage)));
+        pageUtils.RenderPageAsync(Arg.Any<string>(), Arg.Any<Action<TooManyRequestsPageModel>>(), Arg.Any<HttpContext>())
+            .Returns(_ => Task.FromException<string>(new InvalidOperationException(SensitiveMessage)));
         pageUtils.RenderPageAsync(Arg.Any<string>(), Arg.Any<Action<ServerErrorPageModel>>(), Arg.Any<HttpContext>())
             .Returns(_ => Task.FromException<string>(new InvalidOperationException(SensitiveMessage)));
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
@@ -287,7 +302,7 @@ public class ErrorPageTests
         });
         client.DefaultRequestHeaders.Accept.ParseAdd("text/html");
 
-        foreach (var status in new[] { HttpStatusCode.BadRequest, HttpStatusCode.NotFound, HttpStatusCode.ServiceUnavailable })
+        foreach (var status in new[] { HttpStatusCode.BadRequest, HttpStatusCode.NotFound, HttpStatusCode.TooManyRequests, HttpStatusCode.ServiceUnavailable })
         {
             using var response = await client.GetAsync("/?errorProbe=" + (int)status);
 
@@ -304,6 +319,8 @@ public class ErrorPageTests
         await pageUtils.Received(1).RenderPageAsync(
             Arg.Any<string>(), Arg.Any<Action<NotFoundPageModel>>(), Arg.Any<HttpContext>());
         await pageUtils.Received(1).RenderPageAsync(
+            Arg.Any<string>(), Arg.Any<Action<TooManyRequestsPageModel>>(), Arg.Any<HttpContext>());
+        await pageUtils.Received(1).RenderPageAsync(
             Arg.Any<string>(), Arg.Any<Action<ServerErrorPageModel>>(), Arg.Any<HttpContext>());
     }
 
@@ -319,7 +336,7 @@ public class ErrorPageTests
                 configureServices(services);
                 services.PostConfigure<DrnPageOptions>(options =>
                 {
-                    defaults ??= [options.BadRequestPage, options.NotFoundPage, options.ServerErrorPage,
+                    defaults ??= [options.BadRequestPage, options.NotFoundPage, options.TooManyRequestsPage, options.ServerErrorPage,
                         options.Confirmation.ResultPage, options.MfaRedirection.LoginUrl, options.MfaRedirection.LogoutUrl,
                         options.MfaRedirection.MfaSetupUrl, options.MfaRedirection.MfaLoginUrl];
                     options.MfaRedirection.Enabled.Should().BeTrue();
@@ -336,7 +353,7 @@ public class ErrorPageTests
 
         createClient.Should().Throw<ConfigurationException>()
             .WithMessage("*NotFoundPage*'/Errors/Missing'*could not be found*");
-        defaults.Should().Equal(Get.Page.Root.BadRequest, Get.Page.Root.NotFound, Get.Page.Root.SomethingWentWrong,
+        defaults.Should().Equal(Get.Page.Root.BadRequest, Get.Page.Root.NotFound, Get.Page.Root.TooManyRequests, Get.Page.Root.SomethingWentWrong,
             Get.Page.User.ConfirmationResult, Get.Page.User.Login, Get.Page.User.Logout,
             Get.Page.User.Management.EnableAuthenticator, Get.Page.User.LoginWith2Fa);
     }
@@ -358,9 +375,9 @@ public class ErrorPageTests
             if (probe == "throw")
                 throw new InvalidOperationException(SensitiveMessage);
             if (probe == "throw404")
-                throw new NotFoundException(SensitiveMessage);
+                ScopeContext.Problem.NotFound(SensitiveMessage);
             if (probe == "throw400")
-                throw new ValidationException(SensitiveMessage);
+                ScopeContext.Problem.Validation(SensitiveMessage);
             if (probe == "forbid403")
             {
                 context.HttpContext.TraceIdentifier = "denied-request-reference";

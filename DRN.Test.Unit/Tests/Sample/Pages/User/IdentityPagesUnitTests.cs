@@ -51,7 +51,7 @@ public class IdentityPagesUnitTests
     {
         using var userManager = CreateUserManager();
         var signInManager = CreateSignInManager(userManager);
-        var model = new LoginModel(signInManager, userManager, CreateAuthorizationOptions(mfaEnforced), TimeProvider.System, AuthenticationClaimConfig.Default)
+        var model = new LoginModel(signInManager, CreateAuthorizationOptions(mfaEnforced), TimeProvider.System, AuthenticationClaimConfig.Default)
         {
             PageContext = new PageContext { HttpContext = new DefaultHttpContext { User = CreatePrincipal(authenticated, mfaCompleted, mfaState) } },
             Url = CreateUrlHelper()
@@ -85,7 +85,7 @@ public class IdentityPagesUnitTests
         signInManager.SignInAsync(user, Arg.Do<AuthenticationProperties>(props => issuedProperties = props), MfaClaimValues.MfaInProgress)
             .Returns(Task.CompletedTask);
 
-        var model = new LoginModel(signInManager, userManager, CreateAuthorizationOptions(true), clock, AuthenticationClaimConfig.Default)
+        var model = new LoginModel(signInManager, CreateAuthorizationOptions(true), clock, AuthenticationClaimConfig.Default)
         {
             Input = new LoginInput { Email = "user@example.com", Password = "Password!1", RememberMe = true, ReturnUrl = "/User/Profile/Details" },
             PageContext = new PageContext { HttpContext = new DefaultHttpContext() },
@@ -103,6 +103,84 @@ public class IdentityPagesUnitTests
         issuedProperties!.AllowRefresh.Should().BeFalse();
         issuedProperties.IsPersistent.Should().BeFalse();
         issuedProperties.ExpiresUtc.Should().Be(now.AddMinutes(5));
+    }
+
+    [Theory]
+    [DataInlineUnit(false, false)]
+    [DataInlineUnit(false, true)]
+    [DataInlineUnit(true, false)]
+    [DataInlineUnit(true, true)]
+    public async Task Stock_Manager_Should_Audit_Confirmed_Password_Failures_Once(bool enrolled, bool lockedOut)
+    {
+        using var users = CreateUserManager();
+        var manager = CreateSignInManager(users);
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(LogLevel.Warning).Returns(true);
+        manager.Logger = logger;
+        var user = new SampleUser { Id = "u1" };
+        const string email = "user@example.com";
+        users.FindByEmailAsync(email).Returns(user);
+        users.GetUserIdAsync(user).Returns(user.Id);
+        manager.CanSignInAsync(user).Returns(true);
+        users.GetTwoFactorEnabledAsync(user).Returns(enrolled);
+        var failure = lockedOut ? IdentitySignInResult.LockedOut : IdentitySignInResult.Failed;
+        manager.PasswordSignInAsync(user, "wrong", false, true).Returns(failure);
+        manager.CheckPasswordSignInAsync(user, "wrong", true).Returns(failure);
+        var page = new LoginModel(manager, CreateAuthorizationOptions(true), TimeProvider.System, AuthenticationClaimConfig.Default)
+        {
+            Input = new LoginInput { Email = email, Password = "wrong" },
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext() }
+        };
+
+        (await page.OnPostAsync()).Should().BeOfType<PageResult>();
+        CountLoggedEvents(logger, HostingLogEvents.IdentityAccountLockedOut).Should().Be(lockedOut ? 1 : 0);
+        CountLoggedEvents(logger, HostingLogEvents.IdentitySignInFailed).Should().Be(lockedOut ? 0 : 1);
+    }
+
+    [Fact]
+    public async Task Mandatory_Mfa_Should_Clear_A_Stock_Remembered_Client_And_Challenge_On_Retry()
+    {
+        using var users = CreateUserManager();
+        var manager = CreateSignInManager(users);
+        var user = new SampleUser();
+        const string email = "user@example.com";
+        users.FindByEmailAsync(email).Returns(user);
+        users.GetTwoFactorEnabledAsync(user).Returns(true);
+        manager.CanSignInAsync(user).Returns(true);
+        manager.IsTwoFactorClientRememberedAsync(user).Returns(true, false);
+        manager.PasswordSignInAsync(user, "Password!1", false, true).Returns(IdentitySignInResult.TwoFactorRequired);
+        LoginModel Login() => new(manager, CreateAuthorizationOptions(true), TimeProvider.System, AuthenticationClaimConfig.Default)
+        {
+            Input = new LoginInput { Email = email, Password = "Password!1" },
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext() },
+            Url = CreateUrlHelper()
+        };
+
+        (await Login().OnPostAsync()).Should().BeOfType<PageResult>();
+        await manager.Received(1).ForgetTwoFactorClientAsync();
+        await manager.DidNotReceive().PasswordSignInAsync(user, "Password!1", false, true);
+        (await Login().OnPostAsync()).Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be("/User/LoginWith2Fa");
+    }
+
+    [Fact]
+    public async Task Phone_Only_Confirmation_Should_Not_Request_An_Email_Resend()
+    {
+        using var users = CreateUserManager();
+        var manager = CreateSignInManager(users);
+        manager.Options.SignIn.RequireConfirmedPhoneNumber = true;
+        var user = new SampleUser();
+        const string email = "user@example.com";
+        users.FindByEmailAsync(email).Returns(user);
+        manager.CanSignInAsync(user).Returns(false);
+        users.CheckPasswordAsync(user, "Password!1").Returns(true);
+        var page = new LoginModel(manager, CreateAuthorizationOptions(true), TimeProvider.System, AuthenticationClaimConfig.Default)
+        {
+            Input = new LoginInput { Email = email, Password = "Password!1" },
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext() }
+        };
+        (await page.OnPostAsync()).Should().BeOfType<PageResult>();
+        page.ModelState[string.Empty]!.Errors.Should().ContainSingle().Which.ErrorMessage.Should().EndWith("your phone number.");
+        await users.DidNotReceive().IsEmailConfirmedAsync(user);
     }
 
     [Theory]
@@ -136,7 +214,7 @@ public class IdentityPagesUnitTests
         services.ServiceCollection.AddSingleton(queue);
         var log = Substitute.For<IScopedLog>();
         ScopeContext.InitializeForTest(services, scopedLog: log);
-        var model = new LoginModel(signInManager, userManager, CreateAuthorizationOptions(true), TimeProvider.System, AuthenticationClaimConfig.Default)
+        var model = new LoginModel(signInManager, CreateAuthorizationOptions(true), TimeProvider.System, AuthenticationClaimConfig.Default)
         {
             Input = new LoginInput { Email = "user@example.com", Password = "Password!1" },
             PageContext = new PageContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
@@ -205,7 +283,7 @@ public class IdentityPagesUnitTests
         ScopeContext.InitializeForTest(services, scopedLog: log);
         var http = new DefaultHttpContext { RequestServices = services };
         http.Features.Set<IScopedLog>(log);
-        var model = new LoginModel(signInManager, userManager, CreateAuthorizationOptions(true), TimeProvider.System, AuthenticationClaimConfig.Default)
+        var model = new LoginModel(signInManager, CreateAuthorizationOptions(true), TimeProvider.System, AuthenticationClaimConfig.Default)
         {
             Input = new LoginInput { Email = "user@example.com", Password = "Password!1" },
             PageContext = new PageContext { HttpContext = http }
@@ -258,7 +336,7 @@ public class IdentityPagesUnitTests
         ScopeContext.InitializeForTest(services, scopedLog: log);
         var http = new DefaultHttpContext { RequestServices = services };
         http.Features.Set<IScopedLog>(log);
-        var model = new LoginModel(signInManager, userManager, CreateAuthorizationOptions(true), TimeProvider.System, AuthenticationClaimConfig.Default)
+        var model = new LoginModel(signInManager, CreateAuthorizationOptions(true), TimeProvider.System, AuthenticationClaimConfig.Default)
         {
             Input = new LoginInput { Email = email, Password = "Password!1" },
             PageContext = new PageContext { HttpContext = http }
@@ -301,7 +379,7 @@ public class IdentityPagesUnitTests
         signInManager.SignInAsync(user, Arg.Do<AuthenticationProperties>(props => issuedProperties = props), MfaClaimValues.MfaSetupRequired)
             .Returns(Task.CompletedTask);
 
-        var model = new LoginModel(signInManager, userManager, CreateAuthorizationOptions(true), clock, AuthenticationClaimConfig.Default)
+        var model = new LoginModel(signInManager, CreateAuthorizationOptions(true), clock, AuthenticationClaimConfig.Default)
         {
             Input = new LoginInput { Email = "user@example.com", Password = "Password!1" },
             PageContext = new PageContext { HttpContext = new DefaultHttpContext() }
@@ -332,7 +410,7 @@ public class IdentityPagesUnitTests
         signIn.CanSignInAsync(user).Returns(true);
         users.GetTwoFactorEnabledAsync(user).Returns(true);
         signIn.PasswordSignInAsync(user, "Password!1", false, true).Returns(IdentitySignInResult.Success);
-        var page = new LoginModel(signIn, users, CreateAuthorizationOptions(enforceMfa), TimeProvider.System,
+        var page = new LoginModel(signIn, CreateAuthorizationOptions(enforceMfa), TimeProvider.System,
             AuthenticationClaimConfig.Default)
         {
             Input = new LoginInput { Email = email, Password = "Password!1", ReturnUrl = returnUrl },
@@ -782,13 +860,18 @@ public class IdentityPagesUnitTests
     [Theory]
     [DataInlineUnit(typeof(LoginModel), nameof(LoginModel.Input))]
     [DataInlineUnit(typeof(RegisterModel), nameof(RegisterModel.Input))]
+    [DataInlineUnit(typeof(ForgotPasswordModel), nameof(ForgotPasswordModel.Email))]
+    [DataInlineUnit(typeof(ResetPasswordModel), nameof(ResetPasswordModel.Input))]
+    [DataInlineUnit(typeof(ResendConfirmationEmailModel), nameof(ResendConfirmationEmailModel.Email))]
     [DataInlineUnit(typeof(SetupModel), nameof(SetupModel.Email))]
     [DataInlineUnit(typeof(EnableAuthenticator), nameof(EnableAuthenticator.QrCodeVerify))]
     [DataInlineUnit(typeof(LoginWith2Fa), nameof(LoginWith2Fa.Login2FaModel))]
+    [DataInlineUnit(typeof(ProfileEditModel), nameof(ProfileEditModel.Input))]
     public void Account_Pages_Should_Require_Form_Input(Type page, string property) =>
         page.GetProperty(property)!.GetCustomAttribute<FromFormAttribute>().Should().NotBeNull();
 
     [Theory]
+    [DataInlineUnit(typeof(LoginModel))]
     [DataInlineUnit(typeof(EnableAuthenticator))]
     [DataInlineUnit(typeof(LoginWith2Fa))]
     public void Mfa_Pages_Should_Disable_Response_Caching(Type page)
@@ -892,6 +975,205 @@ public class IdentityPagesUnitTests
         authenticator.QrCodeVerify.Should().NotBeNull();
         profileEdit.Input.Should().NotBeNull();
         profilePicture.Input.Should().NotBeNull();
+    }
+
+    [Theory]
+    [DataInlineUnit("unknown-account", 1)]
+    [DataInlineUnit("disallowed-locked-out", 1)]
+    [DataInlineUnit("disallowed-passwordless", 1)]
+    [DataInlineUnit("disallowed-with-password", 0)]
+    public async Task Login_OnPost_Should_Run_Dummy_Hash_For_Unknown_LockedOut_And_Passwordless_Unconfirmed_Accounts(
+        DrnTestContextUnit services, string scenario, int expectedDummyHashes)
+    {
+        var hasher = Substitute.For<IPasswordHasher<SampleUser>>();
+        hasher.HashPassword(Arg.Any<SampleUser>(), Arg.Any<string>()).Returns("dummy-hash");
+        var store = Substitute.For<IUserPasswordStore<SampleUser>, IUserLockoutStore<SampleUser>>();
+        using var userManager = CreateUserManagerWithStore(store);
+        var signInManager = CreateSignInManager(userManager);
+        services.ServiceCollection.AddSingleton(hasher);
+        ScopeContext.InitializeForTest(services);
+
+        var user = new SampleUser { Id = "u1", Email = "user@example.com", UserName = "user@example.com" };
+        userManager.FindByEmailAsync("user@example.com").Returns(scenario == "unknown-account" ? null : user);
+        userManager.GetUserIdAsync(user).Returns(user.Id);
+        signInManager.CanSignInAsync(user).Returns(false);
+        userManager.SupportsUserLockout.Returns(true);
+        userManager.SupportsUserPassword.Returns(true);
+        userManager.GetLockoutEnabledAsync(user).Returns(true);
+        userManager.IsLockedOutAsync(user).Returns(scenario == "disallowed-locked-out");
+        userManager.CheckPasswordAsync(user, "Password!1").Returns(false);
+        userManager.HasPasswordAsync(user).Returns(scenario == "disallowed-with-password");
+        userManager.AccessFailedAsync(user).Returns(IdentityResult.Success);
+
+        var model = new LoginModel(signInManager, CreateAuthorizationOptions(true), TimeProvider.System, AuthenticationClaimConfig.Default)
+        {
+            Input = new LoginInput { Email = "user@example.com", Password = "Password!1" },
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
+        };
+
+        var result = await model.OnPostAsync();
+
+        result.Should().BeOfType<PageResult>();
+        hasher.Received(expectedDummyHashes).HashPassword(Arg.Any<SampleUser>(), Arg.Any<string>());
+    }
+
+    [Theory]
+    [DataInlineUnit]
+    public async Task ProfileEdit_Forced_SignOut_With_DrnSignInManager_Should_Emit_Single_IdentityRevocation_Event(DrnTestContextUnit services)
+    {
+        using var fixture = CreateForcedSignOutFixture(services, mfaCompleted: true, mfaState: null);
+        var profileService = Substitute.For<IUserProfileService>();
+        profileService.UpdateUserAsync(Arg.Any<UserProfileEditModel>(), fixture.Http.User).Returns(
+            new UserProfileEditResult(IdentityResult.Success, fixture.User) { RequiresNewSignIn = true });
+        var page = new ProfileEditModel(profileService, fixture.Manager)
+        {
+            Input = new UserProfileEditModel { PhoneNumber = "+15551234567" },
+            PageContext = new PageContext { HttpContext = fixture.Http },
+            TempData = new TempDataDictionary(fixture.Http, Substitute.For<ITempDataProvider>())
+        };
+
+        (await page.OnPostAsync()).Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.User.Login);
+
+        fixture.Log.EventId.Should().Be(HostingLogEvents.IdentityRevocation.Id);
+        fixture.Log.EventOutcome.Should().Be("forced");
+        fixture.Log.EventReason.Should().Be("phone_number_changed");
+        fixture.Log.GetLogs().Should().NotContainKey("AdditionalEvents");
+        fixture.AssertSingleRevocationAndSignedOut();
+    }
+
+    [Theory]
+    [DataInlineUnit]
+    public async Task Login_MfaRequired_Forced_SignOut_With_DrnSignInManager_Should_Emit_Single_IdentityRevocation_Event(DrnTestContextUnit services)
+    {
+        using var fixture = CreateForcedSignOutFixture(services, mfaCompleted: false, mfaState: null);
+        fixture.Manager.SimulateSingleFactorSuccess = true;
+        fixture.Users.FindByEmailAsync("user@example.com").Returns(fixture.User);
+        fixture.Users.GetTwoFactorEnabledAsync(fixture.User).Returns(true);
+        var page = new LoginModel(fixture.Manager, CreateAuthorizationOptions(true), TimeProvider.System, AuthenticationClaimConfig.Default)
+        {
+            Input = new LoginInput { Email = "user@example.com", Password = "Password!1" },
+            PageContext = new PageContext { HttpContext = fixture.Http }
+        };
+
+        (await page.OnPostAsync()).Should().BeOfType<PageResult>();
+
+        fixture.Log.EventId.Should().Be(HostingLogEvents.IdentitySignInFailed.Id);
+        fixture.Log.EventReason.Should().Be("mfa_required");
+        ((List<object>)fixture.Log.GetLogs()["AdditionalEvents"]).Should().Equal(
+            new ScopeEvent(HostingLogEvents.IdentityRevocation, "forced", "mfa_required_sign_out"));
+        fixture.AssertSingleRevocationAndSignedOut();
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task EnableAuthenticator_Forced_SignOuts_With_DrnSignInManager_Should_Emit_Single_IdentityRevocation_Event(
+        DrnTestContextUnit services, bool verifyEnrollment)
+    {
+        using var fixture = CreateForcedSignOutFixture(services, mfaCompleted: false, mfaState: MfaClaimValues.MfaSetupRequired);
+        fixture.Users.SupportsUserTwoFactor.Returns(true);
+        fixture.Users.SupportsUserAuthenticatorKey.Returns(true);
+        fixture.Users.GetTwoFactorEnabledAsync(fixture.User).Returns(false);
+
+        if (verifyEnrollment)
+        {
+            fixture.Users.SupportsUserTwoFactorRecoveryCodes.Returns(false);
+            fixture.Users.VerifyTwoFactorTokenAsync(fixture.User, fixture.Users.Options.Tokens.AuthenticatorTokenProvider, "123456").Returns(true);
+            fixture.Users.SetTwoFactorEnabledAsync(fixture.User, true).Returns(IdentityResult.Success);
+            var page = new EnableAuthenticator(fixture.Manager, CreateAuthorizationOptions(true), AuthenticationClaimConfig.Default)
+            {
+                QrCodeVerify = new QrCodeVerifyModel { Code = "123456" },
+                PageContext = new PageContext { HttpContext = fixture.Http }
+            };
+
+            (await page.OnPostVerifyAsync()).Should().BeOfType<PageResult>();
+
+            page.SetupCompleted.Should().BeTrue();
+            fixture.Log.EventId.Should().Be(HostingLogEvents.IdentityFactorChanged.Id);
+            fixture.Log.EventReason.Should().Be("authenticator_enabled");
+            ((List<object>)fixture.Log.GetLogs()["AdditionalEvents"]).Should().Equal(
+                new ScopeEvent(HostingLogEvents.IdentityRevocation, "forced", "enrollment_sign_out"));
+        }
+        else
+        {
+            fixture.Users.SupportsUserSecurityStamp.Returns(true);
+            fixture.Users.GetSecurityStampAsync(fixture.User).Returns("rotated");
+            fixture.AuthService.AuthenticateAsync(fixture.Http, IdentityConstants.ApplicationScheme).Returns(
+                AuthenticateResult.Success(new AuthenticationTicket(fixture.Http.User, IdentityConstants.ApplicationScheme)));
+            var page = new EnableAuthenticator(fixture.Manager, CreateAuthorizationOptions(true), AuthenticationClaimConfig.Default)
+            {
+                PageContext = new PageContext { HttpContext = fixture.Http }
+            };
+
+            (await page.OnGetAsync()).Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be("/User/Login");
+
+            fixture.Log.EventId.Should().Be(HostingLogEvents.IdentityRevocation.Id);
+            fixture.Log.EventOutcome.Should().Be("forced");
+            fixture.Log.EventReason.Should().Be("setup_session_sign_out");
+            fixture.Log.GetLogs().Should().NotContainKey("AdditionalEvents");
+        }
+
+        fixture.AssertSingleRevocationAndSignedOut();
+    }
+
+    private static ForcedSignOutFixture CreateForcedSignOutFixture(DrnTestContextUnit services, bool mfaCompleted, string? mfaState)
+    {
+        var store = Substitute.For<IIdentityAttemptStore<SampleUser>, IUserSecurityStampStore<SampleUser>>();
+        var users = CreateUserManagerWithStore(store);
+        ConfigureFactorAttempts(users);
+        var user = new SampleUser { Id = "user-1", Email = "user@example.com", UserName = "user@example.com" };
+        var authService = Substitute.For<IAuthenticationService>();
+        var logger = Substitute.For<ILogger<DrnSignInManager<SampleUser>>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        var options = new IdentityOptions();
+        options.Tokens.ProviderMap[options.Tokens.AuthenticatorTokenProvider] =
+            new TokenProviderDescriptor(typeof(DrnAuthenticatorTokenProvider<SampleUser>));
+        users.Options.Tokens.ProviderMap[users.Options.Tokens.AuthenticatorTokenProvider] =
+            new TokenProviderDescriptor(typeof(DrnAuthenticatorTokenProvider<SampleUser>));
+        var principal = CreatePrincipal(authenticated: true, mfaCompleted: mfaCompleted, mfaState: mfaState);
+        ((ClaimsIdentity)principal.Identity!).AddClaim(new Claim(options.ClaimsIdentity.SecurityStampClaimType, "issued"));
+        services.ServiceCollection.AddSingleton(authService).AddSingleton<IUserStore<SampleUser>>(store)
+            .AddSingleton(AuthenticationClaimConfig.Default);
+        var http = new DefaultHttpContext { RequestServices = services, User = principal };
+        var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        http.Features.Set<IScopedLog>(log);
+        var manager = CreateTestDrnSignInManager(users, http, logger, options);
+        users.GetUserAsync(principal).Returns(user);
+        users.GetUserIdAsync(user).Returns(user.Id);
+        users.GetUserId(Arg.Any<ClaimsPrincipal>()).Returns(user.Id);
+        users.IsLockedOutAsync(user).Returns(false);
+        return new ForcedSignOutFixture(users, manager, authService, logger, settings, log, http, user);
+    }
+
+    private sealed class ForcedSignOutFixture(
+        UserManager<SampleUser> users,
+        TestDrnSignInManager manager,
+        IAuthenticationService authService,
+        ILogger<DrnSignInManager<SampleUser>> logger,
+        AppSettings settings,
+        ScopedLog log,
+        DefaultHttpContext http,
+        SampleUser user) : IDisposable
+    {
+        internal UserManager<SampleUser> Users { get; } = users;
+        internal TestDrnSignInManager Manager { get; } = manager;
+        internal IAuthenticationService AuthService { get; } = authService;
+        internal ScopedLog Log { get; } = log;
+        internal DefaultHttpContext Http { get; } = http;
+        internal SampleUser User { get; } = user;
+
+        internal void AssertSingleRevocationAndSignedOut()
+        {
+            Http.User.Identity!.IsAuthenticated.Should().BeFalse();
+            CountLoggedEvents(logger, HostingLogEvents.IdentityRevocation).Should().Be(1);
+        }
+
+        public void Dispose()
+        {
+            Users.Dispose();
+            settings.Dispose();
+        }
     }
 
     private static IOptions<AuthorizationOptions> CreateAuthorizationOptions(bool mfaEnforced) => Options.Create(new AuthorizationOptions

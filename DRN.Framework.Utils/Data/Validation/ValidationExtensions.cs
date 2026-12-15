@@ -1,5 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using ValidationException = DRN.Framework.SharedKernel.ValidationException;
 
 namespace DRN.Framework.Utils.Data.Validation;
 
@@ -20,14 +19,23 @@ public static class ValidationExtensions
 
     public static void ValidateDataAnnotationsThrowIfInvalid(this object obj, string? messagePrefix = null)
     {
+        if (GetValidationError(obj, messagePrefix) is { } message)
+            throw ExceptionFor.Validation(message);
+    }
+
+    internal static void ValidateConfiguration(this object obj, string? messagePrefix = null)
+    {
+        if (GetValidationError(obj, messagePrefix) is { } message)
+            throw ExceptionFor.Configuration(message);
+    }
+
+    private static string? GetValidationError(object obj, string? messagePrefix)
+    {
         var result = obj.ValidateDataAnnotations();
-        if (result.IsValid) return;
+        if (result.IsValid) return null;
 
         messagePrefix = string.IsNullOrWhiteSpace(messagePrefix) ? string.Empty : $"{messagePrefix}{Environment.NewLine}";
         var errorMessages = string.Join(Environment.NewLine, result.Errors.Select(e => e.ErrorMessage));
-        throw new ValidationException($"""
-                                       {messagePrefix}Validation failed:
-                                       {errorMessages}
-                                       """);
+        return $"{messagePrefix}Validation failed:{Environment.NewLine}{errorMessages}";
     }
 }

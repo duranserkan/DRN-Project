@@ -1,6 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using DRN.Framework.SharedKernel.Enums;
-using ValidationException = DRN.Framework.SharedKernel.ValidationException;
+using DRN.Framework.Utils.Data.Validation;
 
 namespace DRN.Test.Unit.Tests.Framework.Utils.DependencyInjection;
 
@@ -65,7 +65,18 @@ public class ConfigAttributeTests
 
         var validationAction = async () => await context.ValidateServicesAsync(ignore: IgnoreValidationsFor(ignoredType));
 
-        await validationAction.Should().ThrowAsync<ValidationException>();
+        await validationAction.Should().ThrowExactlyAsync<ConfigurationException>()
+            .WithMessage($"*{InvalidConfig}*Validation failed:*Foo*");
+    }
+
+    [Fact]
+    public void Direct_Data_Annotation_Validation_Should_Keep_The_Validation_Exception()
+    {
+        var model = new ConnectionStringsCollectionConfigWithInvalidValue { Foo = "Bar" };
+        Action validate = () => model.ValidateDataAnnotationsThrowIfInvalid("Submitted model");
+
+        validate.Should().ThrowExactly<DRN.Framework.SharedKernel.ValidationException>()
+            .WithMessage("Submitted model*Validation failed:*Foo*");
     }
 
     [Theory]

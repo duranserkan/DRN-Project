@@ -10,7 +10,19 @@ public class ClaimGroup
     public ClaimGroup(IReadOnlySet<Claim> claims, ClaimsIdentity primary)
     {
         IsSingleClaim = claims.Count == 1;
-        Claim = claims.FirstOrDefault(c => c.Subject == primary) ?? claims.First();
+        Claim? selected = null;
+        Claim? first = null;
+        foreach (var claim in claims)
+        {
+            first ??= claim;
+            if (claim.Subject == primary)
+            {
+                selected = claim;
+                break;
+            }
+        }
+
+        Claim = selected ?? first ?? throw new InvalidOperationException("ClaimGroup requires at least one claim.");
         IsPrimaryClaim = Claim.Subject == primary;
         _claims = claims;
     }

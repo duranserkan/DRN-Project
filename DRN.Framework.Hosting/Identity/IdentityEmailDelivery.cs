@@ -18,32 +18,50 @@ public enum IdentityEmailAdmission { Acknowledged, InvalidEmail, QueueUnavailabl
 /// <summary>Holds a queue slot until the message is enqueued or account creation finishes without delivery.</summary>
 public sealed class IdentityMailReservation : IDisposable
 {
+    private HttpContext? _context;
+    private int _disposed;
+
     internal IdentityMailReservation(RegistrationEmailQueue queue, IdentityEmailAdmission admission, string? suppression = null,
-        BoundedWorkQueue<RegistrationEmailRequest>.Reservation? slot = null)
+        BoundedWorkQueue<RegistrationEmailRequest>.Reservation? slot = null, HttpContext? context = null)
     {
         Queue = queue;
         Admission = admission;
         Suppression = suppression;
         Slot = slot;
+        _context = context;
     }
 
     internal RegistrationEmailQueue Queue { get; }
     internal BoundedWorkQueue<RegistrationEmailRequest>.Reservation? Slot { get; }
     internal string? Suppression { get; }
+    internal bool IsDisposed => Volatile.Read(ref _disposed) != 0;
     public IdentityEmailAdmission Admission { get; }
     public bool Suppressed => Suppression != null;
-    public void Dispose() => Slot?.Dispose();
+
+    public void Dispose()
+    {
+        Volatile.Write(ref _disposed, 1);
+        Slot?.Dispose();
+        var context = Interlocked.Exchange(ref _context, null);
+        if (context != null && ReferenceEquals(context.Features.Get<IdentityMailReservation>(), this))
+            context.Features.Set<IdentityMailReservation>(null);
+    }
 }
 
-internal readonly record struct IdentityEmailDeliveryWarning(SmtpDeliveryStage? FailedStage)
+internal readonly record struct IdentityEmailDeliveryWarning(SmtpDeliveryStage? FailedStage, bool IsChangeNotice = false)
 {
     internal static IdentityEmailDeliveryWarning MissingStoredEmail => new(null);
 
     internal string GetMessage(bool isRecovery)
     {
         if (FailedStage is { } stage)
+        {
+            if (IsChangeNotice)
+                return $"Email change security notice delivery failed during {stage}.";
+
             return isRecovery ? $"Password reset email delivery failed during {stage}."
                 : $"Confirmation email resend failed during {stage}.";
+        }
 
         return isRecovery ? "Password reset email skipped because the account has no stored email address."
             : "Confirmation email resend skipped because the account has no stored email address.";
@@ -161,7 +179,7 @@ public static class IdentityEmailDelivery
     }
 
     private static bool IsLocalDestination(string? url) =>
-        url == null || RedirectHttpResult.IsLocalUrl(new DefaultHttpContext().Request.ApplicationUrl(url));
+        url == null || (ApplicationUrlExtensions.ResolveApplicationUrl(url) is { } resolved && RedirectHttpResult.IsLocalUrl(resolved));
 
     public static async Task ValidateAsync<TUser>(IServiceProvider services) where TUser : class
     {

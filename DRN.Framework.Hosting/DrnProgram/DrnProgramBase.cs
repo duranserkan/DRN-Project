@@ -22,6 +22,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.ResponseCaching;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NetEscapades.AspNetCore.SecurityHeaders.Infrastructure;
@@ -56,6 +57,46 @@ public abstract class DrnProgram
     {
         SourceKnownIdSettings.Initialize(configuration);
         TimeStampManager.InitializeGeneration();
+    }
+
+    internal static void DisposeUnbuiltBuilder(
+        WebApplicationBuilder applicationBuilder,
+        IDisposable? initialContentRootProvider,
+        IDisposable? initialWebRootProvider,
+        bool suppressExceptions = false)
+    {
+        DisposeSafely(() => DrnNLogConfigurator.DisposeNLogProviders(applicationBuilder.Services), suppressExceptions);
+        DisposeSafely(() => applicationBuilder.Configuration.Dispose(), suppressExceptions);
+
+        var currentContentRootProvider = applicationBuilder.Environment.ContentRootFileProvider as IDisposable;
+        var currentWebRootProvider = applicationBuilder.Environment.WebRootFileProvider as IDisposable;
+        IDisposable?[] providers = [initialContentRootProvider, currentContentRootProvider, initialWebRootProvider, currentWebRootProvider];
+        for (var i = 0; i < providers.Length; i++)
+        {
+            var provider = providers[i];
+            if (provider == null) continue;
+            var duplicate = false;
+            for (var j = 0; j < i; j++)
+            {
+                if (!ReferenceEquals(providers[j], provider)) continue;
+                duplicate = true;
+                break;
+            }
+            if (!duplicate)
+                DisposeSafely(provider.Dispose, suppressExceptions);
+        }
+    }
+
+    private static void DisposeSafely(Action dispose, bool suppressExceptions)
+    {
+        if (!suppressExceptions)
+        {
+            dispose();
+            return;
+        }
+
+        try { dispose(); }
+        catch { /* Preserve the original startup exception. */ }
     }
 }
 
@@ -124,6 +165,8 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
     [SuppressMessage("ReSharper", "StaticMemberInGenericType")]
     protected static NLogAspNetCoreOptions NLogOptions { get; set; } = DrnNLogConfigurator.CreateDefaultOptions();
 
+    private bool _configureLogging = true;
+
     private static LogFactory CreateLogFactory(IAppSettings appSettings) => DrnNLogConfigurator.CreateLogFactory(appSettings, NlogConfigSectionName);
 
     protected static async Task RunAsync(string[]? args = null)
@@ -187,13 +230,11 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
     }
 
     private static Task TryCreateStartupExceptionReport(string[]? args, AppSettings appSettings, IScopedLog scopedLog, Exception exception, ILogger logger) =>
-        DrnStartupExceptionReporter.TryCreateReportAsync(async () =>
-        {
-            var (_, applicationBuilder) = await CreateApplicationBuilder(args, appSettings, scopedLog);
-            return applicationBuilder;
-        }, typeof(TProgram).Assembly, appSettings, scopedLog, exception, logger);
+        DrnStartupExceptionReporter.TryCreateReportAsync<TProgram>(
+            () => CreateApplicationBuilder(args, appSettings, scopedLog, configureLogging: false),
+            typeof(TProgram).Assembly, appSettings, scopedLog, exception, logger);
 
-    public static Task<WebApplication> CreateApplicationAsync( string[]? args, IAppSettings appSettings, IScopedLog scopeLog)
+    public static Task<WebApplication> CreateApplicationAsync(string[]? args, IAppSettings appSettings, IScopedLog scopeLog)
         => CreateApplicationAsync(args, appSettings, scopeLog, null);
 
     public static async Task<WebApplication> CreateApplicationAsync(
@@ -204,34 +245,81 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
     {
         InitializeGenerationTime(appSettings.Configuration);
         var actions = GetApplicationAssembly().CreateSubType<DrnProgramActions>();
-        var (program, applicationBuilder) = await CreateApplicationBuilder(args, appSettings, scopeLog, configureBuilder);
-        await (actions?.ApplicationBuilderCreatedAsync(program, applicationBuilder, appSettings, scopeLog) ?? Task.CompletedTask);
+        var setup = await CreateApplicationBuilder(args, appSettings, scopeLog, configureBuilder);
+        var (program, applicationBuilder) = setup;
+        WebApplication application;
+        try
+        {
+            await (actions?.ApplicationBuilderCreatedAsync(program, applicationBuilder, appSettings, scopeLog) ?? Task.CompletedTask);
+            application = applicationBuilder.Build();
+        }
+        catch
+        {
+            setup.DisposeUnbuilt(suppressExceptions: true);
+            throw;
+        }
+        try
+        {
+            program.ConfigureApplication(application, appSettings);
+            await (actions?.ApplicationBuiltAsync(program, application, appSettings, scopeLog) ?? Task.CompletedTask);
 
-        var application = applicationBuilder.Build();
-        program.ConfigureApplication(application, appSettings);
-        await (actions?.ApplicationBuiltAsync(program, application, appSettings, scopeLog) ?? Task.CompletedTask);
+            var requestPipelineSummary = application.GetRequestPipelineSummary();
+            if (appSettings.IsDevelopmentEnvironment)
+                scopeLog.Add(nameof(RequestPipelineSummary), requestPipelineSummary);
 
-        var requestPipelineSummary = application.GetRequestPipelineSummary();
-        if (appSettings.IsDevelopmentEnvironment) //todo send application summaries to nexus for auditing, implement application dependency summary as well
-            scopeLog.Add(nameof(RequestPipelineSummary), requestPipelineSummary);
+            program.ValidateEndpoints(application, appSettings);
+            await program.ValidateServicesAsync(application, scopeLog);
+            foreach (var check in application.Services.GetServices<IDrnStartupCheck>())
+                await check.ValidateAsync(application.Lifetime.ApplicationStopping);
+            await (actions?.ApplicationValidatedAsync(program, application, appSettings, scopeLog) ?? Task.CompletedTask);
 
-        program.ValidateEndpoints(application, appSettings);
-        await program.ValidateServicesAsync(application, scopeLog);
-        foreach (var check in application.Services.GetServices<IDrnStartupCheck>())
-            await check.ValidateAsync(application.Lifetime.ApplicationStopping);
-        await (actions?.ApplicationValidatedAsync(program, application, appSettings, scopeLog) ?? Task.CompletedTask);
+            return application;
+        }
+        catch
+        {
+            var webRoot = application.Environment.WebRootFileProvider;
+            var hostEnvironment = application.Services.GetRequiredService<IHostEnvironment>();
+            var disposeWebRoot = !ReferenceEquals(webRoot, setup.InitialContentRootProvider);
+            // The service provider can re-enter host disposal. Detach a shared replacement first.
+            if (disposeWebRoot && ReferenceEquals(webRoot, hostEnvironment.ContentRootFileProvider))
+                hostEnvironment.ContentRootFileProvider = setup.InitialContentRootProvider as IFileProvider ?? new NullFileProvider();
 
-        return application;
+            try { await application.DisposeAsync().ConfigureAwait(false); }
+            catch { /* Preserve the original startup exception. */ }
+            if (disposeWebRoot)
+            {
+                try
+                {
+                    if (webRoot is IAsyncDisposable asyncProvider) await asyncProvider.DisposeAsync().ConfigureAwait(false);
+                    else (webRoot as IDisposable)?.Dispose();
+                }
+                catch { /* Preserve the original startup exception. */ }
+            }
+            throw;
+        }
     }
 
-    internal static async Task<(TProgram program, WebApplicationBuilder applicationBuilder)> CreateApplicationBuilder(
+    internal readonly record struct ApplicationSetup(TProgram Program, WebApplicationBuilder Builder)
+    {
+        internal IDisposable? InitialContentRootProvider { get; } = Builder.Environment.ContentRootFileProvider as IDisposable;
+        internal IDisposable? InitialWebRootProvider { get; } = Builder.Environment.WebRootFileProvider as IDisposable;
+
+        internal void DisposeUnbuilt(bool suppressExceptions = false) =>
+            DisposeUnbuiltBuilder(Builder, InitialContentRootProvider, InitialWebRootProvider, suppressExceptions);
+    }
+
+    internal static async Task<ApplicationSetup> CreateApplicationBuilder(
         string[]? args,
         IAppSettings appSettings,
         IScopedLog scopeLog,
-        Action<WebApplicationBuilder>? configureBuilder = null)
+        Action<WebApplicationBuilder>? configureBuilder = null,
+        bool configureLogging = true)
     {
         InitializeGenerationTime(appSettings.Configuration);
-        var program = new TProgram();
+        var program = new TProgram
+        {
+            _configureLogging = configureLogging
+        };
         var options = new WebApplicationOptions
         {
             Args = args,
@@ -241,12 +329,21 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
         program.ConfigureSwaggerOptions(program.DrnProgramSwaggerOptions, appSettings);
 
         var applicationBuilder = DrnProgramConventions.GetApplicationBuilder<TProgram>(options, program.AppBuilderType);
-        applicationBuilder.Configuration.AddDrnSettings(GetApplicationAssemblyName(), args);
+        var setup = new ApplicationSetup(program, applicationBuilder);
+        try
+        {
+            applicationBuilder.Configuration.AddDrnSettings(GetApplicationAssemblyName(), args);
 
-        program.ConfigureApplicationBuilder(applicationBuilder, appSettings);
-        await program.AddServicesAsync(applicationBuilder, appSettings, scopeLog);
-        configureBuilder?.Invoke(applicationBuilder);
-        return (program, applicationBuilder);
+            program.ConfigureApplicationBuilder(applicationBuilder, appSettings);
+            await program.AddServicesAsync(applicationBuilder, appSettings, scopeLog).ConfigureAwait(false);
+            configureBuilder?.Invoke(applicationBuilder);
+            return setup;
+        }
+        catch
+        {
+            setup.DisposeUnbuilt(suppressExceptions: true);
+            throw;
+        }
     }
 
     /// <summary>
@@ -268,7 +365,11 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
     /// </remarks>
     protected virtual void ConfigureApplicationBuilder(WebApplicationBuilder applicationBuilder, IAppSettings appSettings)
     {
-        ConfigureLoggingBuilder(appSettings, applicationBuilder.Logging);
+        if (_configureLogging)
+            ConfigureLoggingBuilder(appSettings, applicationBuilder.Logging);
+        else
+            applicationBuilder.Logging.ClearProviders();
+
         ConfigureWebHostBuilder(appSettings, applicationBuilder.WebHost);
 
         var services = applicationBuilder.Services;
@@ -330,8 +431,16 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
     /// Base clears providers and adds NLog when its section exists; call it before adding providers to retain them.
     /// This hook does not configure the standalone bootstrap provider used by <see cref="RunAsync"/>.
     /// </remarks>
-    protected virtual void ConfigureLoggingBuilder(IAppSettings appSettings, ILoggingBuilder loggingBuilder) =>
+    protected virtual void ConfigureLoggingBuilder(IAppSettings appSettings, ILoggingBuilder loggingBuilder)
+    {
+        if (!_configureLogging)
+        {
+            loggingBuilder.ClearProviders();
+            return;
+        }
+
         DrnNLogConfigurator.ConfigureLoggingBuilder(appSettings, loggingBuilder, NlogConfigSectionName, NLogOptions);
+    }
 
     /// <summary>
     /// Override to customize server listeners, transport limits, or web-host integration before the application is built.

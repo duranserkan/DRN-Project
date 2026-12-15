@@ -34,8 +34,8 @@ public class ProfilePictureModel(
         }
 
         var user = await userManager.GetUserAsync(User);
-        if (user == null) 
-            throw ExceptionFor.NotFound("User not found");
+        if (user == null)
+            ScopeContext.Problem.NotFound("User not found");
 
         await using var stream = Input.ProfilePicture.OpenReadStream();
         try

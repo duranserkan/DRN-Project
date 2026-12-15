@@ -6,6 +6,7 @@ namespace DRN.Framework.Testing.Contexts.Application;
 
 internal static class ApplicationContextHelper
 {
+    internal static readonly string TemporaryApplicationKey = DrnDevelopmentSettings.GetKey(nameof(DrnDevelopmentSettings.TemporaryApplication));
     private static readonly string[] AddressSuffixes = ["Address", "Url", "Uri"];
 
     public static ITestOutputHelper? ResolveOutputHelper(ITestOutputHelper? supplied = null, bool debuggerOnly = true)

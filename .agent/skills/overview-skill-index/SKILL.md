@@ -1,7 +1,7 @@
 ---
 name: overview-skill-index
 description: Choose task skills, map work to skill families, find related skills, and update routing after skills change.
-last-updated: 2026-12-04
+last-updated: 2026-12-15
 difficulty: basic
 ---
 
@@ -84,6 +84,7 @@ Use these terms only when the repository profile declares the matching framework
 | testcontainers / postgres / rabbitmq / dtt / mtp | `drn-testing`, `test-integration` |
 | frontend / vite / buildwww / typescript / vitest / playwright | `drn-buildwww-vite`, `drn-buildwww-packages` |
 | authentication / authorization / mfa / csp / csrf / nonce / hosted-accessors | `drn-hosting`, `drn-roslyn`, `basic-security-checklist`, `drn-buildwww-libraries` |
+| exceptions / ScopeProblem / ExceptionFor | [DRN exception selection](../drn-sharedkernel/SKILL.md#choosing-an-exception), `drn-utils` for request scope, `drn-hosting` for HTTP mapping, `drn-testing` for assertions |
 | problem-details / toasts / browser-errors / rate-limit | `drn-hosting`, `drn-buildwww-libraries`, `drn-utils` |
 | htmx / bootstrap / rsjs / onmount | `drn-buildwww-libraries`, `drn-buildwww-vite` |
 | react / islands / shadow-dom / mount-api / tailwind | `drn-buildwww-react`, `drn-buildwww-packages` |

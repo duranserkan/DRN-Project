@@ -27,7 +27,7 @@ public class PageEndpoint
         {
             var pattern = endpoint.RoutePattern.RawText!;
             if (!patterns.TryAdd(pattern, endpoint))
-                throw new ConfigurationException($"Razor page '{ActionDescriptor.RelativePath}' has duplicate route pattern '{pattern}'. Remove the duplicate selector.");
+                throw ExceptionFor.Configuration($"Razor page '{ActionDescriptor.RelativePath}' has duplicate route pattern '{pattern}'. Remove the duplicate selector.");
         }
         EndpointByRoutePatterns = patterns;
         PrimaryRelativePath = PrimaryEndpoint.RoutePattern.RawText!;

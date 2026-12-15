@@ -33,6 +33,9 @@ public class PrivateController(IScopedUser scopedUser, IScopedLog scopedLog) : C
                       && ScopeContext.User.Principal == User
                       && ScopeContext.Log == scopedLog;
 
-        return isValid ? Ok() : throw ExceptionFor.Configuration("InvalidScope");
+        if (!isValid)
+            ScopeContext.Problem.Configuration("InvalidScope");
+
+        return Ok();
     }
 }

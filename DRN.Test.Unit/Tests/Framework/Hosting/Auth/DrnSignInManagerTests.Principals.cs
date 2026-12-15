@@ -187,7 +187,8 @@ public partial class DrnSignInManagerTests
     [Fact]
     public async Task SignOutAsync_Should_Reset_HttpContext_User_And_ScopedUser_To_Anonymous()
     {
-        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default);
+        var logger = new RecordingLogger<DrnSignInManager<IdentityUser>>();
+        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, logger);
         using var settings = SettingsProvider.Development();
         var log = new ScopedLog(settings);
         fixture.Http.Features.Set<IScopedLog>(log);
@@ -213,6 +214,110 @@ public partial class DrnSignInManagerTests
         log.EventOutcome.Should().Be("completed");
         log.EventReason.Should().Be("sign_out");
         log.GetLogs()["IdentityAuditUserId"].Should().Be(fixture.User.Id);
+        logger.ByEvent(HostingLogEvents.IdentityRevocation).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Forced_SignOut_With_Standard_Identity_Should_Use_The_Current_Principal_When_Passed_Null()
+    {
+        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default);
+        var logger = new RecordingLogger<SignInManager<IdentityUser>>();
+        var schemes = Substitute.For<IAuthenticationSchemeProvider>();
+        schemes.GetSchemeAsync(Arg.Any<string>()).Returns((AuthenticationScheme?)null);
+        var manager = new SignInManager<IdentityUser>(fixture.Manager.UserManager,
+            fixture.Http.RequestServices.GetRequiredService<IHttpContextAccessor>(), fixture.Manager.ClaimsFactory,
+            Options.Create(fixture.Manager.Options), logger, schemes, fixture.Confirmation);
+        fixture.Http.User = new ClaimsPrincipal(fixture.FactoryIdentity);
+        fixture.ScopedUser.SetUser(fixture.Http.User);
+
+        await manager.SignOutForRevocationAsync(principal: null, reason: "expired_two_factor_sign_out");
+
+        fixture.Http.User.Identity!.IsAuthenticated.Should().BeFalse();
+        fixture.ScopedUser.Authenticated.Should().BeFalse();
+        var entry = logger.ByEvent(HostingLogEvents.IdentityRevocation).Should().ContainSingle().Which;
+        entry.Property("UserId").Should().Be(fixture.User.Id);
+        entry.Property("EventReason").Should().Be("expired_two_factor_sign_out");
+    }
+
+    [Fact]
+    public async Task Forced_Browser_Revocation_With_User_Should_Clear_Principal_And_Audit_Once()
+    {
+        var logger = new RecordingLogger<DrnSignInManager<IdentityUser>>();
+        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, logger);
+        fixture.Http.User = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, fixture.User.Id)], IdentityConstants.ApplicationScheme));
+        fixture.ScopedUser.SetUser(fixture.Http.User);
+
+        await IdentityMfaPolicy.SignOutBrowserAsync(fixture.Http, fixture.Manager, fixture.User, "setup_session_sign_out");
+
+        await fixture.Authentication.Received(1).SignOutAsync(fixture.Http, IdentityConstants.ApplicationScheme, Arg.Any<AuthenticationProperties?>());
+        fixture.Http.User.Identity!.IsAuthenticated.Should().BeFalse();
+        fixture.ScopedUser.Authenticated.Should().BeFalse();
+        var entry = logger.ByEvent(HostingLogEvents.IdentityRevocation).Should().ContainSingle().Which;
+        entry.Level.Should().Be(LogLevel.Warning);
+        entry.Property("EventOutcome").Should().Be("forced");
+        entry.Property("EventReason").Should().Be("setup_session_sign_out");
+    }
+
+    [Fact]
+    public async Task Forced_Browser_Revocation_Should_Leave_The_Audit_To_The_Caller()
+    {
+        var logger = new RecordingLogger<DrnSignInManager<IdentityUser>>();
+        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, logger);
+        fixture.Http.User = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, fixture.User.Id)], IdentityConstants.ApplicationScheme));
+        fixture.ScopedUser.SetUser(fixture.Http.User);
+
+        await IdentityMfaPolicy.SignOutBrowserAsync(fixture.Http, fixture.Manager);
+
+        await fixture.Authentication.Received(1).SignOutAsync(fixture.Http, IdentityConstants.ApplicationScheme, Arg.Any<AuthenticationProperties?>());
+        fixture.Http.User.Identity!.IsAuthenticated.Should().BeFalse();
+        fixture.ScopedUser.Authenticated.Should().BeFalse();
+        logger.ByEvent(HostingLogEvents.IdentityRevocation).Should().BeEmpty();
+    }
+
+    [Theory]
+    [DataInlineUnit(true, "phone_number_changed", LogLevel.Information)]
+    [DataInlineUnit(false, "expired_two_factor_sign_out", LogLevel.Warning)]
+    public async Task Forced_SignOut_Overloads_Should_Invoke_Host_Override_Clear_Principal_And_Audit_Once(
+        bool useUserOverload, string expectedReason, LogLevel expectedLevel)
+    {
+        var logger = new RecordingLogger<DrnSignInManager<IdentityUser>>();
+        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, logger);
+        using var settings = SettingsProvider.Development();
+        var log = new ScopedLog(settings);
+        fixture.Http.Features.Set<IScopedLog>(log);
+        var authenticated = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.NameIdentifier, fixture.User.Id),
+            new Claim(ClaimTypes.Name, fixture.User.UserName!)
+        ], IdentityConstants.ApplicationScheme));
+        fixture.Http.User = authenticated;
+        fixture.ScopedUser.SetUser(authenticated);
+
+        if (useUserOverload)
+            await ((SignInManager<IdentityUser>)fixture.Manager).SignOutForRevocationAsync(fixture.User, expectedReason, expectedLevel, fixture.Http);
+        else
+            await ((SignInManager<IdentityUser>)fixture.Manager).SignOutForRevocationAsync(authenticated, expectedReason, expectedLevel, fixture.Http);
+
+        fixture.Manager.ForcedSignOuts.Should().Be(1);
+        await fixture.Authentication.Received(1).SignOutAsync(fixture.Http, IdentityConstants.ApplicationScheme, Arg.Any<AuthenticationProperties?>());
+        fixture.Http.User.Identity!.IsAuthenticated.Should().BeFalse();
+        fixture.ScopedUser.Authenticated.Should().BeFalse();
+        log.EventId.Should().Be(HostingLogEvents.IdentityRevocation.Id);
+        log.EventOutcome.Should().Be("forced");
+        log.EventReason.Should().Be(expectedReason);
+        var logs = log.GetLogs();
+        logs["IdentityAuditUserId"].Should().Be(fixture.User.Id);
+        logs.Should().NotContainKey("AdditionalEvents");
+        var entry = logger.ByEvent(HostingLogEvents.IdentityRevocation).Should().ContainSingle().Which;
+        entry.Level.Should().Be(expectedLevel);
+        entry.Property("EventOutcome").Should().Be("forced");
+        entry.Property("EventReason").Should().Be(expectedReason);
+        fixture.Http.User = authenticated;
+        await fixture.Manager.SignOutAsync();
+        fixture.Manager.ForcedSignOuts.Should().Be(1);
+        logger.ByEvent(HostingLogEvents.IdentityRevocation).Last().Property("EventReason").Should().Be("sign_out");
     }
 
     [Theory]

@@ -1,8 +1,6 @@
 using DRN.Framework.Hosting.Identity;
-using DRN.Framework.Hosting.Logging;
 using Microsoft.AspNetCore.Identity;
 using Sample.Application.Services.SampleIdentity;
-using Sample.Hosted.Extensions;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace Sample.Hosted.Pages.User.Profile;
@@ -11,7 +9,7 @@ namespace Sample.Hosted.Pages.User.Profile;
 public class ProfileEditModel(IUserProfileService service, SignInManager<SampleUser> signInManager)
     : PageModel
 {
-    [BindProperty] public UserProfileEditModel Input { get; set; } = new();
+    [BindProperty, FromForm] public UserProfileEditModel Input { get; set; } = new();
 
     public async Task<IActionResult> OnGetAsync()
     {
@@ -29,16 +27,11 @@ public class ProfileEditModel(IUserProfileService service, SignInManager<SampleU
         var result = await service.UpdateUserAsync(Input, User);
 
         if (!result.IdentityResult.Succeeded)
-        {
-            this.AddIdentityErrors(result.IdentityResult);
-            return Page();
-        }
+            return this.PageWithIdentityErrors(result.IdentityResult);
 
         if (result.RequiresNewSignIn)
         {
-            await signInManager.SignOutAsync();
-            await signInManager.LogIdentityEventAsync(result.IdentityUser, HostingLogEvents.IdentityRevocation, "forced",
-                "phone_number_changed", LogLevel.Information, HttpContext);
+            await signInManager.SignOutForRevocationAsync(result.IdentityUser, "phone_number_changed", LogLevel.Information, HttpContext);
             TempData[Get.TempDataKeys.StatusMessage] = "Your profile has been updated. Sign in again because your phone number changed.";
             return RedirectToPage(Get.Page.User.Login);
         }

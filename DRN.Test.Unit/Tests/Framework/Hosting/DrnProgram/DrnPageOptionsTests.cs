@@ -201,6 +201,7 @@ public class DrnPageOptionsTests
             Page<BadRequestPageModel>("/Errors/Invalid"),
             Page<CustomNotFoundModel>("/Errors/Missing"),
             Page<ServerErrorPageModel>("/SomethingWentWrong"),
+            Page<TooManyRequestsPageModel>("/Errors/Throttled"),
             Page<ConfirmationResultModel>("/User/ConfirmationResult")
         ];
         var calls = 0;
@@ -210,6 +211,7 @@ public class DrnPageOptionsTests
             options.BadRequestPage.Should().Be("/Errors/Invalid");
             options.NotFoundPage.Should().Be("/Errors/Missing");
             options.ServerErrorPage.Should().Be("/SomethingWentWrong");
+            options.TooManyRequestsPage.Should().Be("/Errors/Throttled");
             options.Confirmation.ResultPage.Should().Be(confirmation ? "/User/ConfirmationResult" : null);
             options.ServerErrorPage = null;
         });
@@ -226,6 +228,7 @@ public class DrnPageOptionsTests
         early.BadRequestPage.Should().Be("/Errors/Invalid");
         early.NotFoundPage.Should().Be("/Errors/Missing");
         early.ServerErrorPage.Should().BeNull();
+        early.TooManyRequestsPage.Should().Be("/Errors/Throttled");
         early.Confirmation.ResultPage.Should().Be(confirmation ? "/User/ConfirmationResult" : null);
         using var scope = provider.CreateScope();
         var later = scope.ServiceProvider.GetRequiredService<IOptionsSnapshot<DrnPageOptions>>().Value;
@@ -663,6 +666,54 @@ public class DrnPageOptionsTests
             options.MfaRedirection.MfaLoginUrl.Should().Be("/mapped");
             options.MfaRedirection.MfaSetupUrl.Should().Be("/post");
         }
+    }
+
+    [Fact]
+    public void Identity_Page_Names_Should_Discover_Unique_Razor_Names_And_Clear_On_Ambiguity_Or_Unmapping()
+    {
+        using var settings = SettingsProvider.Development();
+        var services = new ServiceCollection();
+        services.AddDrnHosting(new DrnProgramSwaggerOptions(), settings.Configuration);
+        RouteEndpoint[] routes =
+        [
+            Page<LoginModel>("/User/Login", "/sign-in"),
+            Page<LogoutModel>("/User/Logout", "/sign-out"),
+            Page<EnableAuthenticator>("/Security/Setup", "/enroll"),
+            Page<LoginWith2Fa>("/Security/Verify", "/verify")
+        ];
+        AddMvcPages(services, routes);
+        DrnPageConfigurator.Register<DrnPageOptionsTests>(services, _ => { });
+        using var provider = services.BuildServiceProvider();
+        var discovered = provider.GetRequiredService<IOptions<DrnPageOptions>>().Value.MfaRedirection.DiscoveredRoutes;
+
+        discovered.Should().NotBeNull();
+        discovered!.LoginPageName.Should().Be("/User/Login");
+        discovered.LogoutPageName.Should().Be("/User/Logout");
+        discovered.SetupPageName.Should().Be("/Security/Setup");
+        discovered.ChallengePageName.Should().Be("/Security/Verify");
+
+        DrnPageConfigurator.ResolvePages(provider,
+            [Page<LoginModel>("/User/Login", "/a"), Page<LoginModel>("/User/OtherLogin", "/b"), Page<EnableAuthenticator>("/Security/Setup", "/enroll")]);
+
+        discovered.LoginPageName.Should().BeNull();
+        discovered.LogoutPageName.Should().BeNull();
+        discovered.SetupPageName.Should().Be("/Security/Setup");
+        discovered.ChallengePageName.Should().BeNull();
+    }
+
+    [Theory]
+    [DataInlineUnit("relative")]
+    [DataInlineUnit("/TooManyRequests.cshtml")]
+    public void TooManyRequestsPage_Should_Reject_Invalid_Page_Names(string invalidName)
+    {
+        using var settings = SettingsProvider.Development();
+        var services = new ServiceCollection();
+        services.AddDrnHosting(new DrnProgramSwaggerOptions(), settings.Configuration);
+        services.Configure<DrnPageOptions>(options => options.TooManyRequestsPage = invalidName);
+        using var provider = services.BuildServiceProvider();
+
+        Action resolve = () => _ = provider.GetRequiredService<IOptions<DrnPageOptions>>().Value;
+        resolve.Should().Throw<OptionsValidationException>().WithMessage("*TooManyRequestsPage*");
     }
 
     private static void AddMvcPages(IServiceCollection services, RouteEndpoint[] pages)

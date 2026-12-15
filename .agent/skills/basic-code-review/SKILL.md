@@ -1,7 +1,7 @@
 ---
 name: basic-code-review
 description: Use when reviewing code changes, pull requests, staged diffs, or self-reviewing work for security, correctness, clarity, simplicity, performance, breaking changes, and missing verification.
-last-updated: 2026-12-13
+last-updated: 2026-12-14
 difficulty: intermediate
 ---
 
@@ -33,6 +33,8 @@ Resolve contradictions with TRIZ first. Then evaluate every change in order:
 | 5 | Performance | Is optimization justified by measurements or clear source evidence? |
 
 ## Architecture Checks
+
+- Flag avoidable tuples and anonymous objects in production and test code. Suggest a named struct or class that preserves the contract. Trace allocations at the call site, including boxing and unused projections. Deconstruction alone does not establish tuple use.
 
 - No dependency points from stable/core layers to volatile infrastructure layers unless the repository architecture explicitly allows it.
 - External contracts do not leak persistence internals, framework-only types, or private identifiers.

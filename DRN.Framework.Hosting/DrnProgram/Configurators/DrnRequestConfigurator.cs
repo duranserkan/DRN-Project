@@ -69,7 +69,7 @@ internal static class DrnRequestConfigurator
         }
         catch (Exception e) when (IsIpParsingException(e))
         {
-            throw new ConfigurationException($"Invalid ForwardedHeaders:{nameof(ForwardedHeadersOptions.KnownIPNetworks)} configuration.", e);
+            throw ExceptionFor.Configuration($"Invalid ForwardedHeaders:{nameof(ForwardedHeadersOptions.KnownIPNetworks)} configuration.", e);
         }
     }
 
@@ -88,7 +88,7 @@ internal static class DrnRequestConfigurator
         }
         catch (Exception e) when (IsIpParsingException(e))
         {
-            throw new ConfigurationException($"Invalid ForwardedHeaders:{nameof(ForwardedHeadersOptions.KnownProxies)} configuration.", e);
+            throw ExceptionFor.Configuration($"Invalid ForwardedHeaders:{nameof(ForwardedHeadersOptions.KnownProxies)} configuration.", e);
         }
     }
 
@@ -140,7 +140,7 @@ internal static class DrnRequestConfigurator
                 return;
             }
 
-            throw new ConfigurationException("AllowedHosts must be configured outside Development.");
+            throw ExceptionFor.Configuration("AllowedHosts must be configured outside Development.");
         };
     }
 
@@ -149,7 +149,7 @@ internal static class DrnRequestConfigurator
         if (appSettings.IsDevelopmentEnvironment) return;
 
         if (hosts.Any(IsWildcardAllowedHost))
-            throw new ConfigurationException("AllowedHosts cannot contain '*' outside Development.");
+            throw ExceptionFor.Configuration("AllowedHosts cannot contain '*' outside Development.");
     }
 
     private static bool IsWildcardAllowedHost(string host) => host.Trim() == "*";

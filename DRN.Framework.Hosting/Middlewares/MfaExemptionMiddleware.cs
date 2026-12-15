@@ -11,11 +11,10 @@ public class MfaExemptionMiddleware(RequestDelegate next)
     {
         var concreteUser = scopedUser as ScopedUser;
         concreteUser?.SetExemption(null);
-        var proofs = new List<(string SelectedScheme, ExemptionProof Proof)>();
-        MfaPolicyProof.SetSelected(httpContext, proofs);
+        MfaPolicyProof.SetSelected(httpContext, []);
 
-        var exemptions = exemptionOptions.ExemptAuthSchemes;
-        if (exemptions.Count > 0 && await MfaPolicyProof.ResolvePolicyAsync(httpContext) is { } policy)
+        List<SelectedMfaProof>? proofs = null;
+        if (exemptionOptions.ExemptAuthSchemes.Count > 0 && await MfaPolicyProof.ResolvePolicyAsync(httpContext) is { } policy)
         {
             var claims = httpContext.RequestServices.GetService<AuthenticationClaimConfig>();
             foreach (var selected in await MfaPolicyProof.GetSchemesAsync(httpContext, policy))
@@ -23,23 +22,27 @@ public class MfaExemptionMiddleware(RequestDelegate next)
                 var ticket = (await httpContext.AuthenticateAsync(selected)).Ticket;
                 if (ticket == null) continue;
 
-                var scheme = ResolveExemptScheme(selected, ticket.AuthenticationScheme);
+                var scheme = ResolveExemptScheme(exemptionOptions, selected, ticket.AuthenticationScheme);
                 if (scheme != null && MfaPrincipal.HasSingleAccount(ticket.Principal, claims) && !MfaPrincipal.IsRestricted(ticket.Principal))
-                    proofs.Add((selected, new ExemptionProof(scheme, ticket.Principal)));
+                    (proofs ??= [with(1)]).Add(new SelectedMfaProof(selected, scheme, ticket.Principal));
             }
         }
 
-        // Compatibility projection only. Authorization uses all policy-selected proofs.
-        if (proofs.Count == 1)
-            concreteUser?.SetExemption(proofs[0].Proof.Scheme, proofs[0].Proof.Principal);
+        if (proofs != null)
+        {
+            MfaPolicyProof.SetSelected(httpContext, proofs);
+            // Compatibility projection only. Authorization uses all policy-selected proofs.
+            if (proofs.Count == 1)
+                concreteUser?.SetExemption(proofs[0].Scheme, proofs[0].Principal);
+        }
 
         await next(httpContext);
+    }
 
-        string? ResolveExemptScheme(string selected, string authenticated)
-        {
-            // A selected forwarding scheme can authenticate through an eligible concrete handler.
-            if (exemptions.Contains(selected)) return selected;
-            return exemptions.Contains(authenticated) ? authenticated : null;
-        }
+    private static string? ResolveExemptScheme(MfaExemptionOptions options, string selected, string authenticated)
+    {
+        // A selected forwarding scheme can authenticate through an eligible concrete handler.
+        if (options.ExemptAuthSchemes.Contains(selected)) return selected;
+        return options.ExemptAuthSchemes.Contains(authenticated) ? authenticated : null;
     }
 }

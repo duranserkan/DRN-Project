@@ -15,8 +15,8 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Sample.Application.Services.SampleIdentity;
+using Sample.Domain.SampleIdentity.Users;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
-using Sample.Hosted.Extensions;
 using Sample.Hosted.Helpers;
 using Sample.Hosted.Pages.User;
 using Sample.Hosted.Pages.User.Management;
@@ -26,6 +26,31 @@ namespace DRN.Test.Unit.Tests.Sample.Pages;
 
 public class RazorValidationTests
 {
+    [Theory]
+    [DataInlineUnit]
+    public async Task Missing_Profile_User_Should_Keep_The_NotFound_Diagnostic_Private(DrnTestContextUnit context)
+    {
+        ScopeContext.InitializeForTest(context);
+        ScopeContext.Problem.Detail = "Profile unavailable.";
+        using var users = CreateUserManager();
+        var http = new DefaultHttpContext { RequestServices = context };
+        users.GetUserAsync(http.User).Returns((SampleUser?)null);
+        var profile = new UserProfileService(users, Substitute.For<IUserProfileRepository>());
+        var pictures = Substitute.For<IProfilePictureService>();
+        var page = new ProfilePictureModel(pictures, users, null!)
+        {
+            Input = new ProfilePictureInput { ProfilePicture = Substitute.For<IFormFile>() },
+            PageContext = new PageContext { HttpContext = http }
+        };
+
+        Func<Task> edit = () => profile.GetUserProfileEditModelAsync(http.User);
+        Func<Task> upload = () => page.OnPostAsync();
+        await edit.Should().ThrowExactlyAsync<NotFoundException>().WithMessage("User not found");
+        await upload.Should().ThrowExactlyAsync<NotFoundException>().WithMessage("User not found");
+        ScopeContext.Problem.Detail.Should().Be("Profile unavailable.");
+        await pictures.DidNotReceive().CreateProfilePictureAsync(Arg.Any<SampleUser>(), Arg.Any<Stream>(), Arg.Any<long>());
+    }
+
     [Fact]
     public async Task Oversized_Picture_Should_Report_The_Bound_Field_Without_Saving()
     {
@@ -103,7 +128,7 @@ public class RazorValidationTests
             new IdentityError { Code = "DuplicateEmail", Description = "This email is already registered." },
             new IdentityError { Code = "PasswordTooShort", Description = "Choose a longer password." });
 
-        page.ReturnPageWithUserRegisterErrors(result).Should().BeOfType<PageResult>();
+        page.PageWithIdentityErrors(result).Should().BeOfType<PageResult>();
 
         page.ModelState.Keys.Should().Equal(string.Empty);
         page.ModelState[string.Empty]!.Errors.Select(error => error.ErrorMessage).Should().Equal(

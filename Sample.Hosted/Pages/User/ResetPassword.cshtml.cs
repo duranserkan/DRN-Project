@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.SharedKernel.Attributes;
@@ -19,18 +20,18 @@ public class ResetPasswordModel(UserManager<SampleUser> users) : PageModel
         if (!ModelState.IsValid) return Page();
 
         var result = await IdentityPasswordRecovery.ResetAsync(users, Input.Email, Input.ResetCode, Input.NewPassword, HttpContext);
-        if (result.Succeeded) return RedirectToPage(Get.Page.User.Login);
+        return result.Succeeded
+            ? RedirectToPage(Get.Page.User.Login)
+            : this.PageWithIdentityErrors(result, SelectErrorField);
+    }
 
-        foreach (var error in result.Errors)
-        {
-            var field = string.Empty;
-            if (error.Code.StartsWith("Password", StringComparison.Ordinal))
-                field = $"{nameof(Input)}.{nameof(Input.NewPassword)}";
-            else if (error.Code == nameof(IdentityErrorDescriber.InvalidToken))
-                field = $"{nameof(Input)}.{nameof(Input.ResetCode)}";
-            ModelState.AddModelError(field, error.Description);
-        }
-        return Page();
+    private static string SelectErrorField(IdentityError error)
+    {
+        if (error.Code.StartsWith("Password", StringComparison.Ordinal))
+            return $"{nameof(Input)}.{nameof(Input.NewPassword)}";
+        return error.Code == nameof(IdentityErrorDescriber.InvalidToken)
+            ? $"{nameof(Input)}.{nameof(Input.ResetCode)}"
+            : string.Empty;
     }
 }
 

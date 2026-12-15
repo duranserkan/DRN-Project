@@ -101,11 +101,14 @@ public partial class ConfirmedEmailAuthenticationTests
     }
 
     [Theory]
-    [DataInlineUnit(false, false)]
-    [DataInlineUnit(false, true)]
-    [DataInlineUnit(true, false)]
-    [DataInlineUnit(true, true)]
-    public async Task Forced_Browser_SignOut_Should_Remove_The_Local_Session_And_Auxiliary_Cookies(bool forward, bool serverSession)
+    [DataInlineUnit(false, false, false)]
+    [DataInlineUnit(false, true, false)]
+    [DataInlineUnit(true, false, false)]
+    [DataInlineUnit(true, true, false)]
+    [DataInlineUnit(true, false, true)]
+    [DataInlineUnit(true, true, true)]
+    public async Task Forced_Browser_SignOut_Should_Remove_The_Local_Session_And_Auxiliary_Cookies(
+        bool forward, bool serverSession, bool drn)
     {
         const string forwarded = "HostLogout";
         var scheme = IdentityConstants.ApplicationScheme;
@@ -124,7 +127,8 @@ public partial class ConfirmedEmailAuthenticationTests
         var services = new ServiceCollection().AddLogging().AddSingleton(tracker).AddTransient<TrackingSignOutHandler>()
             .AddSingleton(Substitute.For<IUserStore<IdentityUser>>());
         services.AddDataProtection().UseEphemeralDataProtectionProvider();
-        services.AddIdentityApiEndpoints<IdentityUser>();
+        if (drn) services.AddDrnIdentityApiEndpoints<IdentityUser>();
+        else services.AddIdentityApiEndpoints<IdentityUser>();
         services.AddDrnIdentityMfaPolicies();
         services.Configure<AuthenticationOptions>(options => options.AddScheme<TrackingSignOutHandler>(forwarded, null));
         services.ConfigureApplicationCookie(options =>
@@ -146,7 +150,7 @@ public partial class ConfirmedEmailAuthenticationTests
         manager.Context = http;
         (await http.AuthenticateAsync(scheme)).Succeeded.Should().BeTrue();
 
-        await IdentityMfaPolicy.SignOutBrowserAsync(http, manager);
+        await manager.SignOutForRevocationAsync(principal, "expired_two_factor_sign_out", httpContext: http);
 
         localSignOuts.Should().Be(1);
         tracker.Count.Should().Be(0);

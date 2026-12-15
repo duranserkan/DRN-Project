@@ -2,6 +2,7 @@ using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
+using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Logging.Diagnostics;
 using DRN.Framework.Utils.Scope;
@@ -193,6 +194,46 @@ public class HttpScopeMiddlewareTests
         exceptionUrl.Should().Be("/gateway" + path + (expectQuery ? "?" + query : ""));
         logs["Request_Path"].Should().Be("/gateway" + path);
         context.Request.Query["code"].ToString().Should().Be("synthetic-proof");
+    }
+
+    [Theory]
+    [DataInlineUnit("sensitive-route", false)]
+    [DataInlineUnit("identity-route", false)]
+    [DataInlineUnit("method-rejected-with-allowlist", true)]
+    public async Task Sensitive_Endpoints_Should_Omit_Query_And_NonRoute_Endpoints_Should_Strip_Values(
+        DrnTestContextUnit services, string endpointKind, bool expectQueryNames)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Path = "/Api/User/Login";
+        context.Request.QueryString = new QueryString("?code=secret-code&id=private-query-id");
+        var settings = services.GetRequiredService<IAppSettings>();
+        var log = new ScopedLog(settings, DiagnosticTestSupport.Sanitizer());
+        var middleware = new HttpScopeMiddleware(http =>
+        {
+            Endpoint endpoint = endpointKind switch
+            {
+                "sensitive-route" => new RouteEndpoint(static _ => Task.CompletedTask, RoutePatternFactory.Parse("/Api/User/Login"), 0,
+                    new EndpointMetadataCollection(new SensitiveRequestBodyAttribute(), new LogQueryParamsAttribute("id")), "sensitive"),
+                "identity-route" => new RouteEndpoint(static _ => Task.CompletedTask, RoutePatternFactory.Parse("/Api/User/Login"), 0,
+                    new EndpointMetadataCollection(new IdentityRequestAttribute(), new LogQueryParamsAttribute("id")), "identity"),
+                "method-rejected-with-allowlist" => new Endpoint(static _ => Task.CompletedTask,
+                    new EndpointMetadataCollection(new LogQueryParamsAttribute("id")), "405 HTTP Method Not Supported"),
+                _ => throw new ArgumentOutOfRangeException(nameof(endpointKind), endpointKind, null)
+            };
+            http.SetEndpoint(endpoint);
+            return HttpScopeMiddleware.CaptureRoutedQueryAsync(http, _ => Task.CompletedTask);
+        });
+
+        await middleware.InvokeAsync(context, log, Substitute.For<IScopedUser>(), services,
+            Substitute.For<ILogger<HttpScopeMiddleware>>(), settings, Substitute.For<IDrnExceptionHandler>());
+
+        var logs = log.GetLogs();
+        if (expectQueryNames)
+            logs["Request_QueryString"].Should().Be("code=&id=");
+        else
+            logs.Should().NotContainKey("Request_QueryString");
+        HttpScopeMiddleware.GetDiagnosticUrl(context.Request, DiagnosticTestSupport.Sanitizer()).Should().Be("/Api/User/Login");
+        log.ToString().Should().NotContain("secret-code").And.NotContain("private-query-id");
     }
 
     [Theory]

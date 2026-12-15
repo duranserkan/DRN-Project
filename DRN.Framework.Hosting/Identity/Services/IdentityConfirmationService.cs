@@ -3,6 +3,7 @@
 using System.Text.Encodings.Web;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Extensions;
+using DRN.Framework.SharedKernel;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Routing;
 
@@ -41,7 +42,7 @@ public class IdentityConfirmationService(IServiceProvider serviceProvider, LinkG
         var confirmEmailUrl = emailEndpoint.ActionDescriptor is { Length: > 0 }
             ? linkGenerator.GetUriByEndpoint(context, emailEndpoint, routeValues)
             : linkGenerator.GetUriByRouteValues(context, emailEndpoint.EndpointName, routeValues)
-              ?? throw new InvalidOperationException($"Map a confirmation route named '{emailEndpoint.EndpointName}'.");
+              ?? throw ExceptionFor.Configuration($"Map a confirmation route named '{emailEndpoint.EndpointName}'.");
 
         var encodedLink = HtmlEncoder.Default.Encode(confirmEmailUrl);
         await IdentityEmailDelivery.SendAsync(context, () => emailSender.SendConfirmationLinkAsync(user, email, encodedLink));

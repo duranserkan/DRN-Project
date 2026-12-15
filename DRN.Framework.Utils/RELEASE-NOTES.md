@@ -5,6 +5,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 ### Breaking Changes
 
 - Requires .NET 11.
+- **Settings validation.** Catch `ConfigurationException` for invalid annotations on app settings, registered configuration and diagnostic options. This includes invalid Nexus identifiers and rate limits. Direct calls to `ValidateDataAnnotationsThrowIfInvalid()` still throw `ValidationException` for invalid input.
 - **Authenticator secrets.** `UnprotectAuthenticatorKey` now throws `CryptographicException` for unprefixed plaintext keys. Re-enroll users with existing plaintext authenticator keys before upgrading. `TotpUtils` rejects Base32 keys shorter than 16 decoded bytes. Use at least 128 bits of random key material.
 - **Scoped users.** JSON serialization omits raw claim groups and `ClaimsByType`. Diagnostics retain `Id`, redact names and email addresses including those in user summaries, and skip raw principals, identities, claims, `AmrClaim` and `RoleClaim`. Select the individual public fields your client needs.
 - **Diagnostic output.** SharedKernel checks classification at compile time. Scoped logs redact explicitly classified data and limit capture size. Classify or omit sensitive values in dynamic keys, free text and HTTP bodies. Runtime capture does not infer sensitivity from names.
@@ -13,10 +14,12 @@ Not every version includes changes, features or bug fixes. This project can incr
 ### New Features
 
 - **MFA.** `MfaClaimConfig` accepts multiple values and trusted issuers. Pass `issuedClaimValue` to select a value for local sign-in. `IIdentityMfaSecretProtector` protects keys and recovery codes per user. Configure `MfaProtectionKeys` and `ActiveMfaKeyId` for independent rotation. Standalone hosts using rotation must register the configured `DrnAppFeatures` alongside `IAppSecuritySettings`.
+- **Security settings.** The `AppSecuritySettings` constructor throws `ArgumentException` for an empty or whitespace-only `SeedKey` before `RequirePrivateSeed()` runs. `RequirePrivateSeed()` throws `ConfigurationException` without exposing key material for `DefaultSeedKey`, `SampleSeedKey`, or other seeds that fail `SecureKey` validation.
 - **Identity stores.** `IStagedIdentityStore<TUser>` commits account and token changes together. Implement `DiscardChanges` for failed or canceled writes. Implement `IIdentityAttemptStore<TUser>` for serialized verification, durable single-use authenticator codes and account-level attempt limits. Invoke each callback at most once and roll back on exceptions. Let sign-in and factor changes own the outer transaction. Preserve replay history when re-encrypting a secret.
 - **Diagnostics.** Use `AddDictionary` or `SanitizeDictionary` for classified entries and `DiagnosticCapturePolicy` for reviewed name exemptions. `DiagnosticLogging:RuleFile` and `RuleAssemblyName` enable catalog validation. Only Development allows `ScopedLog.GetLogs(redact: false)`.
 - **HTTP errors.** `ScopeContext.Problem` supplies public Problem Details defaults and throwing helpers. Flurl failures capture sanitized URLs and Linkerd headers. Call `AddLinkerdProxyDiagnostics` for handled responses.
 - **Browser reports.** `ClientErrorMaxRequestBodyBytes` defaults to 3,600 bytes. `ClientErrorPermitLimit` and `ClientErrorWindowSeconds` default to five requests per user per minute.
+- **Identity rate limit.** `DrnRateLimitOptions.IdentityPermitLimit` defaults to `20` Identity POST requests per client IP per minute per host.
 - **Background work.** `BoundedWorkQueue<T>` processes items in FIFO order. Timed-out work retains its slot until the handler and cancellation callbacks finish.
 - **Service registration.** Use transient attributes for `IDomainService` and `ISourceKnownService<TEntity>` implementations. Scoped or singleton attributes throw `ConfigurationException`.
 - `GetPropertiesOfType<T>` finds properties declared as exactly `T`.

@@ -4,6 +4,7 @@ using DRN.Framework.Utils.Logging.Diagnostics;
 using DRN.Framework.Utils.Scope;
 using Sample.Hosted.Controllers.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Primitives;
 
 namespace DRN.Test.Unit.Tests.Sample.Controller.Diagnostics;
 
@@ -44,17 +45,22 @@ public class ClientErrorSanitizationTests
     }
 
     [Theory]
-    [DataInlineUnit("same-origin", "https://example.test:8443", true)]
-    [DataInlineUnit("cross-site", "https://example.test:8443", false)]
-    [DataInlineUnit("same-origin", "https://example.test", false)]
-    [DataInlineUnit("same-origin", "https://other.test:8443", false)]
-    public void Reports_Should_Reject_Foreign_Origins_Before_Logging(DrnTestContextUnit services, string site, string origin, bool accepted)
+    [DataInlineUnit("https", "example.test:8443", "same-origin", "https://example.test:8443", true)]
+    [DataInlineUnit("https", "example.test:443", "same-origin", "https://example.test", true)]
+    [DataInlineUnit("http", "example.test:80", "same-origin", "http://example.test", true)]
+    [DataInlineUnit("https", "example.test:8443", "cross-site", "https://example.test:8443", false)]
+    [DataInlineUnit("https", "example.test:8443", "same-origin", "https://example.test", false)]
+    [DataInlineUnit("https", "example.test:8443", "same-origin", "https://other.test:8443", false)]
+    [DataInlineUnit("https", "example.test:443", "same-origin", "https://example.test/", false)]
+    [DataInlineUnit("https", "", "same-origin", "https://", false)]
+    public void Reports_Should_Reject_Foreign_Origins_Before_Logging(
+        DrnTestContextUnit services, string scheme, string host, string site, string origin, bool accepted)
     {
         var user = Substitute.For<IScopedUser>();
         user.Id.Returns("user-id");
         var log = new ScopedLog(services.GetRequiredService<IAppSettings>());
         ScopeContext.InitializeForTest(services, scopedLog: log, scopedUser: user);
-        var controller = CreateController(log);
+        var controller = CreateController(log, scheme, host);
         controller.Request.Headers["Sec-Fetch-Site"] = site;
         controller.Request.Headers.Origin = origin;
 
@@ -65,11 +71,45 @@ public class ClientErrorSanitizationTests
         log.GetLogs().ContainsKey("ClientError.Message").Should().Be(accepted);
     }
 
-    private static ClientErrorController CreateController(ScopedLog log)
+    [Theory]
+    [DataInlineUnit("empty-site")]
+    [DataInlineUnit("empty-origin")]
+    [DataInlineUnit("repeated-site")]
+    [DataInlineUnit("repeated-origin")]
+    public void Reports_Should_Reject_Empty_And_Repeated_Origin_Headers_Before_Logging(DrnTestContextUnit services, string scenario)
+    {
+        var user = Substitute.For<IScopedUser>();
+        user.Id.Returns("user-id");
+        var log = new ScopedLog(services.GetRequiredService<IAppSettings>());
+        ScopeContext.InitializeForTest(services, scopedLog: log, scopedUser: user);
+        var controller = CreateController(log);
+        switch (scenario)
+        {
+            case "empty-site":
+                controller.Request.Headers["Sec-Fetch-Site"] = string.Empty;
+                break;
+            case "empty-origin":
+                controller.Request.Headers.Origin = string.Empty;
+                break;
+            case "repeated-site":
+                controller.Request.Headers["Sec-Fetch-Site"] = new StringValues(["same-origin", "same-origin"]);
+                break;
+            case "repeated-origin":
+                controller.Request.Headers.Origin = new StringValues(["https://example.test:8443", "https://example.test:8443"]);
+                break;
+        }
+
+        var result = controller.Report(new ClientErrorPayload { Message = "test report" });
+
+        result.Should().BeOfType<ForbidResult>();
+        log.GetLogs().ContainsKey("ClientError.Message").Should().BeFalse();
+    }
+
+    private static ClientErrorController CreateController(ScopedLog log, string scheme = "https", string host = "example.test:8443")
     {
         var http = new DefaultHttpContext();
-        http.Request.Scheme = "https";
-        http.Request.Host = new HostString("example.test", 8443);
+        http.Request.Scheme = scheme;
+        http.Request.Host = string.IsNullOrEmpty(host) ? default : new HostString(host);
         return new ClientErrorController(log, log.Sanitizer) { ControllerContext = new ControllerContext { HttpContext = http } };
     }
 }

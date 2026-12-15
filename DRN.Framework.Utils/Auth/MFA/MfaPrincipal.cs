@@ -6,30 +6,81 @@ namespace DRN.Framework.Utils.Auth.MFA;
 /// <summary>Evaluates MFA evidence without depending on an identity provider.</summary>
 public static class MfaPrincipal
 {
-    public static bool HasState(ClaimsPrincipal? principal, string state) =>
-        principal?.Identities.Any(identity => identity.IsAuthenticated &&
-                                              identity.HasClaim(ClaimConventions.AuthenticationMethod, state)) == true;
+    public static bool HasState(ClaimsPrincipal? principal, string state)
+    {
+        if (principal == null) return false;
+        foreach (var identity in principal.Identities)
+            if (identity.IsAuthenticated && identity.HasClaim(ClaimConventions.AuthenticationMethod, state))
+                return true;
+        return false;
+    }
 
-    public static bool IsRestricted(ClaimsPrincipal? principal) =>
-        principal?.Identities.Any(identity => identity.IsAuthenticated && IsPending(identity)) == true;
+    public static bool IsRestricted(ClaimsPrincipal? principal)
+    {
+        if (principal == null) return false;
+        foreach (var identity in principal.Identities)
+            if (identity.IsAuthenticated && IsPending(identity))
+                return true;
+        return false;
+    }
 
     internal static bool IsPending(ClaimsIdentity identity) =>
         identity.HasClaim(ClaimConventions.AuthenticationMethod, MfaClaimValues.MfaInProgress) ||
         identity.HasClaim(ClaimConventions.AuthenticationMethod, MfaClaimValues.MfaSetupRequired);
 
-    internal static (bool Setup, bool Challenge) PendingState(ClaimsPrincipal principal) =>
-        (HasState(principal, MfaClaimValues.MfaSetupRequired), HasState(principal, MfaClaimValues.MfaInProgress));
+    internal readonly record struct PendingMfaState(bool Setup, bool Challenge);
+
+    internal static PendingMfaState PendingState(ClaimsPrincipal principal)
+    {
+        var setup = false;
+        var challenge = false;
+        foreach (var identity in principal.Identities)
+        {
+            if (!identity.IsAuthenticated) continue;
+            if (!setup && identity.HasClaim(ClaimConventions.AuthenticationMethod, MfaClaimValues.MfaSetupRequired))
+                setup = true;
+            if (!challenge && identity.HasClaim(ClaimConventions.AuthenticationMethod, MfaClaimValues.MfaInProgress))
+                challenge = true;
+            if (setup && challenge) break;
+        }
+
+        return new(setup, challenge);
+    }
 
     // State can come from any authenticated identity, including a secondary issuer.
-    internal static bool HasScopedState(IScopedUser user, string state) =>
-        user.AuthenticationMethodClaim?.Claims.Any(claim => claim.Value == state) == true;
+    internal static bool HasScopedState(IScopedUser user, string state)
+    {
+        if (user.AuthenticationMethodClaim is { } group)
+        {
+            foreach (var claim in group.Claims)
+                if (claim.Value == state)
+                    return true;
+        }
+
+        return user is not ScopedUser && (HasState(user.Principal, state) || user.AuthenticationMethod == state);
+    }
 
     internal static bool IsCompleted(IScopedUser user, AuthenticationClaimConfig config, out bool eligible)
     {
         if (user is not ScopedUser scoped) return IsCompleted(user.Principal, config, out eligible);
-        eligible = scoped.HasSingleAccount(config) && user.AuthenticationMethodClaim?.Claims.Any(claim =>
-            claim.Value is MfaClaimValues.MfaSetupRequired or MfaClaimValues.MfaInProgress) != true;
-        return eligible && user.FindClaimGroup(config.Mfa.ClaimType)?.Claims.Any(config.Mfa.Matches) == true;
+
+        eligible = scoped.HasSingleAccount(config) && !HasPendingMethodClaim(user.AuthenticationMethodClaim);
+        if (!eligible || user.FindClaimGroup(config.Mfa.ClaimType) is not { } mfaGroup)
+            return false;
+
+        foreach (var claim in mfaGroup.Claims)
+            if (config.Mfa.Matches(claim))
+                return true;
+        return false;
+    }
+
+    private static bool HasPendingMethodClaim(ClaimGroup? methodGroup)
+    {
+        if (methodGroup == null) return false;
+        foreach (var claim in methodGroup.Claims)
+            if (claim.Value is MfaClaimValues.MfaSetupRequired or MfaClaimValues.MfaInProgress)
+                return true;
+        return false;
     }
 
     public static bool IsCompleted(ClaimsPrincipal? principal, AuthenticationClaimConfig config) =>
@@ -44,8 +95,18 @@ public static class MfaPrincipal
         return HasCompletionMarker(principal, config.Mfa);
     }
 
-    internal static bool HasCompletionMarker(ClaimsPrincipal principal, MfaClaimConfig mfa) =>
-        principal.Identities.Any(identity => identity.IsAuthenticated && identity.Claims.Any(mfa.Matches));
+    internal static bool HasCompletionMarker(ClaimsPrincipal principal, MfaClaimConfig mfa)
+    {
+        foreach (var identity in principal.Identities)
+        {
+            if (!identity.IsAuthenticated) continue;
+            foreach (var claim in identity.Claims)
+                if (mfa.Matches(claim))
+                    return true;
+        }
+
+        return false;
+    }
 
     /// <summary>Checks completed MFA and recent authentication evidence from an explicitly trusted issuer.</summary>
     /// <remarks>

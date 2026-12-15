@@ -1,4 +1,3 @@
-using ValidationException = System.ComponentModel.DataAnnotations.ValidationException;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using DRN.Framework.SharedKernel.Attributes;
@@ -342,7 +341,7 @@ public class ProjectDiagnosticRulesTests
                 create.Should().Throw<FormatException>();
             }
             Action blank = () => _ = Sanitizer(Options() with { RuleFile = " " });
-            blank.Should().Throw<ValidationException>();
+            blank.Should().Throw<ConfigurationException>().WithMessage("*rule file path cannot be empty*");
         }
         finally { File.Delete(path); }
     }

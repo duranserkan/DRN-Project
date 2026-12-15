@@ -2,6 +2,7 @@ using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Auth;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
@@ -53,5 +54,58 @@ internal static class IdentityUnitTestSupport
             users, Substitute.For<IHttpContextAccessor>(), Substitute.For<IUserClaimsPrincipalFactory<SampleUser>>(),
             Options.Create(new IdentityOptions()), NullLogger<SignInManager<SampleUser>>.Instance,
             Substitute.For<IAuthenticationSchemeProvider>(), Substitute.For<IUserConfirmation<SampleUser>>());
+    }
+
+    internal static TestDrnSignInManager CreateTestDrnSignInManager(
+        UserManager<SampleUser> users,
+        HttpContext httpContext,
+        ILogger<DrnSignInManager<SampleUser>> logger,
+        IdentityOptions? identityOptions = null,
+        AuthenticationClaimConfig? claims = null)
+    {
+        var accessor = Substitute.For<IHttpContextAccessor>();
+        accessor.HttpContext.Returns(httpContext);
+        return new TestDrnSignInManager(
+            users,
+            accessor,
+            Substitute.For<IUserClaimsPrincipalFactory<SampleUser>>(),
+            Options.Create(identityOptions ?? new IdentityOptions()),
+            logger,
+            Substitute.For<IAuthenticationSchemeProvider>(),
+            Substitute.For<IUserConfirmation<SampleUser>>(),
+            claims ?? AuthenticationClaimConfig.Default)
+        {
+            Context = httpContext
+        };
+    }
+
+    internal static int CountLoggedEvents(ILogger logger, EventId eventId) =>
+        logger.ReceivedCalls().Count(call =>
+            call.GetMethodInfo().Name == nameof(ILogger.Log) &&
+            Equals(call.GetArguments()[1], eventId));
+
+    internal sealed class TestDrnSignInManager(
+        UserManager<SampleUser> users,
+        IHttpContextAccessor accessor,
+        IUserClaimsPrincipalFactory<SampleUser> factory,
+        IOptions<IdentityOptions> options,
+        ILogger<DrnSignInManager<SampleUser>> logger,
+        IAuthenticationSchemeProvider schemes,
+        IUserConfirmation<SampleUser> confirmation,
+        AuthenticationClaimConfig claims)
+        : DrnSignInManager<SampleUser>(users, accessor, factory, options, logger, schemes, confirmation, claims)
+    {
+        internal bool SimulateSingleFactorSuccess { get; set; }
+        internal bool SimulateTwoFactorLockedOut { get; set; }
+
+        public override Task<SignInResult> PasswordSignInAsync(SampleUser user, string password, bool isPersistent, bool lockoutOnFailure) =>
+            SimulateSingleFactorSuccess
+                ? Task.FromResult(SignInResult.Success)
+                : base.PasswordSignInAsync(user, password, isPersistent, lockoutOnFailure);
+
+        public override Task<SignInResult> TwoFactorAuthenticatorSignInAsync(string code, bool isPersistent, bool rememberClient) =>
+            SimulateTwoFactorLockedOut
+                ? Task.FromResult(SignInResult.LockedOut)
+                : base.TwoFactorAuthenticatorSignInAsync(code, isPersistent, rememberClient);
     }
 }

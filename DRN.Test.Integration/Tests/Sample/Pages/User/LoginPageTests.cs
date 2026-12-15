@@ -3,6 +3,7 @@ using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.WebUtilities;
@@ -283,6 +284,9 @@ public class LoginPageTests
         // Incomplete MFA principal must render Login without bouncing to Home in a redirect loop.
         using var loginDuringMfa = await client.GetAsync(Get.Page.User.Login);
         loginDuringMfa.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await loginDuringMfa.Content.ReadAsStringAsync()).Should()
+            .Contain($"href=\"{Get.Page.User.Logout}\"")
+            .And.NotContain($"href=\"{Get.Page.Root.Home}\"");
         var info = Get.Endpoint.User.Identity.ManagementController.GetInfo.RoutePattern!;
         using var partial = await client.GetAsync(info);
         partial.StatusCode.Should().Be(HttpStatusCode.Forbidden);
@@ -316,6 +320,101 @@ public class LoginPageTests
         using var loginAfterMfa = await client.GetAsync(Get.Page.User.Login);
         loginAfterMfa.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         loginAfterMfa.Headers.Location!.OriginalString.Should().Be(Get.Page.Root.Home);
+    }
+
+    [Theory]
+    [DataInline("login")]
+    [DataInline("2fa")]
+    [DataInline("authenticator")]
+    public async Task Throttled_Identity_Forms_Should_Render_Html_429_With_Return_Links(DrnTestContext context, string scenario)
+    {
+        const string pathBase = "/gateway";
+        context.AddToConfiguration("DrnAppFeatures:DrnRateLimit:Disabled", "false");
+        context.AddToConfiguration("DrnAppFeatures:DrnRateLimit:IdentityPermitLimit", scenario == "login" ? "1" : "2");
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<IStartupFilter>(new PathBaseStartupFilter(pathBase))));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        application.Server.PreserveExecutionContext = true;
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
+        client.DefaultRequestHeaders.Accept.ParseAdd("text/html");
+
+        string postPath;
+        string expectedReturnPath;
+        string expectedLabel;
+        string token;
+        Dictionary<string, string> firstFields;
+        Dictionary<string, string> throttledFields;
+        const string secretProbe = "secret-throttled-probe";
+
+        if (scenario == "login")
+        {
+            expectedReturnPath = pathBase + Get.Page.User.Login;
+            postPath = expectedReturnPath;
+            expectedLabel = "Return to sign in";
+            token = await PageTestHelper.GetAntiforgeryTokenAsync(client, expectedReturnPath);
+            firstFields = new() { ["Input.Email"] = "first@example.test", ["Input.Password"] = "wrong-password-1" };
+            throttledFields = new() { ["Input.Email"] = "probe@example.test", ["Input.Password"] = secretProbe };
+        }
+        else if (scenario == "2fa")
+        {
+            using var scope = application.Services.CreateScope();
+            var manager = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var (_, credentials, _) = await PageTestHelper.CreateMfaUserAsync(manager);
+            using var login = await PageTestHelper.PostFormAsync(client, pathBase + Get.Page.User.Login, new()
+            {
+                ["Input.Email"] = credentials.EmailAddress, ["Input.Password"] = credentials.Password
+            });
+            login.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+            postPath = login.Headers.Location!.OriginalString;
+            expectedReturnPath = pathBase + Get.Page.User.LoginWith2Fa;
+            postPath.Should().StartWith(expectedReturnPath);
+            expectedLabel = "Return to two-factor verification";
+            token = await PageTestHelper.GetAntiforgeryTokenAsync(client, postPath);
+            firstFields = new() { ["Login2FaModel.TwoFactorCode"] = "abcdef" };
+            throttledFields = new() { ["Login2FaModel.TwoFactorCode"] = secretProbe };
+        }
+        else
+        {
+            using var scope = application.Services.CreateScope();
+            var manager = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var credentials = CredentialsProvider.GenerateCredentials();
+            await PageTestHelper.CreateConfirmedUserAsync(manager, credentials.EmailAddress, credentials.Password);
+            using var login = await PageTestHelper.PostFormAsync(client, pathBase + Get.Page.User.Login, new()
+            {
+                ["Input.Email"] = credentials.EmailAddress, ["Input.Password"] = credentials.Password
+            });
+            login.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+            expectedReturnPath = pathBase + Get.Page.User.Management.EnableAuthenticator;
+            login.Headers.Location!.OriginalString.Should().Be(expectedReturnPath);
+            postPath = expectedReturnPath + "?handler=Verify";
+            expectedLabel = "Return to authenticator setup";
+            token = await PageTestHelper.GetAntiforgeryTokenAsync(client, expectedReturnPath);
+            firstFields = new() { ["QrCodeVerify.Code"] = "abcdef" };
+            throttledFields = new() { ["QrCodeVerify.Code"] = secretProbe };
+        }
+
+        using var allowed = await PageTestHelper.PostFormAsync(client, postPath, firstFields, token);
+        allowed.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var rejected = await PageTestHelper.PostFormAsync(client, postPath, throttledFields, token);
+        rejected.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        rejected.Content.Headers.ContentType!.MediaType.Should().Be("text/html");
+        rejected.Headers.CacheControl!.NoStore.Should().BeTrue();
+        rejected.Headers.GetValues("Content-Security-Policy").Should().ContainSingle();
+        var retrySeconds = (int?)rejected.Headers.RetryAfter?.Delta?.TotalSeconds;
+        var expectedWait = retrySeconds is > 0
+            ? retrySeconds == 1 ? "Wait 1 second" : $"Wait {retrySeconds} seconds"
+            : "Wait one minute";
+        var html = await rejected.Content.ReadAsStringAsync();
+        html.Should().Contain(">Too many attempts</h1>")
+            .And.Contain(expectedWait)
+            .And.Contain("aria-label=\"Request reference\"")
+            .And.Contain($"href=\"{expectedReturnPath}\"")
+            .And.Contain($">{expectedLabel}</a>")
+            .And.NotContain(secretProbe);
+
+        using var retryForm = await client.GetAsync(expectedReturnPath);
+        retryForm.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     private static async Task<int> ReadFailureCountAsync(IServiceProvider services, string email)

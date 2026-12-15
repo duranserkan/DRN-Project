@@ -32,7 +32,7 @@ public class MfaPolicyBoundaryTests
         using var provider = services.BuildServiceProvider();
         var http = new DefaultHttpContext { RequestServices = provider, User = user };
         if (proofScheme.Length > 0)
-            MfaPolicyProof.SetSelected(http, [(proofScheme, new ExemptionProof(proofScheme, user))]);
+            MfaPolicyProof.SetSelected(http, [new(proofScheme, proofScheme, user)]);
 
         var exemptions = new MfaExemptionOptions();
         exemptions.MapFromConfig(new MfaExemptionConfig { ExemptAuthSchemes = ["selected", "unselected"] });
@@ -63,7 +63,7 @@ public class MfaPolicyBoundaryTests
         var user = Principal("key", "user");
         var identity = user.Identities.Single();
         var http = new DefaultHttpContext { User = user };
-        MfaPolicyProof.SetSelected(http, [("key", new ExemptionProof("key", Principal("key", "user")))]);
+        MfaPolicyProof.SetSelected(http, [new("key", "key", Principal("key", "user"))]);
         MfaDecision Evaluate() => MfaPolicyProof.Evaluate(http, user, AuthenticationClaimConfig.Default, options);
 
         Evaluate().Should().Be(MfaDecision.SchemeExempt);
