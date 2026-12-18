@@ -2,8 +2,18 @@
 @model Sample.Hosted.Pages.User.Management.EnableAuthenticator
 
 @{
-    var options = Get.LayoutOptions.Centered(Model.AuthenticatorEnabled ? "Replace Recovery Codes" : "Enable Authenticator");
-    ViewData[Get.ViewDataKeys.MainContentLayoutOptions] = options;
+    Layout = "_IdentityLayout";
+    var recoveryCodesUnavailable = Model.AuthenticatorEnabled && !Model.CanGenerateCodes;
+    if (Model.SetupCompleted || recoveryCodesUnavailable)
+    {
+        ViewData[Get.ViewDataKeys.Title] = Model.HasRecoveryCodes ? "Recovery codes" : "Authenticator enabled";
+        ViewData[Get.ViewDataKeys.IdentityIcon] = "bi-shield-check";
+    }
+    else
+    {
+        ViewData[Get.ViewDataKeys.Title] = Model.AuthenticatorEnabled ? "Replace recovery codes" : "Set up authenticator";
+        ViewData[Get.ViewDataKeys.IdentityIcon] = Model.AuthenticatorEnabled ? "bi-key" : "bi-qr-code";
+    }
 }
 
 @if (Model.SetupCompleted)
@@ -11,58 +21,63 @@
     var returnUrl = Model.CanGenerateCodes && !Model.HasRecoveryCodes ? Url.Page(Get.Page.User.Management.EnableAuthenticator) : null;
     if (Model.HasRecoveryCodes)
     {
-        <p>Save these recovery codes in a safe place:</p>
-        <ul class="list-group list-group-flush lh-1">
+        <p class="text-body-secondary">Save these recovery codes in a safe place before you leave. Each code works once.</p>
+        <ul class="row row-cols-1 row-cols-sm-2 g-2 list-unstyled text-center">
             @foreach (var recoveryCode in Model.RecoveryCodes)
             {
-                <li class="list-group-item">@recoveryCode</li>
+                <li><code class="d-block rounded bg-body-tertiary py-2 text-body user-select-all">@recoveryCode</code></li>
             }
         </ul>
     }
     else if (Model.CanGenerateCodes)
     {
-        <p>Your authenticator is enabled. No new recovery codes were issued.
-            To get a new set, sign in with your authenticator and verify a fresh code here.</p>
+        <p class="text-body-secondary">No new recovery codes were issued. To get a new set, log in with your authenticator and verify a fresh code here.</p>
     }
     else
     {
-        <p>Your authenticator is enabled. Recovery codes are unavailable for this account.</p>
+        <p class="text-body-secondary">Recovery codes are unavailable for this account.</p>
     }
 
-    <div class="col-auto mt-3">
-        <p>Wait for the next authenticator code before signing in.</p>
-        <a asp-page="@Get.Page.User.Login" asp-route-returnUrl="@returnUrl" class="btn btn-secondary">Sign in</a>
-    </div>
+    <p class="text-body-secondary">Wait for the next authenticator code before logging in.</p>
+    <a asp-page="@Get.Page.User.Login" asp-route-returnUrl="@returnUrl" class="btn btn-primary w-100 py-2 fw-semibold">Log in</a>
 }
-else if (Model.AuthenticatorEnabled && !Model.CanGenerateCodes)
+else if (recoveryCodesUnavailable)
 {
-    <p>Your authenticator is enabled. Recovery codes are unavailable for this account.</p>
+    <p class="text-body-secondary mb-0">Recovery codes are unavailable for this account.</p>
 }
 else
 {
     @if (Model.AuthenticatorEnabled)
     {
-        <p>Enter an unused authenticator code to replace your recovery codes. If you just signed in, wait for the next code.</p>
+        <p class="text-body-secondary">Enter an unused code from your authenticator app. If you just logged in, wait for the next code.</p>
+        <p class="small p-3 rounded-3 bg-warning-subtle text-warning-emphasis">Replacing your recovery codes invalidates the old set and logs you out.</p>
     }
     else if (!string.IsNullOrEmpty(Model.SharedKey))
     {
-        <p>Scan the QR code with your authenticator app, or enter the setup key manually.</p>
-        <img src="data:image/png;base64,@Model.GenerateQrCodeImageAsBase64()" style="max-width: 200px; max-height: 200px;" alt="QR Code"/>
-        <code>@Model.SharedKey</code>
+        <p class="text-body-secondary">Scan this QR code with your authenticator app, then enter the code it displays.</p>
+        <img src="data:image/png;base64,@Model.GenerateQrCodeImageAsBase64()" width="200" height="200"
+             class="img-fluid d-block mx-auto mb-3 rounded-3" alt="QR code for authenticator setup"/>
+        <details class="mb-3">
+            <summary class="small fw-semibold link-primary">Enter the setup key manually</summary>
+            <code class="d-block mt-2 p-2 rounded bg-body-tertiary text-body user-select-all">@Model.SharedKey</code>
+        </details>
     }
     else
     {
-        <p>Try the next code or <a asp-page="@Get.Page.User.Management.EnableAuthenticator">return to setup</a> to scan the QR code.</p>
+        <p class="text-body-secondary">Try the next code or <a asp-page="@Get.Page.User.Management.EnableAuthenticator">return to setup</a> to scan the QR code.</p>
     }
 
     <form method="post" asp-page-handler="Verify" hx-boost="false">
         <div asp-validation-summary="ModelOnly" class="text-danger" role="alert"></div>
         <div class="form-floating mb-3">
-            <input asp-for="QrCodeVerify.Code" value="" class="form-control" placeholder="Verification Code" maxlength="7" inputmode="numeric" autocomplete="one-time-code"/>
-            <label asp-for="QrCodeVerify.Code"></label>
-            <span asp-validation-for="QrCodeVerify.Code" class="text-danger"></span>
+            <input asp-for="QrCodeVerify.Code" value="" class="form-control" placeholder="Verification code" maxlength="7"
+                   inputmode="numeric" autocomplete="one-time-code" required aria-describedby="code-error"/>
+            <label asp-for="QrCodeVerify.Code">Verification code</label>
+            <span asp-validation-for="QrCodeVerify.Code" id="code-error" class="small text-danger" aria-live="polite"></span>
         </div>
 
-        <button type="submit" class="btn btn-primary w-100">Verify</button>
+        <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold">
+            @(Model.AuthenticatorEnabled ? "Replace recovery codes" : "Verify code")
+        </button>
     </form>
 }

@@ -79,7 +79,7 @@ public class InitialSetupTests
                 submitted.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Login);
                 using var acknowledgement = await client.GetAsync(submitted.Headers.Location);
                 (await acknowledgement.Content.ReadAsStringAsync()).Should().Contain(
-                    "If setup instructions are available for this address, check your inbox. Enter any emailed reset code under Forgot password.");
+                    "If setup instructions are available for this address, follow the link in your email to continue.");
             }
             await instructions.Task.WaitAsync(TimeSpan.FromSeconds(10));
         }

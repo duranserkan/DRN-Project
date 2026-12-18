@@ -51,7 +51,7 @@ internal static class PageTestHelper
         using (preview)
         {
             preview.Headers.CacheControl!.NoStore.Should().BeTrue();
-            var form = XElement.Parse(await preview.Content.ReadAsStringAsync()).Descendants("form").Single();
+            var form = ReadConfirmationForm(await preview.Content.ReadAsStringAsync());
             var action = form.Attribute("action")!.Value;
             action.Should().NotContain("?");
             var fields = form.Descendants("input").ToDictionary(input => input.Attribute("name")!.Value, input => input.Attribute("value")!.Value);
@@ -59,6 +59,17 @@ internal static class PageTestHelper
             if (browser) post.Headers.Accept.ParseAdd("text/html");
             return await client.SendAsync(post);
         }
+    }
+
+    internal static XElement ReadConfirmationForm(string html)
+    {
+        // The standalone Razor shell is HTML. Only the form fragment is XML-compatible.
+        const string endTag = "</form>";
+        var start = html.IndexOf("<form ", StringComparison.Ordinal);
+        var end = html.IndexOf(endTag, StringComparison.Ordinal);
+        start.Should().BeGreaterThanOrEqualTo(0);
+        end.Should().BeGreaterThan(start);
+        return XElement.Parse(html[start..(end + endTag.Length)]);
     }
 
     internal static string CookieHeader(CookieAuthenticationOptions options, AuthenticationTicket ticket)

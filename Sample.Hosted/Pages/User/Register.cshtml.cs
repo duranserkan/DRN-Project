@@ -20,11 +20,7 @@ public class RegisterModel(InitialAdminRegistration initialAdmin) : PageModel
             return Page();
 
         var result = await initialAdmin.RegisterAsync(HttpContext, Input.Email);
-        if (result.QueueUnavailable)
-        {
-            ScopeContext.Problem.Detail = "We couldn't queue the confirmation email. Please try again later.";
-            return StatusCode(StatusCodes.Status503ServiceUnavailable);
-        }
+        if (result.QueueUnavailable) return this.EmailQueueUnavailable();
         if (!result.Succeeded) return this.PageWithIdentityErrors(result.IdentityResult);
 
         TempData[Get.TempDataKeys.StatusMessage] = InitialAdminRegistration.RegistrationAcknowledgement;

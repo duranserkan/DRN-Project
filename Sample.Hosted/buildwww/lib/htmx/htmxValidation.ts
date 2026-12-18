@@ -11,16 +11,21 @@
 //       return value.endsWith(params.value);
 //   });
 
-import { ValidationService } from 'aspnet-client-validation';
+import { ValidationService, type ValidatableElement } from 'aspnet-client-validation';
 
-/**
- * aspnet-client-validation 0.11.1 removes listeners for detached inputs but
- * retains the corresponding DOM nodes in its UID indexes. The service is
- * page-scoped, so those strong references would otherwise survive every htmx
- * swap. Keep the package behavior while releasing all indexes for the removed
- * subtree after its normal cleanup completes.
- */
 class DrnValidationService extends ValidationService {
+    // Keep Razor's boolean validation state in sync without replacing other ARIA values.
+    override highlight(input: ValidatableElement, errorClass: string, validClass: string) {
+        super.highlight(input, errorClass, validClass);
+        if (input.ariaInvalid === 'false') input.ariaInvalid = 'true';
+    }
+
+    override unhighlight(input: ValidatableElement, errorClass: string, validClass: string) {
+        super.unhighlight(input, errorClass, validClass);
+        if (input.ariaInvalid === 'true') input.ariaInvalid = 'false';
+    }
+
+    // aspnet-client-validation 0.11.1 removes listeners but retains detached DOM nodes in its UID indexes.
     override remove(root?: ParentNode) {
         // aspnet-client-validation keeps these runtime indexes private in its declarations.
         const indexes = this as unknown as {

@@ -28,6 +28,8 @@ public class SampleProgram : DrnProgramBase<SampleProgram>, IDrnProgram
     {
         options.FaviconUrl = Get.Page.Asset.FaviconUrl;
         options.MfaRedirection.Enabled = true;
+        options.Confirmation.FormPage = Get.Page.User.ConfirmEmail;
+        options.Confirmation.ResetPasswordPage = Get.Page.User.ResetPassword;
     }
 
     protected override void ConfigureIdentityOptions(DrnIdentityOptions options)

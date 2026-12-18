@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Identity;
@@ -13,12 +14,14 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using Sample.Application.Services.SampleIdentity;
 using Sample.Domain.SampleIdentity.Users;
 using Sample.Hosted.Controllers.User;
@@ -37,7 +40,7 @@ namespace DRN.Test.Unit.Tests.Sample.Pages.User;
 public class IdentityPagesUnitTests
 {
     private const string RegistrationReceipt = "Check your inbox for account instructions. If you still need a confirmation link, you can request another.";
-    private const string SetupReceipt = "If setup instructions are available for this address, check your inbox. Enter any emailed reset code under Forgot password.";
+    private const string SetupReceipt = "If setup instructions are available for this address, follow the link in your email to continue.";
 
     [Theory]
     [DataInlineUnit(true, false, false, null, false)]
@@ -666,8 +669,9 @@ public class IdentityPagesUnitTests
 
         var pageResult = await registerPage.OnPostAsync();
 
-        pageResult.Should().BeOfType<StatusCodeResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
-        ScopeContext.Problem.Detail.Should().Be("We couldn't queue the confirmation email. Please try again later.");
+        pageResult.Should().BeOfType<PageResult>();
+        registerPage.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        registerPage.ModelState[string.Empty]!.Errors.Should().ContainSingle().Which.ErrorMessage.Should().Contain("temporarily unavailable");
         await admins.DidNotReceiveWithAnyArgs().CreateRegistrationAsync(default!);
 
         var controller = new SampleIdentityRegisterController(initialAdmin)
@@ -903,30 +907,74 @@ public class IdentityPagesUnitTests
     }
 
     [Theory]
-    [DataInlineUnit(true)]
-    [DataInlineUnit(false)]
-    public async Task Profile_Edit_Should_Require_A_New_Sign_In_Only_When_The_Phone_Changes(bool changePhone)
+    [DataInlineUnit]
+    public async Task Profile_Edit_Should_Show_A_Rejected_Phone_Change_Without_Changing_The_Session(DrnTestContextUnit services)
     {
+        services.ServiceCollection.AddLogging().AddMvcCore().AddDataAnnotations();
+        using var users = CreateUserManager();
+        var signIn = CreateSignInManager(users);
+        signIn.Options.SignIn.RequireConfirmedPhoneNumber = true;
+        var service = Substitute.For<IUserProfileService>();
+        var http = new DefaultHttpContext { User = CreatePrincipal(true, true, null), RequestServices = services };
+        var page = new TestProfileEditModel(service, signIn)
+        {
+            PageContext = new PageContext { HttpContext = http }
+        };
+        await page.BindProfileAsync("true", "");
+        var user = new SampleUser { PhoneNumber = "+15551234567", PhoneNumberConfirmed = true };
+        var error = new IdentityError { Code = "PhoneChangeRequiresVerification", Description = "A confirmed number is required." };
+        service.UpdateUserAsync(page.Input, http.User).Returns(new UserProfileEditResult(IdentityResult.Failed(error), user));
+
+        (await page.OnPostAsync()).Should().BeOfType<PageResult>();
+
+        page.ModelState[string.Empty]!.Errors.Should().ContainSingle().Which.ErrorMessage.Should().Be(error.Description);
+        await signIn.DidNotReceive().SignOutAsync();
+        await signIn.DidNotReceive().RefreshSignInAsync(Arg.Any<SampleUser>());
+    }
+
+    [Theory]
+    [DataInlineUnit("true", null, "+15551234567", "+15551234567")]
+    [DataInlineUnit("false", "+15557654321", "", null)]
+    [DataInlineUnit("true", null, "", null)]
+    [DataInlineUnit("false", "+15557654321", null, "+15557654321")]
+    [DataInlineUnit("true", "+15557654321", "+15557654321", "+15557654321")]
+    [DataInlineUnit(null, null, "+15551234567", "+15551234567")]
+    public async Task Profile_Edit_Should_Require_Slim_UI_And_Sign_Out_Only_When_The_Phone_Changes(
+        DrnTestContextUnit services, string? slimUi, string? currentPhone, string? phone, string? expectedPhone)
+    {
+        services.ServiceCollection.AddLogging().AddMvcCore().AddDataAnnotations();
         using var users = CreateUserManager();
         var signIn = CreateSignInManager(users);
         var service = Substitute.For<IUserProfileService>();
-        var http = new DefaultHttpContext { User = CreatePrincipal(true, true, null) };
+        var http = new DefaultHttpContext { User = CreatePrincipal(true, true, null), RequestServices = services };
         var user = new SampleUser { Id = "user-1" };
         users.GetUserIdAsync(user).Returns(user.Id);
         using var settings = SettingsProvider.Development();
         var log = new ScopedLog(settings);
         http.Features.Set<IScopedLog>(log);
-        var model = new ProfileEditModel(service, signIn)
+        var model = new TestProfileEditModel(service, signIn)
         {
-            Input = new UserProfileEditModel { PhoneNumber = "+15551234567", SlimUI = true },
             PageContext = new PageContext { HttpContext = http },
             TempData = new TempDataDictionary(http, Substitute.For<ITempDataProvider>())
         };
+        await model.BindProfileAsync(slimUi, phone);
+        model.Input.ToUserProfileModel(currentPhone).PhoneNumber.Should().Be(expectedPhone);
+        var changePhone = currentPhone != expectedPhone;
         service.UpdateUserAsync(model.Input, http.User).Returns(
             new UserProfileEditResult(IdentityResult.Success, user) { RequiresNewSignIn = changePhone });
 
         var result = await model.OnPostAsync();
 
+        if (slimUi == null)
+        {
+            result.Should().BeOfType<BadRequestObjectResult>();
+            await service.DidNotReceive().UpdateUserAsync(Arg.Any<UserProfileEditModel>(), http.User);
+            await signIn.DidNotReceive().SignOutAsync();
+            await signIn.DidNotReceive().RefreshSignInAsync(user);
+            return;
+        }
+
+        model.Input.SlimUI.Should().Be(bool.Parse(slimUi));
         var redirect = result.Should().BeOfType<RedirectToPageResult>().Which;
         if (changePhone)
         {
@@ -1017,20 +1065,34 @@ public class IdentityPagesUnitTests
         hasher.Received(expectedDummyHashes).HashPassword(Arg.Any<SampleUser>(), Arg.Any<string>());
     }
 
+    private sealed class TestProfileEditModel(IUserProfileService service, SignInManager<SampleUser> signInManager)
+        : ProfileEditModel(service, signInManager)
+    {
+        public async Task BindProfileAsync(string? slimUi, string? phone)
+        {
+            var fields = new Dictionary<string, StringValues>();
+            if (phone != null) fields["Input.PhoneNumber"] = phone;
+            if (slimUi != null) fields["Input.SlimUI"] = slimUi;
+            var form = new FormValueProvider(BindingSource.Form, new FormCollection(fields), CultureInfo.InvariantCulture);
+            (await TryUpdateModelAsync(Input, nameof(Input), form)).Should().BeTrue();
+        }
+    }
+
     [Theory]
     [DataInlineUnit]
     public async Task ProfileEdit_Forced_SignOut_With_DrnSignInManager_Should_Emit_Single_IdentityRevocation_Event(DrnTestContextUnit services)
     {
+        services.ServiceCollection.AddLogging().AddMvcCore().AddDataAnnotations();
         using var fixture = CreateForcedSignOutFixture(services, mfaCompleted: true, mfaState: null);
         var profileService = Substitute.For<IUserProfileService>();
         profileService.UpdateUserAsync(Arg.Any<UserProfileEditModel>(), fixture.Http.User).Returns(
             new UserProfileEditResult(IdentityResult.Success, fixture.User) { RequiresNewSignIn = true });
-        var page = new ProfileEditModel(profileService, fixture.Manager)
+        var page = new TestProfileEditModel(profileService, fixture.Manager)
         {
-            Input = new UserProfileEditModel { PhoneNumber = "+15551234567" },
             PageContext = new PageContext { HttpContext = fixture.Http },
             TempData = new TempDataDictionary(fixture.Http, Substitute.For<ITempDataProvider>())
         };
+        await page.BindProfileAsync("false", "+15551234567");
 
         (await page.OnPostAsync()).Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.User.Login);
 

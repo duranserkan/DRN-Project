@@ -23,8 +23,9 @@ namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 public class IdentityConfirmationEndpointTests
 {
     [Theory]
-    [DataInline]
-    public async Task Email_Change_Should_Accept_An_Anonymous_Preview_But_Reject_A_Different_User_Token(DrnTestContext context)
+    [DataInline(true)]
+    [DataInline(false)]
+    public async Task Email_Change_Should_Accept_An_Anonymous_Preview_But_Reject_A_Different_User_Token(DrnTestContext context, bool razorPage)
     {
         var clock = new MfaTestClock();
         using var client = await clock.CreateClientAsync<SampleProgram>(context);
@@ -33,7 +34,7 @@ public class IdentityConfirmationEndpointTests
         var (user, credentials, key) = await PageTestHelper.CreateMfaUserAsync(users);
         var destination = CredentialsProvider.GenerateCredentials().EmailAddress;
         var token = await users.GenerateChangeEmailTokenAsync(user, destination);
-        var route = Get.Endpoint.User.Identity.RegisterController.ConfirmEmail.RoutePattern!;
+        var route = razorPage ? Get.Page.User.ConfirmEmail : Get.Endpoint.User.Identity.RegisterController.ConfirmEmail.RoutePattern!;
         var fields = new Dictionary<string, string?>
         {
             ["userId"] = user.Id, ["code"] = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token)), ["changedEmail"] = destination
@@ -100,11 +101,11 @@ public class IdentityConfirmationEndpointTests
         var pending = new SampleUser { Email = email, UserName = email };
         (await users.CreateAsync(pending)).Succeeded.Should().BeTrue();
         var confirmed = CredentialsProvider.GenerateCredentials().EmailAddress;
-        (await users.CreateAsync(new SampleUser { Email = confirmed, UserName = confirmed, EmailConfirmed = true })).Succeeded.Should().BeTrue();
+        await PageTestHelper.CreateConfirmedUserAsync(users, confirmed, CredentialsProvider.GenerateCredentials().Password);
 
         var token = await users.GenerateEmailConfirmationTokenAsync(pending);
         var code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token));
-        var confirmPath = pathBase + "/" + Get.Endpoint.User.Identity.RegisterController.ConfirmEmail.RoutePattern!.TrimStart('/');
+        var confirmPath = pathBase + Get.Page.User.ConfirmEmail;
         using var expired = await PageTestHelper.ConfirmEmailAsync(client, $"{confirmPath}?userId={pending.Id}&code={code}", browser: true);
         expired.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         var resendPath = pathBase + Get.Page.User.ResendConfirmationEmail;
@@ -140,6 +141,39 @@ public class IdentityConfirmationEndpointTests
         }
         await sender.Received(1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), email, Arg.Any<string>());
         await sender.DidNotReceive().SendConfirmationLinkAsync(Arg.Any<SampleUser>(), Arg.Is<string>(address => address != email), Arg.Any<string>());
+        await sender.DidNotReceiveWithAnyArgs().SendPasswordResetCodeAsync(default!, default!, default!);
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task Resend_Should_Resume_Password_Setup_And_Share_The_Recovery_Cooldown(DrnTestContext context)
+    {
+        var sender = Substitute.For<IEmailSender<SampleUser>>();
+        var delivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        sender.SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), Arg.Any<string>(), Arg.Any<string>()).Returns(_ =>
+        {
+            delivered.TrySetResult();
+            return Task.CompletedTask;
+        });
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
+            PageTestHelper.AddStubEmailSender(services, sender)));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
+        using var scope = application.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var email = CredentialsProvider.GenerateCredentials().EmailAddress;
+        (await users.CreateAsync(new SampleUser { Email = email, UserName = email, EmailConfirmed = true })).Succeeded.Should().BeTrue();
+        var resend = Get.Page.User.ResendConfirmationEmail;
+        using var submitted = await PageTestHelper.PostFormAsync(client, resend, new() { ["Email"] = email.ToUpperInvariant() });
+        submitted.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        (await client.GetStringAsync(resend)).Should().Contain("password setup link").And.NotContain(email);
+        await delivered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        using var recovery = await PageTestHelper.PostFormAsync(client, Get.Page.User.ForgotPassword, new() { ["Email"] = email });
+        recovery.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        await PageTestHelper.DrainRegistrationEmailWorkerAsync(application.Services);
+        await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), email, Arg.Any<string>());
+        await sender.DidNotReceiveWithAnyArgs().SendConfirmationLinkAsync(default!, default!, default!);
     }
 
     [Theory]

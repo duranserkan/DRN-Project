@@ -21,6 +21,7 @@ public class ForgotPasswordModel : PageModel
 
     public IActionResult OnPost()
     {
+        Requested = false;
         if (!ModelState.IsValid) return Page();
 
         var admission = IdentityEmailDelivery.QueuePasswordResetCode<SampleUser>(HttpContext, Email);
@@ -29,7 +30,7 @@ public class ForgotPasswordModel : PageModel
             ModelState.AddModelError(nameof(Email), "Enter a valid email address.");
             return Page();
         }
-        if (admission == IdentityEmailAdmission.QueueUnavailable) return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (admission == IdentityEmailAdmission.QueueUnavailable) return this.EmailQueueUnavailable();
         Requested = true;
         return RedirectToPage(Get.Page.User.ForgotPassword);
     }
