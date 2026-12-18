@@ -1,67 +1,49 @@
 @{
-    var headers = Context.Request.Headers;
-    var isHtmxRequest = headers.ContainsKey("HX-Request") && headers["HX-Request"] == "true";
-
-    Layout = "_LayoutBase";
-    if (isHtmxRequest)
-        Layout = "_LayoutBaseHtmx";
+    Layout = Context.Request.Headers["HX-Request"] == "true" ? "_LayoutBaseHtmx" : "_LayoutBase";
 
     var statusMessage = TempData[Get.TempDataKeys.StatusMessage] as string;
     var showAccountNavigation = ScopeContext.MFACompleted;
     var layoutOptions = ViewData[Get.ViewDataKeys.MainContentLayoutOptions] as MainContentLayoutOptions ?? new MainContentLayoutOptions();
+    var contentStyle = layoutOptions.MaxWidthRem is { } width ? $"max-width: {width}rem;" : null;
     ViewData[Get.ViewDataKeys.Title] = layoutOptions.Title;
-    
-    //todo: add toolbar
-    //todo: add debug store as an item to action bar
 }
 
+<a href="#page-title" class="visually-hidden-focusable position-absolute m-2 px-3 py-2 rounded bg-body z-3">Skip to main content</a>
 <partial name="_Navbar"/>
 
-<div class="container-xxl d-flex flex-grow-1 p-0 bg-body bg-gradient" style="overflow: hidden; box-sizing: border-box; ">
+<div class="container-xxl d-flex flex-column flex-md-row flex-grow-1 p-0 overflow-hidden bg-body bg-gradient">
     @if (showAccountNavigation)
     {
         <partial name="_Sidebar"/>
     }
 
-    <div data-toast-host class="position-relative d-flex flex-column flex-grow-1 mt-1" style="overflow-y: hidden; min-width: 0;">
-        @if (showAccountNavigation)
+    <div data-toast-host class="position-relative d-flex flex-column flex-grow-1 mt-1 overflow-hidden">
+        @if (showAccountNavigation && layoutOptions.SubNavigation is { Items.Count: > 0 } subNavigation)
         {
-            <partial name="_SubNavigation"/>
+            <partial name="_SubNavigation" model="subNavigation"/>
         }
-        <aside aria-label="Main top content">
-            @await RenderSectionAsync("MainTop", required: false)
-        </aside>
+        @await RenderSectionAsync("MainTop", required: false)
 
-        @if (!string.IsNullOrWhiteSpace(statusMessage))
-        {
-            <aside class="alert alert-success alert-dismissible mb-0 mt-1 mx-3" aria-label="Status message"
-                   data-notification-status="@Guid.NewGuid().ToString("N")">
-                <div role="alert">
-                    <span data-notification-status-message>@statusMessage</span>
-                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-                </div>
-            </aside>
-        }
-
-        <!-- Main content -->
-        <div class="d-flex pt-1 flex-grow-1 justify-content-center @(layoutOptions.CenterVertically ? "flex-column" : "") " style="overflow-y: auto;">
-            <main id="drn-main-content" tabindex="-1" class="p-3 w-100 @(layoutOptions.ShouldExpandCard ? "d-flex flex-column flex-grow-1" : "") @(layoutOptions.CenterVertically ? "" : "h-100")">
+        @* Auto margins center short forms while keeping the top of tall forms reachable. *@
+        <div class="d-flex pt-1 flex-grow-1 overflow-auto @(layoutOptions.CenterVertically ? "flex-column" : "justify-content-center")">
+            <main id="drn-main-content" style="@contentStyle"
+                  class="p-3 w-100 @(layoutOptions.ShouldExpandCard ? "d-flex flex-column flex-grow-1" : "") @(layoutOptions.CenterVertically ? "m-auto flex-shrink-0" : "h-100")">
                 <div id="drn-problem-summary" class="d-none" hidden tabindex="-1"></div>
+                @if (!string.IsNullOrWhiteSpace(statusMessage))
+                {
+                    <div class="alert alert-success alert-dismissible text-break" role="alert" data-notification-status="@Guid.NewGuid().ToString("N")">
+                        <span data-notification-status-message>@statusMessage</span>
+                        <button type="button" class="btn-close top-50 translate-middle-y" data-bs-dismiss="alert" aria-label="Close"></button>
+                    </div>
+                }
                 <div class="row @(layoutOptions.CenterHorizontally ? "justify-content-center" : "") @(layoutOptions.ShouldExpandCard ? "flex-grow-1" : "")">
-                    <div class="pb-2 @layoutOptions.CssColumnSize() @layoutOptions.CssTextAlignment()  @(layoutOptions.ShouldExpandCard ? "d-flex flex-column" : "")">
+                    <div class="@layoutOptions.CssColumnSize() @layoutOptions.CssTextAlignment() @(layoutOptions.ShouldExpandCard ? "d-flex flex-column" : "")">
                         @if (layoutOptions.UsesCard)
                         {
-                            <div class="card bg-light-subtle shadow @(layoutOptions.ShouldExpandCard ? "d-flex flex-grow-1" : "")">
+                            <div class="card bg-light-subtle shadow-sm @(layoutOptions.ShouldExpandCard ? "flex-grow-1" : "")">
                                 @if (layoutOptions.HasTitle)
                                 {
-                                    @if (Get.Claim.Profile.SlimUi)
-                                    {
-                                        <h4 class="card-header">@layoutOptions.Title</h4>
-                                    }
-                                    else
-                                    {
-                                        <h3 class="card-header">@layoutOptions.Title</h3>
-                                    }
+                                    <h1 id="page-title" tabindex="-1" class="card-header h-auto py-2 fw-semibold text-break @(Get.Claim.Profile.SlimUi ? "h4" : "h3")">@layoutOptions.Title</h1>
                                 }
                                 @if (layoutOptions.Type == MainContentType.CardBody)
                                 {
@@ -82,9 +64,7 @@
             </main>
         </div>
 
-        <aside aria-label="Main bottom content">
-            @await RenderSectionAsync("MainBottom", required: false)
-        </aside>
+        @await RenderSectionAsync("MainBottom", required: false)
     </div>
     @if (showAccountNavigation)
     {

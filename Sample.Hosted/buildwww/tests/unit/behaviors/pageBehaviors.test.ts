@@ -39,7 +39,7 @@ test('layout skips incomplete consent forms and registers a disposable tooltip',
     assert.match(String(warn.mock.calls[0]?.[0]), /cookie-name is missing or blank/);
     host.dataset.preferencesCookieName = 'preferences';
     assert.equal(registry.mount(footer, host).disposable, undefined);
-    assert.match(String(warn.mock.calls[1]?.[0]), /expected a navbar/);
+    assert.match(String(warn.mock.calls[1]?.[0]), /expected a cookie alert/);
     const { disposable } = registry.mount('[data-bs-toggle="tooltip"]', host);
     assert.ok(disposable instanceof Tooltip);
     disposable.dispose();

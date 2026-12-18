@@ -90,6 +90,53 @@ async function visit(page: Page, area: 'home' | 'test' | 'away') {
     await expect(page.locator('main')).toHaveAttribute('data-page', area);
 }
 
+test('sidebar tooltips hide and recover around dropdowns and offcanvas panels', async ({ page }) => {
+    const content = `
+        <aside data-js-sidebar-tooltips>
+            <div class="dropup" data-bs-toggle="tooltip" data-bs-title="Settings">
+                <button data-bs-toggle="dropdown">Settings</button>
+                <div class="dropdown-menu"><button class="dropdown-item">Profile</button></div>
+            </div>
+        </aside>
+        <aside data-js-sidebar-tooltips>
+            <div data-bs-toggle="tooltip" data-bs-title="Messages">
+                <button data-bs-toggle="offcanvas" data-bs-target="#messages">Messages</button>
+            </div>
+        </aside>
+        <div class="offcanvas offcanvas-end" id="messages" tabindex="-1"></div>`;
+    await page.route('**/sidebar-page', (route) =>
+        route.fulfill({ contentType: 'text/html', body: documentFor('sidebar', 'test-nonce', false, content) }),
+    );
+    await page.goto('/sidebar-page');
+    const tooltip = page.getByRole('tooltip');
+    const away = page.getByRole('link', { name: 'Away' });
+    for (const [name, selector] of [
+        ['Settings', '.dropdown-menu.show'],
+        ['Messages', '.offcanvas.show'],
+    ] as const) {
+        const button = page.getByRole('button', { name });
+        await button.focus();
+        await expect(tooltip).toHaveText(name);
+        await button.press('Enter');
+        await expect(page.locator(selector)).toHaveCount(1);
+        await expect(tooltip).toHaveCount(0);
+
+        // A delayed hover or focus event can request a tooltip on either side.
+        await page.locator('[data-bs-toggle="tooltip"]').evaluateAll((triggers) => {
+            for (const trigger of triggers) bootstrap.Tooltip.getInstance(trigger)?.show();
+        });
+        await expect(tooltip).toHaveCount(0);
+        await page.keyboard.press('Escape');
+        await expect(page.locator(selector)).toHaveCount(0);
+        await away.focus();
+        await expect(tooltip).toHaveCount(0);
+        await button.hover();
+        await expect(tooltip).toHaveText(name);
+        await away.hover();
+        await expect(tooltip).toHaveCount(0);
+    }
+});
+
 test('partial field swaps retain sibling validation and submit the current form once', async ({ page }) => {
     const field = (version: number) =>
         `<input aria-label="Name" name="Name" data-val="true" data-val-required="Name ${version} is required">`;

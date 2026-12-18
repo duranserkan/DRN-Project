@@ -5,7 +5,6 @@ DRN.Onmount.register('[data-js-drn-footer]', function (options) {
         console.warn('Footer mount skipped: data-preferences-cookie-name is missing or blank.');
         return;
     }
-    const navbar = this.querySelector('[data-js-footer-navbar]');
     const alert = this.querySelector('[data-js-cookie-alert]');
     const analytics = this.querySelector('[data-js-analytics-consent]');
     const marketing = this.querySelector('[data-js-marketing-consent]');
@@ -13,7 +12,6 @@ DRN.Onmount.register('[data-js-drn-footer]', function (options) {
     const reject = this.querySelector('[data-js-reject-consent]');
     const save = this.querySelector('[data-js-save-consent]');
     if (
-        !navbar ||
         !alert ||
         !(analytics instanceof HTMLInputElement) ||
         !(marketing instanceof HTMLInputElement) ||
@@ -22,7 +20,7 @@ DRN.Onmount.register('[data-js-drn-footer]', function (options) {
         !save
     ) {
         console.warn(
-            'Footer mount skipped: expected a navbar, cookie alert, both consent inputs, and accept, reject, and save controls.',
+            'Footer mount skipped: expected a cookie alert, both consent inputs, and accept, reject, and save controls.',
             this,
         );
         return;
@@ -39,8 +37,6 @@ DRN.Onmount.register('[data-js-drn-footer]', function (options) {
     };
 
     const showBanner = (visible: boolean) => {
-        navbar.classList.toggle('d-flex', !visible);
-        navbar.classList.toggle('d-none', visible);
         alert.classList.toggle('d-none', !visible);
         alert.classList.toggle('d-flex', visible);
     };

@@ -1,0 +1,26 @@
+@{
+    Layout = ViewData[Get.ViewDataKeys.StandaloneIdentity] is true ? "/Pages/Shared/_StandaloneIdentityLayout.cshtml" : "_Layout";
+    var options = Get.LayoutOptions.Centered(ViewData[Get.ViewDataKeys.Title] as string ?? string.Empty);
+    options.Type = MainContentType.None;
+    options.ColumnSize = BootstrapColumnSize.None;
+    options.MaxWidthRem = 36; // 34rem for the card and notices, plus the main content padding.
+    ViewData[Get.ViewDataKeys.MainContentLayoutOptions] = options;
+}
+
+<section class="card bg-light-subtle shadow-sm text-break" aria-labelledby="page-title">
+    <h1 id="page-title" tabindex="-1" class="card-header h-auto h3 fw-semibold py-3 d-flex align-items-center justify-content-center gap-2">
+        <i class="bi @ViewData[Get.ViewDataKeys.IdentityIcon] text-primary-emphasis" aria-hidden="true"></i>
+        @options.Title
+    </h1>
+    <div class="card-body text-start p-3 p-sm-4">@RenderBody()</div>
+    @if (IsSectionDefined("Footer"))
+    {
+        <div class="card-footer py-3 text-body-secondary small">
+            @await RenderSectionAsync("Footer")
+        </div>
+    }
+</section>
+
+@section Scripts {
+    @await RenderSectionAsync("Scripts", required: false)
+}

@@ -1,0 +1,25 @@
+@page
+@attribute [Microsoft.AspNetCore.Authorization.AllowAnonymous]
+@{
+    ViewData[Get.ViewDataKeys.MainContentLayoutOptions] = Get.LayoutOptions.Article("Frequently asked questions");
+}
+
+<details class="border-bottom pb-3 mb-3" open>
+    <summary class="fw-semibold">How do I create an account?</summary>
+    <p class="mt-2 mb-0"><a asp-page="@Get.Page.User.Register">Register your email address</a> and follow the confirmation link in your inbox.
+        Open the link in the second email to set your password.</p>
+</details>
+<details class="border-bottom pb-3 mb-3">
+    <summary class="fw-semibold">What if I missed the confirmation email?</summary>
+    <p class="mt-2 mb-0">Check your spam folder and make sure you used the right address.
+        You can <a asp-page="@Get.Page.User.ResendConfirmationEmail">request another confirmation email</a>.</p>
+</details>
+<details class="border-bottom pb-3 mb-3">
+    <summary class="fw-semibold">How do I reset my password?</summary>
+    <p class="mt-2 mb-0"><a asp-page="@Get.Page.User.ForgotPassword">Request a reset link</a> using your confirmed email address.
+        Open the link in the email and choose a new password.</p>
+</details>
+<details>
+    <summary class="fw-semibold">Where can I change my cookie choices?</summary>
+    <p class="mt-2 mb-0">Open <strong>Preferences</strong> in the footer, select the cookies you want to allow and choose <strong>Save preferences</strong>.</p>
+</details>

@@ -1,0 +1,15 @@
+@page
+@attribute [Microsoft.AspNetCore.Authorization.AllowAnonymous]
+@{
+    ViewData[Get.ViewDataKeys.MainContentLayoutOptions] = Get.LayoutOptions.Article("Privacy");
+}
+
+<h2 class="h5">Account information</h2>
+<p>We use your email address to confirm your account and send password reset links. You can also add a phone number and a profile picture to your account.</p>
+
+<h2 class="h5 mt-4">Cookie preferences</h2>
+<p>Open <strong>Preferences</strong> in the footer to choose analytics and marketing cookies separately. Select <strong>Save preferences</strong> to update your choices. This browser remembers them for up to a year.</p>
+
+<h2 class="h5 mt-4">Notification history</h2>
+<p>This browser can keep recent notifications for up to 24 hours. Open <strong>Notifications</strong> to review or dismiss them.</p>
+<p class="mb-0">For questions about your account data, <a asp-page="@Get.Page.Root.Contact">contact the site administrator</a>.</p>

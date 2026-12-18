@@ -1,6 +1,6 @@
 {
   "buildwww/lib/bootstrap/bootstrap.scss": {
-    "file": "bootstrap.BBUVfM2uOcH2bXlF.css",
+    "file": "bootstrap.Dmj0mkc25GBxnMJa.css",
     "name": "bootstrap",
     "names": [
       "bootstrap.css"
@@ -10,7 +10,7 @@
     "assets": [
       "bootstrap-icons.DJdhg9lHFABfkZuu.woff2"
     ],
-    "hash": "3vqyxi5AI5DmSuut3H258SvBKraHCVdwROEpaxnv8Oo=",
+    "hash": "XumwaXbLyux7VggzUxzEnKuDTiyVM4eIZ2vbPlb2scI=",
     "brotliOnly": true
   },
   "buildwww/lib/bootstrap/bootstrapBundle.ts": {

@@ -1,0 +1,15 @@
+@page
+@attribute [Microsoft.AspNetCore.Authorization.AllowAnonymous]
+@{
+    ViewData[Get.ViewDataKeys.MainContentLayoutOptions] = Get.LayoutOptions.Article("Terms");
+}
+
+<h2 class="h5">Using the sample</h2>
+<p>This site demonstrates DRN Framework features. Use test data when exploring the application. Ask the site administrator about any rules that apply to this installation.</p>
+
+<h2 class="h5 mt-4">Source code</h2>
+<p>The project publishes its <a href="https://github.com/duranserkan/DRN-Project/blob/master/LICENSE">GNU General Public License v3</a>
+    and a <a href="https://github.com/duranserkan/DRN-Project/blob/master/NOTICE.md">license notice</a> covering components with other licenses.</p>
+
+<h2 class="h5 mt-4">Your information</h2>
+<p class="mb-0">Read about <a asp-page="@Get.Page.Root.Privacy">account information, cookie choices and notification history</a>.</p>

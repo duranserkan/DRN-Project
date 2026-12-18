@@ -1,13 +1,13 @@
 {
   "buildwww/app/css/app.css": {
-    "file": "app.CAxv6V1sva46mBeA.css",
+    "file": "app.DY7YJgXGw1iNbkxP.css",
     "name": "app",
     "names": [
       "app.css"
     ],
     "src": "buildwww/app/css/app.css",
     "isEntry": true,
-    "hash": "Njin01i7h6rI5u3s5IQy96Sdnx9cex2w45oFsn2otBU=",
+    "hash": "rmRJEkrSV8eOyA1IiwkPoR2fu02Z7Eg3HrDlGiKSm3k=",
     "brotliOnly": true
   },
   "buildwww/app/ts/appPreload.ts": {

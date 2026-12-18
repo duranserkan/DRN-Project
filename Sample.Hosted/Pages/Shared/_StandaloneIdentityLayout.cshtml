@@ -1,0 +1,22 @@
+@* Emailed credentials must stay out of client scripts, navigation history caches and referrers. *@
+@{
+    IgnoreSection("Scripts");
+    var options = (MainContentLayoutOptions)ViewData[Get.ViewDataKeys.MainContentLayoutOptions]!;
+}
+<!DOCTYPE html>
+<html lang="@CultureInfo.CurrentUICulture.Name">
+<head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <meta name="robots" content="noindex"/>
+    <meta name="referrer" content="no-referrer"/>
+    <title>@options.Title</title>
+    <link href="buildwww/lib/bootstrap/bootstrap.scss" rel="stylesheet"/>
+</head>
+<body class="min-vh-100 d-flex flex-column bg-body-tertiary">
+    <a href="#page-title" class="visually-hidden-focusable position-absolute m-3">Skip to message</a>
+    <main class="m-auto w-100 p-3 text-center" style="max-width: @(options.MaxWidthRem)rem;">
+        @RenderBody()
+    </main>
+</body>
+</html>
