@@ -90,10 +90,14 @@ public static class IdentityEmailDelivery
 
     public static IdentityEmailAdmission QueueRegistrationInstructions<TUser>(HttpContext context, string email, ApiEndpoint confirmationEndpoint,
         out bool suppressed)
+        where TUser : class => QueueRegistrationInstructions<TUser>(context, email, confirmationEndpoint, out suppressed, false);
+
+    internal static IdentityEmailAdmission QueueRegistrationInstructions<TUser>(HttpContext context, string email, ApiEndpoint confirmationEndpoint,
+        out bool suppressed, bool includeAccountSetup)
         where TUser : class
     {
         ArgumentNullException.ThrowIfNull(confirmationEndpoint);
-        return QueueInstructions<TUser>(context, email, confirmationEndpoint, out suppressed);
+        return QueueInstructions<TUser>(context, email, confirmationEndpoint, out suppressed, includeAccountSetup);
     }
 
     /// <summary>Queues a password reset code under the shared resend limits. Delivery requires a confirmed account.</summary>
@@ -103,14 +107,15 @@ public static class IdentityEmailDelivery
     public static IdentityEmailAdmission QueuePasswordResetCode<TUser>(HttpContext context, string email, out bool suppressed)
         where TUser : class => QueueInstructions<TUser>(context, email, null, out suppressed);
 
-    private static IdentityEmailAdmission QueueInstructions<TUser>(HttpContext context, string email, ApiEndpoint? endpoint, out bool suppressed)
+    private static IdentityEmailAdmission QueueInstructions<TUser>(HttpContext context, string email, ApiEndpoint? endpoint, out bool suppressed,
+        bool includeAccountSetup = false)
         where TUser : class
     {
         ArgumentNullException.ThrowIfNull(context);
         suppressed = false;
         if (!IdentityApiHelper.IsValidEmail(email)) return IdentityEmailAdmission.InvalidEmail;
         var queue = context.RequestServices.GetRequiredService<RegistrationEmailQueue>();
-        return queue.TryEnqueue<TUser>(context, email, endpoint, null, null, out suppressed)
+        return queue.TryEnqueue<TUser>(context, email, endpoint, null, null, out suppressed, includeAccountSetup: includeAccountSetup)
             ? IdentityEmailAdmission.Acknowledged : IdentityEmailAdmission.QueueUnavailable;
     }
 
@@ -165,6 +170,10 @@ public static class IdentityEmailDelivery
                 "The confirmation subject must be nonempty and on one line.")
             .ValidateOnStart();
         services.AddOptions<DrnPageOptions>()
+            .Validate(options => DrnPageOptions.IsValidPageName(options.Confirmation.FormPage),
+                "Confirmation.FormPage must be a Razor page name such as /User/ConfirmEmail, without .cshtml, or null.")
+            .Validate(options => DrnPageOptions.IsValidPageName(options.Confirmation.ResetPasswordPage),
+                "Confirmation.ResetPasswordPage must be a Razor page name such as /User/ResetPassword, without .cshtml, or null.")
             .Validate(options => DrnPageOptions.IsValidPageName(options.Confirmation.ResultPage),
                 "Confirmation.ResultPage must be a Razor page name such as /User/ConfirmationResult, without .cshtml, or null.")
             .Validate(options => IsLocalDestination(options.Confirmation.SuccessRedirectUrl),

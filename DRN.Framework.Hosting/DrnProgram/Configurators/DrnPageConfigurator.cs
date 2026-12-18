@@ -81,8 +81,14 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
 
         // Resolving the view service here would recursively request the page options being configured.
         if (services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(IdentityConfirmationViews)))
+        {
+            if (pages.Confirmation.FormPage is { } formPage)
+                selections.Add(new("Confirmation.FormPage", new(formPage), typeof(ConfirmEmailPageModel<>)));
+            if (pages.Confirmation.ResetPasswordPage is { } resetPage)
+                selections.Add(new("Confirmation.ResetPasswordPage", new(resetPage), typeof(PageModel)));
             selections.Add(new($"{nameof(pages.Confirmation)}.{nameof(pages.Confirmation.ResultPage)}",
                 pages.Confirmation.Result, typeof(ConfirmationResultModel)));
+        }
 
         var viewEngine = new Lazy<IRazorViewEngine?>(() => services.GetService<IRazorViewEngine>());
         var byPath = routes.ToLookup(route => route.Page.RelativePath, StringComparer.Ordinal);
@@ -95,7 +101,8 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
                 throw ExceptionFor.Configuration($"Configured {option} '{name}' could not be found at '{path}'.");
 
             var declaredModel = GetModel(byPath[path].First().Page, viewEngine, option);
-            if (declaredModel != null && !model.IsAssignableFrom(declaredModel))
+            if (declaredModel != null && !model.IsAssignableFrom(declaredModel) &&
+                !(model.IsGenericTypeDefinition && DerivesFrom(declaredModel, model)))
                 throw ExceptionFor.Configuration(
                     $"Configured {option} '{name}' uses model '{declaredModel.Name}', which must derive from '{model.Name}'.");
         }

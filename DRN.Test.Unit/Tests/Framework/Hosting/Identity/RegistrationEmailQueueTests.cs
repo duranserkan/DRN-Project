@@ -78,6 +78,164 @@ public class RegistrationEmailQueueTests
     }
 
     [Theory]
+    [DataInlineUnit("standalone")]
+    [DataInlineUnit("queued")]
+    [DataInlineUnit("lookup")]
+    public async Task Setup_Resend_Should_Drain_Within_The_Admitted_Slot_And_Keep_The_First_Origin(string overlap)
+    {
+        const string email = "owner@example.test";
+        using var settings = SettingsProvider.Development();
+        var services = new ServiceCollection();
+        IdentityEmailDelivery.RegisterResendQueue(services);
+        services.AddScoped<IScopedLog>(_ => new ScopedLog(settings));
+        var logger = new RecordingLogger<RegistrationEmailWorker>(LogLevel.Warning);
+        AddWorkerLogger(services, logger);
+        var sender = Substitute.For<IEmailSender<SampleUser>>();
+        sender.SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), email, Arg.Any<string>())
+            .Returns(_ => Task.FromException(new SmtpDeliveryException(SmtpDeliveryStage.Send)));
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lookup = new TaskCompletionSource<SampleUser?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var user = new SampleUser { Email = email };
+        using var users = CreateSetupUsers(user);
+        users.FindByEmailAsync(email).Returns(_ =>
+        {
+            started.TrySetResult();
+            return lookup.Task;
+        });
+        services.AddSingleton(users).AddSingleton(sender);
+        await using var provider = services.BuildServiceProvider();
+        var queue = provider.GetRequiredService<RegistrationEmailQueue>();
+        var worker = GetWorker(provider);
+        var http = new DefaultHttpContext { RequestServices = provider };
+        var origin = new ScopedLog(settings);
+        http.Features.Set<IScopedLog>(origin);
+        var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
+        var capacity = queue.Requests.AvailableSlots;
+        if (overlap != "standalone")
+        {
+            queue.TryEnqueue<SampleUser>(http, email, endpoint).Should().BeTrue();
+            http.Features.Set<IScopedLog>(new ScopedLog(settings));
+        }
+        if (overlap != "lookup") RequestSetup();
+        var limit = TimeSpan.FromSeconds(10);
+        List<IDisposable> held = [];
+        await worker.StartAsync(TestContext.Current.CancellationToken);
+        try
+        {
+            await started.Task.WaitAsync(limit, TestContext.Current.CancellationToken);
+            if (overlap == "lookup") RequestSetup();
+            queue.Requests.AvailableSlots.Should().Be(capacity - 1);
+            while (queue.Requests.TryReserve() is { } slot) held.Add(slot);
+            queue.Requests.Complete();
+            lookup.SetResult(user);
+            await worker.ExecuteTask!.WaitAsync(limit, TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            lookup.TrySetResult(null);
+            foreach (var slot in held) slot.Dispose();
+            await worker.StopAsync(CancellationToken.None);
+        }
+
+        await users.Received(1).FindByEmailAsync(Arg.Any<string>());
+        await sender.Received(1).SendPasswordResetCodeAsync(user, email, Arg.Any<string>());
+        queue.Requests.AvailableSlots.Should().Be(capacity);
+        var message = logger.Messages.Should().ContainSingle().Which;
+        message.Should().Contain("Password reset email delivery failed during Send.").And.NotContain(email);
+        var fields = JsonSerializer.Deserialize<JsonElement>(message);
+        fields.GetProperty("OriginCorrelationId").GetString().Should().Be(origin.CorrelationId);
+        fields.GetProperty("CorrelationId").GetString().Should().NotBe(origin.CorrelationId);
+
+        void RequestSetup() => IdentityEmailDelivery.QueueRegistrationInstructions<SampleUser>(http, email, endpoint, out _, includeAccountSetup: true)
+            .Should().Be(IdentityEmailAdmission.Acknowledged);
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Setup_Resend_Should_Share_Pending_And_Recently_Delivered_Recovery(bool recoveryFirst)
+    {
+        const string email = "owner@example.test";
+        var user = new SampleUser { Email = email };
+        using var users = CreateSetupUsers(user);
+        var sender = Substitute.For<IEmailSender<SampleUser>>();
+        var services = new ServiceCollection();
+        IdentityEmailDelivery.RegisterResendQueue(services);
+        services.AddSingleton(users).AddSingleton(sender);
+        await using var provider = services.BuildServiceProvider();
+        var queue = provider.GetRequiredService<RegistrationEmailQueue>();
+        var http = new DefaultHttpContext { RequestServices = provider };
+        var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
+        if (recoveryFirst) queue.TryEnqueue<SampleUser>(http, email, null).Should().BeTrue();
+        queue.TryEnqueue<SampleUser>(http, email, endpoint, null, null, out _, includeAccountSetup: true).Should().BeTrue();
+        if (!recoveryFirst) queue.TryEnqueue<SampleUser>(http, email, null).Should().BeTrue();
+        queue.Requests.Complete();
+        var worker = GetWorker(provider);
+        await worker.StartAsync(TestContext.Current.CancellationToken);
+        await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        await users.Received(2).FindByEmailAsync(email);
+        await sender.Received(1).SendPasswordResetCodeAsync(user, email, Arg.Any<string>());
+    }
+
+    [Fact]
+    public async Task Active_Setup_Should_Coalesce_Both_Requests_And_Charge_One_Admission()
+    {
+        const string email = "owner@example.test";
+        var user = new SampleUser { Email = email };
+        using var users = CreateSetupUsers(user);
+        var sender = Substitute.For<IEmailSender<SampleUser>>();
+        var sending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        sender.SendPasswordResetCodeAsync(user, email, Arg.Any<string>()).Returns(_ =>
+        {
+            sending.TrySetResult();
+            return release.Task;
+        });
+        var services = new ServiceCollection();
+        IdentityEmailDelivery.RegisterResendQueue(services);
+        services.AddSingleton(users).AddSingleton(sender);
+        await using var provider = services.BuildServiceProvider();
+        var queue = provider.GetRequiredService<RegistrationEmailQueue>();
+        var worker = GetWorker(provider);
+        var http = new DefaultHttpContext { RequestServices = provider };
+        var endpoint = new ApiEndpoint(typeof(object), "ConfirmEmail");
+        var capacity = queue.Requests.AvailableSlots;
+        queue.TryEnqueue<SampleUser>(http, email, endpoint, null, null, out _, includeAccountSetup: true).Should().BeTrue();
+        await worker.StartAsync(TestContext.Current.CancellationToken);
+        try
+        {
+            await sending.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            queue.TryEnqueue<SampleUser>(http, email.ToUpperInvariant(), null).Should().BeTrue();
+            queue.TryEnqueue<SampleUser>(http, email, endpoint).Should().BeTrue();
+            queue.Requests.AvailableSlots.Should().Be(capacity - 1);
+            for (var i = 1; i <= 5; i++)
+            {
+                queue.TryEnqueue<SampleUser>(http, $"other-{i}@example.test", null, null, null, out var suppressed).Should().BeTrue();
+                suppressed.Should().Be(i == 5);
+            }
+        }
+        finally
+        {
+            release.TrySetResult();
+            await worker.StopAsync(CancellationToken.None);
+        }
+        await sender.Received(1).SendPasswordResetCodeAsync(user, email, Arg.Any<string>());
+    }
+
+    private static UserManager<SampleUser> CreateSetupUsers(SampleUser user)
+    {
+        var users = IdentityUnitTestSupport.CreateUserManager();
+        users.FindByEmailAsync(user.Email!).Returns(user);
+        users.IsEmailConfirmedAsync(user).Returns(true);
+        users.SupportsUserPassword.Returns(true);
+        users.HasPasswordAsync(user).Returns(false);
+        users.GetEmailAsync(user).Returns(user.Email);
+        users.GeneratePasswordResetTokenAsync(user).Returns("token");
+        return users;
+    }
+
+    [Theory]
     [DataInlineUnit(false, "none")]
     [DataInlineUnit(true, "none")]
     [DataInlineUnit(false, "lookup")]
@@ -237,13 +395,16 @@ public class RegistrationEmailQueueTests
         }
     }
 
-    [Fact]
-    public async Task Canceled_Recovery_Should_Require_A_Fresh_Slot_For_Confirmation()
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Canceled_Delivery_Should_Require_A_Fresh_Slot_For_Password_Setup(bool setupResend)
     {
         var queue = new RegistrationEmailQueue();
         var http = new DefaultHttpContext();
         const string email = "owner@example.test";
-        queue.TryEnqueue<SampleUser>(http, email, null).Should().BeTrue();
+        var endpoint = setupResend ? new ApiEndpoint(typeof(object), "ConfirmEmail") : null;
+        queue.TryEnqueue<SampleUser>(http, email, endpoint).Should().BeTrue();
         using var canceled = new CancellationTokenSource();
         await canceled.CancelAsync();
         var processed = 0;
@@ -255,18 +416,22 @@ public class RegistrationEmailQueueTests
             try
             {
                 while (queue.Requests.TryReserve() is { } slot) held.Add(slot);
-                queue.TryQueueInitialPasswordCode<SampleUser>(http, email).Should().BeFalse();
+                RequestSetup().Should().BeFalse();
             }
             finally
             {
                 foreach (var slot in held) slot.Dispose();
             }
-            queue.TryQueueInitialPasswordCode<SampleUser>(http, email).Should().BeTrue();
+            RequestSetup().Should().BeTrue();
             request.InitialPasswordRequest.Should().BeNull();
             queue.Requests.Complete();
             return Task.CompletedTask;
         }, Timeout.InfiniteTimeSpan, cancellationToken: TestContext.Current.CancellationToken);
         processed.Should().Be(2);
+
+        bool RequestSetup() => setupResend
+            ? queue.TryEnqueue<SampleUser>(http, email, endpoint, null, null, out _, includeAccountSetup: true)
+            : queue.TryQueueInitialPasswordCode<SampleUser>(http, email);
     }
 
     [Fact]

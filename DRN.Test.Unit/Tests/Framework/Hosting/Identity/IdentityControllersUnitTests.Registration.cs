@@ -17,6 +17,7 @@ using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.Hosting;
@@ -519,8 +520,9 @@ public partial class IdentityControllersUnitTests
     }
 
     [Theory]
-    [DataInlineUnit]
-    public async Task ConfirmEmail_Should_Fall_Back_To_Plain_Text_When_Confirmation_View_Throws_After_Commit(DrnTestContextUnit services)
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task ConfirmEmail_Should_Preserve_Success_When_Confirmation_View_Throws_After_Commit(DrnTestContextUnit services, bool razorPage)
     {
         using var users = CreateUserManager();
         var pageUtils = Substitute.For<IPageUtils>();
@@ -541,15 +543,31 @@ public partial class IdentityControllersUnitTests
 
         var http = new DefaultHttpContext { RequestServices = services };
         http.Request.Headers.Accept = "text/html";
-        var controller = new BaseRegisterProbeController { ControllerContext = new ControllerContext { HttpContext = http } };
         var encodedCode = IdentityApiHelper.EncodeToken("raw-token");
 
-        var result = await controller.ApplyConfirmation(user.Id, encodedCode, null);
-
-        result.Should().BeOfType<ContentHttpResult>().Which.ResponseContent.Should().Be("Thank you for confirming your email.");
+        if (razorPage)
+        {
+            var page = new ConfirmationPageProbe { PageContext = new PageContext { HttpContext = http } };
+            page.ModelState.SetModelValue("code", encodedCode, encodedCode);
+            page.ModelState.MarkFieldValid("code");
+            var result = await page.OnPostAsync(user.Id, encodedCode, null);
+            result.Should().BeOfType<PageResult>();
+            page.Confirmed.Should().BeTrue();
+            page.ModelState.Count.Should().Be(0);
+            http.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        }
+        else
+        {
+            var controller = new BaseRegisterProbeController { ControllerContext = new ControllerContext { HttpContext = http } };
+            var result = await controller.ApplyConfirmation(user.Id, encodedCode, null);
+            result.Should().BeOfType<ContentHttpResult>().Which.ResponseContent.Should().Be("Thank you for confirming your email.");
+        }
+        await users.Received(1).ConfirmEmailAsync(user, "raw-token");
         await pageUtils.Received(1).RenderPageAsync("/Pages/User/ConfirmationResult.cshtml",
             Arg.Any<Action<ConfirmationResultModel>>(), http);
     }
+
+    private sealed class ConfirmationPageProbe : ConfirmEmailPageModel<SampleUser>;
 
     private sealed class BaseRegisterProbeController : IdentityRegisterControllerBase<SampleUser>
     {

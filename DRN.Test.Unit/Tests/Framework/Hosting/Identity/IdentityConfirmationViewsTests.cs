@@ -86,7 +86,7 @@ public class IdentityConfirmationViewsTests
         var failureHttp = new DefaultHttpContext { RequestServices = provider };
         failureHttp.Request.PathBase = "/app";
         failureHttp.Request.Headers.Accept = acceptHeader;
-        var failureResult = await views.RenderFailureResultAsync(failureHttp, StatusCodes.Status400BadRequest, changingEmail: false);
+        var failureResult = await views.RenderResultAsync(failureHttp, StatusCodes.Status400BadRequest, changingEmail: false);
         failureResult.Should().BeOfType<LocalRedirectResult>().Which.Url.Should().Be("/app/confirm-failed");
         failureHttp.Response.Headers.CacheControl.ToString().Should().Be("no-store");
         failureHttp.Response.Headers["Referrer-Policy"].ToString().Should().Be("no-referrer");

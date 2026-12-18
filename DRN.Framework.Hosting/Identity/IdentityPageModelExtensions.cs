@@ -36,6 +36,22 @@ public static class IdentityPageModelExtensions
         return pageModel.Page();
     }
 
+    /// <summary>Keep the form visible when email admission fails. HTMX uses the existing problem response.</summary>
+    public static IActionResult EmailQueueUnavailable(this PageModel pageModel,
+        string detail = "Email is temporarily unavailable. Please try again in a few minutes.")
+    {
+        ArgumentNullException.ThrowIfNull(pageModel);
+        if (pageModel.Request.Headers["HX-Request"] is ["true"])
+        {
+            ScopeContext.Problem.Detail = detail;
+            return pageModel.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+
+        pageModel.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        pageModel.ModelState.AddModelError(string.Empty, detail);
+        return pageModel.Page();
+    }
+
     /// <summary>
     /// Signs in the user with a short-lived restricted MFA setup cookie and redirects to the authenticator setup page.
     /// Uses <paramref name="setupPageName"/> when provided; otherwise resolves the configured or discovered setup destination from <see cref="DrnPageOptions"/>.

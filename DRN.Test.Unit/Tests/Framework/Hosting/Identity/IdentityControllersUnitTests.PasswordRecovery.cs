@@ -33,6 +33,28 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 
 public partial class IdentityControllersUnitTests
 {
+    [Fact]
+    public void Password_Links_Should_Reject_Altered_Expired_And_Cross_User_Type_Tickets()
+    {
+        var services = new ServiceCollection();
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        using var provider = services.BuildServiceProvider();
+        const string email = "owner@example.test";
+        const string code = "reset-code-probe";
+        var ticket = PasswordResetLink.CreateTicket<SampleUser>(provider, email, code);
+        var link = PasswordResetLink.ReadTicket<SampleUser>(provider, ticket);
+        link.Should().NotBeNull();
+        link!.Email.Should().Be(email);
+        link.Code.Should().Be(code);
+        PasswordResetLink.ReadTicket<IdentityUser>(provider, ticket).Should().BeNull();
+        PasswordResetLink.ReadTicket<SampleUser>(provider, ticket[1..]).Should().BeNull();
+        PasswordResetLink.ReadTicket<SampleUser>(provider, "malformed!").Should().BeNull();
+
+        provider.GetRequiredService<IOptions<DataProtectionTokenProviderOptions>>().Value.TokenLifespan = TimeSpan.FromMinutes(-1);
+        var expired = PasswordResetLink.CreateTicket<SampleUser>(provider, email, code);
+        PasswordResetLink.ReadTicket<SampleUser>(provider, expired).Should().BeNull();
+    }
+
     [Theory]
     [DataInlineUnit(null, "code")]
     [DataInlineUnit("", "code")]

@@ -3,7 +3,6 @@ using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.SharedKernel.Attributes;
-using DRN.Framework.Utils.Scope;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -25,6 +24,9 @@ public abstract class ResendConfirmationEmailPageModel<TUser> : PageModel where 
     /// <summary>Optional Razor page name for the Post-Redirect-Get redirect after queuing. Null redirects to the current page.</summary>
     protected virtual string? RedirectPageName => null;
 
+    /// <summary>Resend password setup to confirmed accounts that have not set a password yet.</summary>
+    protected virtual bool IncludeAccountSetup => false;
+
     [BindProperty, FromForm, Personal, PersonalData]
     [Display(Name = "Email address")]
     [Required(ErrorMessage = "Enter your email address.")]
@@ -37,21 +39,18 @@ public abstract class ResendConfirmationEmailPageModel<TUser> : PageModel where 
 
     public virtual IActionResult OnPost()
     {
+        ResendRequested = false;
         if (!ModelState.IsValid)
             return Page();
 
-        var admission = IdentityEmailDelivery.QueueRegistrationInstructions<TUser>(HttpContext, Email, ConfirmationEndpoint);
+        var admission = IdentityEmailDelivery.QueueRegistrationInstructions<TUser>(HttpContext, Email, ConfirmationEndpoint, out _, IncludeAccountSetup);
         if (admission == IdentityEmailAdmission.InvalidEmail)
         {
             ModelState.AddModelError(nameof(Email), "Enter a valid email address.");
             return Page();
         }
 
-        if (admission == IdentityEmailAdmission.QueueUnavailable)
-        {
-            ScopeContext.Problem.Detail = "We couldn't queue the confirmation email. Please try again later.";
-            return StatusCode(StatusCodes.Status503ServiceUnavailable);
-        }
+        if (admission == IdentityEmailAdmission.QueueUnavailable) return this.EmailQueueUnavailable();
 
         ResendRequested = true;
         return RedirectPageName is { } pageName ? RedirectToPage(pageName) : RedirectToPage();

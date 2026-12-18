@@ -27,6 +27,8 @@ internal abstract class RegistrationEmailRequest(HttpRequest origin, string emai
 {
     [Personal] internal string Email { get; } = email;
     internal RegistrationEmailKey Key { get; } = key;
+    internal RegistrationEmailKey DeliveryKey { get; set; } = key;
+    internal bool IncludeAccountSetup { get; set; }
     internal RegistrationEmailDiagnostics Diagnostics { get; init; }
     internal string Scheme { get; } = origin.Scheme;
     internal PathString Path { get; } = origin.Path;
@@ -152,7 +154,7 @@ internal sealed class RegistrationEmailQueue
         TryEnqueue<TUser>(context, email, endpoint, null, null, out _);
 
     internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint? endpoint,
-        string? changeUserId, string? stamp, out bool suppressed, bool initialPassword = false) where TUser : class
+        string? changeUserId, string? stamp, out bool suppressed, bool initialPassword = false, bool includeAccountSetup = false) where TUser : class
     {
         suppressed = false;
         var origin = context.Request;
@@ -163,22 +165,28 @@ internal sealed class RegistrationEmailQueue
         {
             using var reservation = TakeReservation(context);
             if (reservation?.Admission == IdentityEmailAdmission.QueueUnavailable || Requests.IsClosed) return false;
-            var pending = _pending.GetValueOrDefault(key);
-            if (initialPassword && pending != null && !pending.DeliveryCancellation.IsCancellationRequested)
+            var pending = initialPassword || includeAccountSetup ? GetActiveRequest(key) : _pending.GetValueOrDefault(key);
+            if (initialPassword && pending != null)
             {
                 pending.InitialPasswordRequest ??= new Request<TUser>(this, origin, email, endpoint, key) { Diagnostics = diagnostics };
                 return true;
             }
             if (reservation?.Slot == null && Requests.AvailableSlots == 0) return false;
-            if (pending != null && !initialPassword) return true;
+            if (pending != null)
+            {
+                // A confirmation-only API request can be waiting for the same mailbox as a setup resend.
+                if (includeAccountSetup) pending.IncludeAccountSetup = true;
+                return true;
+            }
             suppression = ResolveSuppression(context, key.Tenant, reservation, initialPassword, out var caller);
-            if (suppression == null && _recent.TryGetValue(key, out var sent) && _clock.GetElapsedTime(sent) < RecipientCooldown)
+            if (suppression == null && IsCoolingDown(key))
                 suppression = "RecipientCooldown";
             if (suppression == null)
             {
                 var request = new Request<TUser>(this, origin, email, endpoint, key)
                 {
-                    Diagnostics = diagnostics
+                    Diagnostics = diagnostics,
+                    IncludeAccountSetup = includeAccountSetup
                 };
                 var queued = reservation?.Slot?.TryEnqueue(request) ?? Requests.TryEnqueue(request);
                 if (!queued) return false;
@@ -217,6 +225,38 @@ internal sealed class RegistrationEmailQueue
             while (_deliveryOrder.TryPeek(out var oldest) && _clock.GetElapsedTime(_recent[oldest]) >= RecipientCooldown)
                 _recent.Remove(_deliveryOrder.Dequeue());
             if (_recent.TryAdd(key, _clock.GetTimestamp())) _deliveryOrder.Enqueue(key);
+        }
+    }
+
+    private bool IsCoolingDown(RegistrationEmailKey key) =>
+        _recent.TryGetValue(key, out var sent) && _clock.GetElapsedTime(sent) < RecipientCooldown;
+
+    private RegistrationEmailRequest? GetActiveRequest(RegistrationEmailKey key) =>
+        _pending.TryGetValue(key, out var request) && !request.DeliveryCancellation.IsCancellationRequested ? request : null;
+
+    private bool ContinueSetupOrRelease(RegistrationEmailRequest request)
+    {
+        lock (_gate)
+        {
+            if (request.IncludeAccountSetup) return true;
+            // A later setup request must get its own slot once this lookup has decided to skip it.
+            RemovePending(request);
+            return false;
+        }
+    }
+
+    private bool TryClaimRecovery(RegistrationEmailRequest request)
+    {
+        lock (_gate)
+        {
+            if (request.DeliveryCancellation.IsCancellationRequested) return false;
+            var recovery = request.Key with { IsRecovery = true };
+            if (IsCoolingDown(recovery) || GetActiveRequest(recovery) != null) return false;
+
+            // Keep both keys on the admitted slot through dispatch, even during graceful shutdown.
+            request.DeliveryKey = recovery;
+            _pending[recovery] = request;
+            return true;
         }
     }
 
@@ -280,19 +320,22 @@ internal sealed class RegistrationEmailQueue
                 request.DeliveringInitialPassword = true;
                 return request.InitialPasswordRequest;
             }
-            if (ReferenceEquals(_pending.GetValueOrDefault(request.Key), request))
-                _pending.Remove(request.Key);
+            RemovePending(request);
             return null;
         }
     }
 
     private void Release(RegistrationEmailRequest request)
     {
-        lock (_gate)
-        {
-            if (ReferenceEquals(_pending.GetValueOrDefault(request.Key), request))
-                _pending.Remove(request.Key);
-        }
+        lock (_gate) RemovePending(request);
+    }
+
+    private void RemovePending(RegistrationEmailRequest request)
+    {
+        if (ReferenceEquals(_pending.GetValueOrDefault(request.Key), request))
+            _pending.Remove(request.Key);
+        if (!ReferenceEquals(request.Key, request.DeliveryKey) && ReferenceEquals(_pending.GetValueOrDefault(request.DeliveryKey), request))
+            _pending.Remove(request.DeliveryKey);
     }
 
     private sealed class Request<TUser>(RegistrationEmailQueue owner, HttpRequest origin, string email, ApiEndpoint? endpoint, RegistrationEmailKey key)
@@ -304,19 +347,19 @@ internal sealed class RegistrationEmailQueue
             var services = context.RequestServices;
             var users = services.GetRequiredService<UserManager<TUser>>();
             if (Key.IsRecovery)
-            {
-                var sender = services.GetRequiredService<IEmailSender<TUser>>();
-                var result = await IdentityPasswordRecovery.DeliverCodeAsync(context, users, sender, Email,
-                    () => RecoverySkipped = false);
-                RecoverySkipped = !result.Delivered && result.Warning == null;
-                if (result.Delivered)
-                    owner.MarkDelivered(Key);
-                return result.Warning;
-            }
+                return await DeliverRecoveryAsync(context, users);
             if (Key.StoreUserId is { } id)
                 return await DeliverChangeAsync(context, users, id);
             var user = await users.FindByEmailAsync(Email);
-            if (user == null || await users.IsEmailConfirmedAsync(user)) return null;
+            if (user == null) return null;
+            if (await users.IsEmailConfirmedAsync(user))
+            {
+                if (!owner.ContinueSetupOrRelease(this) || !users.SupportsUserPassword || await users.HasPasswordAsync(user))
+                    return null;
+                context.RequestAborted.ThrowIfCancellationRequested();
+                if (!owner.TryClaimRecovery(this)) return null;
+                return await DeliverRecoveryAsync(context, users, user);
+            }
 
             var storedEmail = await users.GetEmailAsync(user);
             if (string.IsNullOrEmpty(storedEmail))
@@ -327,6 +370,20 @@ internal sealed class RegistrationEmailQueue
             await confirmation.SendConfirmationEmailAsync(user, users, context, endpoint!, storedEmail);
             owner.MarkDelivered(Key);
             return null;
+        }
+
+        private async Task<IdentityEmailDeliveryWarning?> DeliverRecoveryAsync(HttpContext context, UserManager<TUser> users, TUser? user = null)
+        {
+            RecoverySkipped = true;
+            var sender = context.RequestServices.GetRequiredService<IEmailSender<TUser>>();
+            var result = user == null
+                ? await IdentityPasswordRecovery.DeliverCodeAsync(context, users, sender, Email, OnDispatch)
+                : await IdentityPasswordRecovery.DeliverCodeForUserAsync(context, users, sender, user, OnDispatch);
+            RecoverySkipped = !result.Delivered && result.Warning == null;
+            if (result.Delivered) owner.MarkDelivered(DeliveryKey);
+            return result.Warning;
+
+            void OnDispatch() => RecoverySkipped = false;
         }
 
         private async Task<IdentityEmailDeliveryWarning?> DeliverChangeAsync(HttpContext context, UserManager<TUser> users, string id)

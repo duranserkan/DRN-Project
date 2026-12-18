@@ -6,6 +6,7 @@ using DRN.Framework.Hosting.Extensions;
 using DRN.Framework.SharedKernel;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Identity.Services;
 
@@ -36,13 +37,19 @@ public class IdentityConfirmationService(IServiceProvider serviceProvider, LinkG
             ["code"] = IdentityApiHelper.EncodeToken(token),
         };
 
-        if (isChange) // This is validated by the /confirmEmail endpoint on change.
+        if (isChange)
             routeValues.Add("changedEmail", email);
 
-        var confirmEmailUrl = emailEndpoint.ActionDescriptor is { Length: > 0 }
-            ? linkGenerator.GetUriByEndpoint(context, emailEndpoint, routeValues)
-            : linkGenerator.GetUriByRouteValues(context, emailEndpoint.EndpointName, routeValues)
-              ?? throw ExceptionFor.Configuration($"Map a confirmation route named '{emailEndpoint.EndpointName}'.");
+        var formPage = serviceProvider.GetService<IOptions<DrnPageOptions>>()?.Value.Confirmation.FormPage;
+        string confirmEmailUrl;
+        if (formPage != null)
+            confirmEmailUrl = linkGenerator.GetUriByPage(context, formPage, values: routeValues)
+                ?? throw ExceptionFor.Configuration($"Map the confirmation page '{formPage}'.");
+        else if (emailEndpoint.ActionDescriptor is { Length: > 0 })
+            confirmEmailUrl = linkGenerator.GetUriByEndpoint(context, emailEndpoint, routeValues);
+        else
+            confirmEmailUrl = linkGenerator.GetUriByRouteValues(context, emailEndpoint.EndpointName, routeValues)
+                ?? throw ExceptionFor.Configuration($"Map a confirmation route named '{emailEndpoint.EndpointName}'.");
 
         var encodedLink = HtmlEncoder.Default.Encode(confirmEmailUrl);
         await IdentityEmailDelivery.SendAsync(context, () => emailSender.SendConfirmationLinkAsync(user, email, encodedLink));

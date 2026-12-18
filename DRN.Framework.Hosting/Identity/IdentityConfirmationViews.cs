@@ -3,6 +3,7 @@ using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Extensions;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Identity;
@@ -42,6 +43,8 @@ internal sealed class IdentityConfirmationViews(IOptions<DrnPageOptions> pageOpt
         var views = context.RequestServices.GetService<IdentityConfirmationViews>();
         if (views is not { HasBrowserResponse: true })
             return null;
+        if (context.GetEndpoint()?.Metadata.GetMetadata<PageActionDescriptor>() != null)
+            return views;
 
         var accepted = context.Request.GetTypedHeaders().Accept;
         if (accepted is not { Count: > 0 })
@@ -74,12 +77,13 @@ internal sealed class IdentityConfirmationViews(IOptions<DrnPageOptions> pageOpt
         return page == null ? null : Results.Content(page.Content, page.ContentType, statusCode: status);
     }
 
-    internal async Task<IActionResult?> RenderFailureResultAsync(HttpContext context, int status, bool changingEmail)
+    internal async Task<IActionResult?> RenderResultAsync(HttpContext context, int status, bool changingEmail)
     {
-        if (_confirmation.FailureRedirectUrl is { } failureDestination)
+        var destination = status == StatusCodes.Status200OK ? _confirmation.SuccessRedirectUrl : _confirmation.FailureRedirectUrl;
+        if (destination != null)
         {
             SetConfirmationHeaders(context);
-            return new LocalRedirectResult(context.Request.ApplicationUrl(failureDestination));
+            return new LocalRedirectResult(context.Request.ApplicationUrl(destination));
         }
 
         return await RenderAsync(context, status, changingEmail);

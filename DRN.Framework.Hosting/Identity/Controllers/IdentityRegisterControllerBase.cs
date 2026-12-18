@@ -7,9 +7,7 @@ using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Scope;
-using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Http.Features;
-using Microsoft.AspNetCore.Http.Features.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
@@ -24,29 +22,9 @@ public sealed class RegisterEmailRequest
     public required string Email { get; init; }
 }
 
-[AttributeUsage(AttributeTargets.Method, Inherited = true)]
-internal sealed class ConfirmationEmailQueryAttribute : Attribute, IAsyncAlwaysRunResultFilter, IAsyncAuthorizationFilter, INoReferrerMetadata
+[AttributeUsage(AttributeTargets.Method | AttributeTargets.Class, Inherited = true)]
+internal sealed class ConfirmationEmailQueryAttribute : Attribute, IAsyncAlwaysRunResultFilter, INoReferrerMetadata
 {
-    public async Task OnAuthorizationAsync(AuthorizationFilterContext context)
-    {
-        var http = context.HttpContext;
-        if (HttpMethods.IsPost(http.Request.Method) && !await ValidConfirmationFormAsync(http))
-            context.Result = new BadRequestResult();
-    }
-
-    private static async Task<bool> ValidConfirmationFormAsync(HttpContext http)
-    {
-        var antiforgery = http.RequestServices.GetRequiredService<IAntiforgery>();
-        if (await antiforgery.IsRequestValidAsync(http)) return true;
-        if (http.User.Identity?.IsAuthenticated != true) return false;
-
-        // Strict cookies can be absent on the cross-site GET and present on POST.
-        // Only the email token identifies the account. Preserve the original authentication result.
-        var features = new FeatureCollection(http.Features);
-        features.Set<IHttpAuthenticationFeature>(new HttpAuthenticationFeature());
-        return await antiforgery.IsRequestValidAsync(new DefaultHttpContext(features));
-    }
-
     public async Task OnResultExecutionAsync(ResultExecutingContext context, ResultExecutionDelegate next)
     {
         var http = context.HttpContext;
@@ -57,7 +35,7 @@ internal sealed class ConfirmationEmailQueryAttribute : Attribute, IAsyncAlwaysR
             var changingEmail = HttpMethods.IsPost(http.Request.Method)
                 ? http.Features.Get<IFormFeature>()?.Form?.ContainsKey("changedEmail") == true
                 : http.Request.Query.ContainsKey("changedEmail");
-            context.Result = await views.RenderFailureResultAsync(http, StatusCodes.Status400BadRequest, changingEmail) ?? context.Result;
+            context.Result = await views.RenderResultAsync(http, StatusCodes.Status400BadRequest, changingEmail) ?? context.Result;
         }
         await next();
     }
@@ -149,6 +127,7 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
 
     [HttpPost(nameof(ConfirmEmail))]
     [ConfirmationEmailQuery]
+    [EmailLinkAntiforgery]
     [Consumes("application/x-www-form-urlencoded")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -156,104 +135,33 @@ public abstract class IdentityRegisterControllerBase<TUser> : ControllerBase
     public virtual async Task<IResult> ApplyConfirmation([FromForm] string userId, [FromForm] string code, [FromForm] string? changedEmail)
     {
         var signInManager = SignInManager;
-        var (confirmed, user) = await TryConfirmEmailAsync(signInManager.UserManager, userId, code, changedEmail);
-        var changingEmail = !string.IsNullOrEmpty(changedEmail) || (!confirmed && ModelState.ContainsKey(nameof(changedEmail)));
-
-        if (!confirmed)
-        {
-            await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery, FailedOutcome,
-                changingEmail ? "email_change_failed" : "email_confirmation_failed", LogLevel.Warning, HttpContext);
-        }
-        else if (changingEmail)
-        {
-            await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRevocation, "completed",
-                "email_changed", LogLevel.Information, HttpContext);
-        }
-        else
-        {
-            await SendInitialPasswordCodeAsync(signInManager, user!);
-        }
+        var outcome = await IdentityEmailConfirmation.ApplyAsync(HttpContext, signInManager, userId, code, changedEmail,
+            ModelState.ContainsKey(nameof(changedEmail)), ConfirmAccountEmailAsync);
 
         if (IdentityConfirmationViews.ForBrowser(HttpContext) is { } views)
         {
             try
             {
-                if (await views.BrowserResultAsync(HttpContext, confirmed, changingEmail) is { } browserResult)
+                if (await views.BrowserResultAsync(HttpContext, outcome.Confirmed, outcome.IsAddressChange) is { } browserResult)
                     return browserResult;
             }
             catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
             {
                 throw;
             }
-            catch (Exception) when (confirmed)
+            catch (Exception) when (outcome.Confirmed)
             {
-                await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery,
+                await signInManager.LogIdentityEventAsync(outcome.User, HostingLogEvents.IdentityRecovery,
                     FailedOutcome, "confirmation_view_failed", LogLevel.Warning, HttpContext);
             }
         }
 
-        return confirmed ? TypedResults.Text("Thank you for confirming your email.") : TypedResults.Unauthorized();
-    }
-
-    private async Task SendInitialPasswordCodeAsync(SignInManager<TUser> signInManager, TUser user)
-    {
-        try
-        {
-            var email = await signInManager.UserManager.GetEmailAsync(user);
-            var queue = HttpContext.RequestServices.GetRequiredService<RegistrationEmailQueue>();
-            if (IdentityApiHelper.IsValidEmail(email) && queue.TryQueueInitialPasswordCode<TUser>(HttpContext, email))
-                return;
-        }
-        catch (Exception) when (!HttpContext.RequestAborted.IsCancellationRequested)
-        {
-            // Confirmation is already committed. A fresh request through Forgot can retry delivery.
-        }
-        await signInManager.LogIdentityEventAsync(user, HostingLogEvents.IdentityRecovery,
-            FailedOutcome, "password_reset_dispatch_failed", LogLevel.Warning, HttpContext);
-    }
-
-    private async Task<(bool Confirmed, TUser? User)> TryConfirmEmailAsync(UserManager<TUser> userManager, string userId, string code, string? changedEmail)
-    {
-        if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(code))
-            return (false, null);
-
-        if (await userManager.FindByIdAsync(userId) is not { } user)
-            return (false, null);
-
-        var token = IdentityApiHelper.DecodeToken(code);
-        if (token == null) return (false, user);
-
-        var changingEmail = !string.IsNullOrEmpty(changedEmail);
-        var alreadyConfirmed = await userManager.IsEmailConfirmedAsync(user);
-        if (changingEmail != alreadyConfirmed)
-            return (false, user);
-
-        return ((await ConfirmAccountEmailAsync(userManager, user, token, changedEmail)).Succeeded, user);
+        return outcome.Confirmed ? TypedResults.Text("Thank you for confirming your email.") : TypedResults.Unauthorized();
     }
 
     /// <summary>Applies a decoded confirmation or change token through the host's account policy.</summary>
-    protected virtual async Task<IdentityResult> ConfirmAccountEmailAsync(UserManager<TUser> userManager, TUser user, string code, string? changedEmail)
-    {
-        if (string.IsNullOrEmpty(changedEmail))
-        {
-            // Never activate a password chosen before mailbox ownership was established.
-            if (await userManager.HasPasswordAsync(user))
-                return IdentityResult.Failed(userManager.ErrorDescriber.InvalidToken());
-            return await userManager.ConfirmEmailAsync(user, code);
-        }
-
-        if (!IdentityApiHelper.IsValidAccountEmail(changedEmail, userManager.Options) ||
-            UserStore is not IStagedIdentityStore<TUser> store)
-            return IdentityResult.Failed(userManager.ErrorDescriber.InvalidToken());
-
-        // ChangeEmailAsync verifies the token, validates both identifiers and persists one update.
-        return await store.ApplyStagedAsync(user, async () =>
-        {
-            await store.SetUserNameAsync(user, changedEmail, HttpContext.RequestAborted);
-            HttpContext.RequestAborted.ThrowIfCancellationRequested();
-            return await userManager.ChangeEmailAsync(user, changedEmail, code);
-        });
-    }
+    protected virtual Task<IdentityResult> ConfirmAccountEmailAsync(UserManager<TUser> userManager, TUser user, string code, string? changedEmail) =>
+        IdentityEmailConfirmation.ConfirmAccountEmailAsync(HttpContext, userManager, user, code, changedEmail);
 
     [HttpPost(nameof(ResendConfirmationEmail))]
     [ProducesResponseType(StatusCodes.Status200OK)]
