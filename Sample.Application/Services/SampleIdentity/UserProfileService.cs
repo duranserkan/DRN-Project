@@ -21,13 +21,13 @@ public class UserProfileService(UserManager<SampleUser> userManager, IUserProfil
     public async Task<UserProfileEditModel> GetUserProfileEditModelAsync(ClaimsPrincipal principal)
     {
         var user = await GetUserAsync(principal);
-        return new UserProfileEditModel { PhoneNumber = user.PhoneNumber ?? string.Empty };
+        return new UserProfileEditModel { PhoneNumber = user.PhoneNumber };
     }
 
     public async Task<UserProfileEditResult> UpdateUserAsync(UserProfileEditModel editModel, ClaimsPrincipal principal)
     {
         var user = await GetUserAsync(principal);
-        return await repository.UpdateUserProfileAsync(editModel.ToUserProfileModel(), user);
+        return await repository.UpdateUserProfileAsync(editModel.ToUserProfileModel(user.PhoneNumber), user);
     }
 
     private async Task<SampleUser> GetUserAsync(ClaimsPrincipal principal)
@@ -42,17 +42,27 @@ public class UserProfileService(UserManager<SampleUser> userManager, IUserProfil
 
 public class UserProfileEditModel
 {
+    private readonly bool _phoneNumberSubmitted;
+
     [Phone]
-    [Display(Name = "Phone Number")]
-    [Required]
+    [Display(Name = "Phone Number (optional)")]
     [Personal]
-    public string PhoneNumber { get; init; } = string.Empty;
+    public string? PhoneNumber
+    {
+        get;
+        init
+        {
+            // MVC binds a blank field to null and skips the setter for an omitted field.
+            _phoneNumberSubmitted = true;
+            field = value;
+        }
+    }
 
     [Display(Name = "Slim UI")] public bool SlimUI { get; set; }
 
-    public UserProfileModel ToUserProfileModel() => new()
+    public UserProfileModel ToUserProfileModel(string? currentPhoneNumber) => new()
     {
-        PhoneNumber = PhoneNumber,
+        PhoneNumber = _phoneNumberSubmitted ? PhoneNumber : currentPhoneNumber,
         SlimUI = SlimUI
     };
 }

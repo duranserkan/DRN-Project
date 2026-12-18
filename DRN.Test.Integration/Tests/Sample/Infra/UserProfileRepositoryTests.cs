@@ -8,6 +8,58 @@ public class UserProfileRepositoryTests
 {
     [Theory]
     [DataInline]
+    public async Task UpdateUserProfileAsync_Should_Preserve_Required_Confirmed_Phone_And_Allow_Slim_UI_Changes(
+        DrnTestContext context)
+    {
+        context.ServiceCollection.AddSampleInfraServices();
+        context.ServiceCollection.Configure<IdentityOptions>(options => options.SignIn.RequireConfirmedPhoneNumber = true);
+        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+
+        const string phone = "+15551234567";
+        using var scope = context.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var repository = scope.ServiceProvider.GetRequiredService<IUserProfileRepository>();
+        var email = CredentialsProvider.GenerateCredentials().EmailAddress;
+        var user = new SampleUser
+        {
+            UserName = email,
+            Email = email,
+            EmailConfirmed = true,
+            PhoneNumber = phone,
+            PhoneNumberConfirmed = true
+        };
+        (await users.CreateAsync(user)).Succeeded.Should().BeTrue();
+        var securityStamp = user.SecurityStamp;
+
+        foreach (var submitted in new string?[] { null, string.Empty, "+15559876543" })
+        {
+            var rejected = await repository.UpdateUserProfileAsync(
+                new UserProfileModel { PhoneNumber = submitted, SlimUI = true }, user);
+            rejected.IdentityResult.Succeeded.Should().BeFalse();
+            rejected.IdentityResult.Errors.Should().ContainSingle().Which.Code.Should().Be("PhoneChangeRequiresVerification");
+            rejected.RequiresNewSignIn.Should().BeFalse();
+        }
+
+        using var verifyScope = context.CreateScope();
+        var verifyUsers = verifyScope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var persisted = (await verifyUsers.FindByIdAsync(user.Id))!;
+        persisted.PhoneNumber.Should().Be(phone);
+        persisted.PhoneNumberConfirmed.Should().BeTrue();
+        persisted.SecurityStamp.Should().Be(securityStamp);
+        (await verifyUsers.GetClaimsAsync(persisted)).Should().NotContain(claim => claim.Type == UserClaims.SlimUI);
+
+        var verifyRepository = verifyScope.ServiceProvider.GetRequiredService<IUserProfileRepository>();
+        var updated = await verifyRepository.UpdateUserProfileAsync(
+            new UserProfileModel { PhoneNumber = phone, SlimUI = true }, persisted);
+        updated.IdentityResult.Succeeded.Should().BeTrue();
+        updated.RequiresNewSignIn.Should().BeFalse();
+        persisted.PhoneNumberConfirmed.Should().BeTrue();
+        (await verifyUsers.GetClaimsAsync(persisted)).Should()
+            .ContainSingle(claim => claim.Type == UserClaims.SlimUI && claim.Value == bool.TrueString);
+    }
+
+    [Theory]
+    [DataInline]
     public async Task UpdateUserProfileAsync_Should_Persist_Claims_Normalize_Empty_Phone_And_Clear_Confirmation_Only_On_Change(
         DrnTestContext context)
     {
