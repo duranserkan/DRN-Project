@@ -19,19 +19,16 @@
 
 @{
     var pkg = Get.PackageVersions;
-    var options = Get.LayoutOptions.Centered("Welcome");
-    
-    ViewData[Get.ViewDataKeys.MainContentLayoutOptions] = options;
-    options.CenterVertically = false;
-    options.ColumnSize = BootstrapColumnSize.None;
+    var options = Get.LayoutOptions.Full("Welcome");
     options.Type = MainContentType.None;
+    ViewData[Get.ViewDataKeys.MainContentLayoutOptions] = options;
     var versions = Json.Serialize(new { dotnet = pkg.Dotnet, react = pkg.React, bootstrap = pkg.Bootstrap, tailwind = pkg.Tailwind, vite = pkg.Vite }).ToString();
 }
 
-<div class="text-center py-2">
-    <h1 class="h2 fw-bold mb-2">Welcome to DRN Framework</h1>
-    <p class="lead text-muted mb-3">A modern full-stack .NET framework with DDD architecture, React mounted islands, and a micro-frontends-ready foundation.</p>
-</div>
+<header class="text-center py-2">
+    <h1 id="page-title" tabindex="-1" class="h2 fw-bold mb-2">Welcome to DRN Framework</h1>
+    <p class="lead text-body-secondary mb-3">Explore a .NET application built with Razor Pages, HTMX and React.</p>
+</header>
 
 <div data-js-hello-react-island
      data-versions="@versions"></div>

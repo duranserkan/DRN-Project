@@ -21,6 +21,16 @@ public class TooManyRequestsModel : TooManyRequestsPageModel
             _ => "Wait one minute"
         };
 
+        var isPasswordReset = string.Equals(SourcePage, Get.Page.User.ResetPassword, StringComparison.OrdinalIgnoreCase);
+        if (isPasswordReset || string.Equals(SourcePage, Get.Page.User.ConfirmEmail, StringComparison.OrdinalIgnoreCase))
+        {
+            DetailText = isPasswordReset
+                ? "before reopening the password link in your email."
+                : "before reopening the confirmation link in your email.";
+            ReturnPath = null;
+            return;
+        }
+
         (PageTitle, DetailText, ReturnLabel) = GetPageCopy(SourcePage);
     }
 
@@ -28,8 +38,6 @@ public class TooManyRequestsModel : TooManyRequestsPageModel
 
     private static PageCopy GetPageCopy(string? sourcePage)
     {
-        if (string.Equals(sourcePage, Get.Page.User.ResetPassword, StringComparison.OrdinalIgnoreCase))
-            return new("Reset password", "before submitting your reset code and new password again.", "Return to reset password");
         if (string.Equals(sourcePage, Get.Page.User.Login, StringComparison.OrdinalIgnoreCase))
             return new("Log in", "before trying to sign in again.", "Return to sign in");
         if (string.Equals(sourcePage, Get.Page.User.LoginWith2Fa, StringComparison.OrdinalIgnoreCase))
@@ -39,9 +47,9 @@ public class TooManyRequestsModel : TooManyRequestsPageModel
         if (string.Equals(sourcePage, Get.Page.User.Register, StringComparison.OrdinalIgnoreCase))
             return new("Register", "before trying to register again.", "Return to registration");
         if (string.Equals(sourcePage, Get.Page.User.ForgotPassword, StringComparison.OrdinalIgnoreCase))
-            return new("Forgot password", "before requesting another password reset code.", "Return to forgot password");
+            return new("Forgot password", "before requesting another password reset link.", "Return to forgot password");
         if (string.Equals(sourcePage, Get.Page.User.ResendConfirmationEmail, StringComparison.OrdinalIgnoreCase))
-            return new("Resend confirmation email", "before requesting another confirmation email.", "Return to resend confirmation");
+            return new("Resend setup email", "before requesting another setup email.", "Return to resend setup email");
         if (string.Equals(sourcePage, Get.Page.System.Setup, StringComparison.OrdinalIgnoreCase))
             return new("Initial Setup", "before trying setup again.", "Return to initial setup");
 

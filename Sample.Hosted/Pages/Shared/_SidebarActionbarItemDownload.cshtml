@@ -1,3 +1,5 @@
 @model SidebarActionItem
 
-<p>@Model.Title: From Partial...</p>
+<h3 class="h6 fw-semibold">Save your profile picture</h3>
+<p class="text-body-secondary">Open your profile picture, then use your browser’s image menu to save a copy.</p>
+<a asp-page="@Get.Page.User.Profile.Picture" hx-boost="false" class="btn btn-outline-primary py-2 fw-semibold">View profile picture</a>

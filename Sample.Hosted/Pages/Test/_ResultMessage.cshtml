@@ -1,13 +1,16 @@
 @model Sample.Hosted.Pages.Test.HtmxResultMessage
 
-<div class="alert alert-success alert-dismissible fade show" role="alert">
-    <h5 class="alert-heading">Request Successful!</h5>
-    <hr>
+<div class="alert alert-success alert-dismissible fade show mt-3 mb-0 text-break small" role="alert">
+    <p class="fw-semibold mb-2">Request successful</p>
     @if (!string.IsNullOrEmpty(Model.Message))
     {
-        <p><strong>Message/Query:</strong> @Model.Message</p>
+        <p class="mb-2">@Model.Message</p>
     }
-    <p><strong>Token Validation:</strong> @Model.TokenValidation</p>
-    <p class="mb-0"><small class="text-muted">Generated at: @Model.Timestamp</small></p>
-    <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    <dl class="mb-0">
+        <dt>Token validation</dt>
+        <dd>@Model.TokenValidation</dd>
+        <dt>Server time</dt>
+        <dd class="mb-0"><time>@Model.Timestamp</time></dd>
+    </dl>
+    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Dismiss result"></button>
 </div>
