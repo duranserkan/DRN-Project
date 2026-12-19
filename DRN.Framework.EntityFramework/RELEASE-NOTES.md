@@ -26,6 +26,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### Bug Fixes
 
+- Missing Development connections now identify Release builds and explain how to use a Debug-only Testcontainers launcher or configure an external PostgreSQL server.
 - Migration scaffolding respects `RootNamespace` when it differs from the assembly name.
 - Protected stores return Identity errors for concurrent duplicate email or username writes against PostgreSQL's `EmailIndex` or `UserNameIndex`.
 
