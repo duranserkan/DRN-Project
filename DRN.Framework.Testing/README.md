@@ -684,7 +684,7 @@ PostgreSQL defaults used by `ContainerContext.Postgres` and `LaunchExternalDepen
 |----------|---------|
 | `DefaultImage` | `"postgres"` |
 | `DefaultVersion` | `"19.0-alpine3.25"` |
-| `DefaultDigest` | `"sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54"` |
+| `DefaultDigest` | `"sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8"` |
 | `DefaultPassword` | `"drn"` |
 | `Database` | `"drn"` |
 | `Username` | `"drn"` |
@@ -694,8 +694,8 @@ RabbitMQ defaults used when a test explicitly calls `RabbitMQContext.StartAsync(
 | Property | Default |
 |----------|---------|
 | `DefaultImage` | `"rabbitmq"` |
-| `DefaultVersion` | `"4.4.1-management-alpine"` |
-| `DefaultDigest` | `"sha256:74a59d9520d8b80f11871ba942e8a63645050b6500b5b74c22475c91ac4ad089"` |
+| `DefaultVersion` | `"4.4.2-management-alpine"` |
+| `DefaultDigest` | `"sha256:edcee80e7b2a6c010fcd8b243e3b70b92fa1f2785abcaac73d54cee3f2028d3b"` |
 | `Username` | unset |
 | `Password` | unset |
 

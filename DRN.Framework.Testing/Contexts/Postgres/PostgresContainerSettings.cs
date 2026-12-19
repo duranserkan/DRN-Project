@@ -12,7 +12,7 @@ public class PostgresContainerSettings : ContainerSettings
 
     private const string InitialDefaultImage = "postgres";
     private const string InitialDefaultVersion = "19.0-alpine3.25";
-    private const string InitialDefaultDigest = "sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54";
+    private const string InitialDefaultDigest = "sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8";
 
     public static string DefaultImage { get; set; } = InitialDefaultImage;
     public static string DefaultVersion { get; set; } = InitialDefaultVersion;

@@ -16,7 +16,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### Changed
 
-- RabbitMQ now defaults to `4.4.1-management-alpine`.
+- RabbitMQ now defaults to `4.4.2-management-alpine`.
 - Blank image names and tags use the defaults in effect when you created the settings. PostgreSQL clones retain the original image pin. Invalid digests fail before launch.
 
 ### Bug Fixes
