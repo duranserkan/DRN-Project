@@ -110,7 +110,7 @@ Record the rule, scope, alternatives, resolution, evidence and approval basis in
 
 ## Workflows
 
-If the active agent platform does not support slash commands, execute the named workflow steps manually. Treat `/clarify X` as "follow `.agent/workflows/clarify.md` with input X"; apply the same mapping to other routes.
+Without slash command support, follow `.agent/workflows/<route>.md` manually with the supplied input.
 
 | Slash Command | Purpose |
 |---------------|---------|
@@ -119,6 +119,7 @@ If the active agent platform does not support slash commands, execute the named 
 | `/answer` | Answer clarification questions and approve documents. |
 | `/develop` | Implement from clarified requirements using repository conventions. |
 | `/sync` | Detect and reconcile scoped drift between exactly two sibling repositories or projects from their physical common parent. |
+| `/sync-execute` | Resume a `/sync` run for approved changes, acceptance, or final verification. |
 | `/review` | Review staged changes or branch diff via Priority Stack. |
 | `/commit-polish` | Commit staged changes and polish non-pushed commit messages. |
 | `/test` | Add tests for staged changes or a described task. |

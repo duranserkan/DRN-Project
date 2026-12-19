@@ -1,7 +1,7 @@
 ---
 name: overview-skill-index
 description: Choose task skills, map work to skill families, find related skills, and update routing after skills change.
-last-updated: 2026-12-15
+last-updated: 2026-12-19
 difficulty: basic
 ---
 
@@ -74,7 +74,7 @@ Use these terms only when the repository profile declares the matching framework
 | Keyword | Skills / Next Hop |
 |---------|-------------------|
 | roslyn / analyzer / warnings / errors / code-fix / scaffolding / conventions | `drn-roslyn`, `basic-code-review` |
-| data-classification / sensitive / personal / redaction | `drn-roslyn`, `drn-utils`, `drn-sharedkernel` |
+| data-classification / sensitive / personal / redaction | `drn-roslyn`, `drn-utils`, `drn-sharedkernel`, `drn-testing`. For rule changes, follow the profile's `/data-classification` route. |
 | aggregate / entity / source-known / source-known-id / entity-type | `drn-domain-design`, `drn-sharedkernel`, `drn-roslyn` |
 | domain-service / source-known-service / to-dto / contract-message | `drn-domain-design`, `drn-sharedkernel`, `drn-roslyn` |
 | entity-date-filter / created-after / created-before / tick-boundary | `drn-utils`, `drn-testing` |

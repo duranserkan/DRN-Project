@@ -1,7 +1,7 @@
 ---
 name: frontend-razor
 description: "Configure Razor Pages layouts, HTMX shells, page scripts, sidebar/tab navigation collections, and request-safe route/policy accessors."
-last-updated: 2026-12-04
+last-updated: 2026-12-19
 difficulty: intermediate
 ---
 
@@ -9,9 +9,15 @@ difficulty: intermediate
 
 Portable guidance for ASP.NET Core Razor Pages layouts, HTMX partial shells, navigation collections, and centralized route/policy accessors. Read the repository profile first and confirm the application's actual layout, collection, and accessor types before adapting examples (type names below are illustrative application-owned patterns, not built-in ASP.NET Core APIs).
 
+Never use an HTML Helper when an equivalent Razor Tag Helper is available.
+
+In Bootstrap 5 forms, default to `.form-floating` for supported fields. Put the control before its label and include a placeholder on text inputs and textareas. Keep standard labels for checkboxes, radio buttons and file inputs.
+
 Follow [UI accessibility rules](../basic-code-review/SKILL.md#ui-accessibility) for all controls.
 
 ## Layout Hierarchy And HTMX Shells
+
+Let links and forms inherit `hx-boost` from the layout. Override it only when the specific request needs different behavior. For example, a link to recovery-code replacement inherits boosting. The verification form uses `hx-boost="false"` because success signs the user out and requires a full page load.
 
 Typical `Pages/Shared/` layout structure:
 
