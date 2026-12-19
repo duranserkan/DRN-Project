@@ -67,10 +67,20 @@
     <File Path=".github\workflows\release.yml" />
     <File Path=".github\workflows\pull-request.yml" />
     <File Path=".github\workflows\release-preview.yml" />
+    <File Path=".github\workflows\release-validation.yml" />
   </Folder>
   <Folder Name="/Items/.github/actions/" />
   <Folder Name="/Items/.github/actions/codeql-scan/">
     <File Path=".github\actions\codeql-scan\action.yml" />
+  </Folder>
+  <Folder Name="/Items/.github/actions/docker-attest-all/">
+    <File Path=".github\actions\docker-attest-all\action.yml" />
+  </Folder>
+  <Folder Name="/Items/.github/actions/docker-attest/">
+    <File Path=".github\actions\docker-attest\action.yml" />
+  </Folder>
+  <Folder Name="/Items/.github/actions/docker-cleanup-staged-all/">
+    <File Path=".github\actions\docker-cleanup-staged-all\action.yml" />
   </Folder>
   <Folder Name="/Items/.github/actions/docker-release-metadata/">
     <File Path=".github\actions\docker-release-metadata\action.yml" />
@@ -105,6 +115,12 @@
   <Folder Name="/Items/.github/actions/frontend-validation/">
     <File Path=".github\actions\frontend-validation\action.yml" />
   </Folder>
+  <Folder Name="/Items/.github/actions/npm-dependency-policy/">
+    <File Path=".github\actions\npm-dependency-policy\action.yml" />
+  </Folder>
+  <Folder Name="/Items/.github/actions/nuget-dependency-policy/">
+    <File Path=".github\actions\nuget-dependency-policy\action.yml" />
+  </Folder>
   <Folder Name="/Items/.github/actions/nuget-pack-all/">
     <File Path=".github\actions\nuget-pack-all\action.yml" />
   </Folder>
@@ -116,6 +132,18 @@
   </Folder>
   <Folder Name="/Items/.github/actions/nuget-push/">
     <File Path=".github\actions\nuget-push\action.yml" />
+  </Folder>
+  <Folder Name="/Items/.github/actions/nuget-sbom/">
+    <File Path=".github\actions\nuget-sbom\action.yml" />
+  </Folder>
+  <Folder Name="/Items/.github/actions/publish-release/">
+    <File Path=".github\actions\publish-release\action.yml" />
+  </Folder>
+  <Folder Name="/Items/.github/actions/release-version-from-tag/">
+    <File Path=".github\actions\release-version-from-tag\action.yml" />
+  </Folder>
+  <Folder Name="/Items/.github/actions/restore-frontend-assets/">
+    <File Path=".github\actions\restore-frontend-assets\action.yml" />
   </Folder>
   <Folder Name="/Items/.github/actions/scan-nuget-vulnerabilities/">
     <File Path=".github\actions\scan-nuget-vulnerabilities\action.yml" />
@@ -131,6 +159,9 @@
   </Folder>
   <Folder Name="/Items/.github/actions/sonar-tools/">
     <File Path=".github\actions\sonar-tools\action.yml" />
+  </Folder>
+  <Folder Name="/Items/.github/actions/verify-release-tag-head/">
+    <File Path=".github\actions\verify-release-tag-head\action.yml" />
   </Folder>
   <Folder Name="/Src/" />
   <Folder Name="/Src/Framework/">
