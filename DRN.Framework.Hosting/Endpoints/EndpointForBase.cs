@@ -99,10 +99,7 @@ public class ApiEndpoint
         foreach (var kvp in parameters)
         {
             var placeholder = $"{{{kvp.Key}}}";
-            if (path.Contains(placeholder))
-            {
-                path = path.Replace(placeholder, kvp.Value);
-            }
+            path = path.Replace(placeholder, kvp.Value);
         }
 
         return path;

@@ -1,4 +1,5 @@
 using System.Buffers.Text;
+using System.Text;
 using System.Text.Json;
 
 namespace DRN.Framework.Utils.Data.Encodings;
@@ -18,14 +19,14 @@ public static class EncodingExtensions
     }
 
     public static string Encode<TModel>(this TModel model, ByteEncoding encoding = ByteEncoding.Base64UrlEncoded)
-        => JsonSerializer.SerializeToUtf8Bytes(model).Encode(encoding);
+        => JsonSerializer.SerializeToUtf8Bytes(model).AsSpan().Encode(encoding);
 
     public static string Encode(this ReadOnlySpan<byte> bytes, ByteEncoding encoding = ByteEncoding.Base64UrlEncoded) => encoding switch
     {
         ByteEncoding.Base64 => Convert.ToBase64String(bytes),
         ByteEncoding.Base64UrlEncoded => Base64Url.EncodeToString(bytes),
         ByteEncoding.Hex => Convert.ToHexString(bytes),
-        ByteEncoding.Utf8 => BinaryData.FromBytes(bytes.ToArray()).ToString(),
+        ByteEncoding.Utf8 => Encoding.UTF8.GetString(bytes),
         _ => throw new ArgumentOutOfRangeException(nameof(encoding), encoding, null)
     };
 

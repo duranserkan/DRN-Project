@@ -78,10 +78,8 @@ internal sealed class CancellationScope : ICancellationScope
     {
         lock (_lock)
         {
-            if (!CanMergeUnderLock(token))
+            if (!CanAcceptCancellationUnderLock() || !token.CanBeCanceled || token == _token || !_mergedTokens.Add(token))
                 return;
-
-            _mergedTokens.Add(token);
         }
 
         CancellationTokenRegistration registration;
@@ -155,15 +153,6 @@ internal sealed class CancellationScope : ICancellationScope
         return TakeResourcesUnderLock();
     }
 
-    private bool CanMergeUnderLock(CancellationToken token)
-    {
-        if (!CanAcceptCancellationUnderLock()) return false;
-        if (!token.CanBeCanceled) return false;
-        if (token == _token) return false;
-
-        return !_mergedTokens.Contains(token);
-    }
-
     private bool CanAcceptCancellationUnderLock()
     {
         if (_isDisposed) return false;
@@ -189,7 +178,7 @@ internal sealed class CancellationScope : ICancellationScope
         return registrations;
     }
 
-    private static void Unregister(IEnumerable<CancellationTokenRegistration> registrations)
+    private static void Unregister(CancellationTokenRegistration[] registrations)
     {
         foreach (var registration in registrations)
             registration.Unregister();

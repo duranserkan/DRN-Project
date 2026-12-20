@@ -86,7 +86,7 @@ public sealed class CancellationUtils : ICancellationUtils
         ObjectDisposedException.ThrowIf(_isDisposed, this);
     }
 
-    private static void DisposeChildren(IEnumerable<CancellationScope> children)
+    private static void DisposeChildren(CancellationScope[] children)
     {
         foreach (var child in children)
             child.ReleaseResources();

@@ -97,9 +97,6 @@ public static class MfaPrincipal
         return false;
     }
 
-    // TODO: Evaluate ZLinq as a drop-in replacement for the claim and ceremony scans.
-    // Also try ZLinq.Simd where existing arrays or spans support vectorization without copying.
-    // Verify first-match order and short-circuiting. Compare allocations and throughput against the current loops.
     [SuppressMessage("SonarQube", "S3267", Justification = "Calling Matches directly avoids creating a delegate bound to the MFA configuration for each claim scan.")]
     internal static bool HasMatchingClaim(IEnumerable<Claim> claims, MfaClaimConfig mfa)
     {
@@ -159,8 +156,10 @@ public static class MfaPrincipal
             config.Mfa.AcceptedValues.All(value => assuranceClaim.AcceptedValues.Contains(value, StringComparer.Ordinal)))
             return false;
 
-        return identities.Any(identity => identity.Claims.Any(claim =>
-            assuranceClaim.Matches(claim) && claim.Issuer == trustedIssuer));
+        foreach (var identity in identities)
+            if (HasTrustedClaim(identity, assuranceClaim, trustedIssuer)) return true;
+
+        return false;
     }
 
     private static IEnumerable<ClaimsIdentity> AssuranceIdentities(ClaimsPrincipal? principal, AuthenticationClaimConfig config, string trustedIssuer)
@@ -170,8 +169,15 @@ public static class MfaPrincipal
         if (principal == null || IsRestricted(principal) || AccountSubject(principal, config)?.Issuer != trustedIssuer)
             return [];
 
-        return principal.Identities.Where(identity => identity.IsAuthenticated && identity.Claims.Any(claim =>
-            config.Mfa.Matches(claim) && claim.Issuer == trustedIssuer));
+        return principal.Identities.Where(identity => identity.IsAuthenticated && HasTrustedClaim(identity, config.Mfa, trustedIssuer));
+    }
+
+    private static bool HasTrustedClaim(ClaimsIdentity identity, MfaClaimConfig config, string trustedIssuer)
+    {
+        foreach (var claim in identity.Claims)
+            if (config.Matches(claim) && claim.Issuer == trustedIssuer) return true;
+
+        return false;
     }
 
     /// <summary>Multiple authenticated identities must identify the same subject and issuer.</summary>

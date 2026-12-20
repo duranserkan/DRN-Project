@@ -138,11 +138,15 @@ internal static class DiagnosticLogFormatter
 
     private static void AddReferences(Dictionary<string, object> record, string group, int index, int count)
     {
+        var ids = new string[count];
+        for (var part = 0; part < count; part++)
+            ids[part] = $"{group}/{part}";
+
         record["DiagnosticGroupId"] = group;
-        record["LogRecordId"] = $"{group}/{index}";
-        record["ParentLogRecordId"] = $"{group}/0";
+        record["LogRecordId"] = ids[index];
+        record["ParentLogRecordId"] = ids[0];
         record["PartIndex"] = index;
         record["PartCount"] = count;
-        record["RelatedLogRecordIds"] = Enumerable.Range(0, count).Select(part => $"{group}/{part}").ToArray();
+        record["RelatedLogRecordIds"] = ids;
     }
 }
