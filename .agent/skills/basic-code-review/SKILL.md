@@ -1,7 +1,7 @@
 ---
 name: basic-code-review
 description: Use when reviewing code changes, pull requests, staged diffs, or self-reviewing work for security, correctness, clarity, simplicity, performance, breaking changes, and missing verification.
-last-updated: 2026-12-15
+last-updated: 2026-12-20
 difficulty: intermediate
 ---
 
@@ -62,9 +62,14 @@ Apply the [tradeoff guidance](../basic-agentic-development/SKILL.md#evaluating-t
 
 ## UI Accessibility
 
+- Require the [capability check](../../workflows/load-skills-frontend.md#capability-check) for custom browser behavior. Check hover content stays reachable and dismissible without moving focus.
+- Trace the user task through shared layouts and a comparable screen. Reuse established spacing, typography, action order, labels and feedback. Check all consumers of shared changes. Preserve intentional differences across roles and layouts.
 - Prefer native buttons for actions and anchors with `href` for navigation. Set `type="button"` on non-submit buttons.
 - Prefer native elements when their semantics fit. Preserve accessible names, live announcements, layout, and visible focus when replacing markup. Align affected test fixtures.
 - If a native control cannot be used, provide the appropriate role, keyboard focus, keyboard activation, and visible focus indicators.
+- Keep visible text in the accessible name. Pair fields with labels and link hints and errors. Keep icon controls named when labels collapse. Give status changes a single announcement. Never rely on color, hover or motion alone.
+- Check keyboard order, skip targets, dismissal and focus return. Check contrast, reduced motion, long text, zoom and narrow screens. Keep controls reachable when content wraps or overlays open.
+- Cover relevant empty, busy, success, invalid, denied and retry states. Prefer role and name assertions. Pair automated scans with interaction checks. Report static evidence separately from observed behavior.
 
 ## Dependency Injection And Configuration
 

@@ -1,7 +1,7 @@
 ---
 name: drn-buildwww-vite
 description: "DRN Vite runtime and domain builds, TypeScript config, type ownership, and frontend tests."
-last-updated: 2026-12-04
+last-updated: 2026-12-20
 difficulty: intermediate
 ---
 
@@ -49,13 +49,7 @@ Runtime targets emit hashed assets and `.vite/manifest.json` under `wwwroot/` (`
 - `appPreload.ts` loads early before page content (theme setup, cookie checks, early `DRN.App` and `DRN.React` stub).
 - `appPostload.ts` loads in the global shell `<head>`, installing application-wide event listeners and deferring DOM-dependent work.
 - Global layout behaviors load in the shared shell after runtime bundles. Page- or area-specific behavior bundles load only from the owning page's Razor `@section Scripts`.
-- Each behavior entry polls on initial load using a fresh callback so listener deduplication cannot reuse an earlier poll from postload:
-
-```typescript
-if (document.readyState === 'loading')
-    document.addEventListener('DOMContentLoaded', () => window.onmount(), { once: true });
-```
-
+- Leave initial polling to [DrnOnmount](../drn-buildwww-libraries/SKILL.md#onmount-wrapper). Keep behavior entries import-only when registrations own initialization.
 - Registration must tolerate repeated execution and late completion after HTMX swap events. Deploy changed assets and hidden `.vite/manifest.json` files together, restart the host to refresh manifest/SRI caches, and retain prior hashed assets for in-flight pages.
 
 ### Using Built Assets In Razor
@@ -77,6 +71,7 @@ DRN Hosting TagHelpers resolve source paths through `.vite/manifest.json`, emitt
 
 ### Source Language
 
+- Apply the [capability check](../../workflows/load-skills-frontend.md#capability-check) before choosing a source language.
 - Use TypeScript (`ES2025`, `exactOptionalPropertyTypes: true` in v0.11.0 `tsconfig.json`) for new project-owned frontend source, tests, fixtures, and executable tooling config. Use `.tsx` for JSX. Include root TS configs in `tsconfig.json`.
 - Use JavaScript only when a tool or runtime requires it, or when a fixture specifically tests JavaScript behavior. Record the concrete reason in the change description. Generated bundles and vendored files are excluded.
 
@@ -95,6 +90,8 @@ DRN Hosting TagHelpers resolve source paths through `.vite/manifest.json`, emitt
 
 ## Frontend Test Organization
 
+- Apply [UI checks](../basic-code-review/SKILL.md#ui-accessibility). Test pure decisions in isolation. Use browser fixtures for component state, keyboard interaction and repeated mount/dispose cycles. Use hosted tests for rendered names, real navigation, validation and layout.
+- Mirror production roles, label relationships, data hooks and state transitions in fixtures. Pair fixture coverage with a check against real markup when a shared contract changes. Assert observable outcomes, including a recovery path. Avoid sleeps and selectors tied to utility classes.
 - Place unit tests in `buildwww/tests/unit/<module>/*.test.ts`. Exercise new production `.tsx` modules in Vitest so source lines appear in LCOV coverage.
 - Place isolated Vite browser fixture specs in `buildwww/tests/browser/*.spec.ts` and hosted app E2E specs in `buildwww/tests/hosted/*.spec.ts`, using TypeScript for fixtures.
 - Include test files and Vitest/Playwright configs in `tsconfig.tests.json` (with Node types) so `type-check` checks tests as well. Document intentional invalid inputs with scoped `@ts-expect-error` comments.

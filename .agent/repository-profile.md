@@ -32,7 +32,7 @@ Tooling targets `net10.0` (`Hosting.Generators`, `SharedKernel.Analyzers/CodeFix
 - Framework: `overview-drn-framework`, `drn-roslyn` for diagnostics, `.editorconfig` and conventions, then relevant `drn-*`.
 - [Exception helpers](skills/drn-sharedkernel/SKILL.md#choosing-an-exception)
 - Testing: `drn-testing` before generic `test-*`.
-- Frontend: relevant `drn-buildwww-*` and `frontend-razor`. DRN hosted accessors: `drn-hosting`.
+- Frontend: [loader](workflows/load-skills-frontend.md) and [UI patterns](../Sample.Hosted/README.md#ui-patterns). Hosted accessors: `drn-hosting`.
 - Package docs: `.agent/workflows/documentation.md`.
 
 ### Custom Workflow Routes
@@ -81,7 +81,7 @@ Sample/Nexus require unique confirmed email (phone opt-in). `AddDrnEntityFramewo
 - Hosting: `drn-hosting` owns typed roots, `ConfigureEndpointCollection`, `ConfigureIdentityOptions`, automatic Razor detection, static-file headers, and `robots.txt` revalidation.
 - Logging: use `IScopedLog` for request/operation diagnostics and `ILogger` for bootstrap, scope flushing, or audits (`AuthAuditLogging`). Avoid duplicating request logs in audits. Apps own dynamic classification, with no backend name-based redaction fallback.
 - Testing: use `DrnTestContextUnit` in `DRN.Test.Unit` and `DrnTestContext` in integration tests. Put reusable hosted test programs in `DRN.Test.Utils`, not MTP executables (`drn-testing`). Never weaken production invariants for tests.
-- Frontend: `Sample.Hosted/buildwww/` builds to `wwwroot/` ([assets](../Sample.Hosted/README.md#frontend-assets)). Browser APIs use `window.DRN`. Preserve `DRN`, `Drn*`, and `DRN.Framework.*`. `buildwww/app/ts/behaviors/{layout,home,test}/` feed `*Behaviors.ts` entries with declarative data and idempotent mounting (`Sample.Hosted/README.md` owns selective builds, nonce-fixture exceptions, and restart rules).
+- Frontend: `Sample.Hosted/buildwww/` builds to `wwwroot/`. See [assets](../Sample.Hosted/README.md#frontend-assets) for selective builds, nonce fixtures and restarts. Use `window.DRN`. Preserve `DRN`, `Drn*` and `DRN.Framework.*`. `app/ts/behaviors/{layout,home,test}/` feed `*Behaviors.ts` with declarative data and idempotent mounting.
 - Sample dev tools: require completed MFA. Swagger and HTMX test pages allow signed-in users in Development and require `SystemAdmin` or the matching boolean claim elsewhere. Use `[DeveloperExceptionPreview]` and `DeveloperExceptionAccess.AllowsAsync`. Swagger defaults to Development.
 - API errors: Sample/Nexus set `/Api` for unmatched API routes. Sample enables `DrnApiErrorOptions.HandleHtmxRequests`. Preserve browser account isolation and separate `requestId`/`clientErrorId`.
 - Git: GitFlow (`develop` squash merge, `master` merge commit). Tags: `release/v*.*.*` or `release/v*.*.*-previewNNN`.
