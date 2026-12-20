@@ -53,7 +53,7 @@ function documentFor(
     const pageScript = area === 'home' ? home(nonce) : area === 'test' ? demo(nonce) : '';
     return `<!doctype html><html><head>
         <meta name="drn-app-base" content="/">
-        <meta name="htmx-config" content='{"inlineScriptNonce":"${nonce}","inlineStyleNonce":"${nonce}","defaultSettleDelay":0}'>
+        <meta name="htmx-config" content='{"inlineScriptNonce":"${nonce}","inlineStyleNonce":"${nonce}"}'>
         ${partial ? '' : runtime.map((script) => script(nonce)).join('\n')}
         </head><body hx-boost="true" hx-ext="safe-nonce" hx-history="false">
         <nav><a href="/behavior-pages/home">Home</a>
@@ -90,19 +90,25 @@ async function visit(page: Page, area: 'home' | 'test' | 'away') {
     await expect(page.locator('main')).toHaveAttribute('data-page', area);
 }
 
-test('sidebar tooltips hide and recover around dropdowns and offcanvas panels', async ({ page }) => {
+test('sidebar tooltips hide and recover around dropdowns, offcanvas panels and modals', async ({ page }) => {
     const content = `
-        <aside data-js-sidebar-tooltips>
-            <div class="dropup" data-bs-toggle="tooltip" data-bs-title="Settings">
-                <button data-bs-toggle="dropdown">Settings</button>
-                <div class="dropdown-menu"><button class="dropdown-item">Profile</button></div>
-            </div>
-        </aside>
-        <aside data-js-sidebar-tooltips>
-            <div data-bs-toggle="tooltip" data-bs-title="Messages">
-                <button data-bs-toggle="offcanvas" data-bs-target="#messages">Messages</button>
-            </div>
-        </aside>
+        <div data-js-sidebar-tooltips="true">
+            <aside>
+                <div class="dropup" data-bs-toggle="tooltip" data-bs-title="Settings">
+                    <button data-bs-toggle="dropdown">Settings</button>
+                    <div class="dropdown-menu"><button class="dropdown-item">Profile</button></div>
+                </div>
+            </aside>
+            <aside>
+                <div data-bs-toggle="tooltip" data-bs-title="Messages">
+                    <button data-bs-toggle="offcanvas" data-bs-target="#messages">Messages</button>
+                </div>
+                <div data-bs-toggle="tooltip" data-bs-title="Preview">
+                    <button data-bs-toggle="modal" data-bs-target="#preview">Preview</button>
+                </div>
+            </aside>
+        </div>
+        <div class="modal" id="preview" tabindex="-1"><div class="modal-dialog"></div></div>
         <div class="offcanvas offcanvas-end" id="messages" tabindex="-1"></div>`;
     await page.route('**/sidebar-page', (route) =>
         route.fulfill({ contentType: 'text/html', body: documentFor('sidebar', 'test-nonce', false, content) }),
@@ -113,8 +119,15 @@ test('sidebar tooltips hide and recover around dropdowns and offcanvas panels', 
     for (const [name, selector] of [
         ['Settings', '.dropdown-menu.show'],
         ['Messages', '.offcanvas.show'],
+        ['Preview', '.modal.show'],
     ] as const) {
         const button = page.getByRole('button', { name });
+        await button.focus();
+        await expect(tooltip).toHaveText(name);
+        await button.press('Escape');
+        await expect(tooltip).toHaveCount(0);
+        await expect(button).toBeFocused();
+        await away.focus();
         await button.focus();
         await expect(tooltip).toHaveText(name);
         await button.press('Enter');
@@ -134,6 +147,28 @@ test('sidebar tooltips hide and recover around dropdowns and offcanvas panels', 
         await expect(tooltip).toHaveText(name);
         await away.hover();
         await expect(tooltip).toHaveCount(0);
+    }
+});
+
+test('boosted revisits dispose detached tooltip instances and restore keyboard dismissal', async ({ page }) => {
+    const content = `<div data-js-sidebar-tooltips="true"><aside>
+        <div data-bs-toggle="tooltip" data-bs-title="Account"><button>Account</button></div>
+    </aside></div>`;
+    await page.route('**/behavior-pages/away', (route) =>
+        route.fulfill({ contentType: 'text/html', body: documentFor('away', 'away', true, content) }),
+    );
+    await page.goto('/behavior-pages/test');
+    for (let i = 0; i < 2; i++) {
+        await visit(page, 'away');
+        const trigger = (await page.locator('[data-bs-toggle="tooltip"]').elementHandle())!;
+        await expect.poll(() => trigger.evaluate((node) => !!bootstrap.Tooltip.getInstance(node))).toBe(true);
+        await page.getByRole('button', { name: 'Account' }).focus();
+        await expect(page.getByRole('tooltip')).toHaveText('Account');
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('tooltip')).toHaveCount(0);
+        await visit(page, 'test');
+        await expect.poll(() => trigger.evaluate((node) => bootstrap.Tooltip.getInstance(node) === null)).toBe(true);
+        await trigger.dispose();
     }
 });
 
@@ -202,6 +237,32 @@ test('partial field swaps retain sibling validation and submit the current form 
         expect(new URL((await saved).url()).searchParams.get('Name')).toBe(`User ${round}`);
         await expect(profileForm).toHaveAttribute('data-submissions', String(round));
     }
+});
+
+test('boosted navigation applies the new heading style before the request finishes', async ({ page }) => {
+    const homeTitle = '<h1 id="page-title" tabindex="-1" class="display-5">Welcome</h1>';
+    const accountTitle = '<h1 id="page-title" tabindex="-1" class="card-header h3">Replace recovery codes</h1>';
+    await page.route('**/full-layout', (route) =>
+        route.fulfill({ contentType: 'text/html', body: documentFor('full', 'initial', false, homeTitle) }),
+    );
+    await page.route('**/behavior-pages/away', (route) =>
+        route.fulfill({ contentType: 'text/html', body: documentFor('away', 'account', true, accountTitle) }),
+    );
+    await page.goto('/full-layout');
+    await page.evaluate(() => {
+        document.addEventListener(
+            'htmx:afterRequest',
+            () => {
+                const title = document.getElementById('page-title')!;
+                title.dataset.classAtCompletion = title.className;
+            },
+            { once: true },
+        );
+    });
+    await visit(page, 'away');
+    const title = page.getByRole('heading', { name: 'Replace recovery codes' });
+    await expect(title).toHaveAttribute('data-class-at-completion', 'card-header h3');
+    await expect(title).toBeFocused();
 });
 
 test('native fragment navigation preserves a draft', async ({ page }) => {

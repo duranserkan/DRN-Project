@@ -96,6 +96,8 @@ Evaluate top-down. Higher gate failures block lower gates.
 |---|---|
 | Security | Are security/compliance captured? Do data-sensitive PBIs include security criteria? |
 | Correctness | Do REQs trace to user needs? Are criteria testable and unambiguous? |
+| Container tests, when applicable | Can tests [share a container safely](../skills/test-integration/SKILL.md#isolation)? Which data, settings or lifecycle must stay independent under parallel execution? |
+| UI, when applicable | Do criteria cover the user journey, affected screens and relevant [accessibility and interaction states](../skills/basic-code-review/SKILL.md#ui-accessibility)? |
 | Clarity | Can someone outside this conversation understand it? |
 | Simplicity | Is decomposition necessary and minimal? |
 | Performance | Are performance/scalability captured where relevant? |

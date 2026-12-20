@@ -26,14 +26,15 @@ public class ProfilePictureRepositoryTests
             }));
         context.ServiceCollection.AddScoped(_ => mockClaimRepo);
 
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await context.ContainerContext.Postgres.Shared.ApplyMigrationsAsync(nameof(SampleIdentityContext));
 
         var identityContext = context.GetRequiredService<SampleIdentityContext>();
+        var email = CredentialsProvider.GenerateCredentials().EmailAddress;
         var user = new SampleUser
         {
             Id = Guid.NewGuid().ToString("N"),
-            UserName = "testuser@example.com",
-            Email = "testuser@example.com"
+            UserName = email,
+            Email = email
         };
         identityContext.Users.Add(user);
         if (replacing) identityContext.ProfilePictures.Add(new ProfilePicture(user, [1, 2, 3]));

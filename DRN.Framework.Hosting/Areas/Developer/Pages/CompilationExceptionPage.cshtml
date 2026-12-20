@@ -31,7 +31,6 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
     @for (var i = 0; i < errorModel.ErrorDetails.Count; i++)
     {
         var errorDetail = errorModel.ErrorDetails[i];
-        var exceptionDetailId = "exceptionDetail" + i;
         var fileName = errorDetail.StackFrames.FirstOrDefault()?.File;
 
         if (!string.IsNullOrEmpty(fileName))
@@ -62,12 +61,10 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
         <br/>
         if (i < errorModel.CompiledContent.Count && !string.IsNullOrEmpty(errorModel.CompiledContent[i]))
         {
-            <div class="rawExceptionBlock">
-                <button type="button" class="showRawException" aria-expanded="false" aria-controls="@exceptionDetailId">Show compilation source</button>
-                <div id="@exceptionDetailId" class="rawExceptionDetails" hidden>
-                    <pre class="rawExceptionStackTrace">@errorModel.CompiledContent[i]</pre>
-                </div>
-            </div>
+            <details class="rawExceptionBlock">
+                <summary>Show compilation source</summary>
+                <pre class="rawExceptionStackTrace">@errorModel.CompiledContent[i]</pre>
+            </details>
         }
     }
 </div>

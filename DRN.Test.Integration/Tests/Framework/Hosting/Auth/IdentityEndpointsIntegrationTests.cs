@@ -41,8 +41,8 @@ public class IdentityEndpointsIntegrationTests
     [DataInline]
     public async Task Rejected_Email_Change_Should_Not_Leak_Into_The_Next_Save(DrnTestContext context)
     {
-        using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
-        var services = context.ApplicationContext.GetCreatedApplication<SampleProgram>()!.Services;
+        var application = await context.ApplicationContext.CreateApplicationAndBindDependenciesAsync<SampleProgram>();
+        var services = application.Services;
         using var scope = services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
         var source = CredentialsProvider.GenerateCredentials();

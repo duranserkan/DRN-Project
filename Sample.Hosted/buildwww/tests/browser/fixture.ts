@@ -1,24 +1,27 @@
 import 'bootstrap/dist/css/bootstrap.css';
 import 'bootstrap-icons/font/bootstrap-icons.css';
 import '../../app/css/site.css';
-import '../../lib/bootstrap/bootstrapBundle.ts';
+import '../../app/ts/appPreload.ts';
 import '../../lib/htmx/htmx.ts';
-import Notifications from '../../app/ts/drn/drnNotifications.ts';
-import Problem from '../../app/ts/drn/drnProblem.ts';
-import Toast from '../../app/ts/drn/drnToast.ts';
-import ErrorHandler from '../../app/ts/drn/drnErrorHandler.ts';
-import panel from '../../app/ts/drn/drnNotificationPanel.ts';
-import { installNotificationEvents } from '../../app/ts/drn/drnNotificationEvents.ts';
-import { installActionbarEvents } from '../../app/ts/drn/drnActionbar.ts';
+import '../../lib/bootstrap/bootstrapBundle.ts';
+import onmount from 'onmount';
 import triggerMarkup from '../../../Pages/Shared/_NotificationTrigger.cshtml?raw';
 import panelMarkup from '../../../Pages/Shared/_SidebarActionbarItemNotifications.cshtml?raw';
+import badgeMarkup from '../../../Pages/Shared/_SidebarActionbarBadges.cshtml?raw';
 
 document.getElementById('notification-trigger')!.innerHTML = triggerMarkup;
 document.getElementById('notification-content')!.innerHTML = panelMarkup;
-Object.assign(window, { DRN: { Notifications, Problem, Toast, ErrorHandler } satisfies Partial<IDRN> });
-ErrorHandler.install();
-installActionbarEvents();
-installNotificationEvents(panel);
+
+// Keep the Razor list and RenderBadge markup, supplying only the server-side values.
+const template = document.createElement('template');
+template.innerHTML = badgeMarkup.replaceAll('@label', 'Development environment').replaceAll('@icon', 'bi-info-circle');
+const badges = template.content.querySelector('#ActionBarBadgeList')!;
+badges.replaceChildren(badges.querySelector('li')!);
+document.getElementById('status-badges')!.append(badges);
+
+window.onmount = onmount;
+await import('../../app/ts/appPostload.ts');
+await import('../../app/ts/layoutBehaviors.ts');
 
 // Observe completion without timing sleeps or replacing HTMX's response handling.
 document.documentElement.dataset.completedRequests = '0';

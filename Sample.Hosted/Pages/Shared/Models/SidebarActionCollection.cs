@@ -9,7 +9,7 @@ public class SidebarActionCollection
     {
         new("#", "Notifications", "bi-bell") { TriggerPartialViewName = "_NotificationTrigger", RenderCanvas = false },
         new("#", "Messages", "bi-envelope") { BadgeContent = "9+", BadgeVisuallyHiddenContent = "unread messages" },
-        new("#", "Support", "bi-headset") { BadgeContent = "1", BadgeVisuallyHiddenContent = "unread support responses" },
+        new("#", "Support", "bi-headset") { BadgeContent = "1", BadgeVisuallyHiddenContent = "unread support response" },
         new("#", "Documentation", "bi-layout-text-sidebar-reverse"),
         new("#", "Download", "bi-cloud-arrow-down"),
         new("#", "Upload", "bi-cloud-arrow-up"),

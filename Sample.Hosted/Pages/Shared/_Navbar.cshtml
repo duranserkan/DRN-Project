@@ -2,20 +2,24 @@
 @inject IAuthorizationService Authorization
 @{
     var showPreview = await DeveloperExceptionAccess.AllowsAsync(ScopeContext.Settings, Context);
+    var showAccountNavigation = ScopeContext.MFACompleted;
+    var mobileToggleSpace = showAccountNavigation ? "8rem" : "4rem";
     var showHtmx = ScopeContext.Authenticated && (await Authorization.AuthorizeAsync(
         Context.User, null, Get.Policy.TestPagesAccess)).Succeeded;
 }
 <header class="navbar navbar-expand-md container-xxl flex-shrink-0 bg-primary" data-bs-theme="dark">
     <div class="container-fluid px-3">
-        @if (ScopeContext.MFACompleted)
+        @if (showAccountNavigation)
         {
             <button class="btn d-md-none text-white me-2" type="button" data-bs-toggle="collapse" data-bs-target="#account-menu"
                     aria-controls="account-menu" aria-expanded="false" aria-label="Toggle main menu">
                 <i class="bi bi-grid fs-5" aria-hidden="true"></i>
             </button>
         }
-        <a class="navbar-brand d-flex align-items-center link-body-emphasis me-auto me-md-3" asp-page="@Get.Page.Root.HomeAnonymous" mark-when-active="false">
-            <i class="bi bi-bootstrap-reboot me-2 fs-4" aria-hidden="true"></i>@ScopeContext.Settings.ApplicationName
+        <a class="navbar-brand d-flex align-items-center link-body-emphasis me-auto me-md-3 overflow-hidden"
+           style="max-width: calc(100% - @mobileToggleSpace);" asp-page="@Get.Page.Root.HomeAnonymous" mark-when-active="false">
+            <i class="bi bi-bootstrap-reboot me-2 fs-4" aria-hidden="true"></i>
+            <span class="text-truncate">@ScopeContext.Settings.ApplicationName</span>
         </a>
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false"
                 aria-label="Toggle navigation">
@@ -23,7 +27,7 @@
         </button>
         <nav class="collapse navbar-collapse navbar-nav-scroll" id="navbarNav" aria-label="Site" style="--bs-scroll-height: 60dvh;">
             <ul class="navbar-nav">
-                @if (ScopeContext.MFACompleted)
+                @if (showAccountNavigation)
                 {
                     <li class="nav-item">
                         <a class="nav-link text-white" asp-page="@Get.Page.Root.Home">Home</a>
@@ -56,7 +60,7 @@
                 }
             </ul>
             <ul class="navbar-nav ms-auto align-items-md-center gap-md-2">
-                @if (ScopeContext.MFACompleted)
+                @if (showAccountNavigation)
                 {
                     <li class="nav-item dropdown">
                         <button class="nav-link dropdown-toggle text-white d-flex align-items-center gap-2" type="button" id="navbarDropdown" data-bs-toggle="dropdown" aria-expanded="false">

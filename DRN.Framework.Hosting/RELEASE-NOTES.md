@@ -60,6 +60,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### Changed
 
+- Developer exception pages let you expand exception details and compilation source even when JavaScript is unavailable.
 - Static `/robots.txt` requires cache revalidation by default.
 - Confirmation responses and method-rejected queries use `no-referrer`. Detailed diagnostics omit queries for unmatched routes and rejected methods.
 - HTTP and startup logs redact classified values within capture limits. URL capture strips credentials. A missing `Request_IpAddress` is now an empty string.
@@ -71,6 +72,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### Bug Fixes
 
+- Razor preserves explicit script types. Developer exception pages now load request logs as JSON without a JavaScript syntax error.
 - Failed startup validation releases the built application, its services and independent web-root provider. Failed host construction releases original and replacement root providers and isolated NLog targets.
 - When first confirmation overlaps password recovery, a failed lookup or diagnostic cleanup can no longer discard the pending setup check while time remains. A later confirmation needs fresh capacity after cancellation. Setup delivery warnings use the confirmation request's correlation ID.
 - Bearer-only hosts can redeem recovery codes without registering auxiliary cookies. Stock sign-in managers on the login page audit password failures and lockouts and clear remembered clients under mandatory MFA.

@@ -21,7 +21,7 @@
         <label asp-for="Input.Email">Email address</label>
         <span asp-validation-for="Input.Email" id="email-error" class="small text-danger" aria-live="polite"></span>
     </div>
-    <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold">Send confirmation email</button>
+    <button type="submit" class="@LayoutStyles.IdentityAction">Send confirmation email</button>
 </form>
 <p class="text-center text-body-secondary small mt-3 mb-0">
     Missing an email? <a asp-page="@Get.Page.User.ResendConfirmationEmail" class="link-offset-2">Resend setup email</a>

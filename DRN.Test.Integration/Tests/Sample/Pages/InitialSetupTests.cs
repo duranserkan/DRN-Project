@@ -37,7 +37,7 @@ public class InitialSetupTests
             .Returns(_ => { instructions.TrySetResult(); return Task.CompletedTask; });
         var app = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services => PageTestHelper.AddStubEmailSender(services, sender)));
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await InitialSetupDatabase.PrepareAsync(context, app, grantsAdmin: legacyGrant);
         using var client = app.CreateClient(new() { AllowAutoRedirect = false, BaseAddress = new Uri("https://localhost") });
         var queue = app.Services.GetRequiredService<RegistrationEmailQueue>();
         var initialSlots = queue.Requests.AvailableSlots;
@@ -51,7 +51,7 @@ public class InitialSetupTests
             (await users.ResetAuthenticatorKeyAsync(account)).Succeeded.Should().BeTrue();
             (await users.SetTwoFactorEnabledAsync(account, true)).Succeeded.Should().BeTrue();
             await users.GenerateNewTwoFactorRecoveryCodesAsync(account, 1);
-            (await users.AddLoginAsync(account, new UserLoginInfo("legacy", "external-key", "Legacy"))).Succeeded.Should().BeTrue();
+            (await users.AddLoginAsync(account, new UserLoginInfo("legacy", Guid.NewGuid().ToString("N"), "Legacy"))).Succeeded.Should().BeTrue();
             if (legacyGrant)
                 await seed.ServiceProvider.GetRequiredService<IUserAdminRepository>().GrantInitialSystemAdminAsync(account);
             previousPrincipal = await seed.ServiceProvider.GetRequiredService<SignInManager<SampleUser>>().CreateUserPrincipalAsync(account);
@@ -109,6 +109,7 @@ public class InitialSetupTests
         }
         await PageTestHelper.DrainRegistrationEmailWorkerAsync(app.Services);
         await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
+        if (!legacyGrant) await InitialSetupDatabase.AssertUnclaimedAsync(app.Services);
     }
 
     private static async Task AssertPreviousTicketsAsync(IServiceProvider services, ClaimsPrincipal principal, bool stillCurrent)
@@ -152,7 +153,8 @@ public class InitialSetupTests
                 if (useCookies)
                     services.PostConfigure<SecurityStampValidatorOptions>(options => options.ValidationInterval = TimeSpan.Zero);
             }));
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        var grantsAdmin = configured && !requirePhone;
+        await InitialSetupDatabase.PrepareAsync(context, app, grantsAdmin);
         using var client = app.CreateClient(new() { AllowAutoRedirect = false, BaseAddress = new Uri("https://localhost") });
         var identity = Get.Endpoint.User.Identity;
         var loginUrl = identity.LoginController.Login.RoutePattern + "?useCookies=true";
@@ -210,6 +212,7 @@ public class InitialSetupTests
         {
             beginEnrollment.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
             (await users.GetUsersInRoleAsync(UserRoles.SystemAdmin)).Should().BeEmpty();
+            await InitialSetupDatabase.AssertUnclaimedAsync(app.Services);
             return;
         }
         beginEnrollment.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -249,6 +252,7 @@ public class InitialSetupTests
         if (!configured)
         {
             (await users.GetUsersInRoleAsync(UserRoles.SystemAdmin)).Should().BeEmpty();
+            await InitialSetupDatabase.AssertUnclaimedAsync(app.Services);
             return;
         }
         (await users.GetUsersInRoleAsync(UserRoles.SystemAdmin)).Should().ContainSingle().Which.Email.Should().Be(credentials.EmailAddress);

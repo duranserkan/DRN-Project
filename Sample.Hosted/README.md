@@ -13,6 +13,7 @@ This guide covers local startup, developer tools, error handling, notifications,
 - [HTMX errors](#htmx-errors)
 - [Browser error reporting](#browser-error-reporting)
 - [Notification history](#notification-history)
+- [UI patterns](#ui-patterns)
 - [Frontend assets](#frontend-assets)
 - [Frontend tests](#frontend-tests)
 
@@ -324,6 +325,25 @@ Server handlers can import `DRN.Framework.Hosting.Extensions` to use `SendToast`
 
 A Problem Details body takes precedence over a toast header. Other error responses display a nonempty string toast message when supplied, or a generic error otherwise. Use `DRN.Toast.show` for client feedback. Delayed `showToast` DOM events are unsupported. See the [notification API declarations](buildwww/types/drnNotifications.types.ts) for available options and history operations.
 
+## UI patterns
+
+Press Tab at the start of a page to reveal the skip link. Enter moves focus to the page heading or the error message. In **My profile**, choose **Edit** and enable **Slim UI** to collapse sidebar labels. The controls keep their accessible names.
+
+Hover over a sidebar icon or focus it with the keyboard to read its label when the text is hidden. Press Escape to dismiss the label without moving focus.
+
+Development status icons use the same tooltips. After Escape, press Enter or Space to reopen the label without moving focus. Tap an icon to read its label and tap elsewhere to dismiss it. Long labels scroll vertically.
+
+| When adding a page | Start with |
+|---|---|
+| Article or account panel | [Layout options](Helpers/LayoutOptionsFor.cs) and the [main layout](Pages/Shared/_Layout.cshtml). Provide a focusable `page-title` heading when the card does not render one. |
+| Account form | [Identity layout](Pages/Shared/_IdentityLayout.cshtml) and [login](Pages/User/Login.cshtml). Keep email-link pages on the script-free standalone layout. |
+| Recovery from an error | [Error layout](Pages/Shared/_ErrorLayout.cshtml) with a short explanation and a safe next action. |
+| Shared controls | [Layout styles](Pages/Shared/Models/LayoutStyles.cs) for skip links, primary identity actions and action groups. Keep field labels, hints and validation messages connected. |
+| Sidebar labels | Follow the [sidebar](Pages/Shared/_Sidebar.cshtml) and use `data-bs-toggle="tooltip"` with `data-bs-title`. Keep a separate accessible name. The [layout](buildwww/app/ts/layoutBehaviors.ts) initializes Bootstrap. |
+| Expandable content | Start with `details` and `summary`. Keep informational labels separate from interactive content. |
+
+Use the [frontend tests](#frontend-tests) to check a full page and its boosted navigation path where supported. Include a short phone viewport and keyboard navigation. Check expanded and slim layouts for signed-in pages.
+
 ## Frontend assets
 
 The Sample frontend targets recent browsers with native ES2025 support.
@@ -338,7 +358,7 @@ npm audit signatures --registry=https://registry.npmjs.org/
 npm run build
 ```
 
-Before generating assets, `npm run build` runs `npm run check`. Oxfmt and type-aware Oxlint check the frontend sources and the Vite, Vitest, and Playwright configs. Oxlint fails on warnings, errors, and unused disable directives. Stylelint checks all CSS and SCSS under `buildwww/` and fails on warnings or errors. Run it separately with `npm run lint:styles`. TypeScript then checks the application and test projects. Use `npm run format` to apply formatting or `npm run format:check` to check it. Targeted builds skip these checks. See the [Oxlint rules](.oxlintrc.json) and [Stylelint rules](.stylelintrc.json).
+Before generating assets, `npm run build` runs `npm run check`. Oxfmt and Oxlint check the frontend sources and the Vite, Vitest, and Playwright configs. Oxlint uses `tsrs` for type-aware rules and fails on warnings, errors, and unused disable directives. Stylelint checks all CSS and SCSS under `buildwww/` and fails on warnings or errors. Run it separately with `npm run lint:styles`. The `type-check` script then runs `tsrs` on both the application and test projects. Use `npm run format` to apply formatting or `npm run format:check` to check it. Targeted builds skip these checks. See the [Oxlint rules](.oxlintrc.json) and [Stylelint rules](.stylelintrc.json).
 
 `npm run check` ends with an advisory Knip report on unused files, dependencies, and exports. The full build prints this report in CI. Run `npm run check:unused` directly to get a failing exit code for findings. The script sets `BUILD_TYPE=app` so Knip discovers that variant’s inputs from Vite. Keep the other variants’ bundle entries in [knip.json](knip.json). Review findings against Razor templates and browser globals before removing code.
 
@@ -346,11 +366,15 @@ Build scripts use inline environment assignments such as `BUILD_TYPE=app vite bu
 
 ### HTMX navigation
 
+HTMX swaps settle immediately by default so shared elements such as the page heading use the destination page's styles before the next paint. Set an explicit `settle:` delay on an individual swap only when its transition needs one.
+
 Same-origin swaps keep scripts only when their nonce matches the nonempty `HX-Nonce` response header, if supplied, and every CSP policy that restricts scripts. Each policy uses the first directive it defines from `script-src-elem`, `script-src`, and `default-src`, in that order. Without a header nonce, CSP must supply one. Cross-origin swaps strip all scripts. These rules also cover nested templates. If filtering fails, HTMX receives empty content.
 
 Swapped markup cannot disable `safe-nonce` through `hx-ext` or `data-hx-ext`.
 
 Fragment links such as `#section` preserve unsaved input. Back or Forward to a boosted history entry reloads the page and can discard a draft.
+
+After a boosted link replaces the page, focus moves to the new heading if the browser has no focused control and the link has no fragment.
 
 ### Independently updating component behaviors
 

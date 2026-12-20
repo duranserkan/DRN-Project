@@ -12,7 +12,9 @@ test('footer links work on a phone before choosing cookie preferences', async ({
         await expect(link).toBeInViewport({ ratio: 1 });
         await link.click();
         const title = name === 'FAQ' ? 'Frequently asked questions' : name;
-        await expect(page.getByRole('heading', { level: 1, name: title, exact: true })).toBeVisible();
+        const heading = page.getByRole('heading', { level: 1, name: title, exact: true });
+        await expect(heading).toBeVisible();
+        await expect(heading).toBeFocused();
         await expect(link).toHaveAttribute('aria-current', 'page');
     }
     await expect(footer.getByRole('alert')).toBeVisible();

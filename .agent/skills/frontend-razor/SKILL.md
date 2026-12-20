@@ -15,6 +15,14 @@ In Bootstrap 5 forms, default to `.form-floating` for supported fields. Put the 
 
 Follow [UI accessibility rules](../basic-code-review/SKILL.md#ui-accessibility) for all controls.
 
+## Shared UI Patterns
+
+- Start with the nearest layout, partial and rendered example. Keep one owner for repeated markup and styles. Share a partial when semantics and behavior match. Keep page-specific wording and actions near their handlers.
+- Provide one main landmark and primary heading. Keep the skip target unique and focusable. Preserve standalone layouts and their script restrictions. Check full loads and partial navigation for duplicate IDs, stale titles and lost focus.
+- Preserve field prefixes, generated IDs, autocomplete, validation summaries and error associations when extracting controls. Check server errors and client correction. Keep submitted values and secrets within the existing disclosure boundaries.
+- Use the same terms for the same destination. Check active, disabled, collapsed and expanded states. Keep the text alternative available at every breakpoint. Put changing counts in descriptions when the action name stays fixed.
+- Keep behavior hooks independent of style classes. Resolve request state once per render where safe. Keep business rules out of templates and test them at their owner.
+
 ## Layout Hierarchy And HTMX Shells
 
 Let links and forms inherit `hx-boost` from the layout. Override it only when the specific request needs different behavior. For example, check how the application handles successful verification. If it signs the user out and requires a full page load, set `hx-boost="false"` on the verification form.
@@ -61,7 +69,7 @@ Drive sidebar menus, action panels, and tabs via DI-registered or `ViewData`-sup
 - **Action panels** (`SidebarActionCollection`): renders from `Items`. An item can supply `TriggerPartialViewName` for a custom trigger and `RenderCanvas = false` when the layout owns its panel. Keep browser-owned badge counts and visibility in JavaScript rather than server-only `BadgeContentGenerator`.
 - **Bottom settings** (`SidebarSettingsCollection`): fixed footer actions (profile, settings, logout).
 - **Sub-navigation tabs** (`SubNavigationCollection` on `MainContentLayoutOptions.SubNavigation`): preserves item order and supports centered tabs (`justifyContentCenter: true`). Reuse shared tab collections via local accessors (such as `Get.SubNavigation`) and keep page-specific overrides on the PageModel.
-- Preserve slim-mode spacing, active-state indicators, and accessible labels or tooltips when text labels collapse.
+- Preserve slim-mode spacing and active-state indicators. Tooltips supplement accessible names.
 
 ```csharp
 var navigation = new SidebarNavigationCollection([

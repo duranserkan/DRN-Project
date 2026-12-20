@@ -41,9 +41,9 @@ else
         {
             <input asp-for="ChangedEmail" name="changedEmail" type="hidden"/>
         }
-        <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold">Confirm email address</button>
+        <button type="submit" class="@LayoutStyles.IdentityAction">Confirm email address</button>
     </form>
 }
 @section Footer {
-    <a asp-page="@Get.Page.User.Login" class="link-offset-2">Back to login</a>
+    <partial name="_BackToLogin"/>
 }

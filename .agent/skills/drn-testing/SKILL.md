@@ -1,7 +1,7 @@
 ---
 name: drn-testing
 description: "Choose DRN test types under Duran's Testing Technique (DTT), data attributes, contexts, fixtures, and MTP entry points."
-last-updated: 2026-12-15
+last-updated: 2026-12-20
 difficulty: intermediate
 ---
 
@@ -62,7 +62,7 @@ Use `SettingsProvider.Development()` for AppId 0 or `Development<TApp>()` for a 
 - `DrnTestContext` owns its providers. Create applications sequentially in each context. `ApplicationContext` hosts one active factory per application type and routes service calls in memory. Re-creating a type replaces only its instance and routes using current configuration. Failed factory shutdown retries during disposal.
 - `CreateClientAsync<TProgram>()` and `CreateApplicationAndBindDependenciesAsync<TProgram>()` start the default shared PostgreSQL container even with no registered contexts. Use `CreateApplication<TProgram>()` for a factory with application-owned dependency setup.
 - `CreateClientAsync<TProgram>()` defaults to HTTP. Use `https: true` for HTTPS. Explicit `clientOptions` take precedence. Pass `outputHelper`, `clientOptions` and `additionalAddresses` by name when omitting `https`.
-- Start RabbitMQ and Mailpit explicitly. Call `ContainerContext.Mailpit.StartAsync()` before creating the host for an isolated, loopback SMTP inbox. Use `WaitForMessageAsync`, `GetMessagesAsync`, `GetMessageAsync`, and `ClearAsync` on the returned inbox. The Testing README owns port and image configuration.
+- `RabbitMQContext.StartAsync()` shares a broker. Use distinct queue names for independent tests. Call `ContainerContext.Mailpit.StartAsync()` before creating the host for an isolated, loopback SMTP inbox. Use `WaitForMessageAsync`, `GetMessagesAsync`, `GetMessageAsync`, and `ClearAsync` on the returned inbox. The Testing README owns port and image configuration.
 
 ```csharp
 [Theory]
@@ -77,15 +77,22 @@ public async Task Health_endpoint_succeeds(DrnTestContext context, string route)
 
 ### PostgreSQL containers
 
-| Database sharing | Call on `context.ContainerContext` |
+Prefer sharing for default and custom settings. Inspect existing keys, fixtures and parallel callers first. Choose the first safe option.
+
+| Test needs | Call on `context.ContainerContext` |
 |---|---|
-| Default database for the test process | `Postgres.ApplyMigrationsAsync()` |
-| Separate database for one test group | `Postgres.Shared.ApplyMigrationsAsync(key)` |
-| Fresh database for each test | `Postgres.Isolated.ApplyMigrationsAsync()` |
+| Compatible defaults and independently scoped rows | `Postgres.ApplyMigrationsAsync()` |
+| A group with its own data or custom settings | `Postgres.Shared.ApplyMigrationsAsync(key, settings)` (`settings` optional) |
+| Fresh database state on a compatible server | Use the profile's private database helper or `Postgres.Shared.StartAsync(key, settings)` and bind a unique database yourself |
+| Exclusive server state, incompatible one-off settings or per-test teardown | `Postgres.Isolated.ApplyMigrationsAsync(settings)` |
 
-Reuse a stable, nonblank, case-sensitive key per group. Each key keeps one container and its migration history for the test process. A unique key per test leaves every container running until the process exits. Use `Postgres.Isolated` for per-test cleanup.
+Use unique identifiers and scope reads, writes and cleanup to each case. Use a private database for whole-table assertions, migration history changes or one-time grants. `Shared.StartAsync` only starts the server. Verify each context's target before schema changes and migrate private databases separately. Shared migrations run once per context type and key. Reserve a dedicated key for `Shared.EnsureDatabaseAsync<TContext>` without migrations.
 
-For a hosted test, call `CreateApplication<TProgram>()`, await `context.ContainerContext.BindExternalDependenciesAsync(key)`, then call `CreateClient()` on that factory. Discovery collects registrations only. Accessing `Server` or `Services` also starts the host and runs startup checks, so defer both until after binding. `CreateClientAsync<TProgram>()` binds the default database.
+Use a stable, nonblank, case-sensitive key per compatible group. A key per test keeps every container running until process exit. Configure `PostgresContext.PostgresContainerSettings` before default startup. Other keys use fresh defaults unless given settings. The first successful build fixes the settings for that key. Named keys require `Reuse = false`.
+
+Keep `HostPort = 0`, `Reuse = false` and `ContainerName` blank for one automatic retry if Docker assigns a busy port. This works for shared and isolated containers. A shared key is independent of the Docker name.
+
+For hosted tests, `CreateClientAsync<TProgram>()` binds the default database. For custom bindings, call `CreateApplication<TProgram>()`, await `context.ContainerContext.BindExternalDependenciesAsync(key, settings)` or the private database helper, then call `CreateClient()` on that factory. Accessing `Server` or `Services` also starts the host, so defer both until after binding.
 
 ## WebApplicationFactory Entry Points
 

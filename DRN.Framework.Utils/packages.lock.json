@@ -4,9 +4,9 @@
     "net11.0": {
       "Blake3.Native": {
         "type": "Direct",
-        "requested": "[3.0.2, )",
-        "resolved": "3.0.2",
-        "contentHash": "Yq4rCmvgPsjJhB4reD98RwxFWq51BvnSrnNlcFq8aA+6da6atTJTdgAhxN4UqcwpDsa8wBqbgGf/52thhbSEjA=="
+        "requested": "[3.0.4, )",
+        "resolved": "3.0.4",
+        "contentHash": "TqXUosD8E5JK4xCG96BTqsvu+VffKNi2JRbyuueZmoxR/PICwtqK8w90P/xm9WEnhC9iuflIWvS426mbVpj7fw=="
       },
       "Flurl.Http": {
         "type": "Direct",
@@ -227,17 +227,17 @@
     "net11.0/linux-arm64": {
       "Blake3.Native": {
         "type": "Direct",
-        "requested": "[3.0.2, )",
-        "resolved": "3.0.2",
-        "contentHash": "Yq4rCmvgPsjJhB4reD98RwxFWq51BvnSrnNlcFq8aA+6da6atTJTdgAhxN4UqcwpDsa8wBqbgGf/52thhbSEjA=="
+        "requested": "[3.0.4, )",
+        "resolved": "3.0.4",
+        "contentHash": "TqXUosD8E5JK4xCG96BTqsvu+VffKNi2JRbyuueZmoxR/PICwtqK8w90P/xm9WEnhC9iuflIWvS426mbVpj7fw=="
       }
     },
     "net11.0/linux-x64": {
       "Blake3.Native": {
         "type": "Direct",
-        "requested": "[3.0.2, )",
-        "resolved": "3.0.2",
-        "contentHash": "Yq4rCmvgPsjJhB4reD98RwxFWq51BvnSrnNlcFq8aA+6da6atTJTdgAhxN4UqcwpDsa8wBqbgGf/52thhbSEjA=="
+        "requested": "[3.0.4, )",
+        "resolved": "3.0.4",
+        "contentHash": "TqXUosD8E5JK4xCG96BTqsvu+VffKNi2JRbyuueZmoxR/PICwtqK8w90P/xm9WEnhC9iuflIWvS426mbVpj7fw=="
       }
     }
   }

@@ -1,3 +1,4 @@
+using Docker.DotNet;
 using DRN.Framework.Testing.Contexts.Postgres;
 using DRN.Framework.Testing.Contexts.RabbitMQ;
 using Microsoft.EntityFrameworkCore;
@@ -39,6 +40,12 @@ public class ContainerContextPostgresTests
         Func<Task> start = () => context.ContainerContext.Postgres.Shared.StartAsync(key, invalid);
         await start.Should().ThrowAsync<ArgumentException>().WithMessage("*image checksum*");
 
+        // Fail after Docker creates the first container, before it starts or runs migrations.
+        var entry = PostgresSharedContext.GetOrAdd(key, settings);
+        var failed = entry.Container.Value;
+        failed.Created += (_, _) => throw new DockerApiException(HttpStatusCode.InternalServerError,
+            "failed to bind host port 0.0.0.0:55141/tcp: address already in use");
+
         var seedCalls = 0;
         void TrackMigrations(DrnTestContext testContext) =>
             testContext.ServiceCollection.ConfigureDbContext<QAContext>(options => options.UseAsyncSeeding((_, _, _) =>
@@ -60,6 +67,9 @@ public class ContainerContextPostgresTests
 
             shared = containers[0];
             shared.Should().BeSameAs(containers[1]);
+            shared.Should().NotBeSameAs(failed);
+            PostgresSharedContext.GetOrAdd(key).Should().BeSameAs(entry);
+            entry.Container.Value.Should().BeSameAs(shared);
             shared.Should().NotBeSameAs(defaultContainer);
             first.HasOwnedServiceProvider.Should().BeFalse();
             context.HasOwnedServiceProvider.Should().BeFalse();

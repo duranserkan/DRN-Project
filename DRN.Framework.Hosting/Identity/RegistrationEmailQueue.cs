@@ -147,18 +147,27 @@ internal sealed class RegistrationEmailQueue
     private void RecordCallerAdmission(string caller) =>
         _callerAdmissions[caller] = _callerAdmissions.GetValueOrDefault(caller) + 1;
 
-    internal bool TryQueueInitialPasswordCode<TUser>(HttpContext context, string email) where TUser : class =>
-        TryEnqueue<TUser>(context, email, null, null, null, out _, initialPassword: true);
+    internal bool TryQueueInitialPasswordCode<TUser>(HttpContext context, string email) where TUser : class
+    {
+        var key = CreateKey(typeof(TUser), context, email, true, null, null);
+        return TryEnqueue<TUser>(context, email, null, key, out _, initialPassword: true, includeAccountSetup: false);
+    }
 
     internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint? endpoint) where TUser : class =>
         TryEnqueue<TUser>(context, email, endpoint, null, null, out _);
 
     internal bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint? endpoint,
-        string? changeUserId, string? stamp, out bool suppressed, bool initialPassword = false, bool includeAccountSetup = false) where TUser : class
+        string? changeUserId, string? stamp, out bool suppressed, bool includeAccountSetup = false) where TUser : class
+    {
+        var key = CreateKey(typeof(TUser), context, email, endpoint == null, changeUserId, stamp);
+        return TryEnqueue<TUser>(context, email, endpoint, key, out suppressed, initialPassword: false, includeAccountSetup);
+    }
+
+    private bool TryEnqueue<TUser>(HttpContext context, string email, ApiEndpoint? endpoint, RegistrationEmailKey key,
+        out bool suppressed, bool initialPassword, bool includeAccountSetup) where TUser : class
     {
         suppressed = false;
         var origin = context.Request;
-        var key = CreateKey(typeof(TUser), context, email, endpoint == null, changeUserId, stamp);
         var diagnostics = new RegistrationEmailDiagnostics(GetOriginCorrelationId(context), key.ChangeUserId);
         string? suppression;
         lock (_gate)
@@ -188,16 +197,21 @@ internal sealed class RegistrationEmailQueue
                     Diagnostics = diagnostics,
                     IncludeAccountSetup = includeAccountSetup
                 };
-                var queued = reservation?.Slot?.TryEnqueue(request) ?? Requests.TryEnqueue(request);
-                if (!queued) return false;
-                if (caller != null) RecordCallerAdmission(caller);
-                // A canceled delivery retains its own slot until it exits. Release checks ownership by reference.
-                _pending[key] = request;
-                return true;
+                return TryQueueRequest(request, reservation, caller);
             }
         }
         suppressed = true;
         LogAdmission(context, suppression);
+        return true;
+    }
+
+    private bool TryQueueRequest(RegistrationEmailRequest request, IdentityMailReservation? reservation, string? caller)
+    {
+        var queued = reservation?.Slot?.TryEnqueue(request) ?? Requests.TryEnqueue(request);
+        if (!queued) return false;
+        if (caller != null) RecordCallerAdmission(caller);
+        // A canceled delivery retains its own slot until it exits. Release checks ownership by reference.
+        _pending[request.Key] = request;
         return true;
     }
 

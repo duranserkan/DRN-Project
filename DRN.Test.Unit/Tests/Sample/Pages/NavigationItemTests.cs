@@ -16,7 +16,7 @@ public class NavigationItemTests
         Get.SubNavigation.ProfileSubNavigationCollection.Items.Should().Equal(items);
         Get.SubNavigation.DefaultSubNavigationCollection.Items.Single().PageName.Should().Be(Get.Page.Root.Home);
         new SidebarNavigationCollection().Items[0].PageName.Should().Be(Get.Page.Root.Home);
-        new SidebarSettingsCollection().Items.Single(item => item.Title == "My Profile")
+        new SidebarSettingsCollection().Items.Single(item => item.Title == "My profile")
             .PageName.Should().Be(Get.Page.User.Profile.Details);
     }
 

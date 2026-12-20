@@ -44,6 +44,7 @@ function normalize(input: unknown, now: number): DrnNotification | null {
     const id = stringWithinMaxLength(value.id, 100);
     const message = trimAndTruncate(value.message, 2000);
     const title = trimAndTruncate(value.title, 500);
+    const clientErrorId = stringWithinMaxLength(value.clientErrorId, 32);
     if (
         !id ||
         (!message && !title) ||
@@ -68,10 +69,8 @@ function normalize(input: unknown, now: number): DrnNotification | null {
                 ? value.status
                 : 0,
         requestId: stringWithinMaxLength(value.requestId, 200),
-        clientErrorId: stringWithinMaxLength(value.clientErrorId, 32),
-        clientErrorDetails: stringWithinMaxLength(value.clientErrorId, 32)
-            ? trimAndTruncate(value.clientErrorDetails, 4000)
-            : '',
+        clientErrorId,
+        clientErrorDetails: clientErrorId ? trimAndTruncate(value.clientErrorDetails, 4000) : '',
         sourceId: stringWithinMaxLength(value.sourceId, 200),
         operation: trimAndTruncate(value.operation, 200),
         target: trimAndTruncate(value.target, 200),
@@ -102,7 +101,7 @@ export function createNotificationStore({
     let entries: DrnNotification[] = [];
     let context: Owner | null = null;
     let suspended = false;
-    let lastRaw: string | null | undefined = null;
+    let lastRaw: string | null = null;
     let persisted: DrnNotification[] = [];
     let generation = 0;
     let pending = 0;
@@ -312,14 +311,9 @@ export function createNotificationStore({
         try {
             // An unidentified authenticated user must not retain or restore any account's history.
             if (!owner && !locks) storage()?.removeItem(storageKey());
-            const raw = owner ? storage()?.getItem(storageKey()) : null;
-            lastRaw = raw;
-            if (raw && encoder.encode(raw).length <= maxBytes) {
-                const saved = JSON.parse(raw);
-                if (saved?.version === 1 && saved.owner === owner && Array.isArray(saved.entries)) {
-                    entries = savedEntries(saved);
-                }
-            }
+            lastRaw = owner ? (storage()?.getItem(storageKey()) ?? null) : null;
+            const saved = decode(lastRaw);
+            if (saved?.owner === owner) entries = savedEntries(saved);
         } catch {
             /* Invalid or unavailable history is replaced with an empty cache. */
         }
@@ -421,7 +415,11 @@ export function createNotificationStore({
         },
         clear() {
             readShared();
-            return dismiss(entries.map((entry) => entry.id));
+            if (suspended) return [];
+            const removed = entries;
+            entries = [];
+            pruneSaveAndNotify();
+            return removed.map((entry) => ({ ...entry }));
         },
         forget() {
             readShared();

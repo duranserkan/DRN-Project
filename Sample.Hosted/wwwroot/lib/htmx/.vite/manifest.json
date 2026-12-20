@@ -1,10 +1,10 @@
 {
   "buildwww/lib/htmx/htmxBundle.ts": {
-    "file": "htmxBundle.jyAKdQk_hQR8JemD.js",
+    "file": "htmxBundle.Dm9qxvYZ_aA-5CMc.js",
     "name": "htmxBundle",
     "src": "buildwww/lib/htmx/htmxBundle.ts",
     "isEntry": true,
-    "hash": "+nLnOAb9nxVRdIVBhf+kWdvZj/xuHevZp9ejZWPpfEY=",
+    "hash": "lrh1BFho8btxX7j2oe0pQDU9HHL28abkYgSNP1k1lns=",
     "brotliOnly": true
   }
 }

@@ -33,6 +33,7 @@ difficulty: basic
 | Add unit tests | repository testing profile -> `test-unit` |
 | Add API or DB integration tests | repository testing profile -> `test-integration` |
 | Run benchmarks or load tests | `test-performance` |
+| UI consistency, UX, accessibility or frontend tests | [UI checks](../basic-code-review/SKILL.md#ui-accessibility) and [frontend loader](../../workflows/load-skills-frontend.md) |
 | Add Razor UI, layouts, navigation, or accessors | `frontend-razor` |
 | Add DRN buildwww package | repository frontend profile -> `drn-buildwww-packages` when DRN `buildwww` applies |
 | Modify DRN Vite, TypeScript, or buildwww tests | `drn-buildwww-vite` when DRN `buildwww` applies |
@@ -57,7 +58,8 @@ Use broad portable keywords. Apply the profile-scoped terms below only for the m
 | architecture / ddd | `overview-ddd-architecture` |
 | ci / github-actions / deployment | `overview-github-actions` |
 | documentation / readme / release-notes / mermaid | `basic-documentation`, `basic-documentation-diagrams`, `/documentation` |
-| frontend / razor / razor-ui / accessors | `frontend-razor` |
+| frontend / UX / accessibility / a11y | `basic-code-review` and matching frontend skills |
+| razor / razor-ui / accessors | `frontend-razor` |
 | git / branch / commit / pr / release-tag | `basic-git-conventions` |
 | goal / goal-mode / workflow-routing | `/goal`, profile/custom route overlays, `basic-agentic-development` |
 | repository / navigation | `overview-repository-structure` |

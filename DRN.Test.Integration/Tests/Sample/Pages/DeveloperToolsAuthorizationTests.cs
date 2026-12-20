@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using System.Xml.Linq;
 using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler.Utils.Models;
@@ -41,6 +42,25 @@ public class DeveloperToolsAuthorizationTests
     public Task Preview_Endpoints_And_Navigation_Should_Require_Both_Host_And_Built_In_Access(
         DrnTestContext context, string grant, string scheme)
         => VerifyDeveloperToolsAsync(context, "Development", "/gateway", grant, true, true, scheme);
+
+    private static void AssertDevelopmentStatus(string html, string environment)
+    {
+        var index = html.IndexOf("id=\"ActionBarBadgeList\"", StringComparison.Ordinal);
+        var start = html.LastIndexOf("<ul ", index, StringComparison.Ordinal);
+        var end = html.IndexOf("</ul>", index, StringComparison.Ordinal);
+        var list = XElement.Parse(html[start..(end + "</ul>".Length)]);
+        list.Elements("li").Select(item => (string?)item.Attribute("data-bs-title"))
+            .Should().Contain($"{environment} environment");
+        foreach (var item in list.Elements("li"))
+        {
+            item.Attribute("data-bs-toggle")!.Value.Should().Be("tooltip");
+            item.Attribute("title").Should().BeNull();
+            var button = item.Elements("button").Single();
+            button.Attribute("title").Should().BeNull();
+            var label = button.Attribute("aria-label")!.Value;
+            label.Should().NotBeNullOrWhiteSpace().And.Be(item.Attribute("data-bs-title")!.Value);
+        }
+    }
 
     private static async Task VerifyDeveloperToolsAsync(DrnTestContext context, string environment, string pathBase,
         string? grant, bool swaggerAllowed, bool testPagesAllowed, string? previewScheme = null)
@@ -166,8 +186,10 @@ public class DeveloperToolsAuthorizationTests
             .And.NotContain("hx-post=\"~/");
         html.Contains($"href=\"{pathBase}{Get.Page.Root.Swagger}\"").Should().Be(swaggerAllowed);
         html.Contains($"href=\"{pathBase}{Get.Page.Test.DeveloperView}\"").Should().Be(previewAllowed);
+        html.Contains("id=\"ActionBarBadgeList\"").Should().Be(testPagesAllowed);
         if (testPagesAllowed)
         {
+            AssertDevelopmentStatus(html, environment);
             html.Should().Contain($"hx-post=\"{pathBase}{Get.Page.Test.Htmx}?handler=Auto\"");
             const string menuLabel = "aria-labelledby=\"navbarTestPages\"";
             var menuStart = html.IndexOf(menuLabel, StringComparison.Ordinal);

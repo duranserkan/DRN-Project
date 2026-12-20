@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Identity;
@@ -61,10 +62,15 @@ public class LoginLogoutPageTests
 
         using var profile = await client.GetAsync(challengeResponse.Headers.Location);
         profile.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await profile.Content.ReadAsStringAsync()).Should()
+        var html = await profile.Content.ReadAsStringAsync();
+        html.Should()
             .Contain(credentials.EmailAddress)
+            .And.Contain("aria-controls=\"account-menu\"", Exactly.Once())
+            .And.Contain("aria-controls=\"navbarNav\"", Exactly.Once())
             .And.Contain($"href=\"{Get.Page.User.Logout}\"")
             .And.NotContain($"href=\"{Get.Page.User.Login}\"");
+        AssertActionPanel(html, "Messages", "9+", "unread messages");
+        AssertActionPanel(html, "Support", "1", "unread support response");
 
         using var logoutPage = await client.GetAsync(Get.Page.User.Logout);
         logoutPage.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -97,5 +103,38 @@ public class LoginLogoutPageTests
         using var anonymousLogout = await client.GetAsync(Get.Page.User.Logout);
         anonymousLogout.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         anonymousLogout.Headers.Location!.OriginalString.Should().Be(Get.Page.Root.Root);
+    }
+
+    private static void AssertActionPanel(string html, string title, string count, string description)
+    {
+        var button = ReadElement(html, "button", $"aria-label=\"{title}\"");
+        var badgeId = button.Attribute("aria-describedby")!.Value;
+        html.Should().Contain($"id=\"{badgeId}\"", Exactly.Once());
+        var badge = button.Descendants("span").Single(span => (string?)span.Attribute("id") == badgeId);
+        badge.Elements("span").Select(span => span.Value).Should().Equal(count, description);
+        badge.Elements("span").First().Attribute("data-actionbar-count").Should().NotBeNull();
+
+        var panelId = button.Attribute("aria-controls")!.Value;
+        button.Attribute("data-bs-target")!.Value.Should().Be($"#{panelId}");
+        var panel = ReadElement(html, "div", $"id=\"{panelId}\"", openingTagOnly: true);
+        var headingId = panel.Attribute("aria-labelledby")!.Value;
+        var heading = ReadElement(html, "h2", $"id=\"{headingId}\"");
+        heading.Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .Should().Equal($"{title} {count} {description}".Split(' '));
+    }
+
+    private static XElement ReadElement(string html, string tag, string attribute, bool openingTagOnly = false)
+    {
+        html.Should().Contain(attribute, Exactly.Once());
+        var index = html.IndexOf(attribute, StringComparison.Ordinal);
+        var start = html.LastIndexOf($"<{tag} ", index, StringComparison.Ordinal);
+        var endTag = openingTagOnly ? ">" : $"</{tag}>";
+        var end = html.IndexOf(endTag, index, StringComparison.Ordinal);
+        start.Should().BeGreaterThanOrEqualTo(0);
+        end.Should().BeGreaterThan(index);
+        // Expand the minimized HTML data attribute for the XML fragment reader.
+        var fragment = html[start..(end + endTag.Length)]
+            .Replace(" data-actionbar-count ", " data-actionbar-count=\"\" ", StringComparison.Ordinal);
+        return XElement.Parse(openingTagOnly ? $"{fragment}</{tag}>" : fragment, LoadOptions.PreserveWhitespace);
     }
 }

@@ -10,6 +10,7 @@
     {
         @* Keep the same text line as the action sidebar when labels are hidden. *@
         <span aria-hidden="true"><i class="bi @icon fs-5"></i></span>
+        <span class="visually-hidden @(isSlim ? null : "d-md-none")">@title</span>
         if (!isSlim)
         {
             <span class="d-none d-md-inline">@title</span>
@@ -17,7 +18,7 @@
     }
 }
 
-<aside id="account-menu" class="collapse d-md-flex flex-shrink-0 bg-body-tertiary" aria-label="Main menu" data-js-sidebar-tooltips>
+<aside id="account-menu" class="collapse d-md-flex flex-shrink-0 bg-body-tertiary" aria-label="Main menu">
     <div class="d-flex flex-md-column p-1 gap-1">
         <nav class="flex-grow-1 overflow-auto" aria-label="Main navigation">
             <ul class="nav nav-pills flex-nowrap flex-md-column mt-1 border-bottom">
@@ -29,19 +30,19 @@
                         data-bs-toggle="tooltip" data-bs-title="@navItem.Title" data-bs-placement="right" data-bs-custom-class="@tooltipClass">
                         @if (navItem.PageName is { } pageName)
                         {
-                            <a asp-page="@pageName" class="@linkClass" aria-label="@navItem.Title">
+                            <a asp-page="@pageName" class="@linkClass">
                                 @{ RenderItem(navItem.Icon, navItem.Title); }
                             </a>
                         }
                         else if (isDisabled)
                         {
-                            <button type="button" class="@itemClass" disabled aria-label="@navItem.Title">
+                            <button type="button" class="@itemClass" disabled>
                                 @{ RenderItem(navItem.Icon, navItem.Title); }
                             </button>
                         }
                         else
                         {
-                            <a href="@navItem.Href" class="@linkClass" aria-label="@navItem.Title">
+                            <a href="@navItem.Href" class="@linkClass">
                                 @{ RenderItem(navItem.Icon, navItem.Title); }
                             </a>
                         }
@@ -52,7 +53,7 @@
         <nav id="SidebarSettings" class="nav nav-pills dropup" aria-label="Sidebar settings"
              data-bs-toggle="tooltip" data-bs-title="Settings" data-bs-placement="right" data-bs-custom-class="@tooltipClass">
             <button type="button" id="SidebarSettingsToggle" class="@linkClass @(isSlim ? null : "dropdown-toggle")"
-                    data-bs-toggle="dropdown" aria-expanded="false" aria-label="Toggle sidebar settings">
+                    data-bs-toggle="dropdown" aria-expanded="false">
                 @{ RenderItem("bi-gear", "Settings"); }
             </button>
             <ul class="dropdown-menu shadow-sm" aria-labelledby="SidebarSettingsToggle">

@@ -8,10 +8,11 @@
     ViewData[Get.ViewDataKeys.Title] = layoutOptions.Title;
 }
 
-<a href="#page-title" class="visually-hidden-focusable position-absolute m-2 px-3 py-2 rounded bg-body z-3">Skip to main content</a>
+<a href="#page-title" class="@LayoutStyles.SkipLink">Skip to main content</a>
 <partial name="_Navbar"/>
 
-<div class="container-xxl d-flex flex-column flex-md-row flex-grow-1 p-0 overflow-hidden bg-body bg-gradient">
+<div class="container-xxl d-flex flex-column flex-md-row flex-grow-1 p-0 overflow-hidden bg-body bg-gradient"
+     data-js-sidebar-tooltips="@(showAccountNavigation ? "true" : null)">
     @if (showAccountNavigation)
     {
         <partial name="_Sidebar"/>
@@ -43,7 +44,7 @@
                             <div class="card bg-light-subtle shadow-sm @(layoutOptions.ShouldExpandCard ? "flex-grow-1" : "")">
                                 @if (layoutOptions.HasTitle)
                                 {
-                                    <h1 id="page-title" tabindex="-1" class="card-header h-auto py-2 fw-semibold text-break @(Get.Claim.Profile.SlimUi ? "h4" : "h3")">@layoutOptions.Title</h1>
+                                    <h1 id="page-title" tabindex="-1" class="card-header py-2 fw-semibold text-break @(Get.Claim.Profile.SlimUi ? "h4" : "h3")">@layoutOptions.Title</h1>
                                 }
                                 @if (layoutOptions.Type == MainContentType.CardBody)
                                 {

@@ -21,10 +21,6 @@ declare global {
     }
 }
 
-function syncHistory() {
-    DRN.Notifications.sync();
-}
-
 function isValidationFragment(xhr: XMLHttpRequest, contentType: string) {
     return xhr.status === 422 && contentType === 'text/html' && xhr.getResponseHeader('X-DRN-Validation') === 'true';
 }
@@ -174,14 +170,10 @@ export function installNotificationEvents(panel: typeof notificationPanel) {
 
     function refreshState() {
         configure();
-        syncHistory();
+        // The panel subscribes to sync and to each imported status.
+        DRN.Notifications.sync();
         if (currentContext) importStatusMessages(document, DRN.Notifications);
         ensureResources();
-    }
-
-    function refresh() {
-        refreshState();
-        panel.refresh();
     }
 
     function start() {
@@ -190,8 +182,8 @@ export function installNotificationEvents(panel: typeof notificationPanel) {
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
     else start();
-    document.addEventListener('htmx:load', refresh);
-    window.addEventListener('pageshow', refresh);
+    document.addEventListener('htmx:load', refreshState);
+    window.addEventListener('pageshow', refreshState);
     DRN.Notifications.subscribe(() => {
         const active = DRN.Notifications.isActive();
         const becameInactive = observedActive && !active;
@@ -204,7 +196,7 @@ export function installNotificationEvents(panel: typeof notificationPanel) {
     });
     window.addEventListener('storage', (event) => {
         if (currentContext && (event.key === null || event.key === `drn.notifications.v1:${currentContext.app}`))
-            syncHistory();
+            DRN.Notifications.sync();
     });
     window.addEventListener('pagehide', () => {
         channel?.close();

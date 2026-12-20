@@ -16,7 +16,7 @@ public class SampleIdentityStoreTests
     public async Task Registration_Should_Reject_Email_As_Id_And_Keep_The_Guid_For_Email_Lookups(DrnTestContext context)
     {
         context.ServiceCollection.AddSampleInfraServices();
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await context.ContainerContext.Postgres.Shared.ApplyMigrationsAsync(nameof(SampleIdentityContext));
         using var scope = context.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
         var email = CredentialsProvider.GenerateCredentials().EmailAddress;
@@ -41,7 +41,7 @@ public class SampleIdentityStoreTests
     public async Task Store_Should_Reject_Duplicate_Normalized_Email_Even_With_A_Different_UserName(DrnTestContext context)
     {
         context.ServiceCollection.AddSampleInfraServices();
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await context.ContainerContext.Postgres.Shared.ApplyMigrationsAsync(nameof(SampleIdentityContext));
         using var scope = context.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
         var store = scope.ServiceProvider.GetRequiredService<IUserStore<SampleUser>>();
@@ -65,7 +65,7 @@ public class SampleIdentityStoreTests
     public async Task Concurrent_Redemption_Should_Consume_One_Recovery_Code_Exactly_Once(DrnTestContext context)
     {
         context.ServiceCollection.AddSampleInfraServices();
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await context.ContainerContext.Postgres.Shared.ApplyMigrationsAsync(nameof(SampleIdentityContext));
         using var first = context.CreateScope();
         using var second = context.CreateScope();
         var users = first.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
@@ -90,7 +90,7 @@ public class SampleIdentityStoreTests
     public async Task Only_Protected_Recovery_Codes_Should_Be_Usable(DrnTestContext context, bool injectPlaintext)
     {
         context.ServiceCollection.AddSampleInfraServices();
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await context.ContainerContext.Postgres.Shared.ApplyMigrationsAsync(nameof(SampleIdentityContext));
         using var scope = context.CreateScope();
         scope.ServiceProvider.GetRequiredService<IUserStore<SampleUser>>()
             .Should().BeOfType<DrnProtectedUserStore<SampleUser, IdentityRole, SampleIdentityContext, string>>();
@@ -147,7 +147,7 @@ public class SampleIdentityStoreTests
     public async Task Unprotected_Key_Should_Reject_Read_And_Allow_Explicit_Reset_With_Replay_Marker(DrnTestContext context)
     {
         context.ServiceCollection.AddSampleInfraServices();
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await context.ContainerContext.Postgres.Shared.ApplyMigrationsAsync(nameof(SampleIdentityContext));
         string userId;
         const string legacyKey = "LEGACYPLAINTEXTKEY1234567890ABCD";
 

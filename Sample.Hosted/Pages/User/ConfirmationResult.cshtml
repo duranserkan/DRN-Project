@@ -28,7 +28,7 @@
 }
 else if (showResend)
 {
-    <a class="btn btn-primary w-100 py-2 fw-semibold" asp-page="@Get.Page.User.ResendConfirmationEmail">Resend confirmation email</a>
+    <a class="@LayoutStyles.IdentityAction" asp-page="@Get.Page.User.ResendConfirmationEmail">Resend confirmation email</a>
 }
 @section Footer {
     <a class="fw-semibold link-offset-2" asp-page="@Get.Page.User.Login">Log in</a>

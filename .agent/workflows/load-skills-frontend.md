@@ -1,25 +1,32 @@
 ---
-description: Load DRN buildwww and Razor frontend development skills
+description: Select frontend skills for UI consistency, accessibility, implementation and tests.
 ---
 
 # Frontend Skill Loader
 
-Prerequisite: read `.agent/repository-profile.md` and select only the matching DRN buildwww and/or Razor skill subset. When selecting any `drn-buildwww-*` skill, read `overview-drn-framework` first.
+Read the repository profile and [UI checks](../skills/basic-code-review/SKILL.md#ui-accessibility). Identify the owning layout or component, related screens, style sources and tests. For app-wide work, map distinct shells, roles and interaction states before selecting examples.
 
-Read the selected skills in this order:
+Select only the sections that match the repository and task. Use the profile's frontend guide for project-specific conventions.
 
-For DRN buildwww:
+## Capability check
+
+Before writing or extending browser code, state the required interaction and show where existing behavior falls short. Check removal, semantic HTML and browser APIs, CSS and utilities, bundled component defaults and attributes, navigation or swap features, repository patterns, then installed dependency APIs. Verify actual versions, shipped components, browser support and consumers. Cite source or a reproducible case for each remaining gap.
+
+Keep only the missing behavior. Compare listeners, state, DOM scans and shipped code before and after. Remove stale hooks and imports. Preserve security, keyboard and touch access, dismissal, reflow and cleanup across repeated navigation. Distinguish source size from measured bundle or runtime results. Apply the same check during review.
+
+## DRN buildwww
+
+Only when declared by the profile or requested, read `overview-drn-framework` first, then the relevant skills below.
 
 For changes to frontend code, tests, fixtures, or tooling configuration, apply the [source language policy](../skills/drn-buildwww-vite/SKILL.md#source-language) and verify the justification for any JavaScript exception.
 
 For stylesheet changes, follow the [stylesheet conventions](../skills/drn-buildwww-vite/SKILL.md#stylesheet-conventions) for the affected bundle.
 
-1. Read prerequisite: `.agent/skills/overview-drn-framework/SKILL.md`
-2. Read relevant file: `.agent/skills/drn-buildwww-libraries/SKILL.md`
-3. Read relevant file: `.agent/skills/drn-buildwww-packages/SKILL.md`
-4. Read relevant file: `.agent/skills/drn-buildwww-vite/SKILL.md`
-5. Read relevant file: `.agent/skills/drn-buildwww-react/SKILL.md`
+1. [Libraries and lifecycle](../skills/drn-buildwww-libraries/SKILL.md)
+2. [Package changes](../skills/drn-buildwww-packages/SKILL.md)
+3. [Builds and frontend tests](../skills/drn-buildwww-vite/SKILL.md)
+4. [React islands](../skills/drn-buildwww-react/SKILL.md)
 
-For Razor:
+## Razor
 
-1. Read file: `.agent/skills/frontend-razor/SKILL.md`
+Read [Razor UI patterns](../skills/frontend-razor/SKILL.md#shared-ui-patterns) for layouts, forms, navigation and partial rendering.

@@ -20,7 +20,7 @@ export function installActionbarEvents() {
         const marker = document.querySelector<HTMLElement>('[data-notification-context]');
         const app = marker?.dataset.notificationApp;
         const nextOwner = marker?.dataset.notificationOwner;
-        if (!app || !nextOwner) return false;
+        if (!app || !nextOwner) return;
         const nextKey = JSON.stringify([app, nextOwner]);
         if (nextKey !== contextKey) {
             contextKey = nextKey;
@@ -31,7 +31,8 @@ export function installActionbarEvents() {
             unsaved = new Map<string, string>();
         }
         restoreLegacyAttendance();
-        for (const control of document.querySelectorAll<HTMLElement>(selector)) {
+        const controls = document.querySelectorAll<HTMLElement>(selector);
+        for (const control of controls) {
             const target = control.dataset.bsTarget;
             if (!target) continue;
             try {
@@ -42,7 +43,7 @@ export function installActionbarEvents() {
             }
             if (unsaved.has(target)) attended.set(target, unsaved.get(target)!);
         }
-        return true;
+        return controls;
     }
 
     function restoreLegacyAttendance() {
@@ -77,8 +78,9 @@ export function installActionbarEvents() {
     }
 
     function refresh() {
-        if (!configure()) return;
-        for (const control of document.querySelectorAll<HTMLElement>(selector)) {
+        const controls = configure();
+        if (!controls) return;
+        for (const control of controls) {
             const current = version(control);
             control.classList.toggle(
                 'text-bg-warning',
@@ -89,8 +91,10 @@ export function installActionbarEvents() {
 
     document.addEventListener('shown.bs.offcanvas', (event) => {
         const panelId = (event.target as Element | null)?.id;
-        if (!panelId || !configure()) return;
-        for (const control of document.querySelectorAll<HTMLElement>(selector)) {
+        if (!panelId) return;
+        const controls = configure();
+        if (!controls) return;
+        for (const control of controls) {
             if (control.dataset.bsTarget !== `#${panelId}`) continue;
             const current = version(control);
             attended.set(control.dataset.bsTarget, current);

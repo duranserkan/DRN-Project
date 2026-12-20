@@ -20,17 +20,13 @@ Use the [RSJS](https://github.com/rstacruz/rsjs) pattern: declarative HTML hooks
 - Store owned resources on `options.disposable` (or a composite disposable). Default unregister calls `dispose()` and `destroy()` when present. Custom unregister must clear timers and listeners before calling `DRN.Onmount.unregister.call(this, options)`.
 - Keep mutable state per mounted element. Preserve the body-swap guard so callbacks never create portals while HTMX removes old body children.
 - Idempotency prevents duplicate registration, not script downloads. Existing registrations persist until a full page reload.
+- Registrations made during parsing share one readiness listener. Later registrations poll their selector outside body swaps. Postload polls all registrations on `htmx:load` for cleanup and retries.
 
 ### Behavior Modules
 
 Group modules under `buildwww/app/ts/behaviors/<domain>/` and pass server data through encoded Razor `data-*` attributes (never raw HTML). Keep inline scripts strictly to explicit nonce-test fixtures or early bootstrap configuration. See [entry points](../drn-buildwww-vite/SKILL.md#entry-points) and [React Razor integration](../drn-buildwww-react/SKILL.md#razor-page-integration).
 
-```typescript
-// behaviors/layout/tooltip.ts
-DRN.Onmount.register('[data-bs-toggle="tooltip"]', function (options) {
-    options.disposable = new bootstrap.Tooltip(this, { animation: false });
-});
-```
+Use the [capability check](../../workflows/load-skills-frontend.md#capability-check) for new behaviors. For example, check the existing tooltip registration before instantiating Bootstrap. Use its default hover and focus triggers. Check pointer travel onto the label, Escape and overlay conflicts separately. Keep disclosures with keyboard or touch activation distinct from short labels.
 
 ## Application JavaScript Utilities
 

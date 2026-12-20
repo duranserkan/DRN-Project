@@ -1,6 +1,10 @@
+using System.Net;
+using Docker.DotNet;
+using DotNet.Testcontainers.Containers;
 using DRN.Framework.Testing.Contexts.Mailpit;
 using DRN.Framework.Testing.Contexts.Postgres;
 using DRN.Framework.Testing.Contexts.RabbitMQ;
+using NSubstitute.Extensions;
 
 namespace DRN.Test.Unit.Tests.Framework.Testing.Contexts;
 
@@ -10,11 +14,13 @@ public sealed class ContainerDefaultsCollection;
 [Collection<ContainerDefaultsCollection>]
 public class ContainerSettingsTests
 {
+    private const string PortConflict = "failed to bind host port 0.0.0.0:55141/tcp: address already in use";
+
     [Fact]
     public void Mailpit_Should_Pin_The_Default_Image_And_Leave_Test_Ports_Unassigned()
     {
         var settings = new MailpitContainerSettings();
-        settings.GetImageTag().Should().Be("axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d");
+        settings.GetImageTag().Should().Be("axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721");
         settings.SmtpHostPort.Should().Be(0);
         settings.WebHostPort.Should().Be(0);
 
@@ -96,27 +102,127 @@ public class ContainerSettingsTests
         new MailpitContainerSettings { Digest = custom }.GetImageTag().Should().Be($"{tag}@{custom}");
     }
 
-    [Theory]
-    [DataInlineUnit(0, false, "", true)]
-    [DataInlineUnit(5432, false, "", false)]
-    [DataInlineUnit(0, true, "", false)]
-    [DataInlineUnit(0, false, "named", false)]
-    public void Postgres_Should_Only_Retry_Port_Conflicts_For_Unnamed_Disposable_Containers_With_Assigned_Ports(
-        int port, bool reuse, string name, bool retry)
+    [Fact]
+    public async Task Shared_Postgres_Should_Return_One_Replacement_To_Concurrent_Callers_After_A_Port_Conflict()
     {
-        var settings = new PostgresContainerSettings { HostPort = port, Reuse = reuse, ContainerName = name };
-        const string conflict = "failed to bind host port 0.0.0.0:55141/tcp: address already in use";
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failed = Substitute.For<IContainer>();
+        failed.StartAsync().Returns(pending.Task);
+        var replacement = Substitute.For<IContainer>();
+        var started = default(DateTime);
+        replacement.StartedTime.Returns(_ => started);
+        replacement.StartAsync().Returns(_ =>
+        {
+            started = DateTime.UnixEpoch;
+            return Task.CompletedTask;
+        });
 
-        PostgresContextIsolated.CanRetryPortBinding(settings, conflict).Should().Be(retry);
+        var settings = new PostgresContainerSettings { Database = "shared_qa" };
+        var builds = new List<PostgresContainerSettings>();
+        var startup = new PostgresSharedContext.SharedStartup<IContainer>("orders", settings, options =>
+        {
+            builds.Add(options);
+            return builds.Count == 1 ? failed : replacement;
+        });
+        var original = startup.Container;
+        var first = startup.StartAsync();
+        var waiter = startup.StartAsync();
+        settings.ContainerName = "changed";
+        pending.SetException(new DockerApiException(HttpStatusCode.InternalServerError, PortConflict));
+
+        var containers = await Task.WhenAll(first, waiter).WaitAsync(TimeSpan.FromSeconds(5));
+        containers[0].Should().BeSameAs(replacement);
+        containers[1].Should().BeSameAs(replacement);
+        startup.Container.Should().NotBeSameAs(original);
+        startup.Container.Value.Should().BeSameAs(replacement);
+        (await startup.StartAsync()).Should().BeSameAs(replacement);
+        builds.Should().HaveCount(2).And.OnlyContain(options => options.Database == "shared_qa" && !options.HasContainerName);
+        await failed.Received(1).StartAsync();
+        await failed.Received(1).DisposeAsync();
+        await replacement.Received(1).StartAsync();
+        await replacement.DidNotReceive().DisposeAsync();
     }
 
     [Theory]
-    [DataInlineUnit("failed to bind host port 0.0.0.0:55141/tcp: permission denied")]
-    [DataInlineUnit("container socket: address already in use")]
-    [DataInlineUnit("failed to set up container networking")]
-    public void Postgres_Should_Propagate_Other_Network_Failures(string response)
+    [DataInlineUnit(0, false, "", PortConflict, true)]
+    [DataInlineUnit(5432, false, "", PortConflict, false)]
+    [DataInlineUnit(0, true, "", PortConflict, false)]
+    [DataInlineUnit(0, false, "named", PortConflict, false)]
+    [DataInlineUnit(0, false, "", "failed to bind host port 0.0.0.0:55141/tcp: permission denied", false)]
+    [DataInlineUnit(0, false, "", "container socket: address already in use", false)]
+    [DataInlineUnit(0, false, "", "failed to set up container networking", false)]
+    public async Task Shared_Postgres_Should_Retry_Only_Eligible_Bind_Conflicts_And_Stop_After_One_Retry(
+        int port, bool reuse, string name, string response, bool retry)
     {
-        PostgresContextIsolated.CanRetryPortBinding(new PostgresContainerSettings(), response).Should().BeFalse();
+        var settings = new PostgresContainerSettings { HostPort = port, Reuse = reuse, ContainerName = name };
+        var conflict = new DockerApiException(HttpStatusCode.InternalServerError, response);
+        var repeated = new DockerApiException(HttpStatusCode.InternalServerError, PortConflict);
+        var first = Substitute.For<IContainer>();
+        var second = Substitute.For<IContainer>();
+        first.StartAsync().Returns(_ => Task.FromException(conflict));
+        second.StartAsync().Returns(_ => Task.FromException(repeated));
+        var attempts = new Queue<IContainer>([first, second]);
+        var startup = new PostgresSharedContext.SharedStartup<IContainer>(PostgresSharedContext.DefaultKey, settings, _ => attempts.Dequeue());
+
+        var start = () => startup.StartAsync();
+        var failure = await start.Should().ThrowExactlyAsync<DockerApiException>();
+
+        failure.Which.Should().BeSameAs(retry ? repeated : conflict);
+        await first.Received(1).StartAsync();
+        await first.Received(retry ? 1 : 0).DisposeAsync();
+        await second.Received(retry ? 1 : 0).StartAsync();
+        await second.Received(retry ? 1 : 0).DisposeAsync();
+        startup.Container.IsValueCreated.Should().Be(!retry);
+    }
+
+    [Fact]
+    public async Task Shared_Postgres_Should_Preserve_Both_Errors_And_Replace_The_Container_When_Cleanup_Fails()
+    {
+        var conflict = new DockerApiException(HttpStatusCode.InternalServerError, PortConflict);
+        var cleanup = new InvalidOperationException("Cleanup failed");
+        var failed = Substitute.For<IContainer>();
+        failed.StartAsync().Returns(Task.FromException(conflict));
+        failed.ReturnsForAll<ValueTask>(_ => ValueTask.FromException(cleanup));
+        var replacement = Substitute.For<IContainer>();
+        var attempts = new Queue<IContainer>([failed, replacement]);
+        var startup = new PostgresSharedContext.SharedStartup<IContainer>("orders", null, _ => attempts.Dequeue());
+
+        var start = () => startup.StartAsync();
+        var failure = await start.Should().ThrowExactlyAsync<AggregateException>();
+
+        failure.Which.InnerExceptions.Should().Equal(conflict, cleanup);
+        (await startup.StartAsync().WaitAsync(TimeSpan.FromSeconds(5))).Should().BeSameAs(replacement);
+        await replacement.Received(1).StartAsync();
+    }
+
+    [Fact]
+    public async Task Shared_Postgres_Should_Keep_The_Default_Settings_Selected_At_First_Build_On_Retry()
+    {
+        var original = PostgresContext.PostgresContainerSettings;
+        try
+        {
+            var failed = Substitute.For<IContainer>();
+            failed.StartAsync().Returns(_ => Task.FromException(new DockerApiException(HttpStatusCode.InternalServerError, PortConflict)));
+            var replacement = Substitute.For<IContainer>();
+            var builds = new List<PostgresContainerSettings>();
+            var startup = new PostgresSharedContext.SharedStartup<IContainer>(PostgresSharedContext.DefaultKey, null, options =>
+            {
+                builds.Add(options);
+                return builds.Count == 1 ? failed : replacement;
+            });
+
+            PostgresContext.PostgresContainerSettings = new() { Database = "first_build" };
+            startup.Container.Value.Should().BeSameAs(failed);
+            PostgresContext.PostgresContainerSettings.ContainerName = "changed";
+            PostgresContext.PostgresContainerSettings = new() { HostPort = 5432 };
+
+            (await startup.StartAsync()).Should().BeSameAs(replacement);
+            builds.Should().HaveCount(2).And.OnlyContain(options => options.Database == "first_build" && !options.HasContainerName);
+        }
+        finally
+        {
+            PostgresContext.PostgresContainerSettings = original;
+        }
     }
 
     [Fact]

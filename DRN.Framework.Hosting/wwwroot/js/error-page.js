@@ -41,13 +41,8 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
             button.setAttribute("aria-expanded", String(expanded));
             return;
         }
-        const id = button.getAttribute("aria-controls");
-        const target = id && document.getElementById(id);
-        if (!target) return;
-        if (button.matches("#header button")) selectPage(button, target);
-        else if (button.matches(".showRawException")) {
-            target.hidden = !target.hidden;
-            button.setAttribute("aria-expanded", String(!target.hidden));
-        }
+        if (!button.matches("#header button")) return;
+        const target = document.getElementById(button.getAttribute("aria-controls"));
+        if (target) selectPage(button, target);
     });
 })(window.document);

@@ -43,18 +43,24 @@ test('keyboard activation switches panels and toggles raw exception details', as
             <li><button type="button" aria-controls="logpage" aria-pressed="false">Logs</button></li>
         </ul>
         <div id="stackpage" class="page">
-            <button type="button" class="showRawException"
-                    aria-controls="exceptionDetail0" aria-expanded="false">Show exception details</button>
-            <div id="exceptionDetail0" class="rawExceptionDetails" hidden><pre>Raw stack trace</pre></div>
+            <details class="rawExceptionBlock">
+                <summary>Show exception details</summary>
+                <pre class="rawExceptionStackTrace">Raw stack trace</pre>
+            </details>
         </div>
         <div id="logpage" class="page" hidden>Request logs</div>`);
     await page.addStyleTag({ path: stylesheet });
+    const showDetails = page.getByText('Show exception details', { exact: true });
+    const details = page.getByText('Raw stack trace', { exact: true });
+    await expect(details).toBeHidden();
+    await showDetails.press('Enter');
+    await expect(details).toBeVisible();
+    await showDetails.press('Space');
+    await expect(details).toBeHidden();
     await page.addScriptTag({ path: script });
 
     const stack = page.getByRole('button', { name: 'Stack Frames' });
     const logs = page.getByRole('button', { name: 'Logs' });
-    const showDetails = page.getByRole('button', { name: 'Show exception details' });
-    const details = page.locator('#exceptionDetail0');
     const logPanel = page.locator('#logpage');
 
     await expect(showDetails).toBeVisible();
@@ -76,8 +82,7 @@ test('keyboard activation switches panels and toggles raw exception details', as
 
     await showDetails.press('Enter');
     await expect(details).toBeVisible();
-    await expect(showDetails).toHaveAttribute('aria-expanded', 'true');
     await showDetails.press('Space');
     await expect(details).toBeHidden();
-    await expect(showDetails).toHaveAttribute('aria-expanded', 'false');
+    await expect(showDetails).toBeFocused();
 });

@@ -7,8 +7,6 @@ import { behaviorRegistry } from './behaviorRegistry.ts';
 
 async function setup(available = false) {
     const registry = behaviorRegistry();
-    const document = Object.assign(new EventTarget(), { readyState: 'loading' });
-    const scan = vi.fn();
     const classes = new Set<string>();
     const badge = {
         classList: { add: (name: string) => classes.add(name), remove: (name: string) => classes.delete(name) },
@@ -29,8 +27,6 @@ async function setup(available = false) {
         return available ? island : null;
     };
     installBrowserGlobals({
-        document,
-        window: { onmount: scan },
         HTMLElement: Host,
         DRN: { Onmount: registry, React: { mount }, Utils: utils },
         getComputedStyle: () => ({ getPropertyValue: (name: string) => (name === '--badge-fade-ms' ? '5' : '20') }),
@@ -38,9 +34,6 @@ async function setup(available = false) {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.resetModules();
     await import('../../../app/ts/homeBehaviors.ts');
-    document.dispatchEvent(new Event('DOMContentLoaded'));
-    document.dispatchEvent(new Event('DOMContentLoaded'));
-    assert.equal(scan.mock.calls.length, 1);
     return {
         host,
         classes,

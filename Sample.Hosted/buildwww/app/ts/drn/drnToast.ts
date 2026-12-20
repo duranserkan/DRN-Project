@@ -49,9 +49,8 @@ function getContainer() {
 }
 
 function createToastElement(type: NotificationType, message: string, duration: number) {
-    const validType = ICON_MAP[type] ? type : 'info';
-    const iconClass = ICON_MAP[validType];
-    const title = drnUtils.escapeHtml(validType.charAt(0).toUpperCase() + validType.slice(1));
+    const iconClass = ICON_MAP[type];
+    const title = drnUtils.escapeHtml(type.charAt(0).toUpperCase() + type.slice(1));
 
     const el = document.createElement('div');
     el.className = 'toast bg-body';

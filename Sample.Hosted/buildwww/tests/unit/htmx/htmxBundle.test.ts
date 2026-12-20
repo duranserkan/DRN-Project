@@ -6,7 +6,14 @@ type Transform = (text: string, xhr: Pick<XMLHttpRequest, 'getResponseHeader' | 
 const extensions = new Map<string, { transformResponse: Transform }>();
 const events: [object, string][] = [];
 const htmx = {
-    config: { selfRequestsOnly: false, allowEval: true, refreshOnHistoryMiss: false, historyCacheSize: 10, timeout: 0 },
+    config: {
+        selfRequestsOnly: false,
+        allowEval: true,
+        refreshOnHistoryMiss: false,
+        historyCacheSize: 10,
+        defaultSettleDelay: 20,
+        timeout: 0,
+    },
     defineExtension: (name: string, extension: { transformResponse: Transform }) => extensions.set(name, extension),
     trigger: (element: object, event: string) => events.push([element, event]),
 };
@@ -51,6 +58,7 @@ test('bundle configures HTMX, exposes onmount and aborts requests only on remove
         allowEval: false,
         refreshOnHistoryMiss: true,
         historyCacheSize: 0,
+        defaultSettleDelay: 0,
         timeout: 30000,
     });
     const removed = new Element();

@@ -5,10 +5,11 @@ using DRN.Framework.EntityFramework.Context.Interceptors;
 using DRN.Framework.EntityFramework.Extensions;
 using DRN.Framework.Testing.Contexts.Postgres;
 using DRN.Framework.Utils.Entity;
+using DRN.Test.Integration.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
-using Npgsql;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace DRN.Test.Integration.Tests.Framework.EntityFramework;
 
@@ -42,9 +43,11 @@ public class DrnContextMigrationHistoryTests
         testContext.ServiceCollection.TryAddSingleton<IDrnSaveChangesInterceptor, DrnSaveChangesInterceptor>();
         testContext.ServiceCollection.TryAddSingleton<IPaginationUtils, PaginationUtils>();
 
-        var container = await testContext.ContainerContext.Postgres.Isolated.StartAsync();
-        var contexts = PostgresContext.SetConnectionStrings(testContext, container);
+        var target = await PrivatePostgresDatabase.BindAsync(testContext);
+        var contexts = PostgresContext.GetDbContextCollection(testContext.ServiceCollection).GetDbContexts(testContext.BuildServiceProvider());
         var dbContext = contexts.OfType<MigrationHistoryGuardContext>().Single();
+        target.Verify(dbContext);
+        await dbContext.GetService<IRelationalDatabaseCreator>().CreateAsync(TestContext.Current.CancellationToken);
 
         await dbContext.Database.EnsureCreatedAsync();
         dbContext.Sentinels.Add(new MigrationHistoryGuardSentinel { Value = SentinelValue });
@@ -79,20 +82,10 @@ public class DrnContextMigrationHistoryTests
         testContext.ServiceCollection.TryAddSingleton<IDrnSaveChangesInterceptor, DrnSaveChangesInterceptor>();
         testContext.ServiceCollection.TryAddSingleton<IPaginationUtils, PaginationUtils>();
 
-        var container = await testContext.ContainerContext.Postgres.Isolated.StartAsync();
-        var csBuilder = new NpgsqlConnectionStringBuilder(container.GetConnectionString())
-        {
-            Database = $"absent_proto_{Guid.NewGuid():N}",
-            Pooling = false
-        };
-
-        testContext.AddToConfiguration(new Dictionary<string, string?>
-        {
-            [$"ConnectionStrings:{nameof(MigrationHistoryGuardContext)}"] = csBuilder.ConnectionString
-        });
-
+        var target = await PrivatePostgresDatabase.BindAsync(testContext);
         var serviceProvider = testContext.BuildServiceProvider();
         var dbContext = serviceProvider.GetRequiredService<MigrationHistoryGuardContext>();
+        target.Verify(dbContext);
 
         (await dbContext.Database.CanConnectAsync()).Should().BeFalse();
 

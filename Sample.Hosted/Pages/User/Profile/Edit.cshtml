@@ -35,8 +35,8 @@
             <span asp-validation-for="Input.SlimUI" id="slim-error" class="small text-danger" aria-live="polite"></span>
         </div>
     </div>
-    <div class="card-footer d-grid gap-2 d-sm-flex flex-wrap">
-        <button type="submit" class="btn btn-primary fw-semibold">Save changes</button>
-        <a asp-page="@Get.Page.User.Profile.Details" class="btn btn-outline-secondary">Cancel</a>
+    <div class="card-footer @LayoutStyles.FormActions">
+        <button type="submit" class="btn btn-primary py-2 fw-semibold">Save changes</button>
+        <a asp-page="@Get.Page.User.Profile.Details" class="btn btn-outline-secondary py-2">Cancel</a>
     </div>
 </form>

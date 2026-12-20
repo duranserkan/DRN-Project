@@ -6,6 +6,7 @@ using DRN.Framework.Utils.Ids;
 using Sample.Contract.QA.Tag;
 using Sample.Domain.QA.Tag;
 using Tag = Sample.Domain.QA.Tag.TagEntity;
+using Sample.Infra;
 using Sample.Infra.Databases.QA;
 
 namespace DRN.Test.Integration.Tests.Framework.Utils;
@@ -76,7 +77,8 @@ public class PaginationUtilsTests
     [DataInline(47, 10, false, PageSortDirection.Descending)]
     public async Task PaginationUtils_Should_Return_Paginated_Result(DrnTestContext context, int totalCount, int pageSize, bool updateTotalCount, PageSortDirection pageSortDirection)
     {
-        _ = await context.ApplicationContext.CreateApplicationAndBindDependenciesAsync<SampleProgram>();
+        context.ServiceCollection.AddSampleInfraServices();
+        await context.ContainerContext.Postgres.Shared.ApplyMigrationsAsync(nameof(QAContext));
         var qaContext = context.GetRequiredService<QAContext>();
         var paginationUtils = context.GetRequiredService<IPaginationUtils>();
 

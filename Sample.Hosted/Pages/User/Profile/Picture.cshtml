@@ -28,9 +28,9 @@
             <span asp-validation-for="Input.FileName" id="filename-error" class="small text-danger" aria-live="polite"></span>
         </div>
 
-        <div class="d-grid gap-2 d-sm-flex flex-wrap">
-            <button type="submit" class="btn btn-primary fw-semibold">Upload picture</button>
-            <a asp-page="@Get.Page.User.Profile.Details" class="btn btn-outline-secondary">Cancel</a>
+        <div class="@LayoutStyles.FormActions">
+            <button type="submit" class="btn btn-primary py-2 fw-semibold">Upload picture</button>
+            <a asp-page="@Get.Page.User.Profile.Details" class="btn btn-outline-secondary py-2">Cancel</a>
         </div>
     </form>
 </div>

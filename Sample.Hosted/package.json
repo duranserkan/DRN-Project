@@ -20,7 +20,7 @@
     "format:check": "oxfmt --check buildwww vite.config.ts vite.config.plugin.ts vitest.config.ts playwright.config.ts",
     "lint": "oxlint --type-aware --deny-warnings --report-unused-disable-directives buildwww vite.config.ts vite.config.plugin.ts vitest.config.ts playwright.config.ts",
     "lint:styles": "stylelint \"buildwww/**/*.{css,scss}\" --max-warnings 0",
-    "type-check": "tsc --noEmit && tsc --noEmit --project tsconfig.tests.json",
+    "type-check": "tsrs --noEmit && tsrs --noEmit --project tsconfig.tests.json",
     "check": "npm run format:check && npm run lint && npm run lint:styles && npm run type-check && npm run check:unused -- --no-exit-code",
     "check:unused": "BUILD_TYPE=app knip",
     "build": "npm run check && npm run build:app && npm run build:appPostload && npm run build:htmx && npm run build:bootstrap && npm run build:react && npm run build:behaviors",
@@ -59,12 +59,11 @@
     "knip": "6.57.0",
     "oxfmt": "0.83.0",
     "oxlint": "1.98.0",
-    "oxlint-tsgolint": "7.1.2000",
     "sass-embedded": "1.109.0",
     "stylelint": "18.2.0",
     "stylelint-config-recommended": "19.1.0",
     "stylelint-config-recommended-scss": "18.0.0",
-    "typescript": "7.1.2",
+    "tsrs": "7.1.0",
     "vite": "8.4.4",
     "vitest": "5.1.2"
   }
