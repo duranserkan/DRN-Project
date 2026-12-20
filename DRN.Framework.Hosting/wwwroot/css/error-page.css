@@ -228,18 +228,14 @@ body .location {
     border-top: 1px solid var(--color-border);
     border-bottom: 1px solid var(--color-border);
 }
-.showRawException {
-    display: inline-block;
+.rawExceptionBlock summary {
     color: var(--color-link);
-    background: transparent;
-    font: inherit;
-    border: 0;
     padding: 10px 0;
     cursor: pointer;
 }
 #header button:focus-visible,
 .expandCollapseButton:focus-visible,
-.showRawException:focus-visible {
+.rawExceptionBlock summary:focus-visible {
     outline: 2px solid var(--color-link);
     outline-offset: 2px;
 }
@@ -251,7 +247,7 @@ body .location {
     font-size: 1.1em;
 }
 
-.showRawException:hover {
+.rawExceptionBlock summary:hover {
     color: var(--color-link-hover);
     text-decoration: underline;
 }

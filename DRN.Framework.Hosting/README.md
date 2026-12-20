@@ -1409,6 +1409,8 @@ Disable the publish item injection when an application owns this behavior itself
 
 Request logging and diagnostic buffering apply wherever `HttpScopeMiddleware` runs. Detailed exception pages and startup reports are Development features.
 
+On developer exception pages, expand **Show exception details** or **Show compilation source** with Enter, Space or a click. These disclosures work without JavaScript.
+
 Detailed HTTP exception responses require completed MFA and either the `SystemAdmin` role or a `TestPagesAccess` claim set to `true`, including failures on anonymous endpoints. The same check protects the diagnostic JSON fallback. Both responses set `Cache-Control: no-store`. Apply `[DeveloperExceptionPreview]` to preview endpoints and use `DeveloperExceptionAccess.AllowsAsync(settings, httpContext)` for their navigation links.
 
 Hosts can configure `DeveloperExceptionAccess.Policy` with additional requirements or authentication schemes. Replacing the named policy preserves the built-in checks on attributed endpoints. Navigation evaluates the policy against the current page request. If policy evaluation fails during exception handling, the viewer receives a redacted response.

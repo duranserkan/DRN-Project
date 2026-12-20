@@ -29,6 +29,8 @@ public class ExceptionPageContentProviderTests
             .CreateErrorContentResult(http, exception, model);
 
         result.ContentType.Should().Be("text/html; charset=utf-8");
+        var label = compilation ? "Show compilation source" : "Show exception details";
+        result.Content.Should().Contain("<details class=\"rawExceptionBlock\">").And.Contain($"<summary>{label}</summary>");
         result.Content.Should().Contain($"href=\"{pathBase}/_content/DRN.Framework.Hosting/css/error-page.css\"")
             .And.Contain($"href=\"{pathBase}/_content/DRN.Framework.Hosting/error-page-icon.svg\"")
             .And.Contain($"src=\"{pathBase}/_content/DRN.Framework.Hosting/js/error-page.js\"")
@@ -38,7 +40,11 @@ public class ExceptionPageContentProviderTests
             result.Content.Should().Contain("id=\"frame1\"").And.Contain("id=\"frame2\"")
                 .And.Contain("class=\"expandCollapseButton\"").And.Contain("<ol start=\"4\" class=\"collapsible\" hidden>");
         else
+        {
             result.Content.Should().Contain($"src=\"{pathBase}/_content/DRN.Framework.Hosting/jsoneditor/json-editor.js\"");
+            result.Content.Should().MatchRegex(
+                """<script\b(?=[^>]*\bid="exception-log-data")(?=[^>]*\btype="application/json")[^>]*\bNonce="error-page-test-nonce"[^>]*>""");
+        }
     }
 
     private sealed class TestCompilationException : Exception, ICompilationException

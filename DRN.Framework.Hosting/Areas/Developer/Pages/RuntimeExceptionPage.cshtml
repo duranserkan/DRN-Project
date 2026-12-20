@@ -82,14 +82,10 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
 <div id="stackpage" class="page">
     <ul>
         @{
-            var exceptionCount = 0;
             var stackFrameCount = 0;
         }
         @foreach (var errorDetail in errorModel.ErrorDetails)
         {
-            exceptionCount++;
-            var exceptionDetailId = "exceptionDetail" + exceptionCount;
-
             <li>
                 <h2>@errorDetail.ExceptionType: @errorDetail.ExceptionMessage</h2>
                 <ul>
@@ -115,12 +111,10 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
             </li>
             <li>
                 <br/>
-                <div class="rawExceptionBlock">
-                    <button type="button" class="showRawException" aria-expanded="false" aria-controls="@exceptionDetailId">Show exception details</button>
-                    <div id="@exceptionDetailId" class="rawExceptionDetails" hidden>
-                        <pre class="rawExceptionStackTrace">@errorDetail.FormattedException</pre>
-                    </div>
-                </div>
+                <details class="rawExceptionBlock">
+                    <summary>Show exception details</summary>
+                    <pre class="rawExceptionStackTrace">@errorDetail.FormattedException</pre>
+                </details>
             </li>
         }
     </ul>

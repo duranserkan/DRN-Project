@@ -51,22 +51,19 @@ public class ScriptDefaultsTagHelper : TagHelper
 
     public override void Process(TagHelperContext context, TagHelperOutput output)
     {
-        var hasSrc = !string.IsNullOrEmpty(Src);
-        if (hasSrc && Defer) // External script: auto-defer
-        {
-            output.Attributes.SetAttribute("defer", null);
-            return;
-        }
-
-        if (hasSrc)
-        {
-            output.Attributes.RemoveAll("defer");
-            return;
-        }
-
-        // Inline script without explicit type → module (strict + scoped + deferred)
-        var needsType = string.IsNullOrEmpty(Type);
-        if (needsType)
+        var isInline = string.IsNullOrEmpty(Src);
+        // Razor consumes bound attributes, including the type of non-executable data blocks.
+        if (!string.IsNullOrEmpty(Type))
+            output.Attributes.SetAttribute("type", Type);
+        else if (isInline)
             output.Attributes.SetAttribute("type", "module");
+
+        if (isInline)
+            return;
+
+        if (Defer)
+            output.Attributes.SetAttribute("defer", null);
+        else
+            output.Attributes.RemoveAll("defer");
     }
 }
