@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 15
     env:
       SOURCE: ${{ github.event_name == 'pull_request' && 'src' || '.' }}
-      PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.65.2-resolute@sha256:c424a656aef80684464f8cf7d7b44317454ebe9899aeb231fc887767fcb28fab
+      PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.66.1-resolute@sha256:07fc423d482c7c7f6d901f2f0ed3b1c8d091210f10d413a4ea03d8d3a24ec8d7
     steps:
       - name: Checkout CI code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,6 +28,19 @@ jobs:
         with:
           path: src
           persist-credentials: false
+      - name: Check Playwright image against package-lock.json
+        working-directory: ${{ env.SOURCE }}/Sample.Hosted
+        run: |
+          if ! version="$(jq -er '.packages["node_modules/@playwright/test"].version' package-lock.json)" ||
+             [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected a locked @playwright/test release version in Sample.Hosted/package-lock.json"
+            exit 1
+          fi
+          expected_tag="mcr.microsoft.com/playwright:v${version}-resolute"
+          if [[ "${PLAYWRIGHT_IMAGE%@*}" != "$expected_tag" ]]; then
+            echo "::error::Locked @playwright/test $version requires $expected_tag. Update PLAYWRIGHT_IMAGE (currently ${PLAYWRIGHT_IMAGE%@*}) and its verified digest."
+            exit 1
+          fi
       - name: Install audited frontend dependencies
         uses: ./.github/actions/frontend-validation
         with:
