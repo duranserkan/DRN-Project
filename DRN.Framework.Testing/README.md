@@ -704,8 +704,8 @@ Mailpit defaults used when a test explicitly calls `ContainerContext.Mailpit.Sta
 | Property | Default |
 |----------|---------|
 | `DefaultImage` | `"axllent/mailpit"` |
-| `DefaultVersion` | `"v1.34.1"` |
-| `DefaultDigest` | `"sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d"` |
+| `DefaultVersion` | `"v1.35.1"` |
+| `DefaultDigest` | `"sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721"` |
 | `SmtpHostPort`, `WebHostPort` | `0` (dynamic loopback port) |
 
 ### Test Isolation Settings

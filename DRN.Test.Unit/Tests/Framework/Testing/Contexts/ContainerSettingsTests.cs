@@ -14,7 +14,7 @@ public class ContainerSettingsTests
     public void Mailpit_Should_Pin_The_Default_Image_And_Leave_Test_Ports_Unassigned()
     {
         var settings = new MailpitContainerSettings();
-        settings.GetImageTag().Should().Be("axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d");
+        settings.GetImageTag().Should().Be("axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721");
         settings.SmtpHostPort.Should().Be(0);
         settings.WebHostPort.Should().Be(0);
 
