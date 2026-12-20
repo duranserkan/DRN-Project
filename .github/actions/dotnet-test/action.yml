@@ -1,5 +1,5 @@
 name: Dotnet Test
-description: "Run the three Release test projects in parallel without rebuilding."
+description: "Run Dotnet unit, analyzer, and integration tests in Release mode without rebuilding."
 inputs:
   working-directory:
     description: "Repository directory containing the test projects."
@@ -9,53 +9,27 @@ inputs:
     description: "Dotnet run verbosity."
     required: false
     default: minimal
-  coverage:
-    description: "Collect a separate dotnet-coverage XML report for each suite."
-    required: false
-    default: "false"
 runs:
   using: "composite"
   steps:
-    - name: Run unit, analyzer and integration suites in parallel
+    - name: Test Unit
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
         TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
         TEST_VERBOSITY: ${{ inputs.verbosity }}
-        COLLECT_COVERAGE: ${{ inputs.coverage }}
-      run: |
-        set -euo pipefail
-        # dotnet-coverage receives the entire child command as one string.
-        case "$TEST_VERBOSITY" in
-          q|quiet|m|minimal|n|normal|d|detailed|diag|diagnostic) ;;
-          *) echo "::error::Invalid test verbosity"; exit 1 ;;
-        esac
-        case "$COLLECT_COVERAGE" in
-          true|false) ;;
-          *) echo "::error::Invalid coverage option"; exit 1 ;;
-        esac
-
-        suites=(Unit Analyzer Integration)
-        pids=()
-        for suite in "${suites[@]}"; do
-          project="DRN.Test.$suite"
-          # Parallel suites share one log, so their GitHub group markers can overlap.
-          command=(dotnet run --project "$project/$project.csproj" --no-build
-                   --verbosity "$TEST_VERBOSITY" --configuration Release -- --report-gh --report-gh-groups off)
-          if [[ "$COLLECT_COVERAGE" == true ]]; then
-            command=(dotnet tool run dotnet-coverage collect "${command[*]}" -f xml -o "coverage-${suite,,}.xml")
-          fi
-          "${command[@]}" &
-          pids+=("$!")
-        done
-
-        # Wait for every suite even when an earlier one fails.
-        status=0
-        for index in "${!suites[@]}"; do
-          if ! wait "${pids[index]}"; then
-            echo "::error::DRN.Test.${suites[index]} failed"
-            status=1
-          fi
-        done
-
-        exit "$status"
+      run: dotnet run --project DRN.Test.Unit/DRN.Test.Unit.csproj --no-build --verbosity "$TEST_VERBOSITY" --configuration Release -- --report-gh
+    - name: Test Analyzer
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
+        TEST_VERBOSITY: ${{ inputs.verbosity }}
+      run: dotnet run --project DRN.Test.Analyzer/DRN.Test.Analyzer.csproj --no-build --verbosity "$TEST_VERBOSITY" --configuration Release -- --report-gh
+    - name: Test Integration
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
+        TEST_VERBOSITY: ${{ inputs.verbosity }}
+      run: dotnet run --project DRN.Test.Integration/DRN.Test.Integration.csproj --no-build --verbosity "$TEST_VERBOSITY" --configuration Release -- --report-gh

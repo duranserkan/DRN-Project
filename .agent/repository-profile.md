@@ -9,7 +9,7 @@
 | Type | .NET 11 framework + DDD reference app |
 | Architecture | Domain -> Infrastructure/Application -> Hosted |
 | Frontend | Razor Pages, htmx, Bootstrap 5, Vite, TypeScript 7.1 via tsrs |
-| Testing | DTT locally, parallel suites in CI |
+| Testing | DTT locally, sequential backend suites in CI |
 
 ## Layout
 
@@ -55,7 +55,7 @@ Default `/documentation` scope: `DRN.Framework.SharedKernel`, `DRN.Framework.Uti
 
 ## Commands
 
-Apply the `AGENTS.md` command gate to `npm` and `dotnet`. Locally run unit and analyzer before integration. CI runs MTP projects in parallel after one build.
+Apply the `AGENTS.md` command gate to `npm` and `dotnet`. Locally run unit and analyzer before integration. CI runs MTP projects in the order below after one build.
 
 ```bash
 dotnet build DRN.slnx

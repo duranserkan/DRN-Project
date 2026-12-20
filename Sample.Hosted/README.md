@@ -436,7 +436,7 @@ GitHub checks [dependency licenses](../CONTRIBUTING.md#dependency-licenses) inde
 
 Stable and preview release runs publish `sample-frontend.spdx.json` in the `sample-frontend-sbom-attempt-N` artifact. This SPDX 2.3 software bill of materials covers the full npm lockfile, including development tools and optional platform packages. Each build attempt keeps its tested archive as `sample-frontend-assets-attempt-N.zip`. The SBOM attestation identifies that archive by its SHA-256 digest under the name `sample-frontend-assets.zip`.
 
-CI runs the .NET unit, analyzer and integration suites in parallel after one Release build. Each suite contributes a section to the job summary. The job waits for all three and fails if any fails.
+After one Release build, CI runs the .NET unit, analyzer and integration suites in that order. Each suite contributes a section to the job summary. If a suite fails, CI skips the remaining backend suites.
 
 On master and verified release tags, Sonar imports frontend LCOV and separate coverage reports from all three .NET suites. Sonar excludes `buildwww/tests/` from coverage calculations. One project analysis imports all four reports and waits for the configured SonarCloud quality gate. A failed coverage suite or a report without line data tied to a source file blocks submission.
 
