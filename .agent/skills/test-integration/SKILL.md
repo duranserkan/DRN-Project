@@ -1,7 +1,7 @@
 ---
 name: test-integration
 description: Use when writing or reviewing integration tests for API pipelines, endpoints, auth, outbound HTTP, databases, repositories, migrations, or concurrency.
-last-updated: 2026-12-04
+last-updated: 2026-12-20
 difficulty: intermediate
 ---
 
@@ -40,11 +40,14 @@ difficulty: intermediate
 - Validate route metadata without a full host only when metadata itself is under test. Otherwise send real requests so middleware, filters, serialization, and auth run.
 - API discovery can mix controller and minimal endpoints. Type-check action descriptors before reading controller-specific metadata.
 
-### Isolation
+## Isolation
 
+- Follow the profile's testing guidance. Prefer an existing shared container for default or compatible custom settings. Group tests by configuration when settings differ. Keep the number of groups bounded.
+- Scope data, queries and cleanup to each case. For database-wide changes, prefer a private database on a shared server. Use a dedicated container when server state, lifecycle or incompatible settings require it.
+- Check parallel callers and repeated runs. Verify the target before destructive setup. Never reset state another test may use.
 - Use test-specific configuration for connection strings, secrets, external URLs, and feature flags.
 - Prevent tests from launching local development dependencies that collide with test containers.
-- Reset database, queue, cache, or filesystem state deterministically, and wait on observable conditions rather than fixed sleeps.
+- Isolate or reset queues, caches and files deterministically. Wait on observable conditions instead of fixed sleeps.
 
 ## Database Component Testing
 
@@ -52,7 +55,7 @@ difficulty: intermediate
 - Register only the infrastructure and application services required by the component under test.
 - Create an entity through its public contract, persist it, and read it back through a separate context or scope. Reading the same tracked instance does not prove persistence.
 - Test optimistic concurrency using separate scopes, contexts, sessions, or connections. Assert the exact conflict contract exposed by the repository, not merely an ORM exception type unless that exception is the public contract.
-- Clean data deterministically between tests.
+- Clean up test-owned data deterministically using the [isolation rules](#isolation).
 
 ## Composed Decisions
 

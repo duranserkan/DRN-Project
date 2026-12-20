@@ -46,6 +46,7 @@ Use framework attributes and contexts only when the profile or testing skills de
 - For classification-rule changes, use the profile's maintenance route and shared fixtures. Cover custom matches, preserved built-ins, false positives, invalid files, consumer isolation, and loading/deployment boundaries.
 - Parameterize identical bodies with the local test framework data attributes.
 - Prefer in-process DB integration over full API/E2E unless the web stack is under test.
+- Check the profile and existing fixtures for [safe container sharing](../skills/test-integration/SKILL.md#isolation). Prefer a compatible default or custom group. Identify what needs separate data, a private database or a dedicated server.
 - Keep tests separate when consolidation hides distinct behavior or failure modes.
 - For staged scope, cite the changed file or diff hunk each test covers.
 

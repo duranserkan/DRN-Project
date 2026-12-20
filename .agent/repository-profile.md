@@ -20,7 +20,7 @@
 | Framework | `DRN.Framework.*` |
 | Nexus | `DRN.Nexus.<Layer>` projects and root namespaces, host `DRN.Nexus.Hosted/` |
 | Reference app | `Sample.*`, host `Sample.Hosted/` |
-| Tests | `DRN.Test.*` and support library `DRN.MultiApp.Testing` |
+| Tests | `DRN.Test.*`, `DRN.MultiApp.Testing` |
 | Infrastructure | `Docker/`, `docker-compose.yml`, `docker-compose.dcproj` |
 | Agent and CI | `.agent/`, `.github/workflows/`, `.github/actions/` |
 | Docs | `README.md`, `ROADMAP.md`, `SECURITY.md`, `NOTICE.md`, `docs/` |
@@ -80,7 +80,7 @@ Sample/Nexus require unique confirmed email (phone opt-in). `AddDrnEntityFramewo
 - Runtime access: prefer `[UnsafeAccessor]` for compile-time types and reflection only for dynamic types.
 - Hosting: `drn-hosting` owns typed roots, `ConfigureEndpointCollection`, `ConfigureIdentityOptions`, automatic Razor detection, static-file headers, and `robots.txt` revalidation.
 - Logging: use `IScopedLog` for request/operation diagnostics and `ILogger` for bootstrap, scope flushing, or audits (`AuthAuditLogging`). Avoid duplicating request logs in audits. Apps own dynamic classification, with no backend name-based redaction fallback.
-- Testing: use `DrnTestContextUnit` in `DRN.Test.Unit` and `DrnTestContext` in integration tests. Put reusable hosted test programs in `DRN.Test.Utils`, not MTP executables (`drn-testing`). Never weaken production invariants for tests.
+- Testing: `DrnTestContextUnit` in `DRN.Test.Unit`, `DrnTestContext` for integration. Reusable hosts go in `DRN.Test.Utils`, outside MTP executables. Preserve production invariants. Prefer shared PostgreSQL. See `DRN.Test.Integration/Helpers` (`PrivatePostgresDatabase`, `InitialSetupDatabase`).
 - Frontend: `Sample.Hosted/buildwww/` builds to `wwwroot/`. See [assets](../Sample.Hosted/README.md#frontend-assets) for selective builds, nonce fixtures and restarts. Use `window.DRN`. Preserve `DRN`, `Drn*` and `DRN.Framework.*`. `app/ts/behaviors/{layout,home,test}/` feed `*Behaviors.ts` with declarative data and idempotent mounting.
 - Sample dev tools: require completed MFA. Swagger and HTMX test pages allow signed-in users in Development and require `SystemAdmin` or the matching boolean claim elsewhere. Use `[DeveloperExceptionPreview]` and `DeveloperExceptionAccess.AllowsAsync`. Swagger defaults to Development.
 - API errors: Sample/Nexus set `/Api` for unmatched API routes. Sample enables `DrnApiErrorOptions.HandleHtmxRequests`. Preserve browser account isolation and separate `requestId`/`clientErrorId`.

@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Runtime.ExceptionServices;
+using Docker.DotNet;
+using DotNet.Testcontainers.Containers;
 using Microsoft.EntityFrameworkCore;
 using Testcontainers.PostgreSql;
 
@@ -22,7 +24,7 @@ public sealed class PostgresSharedContext(DrnTestContext testContext)
         if (key != DefaultKey && settings?.Reuse == true)
             throw new ArgumentException("Set Reuse to false to keep named PostgreSQL containers separate across keys and test runs.", nameof(settings));
 
-        return Containers.GetOrAdd(key, static (name, options) => new SharedContainer(name, options?.Clone()), settings);
+        return Containers.GetOrAdd(key, static (name, options) => new SharedContainer(name, options), settings);
     }
 
     /// <summary>Starts or retrieves the container without changing the test configuration.</summary>
@@ -83,20 +85,88 @@ public sealed class PostgresSharedContext(DrnTestContext testContext)
             ExceptionDispatchInfo.Capture(setupException).Throw();
     }
 
-    internal sealed class SharedContainer
+    internal sealed class SharedStartup<TContainer> where TContainer : IContainer
     {
         private readonly SemaphoreSlim _startLock = new(1, 1);
+        private readonly string _key;
+        private readonly Func<PostgresContainerSettings, TContainer> _build;
+        private PostgresContainerSettings? _settings;
+        private volatile Lazy<TContainer> _container;
+
+        internal SharedStartup(string key, PostgresContainerSettings? settings, Func<PostgresContainerSettings, TContainer> build)
+        {
+            _key = key;
+            _settings = settings?.Clone();
+            _build = build;
+            _container = new(BuildContainer);
+        }
+
+        // Resolve process defaults at first use and keep that snapshot for replacement containers.
+        private PostgresContainerSettings Settings => _settings ??= _key == DefaultKey
+            ? PostgresContext.PostgresContainerSettings.Clone()
+            : new PostgresContainerSettings();
+
+        private TContainer BuildContainer() => _build(Settings);
+        internal Lazy<TContainer> Container => _container;
+
+        internal async Task<TContainer> StartAsync()
+        {
+            await _startLock.WaitAsync();
+            try
+            {
+                var retried = false;
+                while (true)
+                {
+                    var container = _container.Value;
+                    if (container.StartedTime != default) return container;
+
+                    try
+                    {
+                        await container.StartAsync();
+                        return container;
+                    }
+                    catch (DockerApiException ex) when (PostgresContext.CanRetryPortBinding(Settings, ex.ResponseBody))
+                    {
+                        await DiscardFailedContainerAsync(container, ex);
+                        if (retried) throw;
+                        retried = true;
+                    }
+                }
+            }
+            finally
+            {
+                _startLock.Release();
+            }
+        }
+
+        private async Task DiscardFailedContainerAsync(TContainer container, DockerApiException conflict)
+        {
+            // Leave a fresh lazy for the next caller even if the retry or cleanup fails.
+            _container = new(BuildContainer);
+            try
+            {
+                await container.DisposeAsync();
+            }
+            catch (Exception cleanup)
+            {
+                throw new AggregateException(conflict, cleanup);
+            }
+        }
+    }
+
+    internal sealed class SharedContainer
+    {
+        private readonly SharedStartup<PostgreSqlContainer> _startup;
         private readonly SemaphoreSlim _migrationLock = new(1, 1);
         private readonly HashSet<Type> _migratedTypes = [];
 
         internal SharedContainer(string key, PostgresContainerSettings? settings)
         {
-            Container = new(() =>
+            _startup = new(key, settings, options =>
             {
                 try
                 {
-                    var defaults = key == DefaultKey ? PostgresContext.PostgresContainerSettings : null;
-                    return PostgresContext.BuildContainer(settings ?? defaults);
+                    return PostgresContext.BuildContainer(options);
                 }
                 catch
                 {
@@ -107,24 +177,8 @@ public sealed class PostgresSharedContext(DrnTestContext testContext)
             });
         }
 
-        internal Lazy<PostgreSqlContainer> Container { get; }
-
-        internal async Task<PostgreSqlContainer> StartAsync()
-        {
-            await _startLock.WaitAsync();
-            try
-            {
-                var container = Container.Value;
-                if (container.StartedTime == default)
-                    await container.StartAsync();
-
-                return container;
-            }
-            finally
-            {
-                _startLock.Release();
-            }
-        }
+        internal Lazy<PostgreSqlContainer> Container => _startup.Container;
+        internal Task<PostgreSqlContainer> StartAsync() => _startup.StartAsync();
 
         internal async Task InitializeSchemaAsync(DbContext[] dbContexts, Type? ensureCreatedType)
         {

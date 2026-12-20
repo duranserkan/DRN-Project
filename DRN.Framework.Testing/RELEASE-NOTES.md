@@ -22,7 +22,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 ### Bug Fixes
 
 - Hosted tests can bind database connections before startup checks resolve services such as Identity stores. Creating the factory no longer starts hosted services. Startup failures surface when the host starts.
-- Isolated PostgreSQL startup retries once when Docker assigns a busy host port to an unnamed, non-reusable container.
+- Shared and isolated PostgreSQL containers retry startup once with a fresh container when Docker assigns a busy host port. This applies only to unnamed containers with reuse disabled.
 - Failed application creation restores prior service registrations, including when automatic binding or startup fails. The failed factory and its routes are removed immediately. Context disposal retries failed cleanup.
 - `CreateApplication` uses the factory's content root or `UseContentRoot`/`UseWebRoot` overrides. Discovery and secondary program startup use `NullFileProvider` for missing web roots. Native startup of the default entry point can create the directory. Host configurators see `TemporaryApplication=true` during discovery and current test settings at startup. Secondary programs apply app configuration before service registration in both phases.
 

@@ -25,6 +25,11 @@ public class PostgresContext(DrnTestContext testContext)
     /// </summary>
     public static PostgresContainerSettings PostgresContainerSettings { get; set; } = new();
 
+    internal static bool CanRetryPortBinding(PostgresContainerSettings settings, string? response) =>
+        settings.HostPort == 0 && !settings.Reuse && !settings.HasContainerName &&
+        response != null && response.Contains("failed to bind host port", StringComparison.OrdinalIgnoreCase) &&
+        response.Contains("address already in use", StringComparison.OrdinalIgnoreCase);
+
     public static PostgreSqlContainer BuildContainer(PostgresContainerSettings? settings = null)
     {
         settings ??= new PostgresContainerSettings();

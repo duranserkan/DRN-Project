@@ -51,6 +51,8 @@ Check rendering conditions, refactors, tuples, anonymous objects and avoidable a
 
 For UI changes, use the [frontend loader](load-skills-frontend.md). Compare the affected journey with adjacent screens and inspect other consumers of shared changes. Check test fixtures against emitted markup. Distinguish source review, automated results and observed keyboard or visual behavior.
 
+For container tests, check the profile's testing guidance and [isolation](../skills/test-integration/SKILL.md#isolation). Look for avoidable per-test containers, incompatible settings on shared fixtures, cross-test writes or cleanup, and order-dependent assertions.
+
 For classification and logging changes, check [identifier traceability](../../AGENTS.md#identifier-traceability). Report unjustified redaction and unverified account attribution alongside data leaks.
 
 For exception changes, check the profile's helper conventions and trace both request and standalone callers. Verify catch behavior, status and public details. Flag server configuration errors reported as client input failures.

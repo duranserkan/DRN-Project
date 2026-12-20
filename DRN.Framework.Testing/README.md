@@ -190,8 +190,9 @@ See [Providers](#providers) for file lookup rules and examples.
 | Database sharing | Call on `context.ContainerContext` |
 |---|---|
 | Default database for the test process | `Postgres.ApplyMigrationsAsync()` |
-| Separate database for [one test group](#share-a-container-by-key) | `Postgres.Shared.ApplyMigrationsAsync(key)` |
-| [Fresh database](#isolated-containers) for each test | `Postgres.Isolated.ApplyMigrationsAsync()` |
+| Separate container for [one test group](#share-a-container-by-key) with optional custom settings | `Postgres.Shared.ApplyMigrationsAsync(key, settings)` |
+| Private database on a shared server | `Postgres.Shared.StartAsync(key)`, then bind and migrate a unique database per test |
+| [Fresh container](#isolated-containers) for each test | `Postgres.Isolated.ApplyMigrationsAsync()` |
 
 ```csharp
     [Theory]
@@ -214,6 +215,8 @@ Register the application's infrastructure module before binding. Discovery selec
 
 Binding starts PostgreSQL on demand and injects named connection strings. Each binding refreshes the connection strings and disables Npgsql pooling so closed operations release physical sessions.
 
+If Docker reports that an automatically assigned host port is already in use, the framework retries startup once with a fresh PostgreSQL container. This applies to shared and isolated containers with `HostPort = 0`, `Reuse = false` and no Docker name. Callers sharing a key use the same replacement. Migrations run after startup succeeds.
+
 #### Share a container by key
 
 Choose a stable, nonblank key for each test group. Tests using the same key share data and migration history within the test process. Keys are case-sensitive, so `"orders"` and `"Orders"` select different containers.
@@ -231,7 +234,7 @@ var qaContext = context.GetRequiredService<QAContext>();
 - `Postgres.Shared.ApplyMigrationsAsync("orders")` and `ContainerContext.BindExternalDependenciesAsync("orders")` bind the current test. Migrations run once per registered context type per key, even when tests bind concurrently. Bindings on the same `DrnTestContext` run one at a time across all keys.
 - `Postgres.Shared.EnsureDatabaseAsync<QAContext>("qa-prototype")` creates a schema without migrations. Reserve a separate key for [one prototype context](#rapid-prototyping-no-migrations).
 
-The existing `PostgresContext.Container`, `PostgresContext.StartAsync()`, `Postgres.ApplyMigrationsAsync()` and parameterless binding use `PostgresSharedContext.DefaultKey` (`"default"`). For a [hosted test with a custom key](#hosted-test-with-a-custom-postgresql-key), bind the key before creating the client.
+The existing `PostgresContext.Container`, `PostgresContext.StartAsync()`, `Postgres.ApplyMigrationsAsync()` and parameterless binding use `PostgresSharedContext.DefaultKey` (`"default"`). Use the container returned by startup. A reference captured before startup can point to a failed attempt. For a [hosted test with a custom key](#hosted-test-with-a-custom-postgresql-key), bind the key before creating the client.
 
 ### RabbitMQ Container
 
@@ -269,7 +272,7 @@ await inbox.ClearAsync();
 
 ### Advanced Container Configuration
 
-Set `PostgresContext.PostgresContainerSettings` before the default shared container is initialized. Other keys use fresh `PostgresContainerSettings` defaults. To customize a key, pass settings on first use, for example `await postgres.Shared.StartAsync("orders", new PostgresContainerSettings { Database = "orders" })`. Named containers require `Reuse = false` so Docker cannot reuse them across test runs.
+Set `PostgresContext.PostgresContainerSettings` before the default shared container is initialized. Other keys use fresh `PostgresContainerSettings` defaults. To customize a key, pass settings on first use, for example `await postgres.Shared.StartAsync("orders", new PostgresContainerSettings { Database = "orders" })`. Non-default keys require `Reuse = false` so Docker cannot reuse those containers across test runs.
 
 If container construction fails, for example because of an invalid image digest, correct the settings and retry with the same key. Once constructed, the container keeps its settings even if Docker startup or migration fails.
 
@@ -305,8 +308,6 @@ public async Task Isolated_Test_Run(DrnTestContext context)
     container.GetConnectionString().Should().NotBeNullOrWhiteSpace();
 }
 ```
-
-If Docker reports that an automatically assigned host port is already in use, isolated PostgreSQL startup retries once with a fresh container. This applies only to unnamed containers with `HostPort = 0` and `Reuse = false`. Migrations run after startup succeeds.
 
 ### Rapid Prototyping (No Migrations)
 

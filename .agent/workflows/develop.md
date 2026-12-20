@@ -94,6 +94,7 @@ Per PBI:
    Choose named structs or classes where possible and [minimize allocations](../skills/basic-agentic-development/SKILL.md#allocations-and-stable-lookups) before introducing tuples or anonymous objects.
 3. Apply Clean Code and repository conventions. Resolve findings in source. Follow the [exception approval rule](../../AGENTS.md#convention-exceptions) before applying any deviation.
 4. Add/update required tests.
+   For container tests, apply the profile's testing guidance and [isolation checks](../skills/test-integration/SKILL.md#isolation). Reuse compatible default or custom containers and isolate only the state the test needs.
    For UI changes, trace shared consumers and verify the affected journey against [UI checks](../skills/basic-code-review/SKILL.md#ui-accessibility). Include relevant alternate layouts and error recovery. Record what still requires a browser.
    For classification changes, verify [identifier traceability](../../AGENTS.md#identifier-traceability) from the value source through redacted output and check that public exposure stays unchanged.
    For new classification rules or rule files, follow the profile's classification maintenance route. Include compiler registration, runtime loading, deployment items, and matching/nonmatching tests when those consumers exist.
