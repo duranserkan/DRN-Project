@@ -12,6 +12,12 @@ permissions:
 
 jobs:
   review:
+    strategy:
+      fail-fast: true
+      matrix:
+        scopes: [runtime, "development, unknown"]
+    env:
+      REVIEW_SCOPES: ${{ matrix.scopes }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
@@ -19,14 +25,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
-          sparse-checkout: .github
-          persist-credentials: false
-
-      - name: Checkout proposed policy
-        if: github.event_name == 'pull_request'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: src
           sparse-checkout: .github
           persist-credentials: false
 
@@ -51,57 +49,62 @@ jobs:
             { echo "::error::Missing or invalid dependency comparison commit"; exit 1; }
           printf 'base=%s\nhead=%s\n' "$BASE" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
 
-      # GitHub applies fail-on-scopes to both checks. Keep vulnerability coverage across all scopes.
-      - name: Review vulnerabilities in changed dependencies
+      - name: Validate trusted policy
+        id: trusted
         if: steps.comparison.outputs.base != ''
-        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
-        with:
-          base-ref: ${{ steps.comparison.outputs.base }}
-          head-ref: ${{ steps.comparison.outputs.head }}
-          fail-on-severity: high
-          fail-on-scopes: runtime, development, unknown
-          license-check: false
-
-      - name: Read and validate license allowlists
-        id: policy
-        if: ${{ !cancelled() && steps.comparison.outputs.base != '' }}
         shell: bash
-        run: |
+        run: &read-allowlist |
           set -euo pipefail
-          read_allowlist() {
-            git -C "$1" show HEAD:.github/dependency-policy.json | jq -ser '
-              if length == 1 and (.[0] | keys == ["allow-licenses"] and
-                (."allow-licenses" | type == "array" and length > 0 and all(.[]; type == "string" and test("^[A-Za-z0-9.-]+\\z"))))
-              then .[0]."allow-licenses" | join(",")
-              else error("Invalid license allowlist") end'
-          }
-          trusted="$(read_allowlist .)"
-          echo "trusted=$trusted" >> "$GITHUB_OUTPUT"
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            proposed="$(read_allowlist src)"
-            if [[ "$proposed" != "$trusted" ]]; then
-              echo "proposed=$proposed" >> "$GITHUB_OUTPUT"
-            fi
-          fi
+          git show HEAD:.github/dependency-policy.json |
+            jq -ser --arg scopes "$REVIEW_SCOPES" --arg trusted "${TRUSTED_LICENSES:-}" '
+              def licenses: type == "array" and all(.[]; type == "string" and test("^[A-Za-z0-9.-]+\\z"));
+              if length != 1 then error("Expected one dependency policy") else .[0] end |
+              {"additional-development-and-unknown-licenses": []} + . |
+              ."allow-licenses" as $base |
+              ."additional-development-and-unknown-licenses" as $extra |
+              if keys == ["additional-development-and-unknown-licenses", "allow-licenses"] and
+                ($base | licenses and length > 0) and ($extra | licenses)
+              then (if $scopes == "runtime" then $base else $base + $extra end)
+              else error("Invalid license allowlist") end |
+              unique | join(",") |
+              "licenses=" + ., "changed=" + (. != $trusted | tostring)' >> "$GITHUB_OUTPUT"
 
-      - name: Review runtime licenses against the trusted policy
-        if: ${{ !cancelled() && steps.policy.outcome == 'success' }}
+      - name: Review vulnerabilities and trusted licenses
+        if: steps.trusted.outcome == 'success'
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           base-ref: ${{ steps.comparison.outputs.base }}
           head-ref: ${{ steps.comparison.outputs.head }}
-          allow-licenses: ${{ steps.policy.outputs.trusted }}
-          fail-on-scopes: runtime
-          vulnerability-check: false
-          show-openssf-scorecard: false
+          allow-licenses: ${{ steps.trusted.outputs.licenses }}
+          fail-on-scopes: ${{ matrix.scopes }}
+          fail-on-severity: high
+          show-openssf-scorecard: ${{ matrix.scopes == 'runtime' }}
 
-      - name: Check the same runtime changes against a proposed policy
-        if: ${{ !cancelled() && steps.policy.outcome == 'success' && steps.policy.outputs.proposed != '' }}
+      - name: Checkout proposed policy
+        id: checkout-proposed
+        if: github.event_name == 'pull_request' && steps.trusted.outcome == 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: Validate proposed policy
+        id: proposed
+        if: steps.checkout-proposed.outcome == 'success'
+        working-directory: src
+        env:
+          TRUSTED_LICENSES: ${{ steps.trusted.outputs.licenses }}
+        shell: bash
+        run: *read-allowlist
+
+      - name: Check licenses against the proposed policy
+        if: steps.proposed.outcome == 'success' && steps.proposed.outputs.changed == 'true'
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           base-ref: ${{ steps.comparison.outputs.base }}
           head-ref: ${{ steps.comparison.outputs.head }}
-          allow-licenses: ${{ steps.policy.outputs.proposed }}
-          fail-on-scopes: runtime
+          allow-licenses: ${{ steps.proposed.outputs.licenses }}
+          fail-on-scopes: ${{ matrix.scopes }}
           vulnerability-check: false
           show-openssf-scorecard: false

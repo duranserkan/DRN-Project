@@ -10,5 +10,8 @@
     "MIT-0",
     "PostgreSQL",
     "PSF-2.0"
+  ],
+  "additional-development-and-unknown-licenses": [
+    "MPL-2.0"
   ]
 }
