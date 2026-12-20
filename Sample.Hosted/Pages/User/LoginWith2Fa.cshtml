@@ -2,27 +2,30 @@
 @model Sample.Hosted.Pages.User.LoginWith2Fa
 
 @{
-    var options = Get.LayoutOptions.Centered("Two-Factor Authentication");
-    ViewData[Get.ViewDataKeys.MainContentLayoutOptions] = options;
+    Layout = "_IdentityLayout";
+    ViewData[Get.ViewDataKeys.Title] = "Two-factor verification";
+    ViewData[Get.ViewDataKeys.IdentityIcon] = "bi-shield-check";
 }
 
-<form method="post" hx-boost="false" class="text-start">
-    <div asp-validation-summary="All" class="text-danger" role="alert"></div>
+<p class="text-body-secondary">Enter the six-digit code from your authenticator app or use a saved recovery code.</p>
+<form method="post" hx-boost="false">
+    <div asp-validation-summary="ModelOnly" class="text-danger" role="alert"></div>
     <input asp-for="Login2FaModel.ReturnUrl" type="hidden"/>
     <div class="form-floating mb-3">
-        <input asp-for="Login2FaModel.TwoFactorCode" value="" class="form-control" placeholder="TwoFactorCode" autocomplete="one-time-code"/>
-        <label asp-for="Login2FaModel.TwoFactorCode"></label>
-        <span asp-validation-for="Login2FaModel.TwoFactorCode" class="text-danger"></span>
+        <input asp-for="Login2FaModel.TwoFactorCode" value="" class="form-control" placeholder="Code" autocomplete="one-time-code"
+               autocapitalize="none" spellcheck="false" required aria-describedby="code-error"/>
+        <label asp-for="Login2FaModel.TwoFactorCode">Verification code</label>
+        <span asp-validation-for="Login2FaModel.TwoFactorCode" id="code-error" class="small text-danger" aria-live="polite"></span>
     </div>
-    <div class="form-group mb-3 form-check text-start">
+    <div class="form-check mb-3">
         <input asp-for="Login2FaModel.UseRecoveryCode" class="form-check-input" aria-describedby="recovery-code-note"/>
         <label asp-for="Login2FaModel.UseRecoveryCode" class="form-check-label"></label>
-        <div id="recovery-code-note" class="form-text">Each recovery code allows one sign-in. You still need your authenticator to replace it or get more codes.</div>
+        <div id="recovery-code-note" class="form-text">Each code works once. You’ll need your authenticator to get a new set.</div>
     </div>
-    <div class="form-group mb-3 form-check text-start">
+    <div class="form-check mb-3">
         <input asp-for="Login2FaModel.RememberMe" class="form-check-input" aria-describedby="remember-me-note"/>
-        <label asp-for="Login2FaModel.RememberMe" class="form-check-label"></label>
-        <div id="remember-me-note" class="form-text">Remember me applies only to authenticator codes. Recovery codes start a session sign-in.</div>
+        <label asp-for="Login2FaModel.RememberMe" class="form-check-label">Remember me</label>
+        <div id="remember-me-note" class="form-text">A recovery code signs you in for this session only.</div>
     </div>
-    <button type="submit" class="btn btn-primary w-100">Verify</button>
+    <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold">Verify and log in</button>
 </form>

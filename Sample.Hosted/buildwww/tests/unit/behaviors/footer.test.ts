@@ -9,7 +9,6 @@ test('footer restores consent, writes each choice, and releases click handlers o
     const analytics = new Input();
     const marketing = new Input();
     const controls = { accept: new EventTarget(), reject: new EventTarget(), save: new EventTarget() };
-    const navbarClasses = new Set<string>();
     const bannerClasses = new Set<string>();
     const classList = (classes: Set<string>) => ({
         toggle(name: string, enabled: boolean) {
@@ -18,7 +17,6 @@ test('footer restores consent, writes each choice, and releases click handlers o
         },
     });
     const elements = new Map<string, unknown>([
-        ['[data-js-footer-navbar]', { classList: classList(navbarClasses) }],
         ['[data-js-cookie-alert]', { classList: classList(bannerClasses) }],
         ['[data-js-analytics-consent]', analytics],
         ['[data-js-marketing-consent]', marketing],
@@ -54,10 +52,8 @@ test('footer restores consent, writes each choice, and releases click handlers o
     await import('../../../app/ts/behaviors/layout/drn-footer.ts');
     assert.deepEqual(get.mock.calls[0], ['site-preferences', { encoding: 'base64' }]);
     assert.deepEqual([analytics.checked, marketing.checked], [true, false]);
-    assert.deepEqual(navbarClasses, new Set(['d-none']));
     assert.deepEqual(bannerClasses, new Set(['d-flex']));
     controls.accept.dispatchEvent(new Event('click'));
-    assert.deepEqual(navbarClasses, new Set(['d-flex']));
     assert.deepEqual(bannerClasses, new Set(['d-none']));
     controls.reject.dispatchEvent(new Event('click'));
     marketing.checked = true;

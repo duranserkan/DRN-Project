@@ -1,7 +1,7 @@
 ---
 name: drn-hosting
 description: "Configure DRN hosts, MFA, API errors, rate limits, Razor endpoints, CSP, static assets, and TagHelpers."
-last-updated: 2026-12-15
+last-updated: 2026-12-20
 difficulty: advanced
 ---
 
@@ -27,7 +27,8 @@ Global MFA covers roles and named policies. Use `[AllowAnonymous]` for public ro
 
 - `AddDrnIdentity<TUser>()` enforces confirmed email and MFA. Override its 24h cap afterward with `AddDrnIdentityMfaPolicies(maxSessionLifetime)`. Customize `ConfigureIdentity`, `EmailConfirmation`, `Renewal` and `ApplicationCookie.Configure` in `ConfigureIdentityOptions`. Mark unique login/logout pages with `[IdentityLoginPage]`/`[IdentityLogoutPage]`. With `AddDrnIdentityApiEndpoints<TUser>()`, opt into `AddConfirmedEmailAuthentication<TUser>()` and `AddDrnIdentityMfaPolicies()`. Both queue mail and require unique email. Standalone hosts supply `SmtpEmailSettings` or a sender and name confirmation `EmailEndpoint.EndpointName`. Cookie clients call `GetAntiforgeryToken` after sign-in/setup for management POSTs. Keep stamp checks and local revocation.
 - Require unused `TwoFactorCode` for enrolled changes. Use `IIdentityAttemptStore<TUser>` and lockout. Sign-in and factor changes own the transaction. See Hosting README for cutover.
-- **SMTP and confirmation UI**: Accept bare `Smtp:FromAddress` (e.g. `accounts@example.org`). Staging/Production require a non-local DNS domain and encrypted relay when `Smtp:Enabled = true` or fallback `SmtpEmailSender` is active. Custom non-SMTP senders need no SMTP config. Development Mailpit/test inboxes use `noreply@localhost`. Configure `DrnPageOptions.Confirmation` for `ResultPage` (`ConfirmationResultModel` + resolvable `IPageUtils`) and local `SuccessRedirectUrl`/`FailureRedirectUrl`. Apps own views and use `ResendConfirmationEmailPageModel<TUser>`.
+- **Email**. Use bare `Smtp:FromAddress` (Mailpit `noreply@localhost`). Staging/Production SMTP (enabled or fallback `SmtpEmailSender`) needs a non-local DNS domain and encrypted relay. Non-SMTP skips SMTP config. `[EmailLinkAntiforgery]` only if the link alone selects the account. Resend via `ResendConfirmationEmailPageModel<TUser>`.
+- **`DrnPageOptions.Confirmation`**. All settings are optional. Omit `FormPage` (`ConfirmEmailPageModel<TUser>`) for controller links or `ResetPasswordPage` for reset codes. Each configured form needs a linkable GET route. Set `SuccessRedirectUrl` and `FailureRedirectUrl` only to local URLs. `ResultPage` (`ConfirmationResultModel`) needs `IPageUtils`.
 - OIDC (Keycloak) works without Identity. External MFA claims need a validating handler. Set multi-value `MfaClaimConfig` and `TrustedIssuers` in `ConfigureAuthenticationClaims()`. Use `IMfaChallengeHandler` for MFA step-up (`true` owns response, `false` falls back), `[NoReferrer]` (`INoReferrerMetadata`), and `MfaClaimPreservation`. Compose extra `IAuthorizationRequirement` types beside sealed `MfaRequirement`.
 - For [identifier traceability](../../../AGENTS.md#identifier-traceability), reuse `AuthAuditLogging` and verified account evidence.
 - Register an effective default or policy-selected auth scheme (exemptions do not select schemes). Attribute-route management/password controllers (`TUser : class`). Show `SharedKey` only during enrollment. Allow anonymous `Forgot`/`Reset`. Queue recovery with `QueuePasswordResetCode<TUser>` and apply via `IdentityPasswordRecovery.ResetAsync`.
@@ -81,8 +82,5 @@ Activate in `_ViewImports.cshtml`:
 
 ## Related Skills
 
-- [DRN framework overview](../overview-drn-framework/SKILL.md)
-- [DRN Roslyn](../drn-roslyn/SKILL.md)
 - [EntityFramework](../drn-entityframework/SKILL.md)
-- [Razor frontend](../frontend-razor/SKILL.md)
 - [buildwww libraries](../drn-buildwww-libraries/SKILL.md)

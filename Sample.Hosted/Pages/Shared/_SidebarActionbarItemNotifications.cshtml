@@ -1,6 +1,9 @@
-<label for="drn-notification-search" class="form-label">Search notifications</label>
-<input id="drn-notification-search" type="search" class="form-control mb-3" maxlength="200" autocomplete="off"
-       placeholder="Message, action, or request reference" aria-controls="drn-notification-list"/>
+<div class="form-floating mb-3">
+    <input id="drn-notification-search" type="search" class="form-control" maxlength="200" autocomplete="off"
+           placeholder="Search notifications" aria-controls="drn-notification-list" aria-describedby="notification-search-hint"/>
+    <label for="drn-notification-search">Search notifications</label>
+    <div id="notification-search-hint" class="form-text">Search by message, action or request reference.</div>
+</div>
 <fieldset class="d-flex flex-wrap gap-1 mb-3">
     <legend class="visually-hidden">Notification severity</legend>
     <button type="button" class="btn btn-sm btn-primary" data-notification-filter="all" aria-pressed="true">All (0)</button>

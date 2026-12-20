@@ -49,11 +49,16 @@ public class MailpitIdentityDeliveryTests
         confirmButton.Value.Should().Be("Confirm your email address");
         var link = new Uri(confirmButton.Attribute("href")!.Value);
         link.GetLeftPart(UriPartial.Authority).Should().Be(client.BaseAddress!.GetLeftPart(UriPartial.Authority));
-        link.AbsolutePath.TrimStart('/').Should().Be(identity.RegisterController.ConfirmEmail.RoutePattern!.TrimStart('/'));
+        link.AbsolutePath.Should().Be(Get.Page.User.ConfirmEmail);
         using var preview = await client.GetAsync(link.PathAndQuery);
         preview.StatusCode.Should().Be(HttpStatusCode.OK);
-        var form = XElement.Parse(await preview.Content.ReadAsStringAsync()).Descendants("form").Single();
+        preview.Headers.CacheControl!.NoStore.Should().BeTrue();
+        preview.Headers.GetValues("Referrer-Policy").Should().Equal("no-referrer");
+        var html = await preview.Content.ReadAsStringAsync();
+        html.Contains("<script", StringComparison.OrdinalIgnoreCase).Should().BeFalse();
+        var form = PageTestHelper.ReadConfirmationForm(html);
         form.Attribute("method")!.Value.Should().Be("post");
+        form.Attribute("action")!.Value.Should().Be(Get.Page.User.ConfirmEmail);
         var unverified = form.Descendants("input").Where(input => input.Attribute("name")!.Value is "userId" or "code")
             .ToDictionary(input => input.Attribute("name")!.Value, input => input.Attribute("value")!.Value);
         using var missingProof = await client.PostAsync(link.AbsolutePath, new FormUrlEncodedContent(unverified));
@@ -71,13 +76,26 @@ public class MailpitIdentityDeliveryTests
             confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
             confirmed.Content.Headers.ContentType!.MediaType.Should().Be("text/html");
             (await confirmed.Content.ReadAsStringAsync()).Should().Contain("Email confirmed")
-                .And.Contain($"href=\"{Get.Page.User.ResetPassword}\"")
+                .And.Contain($"href=\"{Get.Page.User.ForgotPassword}\"")
                 .And.Contain($"href=\"{Get.Page.User.Login}\"").And.Contain("Skip to message")
                 .And.NotContain("Resend confirmation email");
         }
 
         using var beforeReset = await client.PostAsJsonAsync(loginUrl, login);
         beforeReset.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        var resetSummary = await inbox.WaitForMessageAsync(item => item.Subject == "Set or reset your password" &&
+            item.To.Any(recipient => recipient.Address == credentials.EmailAddress), TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var resetMessage = await inbox.GetMessageAsync(resetSummary.Id);
+        var resetBody = XElement.Parse($"<body>{resetMessage.Html}</body>");
+        var resetButton = resetBody.Descendants("a").Single();
+        resetButton.Value.Should().Be("Set a new password");
+        var resetUrl = new Uri(resetButton.Attribute("href")!.Value);
+        resetUrl.GetLeftPart(UriPartial.Authority).Should().Be(client.BaseAddress!.GetLeftPart(UriPartial.Authority));
+        resetUrl.AbsolutePath.Should().Be(Get.Page.User.ResetPassword);
+        resetUrl.Query.StartsWith("?ticket=", StringComparison.Ordinal).Should().BeTrue();
+        resetUrl.Query.Contains('&').Should().BeFalse();
+        resetBody.Descendants("pre").Should().BeEmpty();
+        resetMessage.Text.Contains(resetUrl.AbsoluteUri, StringComparison.Ordinal).Should().BeTrue();
         await AuthenticationHelper.SetPasswordFromInboxAsync(client, inbox, identity.PasswordController.Reset.RoutePattern!, credentials);
         using var scope = application.Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();

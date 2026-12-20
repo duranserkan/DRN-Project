@@ -7,6 +7,7 @@ public class MainContentLayoutOptions
     public string Title { get; set; } = string.Empty;
     public bool CenterVertically { get; set; }
     public bool CenterHorizontally { get; set; }
+    public int? MaxWidthRem { get; set; }
 
     public MainContentType Type { get; set; } = MainContentType.CardBody;
     public BootstrapColumnSize ColumnSize { get; set; } = BootstrapColumnSize.None;

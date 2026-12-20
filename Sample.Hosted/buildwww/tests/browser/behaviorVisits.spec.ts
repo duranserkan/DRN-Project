@@ -90,6 +90,75 @@ async function visit(page: Page, area: 'home' | 'test' | 'away') {
     await expect(page.locator('main')).toHaveAttribute('data-page', area);
 }
 
+test('sidebar tooltips hide and recover around dropdowns and offcanvas panels', async ({ page }) => {
+    const content = `
+        <aside data-js-sidebar-tooltips>
+            <div class="dropup" data-bs-toggle="tooltip" data-bs-title="Settings">
+                <button data-bs-toggle="dropdown">Settings</button>
+                <div class="dropdown-menu"><button class="dropdown-item">Profile</button></div>
+            </div>
+        </aside>
+        <aside data-js-sidebar-tooltips>
+            <div data-bs-toggle="tooltip" data-bs-title="Messages">
+                <button data-bs-toggle="offcanvas" data-bs-target="#messages">Messages</button>
+            </div>
+        </aside>
+        <div class="offcanvas offcanvas-end" id="messages" tabindex="-1"></div>`;
+    await page.route('**/sidebar-page', (route) =>
+        route.fulfill({ contentType: 'text/html', body: documentFor('sidebar', 'test-nonce', false, content) }),
+    );
+    await page.goto('/sidebar-page');
+    const tooltip = page.getByRole('tooltip');
+    const away = page.getByRole('link', { name: 'Away' });
+    for (const [name, selector] of [
+        ['Settings', '.dropdown-menu.show'],
+        ['Messages', '.offcanvas.show'],
+    ] as const) {
+        const button = page.getByRole('button', { name });
+        await button.focus();
+        await expect(tooltip).toHaveText(name);
+        await button.press('Enter');
+        await expect(page.locator(selector)).toHaveCount(1);
+        await expect(tooltip).toHaveCount(0);
+
+        // A delayed hover or focus event can request a tooltip on either side.
+        await page.locator('[data-bs-toggle="tooltip"]').evaluateAll((triggers) => {
+            for (const trigger of triggers) bootstrap.Tooltip.getInstance(trigger)?.show();
+        });
+        await expect(tooltip).toHaveCount(0);
+        await page.keyboard.press('Escape');
+        await expect(page.locator(selector)).toHaveCount(0);
+        await away.focus();
+        await expect(tooltip).toHaveCount(0);
+        await button.hover();
+        await expect(tooltip).toHaveText(name);
+        await away.hover();
+        await expect(tooltip).toHaveCount(0);
+    }
+});
+
+test('clearing a field error preserves invalidity while a related error remains', async ({ page }) => {
+    const form = `<form>
+        <input name="Picture" type="file" aria-invalid="true" aria-describedby="hint picture-error filename-error">
+        <span id="hint">Choose a JPEG.</span>
+        <span id="picture-error" data-valmsg-for="Picture" class="field-validation-error">Invalid image.</span>
+        <span id="filename-error" data-valmsg-for="FileName" class="field-validation-error">Invalid extension.</span>
+        </form>`;
+    await page.route('**/picture-page', (route) =>
+        route.fulfill({ contentType: 'text/html', body: documentFor('picture', 'test-nonce', false, form) }),
+    );
+    await page.goto('/picture-page');
+    const picture = page.locator('input[name="Picture"]');
+    const clearPictureError = () => picture.evaluate((input) => DRN.Validation!.removeError(input as HTMLInputElement));
+    await clearPictureError();
+    await expect(page.locator('#picture-error')).toBeEmpty();
+    await expect(picture).toHaveAttribute('aria-invalid', 'true');
+
+    await page.locator('#filename-error').evaluate((error) => error.remove());
+    await clearPictureError();
+    await expect(picture).toHaveAttribute('aria-invalid', 'false');
+});
+
 test('partial field swaps retain sibling validation and submit the current form once', async ({ page }) => {
     const field = (version: number) =>
         `<input aria-label="Name" name="Name" data-val="true" data-val-required="Name ${version} is required">`;

@@ -1,44 +1,42 @@
 @page
 @model Sample.Hosted.Pages.User.Profile.ProfileEditModel
+@inject Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Identity.IdentityOptions> IdentityOptions
 @{
-    var options = Get.LayoutOptions.Full("Edit User Profile");
+    var options = Get.LayoutOptions.Full("Edit profile");
     options.SubNavigation = Get.SubNavigation.ProfileSubNavigationCollection;
     options.Type = MainContentType.Card;
 
     ViewData[Get.ViewDataKeys.MainContentLayoutOptions] = options;
 }
 
-@*https://getbootstrap.com/docs/5.3/forms/layout/*@
-@*https://getbootstrap.com/docs/5.3/layout/columns/*@
-
 <form method="post" hx-boost="false" class="d-flex flex-column flex-grow-1">
-    <div class="card-body">
-        <div asp-validation-summary="All" class="text-danger" role="alert"></div>
+    <div class="card-body col-lg-8 col-xl-6">
+        <div asp-validation-summary="ModelOnly" class="text-danger" role="alert"></div>
 
-        <div class="row mb-3">
-            <div class="col-12 col-md-6 col-lg-4">
-                <div class="form-floating col-auto">
-                    <input asp-for="Input.PhoneNumber" class="form-control" type="tel" placeholder="05556667788"/>
-                    <label asp-for="Input.PhoneNumber"></label>
-                    <span asp-validation-for="Input.PhoneNumber" class="text-danger"></span>
-                </div>
+        @if (IdentityOptions.Value.SignIn.RequireConfirmedPhoneNumber)
+        {
+            <p class="alert alert-info small">Sign-in requires a confirmed phone number. You cannot change or remove it here.</p>
+        }
+        else
+        {
+            <div class="form-floating mb-3">
+                <input asp-for="Input.PhoneNumber" class="form-control" type="tel" placeholder="Phone number" autocomplete="tel"
+                       aria-describedby="phone-note phone-error"/>
+                <label asp-for="Input.PhoneNumber">Phone number (optional)</label>
+                <div id="phone-note" class="form-text">Clear the field to remove your number. Changing or removing it signs you out and clears phone verification.</div>
+                <span asp-validation-for="Input.PhoneNumber" id="phone-error" class="small text-danger" aria-live="polite"></span>
             </div>
-        </div>
+        }
 
-        <div class="row mb-0">
-            <div class="col-12 col-md-6 col-lg-4">
-                <div class="form-group form-check">
-                    <input asp-for="Input.SlimUI" class="form-check-input"/>
-                    <label asp-for="Input.SlimUI" class="form-check-label"></label>
-                </div>
-            </div>
+        <div class="form-check">
+            <input asp-for="Input.SlimUI" class="form-check-input" aria-describedby="slim-note slim-error"/>
+            <label asp-for="Input.SlimUI" class="form-check-label"></label>
+            <div id="slim-note" class="form-text">Show only icons in the sidebar to leave more room for content.</div>
+            <span asp-validation-for="Input.SlimUI" id="slim-error" class="small text-danger" aria-live="polite"></span>
         </div>
     </div>
-
-    <div class="card-footer">
-        <div class="col-auto">
-            <button type="submit" class="btn btn-primary">Save Changes</button>
-            <a asp-page="@Get.Page.User.Profile.Details" class="btn btn-secondary">Cancel</a>
-        </div>
+    <div class="card-footer d-grid gap-2 d-sm-flex flex-wrap">
+        <button type="submit" class="btn btn-primary fw-semibold">Save changes</button>
+        <a asp-page="@Get.Page.User.Profile.Details" class="btn btn-outline-secondary">Cancel</a>
     </div>
 </form>

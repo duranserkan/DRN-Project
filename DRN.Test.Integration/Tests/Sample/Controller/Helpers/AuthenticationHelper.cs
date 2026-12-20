@@ -9,6 +9,7 @@ using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Authentication.BearerToken;
 using Microsoft.AspNetCore.Identity.Data;
+using Microsoft.AspNetCore.WebUtilities;
 
 namespace DRN.Test.Integration.Tests.Sample.Controller.Helpers;
 
@@ -122,7 +123,24 @@ public abstract class AuthenticationHelper
         var summary = await inbox.WaitForMessageAsync(item => item.Subject == "Set or reset your password" &&
             item.To.Any(recipient => recipient.Address == credentials.EmailAddress), TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         var message = await inbox.GetMessageAsync(summary.Id);
-        var code = XElement.Parse($"<body>{message.Html}</body>").Descendants("pre").Single().Value;
+        var body = XElement.Parse($"<body>{message.Html}</body>");
+        if (body.Descendants("a").SingleOrDefault() is { } button)
+        {
+            var link = new Uri(button.Attribute("href")!.Value);
+            var html = await client.GetStringAsync(link.PathAndQuery);
+            var ticket = QueryHelpers.ParseQuery(link.Query)["ticket"].ToString();
+            html.Contains($"value=\"{ticket}\"", StringComparison.Ordinal).Should().BeTrue();
+            using var saved = await PageTestHelper.PostFormAsync(client, link.AbsolutePath, new()
+            {
+                ["Input.Ticket"] = ticket,
+                ["Input.NewPassword"] = credentials.Password,
+                ["Input.ConfirmPassword"] = credentials.Password
+            }, PageTestHelper.ReadAntiforgeryToken(html));
+            saved.StatusCode.Should().BeOneOf(HttpStatusCode.SeeOther, HttpStatusCode.OK);
+            return;
+        }
+
+        var code = body.Descendants("pre").Single().Value;
         using var reset = await client.PostAsJsonAsync(resetUrl, new ResetPasswordRequest
         {
             Email = credentials.EmailAddress, NewPassword = credentials.Password, ResetCode = code

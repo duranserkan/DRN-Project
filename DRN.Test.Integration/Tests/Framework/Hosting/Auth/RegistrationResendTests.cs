@@ -212,6 +212,8 @@ public class RegistrationResendTests
         api.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         page.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         forgot.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await page.Content.ReadAsStringAsync()).Should().Contain("Email is temporarily unavailable").And.Contain("<form");
+        (await forgot.Content.ReadAsStringAsync()).Should().Contain("Email is temporarily unavailable").And.Contain("<form");
         events.DidNotReceiveWithAnyArgs().OnNext(default);
         var requests = application.Services.GetRequiredService<RegistrationEmailQueue>().Requests;
         requests.Complete();
@@ -285,7 +287,7 @@ public class RegistrationResendTests
         links[0].Value.Should().Be("E-postayı doğrula");
         var confirm = new Uri(links[0].Attribute("href")!.Value);
         confirm.GetLeftPart(UriPartial.Authority).Should().Be(client.BaseAddress!.GetLeftPart(UriPartial.Authority));
-        confirm.AbsolutePath.Should().Be(pathBase + "/" + Get.Endpoint.User.Identity.RegisterController.ConfirmEmail.RoutePattern!.TrimStart('/'));
+        confirm.AbsolutePath.Should().Be(pathBase + Get.Page.User.ConfirmEmail);
         links[1].Attribute("href")!.Value.Should().Be(pathBase + Get.Page.User.Login);
     }
 

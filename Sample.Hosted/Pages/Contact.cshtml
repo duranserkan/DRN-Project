@@ -1,0 +1,16 @@
+@page
+@attribute [Microsoft.AspNetCore.Authorization.AllowAnonymous]
+@{
+    ViewData[Get.ViewDataKeys.MainContentLayoutOptions] = Get.LayoutOptions.Article("Contact");
+}
+
+<h2 class="h5">Account and site support</h2>
+<p>Contact the person or team that runs this site for help with your account or personal data.
+    If an error page shows a request reference, include it with your message. Leave out passwords and verification codes.</p>
+
+<h2 class="h5 mt-4">Bugs and feature requests</h2>
+<p>Search the <a href="https://github.com/duranserkan/DRN-Project/issues">project issues on GitHub</a> before opening a new one.
+    For a bug, include the steps to reproduce it and what you expected to happen.</p>
+
+<h2 class="h5 mt-4">Security reports</h2>
+<p class="mb-0">If you found a vulnerability, <a asp-page="@Get.Page.Root.Security">report it privately to the project maintainer</a>.</p>

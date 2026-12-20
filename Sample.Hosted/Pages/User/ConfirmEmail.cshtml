@@ -1,0 +1,49 @@
+@page
+@model Sample.Hosted.Pages.User.ConfirmEmailModel
+@{
+    Layout = "_IdentityLayout";
+    ViewData[Get.ViewDataKeys.Title] = Model.Confirmed switch
+    {
+        true => "Email confirmed",
+        false => "This link couldn’t confirm your email",
+        null => Model.ChangedEmail != null ? "Confirm your new email address" : "Confirm your email address"
+    };
+    ViewData[Get.ViewDataKeys.IdentityIcon] = Model.Confirmed == false ? "bi-envelope-exclamation" : "bi-envelope-check";
+    ViewData[Get.ViewDataKeys.StandaloneIdentity] = true;
+}
+@if (Model.Confirmed is { } confirmed)
+{
+    <p class="mb-0">
+        @if (confirmed)
+        {
+            <text>Your email is verified. If you need a password, check your inbox for the setup link.</text>
+        }
+        else if (Model.IsAddressChange)
+        {
+            <text>The link may be incomplete or expired. Return to your account and request the email change again.</text>
+        }
+        else
+        {
+            <text>The link may have expired. Request another confirmation email.</text>
+        }
+    </p>
+}
+else
+{
+    <p>@(Model.ChangedEmail != null
+        ? "Confirm this address to use it the next time you log in."
+        : "After you confirm, we’ll email you a link to set your password.")</p>
+    <p class="text-body-secondary small">If you didn’t request this, close this page. Your account will stay unchanged.</p>
+    <form method="post" asp-page="@Get.Page.User.ConfirmEmail">
+        <input asp-for="UserId" name="userId" type="hidden"/>
+        <input asp-for="Code" name="code" type="hidden"/>
+        @if (Model.ChangedEmail != null)
+        {
+            <input asp-for="ChangedEmail" name="changedEmail" type="hidden"/>
+        }
+        <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold">Confirm email address</button>
+    </form>
+}
+@section Footer {
+    <a asp-page="@Get.Page.User.Login" class="link-offset-2">Back to login</a>
+}

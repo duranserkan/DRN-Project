@@ -8,4 +8,5 @@ public class ResendConfirmationEmailModel : ResendConfirmationEmailPageModel<Sam
 {
     protected override ApiEndpoint ConfirmationEndpoint => Get.Endpoint.User.Identity.RegisterController.ConfirmEmail;
     protected override string RedirectPageName => Get.Page.User.ResendConfirmationEmail;
+    protected override bool IncludeAccountSetup => true;
 }

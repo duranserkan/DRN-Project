@@ -1,4 +1,3 @@
-using System.Net.Http.Json;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Auth.MFA;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -67,8 +66,9 @@ public class LoginPageTests
         await PageTestHelper.DrainRegistrationEmailWorkerAsync(application.Services);
         await sender.Received(failFirstDelivery ? 2 : 1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
         confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
-        confirmed.Content.Headers.ContentType!.MediaType.Should().Be("text/plain");
-        (await confirmed.Content.ReadAsStringAsync()).Should().Be("Thank you for confirming your email.");
+        confirmed.Content.Headers.ContentType!.MediaType.Should().Be("text/html");
+        (await confirmed.Content.ReadAsStringAsync()).Should().Contain("Email confirmed")
+            .And.Contain($"href=\"{Get.Page.User.ForgotPassword}\"");
         using var reset = await client.PostAsJsonAsync(identity.PasswordController.Reset.RoutePattern,
             new ResetPasswordRequest { Email = credentials.EmailAddress, NewPassword = credentials.Password, ResetCode = resetCode! });
         reset.StatusCode.Should().Be(HttpStatusCode.OK);

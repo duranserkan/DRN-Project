@@ -5,36 +5,43 @@
     var showHtmx = ScopeContext.Authenticated && (await Authorization.AuthorizeAsync(
         Context.User, null, Get.Policy.TestPagesAccess)).Succeeded;
 }
-<header class="navbar navbar-expand-md container-xxl bg-primary" data-bs-theme="dark">
-    <div class="container-fluid">
-        <a class="navbar-brand d-flex align-items-center link-body-emphasis text-decoration-none" asp-page="@Get.Page.Root.HomeAnonymous" mark-when-active="false">
-            <i class="bi bi-bootstrap-reboot me-2" style="font-size: 1.5rem; "></i>@ScopeContext.Settings.ApplicationName
+<header class="navbar navbar-expand-md container-xxl flex-shrink-0 bg-primary" data-bs-theme="dark">
+    <div class="container-fluid px-3">
+        @if (ScopeContext.MFACompleted)
+        {
+            <button class="btn d-md-none text-white me-2" type="button" data-bs-toggle="collapse" data-bs-target="#account-menu"
+                    aria-controls="account-menu" aria-expanded="false" aria-label="Toggle main menu">
+                <i class="bi bi-grid fs-5" aria-hidden="true"></i>
+            </button>
+        }
+        <a class="navbar-brand d-flex align-items-center link-body-emphasis me-auto me-md-3" asp-page="@Get.Page.Root.HomeAnonymous" mark-when-active="false">
+            <i class="bi bi-bootstrap-reboot me-2 fs-4" aria-hidden="true"></i>@ScopeContext.Settings.ApplicationName
         </a>
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false"
                 aria-label="Toggle navigation">
             <span class="navbar-toggler-icon"></span>
         </button>
-        <nav class="collapse navbar-collapse" id="navbarNav">
+        <nav class="collapse navbar-collapse navbar-nav-scroll" id="navbarNav" aria-label="Site" style="--bs-scroll-height: 60dvh;">
             <ul class="navbar-nav">
                 @if (ScopeContext.MFACompleted)
                 {
                     <li class="nav-item">
-                        <a class="nav-link" asp-page="@Get.Page.Root.Home">Home</a>
+                        <a class="nav-link text-white" asp-page="@Get.Page.Root.Home">Home</a>
                     </li>
                 }
                 <li class="nav-item" authorized-only policy-only="@Get.Policy.SwaggerAccess">
-                    <a class="nav-link" href="@Context.Request.ApplicationUrl(Get.Page.Root.Swagger)" target="_blank">Swagger</a>
+                    <a class="nav-link text-white" href="@Context.Request.ApplicationUrl(Get.Page.Root.Swagger)" target="_blank" rel="noopener noreferrer">Swagger<span class="visually-hidden"> (opens in a new tab)</span></a>
                 </li>
                 @if (showPreview || showHtmx)
                 {
-                    <li class="btn-group nav-item">
-                        <button class="nav-link dropdown-toggle" type="button" id="navbarTestPages" data-bs-toggle="dropdown" aria-expanded="false">
-                            Test Pages
+                    <li class="dropdown nav-item">
+                        <button class="nav-link dropdown-toggle text-white" type="button" id="navbarTestPages" data-bs-toggle="dropdown" aria-expanded="false">
+                            Test pages
                         </button>
                         <ul class="dropdown-menu dropdown-menu-end" data-bs-theme="light" aria-labelledby="navbarTestPages">
                             @if (showPreview)
                             {
-                                <li><a class="dropdown-item" asp-page="@Get.Page.Test.DeveloperView" target="_blank">Developer View</a></li>
+                                <li><a class="dropdown-item" asp-page="@Get.Page.Test.DeveloperView" target="_blank" rel="noopener noreferrer">Developer view<span class="visually-hidden"> (opens in a new tab)</span></a></li>
                             }
                             @if (showPreview && showHtmx)
                             {
@@ -42,23 +49,26 @@
                             }
                             @if (showHtmx)
                             {
-                                <li><a class="dropdown-item" asp-page="@Get.Page.Test.Htmx">Htmx</a></li>
+                                <li><a class="dropdown-item" asp-page="@Get.Page.Test.Htmx">HTMX</a></li>
                             }
                         </ul>
                     </li>
                 }
-                <!-- Add more links here if needed -->
             </ul>
-            <ul class="navbar-nav ms-auto">
+            <ul class="navbar-nav ms-auto align-items-md-center gap-md-2">
                 @if (ScopeContext.MFACompleted)
                 {
                     <li class="nav-item dropdown">
-                        <button class="nav-link dropdown-toggle" type="button" id="navbarDropdown" data-bs-toggle="dropdown" aria-expanded="false">
-                            @ScopeContext.User.Name
+                        <button class="nav-link dropdown-toggle text-white d-flex align-items-center gap-2" type="button" id="navbarDropdown" data-bs-toggle="dropdown" aria-expanded="false">
+                            <span class="text-truncate" style="max-width: min(60vw, 14rem);">@(ScopeContext.User.Name ?? "My account")</span>
+                            <profile-picture class="rounded-circle" width="40" height="40" alt=""/>
                         </button>
                         <ul class="dropdown-menu dropdown-menu-end" data-bs-theme="light" aria-labelledby="navbarDropdown">
                             <li>
-                                <a class="dropdown-item" asp-page="@Get.Page.User.Profile.Details">My Profile</a>
+                                <a class="dropdown-item" asp-page="@Get.Page.User.Profile.Details">My profile</a>
+                            </li>
+                            <li>
+                                <a class="dropdown-item" asp-page="@Get.Page.User.Management.EnableAuthenticator">Replace recovery codes</a>
                             </li>
                             <li>
                                 <hr class="dropdown-divider">
@@ -68,23 +78,20 @@
                             </li>
                         </ul>
                     </li>
-                    <li class="nav-item">
-                        <profile-picture class="rounded-circle" width="40" height="40"/>
-                    </li>
                 }
                 else if (ScopeContext.Authenticated)
                 {
                     <li class="nav-item">
-                        <a class="nav-link" asp-page="@Get.Page.User.Logout">Log out</a>
+                        <a class="nav-link text-white" asp-page="@Get.Page.User.Logout">Log out</a>
                     </li>
                 }
                 else
                 {
                     <li class="nav-item">
-                        <a class="nav-link" asp-page="@Get.Page.User.Login">Login</a>
+                        <a class="nav-link text-white" asp-page="@Get.Page.User.Login">Log in</a>
                     </li>
                     <li class="nav-item">
-                        <a class="nav-link" asp-page="@Get.Page.User.Register">Register</a>
+                        <a class="nav-link text-white" asp-page="@Get.Page.User.Register">Register</a>
                     </li>
                 }
             </ul>

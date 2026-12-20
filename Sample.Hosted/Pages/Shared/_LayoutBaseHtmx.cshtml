@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <title>@ViewData[Get.ViewDataKeys.Title] - @ScopeContext.Settings.ApplicationName</title>
 </head>
-<body class="d-flex flex-column bg-secondary-subtle vh-100">
+<body class="d-flex flex-column bg-secondary-subtle overflow-hidden" style="height: 100dvh;">
 @RenderBody()
 
 @await RenderSectionAsync("Scripts", required: false)

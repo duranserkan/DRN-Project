@@ -3,75 +3,56 @@
 @{
     var showCookieAlertBanner = !ConsentContext.ConsentCookie.Values.UserResponded;
 }
-@*
-https://github.com/rstacruz/rsjs
-https://rstacruz.github.io/rsjs/
-*@
-<footer class="border-top footer text-muted mt-auto" data-js-drn-footer
+<footer class="footer border-top text-body-secondary mt-auto small" data-js-drn-footer
         data-preferences-cookie-name="@ConsentContext.CookieName"
         data-show-cookie-banner="@(showCookieAlertBanner ? "true" : "false")">
-    <div class="container-xxl bg-light d-flex flex-wrap justify-content-between align-items-center gap-2 py-1">
-        <div id="FooterLeft" class="flex-shrink-0">
-            &copy; @DateTime.Now.Year - @ScopeContext.Settings.ApplicationName
-        </div>
-        <div id="FooterMiddle" class="order-3 order-lg-0 col-12 col-lg-auto">
-            <nav class="footerNavbar d-flex align-items-center" data-js-footer-navbar>
-                <ul class="nav">
-                    <li class="nav-item"><a class="nav-link py-0" href="#">Privacy</a></li>
-                    <li class="nav-item"><a class="nav-link py-0" href="#">Terms</a></li>
-                    <li class="nav-item"><a class="nav-link py-0" href="#">Security</a></li>
-                    <li class="nav-item"><a class="nav-link py-0" href="#">Contact</a></li>
-                    <li class="nav-item"><a class="nav-link py-0" href="#">FAQ</a></li>
-                </ul>
-            </nav>
-            <div class="preferenceCookieAlert d-none flex-wrap align-items-center gap-2" role="alert" data-js-cookie-alert>
-                <span>We use cookies to enhance your experience. Check out our <a href="~/Privacy" class="alert-link">Privacy Policy</a>.</span>
-                <button type="button" class="btn btn-primary btn-sm accept-policy me-2" aria-label="Accept" id="acceptPreferencesCookieBtn" data-js-accept-consent>
-                    Accept
-                </button>
-                <button type="button" class="btn btn-secondary btn-sm reject-policy" aria-label="Reject" id="rejectPreferencesCookieBtn" data-js-reject-consent>
-                    Reject
-                </button>
+    <div class="container-xxl bg-body-tertiary d-flex flex-wrap justify-content-between align-items-center row-gap-1 px-3 py-2">
+        <div class="d-none col-12 flex-wrap align-items-center justify-content-center gap-2 text-center border-bottom pb-2" role="alert" data-js-cookie-alert>
+            <span>Allow optional analytics and marketing cookies?</span>
+            <div class="d-flex gap-2">
+                <button type="button" class="btn btn-primary btn-sm" id="acceptPreferencesCookieBtn" data-js-accept-consent>Accept</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" id="rejectPreferencesCookieBtn" data-js-reject-consent>Reject</button>
             </div>
         </div>
-        <div id="FooterRight">
-            <div id="preferenceManagementContainer" class="d-flex align-items-center">
-                <div class="dropup">
-                    <!-- Main button for opening the cookie manager dropdown -->
-                    <button class="btn btn-sm btn-light dropdown-toggle" type="button" id="PreferenceManager"
-                            data-bs-toggle="dropdown" aria-expanded="false" aria-label="Preference Manager">
-                        Preferences <i class="bi bi-sliders"></i>
+        <div id="FooterLeft" class="col-lg">
+            &copy; @DateTime.Now.Year - @ScopeContext.Settings.ApplicationName
+        </div>
+        <nav id="FooterMiddle" class="nav justify-content-center order-3 order-lg-0 col-12 col-lg-auto" aria-label="Project resources">
+            <a class="nav-link px-1 px-sm-2 py-1" asp-page="@Get.Page.Root.Privacy">Privacy</a>
+            <a class="nav-link px-1 px-sm-2 py-1" asp-page="@Get.Page.Root.Terms">Terms</a>
+            <a class="nav-link px-1 px-sm-2 py-1" asp-page="@Get.Page.Root.Security">Security</a>
+            <a class="nav-link px-1 px-sm-2 py-1" asp-page="@Get.Page.Root.Contact">Contact</a>
+            <a class="nav-link px-1 px-sm-2 py-1" asp-page="@Get.Page.Root.Faq">FAQ</a>
+            <div class="d-flex" data-js-footer-navbar>
+                <a class="nav-link icon-link px-2 py-1" href="https://github.com/duranserkan/DRN-Project" target="_blank" rel="noopener noreferrer">
+                    Documentation <i class="bi bi-box-arrow-up-right small" aria-hidden="true"></i>
+                    <span class="visually-hidden">(opens in a new tab)</span>
+                </a>
+                <a class="nav-link icon-link px-2 py-1" href="https://github.com/duranserkan/DRN-Project/blob/master/LICENSE" target="_blank" rel="noopener noreferrer">
+                    License <i class="bi bi-box-arrow-up-right small" aria-hidden="true"></i>
+                    <span class="visually-hidden">(opens in a new tab)</span>
+                </a>
+            </div>
+        </nav>
+        <div id="FooterRight" class="col-lg d-flex justify-content-end">
+            <div id="preferenceManagementContainer" class="dropup">
+                <button class="btn btn-sm btn-light dropdown-toggle" type="button" id="PreferenceManager"
+                        data-bs-toggle="dropdown" aria-expanded="false" aria-controls="cookie-preferences">
+                    Preferences <i class="bi bi-sliders mx-1" aria-hidden="true"></i>
+                </button>
+                <div id="cookie-preferences" class="dropdown-menu dropdown-menu-end p-3 shadow-sm text-nowrap" aria-labelledby="PreferenceManager">
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="checkbox" id="analyticsCookiesCheckBox" data-js-analytics-consent>
+                        <label class="form-check-label" for="analyticsCookiesCheckBox">Analytics cookies</label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="marketingCookiesCheckBox" data-js-marketing-consent>
+                        <label class="form-check-label" for="marketingCookiesCheckBox">Marketing cookies</label>
+                    </div>
+                    <hr class="dropdown-divider my-3">
+                    <button type="button" class="btn btn-sm btn-primary w-100" id="savePreferencesBtn" data-js-save-consent>
+                        Save preferences
                     </button>
-
-                    <!-- Dropdown menu for cookie preferences -->
-                    <ul class="dropdown-menu dropdown-menu-end p-3" aria-labelledby="PreferenceManager">
-                        <!-- Analytics Cookies -->
-                        <li class="dropdown-item" data-bs-toggle="tooltip" data-bs-placement="left" title="Allow us to analyze your activity for better service.">
-                            <div class="form-check">
-                                <input class="form-check-input" type="checkbox" id="analyticsCookiesCheckBox" data-js-analytics-consent>
-                                <label class="form-check-label" for="analyticsCookiesCheckBox">
-                                    Analytics Cookies
-                                </label>
-                            </div>
-                        </li>
-                        <!-- Marketing Cookies -->
-                        <li class="dropdown-item" data-bs-toggle="tooltip" data-bs-placement="left" title="Enable personalized marketing content.">
-                            <div class="form-check">
-                                <input class="form-check-input" type="checkbox" id="marketingCookiesCheckBox" data-js-marketing-consent>
-                                <label class="form-check-label" for="marketingCookiesCheckBox">
-                                    Marketing Cookies
-                                </label>
-                            </div>
-                        </li>
-                        <li>
-                            <hr class="dropdown-divider">
-                        </li>
-                        <li>
-                            <button type="button" class="btn btn-sm btn-primary w-100" id="savePreferencesBtn" aria-label="Save Preferences" data-js-save-consent>
-                                Save Preferences
-                            </button>
-                        </li>
-                    </ul>
                 </div>
             </div>
         </div>

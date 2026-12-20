@@ -29,7 +29,12 @@ public class SampleProgramActions : DrnProgramActions
                 HostPort = 6432 //to keep the default port free for other usages
             }
         };
-        await builder.LaunchExternalDependenciesAsync(scopedLog, appSettings, launchOptions);
+        var dependencies = await builder.LaunchExternalDependenciesAsync(scopedLog, appSettings, launchOptions);
+
+        // Only the local inbox gets a default operator. An explicit blank disables setup.
+        const string adminEmailKey = "Identity:InitialSystemAdminEmail";
+        if (dependencies.MailpitSmtpHost != null && builder.Configuration[adminEmailKey] == null)
+            builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { [adminEmailKey] = "admin@sample.com" });
     }
 }
 #endif

@@ -22,9 +22,20 @@ public class UserProfileRepository(UserManager<SampleUser> userManager, IUserCla
                 .Select(candidate => new PersistedPhoneState(candidate.PhoneNumber, candidate.ConcurrencyStamp))
                 .SingleOrDefaultAsync(cancellationToken);
 
-            phoneChanged = persisted == null || persisted.PhoneNumber != normalizedPhone || persisted.ConcurrencyStamp != user.ConcurrencyStamp;
+            if (persisted == null || persisted.ConcurrencyStamp != user.ConcurrencyStamp)
+                return IdentityResult.Failed(userManager.ErrorDescriber.ConcurrencyFailure());
+
+            phoneChanged = persisted.PhoneNumber != normalizedPhone;
             if (phoneChanged)
             {
+                // SetPhoneNumberAsync clears confirmation, which would prevent the next sign-in.
+                if (userManager.Options.SignIn.RequireConfirmedPhoneNumber)
+                    return IdentityResult.Failed(new IdentityError
+                    {
+                        Code = "PhoneChangeRequiresVerification",
+                        Description = "You cannot change or remove your phone number here because sign-in requires a confirmed number."
+                    });
+
                 var phone = await userManager.SetPhoneNumberAsync(user, normalizedPhone);
                 if (!phone.Succeeded) return phone;
             }

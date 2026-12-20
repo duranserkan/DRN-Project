@@ -2,35 +2,33 @@
 @model Sample.Hosted.Pages.Home
 
 @{
-    var options = Get.LayoutOptions.Full("Home Page");
+    var options = Get.LayoutOptions.Full("Home");
     options.Type = MainContentType.None;
-    options.ColumnSize = BootstrapColumnSize.None;
-
     ViewData[Get.ViewDataKeys.MainContentLayoutOptions] = options;
 }
 
-<h1 class="display-4 mb-4">Welcome to @ScopeContext.Settings.ApplicationName!</h1>
+<h1 id="page-title" tabindex="-1" class="display-5 mb-4 text-break">Welcome to @ScopeContext.Settings.ApplicationName!</h1>
 
-<div class="container" style="height: 70vh">
-    <h1 class="mb-4">Examples</h1>
-
-    <div class="row g-3">
-        <!-- Hypermedia Gallery -->
-        <div class="card h-100">
-            <div class="card-body">
-                <h5 class="card-title">HTMX Examples</h5>
-                <p class="card-text">Real projects using HTMX for dynamic interfaces.</p>
-                <a href="https://hypermedia.gallery/built-with/htmx/" class="btn btn-outline-primary" target="_blank">View Gallery</a>
-            </div>
+<div class="container">
+    <h2 class="h3 mb-3">Examples</h2>
+    <section class="card mb-3">
+        <div class="card-body">
+            <h3 class="card-title h5">HTMX examples</h3>
+            <p class="card-text text-body-secondary">Explore sites that use HTMX to update part of a page without reloading it.</p>
+            <a href="https://hypermedia.gallery/built-with/htmx/" class="btn btn-outline-primary" target="_blank" rel="noopener noreferrer">
+                View gallery <i class="bi bi-box-arrow-up-right ms-1" aria-hidden="true"></i>
+                <span class="visually-hidden">(opens in a new tab)</span>
+            </a>
         </div>
-
-        <!-- Bootstrap Official Examples -->
-        <div class="card h-100">
-            <div class="card-body">
-                <h5 class="card-title">Bootstrap Examples</h5>
-                <p class="card-text">Official templates: dashboards, sign-in, pricing, blog, and more.</p>
-                <a href="https://getbootstrap.com/docs/5.3/examples/" class="btn btn-outline-primary" target="_blank">Browse Examples</a>
-            </div>
+    </section>
+    <section class="card">
+        <div class="card-body">
+            <h3 class="card-title h5">Bootstrap examples</h3>
+            <p class="card-text text-body-secondary">Browse official Bootstrap templates for sign-in forms, dashboards and pricing pages.</p>
+            <a href="https://getbootstrap.com/docs/5.3/examples/" class="btn btn-outline-primary" target="_blank" rel="noopener noreferrer">
+                Browse templates <i class="bi bi-box-arrow-up-right ms-1" aria-hidden="true"></i>
+                <span class="visually-hidden">(opens in a new tab)</span>
+            </a>
         </div>
-    </div>
+    </section>
 </div>

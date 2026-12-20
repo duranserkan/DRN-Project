@@ -68,7 +68,7 @@ They automatically resolve the correct script and stylesheet paths for both deve
     <script src="buildwww/app/ts/layoutBehaviors.ts"></script>
     <!-- Postload -->
 </head>
-<body class="d-flex flex-column bg-secondary-subtle vh-100" style="overflow: hidden;" hx-ext="safe-nonce" hx-boost="true" hx-history="false">
+<body class="d-flex flex-column bg-secondary-subtle overflow-hidden" style="height: 100dvh;" hx-ext="safe-nonce" hx-boost="true" hx-history="false">
 @RenderBody()
 
 @await RenderSectionAsync("Scripts", required: false)

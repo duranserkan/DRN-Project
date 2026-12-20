@@ -1,87 +1,83 @@
 @{
-    var index = 0;
     var isSlim = Get.Claim.Profile.SlimUi;
-    var iconStyle = isSlim ? string.Empty : "me-2";
-    var settingsText = isSlim ? string.Empty : " Settings";
-    var settingsTitle = isSlim ? "Settings" : string.Empty;
-
+    var tooltipClass = isSlim ? "d-block" : "d-md-none";
+    const string itemClass = "nav-link d-flex align-items-center gap-2 py-2 px-3 rounded-0";
+    const string linkClass = "btn btn-light " + itemClass;
     var sidebarNavigationCollection = ViewData[Get.ViewDataKeys.SidebarNavigationCollection] as SidebarNavigationCollection ?? new SidebarNavigationCollection();
     var sidebarSettingsCollection = ViewData[Get.ViewDataKeys.SidebarSettingsCollection] as SidebarSettingsCollection ?? new SidebarSettingsCollection();
+
+    void RenderItem(string icon, string title)
+    {
+        @* Keep the same text line as the action sidebar when labels are hidden. *@
+        <span aria-hidden="true"><i class="bi @icon fs-5"></i></span>
+        if (!isSlim)
+        {
+            <span class="d-none d-md-inline">@title</span>
+        }
+    }
 }
 
-<aside class="d-flex p-1 bg-body-tertiary flex-column align-items-center">
-    <!-- Scrollable Navigation Section -->
-    <nav class="flex-grow-1" aria-label="Main Navigation" style="overflow-y:auto; overflow-x: hidden">
-        <ul class="nav nav-pills nav-flush flex-column mt-1 mb-auto">
-            @foreach (var navItem in sidebarNavigationCollection.Items)
-            {
-                var titleAsText = isSlim ? string.Empty : navItem.Title;
-                var titleAsTooltip = isSlim ? navItem.Title : string.Empty;
-                var borderBottom = ++index == sidebarNavigationCollection.Items.Count ? "border-bottom" : "";
-                <li class="nav-item">
-                    @if (navItem.PageName is { } pageName)
-                    {
-                        <a asp-page="@pageName" aria-label="@navItem.Title"
-                           class="btn btn-light nav-link d-flex align-items-center py-2 @borderBottom border-top rounded-0"
-                           title="@titleAsTooltip" data-bs-toggle="tooltip" data-bs-placement="right">
-                            <i class="bi @navItem.Icon @iconStyle" style="font-size: 1.25rem;"
-                               aria-hidden="true"></i>
-                            @titleAsText
-                        </a>
-                    }
-                    else
-                    {
-                        <a href="@navItem.Href" aria-label="@navItem.Title"
-                           class="btn btn-light nav-link d-flex align-items-center py-2 @borderBottom border-top rounded-0"
-                           title="@titleAsTooltip" data-bs-toggle="tooltip" data-bs-placement="right">
-                            <i class="bi @navItem.Icon @iconStyle" style="font-size: 1.25rem;"
-                               aria-hidden="true"></i>
-                            @titleAsText
-                        </a>
-                    }
-                </li>
-            }
-        </ul>
-    </nav>
-    <!-- Fixed Sidebar Settings Section -->
-    <nav aria-label="Sidebar Settings">
-        <ul id="SidebarSettings" class="nav nav-pills nav-flush flex-column">
-            <li id="SidebarSettingsItem" class="nav-item">
-                <div class="dropup d-flex" title="@settingsTitle" data-bs-toggle="tooltip" data-bs-placement="right">
-                    <button id="SidebarSettingsToggle"
-                            class="btn nav-link d-flex align-items-center link-body-emphasis text-decoration-none dropdown-toggle p-2  rounded-0"
-                            data-bs-toggle="dropdown" aria-expanded="false"  aria-label="Toggle sidebar settings">
-                        <span class="bi bi-gear-fill" style="font-size: 1.25rem;">@settingsText</span>
-                    </button>
-                    <ul class="dropdown-menu text-small shadow" aria-labelledby="SidebarSettingsToggle">
-                        @foreach (var settingsItem in sidebarSettingsCollection.Items)
+<aside id="account-menu" class="collapse d-md-flex flex-shrink-0 bg-body-tertiary" aria-label="Main menu" data-js-sidebar-tooltips>
+    <div class="d-flex flex-md-column p-1 gap-1">
+        <nav class="flex-grow-1 overflow-auto" aria-label="Main navigation">
+            <ul class="nav nav-pills flex-nowrap flex-md-column mt-1 border-bottom">
+                @foreach (var navItem in sidebarNavigationCollection.Items)
+                {
+                    var isDisabled = navItem.PageName == null && navItem.Href == "#";
+                    @* Disabled buttons ignore pointer events, so the row hosts the tooltip. *@
+                    <li class="nav-item border-top" tabindex="@(isSlim && isDisabled ? "0" : null)"
+                        data-bs-toggle="tooltip" data-bs-title="@navItem.Title" data-bs-placement="right" data-bs-custom-class="@tooltipClass">
+                        @if (navItem.PageName is { } pageName)
                         {
-                            <li>
-                                @if (settingsItem.Divider)
-                                {
-                                    <hr class="dropdown-divider">
-                                }
-                                else if (settingsItem.PageName is { } pageName)
-                                {
-                                    <a class="dropdown-item" asp-page="@pageName">@settingsItem.Title</a>
-                                }
-                                else
-                                {
-                                    <a class="dropdown-item" href="@settingsItem.Href">@settingsItem.Title</a>
-                                }
-                            </li>
+                            <a asp-page="@pageName" class="@linkClass" aria-label="@navItem.Title">
+                                @{ RenderItem(navItem.Icon, navItem.Title); }
+                            </a>
                         }
-                    </ul>
-                </div>
-            </li>
-        </ul>
-    </nav>
+                        else if (isDisabled)
+                        {
+                            <button type="button" class="@itemClass" disabled aria-label="@navItem.Title">
+                                @{ RenderItem(navItem.Icon, navItem.Title); }
+                            </button>
+                        }
+                        else
+                        {
+                            <a href="@navItem.Href" class="@linkClass" aria-label="@navItem.Title">
+                                @{ RenderItem(navItem.Icon, navItem.Title); }
+                            </a>
+                        }
+                    </li>
+                }
+            </ul>
+        </nav>
+        <nav id="SidebarSettings" class="nav nav-pills dropup" aria-label="Sidebar settings"
+             data-bs-toggle="tooltip" data-bs-title="Settings" data-bs-placement="right" data-bs-custom-class="@tooltipClass">
+            <button type="button" id="SidebarSettingsToggle" class="@linkClass @(isSlim ? null : "dropdown-toggle")"
+                    data-bs-toggle="dropdown" aria-expanded="false" aria-label="Toggle sidebar settings">
+                @{ RenderItem("bi-gear", "Settings"); }
+            </button>
+            <ul class="dropdown-menu shadow-sm" aria-labelledby="SidebarSettingsToggle">
+                @foreach (var settingsItem in sidebarSettingsCollection.Items)
+                {
+                    <li>
+                        @if (settingsItem.Divider)
+                        {
+                            <hr class="dropdown-divider">
+                        }
+                        else if (settingsItem.PageName is { } pageName)
+                        {
+                            <a class="dropdown-item" asp-page="@pageName">@settingsItem.Title</a>
+                        }
+                        else if (settingsItem.Href == "#")
+                        {
+                            <span class="dropdown-item disabled">@settingsItem.Title</span>
+                        }
+                        else
+                        {
+                            <a class="dropdown-item" href="@settingsItem.Href">@settingsItem.Title</a>
+                        }
+                    </li>
+                }
+            </ul>
+        </nav>
+    </div>
 </aside>
-
-@*
-https://getbootstrap.com/docs/5.3/examples/
-https://getbootstrap.com/docs/5.3/examples/sidebars/
-*@
-
-@*@await Html.PartialAsync("_SidebarCollapsible")*@
-@*@await Html.PartialAsync("_SidebarListGroup")*@

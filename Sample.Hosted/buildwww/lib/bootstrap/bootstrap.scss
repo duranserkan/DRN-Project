@@ -76,4 +76,14 @@ $bootstrap-icons-font-dir: '../../../node_modules/bootstrap-icons/font/fonts';
 $bootstrap-icons-font-src: url('#{$bootstrap-icons-font-dir}/bootstrap-icons.woff2') format('woff2');
 @import '../../../node_modules/bootstrap-icons/font/bootstrap-icons';
 
+// Center the font glyph inside its box. Apply Bootstrap's baseline offset only to the inline box.
+.bi:not(svg) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    line-height: 1;
+    vertical-align: -0.125em;
+}
+
 @include bsBanner('');

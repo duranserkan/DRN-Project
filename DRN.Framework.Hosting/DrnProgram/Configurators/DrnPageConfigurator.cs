@@ -66,7 +66,7 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
         (route.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods is not { Count: > 0 } methods ||
          methods.Contains(HttpMethods.Get, StringComparer.OrdinalIgnoreCase));
 
-    private readonly record struct PageSelection(string Option, RazorPageSelection Page, Type Model);
+    private readonly record struct PageSelection(string Option, RazorPageSelection Page, Type Model, bool RequiresLinkGeneration = false);
 
     private static IdentityCookiePaths Resolve(IServiceProvider services, DrnPageOptions pages,
         IEnumerable<(PageActionDescriptor Page, string? Template)> routes, IReadOnlyList<Endpoint>? mapped)
@@ -81,21 +81,30 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
 
         // Resolving the view service here would recursively request the page options being configured.
         if (services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(IdentityConfirmationViews)))
+        {
+            if (pages.Confirmation.FormPage is { } formPage)
+                selections.Add(new("Confirmation.FormPage", new(formPage), typeof(ConfirmEmailPageModel<>), RequiresLinkGeneration: true));
+            if (pages.Confirmation.ResetPasswordPage is { } resetPage)
+                selections.Add(new("Confirmation.ResetPasswordPage", new(resetPage), typeof(PageModel), RequiresLinkGeneration: true));
             selections.Add(new($"{nameof(pages.Confirmation)}.{nameof(pages.Confirmation.ResultPage)}",
                 pages.Confirmation.Result, typeof(ConfirmationResultModel)));
+        }
 
         var viewEngine = new Lazy<IRazorViewEngine?>(() => services.GetService<IRazorViewEngine>());
         var byPath = routes.ToLookup(route => route.Page.RelativePath, StringComparer.Ordinal);
-        foreach (var (option, page, model) in selections)
+        foreach (var (option, page, model, requiresLinkGeneration) in selections)
         {
             if (page is not { IsConfigured: true, Name: { } name }) continue;
 
             var path = $"/Pages{name}.cshtml";
             if (!byPath.Contains(path))
                 throw ExceptionFor.Configuration($"Configured {option} '{name}' could not be found at '{path}'.");
+            if (mapped != null && requiresLinkGeneration && byPath[path].All(route => route.Template == null))
+                throw ExceptionFor.Configuration($"Configured {option} '{name}' requires a mapped GET route that allows link generation.");
 
             var declaredModel = GetModel(byPath[path].First().Page, viewEngine, option);
-            if (declaredModel != null && !model.IsAssignableFrom(declaredModel))
+            if (declaredModel != null && !model.IsAssignableFrom(declaredModel) &&
+                !(model.IsGenericTypeDefinition && DerivesFrom(declaredModel, model)))
                 throw ExceptionFor.Configuration(
                     $"Configured {option} '{name}' uses model '{declaredModel.Name}', which must derive from '{model.Name}'.");
         }
@@ -105,7 +114,7 @@ internal sealed class DrnPageConfigurator(IServiceProvider provider) : IConfigur
         var candidates = DiscoverCandidates(byPath, viewEngine);
 
         // Multiple MVC candidates remain unset until the host chooses one or the mapped routes disambiguate them.
-        foreach (var (option, page, model) in selections)
+        foreach (var (option, page, model, _) in selections)
         {
             var matches = candidates.Where(candidate => model.IsAssignableFrom(candidate.Model)).Take(2).ToArray();
             if (mapped != null && matches.Length > 1)

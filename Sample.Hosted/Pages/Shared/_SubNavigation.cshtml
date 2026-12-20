@@ -1,35 +1,25 @@
-@{
-    var layoutOptions = ViewData[Get.ViewDataKeys.MainContentLayoutOptions] as MainContentLayoutOptions ?? new MainContentLayoutOptions();
-    var subNavigation = layoutOptions.SubNavigation;
-    var justifyContentCenter = subNavigation?.JustifyContentCenter ?? false ? "justify-content-center" : string.Empty;
-}
+@model SubNavigationCollection
 
-@if (subNavigation?.Items.Count > 0)
-{
-    <nav>
-        <ul class="nav nav-tabs @justifyContentCenter">
-            @foreach (var navItem in subNavigation.Items)
-            {
-                <li class="nav-item">
-                    @if (navItem.PageName is { } pageName)
-                    {
-                        <a asp-page="@pageName"
-                           class="nav-link link-dark d-flex align-items-center pb-2 mt-1 rounded-0">
-                            <i class="bi @navItem.EffectiveIcon me-2" style="font-size: 1.25rem;"
-                               aria-hidden="true">
-                            </i> @navItem.Title
-                        </a>
-                    }
-                    else
-                    {
-                        <a href="@navItem.Href" class="nav-link link-dark d-flex align-items-center pb-2 mt-1 rounded-0"> <!-- //NOSONAR: The if/else branches render only one link per navigation item. -->
-                            <i class="bi @navItem.EffectiveIcon me-2" style="font-size: 1.25rem;"
-                               aria-hidden="true">
-                            </i> @navItem.Title
-                        </a>
-                    }
-                </li>
-            }
-        </ul>
-    </nav>
-}
+<nav class="mt-md-1" aria-label="Section pages">
+    <ul class="nav nav-tabs @(Model.JustifyContentCenter ? "justify-content-center" : "")">
+        @foreach (var navItem in Model.Items)
+        {
+            <li class="nav-item">
+                @if (navItem.PageName is { } pageName)
+                {
+                    <a asp-page="@pageName" class="nav-link d-flex align-items-center gap-2 px-2 px-sm-3">
+                        <i class="bi @navItem.EffectiveIcon d-none d-sm-inline-flex" aria-hidden="true"></i>
+                        @navItem.Title
+                    </a>
+                }
+                else
+                {
+                    <a href="@navItem.Href" class="nav-link d-flex align-items-center gap-2 px-2 px-sm-3"> <!-- //NOSONAR: The if/else branches render only one link per navigation item. -->
+                        <i class="bi @navItem.EffectiveIcon d-none d-sm-inline-flex" aria-hidden="true"></i>
+                        @navItem.Title
+                    </a>
+                }
+            </li>
+        }
+    </ul>
+</nav>

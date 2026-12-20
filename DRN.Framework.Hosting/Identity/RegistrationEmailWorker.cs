@@ -177,7 +177,7 @@ internal sealed class RegistrationEmailWorker(RegistrationEmailQueue queue, ISer
         {
             warning = ex.GetDeliveryWarning(log);
         }
-        var message = warning?.GetMessage(request.Key.IsRecovery);
+        var message = warning?.GetMessage(request.DeliveryKey.IsRecovery);
         try
         {
             if (message != null)

@@ -1,6 +1,6 @@
 # Repository Profile - DRN-Project
 
-> Local overlay for `AGENTS.md` and `.agent/rules/DiSCOS.md`. Keep entry points portable and rebuild this file when porting. `.agent/temp/` holds local workflow history.
+> Overlay for `AGENTS.md` and `.agent/rules/DiSCOS.md`. Rebuild when porting. History in `.agent/temp/`.
 
 ## Snapshot
 
@@ -13,14 +13,14 @@
 
 ## Layout
 
-Flat folders grouped by `DRN.slnx` (roles: `docs/solution-structure.md`, setup/commands: `docs/quick-start.md`, host/frontend: `Sample.Hosted/README.md`, packages: module `README.md` + `RELEASE-NOTES.md`). Root README links standalone guides and its TOC links only its own sections.
+`DRN.slnx` groups flat folders. See `docs/solution-structure.md`, `docs/quick-start.md`, `Sample.Hosted/README.md` and module `README.md` + `RELEASE-NOTES.md`. Root README links standalone guides. Its TOC covers only its own sections.
 
 | Area | Paths |
 |---|---|
 | Framework | `DRN.Framework.*` |
-| Nexus | `DRN.Nexus.<Layer>` projects and root namespaces. The host is `DRN.Nexus.Hosted/`. |
+| Nexus | `DRN.Nexus.<Layer>` projects and root namespaces, host `DRN.Nexus.Hosted/` |
 | Reference app | `Sample.*`, host `Sample.Hosted/` |
-| Tests | `DRN.Test.*` |
+| Tests | `DRN.Test.*` and support library `DRN.MultiApp.Testing` |
 | Infrastructure | `Docker/`, `docker-compose.yml`, `docker-compose.dcproj` |
 | Agent and CI | `.agent/`, `.github/workflows/`, `.github/actions/` |
 | Docs | `README.md`, `ROADMAP.md`, `SECURITY.md`, `NOTICE.md`, `docs/` |
@@ -34,17 +34,18 @@ Tooling targets `net10.0` (`Hosting.Generators`, `SharedKernel.Analyzers/CodeFix
 - Testing: `drn-testing` before generic `test-*`.
 - Frontend: relevant `drn-buildwww-*` and `frontend-razor`. DRN hosted accessors: `drn-hosting`.
 - Package docs: `.agent/workflows/documentation.md`.
-- Classification: `.agent/workflows/data-classification.md` with `drn-roslyn`, `drn-utils`, `drn-sharedkernel`, `drn-testing`.
+
+### Custom Workflow Routes
+
+- Use [`/data-classification`](workflows/data-classification.md) for new catalogs, rule changes or classification configuration changes. Load `drn-roslyn`, `drn-utils`, `drn-sharedkernel`, `drn-testing`.
 
 ### Framework Skills
 
-- Full DRN load set: `overview-drn-framework`, `drn-roslyn`, `drn-sharedkernel`, `drn-entityframework`, `drn-domain-design`, `drn-utils`, `drn-hosting`, `drn-testing`, `drn-buildwww-libraries`, `drn-buildwww-packages`, `drn-buildwww-vite`, `drn-buildwww-react`.
+- Full set: `overview-drn-framework`, `drn-roslyn`, `drn-sharedkernel`, `drn-entityframework`, `drn-domain-design`, `drn-utils`, `drn-hosting`, `drn-testing`, `drn-buildwww-libraries`, `drn-buildwww-packages`, `drn-buildwww-vite`, `drn-buildwww-react`.
 - Overview set: `overview-drn-framework`.
 - Testing set: `drn-testing`.
 
-### Missing Profile Extensions
-
-See [Stage 3 contract](workflows/update-execute.md#skill-discovery-and-custom-routes).
+See [missing skill handling](workflows/update-execute.md#skill-discovery-and-custom-routes).
 
 ## Documentation Modules
 
@@ -67,7 +68,7 @@ dotnet run --project DRN.Test.Integration/DRN.Test.Integration.csproj
 
 - In C# code and tests, prefer small `readonly record struct` values or named classes over tuples and anonymous objects. Check [allocation costs](skills/basic-agentic-development/SKILL.md#allocations-and-stable-lookups) at call sites.
 
-Sample and Nexus require unique, confirmed email (phone opt-in) and protect MFA secrets via `AddDrnEntityFrameworkStores<TContext>()`. Users set their first password by emailed code after confirmation. In Sample, first MFA sign-in by `Identity:InitialSystemAdminEmail` grants `SystemAdmin` once per DB. Mailpit SMTP/UI ports: Sample 6025/6825, Nexus 7025/7825.
+Sample/Nexus require unique confirmed email (phone opt-in). `AddDrnEntityFrameworkStores<TContext>()` protects MFA secrets. First password setup uses a link (Sample) or code (Nexus). Sample grants `SystemAdmin` once per DB on MFA login by `Identity:InitialSystemAdminEmail` (default only with local Mailpit). Mailpit SMTP/UI ports are Sample 6025/6825, Nexus 7025/7825.
 
 - Respect `.editorconfig` (`utf-8`, `lf`, final newline, trim trailing whitespace, `dotnet_style_namespace_match_folder = true`, `IDE0130`/`IDE0028`/`IDE0037` warnings) and `Directory.Build.props` (`TreatWarningsAsErrors=true`, `EnforceCodeStyleInBuild=true`).
 - Apply the [convention exception rule](../AGENTS.md#convention-exceptions) to deviations, enforcement changes and downgrades.

@@ -2,7 +2,7 @@ name: drn-infra
 services:
   # https://hub.docker.com/_/postgres
   postgres:
-    image: postgres:19.0-alpine3.25@sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54
+    image: postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     container_name: drn-infra-postgres
     restart: unless-stopped
     volumes:
@@ -22,7 +22,7 @@ services:
       retries: 5
   # https://hub.docker.com/_/rabbitmq
   rabbit:
-    image: rabbitmq:4.4.1-management-alpine@sha256:74a59d9520d8b80f11871ba942e8a63645050b6500b5b74c22475c91ac4ad089
+    image: rabbitmq:4.4.2-management-alpine@sha256:edcee80e7b2a6c010fcd8b243e3b70b92fa1f2785abcaac73d54cee3f2028d3b
     container_name: drn-infra-rabbit
     hostname: ${RABBITMQ_HOSTNAME:?set a stable hostname for a new broker or preserve the existing hostname; see ../Rabbitmq/README.md}
     restart: unless-stopped

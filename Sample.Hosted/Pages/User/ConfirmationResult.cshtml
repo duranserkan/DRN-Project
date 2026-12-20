@@ -1,28 +1,17 @@
 @page
 @model DRN.Framework.Hosting.Identity.ConfirmationResultModel
-@inject DRN.Framework.Utils.Settings.IAppSettings Settings
 @{
-    Layout = "/Pages/Shared/_ErrorLayout.cshtml";
-    var title = Model.Confirmed ? "Email confirmed" : "This link couldn’t confirm your email";
-    ViewData[Get.ViewDataKeys.Title] = title;
-    ViewData[Get.ViewDataKeys.ErrorStatus] = Settings.ApplicationName;
+    Layout = "/Pages/Shared/_IdentityLayout.cshtml";
+    ViewData[Get.ViewDataKeys.Title] = Model.Confirmed ? "Email confirmed" : "This link couldn’t confirm your email";
+    ViewData[Get.ViewDataKeys.IdentityIcon] = Model.Confirmed ? "bi-envelope-check" : "bi-envelope-exclamation";
+    ViewData[Get.ViewDataKeys.StandaloneIdentity] = true;
     var showPasswordSetup = Model.Confirmed && !Model.IsAddressChange;
     var showResend = !Model.Confirmed && !Model.IsAddressChange;
 }
-@section Head {
-    <meta name="referrer" content="no-referrer" />
-}
-@section StatusIcon {
-    <svg viewBox="0 0 48 48" width="48" height="48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-        <rect x="4" y="10" width="40" height="28" rx="4" />
-        <path d="m6 13 18 14 18-14" />
-    </svg>
-}
-<h1 id="error-title" class="h2 mb-0">@title</h1>
-<p class="my-4 text-body-secondary">
+<p class="text-body-secondary">
     @if (Model.Confirmed)
     {
-        @(Model.IsAddressChange ? "Use your new email address the next time you sign in." : "Your email address has been verified.")
+        @(Model.IsAddressChange ? "Use your new email address the next time you sign in." : "Check your inbox for a separate email with a link to set your password.")
     }
     else if (Model.IsAddressChange)
     {
@@ -33,14 +22,14 @@
         <text>The link may be incomplete or expired.</text>
     }
 </p>
-<div class="d-flex flex-wrap gap-2">
-    @if (showPasswordSetup)
-    {
-        <a class="btn btn-primary px-3 py-2" asp-page="@Get.Page.User.ResetPassword">Enter the emailed code to set your password</a>
-    }
-    @if (showResend)
-    {
-        <a class="btn btn-primary px-3 py-2" asp-page="@Get.Page.User.ResendConfirmationEmail">Resend confirmation email</a>
-    }
-    <a class="btn @(showPasswordSetup || showResend ? "btn-outline-secondary" : "btn-primary") px-3 py-2" asp-page="@Get.Page.User.Login">Continue to sign in</a>
-</div>
+@if (showPasswordSetup)
+{
+    <p class="small mb-0">No email after a minute? <a class="link-offset-2" asp-page="@Get.Page.User.ForgotPassword">Request another password link</a></p>
+}
+else if (showResend)
+{
+    <a class="btn btn-primary w-100 py-2 fw-semibold" asp-page="@Get.Page.User.ResendConfirmationEmail">Resend confirmation email</a>
+}
+@section Footer {
+    <a class="fw-semibold link-offset-2" asp-page="@Get.Page.User.Login">Log in</a>
+}

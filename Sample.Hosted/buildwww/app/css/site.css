@@ -9,14 +9,6 @@
     font-weight: 500;
 }
 
-/* Global Icon Alignment */
-.bi {
-    /* Optically center icons with text. 
-       Bootstrap defaults to -.125em, but 'middle' often 
-       provides a more balanced feel for mixed content. */
-    vertical-align: middle;
-}
-
 /* Card Hover Lift — subtle shadow increase on hover.
    Compound selector `.card.shadow` matches Bootstrap's `.shadow` specificity
    so no !important is needed. */

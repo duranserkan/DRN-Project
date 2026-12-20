@@ -1,5 +1,6 @@
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Middlewares;
+using DRN.Framework.SharedKernel.Attributes;
 
 namespace DRN.Framework.Hosting;
 
@@ -109,6 +110,13 @@ public class DrnPageOptions
 public sealed class ConfirmationPageOptions
 {
     internal RazorPageSelection Result { get; set; } = new();
+
+    /// <summary>Optional Razor page for links in confirmation emails. Null keeps the controller endpoint.</summary>
+    public string? FormPage { get; set; }
+
+    /// <summary>Optional Razor page for password setup and recovery. Receives a protected, time-limited ticket.</summary>
+    [Sensitive(false, Justification = "Public Razor page name for the password reset form.")]
+    public string? ResetPasswordPage { get; set; }
 
     /// <summary>
     /// Razor page name under Pages, without .cshtml. DrnProgramBase discovers a unique

@@ -2,8 +2,10 @@ using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Hosting.Identity.Controllers;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
@@ -86,10 +88,44 @@ public class IdentityConfirmationViewsTests
         var failureHttp = new DefaultHttpContext { RequestServices = provider };
         failureHttp.Request.PathBase = "/app";
         failureHttp.Request.Headers.Accept = acceptHeader;
-        var failureResult = await views.RenderFailureResultAsync(failureHttp, StatusCodes.Status400BadRequest, changingEmail: false);
+        var failureResult = await views.RenderResultAsync(failureHttp, StatusCodes.Status400BadRequest, changingEmail: false);
         failureResult.Should().BeOfType<LocalRedirectResult>().Which.Url.Should().Be("/app/confirm-failed");
         failureHttp.Response.Headers.CacheControl.ToString().Should().Be("no-store");
         failureHttp.Response.Headers["Referrer-Policy"].ToString().Should().Be("no-referrer");
+    }
+
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Confirmation_Filter_Should_Keep_400_On_Render_Failure_And_Propagate_Request_Cancellation(bool canceled)
+    {
+        var services = new ServiceCollection();
+        var pages = Substitute.For<IPageUtils>();
+        services.AddSingleton(pages);
+        services.Configure<DrnPageOptions>(options => options.Confirmation.ResultPage = "/User/ConfirmationResult");
+        services.AddTransient<IdentityConfirmationViews>();
+        await using var provider = services.BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = provider, RequestAborted = new CancellationToken(canceled) };
+        http.Request.Headers.Accept = "text/html";
+        pages.RenderPageAsync<ConfirmationResultModel>(Arg.Any<string>(), Arg.Any<Action<ConfirmationResultModel>>(), http)
+            .Returns(canceled ? Task.FromCanceled<string>(http.RequestAborted)
+                : Task.FromException<string>(new InvalidOperationException("View rendering unavailable.")));
+        var action = new ActionContext(http, new(), new());
+        var original = new BadRequestObjectResult("Invalid request.");
+        var context = new ResultExecutingContext(action, [], original, new object());
+        var calls = 0;
+        Func<Task> execute = () => new ConfirmationEmailQueryAttribute().OnResultExecutionAsync(context, () =>
+        {
+            calls++;
+            return Task.FromResult(new ResultExecutedContext(action, [], context.Result, context.Controller));
+        });
+
+        if (canceled)
+            await execute.Should().ThrowAsync<OperationCanceledException>();
+        else
+            await execute();
+        calls.Should().Be(canceled ? 0 : 1);
+        context.Result.Should().BeSameAs(original);
     }
 
     [Theory]

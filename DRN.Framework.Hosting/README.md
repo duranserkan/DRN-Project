@@ -576,8 +576,8 @@ Use `ConfigureApplicationCookie` for callbacks or a scoped `EventsType`. DRN val
 Use attribute routes on Identity controllers. Both registration methods require `RequireUniqueEmail = true`. Email-capable stores use email for login. In Development, a username-only store can accept usernames in `email` with the lower-level registration when global MFA and email confirmation are off. Outside Development the [storage requirements](#production-storage) include email support through `IStagedIdentityStore<TUser>`.
 
 1. Send `{ "email": "user@example.org" }` to `Register`. The address must also satisfy the configured username character rules. The account starts without a password.
-2. Open the confirmation link and select **Confirm email address**. GET only displays a form. Submit its hidden fields and antiforgery cookie to the form action with a form-encoded POST. The `ApplyConfirmation` route shares the GET path by default. First confirmation queues a password setup code for the stored address.
-3. Send `email`, `resetCode` (up to 8,192 characters) and `newPassword` (up to 1,024 characters) to `Reset`. Sign in with the new password.
+2. Open the confirmation link and select **Confirm email address**. GET only displays a form. Submit its hidden fields and antiforgery cookie to the form action with a form-encoded POST. The `ApplyConfirmation` route shares the GET path by default. First confirmation queues password setup instructions for the stored address.
+3. When the email contains a link, use it to set the password in the browser. For code-based delivery, send `email`, `resetCode` (up to 8,192 characters) and `newPassword` (up to 1,024 characters) to `Reset`. Sign in with the new password.
 
 Use `ResendConfirmationEmail` before confirmation or `Forgot` afterwards if a message is missing. An email address change does not trigger password setup. Override `CanSendEmailChangeAsync` to reserve addresses without revealing them to the caller.
 
@@ -647,7 +647,7 @@ All instances need the same transactional Identity database, stable seed and syn
 
 #### Queued email
 
-Registration, resends, password recovery and email changes accept one email address of up to 256 characters. Registration and resends use the unconfirmed account's stored address. Only confirmed accounts receive password reset codes. Email changes send a link to the proposed address if it is available. A security-stamp change before dispatch invalidates a queued email change on stores that support stamps. A new request for the same address can proceed while the invalidated request is still pending.
+Registration, resends, password recovery and email changes accept one email address of up to 256 characters. Registration and resends use the account's stored address. Only confirmed accounts receive password setup or recovery instructions. Email changes send a link to the proposed address if it is available. A security-stamp change before dispatch invalidates a queued email change on stores that support stamps. A new request for the same address can proceed while the invalidated request is still pending.
 
 `Register`, `ResendConfirmationEmail`, `Forgot` and email changes through `PostInfo` acknowledge requests before delivery. Duplicate registrations and suppressed messages receive the same acknowledgement. A full or closed queue at admission returns HTTP 503 before account creation or a combined password change. Delivery failures leave committed account changes in place. Retry missing mail after a failure or restart.
 
@@ -671,13 +671,25 @@ Match a delivery warning's `OriginCorrelationId` to the originating request's `C
 
 For an email change, match the worker's `ChangeUserId` to the `UserId` on the request's `email_change_requested` audit event. Both come from the loaded account. The queue omits blank IDs and IDs containing `@` from diagnostics. It preserves other IDs exactly, including numeric and hyphenated keys. Recipient addresses and security stamps stay out of delivery warnings.
 
-Confirmation responses disable caching and referrer sharing. A configured page or redirect applies only when `Accept` explicitly lists `text/html` with the highest positive priority. A tie qualifies. A wildcard alone does not.
+Confirmation responses disable caching and referrer sharing. The Razor confirmation form uses the configured browser result or redirect. For controller requests, a configured page or redirect applies only when `Accept` explicitly lists `text/html` with the highest positive priority. A tie qualifies. A wildcard alone does not.
 
-Otherwise, success returns plain text, invalid or expired tokens return HTTP 401 and incomplete queries return HTTP 400. If rendering fails after confirmation, the user still receives a plain-text success response.
+Otherwise, the controller returns plain text on success, HTTP 401 for invalid or expired tokens and HTTP 400 for incomplete queries.
+
+If the result page fails to render, both the controller and the Razor form return plain text with HTTP 200 after successful confirmation. The Razor form also returns plain text with HTTP 401 for a rejected link. Malformed requests keep their original HTTP 400 result.
 
 #### Configure confirmation UI in a consuming app
 
 `DRN.Framework.Hosting` ships only developer exception pages and provides no end-user Identity Razor views or stylesheets. Consuming apps own their HTML, CSS framework, branding, and localization.
+
+To send people to a browser form, set `Confirmation.FormPage` in `ConfigurePages`. Derive the [form model](../Sample.Hosted/Pages/User/ConfirmEmail.cshtml.cs) from `ConfirmEmailPageModel<TUser>`. Use the same `ConfirmAccountEmailAsync` policy as your registration controller. On GET, show a [confirmation form](../Sample.Hosted/Pages/User/ConfirmEmail.cshtml) that posts `userId`, `code` and any `changedEmail` as hidden fields to the same page with an antiforgery token. Leaving `FormPage` unset keeps controller links.
+
+If no result page or redirect applies, the form receives `Confirmed` and `IsAddressChange`. When `Confirmed` has a value, hide the form. For a failed address change, direct users back to their account to request the change again. For a failed registration confirmation, offer another confirmation email.
+
+Set `Confirmation.ResetPasswordPage` to send password setup and recovery links with the built-in sender. Both settings take Razor page names such as `/User/ConfirmEmail` and `/User/ResetPassword` without a deployment prefix. At startup, `DrnProgramBase` requires at least one mapped GET route that allows link generation for each configured form. The directly rendered `ResultPage` needs no outbound link. Leaving the reset page unset keeps code-based delivery.
+
+The reset URL contains a time-limited, protected `ticket` covering the stored email and reset code. Treat the entire link as a credential. Keep it out of logs, caches and referrers. Follow the [Sample reset page](../Sample.Hosted/Pages/User/ResetPassword.cshtml.cs) to read the ticket with `PasswordResetLink.ReadTicket<TUser>`, validate it with `IsValidAsync` on GET and post it as a hidden field with antiforgery protection to a clean URL. On POST, read it again and call `IdentityPasswordRecovery.ResetAsync` with the extracted email and code. Custom senders can use `PasswordResetLink.CreateTicket<TUser>`.
+
+Apply `[EmailLinkAntiforgery]` only to forms where the emailed credential alone determines which account changes. A browser opening a link from webmail can omit its Strict sign-in cookie on GET and send it on POST. The attribute accepts the anonymous preview's antiforgery token with its matching cookie in that case. It rejects missing tokens and tokens issued to another signed-in user. `ConfirmEmailPageModel<TUser>` already includes this protection. Keep ordinary antiforgery validation on forms that act on the current session.
 
 Create a Razor page under `Pages/` with `@model DRN.Framework.Hosting.Identity.ConfirmationResultModel` or a derived model. Include `<meta name="referrer" content="no-referrer" />` in the layout.
 
@@ -686,13 +698,21 @@ protected override void ConfigureIdentityOptions(DrnIdentityOptions options)
 {
     options.EmailConfirmation.Subject = "Confirm your email address for Contoso";
 }
+
+protected override void ConfigurePages(DrnPageOptions options)
+{
+    options.Confirmation.FormPage = "/User/ConfirmEmail";
+    options.Confirmation.ResetPasswordPage = "/User/ResetPassword";
+}
 ```
 
 Use `Confirmed` and `IsAddressChange` to choose the message. Direct requests to the result page return HTTP 404. Keep the view independent of request headers and the signed-in user. Standalone hosts need `IPageUtils` to render the page.
 
 With confirmation services registered, `DrnProgramBase` discovers a unique result page. Set `Confirmation.ResultPage` in [`ConfigurePages`](#custom-error-pages) to select one or assign `null` to disable it. Local `Confirmation.SuccessRedirectUrl` and `Confirmation.FailureRedirectUrl` take precedence. Redirects omit confirmation query values and work without Razor Pages.
 
-For a resend form, derive your page model from `ResendConfirmationEmailPageModel<TUser>` and override `ConfirmationEndpoint`. Set `RedirectPageName` to select the destination after submission. Use `ResendRequested` to display the acknowledgement.
+For a resend form, derive your page model from `ResendConfirmationEmailPageModel<TUser>` and override `ConfirmationEndpoint`. Set `RedirectPageName` to select the destination after submission. Use `ResendRequested` to display the acknowledgement after the redirect. A failed submission clears an unread acknowledgement. Display model-level errors so users see retry guidance when the queue returns HTTP 503. Custom pages can use `this.EmailQueueUnavailable()` to return the form with that status or let the configured HTMX error handler format the failure.
+
+Override `IncludeAccountSetup` to return `true` to also send setup instructions to confirmed accounts without a password. These resends share the password recovery cooldown and keep their setup request when combined with a pending confirmation resend.
 
 #### Confirmed email
 

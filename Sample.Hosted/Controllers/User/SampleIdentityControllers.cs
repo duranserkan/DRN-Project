@@ -41,14 +41,6 @@ public class SampleIdentityRegisterController(InitialAdminRegistration initialAd
         return result.Succeeded ? TypedResults.Ok() : IdentityApiHelper.CreateValidationProblem(result.IdentityResult);
     }
 
-    protected override async Task<IdentityResult> ConfirmAccountEmailAsync(UserManager<SampleUser> users, SampleUser user, string code, string? changedEmail)
-    {
-        if (string.IsNullOrEmpty(changedEmail))
-            return await initialAdmin.ConfirmRegistrationAsync(user, code, HttpContext.RequestAborted);
-
-        if (await initialAdmin.IsReservedAsync(changedEmail, HttpContext.RequestAborted))
-            return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
-
-        return await base.ConfirmAccountEmailAsync(users, user, code, changedEmail);
-    }
+    protected override Task<IdentityResult> ConfirmAccountEmailAsync(UserManager<SampleUser> users, SampleUser user, string code, string? changedEmail) =>
+        initialAdmin.ConfirmAccountEmailAsync(HttpContext, user, code, changedEmail);
 }

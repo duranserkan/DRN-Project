@@ -23,7 +23,7 @@ public class SetupModel(InitialAdminRegistration initialAdmin) : PageModel
         if (!ModelState.IsValid) return Page();
         using var reservation = IdentityEmailDelivery.ReserveRegistration(HttpContext);
         if (reservation.Admission == IdentityEmailAdmission.QueueUnavailable)
-            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+            return this.EmailQueueUnavailable();
         if (!reservation.Suppressed) await initialAdmin.TrySendInstructionsAsync(HttpContext, Email);
         TempData[Get.TempDataKeys.StatusMessage] = InitialAdminRegistration.Acknowledgement;
         return RedirectToPage(Get.Page.User.Login);

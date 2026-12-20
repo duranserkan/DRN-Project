@@ -1,13 +1,18 @@
+using System.Net.Http.Json;
+using System.Text;
 using System.Text.RegularExpressions;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Hosting.Middlewares;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler.Utils;
 using DRN.Framework.Utils.Auth.MFA;
+using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Routing;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
@@ -54,45 +59,64 @@ public partial class PasswordRecoveryPageTests
             receipt = await client.GetStringAsync(forgot.Headers.Location);
         }
         finally { releaseSender.TrySetResult(); }
-        var resetPath = ReadLink(receipt, "Enter the emailed code");
-        resetPath.Should().Be(pathBase + Get.Page.User.ResetPassword);
+        var resetPath = pathBase + Get.Page.User.ResetPassword;
+        receipt.Should().Contain("password reset link").And.NotContain(resetPath);
         var code = WebUtility.HtmlDecode(await deliveredCode.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        var ticket = PasswordResetLink.CreateTicket<SampleUser>(scope.ServiceProvider, credentials.EmailAddress, code);
+        var resetLink = $"{resetPath}?ticket={ticket}";
+        using var preview = await client.GetAsync(resetLink);
+        preview.StatusCode.Should().Be(HttpStatusCode.OK);
+        preview.Headers.CacheControl!.NoStore.Should().BeTrue();
+        preview.Headers.GetValues("Referrer-Policy").Should().Equal("no-referrer");
+        var html = await preview.Content.ReadAsStringAsync();
+        html.Contains($"action=\"{resetPath}\"", StringComparison.Ordinal).Should().BeTrue();
+        html.Contains($"value=\"{ticket}\"", StringComparison.Ordinal).Should().BeTrue();
+        html.Contains(code, StringComparison.Ordinal).Should().BeFalse();
+        html.Contains("name=\"Input.Email\"", StringComparison.Ordinal).Should().BeFalse();
+        html.Contains("name=\"Input.ResetCode\"", StringComparison.Ordinal).Should().BeFalse();
+        html.Contains("aria-describedby=\"password-requirements password-error\"", StringComparison.Ordinal).Should().BeTrue();
+        html.Contains("<script", StringComparison.OrdinalIgnoreCase).Should().BeFalse();
+        var token = PageTestHelper.ReadAntiforgeryToken(html);
         var newPassword = CredentialsProvider.GenerateCredentials().Password;
         var fields = new Dictionary<string, string>
         {
-            ["Input.Email"] = credentials.EmailAddress, ["Input.ResetCode"] = code,
+            ["Input.Ticket"] = ticket,
             ["Input.NewPassword"] = newPassword, ["Input.ConfirmPassword"] = credentials.Password
         };
-        using var mismatch = await SubmitRecoveryFormAsync(client, resetPath, fields);
+        using var mismatch = await SubmitResetAsync();
         mismatch.StatusCode.Should().Be(HttpStatusCode.OK);
         var errorPage = WebUtility.HtmlDecode(await mismatch.Content.ReadAsStringAsync());
         errorPage.Should().Contain("The passwords do not match.");
         errorPage.Should().MatchRegex("""<input\b(?=[^>]*\bname="Input\.ConfirmPassword")(?=[^>]*\baria-invalid="true")[^>]*>""");
-        errorPage.Should().NotMatchRegex("""<input\b(?=[^>]*\bname="Input\.(Email|ResetCode|NewPassword)")(?=[^>]*\baria-invalid="true")[^>]*>""");
+        errorPage.Should().NotMatchRegex("""<input\b(?=[^>]*\bname="Input\.NewPassword")(?=[^>]*\baria-invalid="true")[^>]*>""");
+        errorPage.Contains($"value=\"{ticket}\"", StringComparison.Ordinal).Should().BeTrue();
         errorPage.Contains(code, StringComparison.Ordinal).Should().BeFalse();
         errorPage.Contains(newPassword, StringComparison.Ordinal).Should().BeFalse();
         errorPage.Contains(credentials.Password, StringComparison.Ordinal).Should().BeFalse();
 
         fields["Input.NewPassword"] = fields["Input.ConfirmPassword"] = "weak";
-        using var weak = await SubmitRecoveryFormAsync(client, resetPath, fields);
+        using var weak = await SubmitResetAsync();
         weak.StatusCode.Should().Be(HttpStatusCode.OK);
         var policyErrorPage = await weak.Content.ReadAsStringAsync();
         policyErrorPage.Should().MatchRegex("""<input\b(?=[^>]*\bname="Input\.NewPassword")(?=[^>]*\baria-invalid="true")[^>]*>""");
-        policyErrorPage.Should().NotMatchRegex("""<input\b(?=[^>]*\bname="Input\.(Email|ResetCode|ConfirmPassword)")(?=[^>]*\baria-invalid="true")[^>]*>""");
+        policyErrorPage.Should().NotMatchRegex("""<input\b(?=[^>]*\bname="Input\.ConfirmPassword")(?=[^>]*\baria-invalid="true")[^>]*>""");
         fields["Input.NewPassword"] = fields["Input.ConfirmPassword"] = newPassword;
-        fields["Input.ResetCode"] = "invalid-code";
-        using var invalid = await SubmitRecoveryFormAsync(client, resetPath, fields);
+        fields["Input.Ticket"] = "invalid-ticket";
+        using var invalid = await SubmitResetAsync();
         invalid.StatusCode.Should().Be(HttpStatusCode.OK);
         var tokenErrorPage = await invalid.Content.ReadAsStringAsync();
-        tokenErrorPage.Should().Contain(users.ErrorDescriber.InvalidToken().Description);
-        tokenErrorPage.Should().MatchRegex("""<input\b(?=[^>]*\bname="Input\.ResetCode")(?=[^>]*\baria-invalid="true")[^>]*>""");
-        fields["Input.ResetCode"] = code;
-        using var reset = await SubmitRecoveryFormAsync(client, resetPath, fields);
+        tokenErrorPage.Should().Contain("Request a new password link").And.NotContain("invalid-ticket").And.NotContain("<form");
+        fields["Input.Ticket"] = ticket;
+        using var reset = await SubmitResetAsync();
         reset.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         reset.Headers.Location!.OriginalString.Should().Be(loginPath);
-        using var replay = await SubmitRecoveryFormAsync(client, resetPath, fields);
+        const string confirmation = "Password saved. Log in with your new password.";
+        (await client.GetStringAsync(loginPath)).Should().Contain(confirmation);
+        (await client.GetStringAsync(loginPath)).Should().NotContain(confirmation);
+        using var replay = await SubmitResetAsync();
         replay.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await replay.Content.ReadAsStringAsync()).Should().Contain(users.ErrorDescriber.InvalidToken().Description);
+        (await replay.Content.ReadAsStringAsync()).Should().Contain("Request a new password link").And.NotContain("<form");
+        (await client.GetStringAsync(resetLink)).Should().Contain("Request a new password link").And.NotContain("<form");
 
         var loginToken = await PageTestHelper.GetAntiforgeryTokenAsync(client, loginPath);
         using var oldLogin = await PostPasswordAsync(credentials.Password);
@@ -103,7 +127,9 @@ public partial class PasswordRecoveryPageTests
         var challenge = newLogin.Headers.Location!.OriginalString;
         challenge.Should().StartWith(pathBase + Get.Page.User.LoginWith2Fa);
         var challengePage = await client.GetStringAsync(challenge);
+        var recoveryLink = $"href=\"{pathBase + Get.Page.User.Management.EnableAuthenticator}\"";
         challengePage.Should().Contain($"href=\"{pathBase + Get.Page.User.Logout}\"")
+            .And.NotContain(recoveryLink)
             .And.NotContain($"href=\"{pathBase + Get.Page.User.Profile.Details}\"");
         using var signedIn = await PageTestHelper.PostFormAsync(client, challenge, new()
         {
@@ -113,12 +139,78 @@ public partial class PasswordRecoveryPageTests
         signedIn.Headers.Location!.OriginalString.Should().Be(pathBase + Get.Page.Root.Home);
         using var profile = await client.GetAsync(pathBase + Get.Page.User.Profile.Details);
         profile.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await profile.Content.ReadAsStringAsync()).Should().Contain(recoveryLink);
+
+        Task<HttpResponseMessage> SubmitResetAsync() => PageTestHelper.PostFormAsync(client, resetPath, fields, token);
 
         Task<HttpResponseMessage> PostPasswordAsync(string password) =>
             PageTestHelper.PostFormAsync(client, loginPath, new()
             {
                 ["Input.Email"] = credentials.EmailAddress, ["Input.Password"] = password
             }, loginToken);
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task Reset_Should_Accept_An_Anonymous_Preview_When_The_Strict_SignIn_Cookie_Returns(DrnTestContext context)
+    {
+        var clock = new MfaTestClock();
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(clock.Register));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
+        using var scope = application.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var recipient = await PageTestHelper.CreateMfaUserAsync(users);
+        var browserUser = await PageTestHelper.CreateMfaUserAsync(users);
+        var code = IdentityApiHelper.EncodeToken(await users.GeneratePasswordResetTokenAsync(recipient.User));
+        var ticket = PasswordResetLink.CreateTicket<SampleUser>(scope.ServiceProvider, recipient.Credentials.EmailAddress, code);
+        var resetPath = Get.Page.User.ResetPassword;
+        var link = $"{resetPath}?ticket={ticket}";
+        var password = CredentialsProvider.GenerateCredentials().Password;
+        var fields = new Dictionary<string, string>
+        {
+            ["Input.Ticket"] = ticket, ["Input.NewPassword"] = password, ["Input.ConfirmPassword"] = password
+        };
+
+        // Keep the antiforgery cookie while simulating the return of a different account's Strict cookie.
+        var anonymousToken = await PageTestHelper.GetAntiforgeryTokenAsync(client, link);
+        using var separateBrowser = application.CreateClient(new() { AllowAutoRedirect = false });
+        using var missingCookie = await PageTestHelper.PostFormAsync(separateBrowser, resetPath, fields, anonymousToken);
+        missingCookie.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        await SignInAsync(recipient);
+        var otherUserToken = await PageTestHelper.GetAntiforgeryTokenAsync(client, link);
+        await SignInAsync(browserUser);
+
+        foreach (var invalid in new[] { string.Empty, otherUserToken })
+        {
+            using var rejected = await PageTestHelper.PostFormAsync(client, resetPath, fields, invalid);
+            rejected.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        }
+        using var ordinaryForm = await PageTestHelper.PostFormAsync(client, Get.Page.User.ForgotPassword,
+            new() { ["Email"] = recipient.Credentials.EmailAddress }, anonymousToken);
+        ordinaryForm.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        using var saved = await PageTestHelper.PostFormAsync(client, resetPath, fields, anonymousToken);
+        saved.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        saved.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Login);
+        using var verification = application.Services.CreateScope();
+        var accounts = verification.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var updated = await accounts.FindByIdAsync(recipient.User.Id);
+        updated.Should().NotBeNull();
+        (await accounts.CheckPasswordAsync(updated!, password)).Should().BeTrue();
+        (await client.GetStringAsync(Get.Page.User.Profile.Details)).Should().Contain(browserUser.User.Id);
+
+        async Task SignInAsync(PageTestHelper.MfaUser account)
+        {
+            using var login = await client.PostAsJsonAsync(Get.Endpoint.User.Identity.LoginController.Login.RoutePattern + "?useCookies=true",
+                new LoginRequest
+                {
+                    Email = account.Credentials.EmailAddress, Password = account.Credentials.Password,
+                    TwoFactorCode = clock.Next(account.AuthenticatorKey)
+                });
+            login.EnsureSuccessStatusCode();
+        }
     }
 
     [Theory]
@@ -143,6 +235,9 @@ public partial class PasswordRecoveryPageTests
             using var form = new FormUrlEncodedContent(new Dictionary<string, string> { ["Email"] = confirmed });
             using var missingToken = await client.PostAsync(path, form);
             missingToken.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            using var missingBoundary = new StringContent("malformed", Encoding.UTF8, "multipart/form-data");
+            using var malformed = await client.PostAsync(path, missingBoundary);
+            malformed.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         }
         foreach (var address in new[] { pending, unknown, confirmed.ToUpperInvariant() })
         {
@@ -150,9 +245,9 @@ public partial class PasswordRecoveryPageTests
             forgot.StatusCode.Should().Be(HttpStatusCode.SeeOther);
             forgot.Headers.Location!.OriginalString.Should().Be(Get.Page.User.ForgotPassword);
             var receipt = await client.GetStringAsync(forgot.Headers.Location);
-            receipt.Should().Contain("If your account has a confirmed email address, check your inbox for a password reset code.")
+            receipt.Should().Contain("If your account has a confirmed email address, check your inbox for a password reset link.")
                 .And.NotContain(address);
-            ReadLink(receipt, "Enter the emailed code").Should().Be(Get.Page.User.ResetPassword);
+            ReadLink(receipt, "Resend confirmation email").Should().Be(Get.Page.User.ResendConfirmationEmail);
         }
         await PageTestHelper.DrainRegistrationEmailWorkerAsync(application.Services);
         await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), confirmed, Arg.Any<string>());
@@ -161,7 +256,7 @@ public partial class PasswordRecoveryPageTests
 
     [Theory]
     [DataInline]
-    public async Task Throttled_Reset_Should_Offer_A_Return_To_The_Form(DrnTestContext context)
+    public async Task Throttled_Reset_Should_Direct_Users_Back_To_The_Email(DrnTestContext context)
     {
         context.AddToConfiguration("DrnAppFeatures:DrnRateLimit:Disabled", "false");
         context.AddToConfiguration("DrnAppFeatures:DrnRateLimit:IdentityPermitLimit", "1");
@@ -169,15 +264,14 @@ public partial class PasswordRecoveryPageTests
         using var client = application.CreateClient(new() { AllowAutoRedirect = false });
         client.DefaultRequestHeaders.Accept.ParseAdd("text/html");
         var path = Get.Page.User.ResetPassword;
-        using var first = await SubmitRecoveryFormAsync(client, path, []);
+        var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Login);
+        using var first = await PageTestHelper.PostFormAsync(client, path, [], token);
         first.StatusCode.Should().Be(HttpStatusCode.OK);
-        using var rejected = await SubmitRecoveryFormAsync(client, path, new() { ["Input.ResetCode"] = "private-code" });
+        using var rejected = await PageTestHelper.PostFormAsync(client, path, new() { ["Input.Ticket"] = "private-ticket" }, token);
         rejected.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
         var html = await rejected.Content.ReadAsStringAsync();
-        html.Should().Contain("Wait ").And.NotContain("private-code");
-        var retry = new Uri(rejected.RequestMessage!.RequestUri!, ReadLink(html, "Return to reset password"));
-        retry.AbsolutePath.Should().Be(path);
-        (await client.GetStringAsync(retry)).Should().Contain("name=\"Input.ResetCode\"");
+        html.Should().Contain("Wait ").And.Contain("reopening the password link in your email")
+            .And.NotContain("private-ticket").And.NotContain($"href=\"{path}\"");
     }
 
     private static async Task<HttpResponseMessage> SubmitRecoveryFormAsync(HttpClient client, string path, Dictionary<string, string> fields)
@@ -193,6 +287,7 @@ public partial class PasswordRecoveryPageTests
     [DataInline("/User/ResetPassword")]
     [DataInline("/User/Login")]
     [DataInline("/User/Register")]
+    [DataInline("/User/ConfirmEmail")]
     [DataInline("/User/ForgotPassword")]
     [DataInline("/System/Setup")]
     [DataInline("/User/ResendConfirmationEmail")]

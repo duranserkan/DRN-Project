@@ -2,17 +2,23 @@
 @model Sample.Hosted.Pages.System.SetupModel
 
 @{
-    ViewData[Get.ViewDataKeys.MainContentLayoutOptions] = Get.LayoutOptions.Centered("Initial Setup");
+    Layout = "_IdentityLayout";
+    ViewData[Get.ViewDataKeys.Title] = "Administrator setup";
+    ViewData[Get.ViewDataKeys.IdentityIcon] = "bi-person-gear";
 }
 
-<form method="post" class="text-start">
-    <p>Enter the administrator email configured for this site to request setup instructions.</p>
-    <div asp-validation-summary="All" class="text-danger" role="alert"></div>
+<p class="text-body-secondary">Enter the administrator email address configured for this site to receive setup instructions.</p>
+<form method="post" hx-boost="false">
+    <div asp-validation-summary="ModelOnly" class="text-danger" role="alert"></div>
     <div class="form-floating mb-3">
-        <input asp-for="Email" class="form-control" type="email" placeholder="name@example.com" autocomplete="email"/>
-        <label asp-for="Email"></label>
-        <span asp-validation-for="Email" class="text-danger"></span>
+        <input asp-for="Email" type="email" class="form-control" placeholder="name@example.com" autocomplete="email" required
+               aria-describedby="email-error"/>
+        <label asp-for="Email">Email address</label>
+        <span asp-validation-for="Email" id="email-error" class="small text-danger" aria-live="polite"></span>
     </div>
-    <button type="submit" class="btn btn-primary w-100 mt-3">Send setup instructions</button>
+    <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold">Send setup instructions</button>
 </form>
-<p class="mt-3"><a asp-page="@Get.Page.User.Login">Already have an account? Sign in</a></p>
+
+@section Footer {
+    <span>Already have an account?</span> <a asp-page="@Get.Page.User.Login" class="fw-semibold link-offset-2">Log in</a>
+}

@@ -47,7 +47,7 @@ public static class IdentityPasswordRecovery
         return user == null ? default : await DeliverCodeForUserAsync(context, users, sender, user, onDispatch);
     }
 
-    private static async Task<DeliveryResult> DeliverCodeForUserAsync<TUser>(
+    internal static async Task<DeliveryResult> DeliverCodeForUserAsync<TUser>(
         HttpContext context, UserManager<TUser> users, IEmailSender<TUser> sender, TUser user, Action? onDispatch = null)
         where TUser : class
     {

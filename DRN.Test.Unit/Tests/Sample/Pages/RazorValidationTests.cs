@@ -551,6 +551,34 @@ public class RazorValidationTests
     }
 
     [Theory]
+    [DataInlineUnit]
+    public void Failed_Email_Posts_Should_Discard_An_Unread_Success_Receipt(DrnTestContextUnit services)
+    {
+        var queue = new RegistrationEmailQueue();
+        queue.Requests.Complete();
+        services.ServiceCollection.AddSingleton(queue);
+        ScopeContext.InitializeForTest(services);
+        const string email = "owner@example.test";
+        var resend = new ResendConfirmationEmailModel
+        {
+            Email = email, ResendRequested = true,
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
+        };
+        var forgot = new ForgotPasswordModel
+        {
+            Email = email, Requested = true,
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
+        };
+
+        resend.OnPost().Should().BeOfType<PageResult>();
+        resend.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        resend.ResendRequested.Should().BeFalse();
+        forgot.OnPost().Should().BeOfType<PageResult>();
+        forgot.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        forgot.Requested.Should().BeFalse();
+    }
+
+    [Theory]
     [DataInlineUnit("user@example.test", false, StatusCodes.Status302Found)]
     [DataInlineUnit("not-an-email", false, StatusCodes.Status200OK)]
     [DataInlineUnit("user@example.test", true, StatusCodes.Status503ServiceUnavailable)]
@@ -578,8 +606,9 @@ public class RazorValidationTests
         }
         else if (expectedOutcome == StatusCodes.Status503ServiceUnavailable)
         {
-            result.Should().BeOfType<StatusCodeResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
-            ScopeContext.Problem.Detail.Should().Be("We couldn't queue the confirmation email. Please try again later.");
+            result.Should().BeOfType<PageResult>();
+            page.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+            page.ModelState[string.Empty]!.Errors.Should().ContainSingle().Which.ErrorMessage.Should().Contain("temporarily unavailable");
             page.ResendRequested.Should().BeFalse();
         }
         else

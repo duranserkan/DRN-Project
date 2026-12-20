@@ -1,0 +1,17 @@
+@page
+@attribute [Microsoft.AspNetCore.Authorization.AllowAnonymous]
+@{
+    ViewData[Get.ViewDataKeys.MainContentLayoutOptions] = Get.LayoutOptions.Article("Security");
+    const string reportAddress = "duran.serkan@outlook.com";
+}
+
+<h2 class="h5">Account access</h2>
+<p>If you forgot your password, <a asp-page="@Get.Page.User.ForgotPassword">request a reset link</a>.
+    Open the link in your email to choose a new password. Keep the link private.</p>
+
+<h2 class="h5 mt-4">Two-factor verification</h2>
+<p>Use the six-digit code from your authenticator app when you log in. If you lose access to the app, select <strong>Use a recovery code</strong> and enter an unused code from your saved set.</p>
+
+<h2 class="h5 mt-4">Report a vulnerability</h2>
+<p>Email <a class="text-break" href="mailto:@reportAddress">@reportAddress</a> privately. Keep vulnerability details out of public GitHub issues.</p>
+<a href="https://github.com/duranserkan/DRN-Project/blob/master/SECURITY.md">Read the project security policy</a>

@@ -6,6 +6,22 @@ namespace DRN.Test.Unit.Tests.Sample.Settings;
 
 public class IdentityConfigTests
 {
+    [Fact]
+    public void Development_Settings_Should_Not_Choose_An_Administrator_Without_The_Mailpit_Launcher()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory != null && !File.Exists(Path.Combine(directory.FullName, "Sample.Hosted", "appsettings.json")))
+            directory = directory.Parent;
+        if (directory == null) throw new DirectoryNotFoundException("Sample.Hosted configuration not found.");
+
+        using var configuration = new ConfigurationManager();
+        configuration.SetBasePath(Path.Combine(directory.FullName, "Sample.Hosted"))
+            .AddJsonFile("appsettings.json")
+            .AddJsonFile("appsettings.Development.json");
+
+        configuration["Identity:InitialSystemAdminEmail"].Should().BeNullOrWhiteSpace();
+    }
+
     [Theory]
     [DataInlineUnit("  Operator@example.test  ", "Operator@example.test")]
     [DataInlineUnit("    ", null)]

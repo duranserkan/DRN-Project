@@ -1,3 +1,4 @@
+using System.Reflection;
 using DRN.Framework.SharedKernel;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
@@ -42,7 +43,17 @@ public static class DrnContextDevelopmentConnection
         if (!string.IsNullOrWhiteSpace(connectionString))
             return connectionString;
 
-        throw ExceptionFor.Configuration(
-            $"Connection string for '{name}' not found. Ensure the app is compiled in debug mode when using Postgres in Dev Environment with Test Containers.");
+        var buildConfiguration = Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyConfigurationAttribute>()?.Configuration;
+        throw ExceptionFor.Configuration(MissingConnectionMessage(name, buildConfiguration));
+    }
+
+    internal static string MissingConnectionMessage(string name, string? buildConfiguration)
+    {
+        var guidance = string.Equals(buildConfiguration, "Release", StringComparison.OrdinalIgnoreCase)
+            ? "The application was built in Release. If your PostgreSQL Testcontainers launcher is guarded by #if DEBUG, rebuild and run in Debug."
+            : "If you use Testcontainers, check that LaunchExternalDependenciesAsync ran and supplied the connection string.";
+
+        return $"Connection string for '{name}' not found in Development. {guidance} " +
+               $"For an external PostgreSQL server, set 'ConnectionStrings:{name}' or configure '{DbContextConventions.DevPasswordKey}' with the DrnContext_Dev* settings.";
     }
 }

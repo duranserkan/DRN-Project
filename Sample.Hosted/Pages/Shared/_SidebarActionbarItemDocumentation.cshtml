@@ -1,3 +1,18 @@
 @model SidebarActionItem
 
-<p>@Model.Title: From Partial...</p>
+<h3 class="h6 fw-semibold">Account guide</h3>
+<p class="text-body-secondary">
+    <a asp-page="@Get.Page.User.Profile.Edit" hx-boost="false" class="link-offset-2">Edit your profile</a>
+    and select <strong>Slim UI</strong> for a compact sidebar.
+</p>
+<p class="text-body-secondary mb-0">
+    To <a asp-page="@Get.Page.User.Management.EnableAuthenticator" hx-boost="false" class="link-offset-2">replace recovery codes</a>,
+    have your authenticator app ready. You’ll need an unused code.
+</p>
+<div policy-only="@Get.Policy.SwaggerAccess" class="mt-4 pt-3 border-top">
+    <h3 class="h6 fw-semibold">API reference</h3>
+    <a href="@Context.Request.ApplicationUrl(Get.Page.Root.Swagger)" target="_blank" rel="noopener noreferrer" class="icon-link text-decoration-none">
+        <span class="text-decoration-underline link-offset-2">Open Swagger</span> <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
+        <span class="visually-hidden">(opens in a new tab)</span>
+    </a>
+</div>

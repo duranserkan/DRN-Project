@@ -16,7 +16,7 @@ internal readonly record struct RegistrationResult(IdentityResult IdentityResult
 [Scoped<InitialAdminRegistration>]
 public sealed class InitialAdminRegistration(IdentityConfig config, IUserAdminRepository admins, UserManager<SampleUser> users)
 {
-    internal const string Acknowledgement = "If setup instructions are available for this address, check your inbox. Enter any emailed reset code under Forgot password.";
+    internal const string Acknowledgement = "If setup instructions are available for this address, follow the link in your email to continue.";
     internal const string RegistrationAcknowledgement = "Check your inbox for account instructions. If you still need a confirmation link, you can request another.";
 
     internal async Task<bool> IsOpenAsync(CancellationToken cancellationToken) =>
@@ -103,6 +103,17 @@ public sealed class InitialAdminRegistration(IdentityConfig config, IUserAdminRe
             log.AddWarning("Registration instructions could not be sent.");
         }
         catch (Exception) { /* A diagnostic failure must preserve the public acknowledgement. */ }
+    }
+
+    internal async Task<IdentityResult> ConfirmAccountEmailAsync(HttpContext context, SampleUser user, string code, string? changedEmail)
+    {
+        if (string.IsNullOrEmpty(changedEmail))
+            return await ConfirmRegistrationAsync(user, code, context.RequestAborted);
+
+        if (await IsReservedAsync(changedEmail, context.RequestAborted))
+            return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
+
+        return await IdentityEmailConfirmation.ConfirmAccountEmailAsync(context, users, user, code, changedEmail);
     }
 
     internal async Task<IdentityResult> ConfirmRegistrationAsync(SampleUser user, string code, CancellationToken cancellationToken)

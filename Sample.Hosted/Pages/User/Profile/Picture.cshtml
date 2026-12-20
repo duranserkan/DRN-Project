@@ -2,7 +2,7 @@
 @using Sample.Hosted.TagHelpers
 @model Sample.Hosted.Pages.User.Profile.ProfilePictureModel
 @{
-    var options = Get.LayoutOptions.Full("Profile Picture");
+    var options = Get.LayoutOptions.Full("Profile picture");
     options.SubNavigation = Get.SubNavigation.ProfileSubNavigationCollection;
     options.Type = MainContentType.Card;
 
@@ -12,26 +12,25 @@
 <div class="card-body">
     @if (!string.IsNullOrEmpty(ScopeContext.UserId))
     {
-        <div>
-            <profile-picture class="img-thumbnail" style="max-height: 250px"/>
-        </div>
+        <profile-picture alt="Current profile picture" class="img-thumbnail" style="max-height: 250px"/>
     }
 </div>
-<div class="card-footer">
-    <form method="post" enctype="multipart/form-data">
-        <div asp-validation-summary="All" class="text-danger" role="alert"></div>
 
-        <!-- Profile Picture Upload -->
-        <div class="form-group col-auto mb-3">
-            <label asp-for="Input.ProfilePicture" class="form-label">New Profile Picture:</label>
-            <input asp-for="Input.ProfilePicture" type="file" accept="image/jpeg" class="form-control"/>
-            <span asp-validation-for="Input.ProfilePicture" class="text-danger"></span>
+<div class="card-footer">
+    <form method="post" hx-boost="false" enctype="multipart/form-data" class="col-lg-8 col-xl-6">
+        <div asp-validation-summary="ModelOnly" class="text-danger" role="alert"></div>
+        <div class="mb-3">
+            <label asp-for="Input.ProfilePicture" class="form-label small fw-semibold mb-1">New profile picture</label>
+            <input asp-for="Input.ProfilePicture" type="file" accept="image/jpeg" class="form-control" required
+                   asp-validation-also-for="Input.FileName" aria-describedby="picture-note picture-error filename-error"/>
+            <div id="picture-note" class="form-text">Choose a JPEG image (.jpg or .jpeg) up to 100 KiB. Only you can see your picture.</div>
+            <span asp-validation-for="Input.ProfilePicture" id="picture-error" class="small text-danger" aria-live="polite"></span>
+            <span asp-validation-for="Input.FileName" id="filename-error" class="small text-danger" aria-live="polite"></span>
         </div>
 
-        <!-- Upload and Cancel Buttons -->
-        <div class="col-auto">
-            <button type="submit" class="btn btn-primary">Upload Picture</button>
-            <a asp-page="@Get.Page.User.Profile.Details" class="btn btn-secondary">Cancel</a>
+        <div class="d-grid gap-2 d-sm-flex flex-wrap">
+            <button type="submit" class="btn btn-primary fw-semibold">Upload picture</button>
+            <a asp-page="@Get.Page.User.Profile.Details" class="btn btn-outline-secondary">Cancel</a>
         </div>
     </form>
 </div>

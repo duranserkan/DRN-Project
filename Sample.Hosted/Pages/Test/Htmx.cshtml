@@ -5,16 +5,12 @@
     var htmxUrl = Request.ApplicationUrl(Get.Page.Test.Htmx);
     var options = Get.LayoutOptions.Full("HTMX Test Cases");
     options.Type = MainContentType.None;
-    options.ColumnSize = BootstrapColumnSize.None;
-
     ViewData[Get.ViewDataKeys.MainContentLayoutOptions] = options;
-
-    //todo: request hub in development environment to monitor requests and errors
 }
 <div class="container mt-4">
     <div class="row">
         <div class="col-12">
-            <h1 class="mb-4">HTMX Test Cases</h1>
+            <h1 id="page-title" tabindex="-1" class="mb-4">@options.Title</h1>
             <h2 class="mb-4">CSRF Token Tests</h2>
             <!-- CSRF Enabled Section -->
             <div class="mb-5">
@@ -23,11 +19,11 @@
                     <div class="col-md-6">
                         <div class="card">
                             <div class="card-header">
-                                <h5 class="card-title mb-0">Auto CSRF (POST)</h5>
+                                <h3 class="h5 card-title mb-0">Auto CSRF (POST)</h3>
                             </div>
                             <div class="card-body">
                                 <p class="text-muted">Automatic CSRF token generation for POST request</p>
-                                <button class="btn btn-primary w-100"
+                                <button type="button" class="btn btn-primary w-100"
                                         hx-post="@htmxUrl?handler=Auto"
                                         hx-vals='{"message": "Test message for Post method with Auto CSRF token"}'
                                         hx-target="#auto-post-result">
@@ -41,11 +37,11 @@
                     <div class="col-md-6">
                         <div class="card">
                             <div class="card-header">
-                                <h5 class="card-title mb-0">Disabled CSRF (POST)</h5>
+                                <h3 class="h5 card-title mb-0">Disabled CSRF (POST)</h3>
                             </div>
                             <div class="card-body">
-                                <p class="text-muted">CSRF token explicitly disabled for POST request</p>
-                                <button class="btn btn-warning w-100"
+                                <p class="text-body-secondary">Expect HTTP 400 because this request omits the token.</p>
+                                <button type="button" class="btn btn-warning w-100"
                                         hx-post="@htmxUrl?handler=Auto"
                                         hx-vals='{"message": "Test message for Post method with no CSRF token"}'
                                         hx-target="#disabled-post-result"
@@ -66,13 +62,13 @@
                     <div class="col-md-6">
                         <div class="card">
                             <div class="card-header">
-                                <h5 class="card-title mb-0">Explicit CSRF (GET)</h5>
+                                <h3 class="h5 card-title mb-0">Explicit CSRF (GET)</h3>
                             </div>
                             <div class="card-body">
                                 <p class="text-muted">Explicit CSRF token for GET request</p>
-                                <button class="btn btn-primary w-100"
+                                <button type="button" class="btn btn-primary w-100"
                                         hx-get="@htmxUrl?handler=ExplicitValidation"
-                                        hx-vals='{"message": "Test message for Get method with explicit CSRF token"}'
+                                        hx-vals='{"query": "Test message for Get method with explicit CSRF token"}'
                                         hx-target="#explicit-get-result"
                                         add-csrf-token>
                                     Test GET with explicit CSRF token
@@ -85,13 +81,12 @@
                     <div class="col-md-6">
                         <div class="card">
                             <div class="card-header">
-                                <h5 class="card-title mb-0">No CSRF (GET)</h5>
+                                <h3 class="h5 card-title mb-0">No CSRF (GET)</h3>
                             </div>
                             <div class="card-body">
                                 <p class="text-muted">GET request without CSRF token</p>
-                                <button class="btn btn-primary w-100"
+                                <button type="button" class="btn btn-primary w-100"
                                         hx-get="@htmxUrl?handler=NoCsrfGet"
-                                        hx-vals='{"message": "Test message for Get method with no CSRF token"}'
                                         hx-target="#no-csrf-get-result">
                                     Test GET without CSRF token
                                 </button>
@@ -109,15 +104,15 @@
                     <div class="col-md-6">
                         <div class="card">
                             <div class="card-header">
-                                <h5 class="card-title mb-0">Form with CSRF (POST)</h5>
+                                <h3 class="h5 card-title mb-0">Form with CSRF (POST)</h3>
                             </div>
                             <div class="card-body">
                                 <p class="text-muted">Auto CSRF token for traditional POST form</p>
                                 <form hx-post="@htmxUrl?handler=Auto"
                                       hx-target="#post-form-result">
-                                    <div class="mb-3">
-                                        <label for="postMessage" class="form-label">Message</label>
-                                        <input type="text" class="form-control" id="postMessage" name="message" value="Test message" required>
+                                    <div class="form-floating mb-3">
+                                        <input type="text" class="form-control" id="postMessage" name="message" placeholder="Message" value="Test message" required>
+                                        <label for="postMessage">Message with token</label>
                                     </div>
                                     <button type="submit" class="btn btn-primary w-100">Submit POST Form</button>
                                 </form>
@@ -130,17 +125,16 @@
                     <div class="col-md-6">
                         <div class="card">
                             <div class="card-header">
-                                <h5 class="card-title mb-0">Form without CSRF (POST)</h5>
+                                <h3 class="h5 card-title mb-0">Form without CSRF (POST)</h3>
                             </div>
                             <div class="card-body">
                                 <p class="text-muted">POST form with disabled CSRF protection</p>
                                 <form hx-post="@htmxUrl?handler=Auto"
                                       hx-target="#disabled-form-result"
-                                      disable-csrf-token
-                                      data-something="who-knows-what">
-                                    <div class="mb-3">
-                                        <label for="disabledMessage" class="form-label">Message</label>
-                                        <input type="text" class="form-control" id="disabledMessage" name="message" value="Test message" required>
+                                      disable-csrf-token>
+                                    <div class="form-floating mb-3">
+                                        <input type="text" class="form-control" id="disabledMessage" name="message" placeholder="Message" value="Test message" required>
+                                        <label for="disabledMessage">Message without token</label>
                                     </div>
                                     <button type="submit" class="btn btn-warning w-100">Submit Form (No CSRF)</button>
                                     <input type="hidden" disable-csrf/>
@@ -160,11 +154,11 @@
                     <div class="col-md-6">
                         <div class="card">
                             <div class="card-header">
-                                <h5 class="card-title mb-0">PUT Request</h5>
+                                <h3 class="h5 card-title mb-0">PUT Request</h3>
                             </div>
                             <div class="card-body">
                                 <p class="text-muted">PUT request with automatic CSRF token</p>
-                                <button class="btn btn-info w-100"
+                                <button type="button" class="btn btn-info w-100"
                                         hx-put="@htmxUrl"
                                         hx-vals='{"message": "Test message for Put method with Auto CSRF token"}'
                                         hx-target="#put-result">
@@ -179,11 +173,11 @@
                     <div class="col-md-6">
                         <div class="card">
                             <div class="card-header">
-                                <h5 class="card-title mb-0">PATCH Request</h5>
+                                <h3 class="h5 card-title mb-0">PATCH Request</h3>
                             </div>
                             <div class="card-body">
                                 <p class="text-muted">PATCH request with automatic CSRF token</p>
-                                <button class="btn btn-secondary w-100"
+                                <button type="button" class="btn btn-secondary w-100"
                                         hx-patch="@htmxUrl"
                                         hx-vals='{"message": "Test message for Patch method with Auto CSRF token"}'
                                         hx-target="#patch-result">
@@ -198,11 +192,11 @@
                     <div class="col-md-6">
                         <div class="card">
                             <div class="card-header">
-                                <h5 class="card-title mb-0">DELETE Request</h5>
+                                <h3 class="h5 card-title mb-0">DELETE Request</h3>
                             </div>
                             <div class="card-body">
                                 <p class="text-muted">DELETE request with automatic CSRF token</p>
-                                <button class="btn btn-danger w-100"
+                                <button type="button" class="btn btn-danger w-100"
                                         hx-delete="@htmxUrl"
                                         hx-vals='{"message": "Test message for Delete method with Auto CSRF token"}'
                                         hx-target="#delete-result">
@@ -221,13 +215,14 @@
                 <div class="row g-4">
                     <div class="col-md-6">
                         <div class="card">
-                            <div class="card-header">
-                                <button id="btnJqueryTest">Test</button>
-                                <button id="btnJqueryTestClean">Clean</button>
-                                @*<button id="btnHyperScript" _="on click then add .active to me">Hyperscript</button>*@
+                            <div class="card-header h-auto d-flex flex-wrap gap-2">
+                                <button type="button" class="btn btn-primary" id="btnJqueryTest">Run handlers</button>
+                                <button type="button" class="btn btn-outline-secondary" id="btnJqueryTestClean">Clear output</button>
                             </div>
-                            <div class="card-body">
-                                <div id="divJsTestOutput1"></div>
+                            <div class="card-body text-break" aria-live="polite">
+                                <strong>With nonce</strong>
+                                <div id="divJsTestOutput1" class="mb-2"></div>
+                                <strong>Without nonce</strong>
                                 <div id="divJsTestOutput2"></div>
                             </div>
                         </div>
@@ -239,8 +234,8 @@
                 <div class="row g-4">
                     <div class="col-md-6">
                         <div class="card h-100">
-                            <div class="card-header">
-                                <h5 class="card-title mb-0">Server Exception (HTMX)</h5>
+                            <div class="card-header h-auto">
+                                <h3 class="h5 card-title mb-0">Server Exception (HTMX)</h3>
                             </div>
                             <div class="card-body d-flex flex-column">
                                 <p class="text-muted" id="server-exception-help">Triggers a server error. Expect a toast and a notification history entry with a request reference.</p>
@@ -256,8 +251,8 @@
                     </div>
                     <div class="col-md-6">
                         <div class="card h-100">
-                            <div class="card-header">
-                                <h5 class="card-title mb-0">Browser Exception (JavaScript)</h5>
+                            <div class="card-header h-auto">
+                                <h3 class="h5 card-title mb-0">Browser Exception (JavaScript)</h3>
                             </div>
                             <div class="card-body d-flex flex-column">
                                 <p class="text-muted" id="browser-exception-help">Triggers an uncaught JavaScript error. Expect a generic error toast and a notification history entry with a client error reference. Repeat errors within 10 seconds are suppressed, with up to 5 reports per minute.</p>

@@ -21,6 +21,9 @@ public class ProfileEditModel(IUserProfileService service, SignInManager<SampleU
 
     public async Task<IActionResult> OnPostAsync()
     {
+        if (!ModelState.ContainsKey($"{nameof(Input)}.{nameof(UserProfileEditModel.SlimUI)}"))
+            return BadRequest("The profile form is incomplete. Reload the page and try again.");
+
         if (!ModelState.IsValid)
             return Page();
 

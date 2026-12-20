@@ -89,6 +89,25 @@ public class DrnContextDevelopmentConnectionTests
         var action = () => DrnContextDevelopmentConnection.GetConnectionString(appSettings, "TestContext");
 
         action.Should().Throw<ConfigurationException>()
-            .WithMessage("*Connection string for 'TestContext' not found*");
+            .WithMessage("*Connection string for 'TestContext' not found in Development*ConnectionStrings:TestContext*postgres-password*");
+    }
+
+    [Fact]
+    public void MissingConnectionMessage_Release_Should_Explain_Debug_Only_Launchers()
+    {
+        var message = DrnContextDevelopmentConnection.MissingConnectionMessage("TestContext", "Release");
+
+        message.Should().Contain("built in Release").And.Contain("#if DEBUG").And.Contain("rebuild and run in Debug");
+    }
+
+    [Theory]
+    [DataInlineUnit("Debug")]
+    [DataInlineUnit("Custom")]
+    [DataInlineUnit((string?)null)]
+    public void MissingConnectionMessage_Without_Release_Metadata_Should_Not_Assume_Release(string? configuration)
+    {
+        var message = DrnContextDevelopmentConnection.MissingConnectionMessage("TestContext", configuration);
+
+        message.Should().Contain("LaunchExternalDependenciesAsync").And.NotContain("Release");
     }
 }
