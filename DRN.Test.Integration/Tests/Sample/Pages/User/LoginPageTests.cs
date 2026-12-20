@@ -1,5 +1,6 @@
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Auth.MFA;
+using DRN.Test.Integration.Helpers;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
@@ -261,7 +262,7 @@ public class LoginPageTests
                     options.FallbackPolicy = options.DefaultPolicy;
                 });
         }));
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await InitialSetupDatabase.PrepareAsync(context, application, grantsAdmin: true);
         application.Server.PreserveExecutionContext = true;
         using var client = application.CreateClient(new() { AllowAutoRedirect = false });
         using var scope = application.Services.CreateScope();

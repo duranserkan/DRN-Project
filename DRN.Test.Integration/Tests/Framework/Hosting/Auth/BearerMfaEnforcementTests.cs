@@ -86,8 +86,7 @@ public class BearerMfaEnforcementTests
     [DataInline]
     public async Task Management_Must_Not_Use_Another_Accounts_Ambient_Mfa(DrnTestContext context)
     {
-        using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
-        var app = context.ApplicationContext.GetCreatedApplication<SampleProgram>()!;
+        var app = await context.ApplicationContext.CreateApplicationAndBindDependenciesAsync<SampleProgram>();
         using var scope = app.Services.CreateScope();
         var manager = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
         var signIn = scope.ServiceProvider.GetRequiredService<SignInManager<SampleUser>>();

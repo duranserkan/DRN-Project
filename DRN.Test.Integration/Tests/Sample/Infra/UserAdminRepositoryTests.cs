@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using DRN.Test.Integration.Helpers;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -16,7 +17,7 @@ public class UserAdminRepositoryTests
     public async Task Concurrent_Setup_Submissions_Should_Share_A_Passwordless_Account(DrnTestContext context)
     {
         context.ServiceCollection.AddSampleInfraServices();
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await context.ContainerContext.Postgres.Shared.ApplyMigrationsAsync(nameof(SampleIdentityContext));
         using var first = context.CreateScope();
         using var second = context.CreateScope();
         var email = CredentialsProvider.GenerateCredentials().EmailAddress;
@@ -24,6 +25,7 @@ public class UserAdminRepositoryTests
             second.ServiceProvider.GetRequiredService<IUserAdminRepository>().GetOrCreateInitialUserAsync(email));
         accounts.Should().OnlyContain(user => user != null && user.Email == email && user.PasswordHash == null && !user.EmailConfirmed);
         accounts[0]!.Id.Should().Be(accounts[1]!.Id);
+        (await first.ServiceProvider.GetRequiredService<IUserAdminRepository>().IsInitialSetupCompleteAsync()).Should().BeFalse();
     }
 
     [Theory]
@@ -31,7 +33,7 @@ public class UserAdminRepositoryTests
     public async Task Concurrent_Grants_Should_Complete_Once(DrnTestContext context)
     {
         context.ServiceCollection.AddSampleInfraServices();
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await PrivatePostgresDatabase.MigrateSampleAsync(context);
         using var first = context.CreateScope();
         using var second = context.CreateScope();
         var firstUsers = first.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
@@ -70,7 +72,7 @@ public class UserAdminRepositoryTests
     public async Task Failed_Grant_Should_Roll_Back_The_Role_And_Allow_A_Retry(DrnTestContext context)
     {
         context.ServiceCollection.AddSampleInfraServices();
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await PrivatePostgresDatabase.MigrateSampleAsync(context);
         using (var scope = context.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<SampleIdentityContext>();
@@ -121,7 +123,7 @@ public class UserAdminRepositoryTests
         context.ServiceCollection.AddSampleInfraServices();
         context.ServiceCollection.AddDataProtection().UseEphemeralDataProtectionProvider();
         new IdentityBuilder(typeof(SampleUser), context.ServiceCollection).AddDefaultTokenProviders();
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await context.ContainerContext.Postgres.Shared.ApplyMigrationsAsync(nameof(SampleIdentityContext));
 
         var credentials = CredentialsProvider.GenerateCredentials();
         string userId;
@@ -143,7 +145,7 @@ public class UserAdminRepositoryTests
                 (await users.ResetAuthenticatorKeyAsync(account)).Succeeded.Should().BeTrue();
                 (await users.SetTwoFactorEnabledAsync(account, true)).Succeeded.Should().BeTrue();
                 await users.GenerateNewTwoFactorRecoveryCodesAsync(account, 1);
-                (await users.AddLoginAsync(account, new UserLoginInfo("legacy", "external-key", "Legacy"))).Succeeded.Should().BeTrue();
+                (await users.AddLoginAsync(account, new UserLoginInfo("legacy", Guid.NewGuid().ToString("N"), "Legacy"))).Succeeded.Should().BeTrue();
             }
             else
                 (await admins.CreateRegistrationAsync(account)).Succeeded.Should().BeTrue();
@@ -203,7 +205,7 @@ public class UserAdminRepositoryTests
         context.ServiceCollection.AddSampleInfraServices();
         context.ServiceCollection.AddDataProtection().UseEphemeralDataProtectionProvider();
         new IdentityBuilder(typeof(SampleUser), context.ServiceCollection).AddDefaultTokenProviders();
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await context.ContainerContext.Postgres.Shared.ApplyMigrationsAsync(nameof(SampleIdentityContext));
 
         var email = CredentialsProvider.GenerateCredentials().EmailAddress;
         var account = new SampleUser { UserName = email, Email = email };
@@ -249,7 +251,7 @@ public class UserAdminRepositoryTests
         context.ServiceCollection.AddSampleInfraServices();
         context.ServiceCollection.AddDataProtection().UseEphemeralDataProtectionProvider();
         new IdentityBuilder(typeof(SampleUser), context.ServiceCollection).AddDefaultTokenProviders();
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await PrivatePostgresDatabase.MigrateSampleAsync(context);
 
         var email = CredentialsProvider.GenerateCredentials().EmailAddress;
         string userId;
@@ -299,7 +301,7 @@ public class UserAdminRepositoryTests
     public async Task GetOrCreateInitialUserAsync_Should_Match_Existing_User_By_UserName_When_Email_Differs(DrnTestContext context)
     {
         context.ServiceCollection.AddSampleInfraServices();
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await context.ContainerContext.Postgres.Shared.ApplyMigrationsAsync(nameof(SampleIdentityContext));
 
         var reservedAddress = CredentialsProvider.GenerateCredentials().EmailAddress;
         var otherEmail = CredentialsProvider.GenerateCredentials().EmailAddress;
@@ -317,6 +319,7 @@ public class UserAdminRepositoryTests
         var matched = await admins.GetOrCreateInitialUserAsync(reservedAddress);
         matched.Should().NotBeNull();
         matched!.Id.Should().Be(existingId);
+        (await admins.IsInitialSetupCompleteAsync()).Should().BeFalse();
     }
 
     [Theory]
@@ -327,7 +330,7 @@ public class UserAdminRepositoryTests
         context.ServiceCollection.AddSampleInfraServices();
         context.ServiceCollection.AddDataProtection().UseEphemeralDataProtectionProvider();
         new IdentityBuilder(typeof(SampleUser), context.ServiceCollection).AddDefaultTokenProviders();
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await context.ContainerContext.Postgres.Shared.ApplyMigrationsAsync(nameof(SampleIdentityContext));
 
         var credentials = CredentialsProvider.GenerateCredentials();
         const string legacyPhone = "+15551234567";
@@ -347,7 +350,7 @@ public class UserAdminRepositoryTests
             (await users.ResetAuthenticatorKeyAsync(account)).Succeeded.Should().BeTrue();
             (await users.SetTwoFactorEnabledAsync(account, true)).Succeeded.Should().BeTrue();
             await users.GenerateNewTwoFactorRecoveryCodesAsync(account, 1);
-            (await users.AddLoginAsync(account, new UserLoginInfo("legacy", "external-key", "Legacy"))).Succeeded.Should().BeTrue();
+            (await users.AddLoginAsync(account, new UserLoginInfo("legacy", Guid.NewGuid().ToString("N"), "Legacy"))).Succeeded.Should().BeTrue();
             (await users.AddClaimAsync(account, new Claim(UserClaims.SwaggerAccess, "true"))).Succeeded.Should().BeTrue();
 
             userId = account.Id;

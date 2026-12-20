@@ -96,7 +96,7 @@ public class MailpitIdentityDeliveryTests
         resetUrl.Query.Contains('&').Should().BeFalse();
         resetBody.Descendants("pre").Should().BeEmpty();
         resetMessage.Text.Contains(resetUrl.AbsoluteUri, StringComparison.Ordinal).Should().BeTrue();
-        await AuthenticationHelper.SetPasswordFromInboxAsync(client, inbox, identity.PasswordController.Reset.RoutePattern!, credentials);
+        await AuthenticationHelper.SetPasswordFromLinkAsync(client, resetUrl, credentials);
         using var scope = application.Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
         var user = (await users.FindByEmailAsync(credentials.EmailAddress))!;

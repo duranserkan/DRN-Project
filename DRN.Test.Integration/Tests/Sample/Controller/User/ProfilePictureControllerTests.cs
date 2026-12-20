@@ -11,12 +11,9 @@ public class ProfilePictureControllerTests
     [DataInline]
     public async Task Profile_Picture_Should_Return_Image_With_User_Id_And_Reject_No_User_Id_Route(DrnTestContext context)
     {
-        var inbox = await context.ContainerContext.Mailpit.StartAsync();
         var clock = new MfaTestClock();
         using var client = await clock.CreateClientAsync<SampleProgram>(context);
-        var endpoints = AuthenticationEndpoints.ForSample(inbox, clock);
-        var currentCredentials = CredentialsProvider.GenerateCredentials();
-        var currentUser = await AuthenticationHelper.AuthenticateClientAsync(client, currentCredentials, endpoints);
+        var currentUser = await AuthenticationHelper<SampleProgram>.AuthenticateClientAsync(client);
         using var scope = context.CreateScope();
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
         var user = await userManager.FindByEmailAsync(currentUser.Email);

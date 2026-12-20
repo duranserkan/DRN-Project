@@ -5,6 +5,7 @@ using DRN.Framework.SharedKernel.Domain.Pagination;
 using DRN.Framework.SharedKernel.Domain.Repository;
 using DRN.Framework.Utils.Cancellation;
 using DRN.Framework.Utils.Entity;
+using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Infra.QA.Repositories.Data;
 using Microsoft.EntityFrameworkCore;
 using Category = Sample.Domain.QA.Category.CategoryEntity;
@@ -26,7 +27,7 @@ public class TagRepositoryTests
     {
         context.AddToConfiguration(new { NexusAppSettings = new { UseSecureSourceKnownIds = configuredSecure } });
         context.ServiceCollection.AddSampleInfraServices();
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await context.ContainerContext.Postgres.Shared.ApplyMigrationsAsync(nameof(QAContext));
         var repository = context.GetRequiredService<ITagRepository>();
         var qaContext = context.GetRequiredService<QAContext>();
         repository.Settings.AsNoTracking = true;
@@ -84,6 +85,7 @@ public class TagRepositoryTests
             var remainingIds = await qaContext.Tags.AsNoTracking().Where(tag => tag.Name.StartsWith(prefix))
                 .Select(tag => tag.Id).ToArrayAsync();
             remainingIds.Should().BeEquivalentTo(new[] { untouched.Id });
+            await qaContext.Tags.Where(tag => tag.Id == untouched.Id).ExecuteDeleteAsync();
         }
     }
 
@@ -92,7 +94,7 @@ public class TagRepositoryTests
     public async Task TagRepository_Should_Implement_SourceKnownRepository_Functionalities(DrnTestContext context)
     {
         context.ServiceCollection.AddSampleInfraServices();
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await PrivatePostgresDatabase.MigrateSampleAsync(context);
         var repository = context.GetRequiredService<ITagRepository>();
         AssertSqlQueryTags(context);
 

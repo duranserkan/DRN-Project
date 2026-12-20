@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Xml.Linq;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Controllers;
+using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using DRN.Test.Utils.Testing;
 using Microsoft.AspNetCore.Builder;
@@ -103,8 +104,7 @@ public class RegistrationResendTests
                                                        service.ImplementationType == typeof(RegistrationEmailWorker)));
             PageTestHelper.AddStubEmailSender(services);
         }));
-        // Bootstrap completion belongs to the database and survives account and role deletion.
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await InitialSetupDatabase.PrepareAsync(context, application, grantsAdmin: false);
         using var client = application.CreateClient(new() { AllowAutoRedirect = false });
         using var scope = application.Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
@@ -145,7 +145,7 @@ public class RegistrationResendTests
         }, Timeout.InfiniteTimeSpan);
         if (callerLimitReached) adminRequests.Should().BeEmpty();
         else adminRequests.Should().Equal(confirmed);
-
+        await InitialSetupDatabase.AssertUnclaimedAsync(application.Services);
     }
 
     [Theory]

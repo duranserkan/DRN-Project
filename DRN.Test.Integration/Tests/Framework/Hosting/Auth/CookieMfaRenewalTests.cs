@@ -54,7 +54,6 @@ public class CookieMfaRenewalTests
                     options.ValidationInterval = explicitRefresh ? TimeSpan.MaxValue : TimeSpan.Zero);
             }));
         await context.ContainerContext.BindExternalDependenciesAsync();
-        using var client = application.CreateClient();
         using var scope = application.Services.CreateScope();
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
         var signInManager = scope.ServiceProvider.GetRequiredService<SignInManager<SampleUser>>();

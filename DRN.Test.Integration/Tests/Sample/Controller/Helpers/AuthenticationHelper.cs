@@ -126,17 +126,7 @@ public abstract class AuthenticationHelper
         var body = XElement.Parse($"<body>{message.Html}</body>");
         if (body.Descendants("a").SingleOrDefault() is { } button)
         {
-            var link = new Uri(button.Attribute("href")!.Value);
-            var html = await client.GetStringAsync(link.PathAndQuery);
-            var ticket = QueryHelpers.ParseQuery(link.Query)["ticket"].ToString();
-            html.Contains($"value=\"{ticket}\"", StringComparison.Ordinal).Should().BeTrue();
-            using var saved = await PageTestHelper.PostFormAsync(client, link.AbsolutePath, new()
-            {
-                ["Input.Ticket"] = ticket,
-                ["Input.NewPassword"] = credentials.Password,
-                ["Input.ConfirmPassword"] = credentials.Password
-            }, PageTestHelper.ReadAntiforgeryToken(html));
-            saved.StatusCode.Should().BeOneOf(HttpStatusCode.SeeOther, HttpStatusCode.OK);
+            await SetPasswordFromLinkAsync(client, new Uri(button.Attribute("href")!.Value), credentials);
             return;
         }
 
@@ -146,6 +136,20 @@ public abstract class AuthenticationHelper
             Email = credentials.EmailAddress, NewPassword = credentials.Password, ResetCode = code
         });
         reset.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    internal static async Task SetPasswordFromLinkAsync(HttpClient client, Uri link, TestUserCredentials credentials)
+    {
+        var html = await client.GetStringAsync(link.PathAndQuery);
+        var ticket = QueryHelpers.ParseQuery(link.Query)["ticket"].ToString();
+        html.Contains($"value=\"{ticket}\"", StringComparison.Ordinal).Should().BeTrue();
+        using var saved = await PageTestHelper.PostFormAsync(client, link.AbsolutePath, new()
+        {
+            ["Input.Ticket"] = ticket,
+            ["Input.NewPassword"] = credentials.Password,
+            ["Input.ConfirmPassword"] = credentials.Password
+        }, PageTestHelper.ReadAntiforgeryToken(html));
+        saved.StatusCode.Should().BeOneOf(HttpStatusCode.SeeOther, HttpStatusCode.OK);
     }
 
     internal static Task<MailpitMessageSummary> WaitForRegistrationEmailAsync(MailpitInbox inbox, string email) =>
