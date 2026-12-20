@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Sample.Domain.SampleIdentity.Users;
 using Sample.Infra;
+using Sample.Infra.Databases.SampleIdentity;
 
 namespace DRN.Test.Integration.Tests.Sample.Infra;
 
@@ -13,7 +14,7 @@ public class UserProfileRepositoryTests
     {
         context.ServiceCollection.AddSampleInfraServices();
         context.ServiceCollection.Configure<IdentityOptions>(options => options.SignIn.RequireConfirmedPhoneNumber = true);
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await context.ContainerContext.Postgres.Shared.ApplyMigrationsAsync(nameof(SampleIdentityContext));
 
         const string phone = "+15551234567";
         using var scope = context.CreateScope();
@@ -64,7 +65,7 @@ public class UserProfileRepositoryTests
         DrnTestContext context)
     {
         context.ServiceCollection.AddSampleInfraServices();
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await context.ContainerContext.Postgres.Shared.ApplyMigrationsAsync(nameof(SampleIdentityContext));
 
         string userId;
         const string initialPhone = "+15551234567";
@@ -162,7 +163,7 @@ public class UserProfileRepositoryTests
 
         context.ServiceCollection.AddSampleInfraServices();
         context.ServiceCollection.AddSingleton(failingClaims);
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await context.ContainerContext.Postgres.Shared.ApplyMigrationsAsync(nameof(SampleIdentityContext));
 
         string userId;
         using (var scope = context.CreateScope())
@@ -202,7 +203,7 @@ public class UserProfileRepositoryTests
         DrnTestContext context)
     {
         context.ServiceCollection.AddSampleInfraServices();
-        await context.ContainerContext.Postgres.Isolated.ApplyMigrationsAsync();
+        await context.ContainerContext.Postgres.Shared.ApplyMigrationsAsync(nameof(SampleIdentityContext));
 
         const string initialPhone = "+15551234567";
         const string concurrentPhone = "+15559876543";
