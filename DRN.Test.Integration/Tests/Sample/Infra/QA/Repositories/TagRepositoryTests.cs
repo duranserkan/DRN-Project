@@ -85,7 +85,7 @@ public class TagRepositoryTests
             var remainingIds = await qaContext.Tags.AsNoTracking().Where(tag => tag.Name.StartsWith(prefix))
                 .Select(tag => tag.Id).ToArrayAsync();
             remainingIds.Should().BeEquivalentTo(new[] { untouched.Id });
-            await qaContext.Tags.Where(tag => tag.Id == untouched.Id).ExecuteDeleteAsync();
+            (await repository.DeleteAsync(untouched.EntityIdSource)).Should().Be(1);
         }
     }
 
