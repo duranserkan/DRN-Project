@@ -75,10 +75,6 @@ jobs:
           frontend-lcov: Sample.Hosted/coverage-frontend.info
 
   codeql:
-    strategy:
-      fail-fast: true
-      matrix:
-        language: [csharp, javascript]
     permissions:
       actions: read
       contents: read
@@ -97,7 +93,6 @@ jobs:
       - name: Run CodeQL scan
         uses: $/.github/actions/codeql-scan
         with:
-          languages: ${{ matrix.language }}
           solution-file: ${{ env.SOLUTION_FILE }}
           source-root: .
           checkout-path: ${{ github.workspace }}

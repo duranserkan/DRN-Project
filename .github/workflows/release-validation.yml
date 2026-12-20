@@ -117,29 +117,6 @@ jobs:
           sonar-branch-name: ${{ inputs.source-branch }}
           sonar-branch-target: ${{ inputs.sonar-branch-target }}
 
-  codeql-javascript:
-    needs: [verify-release-tag, frontend-assets]
-    permissions:
-      actions: read
-      contents: read
-      security-events: write
-    runs-on: ubuntu-26.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: $/.github/actions/restore-frontend-assets
-        with:
-          artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
-      - uses: $/.github/actions/codeql-scan
-        with:
-          languages: javascript
-          solution-file: DRN.slnx
-          source-root: .
-          checkout-path: ${{ github.workspace }}
-
   codeql-pack:
     needs: [verify-release-tag, frontend-assets]
     permissions:
@@ -162,7 +139,6 @@ jobs:
       - name: Run CodeQL scan
         uses: $/.github/actions/codeql-scan
         with:
-          languages: csharp
           solution-file: DRN.slnx
           source-root: .
           checkout-path: ${{ github.workspace }}
@@ -185,7 +161,7 @@ jobs:
           if-no-files-found: error
 
   release-gate:
-    needs: [verify-release-tag, dependency-review, frontend-assets, frontend, playwright, sonar, codeql-javascript, codeql-pack]
+    needs: [verify-release-tag, dependency-review, frontend-assets, frontend, playwright, sonar, codeql-pack]
     if: always()
     permissions: {}
     runs-on: ubuntu-26.04
