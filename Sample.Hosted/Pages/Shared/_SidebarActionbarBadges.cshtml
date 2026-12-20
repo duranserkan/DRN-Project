@@ -10,12 +10,11 @@
     @{
         void RenderBadge(string icon, string label)
         {
-            <li>
-                <output class="d-flex p-2 rounded-3 text-body-secondary fs-5" tabindex="0"
-                        title="@label" data-bs-toggle="tooltip" data-bs-placement="left">
-                    <i class="bi @icon" aria-hidden="true"></i>
-                    <span class="visually-hidden">@label</span>
-                </output>
+            <li data-bs-toggle="tooltip" data-bs-title="@label" data-bs-placement="left">
+                <button type="button" class="btn btn-outline-primary d-flex p-2 border-0 rounded-3 bg-transparent text-body-secondary"
+                        aria-label="@label">
+                    <i class="bi @icon fs-5" aria-hidden="true"></i>
+                </button>
             </li>
         }
 

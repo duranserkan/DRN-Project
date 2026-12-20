@@ -25,16 +25,11 @@ DRN.Onmount.register('[data-js-drn-footer]', function (options) {
         );
         return;
     }
-    const controller = new AbortController();
-    let preferences =
-        DRN.Cookie.get<{ AnalyticsConsent?: boolean; MarketingConsent?: boolean }>(cookieName, {
-            encoding: 'base64',
-        }) || {};
-
-    const loadPreferences = () => {
-        analytics.checked = preferences.AnalyticsConsent || false;
-        marketing.checked = preferences.MarketingConsent || false;
-    };
+    const preferences = DRN.Cookie.get<{ AnalyticsConsent?: boolean; MarketingConsent?: boolean }>(cookieName, {
+        encoding: 'base64',
+    });
+    analytics.checked = preferences?.AnalyticsConsent ?? false;
+    marketing.checked = preferences?.MarketingConsent ?? false;
 
     const showBanner = (visible: boolean) => {
         alert.classList.toggle('d-none', !visible);
@@ -42,35 +37,19 @@ DRN.Onmount.register('[data-js-drn-footer]', function (options) {
     };
 
     const savePreferences = (analyticsConsent: boolean, marketingConsent: boolean) => {
-        preferences = { AnalyticsConsent: analyticsConsent, MarketingConsent: marketingConsent };
-        DRN.Cookie.set(cookieName, preferences, { days: 365, encoding: 'base64' });
+        analytics.checked = analyticsConsent;
+        marketing.checked = marketingConsent;
+        const consent = { AnalyticsConsent: analyticsConsent, MarketingConsent: marketingConsent };
+        DRN.Cookie.set(cookieName, consent, { days: 365, encoding: 'base64' });
         showBanner(false);
-        loadPreferences();
     };
 
-    accept.addEventListener(
-        'click',
-        () => {
-            savePreferences(true, true);
-        },
-        { signal: controller.signal },
-    );
-    reject.addEventListener(
-        'click',
-        () => {
-            savePreferences(false, false);
-        },
-        { signal: controller.signal },
-    );
-    save.addEventListener(
-        'click',
-        () => {
-            savePreferences(analytics.checked, marketing.checked);
-        },
-        { signal: controller.signal },
-    );
+    const controller = new AbortController();
+    const { signal } = controller;
+    accept.addEventListener('click', () => savePreferences(true, true), { signal });
+    reject.addEventListener('click', () => savePreferences(false, false), { signal });
+    save.addEventListener('click', () => savePreferences(analytics.checked, marketing.checked), { signal });
 
-    loadPreferences();
     DRN.App.ShowCookieBanner = this.dataset.showCookieBanner === 'true';
     showBanner(DRN.App.ShowCookieBanner);
     options.disposable = { dispose: () => controller.abort() };

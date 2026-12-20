@@ -39,7 +39,7 @@
     }
 
     <p class="text-body-secondary">Wait for the next authenticator code before logging in.</p>
-    <a asp-page="@Get.Page.User.Login" asp-route-returnUrl="@returnUrl" class="btn btn-primary w-100 py-2 fw-semibold">Log in</a>
+    <a asp-page="@Get.Page.User.Login" asp-route-returnUrl="@returnUrl" class="@LayoutStyles.IdentityAction">Log in</a>
 }
 else if (recoveryCodesUnavailable)
 {
@@ -76,7 +76,7 @@ else
             <span asp-validation-for="QrCodeVerify.Code" id="code-error" class="small text-danger" aria-live="polite"></span>
         </div>
 
-        <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold">
+        <button type="submit" class="@LayoutStyles.IdentityAction">
             @(Model.AuthenticatorEnabled ? "Replace recovery codes" : "Verify code")
         </button>
     </form>

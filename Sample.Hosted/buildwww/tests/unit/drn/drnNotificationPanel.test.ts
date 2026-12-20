@@ -10,6 +10,7 @@ class PanelControl extends EventTarget {
     style = {};
     textContent = '';
     hidden = false;
+    open = false;
     disabled = false;
     value = '';
     classList = { toggle() {}, remove() {}, add() {} };
@@ -133,14 +134,17 @@ test('group details are built on expansion and retain occurrence-specific diagno
     assert.ok(group instanceof PanelControl);
     const references = () => [...group.descendants()].flatMap((node) => node.dataset.notificationReference ?? []);
     assert.deepEqual(references(), []);
-    const toggle = [...group.descendants()].find((node) => node.dataset.notificationAction === 'details');
-    assert.ok(toggle);
-    toggle.dispatchEvent(new Event('click'));
-    assert.equal(toggle.attributes.get('aria-expanded'), 'true');
+    const details = [...group.descendants()].find((node) => node.dataset.notificationDetails === 'first');
+    assert.ok(details);
+    assert.equal(details.open, false);
+    details.open = true;
+    details.dispatchEvent(new Event('toggle'));
     assert.deepEqual(references(), ['server-1', 'client-1', 'server-2', 'client-1']);
     assert.ok([...group.descendants()].some((node) => node.children.includes(' <b>failed</b>')));
-    toggle.dispatchEvent(new Event('click'));
-    toggle.dispatchEvent(new Event('click'));
+    details.open = false;
+    details.dispatchEvent(new Event('toggle'));
+    details.open = true;
+    details.dispatchEvent(new Event('toggle'));
     assert.deepEqual(references(), ['server-1', 'client-1', 'server-2', 'client-1']);
 });
 

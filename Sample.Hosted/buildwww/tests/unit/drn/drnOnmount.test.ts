@@ -20,11 +20,13 @@ test('invalid registrations reserve no keys and the default cleanup supports bot
     assert.equal(destroy.mock.calls.length, 1);
 });
 
-test('loading documents register each selector and key once on DOMContentLoaded', () => {
+test('initial entries register each key once and share one scan after parsing', () => {
     const document = Object.assign(new EventTarget(), { readyState: 'loading', body: null });
     const registrations: unknown[][] = [];
+    const scan = vi.fn();
     const onmount = (...args: unknown[]) => {
-        if (args.length) registrations.push(args);
+        if (args.length === 3) registrations.push(args);
+        else scan();
     };
     installBrowserGlobals({ document, onmount, window: { onmount } });
     const selector = '[data-deferred-widget]';
@@ -33,9 +35,10 @@ test('loading documents register each selector and key once on DOMContentLoaded'
     drnOnmount.register(selector, first, 'first');
     drnOnmount.register(selector, first, 'first');
     drnOnmount.register(selector, second, 'second');
-    assert.equal(registrations.length, 0);
+    assert.equal(scan.mock.calls.length, 0);
     document.dispatchEvent(new Event('DOMContentLoaded'));
     document.dispatchEvent(new Event('DOMContentLoaded'));
+    assert.equal(scan.mock.calls.length, 1);
     assert.deepEqual(
         registrations.map(([target, callback]) => [target, callback]),
         [
@@ -66,5 +69,5 @@ test('duplicate registration waits until after a body swap to scan for mounts', 
     classes.delete('htmx-swapping');
     drnOnmount.register(selector, mount, 'widget');
     assert.equal(calls.length, 2);
-    assert.deepEqual(calls[1], []);
+    assert.deepEqual(calls[1], [selector]);
 });

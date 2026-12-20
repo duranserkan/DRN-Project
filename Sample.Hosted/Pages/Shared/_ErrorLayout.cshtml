@@ -9,7 +9,7 @@
     <link href="buildwww/lib/bootstrap/bootstrap.scss" rel="stylesheet" />
 </head>
 <body class="bg-secondary-subtle">
-    <a class="visually-hidden-focusable position-absolute top-0 start-0 m-3 p-3 bg-primary text-white rounded z-3" href="#error-content">Skip to message</a>
+    <a href="#error-content" class="@LayoutStyles.SkipLink">Skip to message</a>
     <div class="container min-vh-100 d-flex flex-column pt-4">
         <main id="error-content" class="col-12 col-md-10 col-lg-8 col-xl-7 m-auto p-4 p-sm-5 border rounded bg-body shadow-sm text-break" tabindex="-1" aria-labelledby="error-title">
             <div class="d-inline-flex p-3 mb-3 rounded bg-primary-subtle text-primary-emphasis fs-2 lh-1" aria-hidden="true">
@@ -32,7 +32,7 @@
                     <p class="small text-body-secondary mt-1 mb-0">Share this reference with support if you need help.</p>
                 </div>
             }
-            <nav class="mt-4 d-grid d-sm-flex flex-wrap gap-2" aria-label="Recovery actions">
+            <nav class="mt-4 @LayoutStyles.FormActions" aria-label="Recovery actions">
                 @if (IsSectionDefined("RecoveryActions"))
                 {
                     @await RenderSectionAsync("RecoveryActions")

@@ -45,7 +45,7 @@ const drnOnmount: IDrnOnmount & { _isHtmxSwapping(): boolean } = {
         this.registerFull(selector, registerCallback, this.unregister, idempotencyKey); // Use drnOnmount reference
     },
 
-    /** Defers registration until the DOM is ready and registers each selector and idempotency key once. */
+    /** Register once. Only polling needs a ready DOM. */
     registerFull: (selector, registerCallback, unregisterCallback, idempotencyKey = '') => {
         // Basic input validation
         if (typeof selector !== 'string' || selector.trim() === '') {
@@ -67,27 +67,15 @@ const drnOnmount: IDrnOnmount & { _isHtmxSwapping(): boolean } = {
 
         const selectorKey = selector + '_' + idempotencyKey;
 
-        // Check for idempotency
-        if (registrationKeys.has(selectorKey)) {
-            if (!drnOnmount._isHtmxSwapping()) {
-                window.onmount();
-            }
-            return;
+        if (!registrationKeys.has(selectorKey)) {
+            onmount(selector, registerCallback, unregisterCallback);
+            registrationKeys.add(selectorKey);
         }
 
-        registrationKeys.add(selectorKey);
-
-        const executeRegistration = () => onmount(selector, registerCallback, unregisterCallback);
-
-        // Handle execution timing
-        let readyState = document.readyState;
-
-        if (readyState === 'interactive' || readyState === 'complete') executeRegistration();
-        else document.addEventListener('DOMContentLoaded', executeRegistration, { once: true });
-
-        if (!drnOnmount._isHtmxSwapping()) {
-            onmount();
-        }
+        // The browser deduplicates the same listener across all initial entries.
+        if (document.readyState === 'loading')
+            document.addEventListener('DOMContentLoaded', window.onmount, { once: true });
+        else if (!drnOnmount._isHtmxSwapping()) onmount(selector);
     },
 };
 

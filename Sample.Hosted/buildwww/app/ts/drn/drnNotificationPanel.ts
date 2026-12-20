@@ -23,7 +23,6 @@ let query = '';
 let limit = PAGE_SIZE;
 let undoEntries: DrnNotification[] = [];
 let undoTimer: ReturnType<typeof setTimeout> | undefined;
-let detailsSequence = 0;
 
 function matchesSeverity(entry: DrnNotification, severity: string) {
     return severity === 'all' || entry.type === severity || (severity === 'info' && entry.type === 'success');
@@ -49,7 +48,6 @@ export function filterNotifications(entries: DrnNotification[], severity = 'all'
 }
 
 export function groupNotifications(entries: DrnNotification[]) {
-    const groups: NotificationGroup[] = [];
     const groupsByKey = new Map<string, NotificationGroup>();
     for (const entry of entries) {
         const key = JSON.stringify([
@@ -65,11 +63,10 @@ export function groupNotifications(entries: DrnNotification[]) {
         if (!group) {
             group = { id: entry.id, entries: [] };
             groupsByKey.set(key, group);
-            groups.push(group);
         }
         group.entries.push(entry);
     }
-    return groups;
+    return [...groupsByKey.values()];
 }
 
 function store() {
@@ -157,29 +154,25 @@ function renderOccurrence(entry: DrnNotification) {
 }
 
 function renderOccurrences(group: NotificationGroup, expanded: ReadonlySet<string | undefined>) {
-    const details = createElement('div');
+    const details = createElement('details');
     details.dataset.notificationDetails = group.id;
-    const toggle = createActionButton('Show details', 'details');
-    const occurrences = createElement('div');
-    occurrences.id = `drn-notification-occurrences-${++detailsSequence}`;
-    toggle.setAttribute('aria-controls', occurrences.id);
-    const setExpanded = (open: boolean) => {
-        details.dataset.expanded = String(open);
-        toggle.setAttribute('aria-expanded', String(open));
-        toggle.textContent = open ? 'Hide details' : 'Show details';
-        setVisibility(occurrences, open);
-    };
-    setExpanded(expanded.has(group.id));
-    details.append(toggle);
+    details.open = expanded.has(group.id);
+    const summary = createElement('summary', 'btn btn-sm btn-outline-secondary');
+    // Bootstrap's focus trap includes explicit tab stops but omits summary.
+    summary.tabIndex = 0;
+    const label = createElement('span');
+    summary.append(label);
     if (group.entries.length > 1)
-        details.append(createElement('span', 'small ms-2', `${group.entries.length} occurrences`));
+        summary.append(createElement('span', 'small ms-2', `${group.entries.length} occurrences`));
+    details.append(summary);
     // Build occurrence rows only when requested. Repeated failures may fill the entire history.
     const populate = () => {
-        if (occurrences.hidden || occurrences.childElementCount) return;
+        label.textContent = details.open ? 'Hide details' : 'Show details';
+        if (!details.open || details.childElementCount > 1) return;
         let shown = 0;
         const list = createElement('ul', 'list-unstyled mb-0');
         const more = createActionButton('Load more occurrences', 'occurrences');
-        occurrences.append(list, more);
+        details.append(list, more);
         const appendPage = () => {
             const moveFocus = document.activeElement === more;
             let firstNewRow;
@@ -198,11 +191,7 @@ function renderOccurrences(group: NotificationGroup, expanded: ReadonlySet<strin
         more.addEventListener('click', appendPage);
         appendPage();
     };
-    toggle.addEventListener('click', () => {
-        setExpanded(Boolean(occurrences.hidden));
-        populate();
-    });
-    details.append(occurrences);
+    details.addEventListener('toggle', populate);
     populate();
     return details;
 }
@@ -245,7 +234,6 @@ function updateTriggers(entries: DrnNotification[]) {
         const badge = trigger.querySelector<HTMLElement>('[data-notification-count]');
         if (!badge) continue;
         badge.textContent = String(unseen.length);
-        badge.className = 'position-absolute top-0 start-100 translate-middle badge rounded-pill text-bg-danger';
         setVisibility(badge, unseen.length > 0);
     }
 }
@@ -282,7 +270,7 @@ function refresh(force = false) {
     const list = panel.querySelector<HTMLElement>('#drn-notification-list')!;
     const expanded = new Set(
         Array.from(
-            list.querySelectorAll<HTMLElement>('[data-notification-details][data-expanded="true"]'),
+            list.querySelectorAll<HTMLElement>('[data-notification-details][open]'),
             (node) => node.dataset.notificationDetails,
         ),
     );

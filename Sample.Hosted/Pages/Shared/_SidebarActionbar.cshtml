@@ -5,7 +5,7 @@
     var sidebarActionCollection = ViewData[Get.ViewDataKeys.SidebarActionCollection] as SidebarActionCollection ?? new SidebarActionCollection();
 }
 
-<aside class="d-flex flex-shrink-0 bg-body-tertiary flex-md-column overflow-auto" aria-label="Tools" data-js-sidebar-tooltips>
+<aside class="d-flex flex-shrink-0 bg-body-tertiary flex-md-column overflow-auto" aria-label="Tools">
     <nav class="flex-grow-1 flex-shrink-0" aria-label="Sidebar actions">
         <ul id="ActionbarActionList" class="nav nav-pills flex-nowrap flex-md-column p-1 mt-1">
             @foreach (var navItem in sidebarActionCollection.Items)
@@ -18,15 +18,17 @@
                     continue;
                 }
 
+                var badgeId = navItem.TryGetBadgeContent(out var badgeContent) ? $"{navItem.ActionItemId}-badge" : null;
                 <li class="nav-item" id="@navItem.ActionItemId" data-js-actionbar-item>
-                    <div title="@navItem.Title" data-bs-toggle="tooltip" data-bs-placement="left">
-                        <button class="btn btn-light nav-link d-flex align-items-center justify-content-center p-2 w-100 border-top rounded-0" type="button" aria-label="@navItem.Title"
+                    <div data-bs-title="@navItem.Title" data-bs-toggle="tooltip" data-bs-placement="left">
+                        <button type="button" class="btn btn-light nav-link d-flex align-items-center justify-content-center p-2 w-100 border-top rounded-0"
+                                aria-label="@navItem.Title" aria-describedby="@badgeId"
                                 data-bs-toggle="offcanvas" data-bs-target="#@navItem.ActionItemCanvasId" aria-controls="@navItem.ActionItemCanvasId">
                             <span class="position-relative">
                                 <i class="bi @navItem.Icon fs-5" aria-hidden="true"></i>
-                                @if (navItem.TryGetBadgeContent(out var badgeContent))
+                                @if (badgeId != null)
                                 {
-                                    <span style="font-size: 0.7rem;" class="position-absolute top-0 start-100 translate-middle badge rounded-pill text-bg-danger">
+                                    <span id="@badgeId" style="font-size: 0.7rem;" class="position-absolute top-0 start-100 translate-middle badge rounded-pill text-bg-danger">
                                         <span data-actionbar-count class="@navItem.ActionItemBadgeContentClass">@badgeContent</span>
                                         @if (navItem.HasBadgeVisuallyHiddenContent)
                                         {
@@ -56,7 +58,7 @@
                 @navItem.Title
                 @if (navItem.TryGetBadgeContent(out var badgeContent))
                 {
-                    <span data-js-actionbar-badge class="badge rounded-pill text-bg-danger">
+                    <span class="badge rounded-pill text-bg-danger">
                         <span class="@navItem.ActionItemBadgeContentClass">@badgeContent</span>
                         @if (navItem.HasBadgeVisuallyHiddenContent)
                         {
@@ -65,7 +67,7 @@
                     </span>
                 }
             </h2>
-            <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+            <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close @navItem.Title"></button>
         </div>
         <div class="offcanvas-body">
             <partial name="@navItem.PartialViewName" model="navItem"/>

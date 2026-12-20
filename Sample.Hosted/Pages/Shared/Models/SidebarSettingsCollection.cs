@@ -6,7 +6,7 @@ public class SidebarSettingsCollection(IReadOnlyList<SidebarSettingsItem> items,
     {
         new("New project..."),
         new("Advanced"),
-        SidebarSettingsItem.ForPage(Get.Page.User.Profile.Details, "My Profile"),
+        SidebarSettingsItem.ForPage(Get.Page.User.Profile.Details, "My profile"),
         new(1),
         SidebarSettingsItem.ForPage(Get.Page.User.Logout, "Log out", 1)
     }.OrderBy(i => i.Order).ToArray();

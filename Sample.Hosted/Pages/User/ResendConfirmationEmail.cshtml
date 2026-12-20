@@ -10,7 +10,7 @@
 {
     <output class="d-block mb-3 text-body-secondary">If this address belongs to an account that still needs confirmation, look for a confirmation link. If you’ve confirmed your email but haven’t set a password, look for a password setup link.</output>
     <p class="small">Check your spam folder and wait a minute before <a asp-page="@Get.Page.User.ResendConfirmationEmail" class="link-offset-2">trying again</a>.</p>
-    <a asp-page="@Get.Page.User.Login" class="btn btn-primary w-100 py-2 fw-semibold">Back to login</a>
+    <a asp-page="@Get.Page.User.Login" class="@LayoutStyles.IdentityAction">Back to login</a>
 }
 else
 {
@@ -23,12 +23,10 @@ else
             <label asp-for="Email"></label>
             <span asp-validation-for="Email" id="email-error" class="small text-danger" aria-live="polite"></span>
         </div>
-        <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold">Resend setup email</button>
+        <button type="submit" class="@LayoutStyles.IdentityAction">Resend setup email</button>
     </form>
     <p class="text-center small mt-3 mb-0">
-        <a asp-page="@Get.Page.User.Login" class="icon-link text-decoration-none">
-            <i class="bi bi-arrow-left" aria-hidden="true"></i><span class="text-decoration-underline link-offset-2">Back to login</span>
-        </a>
+        <partial name="_BackToLogin"/>
     </p>
 }
 

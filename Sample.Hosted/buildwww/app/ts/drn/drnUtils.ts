@@ -43,11 +43,9 @@ const drnUtils: IDrnUtils = {
         if (requestElement.id) selectorSuffix += `#${requestElement.id}`;
         if (requestElement.classList.length > 0) selectorSuffix += `.${[...requestElement.classList].join('.')}`;
 
-        Array.from(requestElement.attributes)
-            .filter((attr) => attr.name.startsWith('data-'))
-            .forEach((dataAttr) => {
-                selectorSuffix += `[${dataAttr.name}="${dataAttr.value}"]`;
-            });
+        for (const { name, value } of requestElement.attributes) {
+            if (name.startsWith('data-')) selectorSuffix += `[${name}="${value}"]`;
+        }
 
         return requestElement.tagName + selectorSuffix;
     },
@@ -95,7 +93,7 @@ const drnUtils: IDrnUtils = {
     /** Escapes text for insertion into HTML element content. */
     escapeHtml: (str: string) => {
         const div = document.createElement('div');
-        div.appendChild(document.createTextNode(str));
+        div.textContent = str;
         return div.innerHTML;
     },
 };

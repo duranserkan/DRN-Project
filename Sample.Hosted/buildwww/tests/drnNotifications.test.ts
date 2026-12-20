@@ -669,6 +669,16 @@ test('corrupt, oversized, duplicate, future and unsafe restored fields cannot en
     assert.equal(actual[0]!.message, '<script>text only</script>');
 });
 
+test('recovering empty storage preserves notifications published while storage was unavailable', () => {
+    let cache: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null = null;
+    const { store, storage } = fixture({ storage: () => cache });
+    const entry = store.publish({ message: 'Ready' });
+    assert.ok(entry);
+    cache = storage;
+    store.sync();
+    assert.deepEqual(store.list(), [entry]);
+});
+
 test('storage failures preserve memory and dismissal/undo do not duplicate or expose mutable state', () => {
     const { store } = fixture({
         storage: () => {

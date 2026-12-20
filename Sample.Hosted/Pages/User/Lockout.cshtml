@@ -9,7 +9,7 @@
 
 <p class="text-body-secondary">After too many unsuccessful sign-in attempts, the account stays locked for <strong class="text-body">@Model.LockoutDurationText</strong>.</p>
 <p class="text-body-secondary">Try signing in again after that time. If you still need help, <a asp-page="@Get.Page.Root.Contact">contact support</a>.</p>
-<a class="btn btn-primary w-100 py-2 fw-semibold" asp-page="@Get.Page.User.Login">Back to login</a>
+<a class="@LayoutStyles.IdentityAction" asp-page="@Get.Page.User.Login">Back to login</a>
 @section Footer {
     <a class="link-offset-2" asp-page="@Get.Page.Root.HomeAnonymous">Return home</a>
 }

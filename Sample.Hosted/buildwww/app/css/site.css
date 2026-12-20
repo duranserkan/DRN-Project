@@ -20,10 +20,16 @@
     box-shadow: 0 0.25rem 0.75rem rgba(0, 0, 0, 0.1);
 }
 
-/* Consistent Panel Header Height — fixed height ensures headers with/without
-   action buttons align when panels sit side-by-side in a grid row. */
-.card > .card-header {
-    height: 3.5rem;
+[data-js-sidebar-tooltips] .tooltip[data-popper-reference-hidden] {
+    visibility: hidden;
+}
+
+/* Leave room for half the status button so one side always fits, even mid-scroll. */
+#ActionBarBadgeList .tooltip-inner {
+    max-width: min(var(--bs-tooltip-max-width), calc(50vw - 1.5rem));
+    max-height: calc(100dvh - 1rem);
+    overflow: hidden auto;
+    overflow-wrap: anywhere;
 }
 
 /* Nav-link Smooth Transition — background and color */
@@ -38,21 +44,9 @@
     transition-property: box-shadow, border-color;
 }
 
-/* HTMX Spin Indicator — spin any .htmx-spin-indicator icon when an
-   ancestor receives the htmx-request class during an HTMX request.
-   Usage: add .htmx-spin-indicator to any icon inside an hx-indicator target. */
-@keyframes drn-spin {
-    to {
-        transform: rotate(360deg);
-    }
-}
-
-.htmx-request .htmx-spin-indicator {
-    animation: drn-spin 0.75s linear infinite;
-}
-
 @media (prefers-reduced-motion: reduce) {
-    .htmx-request .htmx-spin-indicator {
-        animation: none;
+    .card,
+    .nav-link {
+        transition: none;
     }
 }

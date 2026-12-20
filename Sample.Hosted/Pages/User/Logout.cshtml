@@ -11,7 +11,7 @@
     <div asp-validation-summary="ModelOnly" class="text-danger" role="alert"></div>
     <p class="text-body-secondary mb-4">Are you sure you want to log out?</p>
 
-    <div class="d-grid gap-2 d-sm-flex">
+    <div class="@LayoutStyles.FormActions">
         <button type="submit" class="btn btn-primary flex-fill py-2 fw-semibold">Log out</button>
         <a asp-page="@Get.Page.Root.Home" class="btn btn-outline-secondary flex-fill py-2">Cancel</a>
     </div>

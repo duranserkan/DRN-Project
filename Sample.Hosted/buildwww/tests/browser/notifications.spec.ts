@@ -31,13 +31,10 @@ test('a browser action failure shares its copyable reference with the backend re
     await page.getByRole('button', { name: 'Notifications, 1 unseen', exact: true }).click();
     const panel = page.getByRole('dialog', { name: 'Notifications', exact: true });
     await expect(panel.locator('pre')).toHaveCount(0);
-    const details = panel.getByRole('button', { name: 'Show details', exact: true });
-    await expect(details).toHaveAttribute('aria-expanded', 'false');
-    await details.click();
-    await expect(panel.getByRole('button', { name: 'Hide details', exact: true })).toHaveAttribute(
-        'aria-expanded',
-        'true',
-    );
+    const details = panel.locator('details');
+    await expect(details).toHaveJSProperty('open', false);
+    await details.getByText('Show details', { exact: true }).click();
+    await expect(details).toHaveJSProperty('open', true);
     await expect(panel).toContainText(`Client error reference: ${entry!.clientErrorId}`);
     await expect(panel).toContainText('Message: Private implementation detail');
     await expect(panel).toContainText('Stack:');
@@ -52,7 +49,8 @@ test('a browser action failure shares its copyable reference with the backend re
     await expect(page.locator('.toast-body')).toHaveText('Could not save your profile.');
     await panel.getByRole('button', { name: 'Copy reference', exact: true }).click();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(entry!.clientErrorId);
-    await panel.getByRole('button', { name: 'Hide details', exact: true }).click();
+    await details.getByText('Hide details', { exact: true }).click();
+    await expect(details).toHaveJSProperty('open', false);
     await expect(panel.locator('pre')).toBeHidden();
 });
 
@@ -78,7 +76,7 @@ test('client error details render markup literally after history reload', async 
     await expect(page.locator('html')).toHaveAttribute('data-fixture-ready', 'true');
     await page.getByRole('button', { name: 'Notifications, 1 unseen', exact: true }).click();
     const panel = page.getByRole('dialog', { name: 'Notifications', exact: true });
-    await panel.getByRole('button', { name: 'Show details', exact: true }).click();
+    await panel.getByText('Show details', { exact: true }).click();
     await expect(panel.locator('pre')).toHaveText(detail);
     await expect(panel.locator('pre strong')).toHaveText([
         'Message:',
@@ -113,7 +111,7 @@ for (const kind of ['error', 'unhandledrejection']) {
         await page.getByRole('button', { name: 'Notifications, 1 unseen', exact: true }).click();
         const panel = page.getByRole('dialog', { name: 'Notifications', exact: true });
         await expect(panel).toContainText('An unexpected error occurred');
-        await panel.getByRole('button', { name: 'Show details', exact: true }).click();
+        await panel.getByText('Show details', { exact: true }).click();
         await expect(panel).toContainText(`Client error reference: ${report.clientErrorId}`);
         await expect(panel.locator('pre')).toContainText(`Message: ${report.message}`);
         await expect(panel).toContainText('Stack:');
@@ -598,25 +596,154 @@ for (const permitted of [true, false]) {
     });
 }
 
+test('sidebar labels remain hoverable and Escape dismisses without moving the pointer', async ({ page }) => {
+    const messages = page.getByRole('button', { name: 'Messages', exact: true });
+    await messages.hover();
+    const tooltip = page.getByRole('tooltip');
+    await expect(tooltip).toHaveText('Messages');
+    await tooltip.hover();
+    await expect(tooltip).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(tooltip).toHaveCount(0);
+    await expect(messages).toHaveAccessibleDescription('9+ unread messages');
+});
+
+test('long status labels fit and scroll mid-toolbar after resizing', async ({ page }) => {
+    const list = page.getByRole('list', { name: 'Development status' });
+    const label = 'Prototyping enabled. ' + 'PrototypeModel'.repeat(200);
+    await list.locator('li').evaluate((item, label) => {
+        const replacement = item.cloneNode(true) as HTMLElement;
+        replacement.dataset.bsTitle = label;
+        replacement.querySelector('button')!.setAttribute('aria-label', label);
+        // Fill both sides so the trigger can scroll to the middle of a phone viewport.
+        const neighbors = () => Array.from({ length: 5 }, () => item.cloneNode(true));
+        item.replaceWith(...neighbors(), replacement, ...neighbors());
+        window.onmount();
+    }, label);
+    const trigger = list.getByRole('button', { name: label });
+    await trigger.focus();
+    const details = list.getByRole('tooltip');
+    await expect(details).toHaveText(label);
+    await page.setViewportSize({ width: 320, height: 360 });
+    await trigger.evaluate((button) => button.scrollIntoView({ inline: 'center', block: 'nearest' }));
+    await expect(trigger).toBeInViewport({ ratio: 1 });
+    const offset = await trigger.evaluate((button) => {
+        const { left, width } = button.getBoundingClientRect();
+        return left + width / 2 - window.innerWidth / 2;
+    });
+    expect(Math.abs(offset)).toBeLessThan(2);
+    await expect(details).toBeInViewport({ ratio: 1 });
+    const text = details.locator('.tooltip-inner');
+    await expect.poll(() => text.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+    await text.hover();
+    await page.mouse.wheel(0, 300);
+    await expect.poll(() => text.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+    await page.keyboard.press('Escape');
+    await expect(details).toBeHidden();
+    await expect(trigger).toBeFocused();
+});
+
+test('status labels use one hoverable tooltip without a native title', async ({ page }) => {
+    const status = page.getByRole('button', { name: 'Development environment', exact: true });
+    const details = page.getByRole('tooltip');
+    await expect(status).not.toHaveAttribute('title');
+    await status.hover();
+    await expect(details).toHaveText('Development environment');
+    await expect(details).toBeInViewport({ ratio: 1 });
+    await expect(details).toHaveCSS('overflow-x', 'visible');
+    const text = details.locator('.tooltip-inner');
+    await expect.poll(() => text.evaluate((node) => node.scrollHeight - node.clientHeight)).toBe(0);
+    await details.hover();
+    await expect(details).toBeVisible();
+    await page.getByLabel('Unsubmitted draft').hover();
+    await expect(details).toBeHidden();
+    await status.hover();
+    await page.keyboard.press('Escape');
+    await expect(details).toBeHidden();
+});
+
+test('status labels open on keyboard focus and dismiss without losing focus', async ({ page }) => {
+    const status = page.getByRole('button', { name: 'Development environment', exact: true });
+    const details = page.getByRole('list', { name: 'Development status' }).getByRole('tooltip');
+    await expect(details).toBeHidden();
+    await page.getByRole('button', { name: 'Support', exact: true }).focus();
+    await page.keyboard.press('Tab');
+    await expect(status).toBeFocused();
+    await expect(status).not.toHaveCSS('box-shadow', 'none');
+    await expect(details).toHaveText('Development environment');
+    await page.keyboard.press('Escape');
+    await expect(details).toBeHidden();
+    await expect(status).toBeFocused();
+    for (const key of ['Enter', 'Space']) {
+        await page.keyboard.press(key);
+        await expect(details).toHaveText('Development environment');
+        await page.keyboard.press('Escape');
+        await expect(details).toBeHidden();
+        await expect(status).toBeFocused();
+    }
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    await expect(details).toHaveText('Development environment');
+    await page.getByLabel('Unsubmitted draft').click();
+    await expect(details).toBeHidden();
+});
+
+test('the raw notification trigger uses the action button layout', async ({ page }) => {
+    const bell = page.getByRole('button', { name: 'Notifications', exact: true });
+    await expect(bell).toHaveCSS('display', 'flex');
+    await expect(bell).not.toHaveAttribute('class', /@/);
+    await expect(bell).toHaveAttribute('aria-controls', 'offCanvasSidebarActionCanvasNotifications');
+});
+
+test.describe('touch status controls', () => {
+    test.use({ hasTouch: true, viewport: { width: 320, height: 480 } });
+
+    test('activation without prior hover or focus opens the status label', async ({ page }) => {
+        const status = page.getByRole('button', { name: 'Development environment', exact: true });
+        await status.evaluate((button) => (button as HTMLElement).click());
+        await expect(status).toBeFocused();
+        await expect(page.getByRole('tooltip')).toHaveText('Development environment');
+        await page.getByLabel('Unsubmitted draft').tap();
+        await expect(page.getByRole('tooltip')).toHaveCount(0);
+    });
+
+    test('tapping a status icon reveals its label and tapping away dismisses it', async ({ page }) => {
+        const status = page.getByRole('button', { name: 'Development environment', exact: true });
+        const details = page.getByRole('tooltip');
+        await status.tap();
+        await expect(details).toHaveText('Development environment');
+        await expect(details).toBeInViewport({ ratio: 1 });
+        await page.getByLabel('Unsubmitted draft').tap();
+        await expect(details).toBeHidden();
+    });
+});
+
 test('opening an action panel clears only its highlight and preserves its count', async ({ page }) => {
     await page.evaluate(() => window.DRN.Notifications.publish({ message: 'Report ready' }));
     const notifications = page.getByRole('button', { name: 'Notifications, 1 unseen', exact: true });
     const messages = page.getByRole('button', { name: 'Messages', exact: true });
+    await expect(messages).toHaveAccessibleDescription('9+ unread messages');
+    await expect(page.getByRole('button', { name: 'Support', exact: true })).toHaveAccessibleDescription(
+        '1 unread support response',
+    );
     await expect(messages).toHaveClass(/text-bg-warning/);
     await messages.click();
-    const panel = page.getByRole('dialog', { name: 'Messages', exact: true });
+    const panel = page.getByRole('dialog', { name: 'Messages 9+ unread messages', exact: true });
     await expect(panel).toBeVisible();
+    await expect(panel).toHaveId((await messages.getAttribute('aria-controls'))!);
     await expect(messages).not.toHaveClass(/text-bg-warning/);
     await expect(notifications).toHaveClass(/text-bg-warning/);
-    await expect(page.locator('[data-message-count]')).toHaveText('9+');
-    await expect(page.locator('[data-message-count]')).toHaveClass(/text-bg-danger/);
-    await panel.getByRole('button', { name: 'Close messages' }).click();
+    await expect(messages.locator('[data-actionbar-count]')).toHaveText('9+');
+    await expect(page.locator('#messages-badge')).toHaveClass(/text-bg-danger/);
+    await expect(messages).toHaveAccessibleDescription('9+ unread messages');
+    await panel.getByRole('button', { name: 'Close Messages', exact: true }).click();
     await expect(panel).toBeHidden();
+    await expect(messages).toBeFocused();
     await expect(messages).not.toHaveClass(/text-bg-warning/);
     await page.reload();
     await expect(page.locator('html')).toHaveAttribute('data-fixture-ready', 'true');
     await expect(messages).not.toHaveClass(/text-bg-warning/);
-    await expect(page.locator('[data-message-count]')).toHaveText('9+');
+    await expect(messages.locator('[data-actionbar-count]')).toHaveText('9+');
 
     // A new activity version must re-highlight even when a capped count stays at 9+.
     await messages.evaluate((control) => {
@@ -627,8 +754,9 @@ test('opening an action panel clears only its highlight and preserves its count'
     await messages.click();
     await expect(panel).toBeVisible();
     await expect(messages).not.toHaveClass(/text-bg-warning/);
-    await panel.getByRole('button', { name: 'Close messages' }).click();
+    await page.keyboard.press('Escape');
     await expect(panel).toBeHidden();
+    await expect(messages).toBeFocused();
     await page.locator('[data-notification-context]').evaluate((marker) => {
         marker.dataset.notificationOwner = 'account-b';
         document.dispatchEvent(new Event('htmx:load'));
@@ -710,14 +838,16 @@ test('legacy attendance survives migration and failed writes remain acknowledged
 test('new and existing tabs share actionbar attendance and unseen notifications', async ({ page, context }) => {
     await page.getByRole('button', { name: 'Messages', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Messages', exact: true })).not.toHaveClass(/text-bg-warning/);
-    await page.getByRole('button', { name: 'Close messages' }).click();
+    await page.getByRole('button', { name: 'Close Messages', exact: true }).click();
     await page.evaluate(() => window.DRN.Notifications.publish({ message: 'Shared report ready' }));
 
     const other = await context.newPage();
     await other.goto('/');
     await expect(other.locator('html')).toHaveAttribute('data-fixture-ready', 'true');
     await expect(other.getByRole('button', { name: 'Messages', exact: true })).not.toHaveClass(/text-bg-warning/);
-    await expect(other.locator('[data-message-count]')).toHaveText('9+');
+    await expect(other.getByRole('button', { name: 'Messages', exact: true })).toHaveAccessibleDescription(
+        '9+ unread messages',
+    );
     await other.getByRole('button', { name: 'Notifications, 1 unseen', exact: true }).click();
     await expect(page.locator('[data-notification-count]')).toBeHidden();
     await expect(page.getByRole('button', { name: 'Notifications', exact: true })).not.toHaveClass(/text-bg-warning/);
@@ -786,7 +916,7 @@ test('the bell stays visible and counts only unseen failures without a page bann
         'Please try again. If the problem continues, contact support and share the error details from Notifications.',
     );
     await expect(page.getByRole('button', { name: 'Notifications', exact: true })).not.toHaveClass(/text-bg-warning/);
-    await panel.getByRole('button', { name: 'Show details', exact: true }).click();
+    await panel.getByText('Show details', { exact: true }).click();
     await expect(panel).toContainText('Share this reference with support so they can investigate the error.');
     expect(await page.evaluate(() => window.DRN.Notifications.list())).toEqual([{ ...entries[0], seen: true }]);
     await panel.getByRole('button', { name: 'Close notifications' }).click();
@@ -831,12 +961,12 @@ test('keyboard pagination keeps focus on the first new occurrence, including the
     // Bootstrap activates its focus trap when the opening transition completes.
     await expect(panel).toHaveClass(/\bshow\b/);
     await panel.getByRole('searchbox', { name: 'Search notifications' }).click();
-    const summary = panel.getByRole('button', { name: 'Show details', exact: true });
+    const summary = panel.locator('summary').filter({ hasText: 'Show details' });
     await summary.focus();
     await summary.press('Enter');
-    const rows = panel.locator('[data-notification-details][data-expanded="true"]').getByRole('listitem');
+    const rows = panel.locator('details[open]').getByRole('listitem');
     await expect(rows).toHaveCount(50);
-    await expect(panel.getByRole('button', { name: 'Hide details', exact: true })).toBeFocused();
+    await expect(panel.locator('summary').filter({ hasText: 'Hide details' })).toBeFocused();
     const scan = await new AxeBuilder({ page }).include('#offCanvasSidebarActionCanvasNotifications').analyze();
     expect(scan.violations).toEqual([]);
 

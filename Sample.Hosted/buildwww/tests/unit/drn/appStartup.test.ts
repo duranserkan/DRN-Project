@@ -17,7 +17,7 @@ test('preload preserves the existing namespace, installs error listeners and sup
     assert.equal(getEventListeners(window, 'unhandledrejection').length, 1);
 });
 
-test('postload scans immediately, once on DOM readiness, and after each HTMX load', async () => {
+test('postload leaves initial mounting to registrations and scans after each HTMX load', async () => {
     const scan = vi.fn();
     const sync = vi.fn();
     const document = Object.assign(new EventTarget(), {
@@ -30,10 +30,10 @@ test('postload scans immediately, once on DOM readiness, and after each HTMX loa
     const window = Object.assign(new EventTarget(), { DRN, onmount: scan, setInterval: () => 1 });
     installBrowserGlobals({ window, document, DRN });
     await import('../../../app/ts/appPostload.ts');
-    assert.equal(scan.mock.calls.length, 1);
+    assert.equal(scan.mock.calls.length, 0);
     for (const type of ['DOMContentLoaded', 'DOMContentLoaded', 'htmx:load', 'htmx:load']) {
         document.dispatchEvent(new Event(type));
     }
-    assert.equal(scan.mock.calls.length, 4);
+    assert.equal(scan.mock.calls.length, 2);
     assert.equal(sync.mock.calls.length, 3);
 });
