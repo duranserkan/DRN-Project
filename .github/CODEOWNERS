@@ -7,10 +7,12 @@
 #
 # - .github/CODEOWNERS
 # - .github/dependabot.yml
+# - .github/dependency-policy.json
 # - .github/workflows/**
 # - .github/actions/**
 /.github/CODEOWNERS @duranserkan
 /.github/dependabot.yml @duranserkan
+/.github/dependency-policy.json @duranserkan
 /.github/workflows/** @duranserkan
 /.github/actions/** @duranserkan
 
@@ -28,6 +30,8 @@ packages.lock.json @duranserkan
 packages.config @duranserkan
 package.json @duranserkan
 package-lock.json @duranserkan
+/Sample.Hosted/vite.config.ts @duranserkan
+/Sample.Hosted/vite.config.plugin.ts @duranserkan
 .npmrc @duranserkan
 NuGet.Config @duranserkan
 /global.json @duranserkan

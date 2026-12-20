@@ -1,0 +1,111 @@
+name: Frontend artifact
+
+on:
+  workflow_call:
+    inputs:
+      unit-coverage:
+        description: "Run Vitest instead of building the browser bundle."
+        type: boolean
+        default: false
+      upload-coverage:
+        description: "Publish the unit report for Sonar."
+        type: boolean
+        default: false
+    outputs:
+      artifact-id:
+        description: "Artifact containing the complete built Sample web root."
+        value: ${{ jobs.validate.outputs.artifact-id }}
+      artifact-digest:
+        description: "SHA-256 of the uploaded web root archive."
+        value: ${{ jobs.validate.outputs.artifact-digest }}
+      sbom-id:
+        description: "Release artifact containing the Sample npm dependency inventory."
+        value: ${{ jobs.validate.outputs.sbom-id }}
+
+jobs:
+  validate:
+    name: ${{ inputs.unit-coverage && 'Vitest' || 'Vite bundle' }}
+    outputs:
+      artifact-id: ${{ steps.assets.outputs.artifact-id }}
+      artifact-digest: ${{ steps.assets.outputs.artifact-digest }}
+      sbom-id: ${{ steps.sbom.outputs.artifact-id }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    env:
+      COVERAGE_REPORT: coverage-frontend.info
+      SOURCE: ${{ github.event_name == 'pull_request' && 'src' || '.' }}
+    steps:
+      - name: Checkout CI code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          sparse-checkout: ${{ github.event_name == 'pull_request' && '.github/actions' || '' }}
+          persist-credentials: false
+      - name: Checkout PR source
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          persist-credentials: false
+      - name: Validate dependencies and run requested unit tests
+        uses: ./.github/actions/frontend-validation
+        with:
+          repository-directory: ${{ env.SOURCE }}
+          working-directory: ${{ env.SOURCE }}/Sample.Hosted
+          coverage-report: ${{ inputs.unit-coverage && env.COVERAGE_REPORT || '' }}
+      - name: Upload frontend coverage
+        if: inputs.unit-coverage && inputs.upload-coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sample-frontend-coverage
+          path: ${{ env.SOURCE }}/Sample.Hosted/${{ env.COVERAGE_REPORT }}
+          if-no-files-found: error
+          overwrite: true
+      - name: Build Vite assets
+        if: ${{ !inputs.unit-coverage }}
+        working-directory: ${{ env.SOURCE }}/Sample.Hosted
+        run: npm run build
+      - name: Generate the release frontend SPDX inventory
+        if: github.ref_type == 'tag' && !inputs.unit-coverage
+        working-directory: Sample.Hosted
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code HEAD -- package.json package-lock.json
+          if [[ -e npm-shrinkwrap.json || -L npm-shrinkwrap.json ]]; then
+            echo "::error::npm-shrinkwrap.json would override package-lock.json for the frontend SBOM"
+            exit 1
+          fi
+          sbom="$RUNNER_TEMP/sample-frontend.spdx.json"
+          npm sbom --sbom-format=spdx --sbom-type=application --package-lock-only \
+            --include=dev --include=optional --include=peer --ignore-scripts > "$sbom"
+          # npm collapses duplicate package versions installed at different depths.
+          jq -se --slurpfile lock package-lock.json '
+            ($lock[0].packages | to_entries | map(
+              [(.value.name // (.key | split("node_modules/") | last)), .value.version]
+            ) | unique) as $expected |
+            length == 1 and (.[0] |
+              .spdxVersion == "SPDX-2.3" and .SPDXID == "SPDXRef-DOCUMENT" and
+              (.relationships | type == "array" and length > 0) and
+              (.packages | type == "array" and length > 1 and
+                (map([.name, .versionInfo]) | unique) == $expected))
+          ' "$sbom" > /dev/null
+      - name: Preserve the release frontend SBOM outside the web root
+        if: github.ref_type == 'tag' && !inputs.unit-coverage
+        id: sbom
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sample-frontend-sbom-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sample-frontend.spdx.json
+          if-no-files-found: error
+      - name: Upload built web root including Vite manifests
+        if: ${{ !inputs.unit-coverage }}
+        id: assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sample-frontend-assets-attempt-${{ github.run_attempt }}
+          path: ${{ env.SOURCE }}/Sample.Hosted/wwwroot
+          include-hidden-files: true
+          if-no-files-found: error

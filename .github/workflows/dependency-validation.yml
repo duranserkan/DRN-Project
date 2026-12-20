@@ -1,0 +1,107 @@
+name: Dependency review
+
+on:
+  workflow_call:
+    inputs:
+      release-base:
+        description: Previous release commit from tag verification.
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout trusted policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: Checkout proposed policy
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: Select revisions for GitHub Dependency Review
+        id: comparison
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          RELEASE_BASE: ${{ inputs.release-base }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            BASE="$RELEASE_BASE"
+            HEAD_SHA="$(git rev-parse HEAD)"
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == schedule || ( "$GITHUB_EVENT_NAME" == push && "$BASE" == 0000000000000000000000000000000000000000 ) ]]; then
+            echo 'No comparison baseline. Only the npm and NuGet vulnerability audits apply.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] ||
+            { echo "::error::Missing or invalid dependency comparison commit"; exit 1; }
+          printf 'base=%s\nhead=%s\n' "$BASE" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+      # GitHub applies fail-on-scopes to both checks. Keep vulnerability coverage across all scopes.
+      - name: Review vulnerabilities in changed dependencies
+        if: steps.comparison.outputs.base != ''
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          base-ref: ${{ steps.comparison.outputs.base }}
+          head-ref: ${{ steps.comparison.outputs.head }}
+          fail-on-severity: high
+          fail-on-scopes: runtime, development, unknown
+          license-check: false
+
+      - name: Read and validate license allowlists
+        id: policy
+        if: ${{ !cancelled() && steps.comparison.outputs.base != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          read_allowlist() {
+            git -C "$1" show HEAD:.github/dependency-policy.json | jq -ser '
+              if length == 1 and (.[0] | keys == ["allow-licenses"] and
+                (."allow-licenses" | type == "array" and length > 0 and all(.[]; type == "string" and test("^[A-Za-z0-9.-]+\\z"))))
+              then .[0]."allow-licenses" | join(",")
+              else error("Invalid license allowlist") end'
+          }
+          trusted="$(read_allowlist .)"
+          echo "trusted=$trusted" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            proposed="$(read_allowlist src)"
+            if [[ "$proposed" != "$trusted" ]]; then
+              echo "proposed=$proposed" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Review runtime licenses against the trusted policy
+        if: ${{ !cancelled() && steps.policy.outcome == 'success' }}
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          base-ref: ${{ steps.comparison.outputs.base }}
+          head-ref: ${{ steps.comparison.outputs.head }}
+          allow-licenses: ${{ steps.policy.outputs.trusted }}
+          fail-on-scopes: runtime
+          vulnerability-check: false
+          show-openssf-scorecard: false
+
+      - name: Check the same runtime changes against a proposed policy
+        if: ${{ !cancelled() && steps.policy.outcome == 'success' && steps.policy.outputs.proposed != '' }}
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          base-ref: ${{ steps.comparison.outputs.base }}
+          head-ref: ${{ steps.comparison.outputs.head }}
+          allow-licenses: ${{ steps.policy.outputs.proposed }}
+          fail-on-scopes: runtime
+          vulnerability-check: false
+          show-openssf-scorecard: false

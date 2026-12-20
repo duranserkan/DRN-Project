@@ -24,7 +24,7 @@ jobs:
   frontend-assets:
     permissions:
       contents: read
-    uses: ./.github/workflows/frontend-browser-bundle.yml
+    uses: ./.github/workflows/frontend-artifact.yml
 
   playwright:
     needs: frontend-assets
@@ -37,29 +37,9 @@ jobs:
   frontend:
     permissions:
       contents: read
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    steps:
-      - name: Checkout trusted CI code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          sparse-checkout: .github/actions
-          persist-credentials: false
-
-      - name: Checkout PR source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: src
-          persist-credentials: false
-
-      - name: Collect frontend unit coverage
-        uses: ./.github/actions/frontend-validation
-        with:
-          repository-directory: src
-          working-directory: src/Sample.Hosted
-          unit-tests-only: "true"
-          coverage-report: coverage-frontend.info
+    uses: ./.github/workflows/frontend-artifact.yml
+    with:
+      unit-coverage: true
 
   backend:
     permissions:
@@ -138,28 +118,7 @@ jobs:
   dependency-review:
     permissions:
       contents: read
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    steps:
-      - name: Checkout trusted CI code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          sparse-checkout: .github/actions
-          persist-credentials: false
-
-      - name: Checkout PR source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: src
-          persist-credentials: false
-
-      - name: Dependency Review
-        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
-        with:
-          fail-on-severity: high
-          base-ref: ${{ github.event.pull_request.base.sha }}
-          head-ref: ${{ github.event.pull_request.head.sha }}
+    uses: ./.github/workflows/dependency-validation.yml
 
   gatekeeper:
     name: pr-gatekeeper
@@ -169,32 +128,11 @@ jobs:
     if: ${{ always() }}
     # Repository rulesets/branch protection must require this aggregate status
     # check for PRs targeting develop and master: pr-gatekeeper (GitHub Actions).
-    # Keep this aggregate gate in sync with every required validation job.
-    # Add new jobs to both `needs` and the result check below.
-    needs:
-      - playwright
-      - frontend
-      - backend
-      - codeql
-      - dependency-review
+    needs: [playwright, frontend, backend, codeql, dependency-review]
     steps:
       - name: Verify required jobs completed successfully
         env:
-          PLAYWRIGHT_RESULT: ${{ needs.playwright.result }}
-          FRONTEND_RESULT: ${{ needs.frontend.result }}
-          BACKEND_RESULT: ${{ needs.backend.result }}
-          CODEQL_RESULT: ${{ needs.codeql.result }}
-          DEPENDENCY_REVIEW_RESULT: ${{ needs.dependency-review.result }}
+          JOBS: ${{ toJSON(needs) }}
         run: |
-          for result in "$PLAYWRIGHT_RESULT" "$FRONTEND_RESULT" "$BACKEND_RESULT" "$CODEQL_RESULT" "$DEPENDENCY_REVIEW_RESULT"; do
-            if [ "$result" != "success" ]; then
-              echo "One or more required checks failed."
-              echo "playwright: $PLAYWRIGHT_RESULT"
-              echo "frontend: $FRONTEND_RESULT"
-              echo "backend: $BACKEND_RESULT"
-              echo "codeql: $CODEQL_RESULT"
-              echo "dependency-review: $DEPENDENCY_REVIEW_RESULT"
-              exit 1
-            fi
-          done
-          echo "Required jobs passed successfully."
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS" > /dev/null

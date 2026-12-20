@@ -1,5 +1,5 @@
 name: Frontend Validation
-description: "Install and audit frontend dependencies, optionally testing and building Vite assets."
+description: "Install and audit frontend dependencies and optionally collect unit coverage."
 inputs:
   repository-directory:
     description: "Repository checkout containing all npm policy files and projects."
@@ -8,16 +8,8 @@ inputs:
   working-directory:
     description: "Directory containing the frontend package.json and package-lock.json."
     required: true
-  build-assets:
-    description: "Run frontend validation and build Vite assets after dependency installation and audit."
-    required: false
-    default: "true"
-  unit-tests-only:
-    description: "Run unit validation without rebuilding the frontend assets."
-    required: false
-    default: "false"
   coverage-report:
-    description: "Run unit tests with coverage and write an .info or .lcov report inside the frontend package, including when build-assets is false."
+    description: "Run unit tests and write an .info or .lcov coverage report inside the frontend package."
     required: false
 runs:
   using: "composite"
@@ -62,9 +54,7 @@ runs:
       id: install
       shell: bash
       working-directory: ${{ inputs.working-directory }}
-      # Keep dependency restore deterministic and prevent dependency lifecycle
-      # hooks from executing in CI. The explicit build step below runs the
-      # project-owned scripts after audit.
+      # Prevent dependency lifecycle hooks from executing in CI.
       run: npm ci --prefer-offline --no-audit --ignore-scripts --engine-strict --registry=https://registry.npmjs.org/
     - name: Verify npm registry signatures and available provenance
       id: signatures
@@ -89,33 +79,24 @@ runs:
         | Signatures and provenance | ${{ steps.signatures.outcome }} |
         | Vulnerability audit | ${{ steps.audit.outcome }} |
         SUMMARY
-    - name: Build Vite assets
-      if: ${{ inputs.build-assets != 'false' && inputs.unit-tests-only != 'true' }}
-      shell: bash
-      working-directory: ${{ inputs.working-directory }}
-      run: npm run build
-    - name: Run frontend unit tests
-      if: ${{ inputs.build-assets != 'false' || inputs.coverage-report != '' }}
+    - name: Collect frontend unit coverage
+      if: inputs.coverage-report != ''
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
         REPORT: ${{ inputs.coverage-report }}
-        FRONTEND_ACTION_SUMMARIZES_COVERAGE: ${{ inputs.coverage-report != '' && 'true' || 'false' }}
+        FRONTEND_ACTION_SUMMARIZES_COVERAGE: "true"
       run: |
-        if [[ -z "$REPORT" ]]; then
-          npm test
-        else
-          npm test -- --coverage --report "$REPORT"
-          # Vitest emits package-relative paths. The artifact uses repository-relative paths.
-          if ! report_path="$(realpath -e -- "$REPORT")" || [[ "$report_path" != "$(pwd -P)/"* || ! -f "$report_path" || -L "$REPORT" ]]; then
-            echo "::error::Expected a regular coverage report inside the package directory. The report must not be a symlink."
-            exit 1
-          fi
-          temporary="$(mktemp -- "${report_path}.XXXXXX")"
-          trap 'rm -f -- "$temporary"' EXIT
-          awk -v prefix="$(git rev-parse --show-prefix)" '/^SF:/ { $0 = "SF:" prefix substr($0, 4) } { print }' "$report_path" > "$temporary"
-          mv -T -- "$temporary" "$report_path"
+        npm test -- --coverage --report "$REPORT"
+        # Vitest emits package-relative paths. The artifact uses repository-relative paths.
+        if ! report_path="$(realpath -e -- "$REPORT")" || [[ "$report_path" != "$(pwd -P)/"* || ! -f "$report_path" || -L "$REPORT" ]]; then
+          echo "::error::Expected a regular coverage report inside the package directory. The report must not be a symlink."
+          exit 1
         fi
+        temporary="$(mktemp -- "${report_path}.XXXXXX")"
+        trap 'rm -f -- "$temporary"' EXIT
+        awk -v prefix="$(git rev-parse --show-prefix)" '/^SF:/ { $0 = "SF:" prefix substr($0, 4) } { print }' "$report_path" > "$temporary"
+        mv -T -- "$temporary" "$report_path"
     - name: Summarize frontend line coverage
       if: inputs.coverage-report != ''
       shell: bash

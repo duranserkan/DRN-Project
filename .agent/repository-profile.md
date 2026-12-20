@@ -9,7 +9,7 @@
 | Type | .NET 11 framework + DDD reference app |
 | Architecture | Domain -> Infrastructure/Application -> Hosted |
 | Frontend | Razor Pages, htmx, Bootstrap 5, Vite, TypeScript 7.1 via tsrs |
-| Testing | DTT: unit, analyzer, then integration |
+| Testing | DTT locally, parallel suites in CI |
 
 ## Layout
 
@@ -55,7 +55,7 @@ Default `/documentation` scope: `DRN.Framework.SharedKernel`, `DRN.Framework.Uti
 
 ## Commands
 
-Apply the `AGENTS.md` command gate to `npm` and `dotnet`. Run unit and analyzer tests before integration tests, and run MTP projects individually.
+Apply the `AGENTS.md` command gate to `npm` and `dotnet`. Locally run unit and analyzer before integration. CI runs MTP projects in parallel after one build.
 
 ```bash
 dotnet build DRN.slnx
@@ -86,13 +86,13 @@ Sample/Nexus require unique confirmed email (phone opt-in). `AddDrnEntityFramewo
 - API errors: Sample/Nexus set `/Api` for unmatched API routes. Sample enables `DrnApiErrorOptions.HandleHtmxRequests`. Preserve browser account isolation and separate `requestId`/`clientErrorId`.
 - Git: GitFlow (`develop` squash merge, `master` merge commit). Tags: `release/v*.*.*` or `release/v*.*.*-previewNNN`.
 - Security: require CSP nonces, CSRF, input validation, SHA-pinned third-party Actions (with version comments and tag alignment), and digest-pinned container bases. Align SDK/runtime distros and `DOTNET_RUNTIME_VERSION` with `RuntimeFrameworkVersion`.
-- PR/Release CI (`overview-github-actions`): PR workflows run trusted `base.sha` code at root with PR source under `src`, stay secretless with timeouts, and join `pr-gatekeeper` (required with CodeQL on `develop`/`master`). `.github/CODEOWNERS` owns itself, workflows, and composite actions. Releases verify tag commit == protected branch HEAD, consume CodeQL NuGet packages by artifact ID, verify NuGet.org signatures before stripping `.signature.p7s` for GitHub attestation, scan staged Docker digests with a digest-pinned scanner, attest provenance and SPDX 2.3 SBOMs, promote scanned digests, and clean `staged-*` tags.
+- CI (`overview-github-actions`): [Dependency policy](../CONTRIBUTING.md#dependency-licenses). Secretless PR jobs use trusted `base.sha` at root, PR source in `src`, timeouts and `pr-gatekeeper` (required with CodeQL on `develop`/`master`). CODEOWNERS protects itself, workflows, actions and policy. Releases require tag commit == protected branch HEAD, CodeQL NuGet packages by artifact ID, NuGet.org signature checks before stripping `.signature.p7s` for GitHub attestation, digest-pinned Docker scans, provenance, NuGet, frontend and Docker SBOM attestations, scanned digest promotion and `staged-*` cleanup.
 - CodeRabbit loads `AGENTS.md` and DiSCOS via `knowledge_base.code_guidelines.filePatterns`.
 - Workflow artifacts (`.agent/temp/`): `/clarify` -> `CLARIFY-*`, `/answer` -> reviewed CLARIFY or approved `clarified` -> `DEVELOP-*`, `/develop` -> `WALKTHROUGH-*`, linked from system plans.
 
 ## Frontend Test Scope
 
-`Sample.Hosted/README.md` (Frontend tests) owns CI gates, the pinned Microsoft Playwright image, coverage and commands. Master and verified release tags supply LCOV and assets for Sonar, Playwright and hosted integration tests.
+`Sample.Hosted/README.md` (Frontend tests) owns CI gates, Playwright image pins, coverage, SBOM and commands. Master and verified tags supply LCOV and assets for Sonar, Playwright and hosted integration tests.
 
 ## DRN Framework Source Overlay
 

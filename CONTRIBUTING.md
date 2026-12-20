@@ -80,7 +80,7 @@ To refresh NuGet lock files from the CLI:
 dotnet restore DRN.slnx
 ```
 
-CI restores in locked mode and rejects missing or stale lock files. Frontend dependency changes in `Sample.Hosted` (or any frontend project with a `package.json`) must update `package-lock.json` from within that project directory:
+CI restores in locked mode and rejects missing or stale lock files. It also rejects `npm-shrinkwrap.json` because npm would use it in place of the reviewed `package-lock.json`. Update `package-lock.json` from the directory containing the frontend project's `package.json`.
 
 ```bash
 cd Sample.Hosted
@@ -92,6 +92,17 @@ When adding or upgrading a package with npm, keep the same install safeguards an
 ```bash
 npm install --save-exact --ignore-scripts --engine-strict --registry=https://registry.npmjs.org/ package-name@1.2.3
 ```
+
+### Dependency licenses
+
+The [dependency policy](.github/dependency-policy.json) lists approved SPDX license identifiers. [GitHub Dependency Review](https://github.com/actions/dependency-review-action) checks new and updated dependencies on pull requests, pushes to develop and master, and release tags with a comparison baseline.
+
+- GitHub applies the allowlist to dependencies it classifies as runtime. Review missing license information manually. A missing license can pass with a warning.
+- Pull requests fail if the base branch policy is missing or invalid. When a pull request changes the allowlist, the [review workflow](.github/workflows/dependency-validation.yml) checks the same dependency changes against both policies.
+- Stable releases compare against the previous published stable release. Previews also consider earlier previews of the same version. The release gate skips failed or cancelled runs and requires a successful publish job for the exact tag and commit. If earlier eligible tags exist but none can be verified, validation stops.
+- The comparison does not recheck unchanged packages. Review existing dependencies when tightening the policy or bundling a development dependency into production code.
+
+GitHub blocks newly introduced high and critical vulnerabilities across runtime, development and unknown scopes. The npm and NuGet audits also check unchanged dependencies, including on scheduled runs.
 
 ### Testing
 

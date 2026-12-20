@@ -17,12 +17,23 @@ env:
   TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
 
 jobs:
+  dependency-review:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/dependency-validation.yml
+
   frontend-assets:
     permissions:
       contents: read
-    uses: ./.github/workflows/frontend-browser-bundle.yml
+    uses: ./.github/workflows/frontend-artifact.yml
+
+  frontend:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/frontend-artifact.yml
     with:
-      collect-coverage: true
+      unit-coverage: true
+      upload-coverage: true
 
   playwright:
     needs: frontend-assets
@@ -33,7 +44,7 @@ jobs:
       artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
 
   sonar:
-    needs: frontend-assets
+    needs: [frontend-assets, frontend]
     permissions:
       contents: read
     runs-on: ubuntu-26.04
@@ -55,7 +66,6 @@ jobs:
         uses: $/.github/actions/frontend-validation
         with:
           working-directory: Sample.Hosted
-          build-assets: "false"
       - name: Analyze frontend and backend coverage
         uses: $/.github/actions/dotnet-sonar-scan
         with:
@@ -97,24 +107,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     if: ${{ always() }}
-    # Keep this aggregate gate in sync with every required validation job.
-    # Add new jobs to both `needs` and the result check below.
-    needs:
-      - playwright
-      - sonar
-      - codeql
+    needs: [frontend, playwright, sonar, codeql, dependency-review]
     steps:
       - name: Verify required jobs completed successfully
         env:
-          PLAYWRIGHT_RESULT: ${{ needs.playwright.result }}
-          SONAR_RESULT: ${{ needs.sonar.result }}
-          CODEQL_RESULT: ${{ needs.codeql.result }}
+          JOBS: ${{ toJSON(needs) }}
         run: |
-          if [ "$PLAYWRIGHT_RESULT" != "success" ] || [ "$SONAR_RESULT" != "success" ] || [ "$CODEQL_RESULT" != "success" ]; then
-            echo "One or more required checks failed."
-            echo "playwright: $PLAYWRIGHT_RESULT"
-            echo "sonar: $SONAR_RESULT"
-            echo "codeql: $CODEQL_RESULT"
-            exit 1
-          fi
-          echo "Required jobs passed successfully."
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS" > /dev/null

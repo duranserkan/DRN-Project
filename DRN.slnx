@@ -58,10 +58,12 @@
   </Folder>
   <Folder Name="/Items/.github/">
     <File Path=".github\CODEOWNERS" />
+    <File Path=".github\dependency-policy.json" />
   </Folder>
   <Folder Name="/Items/.github/workflows/">
+    <File Path=".github\workflows\dependency-validation.yml" />
     <File Path=".github\workflows\develop.yml" />
-    <File Path=".github\workflows\frontend-browser-bundle.yml" />
+    <File Path=".github\workflows\frontend-artifact.yml" />
     <File Path=".github\workflows\master.yml" />
     <File Path=".github\workflows\frontend-browser-tests.yml" />
     <File Path=".github\workflows\release.yml" />
