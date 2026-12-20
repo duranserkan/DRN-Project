@@ -30,7 +30,7 @@ Visitors can open `/Privacy`, `/Terms`, `/Security`, `/Contact` and `/Faq` from 
 
 With Docker running, launch Sample or Nexus in Debug using the **Kestrel** profile. It selects Development and starts PostgreSQL and Mailpit automatically. For a Debug launch without a profile, set `ASPNETCORE_ENVIRONMENT=Development` for that process.
 
-If Sample reports a missing connection for `SampleIdentityContext` in Development, check the build configuration. Release builds omit the [automatic launcher](SampleProgramActions.cs) even when `LaunchExternalDependencies` is enabled. Rebuild in Debug or supply the [database connections](../docker-compose.yml) for a Release run.
+If Sample reports a missing connection for `SampleIdentityContext` in Development, check the build configuration. Release builds omit the [automatic launcher](SampleProgramActions.cs) that configures PostgreSQL and Mailpit, even when `LaunchExternalDependencies` is enabled. Rebuild in Debug or, for a Release run, supply the [database connections](../docker-compose.yml) and configure SMTP or register another Identity email sender.
 
 The base configuration defaults to Production. Outside Development set `AllowedHosts`, a private `DrnAppFeatures:SeedKey` and SMTP credentials. See [production storage](../DRN.Framework.Hosting/README.md#production-storage). Changing the Data Protection application name invalidates existing cookies and outstanding links.
 
@@ -420,4 +420,4 @@ CI runs the fixtures with the preinstalled Chromium in [Microsoft's Playwright i
 
 The fixture suite scans the expanded notification dialog and the profile form after a validation error with axe. It also checks keyboard navigation and focus.
 
-For hosted browser tests, [start Sample.Hosted](#run-locally), then run `npm run test:browser:hosted` from `Sample.Hosted/`. The suite defaults to `http://localhost:5998/`. It checks that rejecting optional cookies survives a reload and scans the anonymous home page for accessibility violations after the React island renders. The identity tests follow registration and recovery links without submitting credentials. They check field labels, password hints, accessibility and scrolling at 320 × 480. Set `SAMPLE_HOSTED_URL` to use another running instance. Include the trailing slash when the application is hosted under a path prefix.
+For hosted browser tests, [start Sample.Hosted](#run-locally), then run `npm run test:browser:hosted` from `Sample.Hosted/`. The suite defaults to `http://localhost:5998/`. It checks that rejecting optional cookies survives a reload and scans the anonymous home page for accessibility violations after the React island renders. The identity tests follow registration and recovery links without submitting credentials. They check field labels, accessibility and scrolling at 320 × 480. Set `SAMPLE_HOSTED_URL` to use another running instance. Include the trailing slash when the application is hosted under a path prefix.

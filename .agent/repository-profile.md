@@ -1,6 +1,6 @@
 # Repository Profile - DRN-Project
 
-> Local overlay for `AGENTS.md` and `.agent/rules/DiSCOS.md`. Rebuild when porting. Workflow history lives in `.agent/temp/`.
+> Overlay for `AGENTS.md` and `.agent/rules/DiSCOS.md`. Rebuild when porting. History in `.agent/temp/`.
 
 ## Snapshot
 
@@ -13,7 +13,7 @@
 
 ## Layout
 
-Flat folders grouped by `DRN.slnx` (roles: `docs/solution-structure.md`, setup/commands: `docs/quick-start.md`, host/frontend: `Sample.Hosted/README.md`, packages: module `README.md` + `RELEASE-NOTES.md`). Root README links standalone guides and its TOC links only its own sections.
+`DRN.slnx` groups flat folders. See `docs/solution-structure.md`, `docs/quick-start.md`, `Sample.Hosted/README.md` and module `README.md` + `RELEASE-NOTES.md`. Root README links standalone guides. Its TOC covers only its own sections.
 
 | Area | Paths |
 |---|---|
@@ -37,11 +37,11 @@ Tooling targets `net10.0` (`Hosting.Generators`, `SharedKernel.Analyzers/CodeFix
 
 ### Custom Workflow Routes
 
-- [`/data-classification`](workflows/data-classification.md) for rule changes. Load `drn-roslyn`, `drn-utils`, `drn-sharedkernel`, `drn-testing`.
+- Use [`/data-classification`](workflows/data-classification.md) for new catalogs, rule changes or classification configuration changes. Load `drn-roslyn`, `drn-utils`, `drn-sharedkernel`, `drn-testing`.
 
 ### Framework Skills
 
-- Full DRN load set: `overview-drn-framework`, `drn-roslyn`, `drn-sharedkernel`, `drn-entityframework`, `drn-domain-design`, `drn-utils`, `drn-hosting`, `drn-testing`, `drn-buildwww-libraries`, `drn-buildwww-packages`, `drn-buildwww-vite`, `drn-buildwww-react`.
+- Full set: `overview-drn-framework`, `drn-roslyn`, `drn-sharedkernel`, `drn-entityframework`, `drn-domain-design`, `drn-utils`, `drn-hosting`, `drn-testing`, `drn-buildwww-libraries`, `drn-buildwww-packages`, `drn-buildwww-vite`, `drn-buildwww-react`.
 - Overview set: `overview-drn-framework`.
 - Testing set: `drn-testing`.
 

@@ -1,7 +1,7 @@
 ---
 name: frontend-razor
 description: "Configure Razor Pages layouts, HTMX shells, page scripts, sidebar/tab navigation collections, and request-safe route/policy accessors."
-last-updated: 2026-12-19
+last-updated: 2026-12-20
 difficulty: intermediate
 ---
 
@@ -17,7 +17,7 @@ Follow [UI accessibility rules](../basic-code-review/SKILL.md#ui-accessibility) 
 
 ## Layout Hierarchy And HTMX Shells
 
-Let links and forms inherit `hx-boost` from the layout. Override it only when the specific request needs different behavior. For example, a link to recovery-code replacement inherits boosting. The verification form uses `hx-boost="false"` because success signs the user out and requires a full page load.
+Let links and forms inherit `hx-boost` from the layout. Override it only when the specific request needs different behavior. For example, check how the application handles successful verification. If it signs the user out and requires a full page load, set `hx-boost="false"` on the verification form.
 
 Typical `Pages/Shared/` layout structure:
 
