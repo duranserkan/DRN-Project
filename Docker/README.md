@@ -4,6 +4,8 @@ This guide covers local containers, Docker Compose stacks, existing data volumes
 
 ## Container updates
 
+2026-12-20: Sample and Nexus now use refreshed Ubuntu Resolute base images for ASP.NET Core 11.0.1 and .NET SDK 11.0.101. Rebuild and redeploy both images to pick up the new base layers.
+
 2026-12-09: Sample and Nexus images now use ASP.NET Core runtime 11.0.1 and .NET SDK 11.0.101. Both retain Ubuntu Resolute with the chiseled-extra runtime and pin verified Microsoft Container Registry multi-platform manifest digests. Rebuild and redeploy the application images to apply the update.
 
 2026-11-11: Sample and Nexus now target .NET 11 and use ASP.NET Core 11.0.0 for the final runtime image. SDK 11.0.100 and Ubuntu Resolute remain unchanged. Both images use verified Microsoft Container Registry multi-platform manifest digests. Rebuild and redeploy to apply the runtime upgrade.

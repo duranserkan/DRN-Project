@@ -56,16 +56,30 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       # Prevent dependency lifecycle hooks from executing in CI.
       run: npm ci --prefer-offline --no-audit --ignore-scripts --engine-strict --registry=https://registry.npmjs.org/
-    - name: Verify npm registry signatures and available provenance
-      id: signatures
+    - name: Verify npm signatures, provenance and vulnerabilities in parallel
+      id: audits
       shell: bash
       working-directory: ${{ inputs.working-directory }}
-      run: npm audit signatures --registry=https://registry.npmjs.org/
-    - name: Audit npm dependencies
-      id: audit
-      shell: bash
-      working-directory: ${{ inputs.working-directory }}
-      run: npm audit --audit-level=high --registry=https://registry.npmjs.org/
+      run: |
+        set -euo pipefail
+        npm audit signatures --registry=https://registry.npmjs.org/ &
+        signatures_pid=$!
+        npm audit --audit-level=high --registry=https://registry.npmjs.org/ &
+        vulnerabilities_pid=$!
+
+        signatures=success
+        vulnerabilities=success
+        if ! wait "$signatures_pid"; then
+          signatures=failure
+          echo "::error::npm signature and provenance verification failed"
+        fi
+        if ! wait "$vulnerabilities_pid"; then
+          vulnerabilities=failure
+          echo "::error::npm vulnerability audit failed"
+        fi
+        echo "signatures=$signatures" >> "$GITHUB_OUTPUT"
+        echo "vulnerabilities=$vulnerabilities" >> "$GITHUB_OUTPUT"
+        [[ "$signatures" == success && "$vulnerabilities" == success ]]
     - name: Summarize dependency setup failure
       if: failure()
       shell: bash
@@ -76,8 +90,8 @@ runs:
         | Repository policy | ${{ steps.policy.outcome }} |
         | Node and npm cache | ${{ steps.node.outcome }} |
         | Locked install | ${{ steps.install.outcome }} |
-        | Signatures and provenance | ${{ steps.signatures.outcome }} |
-        | Vulnerability audit | ${{ steps.audit.outcome }} |
+        | Signatures and provenance | ${{ steps.audits.outputs.signatures || steps.audits.outcome }} |
+        | Vulnerability audit | ${{ steps.audits.outputs.vulnerabilities || steps.audits.outcome }} |
         SUMMARY
     - name: Collect frontend unit coverage
       if: inputs.coverage-report != ''
