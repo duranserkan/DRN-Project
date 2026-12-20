@@ -72,6 +72,10 @@ jobs:
           solution-file: ${{ env.SOLUTION_FILE }}
 
   codeql:
+    strategy:
+      fail-fast: true
+      matrix:
+        language: [csharp, javascript]
     permissions:
       # Read workflow metadata required by CodeQL analysis.
       actions: read
@@ -101,6 +105,7 @@ jobs:
       - name: Run CodeQL scan
         uses: ./.github/actions/codeql-scan
         with:
+          languages: ${{ matrix.language }}
           working-directory: src
           solution-file: ${{ env.SOLUTION_FILE }}
           # PR source is checked out below the workspace root; keep CodeQL

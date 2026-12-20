@@ -1,5 +1,5 @@
 name: CodeQL Scan
-description: "Set up CodeQL, build the repository, and upload SARIF results."
+description: "Analyze source with CodeQL and upload SARIF results."
 inputs:
   working-directory:
     description: "Repository directory containing the solution file."
@@ -26,6 +26,7 @@ runs:
   using: "composite"
   steps:
     - name: Setup SDK
+      if: inputs.languages != 'javascript'
       uses: ./.github/actions/setup-sdk-and-tools
       with:
         working-directory: ${{ inputs.working-directory }}
@@ -41,6 +42,7 @@ runs:
         trap-caching: false
 
     - name: Build for CodeQL
+      if: inputs.languages != 'javascript'
       uses: ./.github/actions/dotnet-build
       with:
         working-directory: ${{ inputs.working-directory }}
