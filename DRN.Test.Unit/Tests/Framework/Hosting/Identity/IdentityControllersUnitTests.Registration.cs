@@ -520,9 +520,11 @@ public partial class IdentityControllersUnitTests
     }
 
     [Theory]
-    [DataInlineUnit(false)]
-    [DataInlineUnit(true)]
-    public async Task ConfirmEmail_Should_Preserve_Success_When_Confirmation_View_Throws_After_Commit(DrnTestContextUnit services, bool razorPage)
+    [DataInlineUnit(false, true)]
+    [DataInlineUnit(true, true)]
+    [DataInlineUnit(true, false)]
+    public async Task ConfirmEmail_Should_Preserve_The_Outcome_When_The_Result_View_Throws(
+        DrnTestContextUnit services, bool razorPage, bool confirmed)
     {
         using var users = CreateUserManager();
         var pageUtils = Substitute.For<IPageUtils>();
@@ -539,9 +541,11 @@ public partial class IdentityControllersUnitTests
 
         var user = new SampleUser { Id = "u-confirm" };
         users.FindByIdAsync(user.Id).Returns(user);
-        users.ConfirmEmailAsync(user, "raw-token").Returns(IdentityResult.Success);
+        users.ConfirmEmailAsync(user, "raw-token").Returns(confirmed ? IdentityResult.Success : IdentityResult.Failed());
 
         var http = new DefaultHttpContext { RequestServices = services };
+        var log = Substitute.For<IScopedLog>();
+        http.Features.Set(log);
         http.Request.Headers.Accept = "text/html";
         var encodedCode = IdentityApiHelper.EncodeToken("raw-token");
 
@@ -551,10 +555,11 @@ public partial class IdentityControllersUnitTests
             page.ModelState.SetModelValue("code", encodedCode, encodedCode);
             page.ModelState.MarkFieldValid("code");
             var result = await page.OnPostAsync(user.Id, encodedCode, null);
-            result.Should().BeOfType<PageResult>();
-            page.Confirmed.Should().BeTrue();
+            var text = result.Should().BeOfType<ContentResult>().Which;
+            text.StatusCode.Should().Be(confirmed ? StatusCodes.Status200OK : StatusCodes.Status401Unauthorized);
+            text.ContentType.Should().Be("text/plain; charset=utf-8");
+            text.Content.Should().Be(confirmed ? "Thank you for confirming your email." : "This link could not confirm your email.");
             page.ModelState.Count.Should().Be(0);
-            http.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
         }
         else
         {
@@ -562,6 +567,7 @@ public partial class IdentityControllersUnitTests
             var result = await controller.ApplyConfirmation(user.Id, encodedCode, null);
             result.Should().BeOfType<ContentHttpResult>().Which.ResponseContent.Should().Be("Thank you for confirming your email.");
         }
+        log.Received(1).WithEvent(new ScopeEvent(HostingLogEvents.IdentityRecovery, "failed", "confirmation_view_failed"));
         await users.Received(1).ConfirmEmailAsync(user, "raw-token");
         await pageUtils.Received(1).RenderPageAsync("/Pages/User/ConfirmationResult.cshtml",
             Arg.Any<Action<ConfirmationResultModel>>(), http);

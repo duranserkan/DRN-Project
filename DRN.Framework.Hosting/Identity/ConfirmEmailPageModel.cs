@@ -24,6 +24,9 @@ public abstract class ConfirmEmailPageModel<TUser> : PageModel where TUser : cla
     /// <summary>Set when the form itself must display the outcome instead of a result page or redirect.</summary>
     public bool? Confirmed { get; private set; }
 
+    /// <summary>Whether the displayed outcome concerns a change to an existing email address.</summary>
+    public bool IsAddressChange { get; private set; }
+
     public IActionResult OnGet([FromQuery] string userId, [FromQuery] string code, [FromQuery] string? changedEmail)
     {
         if (!ModelState.IsValid || string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(code) ||
@@ -46,6 +49,9 @@ public abstract class ConfirmEmailPageModel<TUser> : PageModel where TUser : cla
         var signIn = HttpContext.RequestServices.GetRequiredService<SignInManager<TUser>>();
         var outcome = await IdentityEmailConfirmation.ApplyAsync(HttpContext, signIn, userId, code, changedEmail,
             hasChangedEmail, ConfirmAccountEmailAsync);
+
+        // A committed confirmation cannot be retried. Never redisplay its posted credentials.
+        ModelState.Clear();
         var status = outcome.Confirmed ? StatusCodes.Status200OK : StatusCodes.Status401Unauthorized;
         try
         {
@@ -53,15 +59,20 @@ public abstract class ConfirmEmailPageModel<TUser> : PageModel where TUser : cla
             if (await views.RenderResultAsync(HttpContext, status, outcome.IsAddressChange) is { } result)
                 return result;
         }
-        catch (Exception) when (outcome.Confirmed && !HttpContext.RequestAborted.IsCancellationRequested)
+        catch (Exception) when (!HttpContext.RequestAborted.IsCancellationRequested)
         {
             await signIn.LogIdentityEventAsync(outcome.User, HostingLogEvents.IdentityRecovery,
                 "failed", "confirmation_view_failed", LogLevel.Warning, HttpContext);
+            return new ContentResult
+            {
+                StatusCode = status,
+                ContentType = "text/plain; charset=utf-8",
+                Content = outcome.Confirmed ? "Thank you for confirming your email." : "This link could not confirm your email."
+            };
         }
 
-        // A committed confirmation cannot be retried. Never redisplay its posted credentials.
-        ModelState.Clear();
         Confirmed = outcome.Confirmed;
+        IsAddressChange = outcome.IsAddressChange;
         Response.StatusCode = status;
         return Page();
     }

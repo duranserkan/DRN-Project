@@ -137,6 +137,28 @@ test('sidebar tooltips hide and recover around dropdowns and offcanvas panels', 
     }
 });
 
+test('clearing a field error preserves invalidity while a related error remains', async ({ page }) => {
+    const form = `<form>
+        <input name="Picture" type="file" aria-invalid="true" aria-describedby="hint picture-error filename-error">
+        <span id="hint">Choose a JPEG.</span>
+        <span id="picture-error" data-valmsg-for="Picture" class="field-validation-error">Invalid image.</span>
+        <span id="filename-error" data-valmsg-for="FileName" class="field-validation-error">Invalid extension.</span>
+        </form>`;
+    await page.route('**/picture-page', (route) =>
+        route.fulfill({ contentType: 'text/html', body: documentFor('picture', 'test-nonce', false, form) }),
+    );
+    await page.goto('/picture-page');
+    const picture = page.locator('input[name="Picture"]');
+    const clearPictureError = () => picture.evaluate((input) => DRN.Validation!.removeError(input as HTMLInputElement));
+    await clearPictureError();
+    await expect(page.locator('#picture-error')).toBeEmpty();
+    await expect(picture).toHaveAttribute('aria-invalid', 'true');
+
+    await page.locator('#filename-error').evaluate((error) => error.remove());
+    await clearPictureError();
+    await expect(picture).toHaveAttribute('aria-invalid', 'false');
+});
+
 test('partial field swaps retain sibling validation and submit the current form once', async ({ page }) => {
     const field = (version: number) =>
         `<input aria-label="Name" name="Name" data-val="true" data-val-required="Name ${version} is required">`;

@@ -239,6 +239,36 @@ public class DrnPageOptionsTests
     }
 
     [Fact]
+    public void Only_Emailed_Pages_Should_Require_A_Mapped_Selector_That_Allows_Link_Generation()
+    {
+        var services = new ServiceCollection();
+        var form = Page<ConfirmEmailModel>("/Confirm", "/confirm");
+        var reset = Page<ResetPasswordModel>("/Reset", "/reset");
+        var result = Page<ConfirmationResultModel>("/Result", "/result");
+        AddMvcPages(services, [form, reset, result]);
+        IdentityEmailDelivery.RegisterResendQueue(services);
+        DrnPageConfigurator.Register<DrnPageOptionsTests>(services, options =>
+        {
+            options.Confirmation.FormPage = "/Confirm";
+            options.Confirmation.ResetPasswordPage = "/Reset";
+            options.Confirmation.ResultPage = "/Result";
+        });
+        using var provider = services.BuildServiceProvider();
+        List<Endpoint> mapped = [InboundOnly(form), InboundOnly(reset), InboundOnly(result)];
+        Action resolve = () => DrnPageConfigurator.ResolvePages(provider, mapped);
+
+        resolve.Should().Throw<ConfigurationException>().WithMessage("*Confirmation.FormPage*link generation*");
+        mapped.Add(Page<ConfirmEmailModel>("/Confirm", "/verify"));
+        resolve.Should().Throw<ConfigurationException>().WithMessage("*Confirmation.ResetPasswordPage*link generation*");
+        mapped.Add(Page<ResetPasswordModel>("/Reset", "/recover"));
+        resolve.Should().NotThrow();
+
+        static RouteEndpoint InboundOnly(RouteEndpoint page) => new(page.RequestDelegate!, page.RoutePattern, page.Order,
+            new EndpointMetadataCollection(page.Metadata.GetRequiredMetadata<PageActionDescriptor>(), new SuppressLinkGenerationMetadata()),
+            page.DisplayName);
+    }
+
+    [Fact]
     public void Mapped_Pages_Should_Replace_Only_Inferred_Defaults()
     {
         var services = new ServiceCollection();

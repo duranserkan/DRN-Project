@@ -35,7 +35,14 @@ internal sealed class ConfirmationEmailQueryAttribute : Attribute, IAsyncAlwaysR
             var changingEmail = HttpMethods.IsPost(http.Request.Method)
                 ? http.Features.Get<IFormFeature>()?.Form?.ContainsKey("changedEmail") == true
                 : http.Request.Query.ContainsKey("changedEmail");
-            context.Result = await views.RenderResultAsync(http, StatusCodes.Status400BadRequest, changingEmail) ?? context.Result;
+            try
+            {
+                context.Result = await views.RenderResultAsync(http, StatusCodes.Status400BadRequest, changingEmail) ?? context.Result;
+            }
+            catch (Exception) when (!http.RequestAborted.IsCancellationRequested)
+            {
+                // Keep the original bad request if the optional result page fails.
+            }
         }
         await next();
     }

@@ -22,7 +22,16 @@ class DrnValidationService extends ValidationService {
 
     override unhighlight(input: ValidatableElement, errorClass: string, validClass: string) {
         super.unhighlight(input, errorClass, validClass);
-        if (input.ariaInvalid === 'true') input.ariaInvalid = 'false';
+        if (input.ariaInvalid !== 'true') return;
+
+        // One control can have separate validation messages for related fields.
+        const hasRemainingError = input
+            .getAttribute('aria-describedby')
+            ?.split(/\s+/)
+            .some((id) =>
+                input.ownerDocument.getElementById(id)?.classList.contains(this.ValidationMessageCssClassName),
+            );
+        if (!hasRemainingError) input.ariaInvalid = 'false';
     }
 
     // aspnet-client-validation 0.11.1 removes listeners but retains detached DOM nodes in its UID indexes.

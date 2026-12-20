@@ -224,6 +224,20 @@ public class IdentityConfirmationEndpointTests
                 html.Should().NotContain(resendLink).And.Contain("request the email change again.");
         }
 
+        if (!customResultPage)
+        {
+            var link = $"{pathBase}{Get.Page.User.ConfirmEmail}?userId={unknownUser}&code=unused-code";
+            using var registration = await PageTestHelper.ConfirmEmailAsync(client, link, browser: true);
+            registration.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            (await registration.Content.ReadAsStringAsync()).Should().Contain("Request another confirmation email.")
+                .And.NotContain("unused-code");
+
+            using var change = await PageTestHelper.ConfirmEmailAsync(client, link + "&changedEmail=probe%40example.com", browser: true);
+            change.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            (await change.Content.ReadAsStringAsync()).Should().Contain("request the email change again.")
+                .And.NotContain("Request another confirmation email.").And.NotContain("unused-code").And.NotContain("probe@example.com");
+        }
+
         using var apiRequest = new HttpRequestMessage(HttpMethod.Get, route + "?code=unused-code");
         apiRequest.Headers.Accept.ParseAdd("application/problem+json");
         using var invalid = await client.SendAsync(apiRequest);

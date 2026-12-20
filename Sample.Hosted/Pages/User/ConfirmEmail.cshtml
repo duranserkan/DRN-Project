@@ -13,7 +13,20 @@
 }
 @if (Model.Confirmed is { } confirmed)
 {
-    <p class="mb-0">@(confirmed ? "Your email is verified. If you need a password, check your inbox for the setup link." : "The link may have expired. Request another confirmation email.")</p>
+    <p class="mb-0">
+        @if (confirmed)
+        {
+            <text>Your email is verified. If you need a password, check your inbox for the setup link.</text>
+        }
+        else if (Model.IsAddressChange)
+        {
+            <text>The link may be incomplete or expired. Return to your account and request the email change again.</text>
+        }
+        else
+        {
+            <text>The link may have expired. Request another confirmation email.</text>
+        }
+    </p>
 }
 else
 {

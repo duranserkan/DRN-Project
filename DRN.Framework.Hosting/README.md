@@ -673,15 +673,19 @@ For an email change, match the worker's `ChangeUserId` to the `UserId` on the re
 
 Confirmation responses disable caching and referrer sharing. The Razor confirmation form uses the configured browser result or redirect. For controller requests, a configured page or redirect applies only when `Accept` explicitly lists `text/html` with the highest positive priority. A tie qualifies. A wildcard alone does not.
 
-Otherwise, success returns plain text, invalid or expired tokens return HTTP 401 and incomplete queries return HTTP 400. If rendering fails after confirmation, the user still receives a plain-text success response.
+Otherwise, the controller returns plain text on success, HTTP 401 for invalid or expired tokens and HTTP 400 for incomplete queries.
+
+If the result page fails to render, both the controller and the Razor form return plain text with HTTP 200 after successful confirmation. The Razor form also returns plain text with HTTP 401 for a rejected link. Malformed requests keep their original HTTP 400 result.
 
 #### Configure confirmation UI in a consuming app
 
 `DRN.Framework.Hosting` ships only developer exception pages and provides no end-user Identity Razor views or stylesheets. Consuming apps own their HTML, CSS framework, branding, and localization.
 
-To send people to a browser form, set `Confirmation.FormPage` in `ConfigurePages`. Derive the [form model](../Sample.Hosted/Pages/User/ConfirmEmail.cshtml.cs) from `ConfirmEmailPageModel<TUser>`. Use the same `ConfirmAccountEmailAsync` policy as your registration controller. On GET, show a [confirmation form](../Sample.Hosted/Pages/User/ConfirmEmail.cshtml) that posts `userId`, `code` and any `changedEmail` as hidden fields to the same page with an antiforgery token. When `Confirmed` has a value, show the outcome instead of the form. This covers a disabled result page and a rendering failure after confirmation. Leaving `FormPage` unset keeps controller links.
+To send people to a browser form, set `Confirmation.FormPage` in `ConfigurePages`. Derive the [form model](../Sample.Hosted/Pages/User/ConfirmEmail.cshtml.cs) from `ConfirmEmailPageModel<TUser>`. Use the same `ConfirmAccountEmailAsync` policy as your registration controller. On GET, show a [confirmation form](../Sample.Hosted/Pages/User/ConfirmEmail.cshtml) that posts `userId`, `code` and any `changedEmail` as hidden fields to the same page with an antiforgery token. Leaving `FormPage` unset keeps controller links.
 
-Set `Confirmation.ResetPasswordPage` to send password setup and recovery links with the built-in sender. Both settings take Razor page names such as `/User/ConfirmEmail` and `/User/ResetPassword` without a deployment prefix. Leaving the reset page unset keeps code-based delivery.
+If no result page or redirect applies, the form receives `Confirmed` and `IsAddressChange`. When `Confirmed` has a value, hide the form. For a failed address change, direct users back to their account to request the change again. For a failed registration confirmation, offer another confirmation email.
+
+Set `Confirmation.ResetPasswordPage` to send password setup and recovery links with the built-in sender. Both settings take Razor page names such as `/User/ConfirmEmail` and `/User/ResetPassword` without a deployment prefix. At startup, `DrnProgramBase` requires at least one mapped GET route that allows link generation for each configured form. The directly rendered `ResultPage` needs no outbound link. Leaving the reset page unset keeps code-based delivery.
 
 The reset URL contains a time-limited, protected `ticket` covering the stored email and reset code. Treat the entire link as a credential. Keep it out of logs, caches and referrers. Follow the [Sample reset page](../Sample.Hosted/Pages/User/ResetPassword.cshtml.cs) to read the ticket with `PasswordResetLink.ReadTicket<TUser>`, validate it with `IsValidAsync` on GET and post it as a hidden field with antiforgery protection to a clean URL. On POST, read it again and call `IdentityPasswordRecovery.ResetAsync` with the extracted email and code. Custom senders can use `PasswordResetLink.CreateTicket<TUser>`.
 
