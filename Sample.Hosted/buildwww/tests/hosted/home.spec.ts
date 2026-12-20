@@ -1,8 +1,9 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
+import { phoneViewport, skipToContent } from './pageChecks.ts';
 
 test('footer links work on a phone before choosing cookie preferences', async ({ page }) => {
-    await page.setViewportSize({ width: 320, height: 480 });
+    await page.setViewportSize(phoneViewport);
     await page.goto('./');
     const footer = page.getByRole('contentinfo');
     const resources = footer.getByRole('navigation', { name: 'Project resources' });
@@ -46,10 +47,7 @@ test('the home page has one set of account links and a keyboard shortcut to the 
     await page.goto('./');
     await expect(page.getByRole('link', { name: 'Log in', exact: true })).toHaveCount(1);
     await expect(page.getByRole('link', { name: /^(Register|Create an account)$/ })).toHaveCount(1);
-    await page.keyboard.press('Tab');
-    await expect(page.getByRole('link', { name: 'Skip to main content' })).toBeFocused();
-    await page.keyboard.press('Enter');
-    await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+    await skipToContent(page, 'Skip to main content', page.getByRole('heading', { level: 1 }));
 });
 
 test('anonymous Razor home page has no detected accessibility violations after React mounts', async ({ page }) => {

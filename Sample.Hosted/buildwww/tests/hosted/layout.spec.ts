@@ -1,4 +1,7 @@
 import { expect, test } from '@playwright/test';
+import { expectNoHorizontalOverflow, phoneViewport, skipToContent } from './pageChecks.ts';
+
+test.use({ viewport: phoneViewport });
 
 const layouts = [
     { path: './Faq', status: 200, skip: 'Skip to main content', target: 'heading' },
@@ -9,30 +12,18 @@ const layouts = [
 
 for (const { path, status, skip, target } of layouts) {
     test(`${path} has a visible keyboard shortcut to the main content on a phone`, async ({ page }) => {
-        await page.setViewportSize({ width: 320, height: 480 });
         const response = await page.goto(path);
         expect(response?.status()).toBe(status);
         const main = page.getByRole('main');
         const heading = main.getByRole('heading', { level: 1 });
         await expect(heading).toHaveCount(1);
-        await page.keyboard.press('Tab');
-        const link = page.getByRole('link', { name: skip, exact: true });
-        await expect(link).toBeFocused();
-        await expect(link).toHaveCSS('clip', 'auto');
-        await expect(link).toBeInViewport({ ratio: 1 });
-        await page.keyboard.press('Enter');
-        await expect(target === 'main' ? main : heading).toBeFocused();
+        await skipToContent(page, skip, target === 'main' ? main : heading);
         await expect(heading).toBeInViewport();
-        const overflow = await main.evaluate((element) => {
-            const viewport = element.id === 'drn-main-content' ? element.parentElement! : document.documentElement;
-            return viewport.scrollWidth - viewport.clientWidth;
-        });
-        expect(overflow).toBe(0);
+        await expectNoHorizontalOverflow(main);
     });
 }
 
 test('the mobile menu opens from the keyboard and leads to the login form', async ({ page }) => {
-    await page.setViewportSize({ width: 320, height: 480 });
     await page.goto('./Faq');
     const brand = page.getByRole('banner').getByRole('link').first();
     await brand.locator('span').evaluate((label) => {
@@ -59,6 +50,7 @@ test('the mobile menu opens from the keyboard and leads to the login form', asyn
     const response = page.waitForResponse('./User/Login');
     await page.keyboard.press('Enter');
     expect((await response).request().headers()['hx-boosted']).toBe('true');
+    await expect(page).toHaveURL('./User/Login');
     await expect(page.getByRole('heading', { level: 1, name: 'Log in' })).toBeFocused();
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await page.keyboard.press('Tab');
