@@ -49,19 +49,15 @@ public class RateLimitRuleRegistry
     private static T[] SortRules<T>(IEnumerable<T> rules)
         where T : IRateLimitRule
     {
-        var sortedRules = rules
-            .Select((rule, index) =>
+        return rules
+            .Select(static rule =>
             {
                 ValidatePolicyName(rule);
-                return (Rule: rule, Index: index);
+                return rule;
             })
-            .OrderBy(entry => entry.Rule.Order)
-            .ThenByDescending(entry => entry.Rule.ShortCircuitOnMatch)
-            .ThenBy(entry => entry.Index)
-            .Select(entry => entry.Rule)
+            .OrderBy(static rule => rule.Order)
+            .ThenByDescending(static rule => rule.ShortCircuitOnMatch)
             .ToArray();
-
-        return sortedRules;
     }
 
     private static void ValidatePolicyName(IRateLimitRule rule)
