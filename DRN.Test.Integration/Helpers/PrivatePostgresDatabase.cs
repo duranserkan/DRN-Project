@@ -27,29 +27,39 @@ internal sealed class PrivatePostgresDatabase(string? host, int port, string dat
     internal static async Task<PrivatePostgresDatabase> MigrateSampleAsync(DrnTestContext context)
     {
         var token = TestContext.Current.CancellationToken;
-        Exception? failure = null;
         await context.PostgresBindingLock.WaitAsync(token);
         try
         {
-            var target = await BindAsync(context);
-            var contexts = PostgresContext.GetDbContextCollection(context.ServiceCollection);
-            var databases = contexts.GetDbContexts(context.BuildServiceProvider());
-            target.VerifySample(databases);
-            foreach (var db in databases)
-                await db.Database.MigrateAsync(token);
+            PrivatePostgresDatabase target;
+            try
+            {
+                target = await BindAsync(context);
+                var contexts = PostgresContext.GetDbContextCollection(context.ServiceCollection);
+                var databases = contexts.GetDbContexts(context.BuildServiceProvider());
+                target.VerifySample(databases);
+                foreach (var db in databases)
+                    await db.Database.MigrateAsync(token);
+            }
+            catch (Exception setupFailure)
+            {
+                try
+                {
+                    await context.DisposeOwnedServiceProviderAsync();
+                }
+                catch (Exception disposalFailure)
+                {
+                    throw new AggregateException(setupFailure, disposalFailure);
+                }
 
+                throw;
+            }
+
+            await context.DisposeOwnedServiceProviderAsync();
             return target;
-        }
-        catch (Exception ex)
-        {
-            failure = ex;
-            throw;
         }
         finally
         {
-            try { await context.DisposeOwnedServiceProviderAsync(); }
-            catch (Exception ex) when (failure != null) { throw new AggregateException(failure, ex); }
-            finally { context.PostgresBindingLock.Release(); }
+            context.PostgresBindingLock.Release();
         }
     }
 

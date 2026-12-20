@@ -54,9 +54,10 @@ test('deepMerge preserves nested defaults and replaces arrays without modifying 
 });
 
 test('deepMerge ignores prototype-related keys inside nested configuration overrides', () => {
-    const overrides: object = JSON.parse(
+    const overrides: unknown = JSON.parse(
         '{"panel":{"__proto__":{"injected":true},"constructor":{"injected":true},"prototype":{},"enabled":true}}',
     );
+    assert.ok(overrides && typeof overrides === 'object');
     const result = utils.deepMerge({ panel: { enabled: false } }, overrides);
 
     assert.deepEqual(result.panel, { enabled: true });

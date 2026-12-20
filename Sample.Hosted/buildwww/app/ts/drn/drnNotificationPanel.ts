@@ -1,4 +1,4 @@
-import type { DrnNotification } from '@/types/drnNotifications.types';
+import type { DrnNotification, NotificationType } from '@/types/drnNotifications.types';
 
 interface NotificationGroup {
     id: string;
@@ -8,13 +8,18 @@ interface NotificationGroup {
 const PANEL_ID = 'offCanvasSidebarActionCanvasNotifications';
 const PAGE_SIZE = 50;
 const FILTER_LABELS = { all: 'All', error: 'Errors', warning: 'Warnings', info: 'Info' };
-const FILTER_COLORS = { all: 'primary', error: 'danger', warning: 'warning', info: 'info' };
+const FILTER_COLORS = {
+    all: 'primary',
+    error: 'danger',
+    warning: 'warning',
+    info: 'info',
+} satisfies Record<keyof typeof FILTER_LABELS, string>;
 const SEVERITIES = {
     error: { label: 'Error', icon: 'bi-exclamation-triangle-fill', color: 'text-danger' },
     warning: { label: 'Warning', icon: 'bi-exclamation-circle-fill', color: 'text-warning' },
     info: { label: 'Information', icon: 'bi-info-circle-fill', color: 'text-primary' },
     success: { label: 'Success', icon: 'bi-check-circle-fill', color: 'text-success' },
-};
+} satisfies Record<NotificationType, { label: string; icon: string; color: string }>;
 
 let installed = false;
 let panel: HTMLElement | null = null;
@@ -342,7 +347,9 @@ function handleClick(event: Event) {
         store().restore(entries);
         announce('Notifications restored.');
     } else if (control.dataset.notificationAction === 'dismiss') {
-        store().dismiss(JSON.parse(control.dataset.notificationIds!));
+        const ids: unknown = JSON.parse(control.dataset.notificationIds!);
+        if (!Array.isArray(ids) || !ids.every((id: unknown): id is string => typeof id === 'string')) return;
+        store().dismiss(ids);
         announce('Notification dismissed.');
     } else if (control.dataset.notificationAction === 'copy') {
         void copyReference(control.dataset.notificationReference!);

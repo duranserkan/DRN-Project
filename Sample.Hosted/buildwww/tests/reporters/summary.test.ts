@@ -10,6 +10,12 @@ import PlaywrightSummary from './playwright.ts';
 import VitestSummary from './vitest.ts';
 import { testSummary } from './summary.ts';
 
+function logMessage(calls: readonly (readonly unknown[])[], index = 0) {
+    const message = calls.at(index)?.[0];
+    assert.ok(typeof message === 'string', 'Expected a logged summary');
+    return message;
+}
+
 function finishVitestRun(reporter: VitestSummary, ...args: Parameters<VitestSummary['onTestRunEnd']>) {
     const previous = process.exitCode;
     try {
@@ -76,7 +82,7 @@ test('Vitest reports aggregate counts and escapes failure details in the GitHub 
         finishVitestRun(reporter, modules as unknown as Parameters<VitestSummary['onTestRunEnd']>[0], [], 'failed'),
         1,
     );
-    assert.match(log.mock.calls[0]?.[0], /1\/4 passed, 1 failed, 2 skipped/);
+    assert.match(logMessage(log.mock.calls), /1\/4 passed, 1 failed, 2 skipped/);
     const markdown = readFileSync(jobSummary, 'utf8');
     assert.ok(markdown.includes('| 4 | 1 | 1 | 2 | 0 | 0.25s |'));
     assert.match(markdown, /&lt;test&gt;/);
@@ -103,8 +109,9 @@ test('Vitest fails a passed run with an unhandled error or only skipped tests', 
         );
         assert.equal(status, 1);
         assert.equal(log.mock.calls.length, 1);
-        assert.match(log.mock.calls[0]?.[0], /❌ Frontend units/);
-        assert.match(log.mock.calls[0]?.[0], summary);
+        const output = logMessage(log.mock.calls);
+        assert.match(output, /❌ Frontend units/);
+        assert.match(output, summary);
     }
 });
 
@@ -127,21 +134,21 @@ test('Playwright prints the run locally and includes only the requested coverage
     const result = { status: 'passed', startTime: new Date(), duration: 1500 } as const;
     await reporter.onEnd(result);
     const firstSummary = readFileSync(jobSummary, 'utf8');
-    assert.match(log.mock.calls[0]?.[0], /1\/3 passed, 1 skipped, 1 did not run in 1\.50s/);
+    assert.match(logMessage(log.mock.calls), /1\/3 passed, 1 skipped, 1 did not run in 1\.50s/);
     assert.match(firstSummary, /Did not run/);
     assert.ok(firstSummary.includes('| 3 | 1 | 0 | 1 | 0 | 1 | 1.50s |'));
     assert.doesNotMatch(firstSummary, /Frontend unit coverage/);
 
     process.env.PLAYWRIGHT_LCOV_REPORT = report;
     await reporter.onEnd(result);
-    const coverage = log.mock.calls.at(-1)?.[0];
+    const coverage = logMessage(log.mock.calls, -1);
     assert.match(coverage, /All frontend sources \| 1 \| 1 \| 100\.0%/);
     assert.ok(readFileSync(jobSummary, 'utf8').endsWith(coverage));
 
     reporter.onBegin({} as FullConfig, { allTests: () => [tests[1]] } as unknown as Suite);
     assert.deepEqual(await reporter.onEnd(result), { status: 'failed' });
-    assert.match(log.mock.calls.at(-2)?.[0], /❌ .*0\/1 passed, 1 skipped/);
-    assert.equal(log.mock.calls.at(-1)?.[0], coverage);
+    assert.match(logMessage(log.mock.calls, -2), /❌ .*0\/1 passed, 1 skipped/);
+    assert.equal(logMessage(log.mock.calls, -1), coverage);
 
     reporter.onBegin({} as FullConfig, { allTests: () => tests } as unknown as Suite);
     writeFileSync(report, '');

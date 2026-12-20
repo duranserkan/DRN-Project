@@ -13,7 +13,19 @@ type Delta = {
     seen: Set<string>;
     seenSources: Set<string>;
 };
-type SavedHistory = { owner: string; entries: unknown[] };
+type SavedHistory = { owner?: unknown; entries: unknown[] };
+
+function isSavedHistory(value: unknown): value is SavedHistory {
+    // Unknown owners must still reach the account mismatch check.
+    return (
+        typeof value === 'object' &&
+        value !== null &&
+        'version' in value &&
+        value.version === 1 &&
+        'entries' in value &&
+        Array.isArray(value.entries)
+    );
+}
 
 const MAX_ENTRIES = 1000;
 const MAX_BYTES = 1024 * 1024;
@@ -152,8 +164,8 @@ export function createNotificationStore({
 
     function decode(raw: string | null): SavedHistory | null {
         if (!raw || encoder.encode(raw).length > maxBytes) return null;
-        const saved = JSON.parse(raw);
-        return saved?.version === 1 && Array.isArray(saved.entries) ? saved : null;
+        const saved: unknown = JSON.parse(raw);
+        return isSavedHistory(saved) ? saved : null;
     }
 
     function savedEntries(saved: SavedHistory | null): DrnNotification[] {
@@ -284,8 +296,8 @@ export function createNotificationStore({
             const raw = cache.getItem(storageKey());
             if (raw === lastRaw) return;
             if (raw && encoder.encode(raw).length > maxBytes) return;
-            const saved = raw ? JSON.parse(raw) : null;
-            if (saved && (saved.version !== 1 || !Array.isArray(saved.entries))) return;
+            const saved: unknown = raw ? JSON.parse(raw) : null;
+            if (saved !== null && !isSavedHistory(saved)) return;
             lastRaw = raw;
             if (saved && saved.owner !== context.owner) {
                 suspended = true;

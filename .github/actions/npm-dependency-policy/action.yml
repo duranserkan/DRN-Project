@@ -63,7 +63,10 @@ runs:
         done < <(find . -path '*/node_modules' -prune -o -path '*/bin' -prune -o -path '*/obj' -prune -o -path '*/.git' -prune -o -name .npmrc -print0)
 
         while IFS= read -r -d '' manifest; do
-          lockfile="$(dirname "$manifest")/package-lock.json"
+          directory="$(dirname "$manifest")"
+          [[ ! -e "$directory/npm-shrinkwrap.json" && ! -L "$directory/npm-shrinkwrap.json" ]] ||
+            fail "$directory/npm-shrinkwrap.json takes precedence over package-lock.json"
+          lockfile="$directory/package-lock.json"
           [[ -f "$lockfile" ]] || fail "$manifest has no sibling package-lock.json"
           validate_npm_manifest "$manifest"
           validate_npm_lock "$lockfile"

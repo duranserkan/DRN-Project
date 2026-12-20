@@ -1,11 +1,13 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { brotliDecompressSync } from 'node:zlib';
+import { parseAssetManifest } from '../../../vite.config.plugin.ts';
 
 // Exercise the shipped classic scripts: ES-module fixtures would execute imports only once.
 // Rebuild affected frontend assets before running this suite after source changes.
 const webRoot = new URL('../../../wwwroot/', import.meta.url);
 type TimerAudit = { intervals: Set<number>; timeouts: Set<number>; ticks: number; transitions: number };
+type TimerCallback = string | ((...args: unknown[]) => void);
 declare global {
     interface Window {
         behaviorRegistrations: number;
@@ -15,8 +17,10 @@ declare global {
 
 const assets = new Map<string, Buffer>();
 function bundle(directory: string, source: string) {
-    const manifest = JSON.parse(readFileSync(new URL(`${directory}/.vite/manifest.json`, webRoot), 'utf8'));
+    const path = new URL(`${directory}/.vite/manifest.json`, webRoot);
+    const manifest = parseAssetManifest(readFileSync(path, 'utf8'));
     const entry = manifest[source];
+    if (!entry?.hash) throw new Error(`Missing hashed entry for ${source} in ${path.pathname}`);
     const file = entry.brotliOnly ? entry.file + '.br' : entry.file;
     const bytes = readFileSync(new URL(`${directory}/${file}`, webRoot));
     const body = entry.brotliOnly ? brotliDecompressSync(bytes) : bytes;
@@ -83,10 +87,20 @@ test.beforeEach(async ({ page }) => {
     });
 });
 
+async function openDocument(page: Page, area: string, content: string) {
+    const path = `/${area}-page`;
+    await page.route(path, (route) =>
+        route.fulfill({ contentType: 'text/html', body: documentFor(area, 'test-nonce', false, content) }),
+    );
+    await page.goto(path);
+}
+
 async function visit(page: Page, area: 'home' | 'test' | 'away') {
     const response = page.waitForResponse(`/behavior-pages/${area}`);
     await page.getByRole('link', { name: { home: 'Home', test: 'Test', away: 'Away' }[area], exact: true }).click();
-    expect((await response).request().headers()['hx-request']).toBe('true');
+    const result = await response;
+    expect(result.ok()).toBe(true);
+    expect(result.request().headers()).toMatchObject({ 'hx-request': 'true', 'hx-boosted': 'true' });
     await expect(page.locator('main')).toHaveAttribute('data-page', area);
 }
 
@@ -110,10 +124,7 @@ test('sidebar tooltips hide and recover around dropdowns, offcanvas panels and m
         </div>
         <div class="modal" id="preview" tabindex="-1"><div class="modal-dialog"></div></div>
         <div class="offcanvas offcanvas-end" id="messages" tabindex="-1"></div>`;
-    await page.route('**/sidebar-page', (route) =>
-        route.fulfill({ contentType: 'text/html', body: documentFor('sidebar', 'test-nonce', false, content) }),
-    );
-    await page.goto('/sidebar-page');
+    await openDocument(page, 'sidebar', content);
     const tooltip = page.getByRole('tooltip');
     const away = page.getByRole('link', { name: 'Away' });
     for (const [name, selector] of [
@@ -160,7 +171,7 @@ test('boosted revisits dispose detached tooltip instances and restore keyboard d
     await page.goto('/behavior-pages/test');
     for (let i = 0; i < 2; i++) {
         await visit(page, 'away');
-        const trigger = (await page.locator('[data-bs-toggle="tooltip"]').elementHandle())!;
+        const trigger = await page.locator('[data-bs-toggle="tooltip"]').elementHandle();
         await expect.poll(() => trigger.evaluate((node) => !!bootstrap.Tooltip.getInstance(node))).toBe(true);
         await page.getByRole('button', { name: 'Account' }).focus();
         await expect(page.getByRole('tooltip')).toHaveText('Account');
@@ -179,19 +190,18 @@ test('clearing a field error preserves invalidity while a related error remains'
         <span id="picture-error" data-valmsg-for="Picture" class="field-validation-error">Invalid image.</span>
         <span id="filename-error" data-valmsg-for="FileName" class="field-validation-error">Invalid extension.</span>
         </form>`;
-    await page.route('**/picture-page', (route) =>
-        route.fulfill({ contentType: 'text/html', body: documentFor('picture', 'test-nonce', false, form) }),
-    );
-    await page.goto('/picture-page');
+    await openDocument(page, 'picture', form);
     const picture = page.locator('input[name="Picture"]');
     const clearPictureError = () => picture.evaluate((input) => DRN.Validation!.removeError(input as HTMLInputElement));
     await clearPictureError();
     await expect(page.locator('#picture-error')).toBeEmpty();
     await expect(picture).toHaveAttribute('aria-invalid', 'true');
+    await expect(picture).toHaveAccessibleDescription('Choose a JPEG. Invalid extension.');
 
     await page.locator('#filename-error').evaluate((error) => error.remove());
     await clearPictureError();
     await expect(picture).toHaveAttribute('aria-invalid', 'false');
+    await expect(picture).toHaveAccessibleDescription('Choose a JPEG.');
 });
 
 test('partial field swaps retain sibling validation and submit the current form once', async ({ page }) => {
@@ -201,18 +211,12 @@ test('partial field swaps retain sibling validation and submit the current form 
         <div id="replace-field">${field(0)}</div><span data-valmsg-for="Name"></span>
         <input aria-label="City" name="City" data-val="true" data-val-required="City is required">
         <span data-valmsg-for="City"></span><button>Save</button></form><iframe name="result"></iframe>`;
-    await page.route('**/validation-page', (route) =>
-        route.fulfill({
-            contentType: 'text/html',
-            body: documentFor('validation', 'test-nonce', false, form),
-        }),
-    );
     let version = 0;
     await page.route('**/validation-field', (route) =>
         route.fulfill({ contentType: 'text/html', body: field(++version) }),
     );
     await page.route('**/validation-result?*', (route) => route.fulfill({ contentType: 'text/html', body: 'Saved' }));
-    await page.goto('/validation-page');
+    await openDocument(page, 'validation', form);
     const profileForm = page.locator('form');
     await profileForm.evaluate((element) => {
         element.dataset.submissions = '0';
@@ -234,7 +238,9 @@ test('partial field swaps retain sibling validation and submit the current form 
         await city.fill('Ankara');
         const saved = page.waitForResponse('**/validation-result?*');
         await save.click();
-        expect(new URL((await saved).url()).searchParams.get('Name')).toBe(`User ${round}`);
+        const fields = new URL((await saved).url()).searchParams;
+        expect(fields.getAll('Name')).toEqual([`User ${round}`]);
+        expect(fields.getAll('City')).toEqual(['Ankara']);
         await expect(profileForm).toHaveAttribute('data-submissions', String(round));
     }
 });
@@ -242,13 +248,10 @@ test('partial field swaps retain sibling validation and submit the current form 
 test('boosted navigation applies the new heading style before the request finishes', async ({ page }) => {
     const homeTitle = '<h1 id="page-title" tabindex="-1" class="display-5">Welcome</h1>';
     const accountTitle = '<h1 id="page-title" tabindex="-1" class="card-header h3">Replace recovery codes</h1>';
-    await page.route('**/full-layout', (route) =>
-        route.fulfill({ contentType: 'text/html', body: documentFor('full', 'initial', false, homeTitle) }),
-    );
     await page.route('**/behavior-pages/away', (route) =>
         route.fulfill({ contentType: 'text/html', body: documentFor('away', 'account', true, accountTitle) }),
     );
-    await page.goto('/full-layout');
+    await openDocument(page, 'full', homeTitle);
     await page.evaluate(() => {
         document.addEventListener(
             'htmx:afterRequest',
@@ -267,10 +270,7 @@ test('boosted navigation applies the new heading style before the request finish
 
 test('native fragment navigation preserves a draft', async ({ page }) => {
     const content = '<a href="#section">Jump</a><section id="section"><input aria-label="Draft"></section>';
-    await page.route('**/fragment-page', (route) =>
-        route.fulfill({ contentType: 'text/html', body: documentFor('fragment', 'test-nonce', false, content) }),
-    );
-    await page.goto('/fragment-page');
+    await openDocument(page, 'fragment', content);
     const draft = page.getByRole('textbox', { name: 'Draft' });
     await draft.fill('unsaved');
     await page.getByRole('link', { name: 'Jump' }).click();
@@ -305,29 +305,34 @@ test('Back and Forward reload boosted pages', async ({ page }) => {
     await expect(page.locator('main')).toHaveAttribute('data-page', 'test');
 });
 
-for (const [scenario, scriptNonce, crossOrigin, accepted, policy, sendHeader = !policy] of [
-    ['matching nonce', 'response-nonce', false, true],
-    ['missing nonce', '', false, false],
-    ['mismatched nonce', 'wrong-nonce', false, false],
-    ['matching nonce from another origin', 'response-nonce', true, false],
-    ['CSP nonce fallback', 'response-nonce', false, true, "script-src 'nonce-response-nonce'"],
-    [
-        'script policy overrides default',
-        'response-nonce',
-        false,
-        false,
-        "default-src 'nonce-response-nonce'; script-src 'none'",
-    ],
-    [
-        'header conflicts with second policy',
-        'response-nonce',
-        false,
-        false,
-        "script-src 'nonce-response-nonce', script-src-elem 'none'",
-        true,
-    ],
-] as const) {
-    test(`safe-nonce filters swapped scripts: ${scenario}`, async ({ page }) => {
+const nonceCases = [
+    { scenario: 'matching nonce', accepted: true },
+    { scenario: 'missing nonce', scriptNonce: '', accepted: false },
+    { scenario: 'mismatched nonce', scriptNonce: 'wrong-nonce', accepted: false },
+    { scenario: 'matching nonce from another origin', crossOrigin: true, accepted: false },
+    { scenario: 'neither header nor policy', sendHeader: false, accepted: false },
+    { scenario: 'CSP nonce fallback', sendHeader: false, policy: "script-src 'nonce-response-nonce'", accepted: true },
+    {
+        scenario: 'script policy overrides default',
+        sendHeader: false,
+        policy: "default-src 'nonce-response-nonce'; script-src 'none'",
+        accepted: false,
+    },
+    {
+        scenario: 'header matches both policies',
+        policy: "script-src 'nonce-response-nonce', script-src-elem 'nonce-response-nonce'",
+        accepted: true,
+    },
+    {
+        scenario: 'header conflicts with second policy',
+        policy: "script-src 'nonce-response-nonce', script-src-elem 'none'",
+        accepted: false,
+    },
+];
+
+for (const probe of nonceCases) {
+    test(`safe-nonce filters swapped scripts: ${probe.scenario}`, async ({ page }) => {
+        const { accepted, scriptNonce = 'response-nonce', crossOrigin = false, policy, sendHeader = true } = probe;
         // Omit page CSP so it cannot mask a failure of the extension's script filter.
         await page.route('**/nonce-probe-page', (route) =>
             route.fulfill({ contentType: 'text/html', body: documentFor('away', 'page-nonce', false) }),
@@ -357,7 +362,7 @@ for (const [scenario, scriptNonce, crossOrigin, accepted, policy, sendHeader = !
             async ({ endpoint, crossOrigin }) => {
                 // Allow this fixture to reach the extension's response-origin check.
                 if (crossOrigin) window.htmx.config.selfRequestsOnly = false;
-                let response;
+                let response: { url: string; nonce: string | null } | undefined;
                 document.addEventListener(
                     'htmx:beforeSwap',
                     (event) => {
@@ -380,6 +385,15 @@ for (const [scenario, scriptNonce, crossOrigin, accepted, policy, sendHeader = !
     });
 }
 
+const nonceProbes = `<script>document.body.dataset.unauthorized = 'ran'</script>
+    <script nonce="response-nonce">document.body.dataset.authorized = 'ran'</script>`;
+
+async function expectOnlyAuthorizedScript(page: Page) {
+    await expect(page.locator('main script')).toHaveCount(1);
+    await expect(page.locator('body')).toHaveAttribute('data-authorized', 'ran');
+    await expect(page.locator('body')).not.toHaveAttribute('data-unauthorized');
+}
+
 test('named form controls cannot bypass nonce filtering', async ({ page }) => {
     await page.goto('/behavior-pages/away');
     await page.route('**/nonce-form', (route) =>
@@ -388,16 +402,12 @@ test('named form controls cannot bypass nonce filtering', async ({ page }) => {
             headers: { 'HX-Nonce': 'response-nonce' },
             body: `<p>Swapped</p><template><form hx-ext="ignore:safe-nonce">
                 <input name="getAttribute"><input name="setAttribute">
-                </form></template>
-                <script>document.body.dataset.unauthorized = 'ran'</script>
-                <script nonce="response-nonce">document.body.dataset.authorized = 'ran'</script>`,
+                </form></template>${nonceProbes}`,
         }),
     );
     await page.evaluate(() => window.htmx.ajax('get', '/nonce-form', { source: document.body, target: 'main' }));
     await expect(page.locator('main p')).toHaveText('Swapped');
-    await expect(page.locator('body')).toHaveAttribute('data-authorized', 'ran');
-    await expect(page.locator('body')).not.toHaveAttribute('data-unauthorized');
-    await expect(page.locator('main script')).toHaveCount(1);
+    await expectOnlyAuthorizedScript(page);
 });
 
 test('safe-nonce still filters a second swap requested by swapped markup', async ({ page }) => {
@@ -417,18 +427,14 @@ test('safe-nonce still filters a second swap requested by swapped markup', async
         route.fulfill({
             contentType: 'text/html',
             headers: { 'HX-Nonce': 'response-nonce' },
-            body: `<p>Second swap</p>
-                <script>document.body.dataset.unauthorized = 'ran'</script>
-                <script nonce="response-nonce">document.body.dataset.authorized = 'ran'</script>`,
+            body: `<p>Second swap</p>${nonceProbes}`,
         }),
     );
     await page.evaluate(() => window.htmx.ajax('get', '/nonce-controls', { source: document.body, target: 'main' }));
     const controls = page.locator('main div[hx-ext]');
     await controls.getByRole('button', { name: 'Continue' }).click();
     await expect(page.locator('#nonce-output p')).toHaveText('Second swap');
-    await expect(page.locator('body')).toHaveAttribute('data-authorized', 'ran');
-    await expect(page.locator('body')).not.toHaveAttribute('data-unauthorized');
-    await expect(page.locator('main script')).toHaveCount(1);
+    await expectOnlyAuthorizedScript(page);
     await expect(controls).toHaveAttribute('hx-ext', 'ignore:other');
     await expect(controls.locator('p')).toHaveText('ignore:safe-nonce');
 });
@@ -444,8 +450,7 @@ test('safe-nonce filters scripts before HTMX activates nested partial templates'
                 <template hx type="partial" hx-target="main">
                     <template hx type="partial" hx-target="main">
                         <p>Partial content</p>
-                        <script>document.body.dataset.unauthorized = 'ran'</script>
-                        <script nonce="response-nonce">document.body.dataset.authorized = 'ran'</script>
+                        ${nonceProbes}
                     </template>
                 </template>
             </body>`,
@@ -453,9 +458,7 @@ test('safe-nonce filters scripts before HTMX activates nested partial templates'
     );
     await page.evaluate(() => window.htmx.ajax('get', '/nonce-partials', { source: document.body, target: 'main' }));
     await expect(page.locator('main p')).toHaveText('Partial content');
-    await expect(page.locator('main script')).toHaveCount(1);
-    await expect(page.locator('body')).toHaveAttribute('data-authorized', 'ran');
-    await expect(page.locator('body')).not.toHaveAttribute('data-unauthorized');
+    await expectOnlyAuthorizedScript(page);
 });
 
 test('repeated test-page visits execute the bundle but attach only one disposable click handler', async ({ page }) => {
@@ -482,14 +485,15 @@ test('repeated test-page visits execute the bundle but attach only one disposabl
         expect(snapshot).toContain('[data-js-unhandled-browser-exception]_');
         expect(await page.evaluate(() => DRN.Onmount.listRegistrationKeys())).toEqual(snapshot);
         const button = page.getByRole('button', { name: 'Trigger browser exception' });
-        const previousButton = (await button.elementHandle())!;
+        const previousButton = await button.elementHandle();
+        const expectedErrors = Array<string>(visitNumber).fill(intentionalError);
         await button.click();
-        expect(errors).toEqual(Array(visitNumber).fill(intentionalError));
+        await expect.poll(() => errors).toEqual(expectedErrors);
 
         await visit(page, 'away');
         // A retained detached node must no longer invoke its former handler.
         await previousButton.evaluate((element) => (element as HTMLElement).click());
-        expect(errors).toEqual(Array(visitNumber).fill(intentionalError));
+        expect(errors).toEqual(expectedErrors);
         await previousButton.dispose();
     }
 });
@@ -511,6 +515,7 @@ test('reloading preload preserves app state and services and reports each error 
             mount: DRN.React.mount === previous.mount,
         })),
     ).toEqual({ namespace: true, environment: 'Staging', validation: true, mount: true });
+    await installed.dispose();
 
     const reports = await page.evaluate(() => {
         document.body.dataset.notificationContext = '';
@@ -584,7 +589,7 @@ test('repeated home visits dispose React roots, intervals, and in-flight title t
             ['setTimeout', 'timeouts', 'transitions'],
         ] as const) {
             const original = window[method].bind(window);
-            const trackTimer = (callback: TimerHandler, delay?: number, ...args: unknown[]) => {
+            const trackTimer = (callback: TimerCallback, delay?: number, ...args: unknown[]) => {
                 if (typeof callback !== 'function' || !new Error().stack?.includes('/behavior-assets/behaviors/home/'))
                     return original(callback, delay, ...args);
                 const id = original(() => {
@@ -614,8 +619,8 @@ test('repeated home visits dispose React roots, intervals, and in-flight title t
         await expect(island.locator('.hello-react')).toBeVisible();
         await expect.poll(() => page.evaluate(() => window.homeTimers.intervals.size)).toBe(1);
         await island.getByRole('button').first().click();
-        expect(clicks).toEqual(Array(visitNumber).fill('Card clicked! Total clicks outside the component: 1'));
-        const oldIsland = (await island.elementHandle())!;
+        expect(clicks).toEqual(Array<string>(visitNumber).fill('Card clicked! Total clicks outside the component: 1'));
+        const oldIsland = await island.elementHandle();
 
         // Leave during the fade, when both the recurring timer and a timeout exist.
         await page.clock.runFor(4000);

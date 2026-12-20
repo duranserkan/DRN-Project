@@ -122,7 +122,7 @@ test('nested URL fields retain authentication context without changing safe fiel
 
 test('sparse arrays produce bounded serializable diagnostics without reading omitted entries', () => {
     const capture = createDiagnosticSanitizer().createCapture();
-    const input = [];
+    const input: unknown[] = [];
     input[0] = { Password: 'private', Count: 2 };
     Object.defineProperty(input, 1000000, {
         enumerable: true,
@@ -134,14 +134,16 @@ test('sparse arrays produce bounded serializable diagnostics without reading omi
     const result = capture.value('Input', input);
     assert.ok(Array.isArray(result));
     assert.equal(result.length, 257);
-    assert.deepEqual(result[0], Object.assign(Object.create(null), { Password: REDACTED, Count: 2 }));
+    assert.deepEqual(result[0], Object.setPrototypeOf({ Password: REDACTED, Count: 2 }, null));
     assert.ok(result.slice(1, 256).every((item) => item === null));
     assert.equal(result[256], LIMITED);
     assert.equal(capture.status.limited, true);
     assert.equal(capture.status.redacted, true);
     const serialized = JSON.stringify(result);
     assert.ok(serialized.length < 2000);
-    assert.equal(JSON.parse(serialized).length, 257);
+    const restored: unknown = JSON.parse(serialized);
+    assert.ok(Array.isArray(restored));
+    assert.equal(restored.length, 257);
     assert.equal(input.length, 1000001);
 });
 
@@ -159,8 +161,8 @@ test('array capture preserves dense boundaries and marks overflow', () => {
 test('array capture preserves positions and skips own and inherited getters', () => {
     const capture = createDiagnosticSanitizer().createCapture();
     // oxlint-disable-next-line unicorn/no-new-array -- Sparse slots allow inherited getters; Array.from creates own values.
-    const input = new Array(3);
-    const prototype = Object.create(Array.prototype);
+    const input = new Array<unknown>(3);
+    const prototype: unknown[] = [];
     Object.defineProperty(prototype, 0, {
         get() {
             throw new Error('inherited getter must not run');

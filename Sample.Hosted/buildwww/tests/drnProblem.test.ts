@@ -49,7 +49,7 @@ test('display fields and validation output are bounded without altering identifi
             title: 'x'.repeat(1000),
             requestId: 'r'.repeat(201),
             type: 't'.repeat(2049),
-            errors: { Name: Array(120).fill('error') },
+            errors: { Name: Array.from({ length: 120 }, () => 'error') },
         }),
         'application/problem+json',
         400,

@@ -72,7 +72,10 @@ DRN Hosting TagHelpers resolve source paths through `.vite/manifest.json`, emitt
 ### Source Language
 
 - Apply the [capability check](../../workflows/load-skills-frontend.md#capability-check) before choosing a source language.
-- Use TypeScript (`ES2025`, `exactOptionalPropertyTypes: true` in v0.11.0 `tsconfig.json`) for new project-owned frontend source, tests, fixtures, and executable tooling config. Use `.tsx` for JSX. Include root TS configs in `tsconfig.json`.
+- Use TypeScript 7.1 for project-owned frontend source, tests, fixtures and executable tooling configs. Follow the [repository baseline](../../repository-profile.md#snapshot) and [checker version guidance](../drn-buildwww-packages/SKILL.md#build--dev-tooling). Use `.tsx` for JSX. Include tooling configs in the owning TypeScript project.
+- Keep the language version separate from the browser target. Preserve `ES2025`, bundler resolution and isolated modules for Vite. Keep `erasableSyntaxOnly` and `noUncheckedSideEffectImports` enabled. Use erasable types and resolve side-effect imports through the owning module or asset declarations.
+- Enable `noUnusedLocals`, `noUnusedParameters` and `noImplicitReturns`. Set `allowUnreachableCode` and `allowUnusedLabels` to false. Remove unused declarations. Prefix a required, intentionally unused callback parameter with `_`. Make fallbacks explicit when a function returns a value on some paths.
+- Keep strict checks, including `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`. Narrow unknown input and check missing lookups before use. Model required state explicitly. Use `satisfies Record<...>` for exhaustive maps keyed by a union.
 - Use JavaScript only when a tool or runtime requires it, or when a fixture specifically tests JavaScript behavior. Record the concrete reason in the change description. Generated bundles and vendored files are excluded.
 
 ### Local Import Paths And Contracts

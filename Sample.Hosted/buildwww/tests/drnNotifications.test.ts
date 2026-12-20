@@ -5,6 +5,13 @@ import { filterNotifications, groupNotifications } from '../app/ts/drn/drnNotifi
 
 type StoreOptions = NonNullable<Parameters<typeof createNotificationStore>[0]>;
 
+function savedEntries(raw: string | undefined) {
+    assert.ok(raw);
+    const history: unknown = JSON.parse(raw);
+    assert.ok(history !== null && typeof history === 'object' && 'entries' in history);
+    return history.entries;
+}
+
 function fixture(
     options: Omit<StoreOptions, 'locks'> & {
         locks?: { request(name: string, callback: () => void): Promise<void> } | null;
@@ -215,7 +222,7 @@ test('synchronous publications, acknowledgment and undo share one ordered storag
         { ...first, seen: true },
     ];
     assert.equal(writes.length, 1);
-    assert.deepEqual(JSON.parse(writes[0]!).entries, expected);
+    assert.deepEqual(savedEntries(writes[0]), expected);
     assert.deepEqual(store.list(), [local, ...expected]);
 
     store.expire();
@@ -452,7 +459,7 @@ test('a local account switch cancels its previous queued writes', async () => {
     assert.ok(entry);
     await locks.drain();
     assert.deepEqual(store.list(), [entry]);
-    assert.deepEqual(JSON.parse([...cache.values()][0]!).entries, [entry]);
+    assert.deepEqual(savedEntries(cache.get('drn.notifications.v1:/app/')), [entry]);
 });
 
 test('a failed shared write preserves both saved history and local feedback', async () => {
@@ -469,7 +476,7 @@ test('a failed shared write preserves both saved history and local feedback', as
     await locks.drain();
     store.sync();
     assert.deepEqual(new Set(store.list().map((entry) => entry.id)), new Set([saved.id, local.id]));
-    assert.deepEqual(JSON.parse([...cache.values()][0]!).entries, [saved]);
+    assert.deepEqual(savedEntries(cache.get('drn.notifications.v1:/app/')), [saved]);
 });
 
 test('without Web Locks the default store uses tab-local storage only', () => {
@@ -488,7 +495,7 @@ test('without Web Locks the default store uses tab-local storage only', () => {
         store.configure({ app: '/app/', owner: 'account-a' });
         const entry = store.publish({ message: 'Tab-local fallback' });
         assert.ok(entry);
-        assert.deepEqual(JSON.parse([...cache.values()][0]!).entries, [entry]);
+        assert.deepEqual(savedEntries(cache.get('drn.notifications.v1:/app/')), [entry]);
     } finally {
         if (originalSession) Object.defineProperty(globalThis, 'sessionStorage', originalSession);
         else Reflect.deleteProperty(globalThis, 'sessionStorage');

@@ -4,7 +4,21 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { brotliDecompressSync } from 'node:zlib';
 import { build } from 'vite';
-import { precompressAssets } from '../../../../vite.config.plugin.ts';
+import { parseAssetManifest, precompressAssets } from '../../../../vite.config.plugin.ts';
+
+test('manifest parsing rejects malformed entries before compression', () => {
+    assert.throws(() => parseAssetManifest('[]'), /Expected a Vite manifest object/);
+    for (const app of [
+        null,
+        {},
+        { file: 'app.js', imports: [1] },
+        { file: 'app.js', hash: 5 },
+        { file: 'app.js', brotliOnly: 'false' },
+        { file: 'app.js', isEntry: 'true' },
+    ]) {
+        assert.throws(() => parseAssetManifest(JSON.stringify({ app })), /Invalid Vite manifest entry: app/);
+    }
+});
 
 for (const referenced of [false, true])
     test(`Vite hashes decoded bytes and respects original URL references (referenced=${referenced})`, async () => {
@@ -39,7 +53,9 @@ for (const referenced of [false, true])
         assert.ok(br.source.length < decoded.length);
         const manifest = bundle.output.find((file) => file.fileName === '.vite/manifest.json');
         assert.ok(manifest?.type === 'asset');
-        const item = JSON.parse(Buffer.from(manifest.source).toString())[key];
+        const entries = parseAssetManifest(Buffer.from(manifest.source).toString());
+        const item = entries[key];
+        assert.ok(item, `Missing manifest entry: ${key}`);
         assert.equal(item.hash, createHash('sha256').update(decoded).digest('base64'));
         assert.equal(item.brotliOnly === true, !referenced);
         if (referenced) {

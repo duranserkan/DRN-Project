@@ -69,7 +69,7 @@ function setupShadowDomContainer(domElement: HTMLElement, bundleStyles: string):
         }
     }
 
-    let portalHost = shadow.querySelector('#drn-portal-root') as HTMLDivElement | null;
+    let portalHost = shadow.querySelector<HTMLDivElement>('#drn-portal-root');
     if (!portalHost) {
         portalHost = document.createElement('div');
         portalHost.id = 'drn-portal-root';

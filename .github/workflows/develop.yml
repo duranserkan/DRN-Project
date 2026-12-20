@@ -16,10 +16,15 @@ env:
   TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
 
 jobs:
+  dependency-review:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/dependency-validation.yml
+
   frontend-assets:
     permissions:
       contents: read
-    uses: ./.github/workflows/frontend-browser-bundle.yml
+    uses: ./.github/workflows/frontend-artifact.yml
 
   playwright:
     needs: frontend-assets
@@ -32,20 +37,9 @@ jobs:
   frontend:
     permissions:
       contents: read
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Collect frontend unit coverage
-        uses: $/.github/actions/frontend-validation
-        with:
-          working-directory: Sample.Hosted
-          unit-tests-only: "true"
-          coverage-report: coverage-frontend.info
+    uses: ./.github/workflows/frontend-artifact.yml
+    with:
+      unit-coverage: true
 
   backend:
     permissions:
@@ -70,24 +64,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     if: ${{ always() }}
-    # Keep this aggregate gate in sync with every required validation job.
-    # Add new jobs to both `needs` and the result check below.
-    needs:
-      - playwright
-      - frontend
-      - backend
+    needs: [playwright, frontend, backend, dependency-review]
     steps:
       - name: Verify required jobs completed successfully
         env:
-          PLAYWRIGHT_RESULT: ${{ needs.playwright.result }}
-          FRONTEND_RESULT: ${{ needs.frontend.result }}
-          BACKEND_RESULT: ${{ needs.backend.result }}
+          JOBS: ${{ toJSON(needs) }}
         run: |
-          if [ "$PLAYWRIGHT_RESULT" != "success" ] || [ "$FRONTEND_RESULT" != "success" ] || [ "$BACKEND_RESULT" != "success" ]; then
-            echo "One or more required checks failed."
-            echo "playwright: $PLAYWRIGHT_RESULT"
-            echo "frontend: $FRONTEND_RESULT"
-            echo "backend: $BACKEND_RESULT"
-            exit 1
-          fi
-          echo "Required jobs passed successfully."
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS" > /dev/null

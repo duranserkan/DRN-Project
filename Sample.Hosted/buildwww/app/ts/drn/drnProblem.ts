@@ -47,7 +47,7 @@ function parse(body: unknown, contentType: unknown, status: number): DrnProblem 
         title: FALLBACK_TITLE,
         detail: '',
         requestId: '',
-        errors: Object.create(null),
+        errors: Object.create(null) as DrnProblem['errors'],
     };
     if (
         mediaType(contentType) !== 'application/problem+json' ||

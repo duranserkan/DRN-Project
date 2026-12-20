@@ -3,6 +3,27 @@ import assert from 'node:assert/strict';
 import { installBrowserGlobals } from './unit/browserGlobals.ts';
 import { createNotificationStore } from '../app/ts/drn/drnNotifications.ts';
 
+function parseReport(json: string) {
+    const report: unknown = JSON.parse(json);
+    assert.ok(report !== null && typeof report === 'object');
+    assert.ok('clientErrorId' in report && typeof report.clientErrorId === 'string');
+    assert.ok('message' in report && typeof report.message === 'string');
+    assert.ok('source' in report && typeof report.source === 'string');
+    assert.ok('stack' in report && typeof report.stack === 'string');
+    assert.ok('url' in report && typeof report.url === 'string');
+    assert.ok('diagnosticLimited' in report && typeof report.diagnosticLimited === 'boolean');
+    assert.ok('diagnosticRedacted' in report && typeof report.diagnosticRedacted === 'boolean');
+    return {
+        clientErrorId: report.clientErrorId,
+        message: report.message,
+        source: report.source,
+        stack: report.stack,
+        url: report.url,
+        diagnosticLimited: report.diagnosticLimited,
+        diagnosticRedacted: report.diagnosticRedacted,
+    };
+}
+
 async function fixture() {
     const reports: { url: string; body: Blob }[] = [];
     type Published = Required<
@@ -92,7 +113,7 @@ test('action and global errors share safe notification references and suppress d
     assert.equal(toasts.length, 2);
     assert.ok(toasts.every((toast) => toast.record === false && !toast.message.includes('Background')));
     for (let index = 0; index < 2; index++) {
-        const report = JSON.parse(await reports[index]!.body.text());
+        const report = parseReport(await reports[index]!.body.text());
         assert.match(notifications[index]!.clientErrorId, /^[a-f0-9]{32}$/);
         assert.equal(report.clientErrorId, notifications[index]!.clientErrorId);
         assert.equal(notifications[index]!.message.includes('Background'), false);
@@ -109,7 +130,7 @@ test('action and global errors share safe notification references and suppress d
     const entry = handler.reportActionError(new Error('Private diagnostic'), { operation: 'Save', persist: false });
     assert.ok(entry);
     assert.match(entry.clientErrorId, /^[a-f0-9]{32}$/);
-    const report = JSON.parse(await reports[2]!.body.text());
+    const report = parseReport(await reports[2]!.body.text());
     assert.equal(report.clientErrorId, entry.clientErrorId);
     assert.equal(report.message, 'Private diagnostic');
     assert.equal(report.source, 'user-action');
@@ -181,9 +202,14 @@ test('broken renderers and reentrant global errors do not interrupt subsequent r
             },
         }),
     );
-    listeners.error({ message: 'Recovered after malformed rejection' });
     assert.equal(reports.length, 4);
+    const rejection = reports[3];
+    assert.ok(rejection);
+    assert.equal(parseReport(await rejection.body.text()).message, 'Unhandled Promise Rejection');
     assert.equal(notifications.length, 2);
+    listeners.error({ message: 'Recovered after malformed rejection' });
+    assert.equal(reports.length, 5);
+    assert.equal(notifications.length, 3);
 });
 
 test('startup feedback follows the store owner on account binding', async () => {
@@ -195,7 +221,7 @@ test('startup feedback follows the store owner on account binding', async () => 
         listeners.error({ message: 'Startup error', filename: 'startup.js' });
         const early = store.list()[0];
         assert.ok(early);
-        const payload = JSON.parse(await reports.at(-1)!.body.text());
+        const payload = parseReport(await reports.at(-1)!.body.text());
         assert.equal(early.clientErrorId, payload.clientErrorId);
         store.configure({ app: '/app/', owner });
         assert.deepEqual(store.list(), owner ? [early] : []);
@@ -251,10 +277,9 @@ test.each([
             assert.equal(reports.length, reportsBefore + 1);
             const body = reports.at(-1)!.body;
             assert.ok(body.size <= maxBytes);
-            const payload = JSON.parse(await body.text());
+            const payload = parseReport(await body.text());
             assert.equal(payload.clientErrorId, record.clientErrorId);
             assert.ok(payload.message.length > 0);
-            assert.equal(typeof payload.diagnosticLimited, 'boolean');
             if (character !== 'a') assert.equal(payload.diagnosticLimited, true);
             if (character !== 'a') assert.ok(payload.stack.length < error.stack.length);
 
@@ -262,7 +287,7 @@ test.each([
             assert.equal(reports.length, reportsBefore + 2);
             const globalBody = reports.at(-1)!.body;
             assert.ok(globalBody.size <= maxBytes);
-            const globalPayload = JSON.parse(await globalBody.text());
+            const globalPayload = parseReport(await globalBody.text());
             assert.equal(globalPayload.clientErrorId, notifications.at(-1)!.clientErrorId);
         }
     }
@@ -293,7 +318,7 @@ test('shortened action reports use a nonblank fallback only when it fits', async
     assert.equal(reports.length, 1);
     const body = reports[0]!.body;
     assert.ok(body.size <= 280);
-    assert.equal(JSON.parse(await body.text()).message, 'Action failed');
+    assert.equal(parseReport(await body.text()).message, 'Action failed');
 
     state.reportByteLimit = String(body.size - 1);
     assert.ok(handler.reportActionError(message, { operation: 'Save' }));
@@ -310,7 +335,7 @@ test.each([
 ])('URL source %s is sanitized in reports and notification details', async (filename, safeSource) => {
     const { reports, notifications, listeners } = await fixture();
     listeners.error({ message: 'Browser error', filename });
-    const report = JSON.parse(await reports[0]!.body.text());
+    const report = parseReport(await reports[0]!.body.text());
     assert.equal(report.source, safeSource);
     assert.equal(report.diagnosticRedacted, true);
     const details = notifications[0]!.clientErrorDetails;
@@ -330,7 +355,7 @@ test('action and global diagnostics redact URL secrets and report truncation', a
     assert.ok(safeRecord);
     const safeBody = reports.at(-1)!.body;
     const safeJson = await safeBody.text();
-    const safePayload = JSON.parse(safeJson);
+    const safePayload = parseReport(safeJson);
     assert.ok(safeBody.size <= 3600);
     assert.equal(safePayload.clientErrorId, safeRecord.clientErrorId);
     assert.equal(safePayload.diagnosticRedacted, true);
@@ -370,7 +395,8 @@ test('persisted diagnostic history reloads with URL secrets removed', async () =
     listeners.unhandledrejection({ reason: new Error('Persisted rejection') });
     assert.equal(store.list().length, 3);
     const saved = cache.get('drn.notifications.v1:/app/')!;
-    assert.equal(JSON.parse(saved).entries.length, 3);
+    const history: unknown = JSON.parse(saved);
+    assert.deepEqual(history, { version: 1, owner: 'account-a', entries: store.list() });
     assert.equal(saved.includes('url-probe'), false);
     assert.equal(saved.includes('fragment-probe'), false);
     const reloaded = createNotificationStore(settings);
@@ -391,7 +417,7 @@ test('oversized action errors keep the local message prefix and limit the server
     assert.ok(record.clientErrorDetails.includes('Diagnostic details were truncated.'));
 
     assert.equal(reports.length, 1);
-    const payload = JSON.parse(await reports[0]!.body.text());
+    const payload = parseReport(await reports[0]!.body.text());
     assert.equal(payload.clientErrorId, record.clientErrorId);
     assert.equal(payload.message, '[diagnostic capture limited]');
     assert.equal(payload.diagnosticLimited, true);
@@ -414,7 +440,7 @@ test('local action fallback and stack-heading checks use only the displayed pref
         assert.equal(record.clientErrorDetails.split('\n', 1)[0], `Message: ${display}`);
         assert.ok(record.clientErrorDetails.endsWith(`Stack:\n${frame}`));
     }
-    const oversizedReport = JSON.parse(await reports.at(-1)!.body.text());
+    const oversizedReport = parseReport(await reports.at(-1)!.body.text());
     assert.equal(oversizedReport.message, '[diagnostic capture limited]');
     assert.equal(oversizedReport.diagnosticLimited, true);
 });
@@ -442,7 +468,7 @@ test('action messages normalize unusual thrown values', async () => {
         nextWindow();
         const record = handler.reportActionError(error, { operation: 'Save' });
         assert.ok(record);
-        const payload = JSON.parse(await reports.at(-1)!.body.text());
+        const payload = parseReport(await reports.at(-1)!.body.text());
         assert.equal(payload.clientErrorId, record.clientErrorId);
         assert.equal(payload.message, expected);
         assert.equal(record.clientErrorDetails.split('\n', 1)[0], `Message: ${expected}`);
@@ -507,7 +533,7 @@ test('action and global handlers capture and format stack frames once', async ()
             assert.equal(reads, 1, mode);
             assert.equal(reports.length, before + 1, mode);
             assert.equal(notifications.length, notificationsBefore + 1, mode);
-            const payload = JSON.parse(await reports.at(-1)!.body.text());
+            const payload = parseReport(await reports.at(-1)!.body.text());
             const details = notifications.at(-1)!.clientErrorDetails;
             assert.equal(payload.stack, stack, mode);
             if (displayedStack) {

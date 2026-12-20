@@ -1,16 +1,21 @@
 name: Release Version From Tag
-description: "Validate the release tag shape and expose the package/image version."
+description: "Read the release version and find the preceding published release in the checked-out history."
 outputs:
   version:
     description: "Release version extracted from the release tag."
     value: ${{ steps.version.outputs.version }}
+  previous-commit:
+    description: "Previous published release commit, or the all-zero SHA when there is no earlier eligible tag."
+    value: ${{ steps.version.outputs.previous-commit }}
 runs:
   using: "composite"
   steps:
-    - name: Set version from tag
+    - name: Identify the release version and previous published commit
       id: version
       shell: bash
       working-directory: ${{ github.workspace }}
+      env:
+        GH_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
 
@@ -26,3 +31,48 @@ runs:
         fi
 
         echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+
+        # Stable releases compare to stable tags. Previews can also use an earlier preview of the same version.
+        tags="$(git -c versionsort.suffix=-preview tag --merged HEAD --sort=-version:refname --list 'release/v*')"
+        head="$(git rev-parse HEAD)"
+        found_current=false
+        found_candidate=false
+        actions="repos/$GITHUB_REPOSITORY/actions"
+        while IFS= read -r tag; do
+          if [[ "$tag" == "$GITHUB_REF_NAME" ]]; then
+            found_current=true
+            continue
+          fi
+          [[ "$found_current" == true && "$tag" =~ $tag_pattern ]] || continue
+          workflow=release.yml
+          if [[ "$tag" == *-preview* ]]; then
+            [[ "$GITHUB_REF_NAME" == "${tag%-preview*}"-preview* ]] || continue
+            workflow=release-preview.yml
+          fi
+          candidate="$(git rev-parse "refs/tags/$tag^{commit}")"
+          [[ "$candidate" != "$head" ]] || continue
+          found_candidate=true
+
+          # A retried tag can point at a different commit. Match both before trusting the run.
+          runs="$(gh api --paginate "$actions/workflows/$workflow/runs?event=push&status=success&head_sha=$candidate&per_page=100" |
+            jq -r --arg tag "$tag" --arg sha "$candidate" '
+              .workflow_runs[] | select(.head_branch == $tag and .head_sha == $sha and .conclusion == "success") | .id')"
+          [[ -n "$runs" ]] || continue
+
+          # A skipped publish job does not prove that the release was published.
+          while IFS= read -r run; do
+            [[ "$run" =~ ^[0-9]+$ ]] || { echo "::error::Invalid release run ID"; exit 1; }
+            published="$(gh api --paginate "$actions/runs/$run/jobs?per_page=100" |
+              jq -s 'any(.[].jobs[]; .name == "publish" and .conclusion == "success")')"
+            [[ "$published" == true ]] || continue
+            echo "Dependency review baseline: $tag ($candidate), published by run $run"
+            echo "previous-commit=$candidate" >> "$GITHUB_OUTPUT"
+            exit 0
+          done <<< "$runs"
+        done <<< "$tags"
+        [[ "$found_current" == true ]] || { echo "::error::Release tag missing from history"; exit 1; }
+        if [[ "$found_candidate" == true ]]; then
+          echo "::error::Earlier release tags exist but no successful publication could be verified"
+          exit 1
+        fi
+        echo "previous-commit=0000000000000000000000000000000000000000" >> "$GITHUB_OUTPUT"

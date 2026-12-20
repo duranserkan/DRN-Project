@@ -141,10 +141,9 @@ export function installNotificationEvents(panel: typeof notificationPanel) {
         if (channel || !currentContext) return channel;
         try {
             channel = new BroadcastChannel(`drn.notifications:${currentContext.app}`);
-            channel.onmessage = (event) => {
-                if (event.data?.type === 'account' && event.data.owner !== currentContext?.owner) {
-                    DRN.Notifications.suspend();
-                }
+            channel.onmessage = ({ data }: MessageEvent<unknown>) => {
+                if (!data || typeof data !== 'object' || !('type' in data) || data.type !== 'account') return;
+                if (!('owner' in data) || data.owner !== currentContext?.owner) DRN.Notifications.suspend();
             };
         } catch {
             channel = null;

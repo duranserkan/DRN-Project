@@ -60,4 +60,5 @@ DRN.Onmount.register('[data-js-hello-react-island]', function (options) {
             island.dispose();
         },
     };
+    return undefined;
 });

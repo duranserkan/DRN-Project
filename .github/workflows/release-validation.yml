@@ -18,6 +18,10 @@ on:
         value: ${{ jobs.verify-release-tag.outputs.version }}
       assets-id:
         value: ${{ jobs.frontend-assets.outputs.artifact-id }}
+      assets-digest:
+        value: ${{ jobs.frontend-assets.outputs.artifact-digest }}
+      frontend-sbom-id:
+        value: ${{ jobs.frontend-assets.outputs.sbom-id }}
       packages-id:
         value: ${{ jobs.codeql-pack.outputs.packages-id }}
       sbom-path:
@@ -30,11 +34,13 @@ env:
 jobs:
   verify-release-tag:
     permissions:
+      actions: read
       contents: read
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.version }}
+      previous-commit: ${{ steps.version.outputs.previous-commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,13 +52,28 @@ jobs:
       - id: version
         uses: $/.github/actions/release-version-from-tag
 
+  dependency-review:
+    needs: verify-release-tag
+    permissions:
+      contents: read
+    uses: ./.github/workflows/dependency-validation.yml
+    with:
+      release-base: ${{ needs.verify-release-tag.outputs.previous-commit }}
+
   frontend-assets:
     needs: verify-release-tag
     permissions:
       contents: read
-    uses: ./.github/workflows/frontend-browser-bundle.yml
+    uses: ./.github/workflows/frontend-artifact.yml
+
+  frontend:
+    needs: verify-release-tag
+    permissions:
+      contents: read
+    uses: ./.github/workflows/frontend-artifact.yml
     with:
-      collect-coverage: true
+      unit-coverage: true
+      upload-coverage: true
 
   playwright:
     needs: frontend-assets
@@ -63,7 +84,7 @@ jobs:
       artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
 
   sonar:
-    needs: [verify-release-tag, frontend-assets]
+    needs: [verify-release-tag, frontend-assets, frontend]
     permissions:
       contents: read
     runs-on: ubuntu-26.04
@@ -85,7 +106,6 @@ jobs:
         uses: $/.github/actions/frontend-validation
         with:
           working-directory: Sample.Hosted
-          build-assets: "false"
       - name: Run combined Sonar quality gate
         uses: $/.github/actions/dotnet-sonar-scan
         with:
@@ -141,7 +161,7 @@ jobs:
           if-no-files-found: error
 
   release-gate:
-    needs: [verify-release-tag, frontend-assets, playwright, sonar, codeql-pack]
+    needs: [verify-release-tag, dependency-review, frontend-assets, frontend, playwright, sonar, codeql-pack]
     if: always()
     permissions: {}
     runs-on: ubuntu-26.04

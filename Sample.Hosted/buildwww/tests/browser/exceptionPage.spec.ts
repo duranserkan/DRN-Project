@@ -22,18 +22,23 @@ test('Enter and Space toggle one frame once and preserve the other frame', async
         </div>`);
     await page.addStyleTag({ path: stylesheet });
     await page.addScriptTag({ path: script });
-    const toggle = page.locator('#frame2 button');
-    await expect(page.getByText('Second context')).toBeHidden();
-    await toggle.focus();
-    await page.keyboard.press('Enter');
+    const toggle = page.locator('#frame2').getByRole('button', { name: 'Toggle source code context' });
+    const first = page.getByText('First context');
+    const second = page.getByText('Second context');
+    await expect(second).toBeHidden();
+    await toggle.press('Enter');
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await expect(toggle).toHaveText('-');
-    await expect(page.getByText('Second context')).toBeVisible();
-    await expect(page.getByText('First context')).toBeHidden();
+    await expect(toggle).toBeFocused();
+    await expect(second).toBeVisible();
+    await expect(first).toBeAttached();
+    await expect(first).toBeHidden();
     await page.keyboard.press('Space');
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await expect(toggle).toHaveText('+');
-    await expect(page.getByText('Second context')).toBeHidden();
+    await expect(toggle).toBeFocused();
+    await expect(second).toBeHidden();
+    await expect(first).toBeHidden();
 });
 
 test('keyboard activation switches panels and toggles raw exception details', async ({ page }) => {
@@ -52,11 +57,18 @@ test('keyboard activation switches panels and toggles raw exception details', as
     await page.addStyleTag({ path: stylesheet });
     const showDetails = page.getByText('Show exception details', { exact: true });
     const details = page.getByText('Raw stack trace', { exact: true });
-    await expect(details).toBeHidden();
-    await showDetails.press('Enter');
-    await expect(details).toBeVisible();
-    await showDetails.press('Space');
-    await expect(details).toBeHidden();
+    async function checkNativeDisclosure() {
+        await expect(showDetails).toBeVisible();
+        await expect(details).toBeHidden();
+        await showDetails.press('Enter');
+        await expect(details).toBeVisible();
+        await expect(showDetails).toBeFocused();
+        await page.keyboard.press('Space');
+        await expect(details).toBeHidden();
+        await expect(showDetails).toBeFocused();
+    }
+
+    await checkNativeDisclosure();
     await page.addScriptTag({ path: script });
 
     const stack = page.getByRole('button', { name: 'Stack Frames' });
@@ -77,12 +89,5 @@ test('keyboard activation switches panels and toggles raw exception details', as
     await expect(stack).toHaveAttribute('aria-pressed', 'true');
     await expect(logs).toHaveAttribute('aria-pressed', 'false');
     await expect(logPanel).toBeHidden();
-    await expect(showDetails).toBeVisible();
-    await expect(details).toBeHidden();
-
-    await showDetails.press('Enter');
-    await expect(details).toBeVisible();
-    await showDetails.press('Space');
-    await expect(details).toBeHidden();
-    await expect(showDetails).toBeFocused();
+    await checkNativeDisclosure();
 });

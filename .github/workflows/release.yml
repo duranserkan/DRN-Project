@@ -47,6 +47,8 @@ jobs:
           source-branch: master
           version: ${{ needs.validate.outputs.version }}
           assets-id: ${{ needs.validate.outputs.assets-id }}
+          assets-digest: ${{ needs.validate.outputs.assets-digest }}
+          frontend-sbom-id: ${{ needs.validate.outputs.frontend-sbom-id }}
           packages-id: ${{ needs.validate.outputs.packages-id }}
           sbom-path: ${{ needs.validate.outputs.sbom-path }}
           docker-username: ${{ secrets.DOCKER_USERNAME }}

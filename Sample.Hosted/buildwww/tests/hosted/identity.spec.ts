@@ -1,5 +1,29 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import { expectNoHorizontalOverflow, phoneViewport } from './pageChecks.ts';
+
+async function followRegistrationLink(page: Page) {
+    const main = page.getByRole('main');
+    const response = page.waitForResponse('./User/Register');
+    await main.getByRole('link', { name: 'Create an account' }).click();
+    expect((await response).request().headers()['hx-boosted']).toBe('true');
+    await expect(page).toHaveURL('./User/Register');
+    const heading = main.getByRole('heading', { name: 'Create an account', level: 1 });
+    await expect(heading).toBeVisible();
+    await expect(heading).toBeFocused();
+    const email = main.getByRole('textbox', { name: 'Email address' });
+    await expect(email).toHaveAttribute('autocomplete', 'email');
+    return email;
+}
+
+async function openEmailLink(page: Page, path: string) {
+    await page.setViewportSize(phoneViewport);
+    const response = await page.goto(path);
+    expect(response?.status()).toBe(200);
+    await expect(page.locator('script')).toHaveCount(0);
+    await expect(page.locator('meta[name="referrer"]')).toHaveAttribute('content', 'no-referrer');
+    return page.getByRole('main');
+}
 
 test('registration and recovery offer the right email links', async ({ page }) => {
     await page.goto('./User/Login');
@@ -19,10 +43,7 @@ test('registration and recovery offer the right email links', async ({ page }) =
     await expect(resend.locator('span')).toHaveCSS('text-decoration-line', 'underline');
     await expect(main.locator('a[href*="ResetPassword"]')).toHaveCount(0);
 
-    await main.getByRole('link', { name: 'Create an account' }).click();
-    await expect(page).toHaveURL('./User/Register');
-    await expect(main.getByRole('heading', { name: 'Create an account', level: 1 })).toBeVisible();
-    await expect(email).toHaveAttribute('autocomplete', 'email');
+    await followRegistrationLink(page);
     await main.getByRole('link', { name: 'Resend setup email' }).click();
     await expect(page).toHaveURL('./User/ResendConfirmationEmail');
     await expect(main.getByRole('button', { name: 'Resend setup email' })).toBeVisible();
@@ -41,11 +62,7 @@ test('registration and recovery offer the right email links', async ({ page }) =
 
 test('client validation marks and clears the email error after boosted navigation', async ({ page }) => {
     await page.goto('./User/Login');
-    const main = page.getByRole('main');
-    await main.getByRole('link', { name: 'Create an account' }).click();
-    await expect(page).toHaveURL('./User/Register');
-    const email = main.getByRole('textbox', { name: 'Email address' });
-    await expect(email).toHaveAttribute('autocomplete', 'email');
+    const email = await followRegistrationLink(page);
     await expect(email).toHaveAttribute('aria-invalid', 'false');
     await email.fill('invalid');
     await email.blur();
@@ -58,58 +75,68 @@ test('client validation marks and clears the email error after boosted navigatio
 });
 
 test('an invalid password link offers a fresh link without asking for a code', async ({ page }) => {
-    await page.setViewportSize({ width: 320, height: 480 });
-    await page.goto('./User/ResetPassword?ticket=invalid');
-    const main = page.getByRole('main');
+    const main = await openEmailLink(page, './User/ResetPassword?ticket=invalid');
     await expect(main.getByRole('heading', { name: 'Request a new link' })).toBeVisible();
     await expect(main.locator('input')).toHaveCount(0);
-    await expect(page.locator('script')).toHaveCount(0);
+    const recovery = page.waitForRequest('./User/ForgotPassword');
     await main.getByRole('link', { name: 'Request a new password link' }).click();
+    const request = await recovery;
+    expect(await request.allHeaders()).not.toHaveProperty('referer');
     await expect(page).toHaveURL('./User/ForgotPassword');
 });
 
-test('email confirmation keeps credentials out of the form action', async ({ page }) => {
-    await page.setViewportSize({ width: 320, height: 480 });
-    await page.goto('./User/ConfirmEmail?userId=preview&code=preview-code');
-    const main = page.getByRole('main');
-    await expect(main.getByRole('heading', { name: 'Confirm your email address', level: 1 })).toBeVisible();
-    await expect(main.getByRole('button', { name: 'Confirm email address' })).toBeVisible();
-    await expect(main.locator('form')).toHaveAttribute('action', /\/User\/ConfirmEmail$/);
-    await expect(main.locator('input[name="code"]')).toHaveAttribute('type', 'hidden');
-    await expect(main).not.toContainText('preview-code');
-    await expect(page.locator('script')).toHaveCount(0);
-});
+for (const { title, changedEmail } of [
+    { title: 'Confirm your email address', changedEmail: '' },
+    { title: 'Confirm your new email address', changedEmail: 'reader@example.com' },
+]) {
+    test(`${title} keeps credentials in hidden POST fields`, async ({ page, baseURL }) => {
+        const fields = new URLSearchParams({ userId: 'preview-user', code: 'preview-code' });
+        if (changedEmail) fields.set('changedEmail', changedEmail);
+        const main = await openEmailLink(page, `./User/ConfirmEmail?${fields}`);
+        await expect(main.getByRole('heading', { name: title, level: 1, exact: true })).toBeVisible();
+        const form = main.locator('form');
+        await expect(form.getByRole('button', { name: 'Confirm email address' })).toBeVisible();
+        await expect(form).toHaveJSProperty('method', 'post');
+        await expect(form).toHaveJSProperty('action', new URL('./User/ConfirmEmail', baseURL).href);
+        for (const [name, value] of fields) {
+            const field = form.locator(`input[name="${name}"]`);
+            await expect(field).toHaveAttribute('type', 'hidden');
+            await expect(field).toHaveValue(value);
+            await expect(main).not.toContainText(value);
+        }
+        if (!changedEmail) await expect(form.locator('input[name="changedEmail"]')).toHaveCount(0);
+    });
+}
 
-for (const route of ['Login', 'Register', 'ForgotPassword', 'ResendConfirmationEmail']) {
+for (const { route, emailName, action } of [
+    { route: 'Login', emailName: 'Input.Email', action: 'Log in' },
+    { route: 'Register', emailName: 'Input.Email', action: 'Send confirmation email' },
+    { route: 'ForgotPassword', emailName: 'Email', action: 'Send reset link' },
+    { route: 'ResendConfirmationEmail', emailName: 'Email', action: 'Resend setup email' },
+]) {
     test(`${route} stays accessible on a short phone screen`, async ({ page }) => {
-        await page.setViewportSize({ width: 320, height: 480 });
-        await page.goto(`./User/${route}`);
+        await page.setViewportSize(phoneViewport);
+        const path = `./User/${route}`;
+        await page.goto(path);
+        await expect(page).toHaveURL(path);
         const main = page.getByRole('main');
         const heading = main.getByRole('heading', { level: 1 });
         await expect(heading).toBeInViewport({ ratio: 1 });
         const email = main.getByRole('textbox', { name: 'Email address' });
-        const emailName = ['ForgotPassword', 'ResendConfirmationEmail'].includes(route) ? 'Email' : 'Input.Email';
         await expect(email).toBeVisible();
         await expect(email).toHaveAttribute('name', emailName);
         await expect(email).toHaveAttribute('aria-describedby', 'email-error');
         await expect(email).toHaveAttribute('aria-invalid', 'false');
         await expect(main.locator('#email-error')).toHaveAttribute('data-valmsg-for', emailName);
 
-        // The shell scrolls the container around main, while the document itself stays fixed.
-        const horizontalOverflow = await main.evaluate((element) => {
-            const viewport = element.parentElement!;
-            return viewport.scrollWidth - viewport.clientWidth;
-        });
-        expect(horizontalOverflow).toBe(0);
-
-        const submit = main.locator('button[type="submit"]');
-        await submit.scrollIntoViewIfNeeded();
-        await expect(submit).toBeInViewport({ ratio: 1 });
+        await expectNoHorizontalOverflow(main);
+        const submit = main.getByRole('button', { name: action, exact: true });
+        await expect(submit).toHaveAttribute('type', 'submit');
         const lastLink = main.getByRole('link').last();
-        await lastLink.scrollIntoViewIfNeeded();
-        await expect(lastLink).toBeInViewport({ ratio: 1 });
-        await heading.scrollIntoViewIfNeeded();
-        await expect(heading).toBeInViewport({ ratio: 1 });
+        for (const target of [submit, lastLink, heading]) {
+            await target.scrollIntoViewIfNeeded();
+            await expect(target).toBeInViewport({ ratio: 1 });
+        }
 
         const scan = await new AxeBuilder({ page }).include('main').analyze();
         expect(scan.violations).toEqual([]);

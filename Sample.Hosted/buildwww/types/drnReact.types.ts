@@ -21,7 +21,7 @@ export type RootData<P = unknown> = {
     root: Root;
     name: string;
     isShadow: boolean;
-    currentProps?: P;
+    currentProps: P;
 };
 
 interface Disposable {

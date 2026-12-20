@@ -46,7 +46,6 @@ jobs:
         with:
           repository-directory: ${{ env.SOURCE }}
           working-directory: ${{ env.SOURCE }}/Sample.Hosted
-          build-assets: "false"
       - name: Set aside checked-in assets
         working-directory: ${{ env.SOURCE }}/Sample.Hosted
         run: mv wwwroot "$RUNNER_TEMP/checkout-wwwroot"

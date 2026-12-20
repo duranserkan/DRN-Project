@@ -3,5 +3,12 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["vitest.config.ts", "playwright.config.ts", "buildwww/tests/**/*.ts", "buildwww/tests/**/*.js", "buildwww/types/**/*.d.ts"]
+  "include": [
+    "vitest.config.ts",
+    "playwright.config.ts",
+    "buildwww/tests/**/*.ts",
+    "buildwww/tests/**/*.tsx",
+    "buildwww/tests/**/*.js",
+    "buildwww/types/**/*.d.ts"
+  ]
 }

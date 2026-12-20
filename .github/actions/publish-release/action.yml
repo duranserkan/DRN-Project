@@ -10,6 +10,12 @@ inputs:
   assets-id:
     description: Built Sample web root artifact ID.
     required: true
+  assets-digest:
+    description: SHA-256 of the validated Sample web root archive.
+    required: true
+  frontend-sbom-id:
+    description: Artifact ID of the SPDX inventory from the same frontend build.
+    required: true
   packages-id:
     description: Artifact ID containing the original packages and their SBOM.
     required: true
@@ -38,19 +44,41 @@ runs:
     - uses: $/.github/actions/restore-frontend-assets
       with:
         artifact-id: ${{ inputs.assets-id }}
-    - name: Require the package artifact ID and expected SBOM path
+    - name: Require the validated artifact IDs, frontend digest and NuGet SBOM path
       shell: bash
       working-directory: ${{ github.workspace }}
       env:
+        FRONTEND_SBOM_ID: ${{ inputs.frontend-sbom-id }}
+        ASSETS_DIGEST: ${{ inputs.assets-digest }}
         PACKAGES_ID: ${{ inputs.packages-id }}
         SBOM_PATH: ${{ inputs.sbom-path }}
       run: |
         set -euo pipefail
+        [[ "$FRONTEND_SBOM_ID" =~ ^[0-9]+$ ]] || { echo "::error::Missing frontend SBOM artifact ID"; exit 1; }
+        [[ "$ASSETS_DIGEST" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid frontend archive digest"; exit 1; }
         [[ "$PACKAGES_ID" =~ ^[0-9]+$ ]] || { echo "::error::Missing package artifact ID"; exit 1; }
         if [[ "$SBOM_PATH" != "artifacts/packages/_manifest/spdx_2.2/manifest.spdx.json" ]]; then
           echo "::error::Expected the SPDX 2.2 manifest path from the NuGet package build"
           exit 1
         fi
+    - name: Download the frontend SBOM by artifact ID
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        artifact-ids: ${{ inputs.frontend-sbom-id }}
+        merge-multiple: true
+        path: ${{ runner.temp }}/frontend-sbom
+    - name: Verify the frontend SBOM and record its artifact
+      shell: bash
+      env:
+        SBOM_ID: ${{ inputs.frontend-sbom-id }}
+      run: |
+        set -euo pipefail
+        sbom="$RUNNER_TEMP/frontend-sbom/sample-frontend.spdx.json"
+        [[ -s "$sbom" && -f "$sbom" && "$(realpath -e -- "$sbom")" == "$sbom" ]]
+        jq -se 'length == 1 and (.[0] | .spdxVersion == "SPDX-2.3" and
+          .SPDXID == "SPDXRef-DOCUMENT" and (.packages | type == "array" and length > 1))' "$sbom" > /dev/null
+        printf '[Sample frontend SBOM (artifact %s)](%s/%s/actions/runs/%s/artifacts/%s)\n' \
+          "$SBOM_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$SBOM_ID" >> "$GITHUB_STEP_SUMMARY"
     - name: Download pre-publish packages and SBOM
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
@@ -88,6 +116,12 @@ runs:
         image-repository-prefix: ${{ inputs.docker-username }}
         password: ${{ inputs.docker-publish-token }}
         version: ${{ inputs.version }}
+    - name: Attest the frontend SBOM against the tested web root archive
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      with:
+        subject-name: sample-frontend-assets.zip
+        subject-digest: sha256:${{ inputs.assets-digest }}
+        sbom-path: ${{ runner.temp }}/frontend-sbom/sample-frontend.spdx.json
     - name: Attest NuGet package provenance
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
       with:
