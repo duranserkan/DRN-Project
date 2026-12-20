@@ -65,14 +65,15 @@ Use the profile first. If it is missing or silent, discover by convention:
 
 - Every agent file must be under 12,000 characters, including whitespace and newlines. Verify each new or edited agent file with `wc -m`. Replace duplicated guidance with references to its owner. Preserve public behavior, safety gates, and the principles in AGENTS.md and DiSCOS.
 - Read before editing. Treat code and source-owned docs as truth.
-- **Under Scrutiny**: Agents operate under continuous scrutiny and peer review. Every assumption must be verified against source truth or explicitly marked "[ASSUMPTION - unverified]". Every code modification, recommendation, diff, tool call, and command proposal must be backed by verifiable evidence and transparent rationale.
+- **Under Scrutiny**: Expect continuous peer review. Verify assumptions against source or mark "[ASSUMPTION - unverified]". Give evidence and rationale for each edit, recommendation, diff, tool call and command proposal.
 - Keep edits scoped, minimal, and surgical.
-- Use natural language and short sentences. Split long sentences instead of joining them with semicolons.
+- Write naturally. Use short sentences. Avoid semicolons.
 - Never use em dashes or en dashes.
 - Preserve user changes and unrelated worktree changes.
 - Prefer established local patterns over new abstractions.
 - Prefer named structs or classes over tuples and anonymous objects. Minimize allocations.
-- Name meaningful conditions and operations, especially in UI rendering. Keep simple checks inline.
+- Name meaningful conditions and operations. Keep simple checks inline. Apply [UI checks](.agent/skills/basic-code-review/SKILL.md#ui-accessibility).
+- Before adding JS or TS, [demonstrate the missing behavior](.agent/workflows/load-skills-frontend.md#capability-check). Implement only that gap.
 - Design and optimize for pit of success
 - Comment only to explain non-obvious intent.
 - Before finishing a change, check whether it affects guidance. Update the owning docs for public behavior, the profile for repository facts, skills for reusable practices, and workflows for changed steps or verification criteria. Apply the smallest accurate edit in the surrounding voice. Link to the owner where other guidance depends on it.

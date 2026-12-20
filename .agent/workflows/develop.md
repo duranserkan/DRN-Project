@@ -65,7 +65,7 @@ Read the operating model, skill index, `basic-agentic-development`, and only the
 |---|---|
 | Domain/entity | DDD overview plus profile domain skills |
 | API/hosting | Security, API testing, profile hosting |
-| Frontend | Matching frontend subset |
+| Frontend | [Frontend loader](load-skills-frontend.md) and the profile's UI guidance |
 | Testing | Testing profile plus relevant test skills |
 | Infrastructure | Repository structure and GitHub Actions |
 | Docs | Documentation skill. Diagram skill only when diagrams need work. |
@@ -94,6 +94,7 @@ Per PBI:
    Choose named structs or classes where possible and [minimize allocations](../skills/basic-agentic-development/SKILL.md#allocations-and-stable-lookups) before introducing tuples or anonymous objects.
 3. Apply Clean Code and repository conventions. Resolve findings in source. Follow the [exception approval rule](../../AGENTS.md#convention-exceptions) before applying any deviation.
 4. Add/update required tests.
+   For UI changes, trace shared consumers and verify the affected journey against [UI checks](../skills/basic-code-review/SKILL.md#ui-accessibility). Include relevant alternate layouts and error recovery. Record what still requires a browser.
    For classification changes, verify [identifier traceability](../../AGENTS.md#identifier-traceability) from the value source through redacted output and check that public exposure stays unchanged.
    For new classification rules or rule files, follow the profile's classification maintenance route. Include compiler registration, runtime loading, deployment items, and matching/nonmatching tests when those consumers exist.
 5. Run build/tests only when the Command Execution Authorization Gate permits. Unit precedes integration.
