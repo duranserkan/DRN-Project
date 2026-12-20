@@ -8,12 +8,12 @@
 |---|---|
 | Type | .NET 11 framework + DDD reference app |
 | Architecture | Domain -> Infrastructure/Application -> Hosted |
-| Frontend | Razor Pages, htmx, Bootstrap 5, Vite |
+| Frontend | Razor Pages, htmx, Bootstrap 5, Vite, TypeScript 7.1 via tsrs |
 | Testing | DTT: unit, analyzer, then integration |
 
 ## Layout
 
-`DRN.slnx` groups flat folders. See `docs/solution-structure.md`, `docs/quick-start.md`, `Sample.Hosted/README.md` and module `README.md` + `RELEASE-NOTES.md`. Root README links standalone guides. Its TOC covers only its own sections.
+`DRN.slnx` groups flat folders. See `docs/solution-structure.md`, `docs/quick-start.md`, `Sample.Hosted/README.md` and module `README.md` + `RELEASE-NOTES.md`. Root README links guides but lists only its own sections in the TOC.
 
 | Area | Paths |
 |---|---|
@@ -92,7 +92,7 @@ Sample/Nexus require unique confirmed email (phone opt-in). `AddDrnEntityFramewo
 
 ## Frontend Test Scope
 
-`Sample.Hosted/README.md` (Frontend tests) owns frontend CI gates, the pinned Microsoft Playwright image, coverage, and commands. Master and verified release tags supply LCOV and built assets for combined Sonar analysis, Playwright, and hosted integration tests.
+`Sample.Hosted/README.md` (Frontend tests) owns CI gates, the pinned Microsoft Playwright image, coverage and commands. Master and verified release tags supply LCOV and assets for Sonar, Playwright and hosted integration tests.
 
 ## DRN Framework Source Overlay
 

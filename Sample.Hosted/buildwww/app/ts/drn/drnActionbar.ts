@@ -49,19 +49,15 @@ export function installActionbarEvents() {
     function restoreLegacyAttendance() {
         try {
             const raw = localStorage.getItem(legacyKey);
-            const saved = raw && raw.length <= 65536 ? JSON.parse(raw) : null;
+            const saved: unknown = raw && raw.length <= 65536 ? JSON.parse(raw) : null;
             attended = new Map<string, string>();
-            if (saved?.owner === owner && Array.isArray(saved.entries))
-                attended = new Map(
-                    saved.entries
-                        .slice(0, 100)
-                        .filter(
-                            (entry: unknown) =>
-                                Array.isArray(entry) &&
-                                entry.length === 2 &&
-                                entry.every((value) => typeof value === 'string'),
-                        ),
-                );
+            if (!saved || typeof saved !== 'object' || !('owner' in saved) || saved.owner !== owner) return;
+            if (!('entries' in saved) || !Array.isArray(saved.entries)) return;
+            const entries: unknown[] = saved.entries;
+            for (const entry of entries.slice(0, 100)) {
+                if (!Array.isArray(entry) || entry.length !== 2) continue;
+                if (typeof entry[0] === 'string' && typeof entry[1] === 'string') attended.set(entry[0], entry[1]);
+            }
         } catch {
             /* Blocked or invalid storage leaves attention state in memory. */
         }

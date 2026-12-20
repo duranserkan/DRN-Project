@@ -47,6 +47,6 @@ export default class PlaywrightSummary implements Reporter {
             testSummary('Frontend browser tests (Playwright)', success, result.duration, counts, this.failures),
         );
         const coverageOk = printCoverageReport(process.env.PLAYWRIGHT_LCOV_REPORT);
-        if (!success || !coverageOk) return Promise.resolve({ status: 'failed' as const });
+        return success && coverageOk ? undefined : Promise.resolve({ status: 'failed' as const });
     }
 }

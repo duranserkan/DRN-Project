@@ -65,7 +65,7 @@ test('home island reports readiness and counts card clicks per mount', async () 
     props.onCardClick?.();
     props.onCardClick?.();
     assert.deepEqual(
-        log.mock.calls.slice(-3).map((call) => call[0]),
+        log.mock.calls.slice(-3).map((call): unknown => call[0]),
         [
             'HelloReact component is ready',
             'Card clicked! Total clicks outside the component: 1',

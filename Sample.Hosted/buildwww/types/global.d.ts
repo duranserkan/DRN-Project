@@ -21,14 +21,12 @@ import type { IDrnNotifications, IDrnToast } from './drnNotifications.types';
 declare global {
     var DRN: IDRN;
     var onmount: OnMountStatic;
-    var bootstrap: Pick<typeof import('bootstrap'), keyof BundledBootstrap>;
+    var bootstrap: BundledBootstrap;
     interface Window {
         DRN: IDRN;
         htmx: typeof import('htmx.org').default;
         __webpack_nonce__?: string;
         CSSStyleSheet?: { new (): CSSStyleSheet; prototype: CSSStyleSheet };
-        // Other globals (e.g. Google Analytics)
-        //dataLayer?: any[];
     }
 
     // Define the shape of the global namespace object
@@ -46,7 +44,3 @@ declare global {
         Validation?: ValidationService;
     }
 }
-
-// This export is required to ensure this file is treated as a module
-// containing global augmentations.
-export {};

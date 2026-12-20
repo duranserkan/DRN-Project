@@ -61,11 +61,11 @@ CI restores dependencies with install scripts disabled before audit/build.
 - **@axe-core/playwright**: Accessibility scans of rendered fixture states and hosted application pages.
 - **vite**: Frontend builds and development server.
 - **sass-embedded**: Sass compiler for SCSS.
-- **tsrs**: Checks the application and test TypeScript projects and provides Oxlint's type-aware backend.
+- **tsrs**: Check the [TypeScript baseline](../drn-buildwww-vite/SKILL.md#source-language) against `tsrs.typescriptVersion` in the installed package's `package.json`. The two patch numbers can differ. Keep both `--noEmit` project checks. Oxlint uses the bundled `tsrs-lint` backend for type-aware rules. Vite handles transformation.
 - **oxfmt**: Formats frontend sources and tool configs. The aggregate check verifies formatting before linting.
 - **stylelint**: Checks authored CSS and SCSS. The frontend package owns the presets and Tailwind directive exceptions.
 - **knip**: The aggregate check reports unused files, exports, and dependencies. The standalone `check:unused` command fails on findings. Keep entry points aligned with Vite variants and Razor-loaded bundles.
-- **oxlint**: Type-aware JavaScript and TypeScript linting. The `lint` command fails on warnings and errors. See the frontend root's `.oxlintrc.json` for rules.
+- **oxlint**: Type-aware linting fails on warnings, errors and unused disable directives. The frontend root's `.oxlintrc.json` rejects unsafe assignments, arguments, calls, member access and returns, plus unnecessary type assertions. Apply these checks to tooling and tests too. Receive untyped values as `unknown`, validate the fields used and rely on narrowing. Keep the [compiler safeguards](../drn-buildwww-vite/SKILL.md#source-language) active.
 - **@tailwindcss/vite** and **@vitejs/plugin-react**: Vite plugins for Tailwind and React builds.
 
 ---

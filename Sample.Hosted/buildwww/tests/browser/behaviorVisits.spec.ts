@@ -1,11 +1,13 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { brotliDecompressSync } from 'node:zlib';
+import { parseAssetManifest } from '../../../vite.config.plugin.ts';
 
 // Exercise the shipped classic scripts: ES-module fixtures would execute imports only once.
 // Rebuild affected frontend assets before running this suite after source changes.
 const webRoot = new URL('../../../wwwroot/', import.meta.url);
 type TimerAudit = { intervals: Set<number>; timeouts: Set<number>; ticks: number; transitions: number };
+type TimerCallback = string | ((...args: unknown[]) => void);
 declare global {
     interface Window {
         behaviorRegistrations: number;
@@ -15,8 +17,10 @@ declare global {
 
 const assets = new Map<string, Buffer>();
 function bundle(directory: string, source: string) {
-    const manifest = JSON.parse(readFileSync(new URL(`${directory}/.vite/manifest.json`, webRoot), 'utf8'));
+    const path = new URL(`${directory}/.vite/manifest.json`, webRoot);
+    const manifest = parseAssetManifest(readFileSync(path, 'utf8'));
     const entry = manifest[source];
+    if (!entry?.hash) throw new Error(`Missing hashed entry for ${source} in ${path.pathname}`);
     const file = entry.brotliOnly ? entry.file + '.br' : entry.file;
     const bytes = readFileSync(new URL(`${directory}/${file}`, webRoot));
     const body = entry.brotliOnly ? brotliDecompressSync(bytes) : bytes;
@@ -167,7 +171,7 @@ test('boosted revisits dispose detached tooltip instances and restore keyboard d
     await page.goto('/behavior-pages/test');
     for (let i = 0; i < 2; i++) {
         await visit(page, 'away');
-        const trigger = (await page.locator('[data-bs-toggle="tooltip"]').elementHandle())!;
+        const trigger = await page.locator('[data-bs-toggle="tooltip"]').elementHandle();
         await expect.poll(() => trigger.evaluate((node) => !!bootstrap.Tooltip.getInstance(node))).toBe(true);
         await page.getByRole('button', { name: 'Account' }).focus();
         await expect(page.getByRole('tooltip')).toHaveText('Account');
@@ -358,7 +362,7 @@ for (const probe of nonceCases) {
             async ({ endpoint, crossOrigin }) => {
                 // Allow this fixture to reach the extension's response-origin check.
                 if (crossOrigin) window.htmx.config.selfRequestsOnly = false;
-                let response;
+                let response: { url: string; nonce: string | null } | undefined;
                 document.addEventListener(
                     'htmx:beforeSwap',
                     (event) => {
@@ -481,14 +485,15 @@ test('repeated test-page visits execute the bundle but attach only one disposabl
         expect(snapshot).toContain('[data-js-unhandled-browser-exception]_');
         expect(await page.evaluate(() => DRN.Onmount.listRegistrationKeys())).toEqual(snapshot);
         const button = page.getByRole('button', { name: 'Trigger browser exception' });
-        const previousButton = (await button.elementHandle())!;
+        const previousButton = await button.elementHandle();
+        const expectedErrors = Array<string>(visitNumber).fill(intentionalError);
         await button.click();
-        await expect.poll(() => errors).toEqual(Array(visitNumber).fill(intentionalError));
+        await expect.poll(() => errors).toEqual(expectedErrors);
 
         await visit(page, 'away');
         // A retained detached node must no longer invoke its former handler.
         await previousButton.evaluate((element) => (element as HTMLElement).click());
-        expect(errors).toEqual(Array(visitNumber).fill(intentionalError));
+        expect(errors).toEqual(expectedErrors);
         await previousButton.dispose();
     }
 });
@@ -584,7 +589,7 @@ test('repeated home visits dispose React roots, intervals, and in-flight title t
             ['setTimeout', 'timeouts', 'transitions'],
         ] as const) {
             const original = window[method].bind(window);
-            const trackTimer = (callback: TimerHandler, delay?: number, ...args: unknown[]) => {
+            const trackTimer = (callback: TimerCallback, delay?: number, ...args: unknown[]) => {
                 if (typeof callback !== 'function' || !new Error().stack?.includes('/behavior-assets/behaviors/home/'))
                     return original(callback, delay, ...args);
                 const id = original(() => {
@@ -614,8 +619,8 @@ test('repeated home visits dispose React roots, intervals, and in-flight title t
         await expect(island.locator('.hello-react')).toBeVisible();
         await expect.poll(() => page.evaluate(() => window.homeTimers.intervals.size)).toBe(1);
         await island.getByRole('button').first().click();
-        expect(clicks).toEqual(Array(visitNumber).fill('Card clicked! Total clicks outside the component: 1'));
-        const oldIsland = (await island.elementHandle())!;
+        expect(clicks).toEqual(Array<string>(visitNumber).fill('Card clicked! Total clicks outside the component: 1'));
+        const oldIsland = await island.elementHandle();
 
         // Leave during the fade, when both the recurring timer and a timeout exist.
         await page.clock.runFor(4000);

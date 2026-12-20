@@ -67,9 +67,9 @@ function fixture({
     });
     const DRN = {
         Notifications: store,
-        ErrorHandler: { reportActionError: vi.fn() },
-        Problem: { ...problem, show: vi.fn(), clear: vi.fn(), clearAll: vi.fn() },
-        Toast: { show: vi.fn(), cleanup: vi.fn() },
+        ErrorHandler: { reportActionError: vi.fn<IDRN['ErrorHandler']['reportActionError']>() },
+        Problem: { ...problem, show: vi.fn<typeof problem.show>(), clear: vi.fn(), clearAll: vi.fn() },
+        Toast: { show: vi.fn<IDRN['Toast']['show']>(), cleanup: vi.fn() },
     };
     for (const [name, value] of Object.entries({
         document,
@@ -109,7 +109,7 @@ test('storage refresh follows the configured application and malformed request U
     const detail = response(422, 'application/problem+json');
     Object.assign(detail.requestConfig, { path: 'https://[?private=value' });
     emit('htmx:beforeSwap', detail);
-    assert.equal(Problem.show.mock.calls[0]?.[1].operation, 'Request');
+    assert.equal(Problem.show.mock.calls[0]?.[1]?.operation, 'Request');
 });
 
 test('initial account binding preserves requests started before DOMContentLoaded', () => {
@@ -208,7 +208,7 @@ test('Problem Details suppresses toast headers and presents one failure across H
     assert.equal(detail.shouldSwap, false);
     assert.equal(detail.isError, true);
     assert.equal(Problem.show.mock.calls.length, 1);
-    assert.equal(Problem.show.mock.calls[0]![0]!.title, 'Category is in use');
+    assert.equal(Problem.show.mock.calls[0]?.[0].title, 'Category is in use');
     assert.equal(ErrorHandler.reportActionError.mock.calls.length, 0);
     assert.equal(Problem.clear.mock.calls.length, 0);
     assert.equal(Toast.show.mock.calls.length, 0);
@@ -241,7 +241,9 @@ for (const [event, title] of [
         emit('htmx:responseError', detail);
         assert.equal(Problem.show.mock.calls.length, 0);
         assert.equal(ErrorHandler.reportActionError.mock.calls.length, 1);
-        assert.equal(ErrorHandler.reportActionError.mock.calls[0]![0]!.message, title);
+        const error = ErrorHandler.reportActionError.mock.calls[0]?.[0];
+        assert.ok(error instanceof Error);
+        assert.equal(error.message, title);
     });
 }
 
@@ -316,7 +318,7 @@ for (const contentType of ['application/json', 'text/html; charset=utf-8', 'text
 
         assert.equal(Toast.show.mock.calls.length, 1);
         assert.equal(ErrorHandler.reportActionError.mock.calls.length, 0);
-        assert.deepEqual(Toast.show.mock.calls[0]![0], {
+        assert.deepEqual(Toast.show.mock.calls[0]?.[0], {
             type: 'error',
             message: 'Category is in use',
             duration: 9000,
@@ -358,7 +360,7 @@ test('request context retains the operation path without sensitive query paramet
             triggeringEvent: { isTrusted: true },
         },
     });
-    assert.equal(Problem.show.mock.calls[0]![1]!.operation, 'POST /app/profile');
+    assert.equal(Problem.show.mock.calls[0]?.[1]?.operation, 'POST /app/profile');
 });
 
 test('status import survives stored history and does not resurrect dismissed messages or merge later actions', () => {

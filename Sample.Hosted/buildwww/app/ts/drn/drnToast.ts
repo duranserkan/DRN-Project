@@ -26,7 +26,7 @@ const ICON_MAP = {
     error: 'bi-exclamation-triangle-fill text-danger',
     warning: 'bi-exclamation-circle-fill text-warning',
     info: 'bi-info-circle-fill text-primary',
-};
+} satisfies Record<NotificationType, string>;
 
 let container: HTMLDivElement | null = null;
 const activeToasts: { el: HTMLDivElement; bsToast: InstanceType<typeof bootstrap.Toast> }[] = [];

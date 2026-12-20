@@ -138,7 +138,7 @@ function reportActionError(error: unknown, context: ActionContext = {}) {
     }
 }
 
-function actionErrorMessage(error: unknown): string {
+function errorMessage(error: unknown, fallback: string): string {
     const value = error instanceof Error ? error.message : error;
     switch (typeof value) {
         case 'string':
@@ -151,7 +151,7 @@ function actionErrorMessage(error: unknown): string {
         case 'object':
         case 'function':
         case 'undefined':
-            return 'Action failed';
+            return fallback;
     }
 }
 
@@ -164,7 +164,7 @@ function reportActionErrorCore(error: unknown, context: ActionContext) {
     if (typeof context.operation !== 'string' || !context.operation.trim() || notifications?.isActive?.() !== true)
         return null;
 
-    const message = actionErrorMessage(error);
+    const message = errorMessage(error, 'Action failed');
     const stack = error instanceof Error ? error.stack : '';
     const payload = buildPayload(message, 'user-action', 0, 0, stack);
     payload.message = actionMessageOrFallback(payload.message);
@@ -289,15 +289,16 @@ function reportUnhandledError(...[event, isRejection]: [ErrorEvent, false] | [Pr
     if (handlingUnhandledError) return;
     handlingUnhandledError = true;
     try {
-        const reason = isRejection ? event.reason : event.error;
-        let message;
-        if (isRejection)
-            message = reason instanceof Error ? reason.message : String(reason || 'Unhandled Promise Rejection');
-        else message = event.message || '';
+        const reason: unknown = isRejection ? event.reason : event.error;
+        const message = isRejection ? errorMessage(reason || null, 'Unhandled Promise Rejection') : event.message || '';
         const source = isRejection ? 'unhandledrejection' : event.filename || '';
         const line = isRejection ? 0 : event.lineno || 0;
         const column = isRejection ? 0 : event.colno || 0;
-        const stack = reason?.stack || '';
+        const stackValue =
+            reason && (typeof reason === 'object' || typeof reason === 'function') && 'stack' in reason
+                ? reason.stack
+                : undefined;
+        const stack = typeof stackValue === 'string' ? stackValue : '';
         const payload = buildPayload(message, source, line, column, stack);
         const key = (isRejection ? 'promise|' : '') + payload.message + '|' + payload.source + '|' + line;
         if (!tryReserveReportSlot(key)) return;

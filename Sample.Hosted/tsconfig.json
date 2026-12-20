@@ -14,17 +14,22 @@
     "strict": true, // Enable all strict type-checking options
     "noUncheckedIndexedAccess": true, // Stricter indexing
     "noImplicitOverride": true, // Enforce 'override' keyword
+    "noImplicitReturns": true,
     "exactOptionalPropertyTypes": true,
+    "erasableSyntaxOnly": true,
+    "noUncheckedSideEffectImports": true,
 
     "module": "ESNext", // Let bundler handle module format
     "moduleResolution": "bundler", // Aligns with modern bundlers like Vite
-    "allowImportingTsExtensions": true, // Allow importing .ts files without extension
+    "allowImportingTsExtensions": true, // Allow explicit .ts and .tsx extensions in imports
     "verbatimModuleSyntax": true, // Modern way to handle imports/exports
     "noEmit": true, // Vite handles emitting JS, so TS doesn't need to
 
     /* Linting */
-    "noUnusedLocals": false, // Report errors on unused local variables
-    "noUnusedParameters": false, // Report errors on unused parameters
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "allowUnreachableCode": false,
+    "allowUnusedLabels": false,
     "noFallthroughCasesInSwitch": true, // Report errors for fallthrough cases in switch statement
     "forceConsistentCasingInFileNames": true,
 

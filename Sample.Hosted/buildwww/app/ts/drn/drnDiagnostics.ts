@@ -183,7 +183,7 @@ export function createDiagnosticSanitizer(): IDrnDiagnostics {
                 : GETTER_UNAVAILABLE;
         }
         function objectValue(path: string, input: object, depth: number, ancestors: Set<object>): unknown {
-            const output: Record<string, unknown> = Object.create(null);
+            const output = Object.create(null) as Record<string, unknown>;
             let count = 0;
             for (const key in input) {
                 if (!Object.hasOwn(input, key)) continue;

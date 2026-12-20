@@ -41,15 +41,18 @@ test('classic scripts have independent bindings and run in strict mode', async (
         globalThis.strictReceiver = function () { return this; };
     `,
     );
-    const context = createContext({});
+    const globals: { increment?: () => number; strictReceiver?: () => unknown } = {};
+    const context = createContext(globals);
     const script = new Script(code);
     script.runInContext(context);
-    const firstIncrement = context.increment;
-    const receiver = context.strictReceiver;
+    const firstIncrement = globals.increment;
+    const receiver = globals.strictReceiver;
+    assert.ok(firstIncrement && receiver);
     assert.equal(receiver(), undefined);
     script.runInContext(context);
     assert.equal(firstIncrement(), 1);
-    assert.equal(context.increment(), 1);
+    assert.ok(globals.increment);
+    assert.equal(globals.increment(), 1);
 });
 
 test('the bundled htmx package contains no direct eval', async () => {

@@ -92,19 +92,19 @@ function mount<K extends keyof ReactComponentRegistry>(
         </React.StrictMode>
     );
 
-    root.render(renderApp(record.currentProps as Props));
+    root.render(renderApp(record.currentProps));
 
     const capturedRecord = record;
 
     return {
         update: (newProps: Partial<Props>) => {
             if (rootMap.get(domElement) !== capturedRecord) return;
-            capturedRecord.currentProps = { ...capturedRecord.currentProps, ...newProps } as Props;
+            capturedRecord.currentProps = { ...capturedRecord.currentProps, ...newProps };
             capturedRecord.root.render(renderApp(capturedRecord.currentProps));
         },
         getProps: () => {
             if (rootMap.get(domElement) !== capturedRecord) return null;
-            return { ...capturedRecord.currentProps } as Props;
+            return { ...capturedRecord.currentProps };
         },
         dispose: () => {
             if (rootMap.get(domElement) !== capturedRecord) return;

@@ -37,7 +37,7 @@ export function getGlobalPortalContainer(
         shadow.appendChild(style);
     }
 
-    let container = shadow.querySelector('#portal-root') as HTMLElement | null;
+    let container = shadow.querySelector<HTMLElement>('#portal-root');
     if (!container) {
         container = document.createElement('div');
         container.id = 'portal-root';

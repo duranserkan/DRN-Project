@@ -2,13 +2,12 @@ let cachedNonce: string | null = null;
 
 const getNonceFromHtmxContent = (content: string): string => {
     try {
-        const parsed = JSON.parse(content);
-        if (typeof parsed?.inlineStyleNonce === 'string' && parsed.inlineStyleNonce) {
+        const parsed: unknown = JSON.parse(content);
+        if (!parsed || typeof parsed !== 'object') return '';
+        if ('inlineStyleNonce' in parsed && typeof parsed.inlineStyleNonce === 'string' && parsed.inlineStyleNonce)
             return parsed.inlineStyleNonce;
-        }
-        if (typeof parsed?.inlineScriptNonce === 'string') {
+        if ('inlineScriptNonce' in parsed && typeof parsed.inlineScriptNonce === 'string')
             return parsed.inlineScriptNonce;
-        }
     } catch {
         // ignore JSON parse errors
     }

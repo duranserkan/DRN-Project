@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Request } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+import assert from 'node:assert/strict';
 import { loadFixture, notificationButton, openNotifications } from './fixturePage.ts';
 
 declare global {
@@ -14,6 +15,17 @@ test.beforeEach(({ page }) => loadFixture(page));
 
 const diagnosticLabels = ['Message:', 'Source:', 'Line:', 'column:', 'Page:', 'Stack:'];
 
+function clientReport(request: Request | undefined) {
+    assert.ok(request, 'Expected a client error report');
+    const payload: unknown = request.postDataJSON();
+    assert.ok(payload && typeof payload === 'object');
+    assert.ok('message' in payload && typeof payload.message === 'string');
+    assert.ok('clientErrorId' in payload && typeof payload.clientErrorId === 'string');
+    const { message, clientErrorId } = payload;
+    expect(clientErrorId).toMatch(/^[a-f0-9]{32}$/);
+    return { message, clientErrorId };
+}
+
 async function captureClientReports(page: Page) {
     const reports: Request[] = [];
     await page.route('**/Api/Diagnostics/ClientError/Report', (route) => {
@@ -27,7 +39,12 @@ async function reloadWithHistory(page: Page) {
     // The badge updates synchronously, but navigating can cancel a pending Web Lock write.
     const entries = await page.evaluate(() => DRN.Notifications.list().filter((entry) => entry.persist));
     await expect
-        .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('drn.notifications.v1:/') ?? 'null')?.entries))
+        .poll(() =>
+            page.evaluate(() => {
+                const saved: unknown = JSON.parse(localStorage.getItem('drn.notifications.v1:/') ?? 'null');
+                return saved && typeof saved === 'object' && 'entries' in saved ? saved.entries : undefined;
+            }),
+        )
         .toEqual(entries);
     await loadFixture(page, 'reload');
     expect(await page.evaluate(() => DRN.Notifications.list())).toEqual(entries);
@@ -42,11 +59,10 @@ test('a browser action failure shares its copyable reference with the backend re
             message: 'Could not save your profile.',
         }),
     );
-    expect(entry).toBeTruthy();
+    assert.ok(entry, 'Expected a notification for the failed action');
     await expect.poll(() => reports.length).toBe(1);
-    const report = reports[0]!.postDataJSON();
-    expect(report.clientErrorId).toMatch(/^[a-f0-9]{32}$/);
-    expect(report.clientErrorId).toBe(entry!.clientErrorId);
+    const report = clientReport(reports[0]);
+    expect(report.clientErrorId).toBe(entry.clientErrorId);
     await expect(page.locator('.toast-body')).toHaveText('Could not save your profile.');
     const panel = await openNotifications(page, 1);
     await expect(panel.locator('pre')).toHaveCount(0);
@@ -54,13 +70,13 @@ test('a browser action failure shares its copyable reference with the backend re
     await expect(details).toHaveJSProperty('open', false);
     await details.getByText('Show details', { exact: true }).click();
     await expect(details).toHaveJSProperty('open', true);
-    await expect(panel).toContainText(`Client error reference: ${entry!.clientErrorId}`);
+    await expect(panel).toContainText(`Client error reference: ${entry.clientErrorId}`);
     await expect(panel).toContainText('Message: Private implementation detail');
     await expect(panel).toContainText('Stack:');
     await expect(panel.locator('pre strong')).toHaveText(diagnosticLabels);
     await panel.getByRole('button', { name: 'Copy reference', exact: true }).click();
     await expect(page.locator('#drn-notification-polite')).toContainText('Error reference copied.');
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(entry!.clientErrorId);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(entry.clientErrorId);
     await details.getByText('Hide details', { exact: true }).click();
     await expect(details).toHaveJSProperty('open', false);
     await expect(panel.locator('pre')).toBeHidden();
@@ -104,8 +120,7 @@ for (const kind of ['error', 'unhandledrejection']) {
             }
         }, kind);
         await expect.poll(() => reports.length).toBe(1);
-        const report = reports[0]!.postDataJSON();
-        expect(report.clientErrorId).toMatch(/^[a-f0-9]{32}$/);
+        const report = clientReport(reports[0]);
         expect(report.message).toContain('Private global diagnostic');
         const panel = await openNotifications(page, 1);
         await expect(panel).toContainText('An unexpected error occurred');
@@ -132,7 +147,7 @@ test('uncaught error floods keep three visible toasts and five unique history en
     });
     await expect.poll(() => reports.length).toBe(5);
     await expect(page.locator('.toast')).toHaveCount(3);
-    const payloads = reports.map((request) => request.postDataJSON());
+    const payloads = reports.map(clientReport);
     const expectedMessages = Array.from({ length: 5 }, (_, index) => `Private failure ${index}`);
     expect(payloads).toHaveLength(expectedMessages.length);
     expect(payloads.map((report) => report.message)).toEqual(expect.arrayContaining(expectedMessages));
