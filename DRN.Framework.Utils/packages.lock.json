@@ -4,9 +4,9 @@
     "net11.0": {
       "Blake3.Native": {
         "type": "Direct",
-        "requested": "[3.0.4, )",
-        "resolved": "3.0.4",
-        "contentHash": "TqXUosD8E5JK4xCG96BTqsvu+VffKNi2JRbyuueZmoxR/PICwtqK8w90P/xm9WEnhC9iuflIWvS426mbVpj7fw=="
+        "requested": "[3.1.0, )",
+        "resolved": "3.1.0",
+        "contentHash": "+dRbJBS0f1u+YYTf40Rmvh3JSovNpfjKCMfCBbKRmPNmxUhHynmxsJmt1KtG6B8HKC3ZArwnRb8JhV9cjf39Tw=="
       },
       "Flurl.Http": {
         "type": "Direct",
@@ -19,11 +19,11 @@
       },
       "MailKit": {
         "type": "Direct",
-        "requested": "[5.1.1, )",
-        "resolved": "5.1.1",
-        "contentHash": "vcOmgTo5AFVOWpUt356YU+eUcg7s+3xecSgMDegLJaXeQ8L68QWxQFAS+kPNvDZddMjoGhWuWSPxlGDCDLsNrg==",
+        "requested": "[5.2.0, )",
+        "resolved": "5.2.0",
+        "contentHash": "Ppqoq2BKkwwDDQJgsNmNRmr+qkDH6WSG8T3HrjX+qhkIzbohpHak0idVT/aF1L8VFhnMHOGIMAfxh9/2acxteg==",
         "dependencies": {
-          "MimeKit.Core": "5.1.1"
+          "MimeKit.Core": "5.2.0"
         }
       },
       "Microsoft.EntityFrameworkCore": {
@@ -214,8 +214,8 @@
       },
       "MimeKit.Core": {
         "type": "Transitive",
-        "resolved": "5.1.1",
-        "contentHash": "qxMi1kECCCG07Z/Yogvc1TXRNTJvpDhV2j4blHmpm4Ddjsacj6iKqb6WopMBf14zOCpCjPWDi0GciAp8MCj9tw=="
+        "resolved": "5.2.0",
+        "contentHash": "70fuALKkNl9z/fpuRfIv7EkCsE27c649E0crdYlRiTBQiI5r/m55gDgoXMzi8XRO88s5D+6LOVsXoPkeODWvaQ=="
       },
       "drn.framework.sharedkernel": {
         "type": "Project",
@@ -227,17 +227,17 @@
     "net11.0/linux-arm64": {
       "Blake3.Native": {
         "type": "Direct",
-        "requested": "[3.0.4, )",
-        "resolved": "3.0.4",
-        "contentHash": "TqXUosD8E5JK4xCG96BTqsvu+VffKNi2JRbyuueZmoxR/PICwtqK8w90P/xm9WEnhC9iuflIWvS426mbVpj7fw=="
+        "requested": "[3.1.0, )",
+        "resolved": "3.1.0",
+        "contentHash": "+dRbJBS0f1u+YYTf40Rmvh3JSovNpfjKCMfCBbKRmPNmxUhHynmxsJmt1KtG6B8HKC3ZArwnRb8JhV9cjf39Tw=="
       }
     },
     "net11.0/linux-x64": {
       "Blake3.Native": {
         "type": "Direct",
-        "requested": "[3.0.4, )",
-        "resolved": "3.0.4",
-        "contentHash": "TqXUosD8E5JK4xCG96BTqsvu+VffKNi2JRbyuueZmoxR/PICwtqK8w90P/xm9WEnhC9iuflIWvS426mbVpj7fw=="
+        "requested": "[3.1.0, )",
+        "resolved": "3.1.0",
+        "contentHash": "+dRbJBS0f1u+YYTf40Rmvh3JSovNpfjKCMfCBbKRmPNmxUhHynmxsJmt1KtG6B8HKC3ZArwnRb8JhV9cjf39Tw=="
       }
     }
   }

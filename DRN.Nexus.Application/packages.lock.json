@@ -4,8 +4,8 @@
     "net11.0": {
       "Blake3.Native": {
         "type": "Transitive",
-        "resolved": "3.0.4",
-        "contentHash": "TqXUosD8E5JK4xCG96BTqsvu+VffKNi2JRbyuueZmoxR/PICwtqK8w90P/xm9WEnhC9iuflIWvS426mbVpj7fw=="
+        "resolved": "3.1.0",
+        "contentHash": "+dRbJBS0f1u+YYTf40Rmvh3JSovNpfjKCMfCBbKRmPNmxUhHynmxsJmt1KtG6B8HKC3ZArwnRb8JhV9cjf39Tw=="
       },
       "EFCore.NamingConventions": {
         "type": "Transitive",
@@ -36,10 +36,10 @@
       },
       "MailKit": {
         "type": "Transitive",
-        "resolved": "5.1.1",
-        "contentHash": "vcOmgTo5AFVOWpUt356YU+eUcg7s+3xecSgMDegLJaXeQ8L68QWxQFAS+kPNvDZddMjoGhWuWSPxlGDCDLsNrg==",
+        "resolved": "5.2.0",
+        "contentHash": "Ppqoq2BKkwwDDQJgsNmNRmr+qkDH6WSG8T3HrjX+qhkIzbohpHak0idVT/aF1L8VFhnMHOGIMAfxh9/2acxteg==",
         "dependencies": {
-          "MimeKit.Core": "5.1.1"
+          "MimeKit.Core": "5.2.0"
         }
       },
       "Microsoft.AspNetCore.Cryptography.Internal": {
@@ -331,8 +331,8 @@
       },
       "MimeKit.Core": {
         "type": "Transitive",
-        "resolved": "5.1.1",
-        "contentHash": "qxMi1kECCCG07Z/Yogvc1TXRNTJvpDhV2j4blHmpm4Ddjsacj6iKqb6WopMBf14zOCpCjPWDi0GciAp8MCj9tw=="
+        "resolved": "5.2.0",
+        "contentHash": "70fuALKkNl9z/fpuRfIv7EkCsE27c649E0crdYlRiTBQiI5r/m55gDgoXMzi8XRO88s5D+6LOVsXoPkeODWvaQ=="
       },
       "Mono.TextTemplating": {
         "type": "Transitive",
@@ -440,10 +440,10 @@
       "drn.framework.utils": {
         "type": "Project",
         "dependencies": {
-          "Blake3.Native": "[3.0.4, )",
+          "Blake3.Native": "[3.1.0, )",
           "DRN.Framework.SharedKernel": "[1.0.0, )",
           "Flurl.Http": "[4.0.2, )",
-          "MailKit": "[5.1.1, )",
+          "MailKit": "[5.2.0, )",
           "Microsoft.EntityFrameworkCore": "[11.0.1, )",
           "Microsoft.Extensions.Caching.Hybrid": "[11.1.0, )",
           "Microsoft.Extensions.Compliance.Redaction": "[11.1.0, )",
@@ -484,15 +484,15 @@
     "net11.0/linux-arm64": {
       "Blake3.Native": {
         "type": "Transitive",
-        "resolved": "3.0.4",
-        "contentHash": "TqXUosD8E5JK4xCG96BTqsvu+VffKNi2JRbyuueZmoxR/PICwtqK8w90P/xm9WEnhC9iuflIWvS426mbVpj7fw=="
+        "resolved": "3.1.0",
+        "contentHash": "+dRbJBS0f1u+YYTf40Rmvh3JSovNpfjKCMfCBbKRmPNmxUhHynmxsJmt1KtG6B8HKC3ZArwnRb8JhV9cjf39Tw=="
       }
     },
     "net11.0/linux-x64": {
       "Blake3.Native": {
         "type": "Transitive",
-        "resolved": "3.0.4",
-        "contentHash": "TqXUosD8E5JK4xCG96BTqsvu+VffKNi2JRbyuueZmoxR/PICwtqK8w90P/xm9WEnhC9iuflIWvS426mbVpj7fw=="
+        "resolved": "3.1.0",
+        "contentHash": "+dRbJBS0f1u+YYTf40Rmvh3JSovNpfjKCMfCBbKRmPNmxUhHynmxsJmt1KtG6B8HKC3ZArwnRb8JhV9cjf39Tw=="
       }
     }
   }

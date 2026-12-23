@@ -12,12 +12,6 @@ permissions:
 
 jobs:
   review:
-    strategy:
-      fail-fast: true
-      matrix:
-        scopes: [runtime, "development, unknown"]
-    env:
-      REVIEW_SCOPES: ${{ matrix.scopes }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
@@ -56,7 +50,10 @@ jobs:
         run: &read-allowlist |
           set -euo pipefail
           git show HEAD:.github/dependency-policy.json |
-            jq -ser --arg scopes "$REVIEW_SCOPES" --arg trusted "${TRUSTED_LICENSES:-}" '
+            jq -ser --arg runtime "${TRUSTED_RUNTIME:-}" --arg development "${TRUSTED_DEVELOPMENT:-}" '
+              def output($name; $trusted):
+                unique | join(",") |
+                "\($name)=\(.)", "\($name)_changed=\(. != $trusted)";
               def licenses: type == "array" and all(.[]; type == "string" and test("^[A-Za-z0-9.-]+\\z"));
               if length != 1 then error("Expected one dependency policy") else .[0] end |
               {"additional-development-and-unknown-licenses": []} + . |
@@ -64,21 +61,31 @@ jobs:
               ."additional-development-and-unknown-licenses" as $extra |
               if keys == ["additional-development-and-unknown-licenses", "allow-licenses"] and
                 ($base | licenses and length > 0) and ($extra | licenses)
-              then (if $scopes == "runtime" then $base else $base + $extra end)
-              else error("Invalid license allowlist") end |
-              unique | join(",") |
-              "licenses=" + ., "changed=" + (. != $trusted | tostring)' >> "$GITHUB_OUTPUT"
+              then ($base | output("runtime"; $runtime)),
+                   ($base + $extra | output("development"; $development))
+              else error("Invalid license allowlist") end' >> "$GITHUB_OUTPUT"
 
-      - name: Review vulnerabilities and trusted licenses
+      - name: Review runtime vulnerabilities and trusted licenses
         if: steps.trusted.outcome == 'success'
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           base-ref: ${{ steps.comparison.outputs.base }}
           head-ref: ${{ steps.comparison.outputs.head }}
-          allow-licenses: ${{ steps.trusted.outputs.licenses }}
-          fail-on-scopes: ${{ matrix.scopes }}
+          allow-licenses: ${{ steps.trusted.outputs.runtime }}
+          fail-on-scopes: runtime
           fail-on-severity: high
-          show-openssf-scorecard: ${{ matrix.scopes == 'runtime' }}
+          show-openssf-scorecard: true
+
+      - name: Review development and unknown vulnerabilities and trusted licenses
+        if: steps.trusted.outcome == 'success'
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          base-ref: ${{ steps.comparison.outputs.base }}
+          head-ref: ${{ steps.comparison.outputs.head }}
+          allow-licenses: ${{ steps.trusted.outputs.development }}
+          fail-on-scopes: development, unknown
+          fail-on-severity: high
+          show-openssf-scorecard: false
 
       - name: Checkout proposed policy
         id: checkout-proposed
@@ -94,17 +101,29 @@ jobs:
         if: steps.checkout-proposed.outcome == 'success'
         working-directory: src
         env:
-          TRUSTED_LICENSES: ${{ steps.trusted.outputs.licenses }}
+          TRUSTED_RUNTIME: ${{ steps.trusted.outputs.runtime }}
+          TRUSTED_DEVELOPMENT: ${{ steps.trusted.outputs.development }}
         shell: bash
         run: *read-allowlist
 
-      - name: Check licenses against the proposed policy
-        if: steps.proposed.outcome == 'success' && steps.proposed.outputs.changed == 'true'
+      - name: Check runtime licenses against the proposed policy
+        if: steps.proposed.outcome == 'success' && steps.proposed.outputs.runtime_changed == 'true'
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           base-ref: ${{ steps.comparison.outputs.base }}
           head-ref: ${{ steps.comparison.outputs.head }}
-          allow-licenses: ${{ steps.proposed.outputs.licenses }}
-          fail-on-scopes: ${{ matrix.scopes }}
+          allow-licenses: ${{ steps.proposed.outputs.runtime }}
+          fail-on-scopes: runtime
+          vulnerability-check: false
+          show-openssf-scorecard: false
+
+      - name: Check development and unknown licenses against the proposed policy
+        if: steps.proposed.outcome == 'success' && steps.proposed.outputs.development_changed == 'true'
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          base-ref: ${{ steps.comparison.outputs.base }}
+          head-ref: ${{ steps.comparison.outputs.head }}
+          allow-licenses: ${{ steps.proposed.outputs.development }}
+          fail-on-scopes: development, unknown
           vulnerability-check: false
           show-openssf-scorecard: false
