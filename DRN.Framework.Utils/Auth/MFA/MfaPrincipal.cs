@@ -147,6 +147,7 @@ public static class MfaPrincipal
     /// marker must differ from the completed marker; generic completed MFA alone is insufficient.
     /// The caller owns the provider's assurance mapping; no method name or passkey label is inferred.
     /// </remarks>
+    [SuppressMessage("SonarQube", "S3267", Justification = "The identity loop avoids an additional predicate delegate capturing assuranceClaim and trustedIssuer.")]
     public static bool IsPhishingResistant(ClaimsPrincipal? principal, AuthenticationClaimConfig config, string trustedIssuer,
         MfaClaimConfig assuranceClaim)
     {

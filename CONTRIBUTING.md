@@ -99,7 +99,7 @@ The [dependency policy](.github/dependency-policy.json) lists approved SPDX lice
 
 - All scopes use `allow-licenses`. Development and unknown scopes also accept `additional-development-and-unknown-licenses` (currently `MPL-2.0`). Runtime dependencies use only the base list. GitHub treats an omitted scope as runtime.
 - Other known licenses fail review. Missing license data does not block the check. Review those dependencies manually.
-- Pull requests fail if either policy is missing or invalid. The [review workflow](.github/workflows/dependency-validation.yml) checks runtime dependencies in parallel with development and unknown dependencies. Each group checks vulnerabilities and the base policy first. If the proposed allowlist differs, it checks the same dependency changes against that list too.
+- Pull requests fail if either policy is missing or invalid. The [review workflow](.github/workflows/dependency-validation.yml) checks vulnerabilities and the base policy for runtime dependencies first, then for development and unknown dependencies. It repeats license checks only for groups whose proposed allowlist differs.
 - Stable releases compare against the previous published stable release. Previews also consider earlier previews of the same version. The release gate skips failed or cancelled runs and requires a successful publish job for the exact tag and commit. If earlier eligible tags exist but none can be verified, validation stops.
 - The comparison does not recheck unchanged packages. Review existing dependencies when tightening the policy or bundling a development dependency into production code.
 
