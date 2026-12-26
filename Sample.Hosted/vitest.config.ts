@@ -8,6 +8,7 @@ export default defineConfig({
     tsconfig: './tsconfig.tests.json',
     resolve: { tsconfigPaths: true },
     test: {
+        isolate: true,
         include: [unitTestPattern],
         restoreMocks: true,
         unstubEnvs: true,

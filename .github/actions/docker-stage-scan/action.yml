@@ -168,7 +168,7 @@ runs:
     - name: Docker Scout (linux/amd64)
       id: docker-scout-amd64
       if: ${{ steps.container-build-digest.outcome == 'success' && steps.validate-image-digest.outcome == 'success' }}
-      uses: docker/scout-action@b265cd48f8a1451d2680815b3e8dc4ed65ee16e7 # v1.30.0
+      uses: ./artifacts/docker-scout-action
       with:
         command: cves
         image: registry://${{ inputs.registry }}/${{ inputs.image-repository-prefix }}/${{ inputs.image-repository-name }}@${{ steps.container-build-digest.outputs.digest }}
@@ -181,7 +181,7 @@ runs:
     - name: Docker Scout (linux/arm64)
       id: docker-scout-arm64
       if: ${{ always() && steps.container-build-digest.outcome == 'success' && steps.validate-image-digest.outcome == 'success' }}
-      uses: docker/scout-action@b265cd48f8a1451d2680815b3e8dc4ed65ee16e7 # v1.30.0
+      uses: ./artifacts/docker-scout-action
       with:
         command: cves
         image: registry://${{ inputs.registry }}/${{ inputs.image-repository-prefix }}/${{ inputs.image-repository-name }}@${{ steps.container-build-digest.outputs.digest }}
@@ -191,16 +191,23 @@ runs:
         only-severities: critical,high,medium,low
         exit-code: true
         ignore-base: false
+    # Require a report on success and preserve findings when Scout exits nonzero.
     - name: Upload Docker Scout SARIF result (linux/amd64)
       id: upload-container-sarif-amd64
-      if: ${{ always() && steps.docker-scout-amd64.outcome != 'skipped' }}
+      if: >-
+        always() && (steps.docker-scout-amd64.outcome == 'success' ||
+        (steps.docker-scout-amd64.outcome == 'failure' &&
+        hashFiles(format('sarif.{0}.linux-amd64.output.json', inputs.image-repository-name)) != ''))
       uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       with:
         sarif_file: sarif.${{ inputs.image-repository-name }}.linux-amd64.output.json
         category: docker-scout-${{ inputs.image-repository-name }}-linux-amd64
     - name: Upload Docker Scout SARIF result (linux/arm64)
       id: upload-container-sarif-arm64
-      if: ${{ always() && steps.docker-scout-arm64.outcome != 'skipped' }}
+      if: >-
+        always() && (steps.docker-scout-arm64.outcome == 'success' ||
+        (steps.docker-scout-arm64.outcome == 'failure' &&
+        hashFiles(format('sarif.{0}.linux-arm64.output.json', inputs.image-repository-name)) != ''))
       uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       with:
         sarif_file: sarif.${{ inputs.image-repository-name }}.linux-arm64.output.json
