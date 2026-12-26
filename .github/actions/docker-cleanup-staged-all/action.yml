@@ -81,15 +81,20 @@ runs:
         staged_tag="staged-${RELEASE_VERSION}-run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
         for repository in drn-project-sample drn-project-nexus; do
           echo "Cleaning up Docker Hub tag: ${IMAGE_REPOSITORY_PREFIX}/${repository}:${staged_tag}"
-          curl --fail-with-body --silent --show-error \
+          if ! status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
             --connect-timeout 10 \
             --max-time 30 \
             --retry 2 \
             --retry-delay 1 \
             --request DELETE \
             --header "Authorization: Bearer ${docker_hub_token}" \
-            "https://hub.docker.com/v2/namespaces/${IMAGE_REPOSITORY_PREFIX}/repositories/${repository}/tags/${staged_tag}" || \
+            "https://hub.docker.com/v2/namespaces/${IMAGE_REPOSITORY_PREFIX}/repositories/${repository}/tags/${staged_tag}")"; then
             echo "::warning::Failed to delete staged Docker Hub tag ${IMAGE_REPOSITORY_PREFIX}/${repository}:${staged_tag}"
+          elif [[ "$status" == 404 ]]; then
+            echo "No staged tag found for ${repository}:${staged_tag}"
+          elif [[ "$status" != 2?? ]]; then
+            echo "::warning::Docker Hub returned HTTP $status deleting ${IMAGE_REPOSITORY_PREFIX}/${repository}:${staged_tag}"
+          fi
         done
 
         unset docker_hub_token

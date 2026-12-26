@@ -54,6 +54,29 @@ outputs:
 runs:
   using: "composite"
   steps:
+    # Update the Scout commit, release URL and runner checksum together.
+    - name: Check out Docker Scout before staging images
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: docker/scout-action
+        ref: b265cd48f8a1451d2680815b3e8dc4ed65ee16e7 # v1.30.0
+        path: artifacts/docker-scout-action
+        persist-credentials: false
+    - name: Verify the Docker Scout binary for both target platforms
+      shell: bash
+      working-directory: artifacts/docker-scout-action
+      run: |
+        set -euo pipefail
+        [[ "$RUNNER_OS/$RUNNER_ARCH" == "Linux/X64" ]] || { echo "::error::Expected a Linux x64 Scout runner"; exit 1; }
+
+        # Scout uses its bundled runner binary before trying the anonymous release asset API.
+        binary=docker-scout-action_linux_amd64
+        sha256=70f409d601182a2b6062b12bfaef6cc654bea8df1bf153fe1428586e178c4092
+        mkdir dist
+        curl --fail --silent --show-error --location --proto '=https' \
+          --connect-timeout 10 --max-time 120 --retry 2 --retry-all-errors --retry-delay 3 \
+          --output "dist/$binary" "https://github.com/docker/scout-action/releases/download/v1.30.0/$binary"
+        printf '%s  %s\n' "$sha256" "dist/$binary" | sha256sum --check -
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       with:
