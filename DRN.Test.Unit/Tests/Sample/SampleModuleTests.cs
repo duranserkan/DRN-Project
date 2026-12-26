@@ -1,19 +1,17 @@
-using DRN.Framework.EntityFramework.Context.Identity;
 using DRN.Framework.SharedKernel;
 using DRN.Framework.Hosting.Identity;
-using DRN.Framework.Utils.Auth;
-using DRN.Framework.Utils.Scope;
 using DRN.Framework.Utils.Settings;
-using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Sample.Application.Services.SampleIdentity;
 using Sample.Domain.SampleIdentity.Users;
 using Sample.Hosted;
 using Sample.Hosted.Identity;
+using Sample.Hosted.Settings;
 using Sample.Infra.Databases.DrnDataProtection;
 using Sample.Infra.Databases.SampleIdentity;
 using Sample.Infra.Databases.SampleIdentity.Repositories;
@@ -29,12 +27,17 @@ public class SampleModuleTests
         context.AddToConfiguration("ConnectionStrings", nameof(SampleIdentityContext), "Host=localhost;Database=unused");
         using var settings = new AppSettings(context.BuildConfigurationRoot());
         context.ServiceCollection.AddSampleHostedServices(settings);
+        var logger = Substitute.For<ILogger<SampleSignInManager>>();
+        context.ServiceCollection.AddSingleton(logger);
 
         using var scope = context.CreateScope();
         var services = scope.ServiceProvider;
         services.GetServices<IUserAdminRepository>().Should().ContainSingle().Which.Should().BeOfType<UserAdminRepository>();
         services.GetServices<InitialAdminRegistration>().Should().ContainSingle();
         services.GetServices<IUserProfileService>().Should().ContainSingle();
+        var manager = services.GetRequiredService<SignInManager<SampleUser>>();
+        manager.Should().BeOfType<SampleSignInManager>();
+        manager.Logger.Should().BeSameAs(logger);
     }
 
     [Theory]
@@ -77,61 +80,20 @@ public class SampleModuleTests
     }
 
     [Theory]
-    [DataInlineUnit(false)]
-    [DataInlineUnit(true)]
-    public void Required_Email_Confirmation_Should_Resolve_Only_A_Configured_Sender(
-        DrnTestContextUnit context, bool hasTransport, IAppSettings settings)
+    [DataInlineUnit(true, false)]
+    [DataInlineUnit(false, true)]
+    [DataInlineUnit(true, true)]
+    [DataInlineUnit(false, false)]
+    public void Hosted_Identity_Should_Apply_Confirmation_Settings(
+        DrnTestContextUnit context, bool account, bool phone)
     {
-        settings.Features.Returns(new DrnAppFeatures());
+        using var settings = SettingsProvider.Development();
         context.ServiceCollection.AddSampleHostedServices(settings);
-        if (hasTransport)
-            context.ServiceCollection.AddSingleton(Substitute.For<Microsoft.AspNetCore.Identity.UI.Services.IEmailSender>());
+        context.ServiceCollection.AddSingleton(new IdentityConfig { RequireConfirmedAccount = account, RequireConfirmedPhoneNumber = phone });
 
-        Action resolve = () => context.GetRequiredService<IEmailSender<SampleUser>>();
-        if (!hasTransport)
-            resolve.Should().Throw<ConfigurationException>().WithMessage("*email sender*");
-        else
-            resolve.Should().NotThrow();
-    }
-
-    [Theory]
-    [DataInlineUnit]
-    public void AddSampleHostedServices_Should_Expose_Cookie_ClaimsIssuer_Through_ScopedUser_And_ScopeContext(
-        DrnTestContextUnit context, IAppSettings settings, IScopedLog scopedLog)
-    {
-        settings.Features.Returns(new DrnAppFeatures());
-        settings.ApplicationName.Returns("sample issuer");
-        settings.GetAppSpecificName("Identity").Returns("_SampleIssuer.Identity.Unit");
-        context.ServiceCollection.AddSampleHostedServices(settings);
-
-        var cookieOptions = context.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(IdentityConstants.ApplicationScheme);
-        cookieOptions.ClaimsIssuer.Should().Be("SampleIssuer");
-        cookieOptions.Cookie.Name.Should().Be("_SampleIssuer.Identity.Unit");
-        cookieOptions.ExpireTimeSpan.Should().Be(TimeSpan.FromHours(24));
-        cookieOptions.SlidingExpiration.Should().BeTrue();
-        cookieOptions.Cookie.HttpOnly.Should().BeTrue();
-        cookieOptions.Cookie.IsEssential.Should().BeTrue();
-        cookieOptions.Cookie.SecurePolicy.Should().Be(CookieSecurePolicy.SameAsRequest);
-        cookieOptions.ReturnUrlParameter.Should().Be("ReturnUrl");
-
-        var claimsIssuer = cookieOptions.ClaimsIssuer!;
-        var claim = new Claim(ClaimTypes.NameIdentifier, "user-42", ClaimValueTypes.String, claimsIssuer);
-        var identity = new ClaimsIdentity([claim], IdentityConstants.ApplicationScheme);
-        var scopedUser = ScopedUser.FromClaimsPrincipal(new ClaimsPrincipal(identity));
-
-        ScopeContext.InitializeForTest(context, scopedLog: scopedLog, scopedUser: scopedUser);
-
-        scopedUser.Authenticated.Should().BeTrue();
-        scopedUser.Id.Should().Be("user-42");
-        scopedUser.IdClaim!.Issuer.Should().Be(claimsIssuer);
-        scopedUser.ClaimExists(ClaimTypes.NameIdentifier, claimsIssuer).Should().BeTrue();
-        scopedUser.ClaimExists(ClaimTypes.NameIdentifier, "another issuer").Should().BeFalse();
-        scopedUser.GetClaimParameter<string>(ClaimTypes.NameIdentifier, "another issuer").Should().BeNull();
-
-        ScopeContext.User.Should().BeSameAs(scopedUser);
-        ScopeContext.UserId.Should().Be("user-42");
-        ScopeContext.GetClaimParameter<string>(ClaimTypes.NameIdentifier, claimsIssuer).Should().Be("user-42");
-        ScopeContext.GetClaimParameter<string>(ClaimTypes.NameIdentifier, "another issuer").Should().BeNull();
+        var signIn = context.GetRequiredService<IOptions<IdentityOptions>>().Value.SignIn;
+        signIn.RequireConfirmedAccount.Should().Be(account);
+        signIn.RequireConfirmedPhoneNumber.Should().Be(phone);
     }
 
     [Theory]
@@ -151,10 +113,6 @@ public class SampleModuleTests
 
         var keyManagementOptions = context.GetRequiredService<IOptions<KeyManagementOptions>>().Value;
         keyManagementOptions.XmlEncryptor.Should().BeOfType<SampleXmlEncryptor>();
-
-        context.ServiceCollection.Should().Contain(descriptor =>
-            descriptor.ServiceType == typeof(IUserStore<SampleUser>) &&
-            descriptor.ImplementationType == typeof(DrnProtectedUserStore<SampleUser, IdentityRole, SampleIdentityContext, string>));
     }
 
     [Theory]

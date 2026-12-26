@@ -9,8 +9,6 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
-using Sample.Hosted.Controllers.User;
-using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 
@@ -26,10 +24,10 @@ public partial class IdentityControllersUnitTests
     {
         using var users = CreateUserManager();
         var store = ConfigureFactorAttempts(users);
-        var user = new SampleUser();
+        var user = new IdentityUser();
         store.ExecuteAttemptAsync(user, Arg.Any<Func<Task<bool>>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.Arg<Func<Task<bool>>>()());
-        var provider = new DrnAuthenticatorTokenProvider<SampleUser>(store, TimeProvider.System);
+        var provider = new DrnAuthenticatorTokenProvider<IdentityUser>(store, TimeProvider.System);
 
         (await provider.ValidateAsync("TwoFactor", code, users, user)).Should().BeFalse();
 
@@ -45,11 +43,11 @@ public partial class IdentityControllersUnitTests
     {
         using var users = CreateUserManager();
         var (controller, user, _) = CreateMfaController(services, users);
-        var store = (IIdentityAttemptStore<SampleUser>)services.GetRequiredService<IUserStore<SampleUser>>();
+        var store = (IIdentityAttemptStore<IdentityUser>)services.GetRequiredService<IUserStore<IdentityUser>>();
         if (differentStore)
         {
-            var other = Substitute.For<IIdentityAttemptStore<SampleUser>>();
-            users.ServiceProvider.GetService(typeof(IUserStore<SampleUser>)).Returns(other);
+            var other = Substitute.For<IIdentityAttemptStore<IdentityUser>>();
+            users.ServiceProvider.GetService(typeof(IUserStore<IdentityUser>)).Returns(other);
         }
         else
             store.IsAttemptActive.Returns(true);
@@ -92,8 +90,8 @@ public partial class IdentityControllersUnitTests
     public async Task Enrolled_Mutations_Should_Reject_Missing_Or_Failed_Proof_Before_Any_Factor_Write(
         DrnTestContextUnit services, string operation, string? proof, int attempts)
     {
-        var store = Substitute.For<IStagedIdentityStore<SampleUser>, IIdentityAttemptStore<SampleUser>>();
-        using var users = CreateUserManagerWithStore(store);
+        var store = Substitute.For<IStagedIdentityStore<IdentityUser>, IIdentityAttemptStore<IdentityUser>>();
+        using var users = IdentityManagerSubstitutes.CreateUserManager(store);
         var (controller, user, _) = CreateMfaController(services, users);
         users.GetTwoFactorEnabledAsync(user).Returns(true);
         var request = new TwoFactorRequest
@@ -120,8 +118,8 @@ public partial class IdentityControllersUnitTests
     public async Task TwoFactorAuth_Should_Disable_Clear_Codes_And_Reset_Key_Through_UserManager(
         DrnTestContextUnit services, bool resetSharedKey)
     {
-        var store = Substitute.For<IStagedIdentityStore<SampleUser>, IIdentityAttemptStore<SampleUser>>();
-        using var users = CreateUserManagerWithStore(store);
+        var store = Substitute.For<IStagedIdentityStore<IdentityUser>, IIdentityAttemptStore<IdentityUser>>();
+        using var users = IdentityManagerSubstitutes.CreateUserManager(store);
         var (controller, user, signInManager) = CreateMfaController(services, users);
         using var settings = SettingsProvider.Development();
         var log = new ScopedLog(settings);
@@ -176,8 +174,8 @@ public partial class IdentityControllersUnitTests
 
         var problem = result.Should().BeOfType<ValidationProblem>().Which.ProblemDetails;
         problem.Errors.Should().ContainKey(rejectRecoveryReset ? "RequiresEnrollment" : "AtomicRemovalUnavailable");
-        await users.DidNotReceive().SetTwoFactorEnabledAsync(Arg.Any<SampleUser>(), Arg.Any<bool>());
-        await users.DidNotReceive().GenerateNewTwoFactorRecoveryCodesAsync(Arg.Any<SampleUser>(), Arg.Any<int>());
+        await users.DidNotReceive().SetTwoFactorEnabledAsync(Arg.Any<IdentityUser>(), Arg.Any<bool>());
+        await users.DidNotReceive().GenerateNewTwoFactorRecoveryCodesAsync(Arg.Any<IdentityUser>(), Arg.Any<int>());
         await users.DidNotReceive().ResetAuthenticatorKeyAsync(user);
         await users.DidNotReceive().GetAuthenticatorKeyAsync(user);
         await signInManager.DidNotReceive().SignOutAsync();
@@ -194,12 +192,12 @@ public partial class IdentityControllersUnitTests
         DrnTestContextUnit services, bool hasStoreInDi)
     {
         var store = hasStoreInDi
-            ? Substitute.For<IIdentityAttemptStore<SampleUser>, IStagedIdentityStore<SampleUser>>()
-            : Substitute.For<IIdentityAttemptStore<SampleUser>, IUserAuthenticatorKeyStore<SampleUser>, IUserTwoFactorRecoveryCodeStore<SampleUser>>();
-        using var users = CreateUserManagerWithStore(store);
+            ? Substitute.For<IIdentityAttemptStore<IdentityUser>, IStagedIdentityStore<IdentityUser>>()
+            : Substitute.For<IIdentityAttemptStore<IdentityUser>, IUserAuthenticatorKeyStore<IdentityUser>, IUserTwoFactorRecoveryCodeStore<IdentityUser>>();
+        using var users = IdentityManagerSubstitutes.CreateUserManager(store);
         if (hasStoreInDi)
         {
-            var staged = (IStagedIdentityStore<SampleUser>)store;
+            var staged = (IStagedIdentityStore<IdentityUser>)store;
             var (controller, user, signInManager) = CreateMfaController(services, users);
             users.GetTwoFactorEnabledAsync(user).Returns(true);
             users.GenerateNewAuthenticatorKey().Returns("STAGEDKEY123");
@@ -212,7 +210,7 @@ public partial class IdentityControllersUnitTests
             Received.InOrder(() =>
             {
                 _ = staged.SetAuthenticatorKeyAsync(user, "STAGEDKEY123", Arg.Any<CancellationToken>());
-                _ = ((IUserTwoFactorRecoveryCodeStore<SampleUser>)store).ReplaceCodesAsync(user, Arg.Is<IEnumerable<string>>(c => !c.Any()), Arg.Any<CancellationToken>());
+                _ = ((IUserTwoFactorRecoveryCodeStore<IdentityUser>)store).ReplaceCodesAsync(user, Arg.Is<IEnumerable<string>>(c => !c.Any()), Arg.Any<CancellationToken>());
                 _ = users.SetTwoFactorEnabledAsync(user, false);
             });
             await users.DidNotReceive().ResetAuthenticatorKeyAsync(user);
@@ -230,7 +228,7 @@ public partial class IdentityControllersUnitTests
         fallbackResult.Should().BeOfType<ValidationProblem>().Which.ProblemDetails.Errors.Should().ContainKey("AtomicRemovalUnavailable");
         await users.DidNotReceive().ResetAuthenticatorKeyAsync(fallbackUser);
         await users.DidNotReceive().GenerateNewTwoFactorRecoveryCodesAsync(fallbackUser, 0);
-        await users.DidNotReceive().SetTwoFactorEnabledAsync(Arg.Any<SampleUser>(), Arg.Any<bool>());
+        await users.DidNotReceive().SetTwoFactorEnabledAsync(Arg.Any<IdentityUser>(), Arg.Any<bool>());
         await fallbackSignInManager.DidNotReceive().SignOutAsync();
     }
 
@@ -242,9 +240,9 @@ public partial class IdentityControllersUnitTests
     {
         using var users = CreateUserManager();
         var (original, user, _) = CreateMfaController(services, users);
-        var store = services.GetRequiredService<IUserStore<SampleUser>>();
-        store.Should().BeAssignableTo<IIdentityAttemptStore<SampleUser>>();
-        store.Should().NotBeAssignableTo<IStagedIdentityStore<SampleUser>>();
+        var store = services.GetRequiredService<IUserStore<IdentityUser>>();
+        store.Should().BeAssignableTo<IIdentityAttemptStore<IdentityUser>>();
+        store.Should().NotBeAssignableTo<IStagedIdentityStore<IdentityUser>>();
         var controller = new CustomRemovalController { ControllerContext = original.ControllerContext };
         users.GetTwoFactorEnabledAsync(user).Returns(_ => !controller.Removed);
         users.VerifyTwoFactorTokenAsync(user, users.Options.Tokens.AuthenticatorTokenProvider, "123456").Returns(true);
@@ -268,11 +266,11 @@ public partial class IdentityControllersUnitTests
         await users.DidNotReceive().ResetAuthenticatorKeyAsync(user);
     }
 
-    private sealed class CustomRemovalController : SampleIdentityManagementController
+    private sealed class CustomRemovalController : ManagementProbeController
     {
         internal bool Removed { get; private set; }
 
-        protected override Task<IdentityResult> DisableTwoFactorAsync(UserManager<SampleUser> userManager, SampleUser user)
+        protected override Task<IdentityResult> DisableTwoFactorAsync(UserManager<IdentityUser> userManager, IdentityUser user)
         {
             Removed = true;
             return Task.FromResult(IdentityResult.Success);
@@ -326,7 +324,8 @@ public partial class IdentityControllersUnitTests
         DrnTestContextUnit services, bool hasCookieSession, bool matchingCookieUser, bool wasEnabled,
         bool bearerSucceededWithAppType, bool cookieSelected, bool expectedSignOut)
     {
-        using var users = CreateUserManagerWithStore(Substitute.For<IStagedIdentityStore<SampleUser>, IIdentityAttemptStore<SampleUser>>());
+        using var users = IdentityManagerSubstitutes.CreateUserManager(
+            Substitute.For<IStagedIdentityStore<IdentityUser>, IIdentityAttemptStore<IdentityUser>>());
         var authService = Substitute.For<IAuthenticationService>();
         services.ServiceCollection.AddLogging();
         services.ServiceCollection.AddDataProtection().UseEphemeralDataProtectionProvider();
@@ -592,7 +591,7 @@ public partial class IdentityControllersUnitTests
         var response = result.Should().BeOfType<Ok<TwoFactorResponse>>().Which.Value!;
         response.IsTwoFactorEnabled.Should().BeTrue();
         response.RecoveryCodesLeft.Should().Be(5);
-        await users.DidNotReceive().SetTwoFactorEnabledAsync(Arg.Any<SampleUser>(), Arg.Any<bool>());
+        await users.DidNotReceive().SetTwoFactorEnabledAsync(Arg.Any<IdentityUser>(), Arg.Any<bool>());
         log.Event.Should().BeNull();
     }
 
@@ -675,15 +674,15 @@ public partial class IdentityControllersUnitTests
         await authService.DidNotReceiveWithAnyArgs().SignInAsync(default!, default, default!, default);
     }
 
-    private readonly record struct ResetSetupContext(SampleIdentityManagementController Controller, SampleUser User, UserManager<SampleUser> Users,
-        IStagedIdentityStore<SampleUser> Store, SignInManager<SampleUser> SignInManager,
+    private readonly record struct ResetSetupContext(ManagementProbeController Controller, IdentityUser User, UserManager<IdentityUser> Users,
+        IStagedIdentityStore<IdentityUser> Store, SignInManager<IdentityUser> SignInManager,
         [property: Sensitive, IgnoreLog] IAuthenticationService AuthService,
         AuthenticationProperties Properties);
 
     private static ResetSetupContext CreateResetSetupContext(DrnTestContextUnit services, bool mandatorySetup, string? scenario = null)
     {
-        var store = Substitute.For<IStagedIdentityStore<SampleUser>, IIdentityAttemptStore<SampleUser>>();
-        var users = CreateUserManagerWithStore(store);
+        var store = Substitute.For<IStagedIdentityStore<IdentityUser>, IIdentityAttemptStore<IdentityUser>>();
+        var users = IdentityManagerSubstitutes.CreateUserManager(store);
         var authService = Substitute.For<IAuthenticationService>();
         services.ServiceCollection.AddSingleton(authService);
         var (controller, user, signInManager) = CreateMfaController(services, users, IdentityConstants.ApplicationScheme, enforceMfa: mandatorySetup);
@@ -715,7 +714,7 @@ public partial class IdentityControllersUnitTests
         users.SetTwoFactorEnabledAsync(user, false).Returns(IdentityResult.Success);
         users.GenerateNewAuthenticatorKey().Returns("NEWKEY123456");
         users.GetAuthenticatorKeyAsync(user).Returns("NEWKEY123456");
-        signInManager.ValidateSecurityStampAsync(cookiePrincipal).Returns(scenario == "stale-stamp" ? (SampleUser?)null : user);
+        signInManager.ValidateSecurityStampAsync(cookiePrincipal).Returns(scenario == "stale-stamp" ? (IdentityUser?)null : user);
         return new(controller, user, users, store, signInManager, authService, properties);
     }
 }

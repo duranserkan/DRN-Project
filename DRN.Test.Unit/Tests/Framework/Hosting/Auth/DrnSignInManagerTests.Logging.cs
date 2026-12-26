@@ -13,9 +13,6 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NSubstitute.Extensions;
-using Sample.Domain.SampleIdentity.Users;
-using Sample.Hosted.Identity;
-using Sample.Hosted.Settings;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.Auth;
 
@@ -50,27 +47,6 @@ public partial class DrnSignInManagerTests
     }
 
     [Fact]
-    public void Sample_SignIn_Events_Should_Use_The_Sample_Logger_Category()
-    {
-        var logger = Substitute.For<ILogger<SampleSignInManager>>();
-        var services = new ServiceCollection().AddLogging().AddSingleton(logger);
-        services.AddDataProtection().UseEphemeralDataProtectionProvider();
-        services.AddSingleton<IUserStore<SampleUser>>(Substitute.For<IUserEmailStore<SampleUser>>());
-        services.AddSingleton(Substitute.For<IUserAdminRepository>());
-        services.AddSingleton(new IdentityConfig());
-        services.AddDrnIdentityApiEndpoints<SampleUser, SampleSignInManager>();
-        using var provider = services.BuildServiceProvider();
-        using var scope = provider.CreateScope();
-        var manager = scope.ServiceProvider.GetRequiredService<SignInManager<SampleUser>>();
-        var eventId = new EventId(17, "SignInProbe");
-        Func<string, Exception?, string> formatter = (state, _) => state;
-
-        manager.Logger.Log(LogLevel.Information, eventId, "sign-in", null, formatter);
-
-        logger.Received(1).Log(LogLevel.Information, eventId, "sign-in", null, formatter);
-    }
-
-    [Fact]
     public void Drn_Identity_Registration_Should_Keep_Host_Manager_Factories_And_Register_Event_Capture_Idempotently()
     {
         var services = new ServiceCollection();
@@ -95,11 +71,11 @@ public partial class DrnSignInManagerTests
     }
 
     [Theory]
-    [DataInlineUnit("Microsoft.AspNetCore.Identity.UserManager<SampleUser>", "IdentityUserEvents")]
+    [DataInlineUnit("Microsoft.AspNetCore.Identity.UserManager<IdentityUser>", "IdentityUserEvents")]
     [DataInlineUnit("Microsoft.AspNetCore.Identity.RoleManager`1", "IdentityRoleEvents")]
     [DataInlineUnit("DRN.Framework.Hosting.Identity.DrnSignInManager<IdentityUser>", "IdentitySignInEvents")]
-    [DataInlineUnit("Sample.Hosted.Identity.SampleSignInManager", "IdentitySignInEvents")]
-    [DataInlineUnit("Sample.Hosted.Controllers.HomeController", null)]
+    [DataInlineUnit("Example.Identity.CustomSignInManager", "IdentitySignInEvents")]
+    [DataInlineUnit("Example.Controllers.HomeController", null)]
     [DataInlineUnit("", null)]
     public void IdentityScopedLoggerProvider_Should_Route_Only_Identity_Manager_Categories(string category, string? expectedList)
     {

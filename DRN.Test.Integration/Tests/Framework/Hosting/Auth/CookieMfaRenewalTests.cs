@@ -1,5 +1,4 @@
 using System.Security.Claims;
-using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Auth;
@@ -90,7 +89,7 @@ public class CookieMfaRenewalTests
         signInManager.Context = httpContext;
         if (explicitRefresh)
         {
-            httpContext.Request.Headers.Cookie = PageTestHelper.CookieHeader(cookieOptions, ticket);
+            httpContext.Request.Headers.Cookie = IdentityTicket.CookieHeader(cookieOptions, ticket);
             await signInManager.RefreshSignInAsync(user);
             if (rotateStamp)
             {

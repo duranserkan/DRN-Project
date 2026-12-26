@@ -968,6 +968,58 @@ For context-assisted lookup, the test-local directory is derived from the test t
 
 Copy fixture files to output as shown in the [project example](#example-test-project-csproj-file). These are selected-directory lookups, not a recursive search through parent folders.
 
+### IdentityManagerSubstitutes
+
+Use these factories for unit tests of code that calls ASP.NET Core Identity managers. Configure the expected results explicitly.
+
+```csharp
+using Microsoft.AspNetCore.Identity;
+using NSubstitute;
+using static DRN.Framework.Testing.Providers.IdentityManagerSubstitutes;
+
+using var users = CreateUserManager<IdentityUser>();
+var signIn = CreateSignInManager(users);
+var user = new IdentityUser();
+signIn.CanSignInAsync(user).Returns(false);
+```
+
+Each call to `CreateUserManager<TUser>()` creates a fresh store substitute and options. Pass `store` or `options` to supply your own. Its service provider resolves only the store. The sign-in manager uses separate default options.
+
+When Identity options reference registered token providers, use `CreateUserManagerFromServices<TUser>(scope.ServiceProvider)`. Identity resolves these providers during construction. Register the test store and Identity services together and keep the scope alive until you dispose the manager. Use a hosted test for real authentication or persistence.
+
+### IdentityTicket
+
+Use `IdentityTicket.CookieHeader` for client-side application tickets. The configured cookie manager handles naming and chunking. The default request uses HTTPS at the application root. Match the target request with `pathBase` and `scheme` when testing a forwarded prefix or HTTP. For example, use `IdentityTicket.CookieHeader(options, ticket, pathBase: "/gateway", scheme: "http")`.
+
+The helper preserves a valid session start in the ticket properties. Otherwise it records the issue time or the configured clock before protecting the ticket. If `SessionStore` is configured, the helper throws `ConfigurationException`. Use `SignInAsync` to issue a server-backed session. Treat the header as a credential and keep it out of logs.
+
+```csharp
+using DRN.Framework.Testing.Providers;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+
+var options = application.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>()
+    .Get(IdentityConstants.ApplicationScheme);
+request.Headers.Add("Cookie", IdentityTicket.CookieHeader(options, ticket));
+```
+
+### IdentityMailWorker
+
+Call `IdentityMailWorker.StopAndDrainAsync` after the final request that queues Identity mail. It permanently closes the queue and waits for the started worker to finish. Other hosted services keep running.
+
+```csharp
+using DRN.Framework.Testing.Providers;
+using Xunit;
+
+await IdentityMailWorker.StopAndDrainAsync(application.Services, TestContext.Current.CancellationToken);
+```
+
+Verify successful delivery separately. A sender that exceeds the delivery timeout can still be running when the worker stops. In timeout tests, wait for the sender to finish before asserting final message counts or disposing its dependencies.
+
+An already canceled token leaves the queue open. Cancellation during shutdown can interrupt delivery and leaves the queue closed.
+
 ### SettingsProvider
 
 `SettingsProvider.Development()` creates disposable settings with Environment `Development`, AppId `0`, and AppInstanceId `0`, without a settings file. `Development<TApp>()` uses `TApp.AppId`, where `TApp : IAppId`.

@@ -14,7 +14,6 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Options;
-using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 using IdentitySignInResult = Microsoft.AspNetCore.Identity.SignInResult;
 using static DRN.Test.Unit.Tests.Framework.Hosting.Identity.IdentityUnitTestSupport;
 
@@ -41,7 +40,7 @@ public class IdentityPageModelExtensionsTests
         var clock = new TestTimeProvider(now);
         using var users = CreateUserManager();
         var signIn = CreateSignInManager(users);
-        var user = new SampleUser { Id = "u1" };
+        var user = new IdentityUser { Id = "u1" };
 
         AuthenticationProperties? setupProps = null;
         AuthenticationProperties? challengeProps = null;
@@ -75,7 +74,7 @@ public class IdentityPageModelExtensionsTests
         services.AddDataProtection().UseEphemeralDataProtectionProvider();
         await using var provider = services.BuildServiceProvider();
         manager.Context = new DefaultHttpContext { RequestServices = provider };
-        var user = new SampleUser();
+        var user = new IdentityUser();
 
         foreach (var scheme in new[] { IdentityConstants.BearerScheme, IdentityConstants.ApplicationScheme })
         {
@@ -113,7 +112,7 @@ public class IdentityPageModelExtensionsTests
     {
         using var users = CreateUserManager();
         var signIn = CreateSignInManager(users);
-        var user = new SampleUser { Id = "u1" };
+        var user = new IdentityUser { Id = "u1" };
         var pageOptions = new DrnPageOptions();
         pageOptions.MfaRedirection.DiscoveredRoutes = new MfaPageRoutes { SetupPageName = discoveredSetup };
         if (explicitUrl != null)
@@ -142,7 +141,7 @@ public class IdentityPageModelExtensionsTests
         ScopeContext.InitializeForTest(context);
         using var users = CreateUserManager();
         var signIn = CreateSignInManager(users);
-        var user = new SampleUser { Id = "u1" };
+        var user = new IdentityUser { Id = "u1" };
         var pageOptions = new DrnPageOptions();
         if (explicitUrl != null)
         {
@@ -178,7 +177,7 @@ public class IdentityPageModelExtensionsTests
             PageContext = new PageContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
         };
 
-        var result = await page.RedirectToMfaChallengeAsync(CreateSignInManager(users), new SampleUser { Id = "u1" },
+        var result = await page.RedirectToMfaChallengeAsync(CreateSignInManager(users), new IdentityUser { Id = "u1" },
             TimeProvider.System, pageName, returnUrl, rememberMe);
 
         var redirect = result.Should().BeOfType<RedirectToPageResult>().Which;
@@ -196,7 +195,7 @@ public class IdentityPageModelExtensionsTests
     {
         using var users = CreateUserManager();
         var signIn = CreateSignInManager(users);
-        var user = new SampleUser { Id = "u1" };
+        var user = new IdentityUser { Id = "u1" };
         var pageOptions = new DrnPageOptions();
         pageOptions.MfaRedirection.MfaLoginUrl = "~/verify?step=2&returnURL=old&REMEMBERme=false&%52eturnUrl=old&step=x%20y#code";
         using var services = new ServiceCollection().AddSingleton(Options.Create(pageOptions)).BuildServiceProvider();
@@ -217,7 +216,7 @@ public class IdentityPageModelExtensionsTests
     {
         using var users = CreateUserManager();
         var signIn = CreateSignInManager(users);
-        var user = new SampleUser { Id = "u1" };
+        var user = new IdentityUser { Id = "u1" };
         users.FindByEmailAsync("u@example.test").Returns(user);
         signIn.CanSignInAsync(user).Returns(true);
         users.GetTwoFactorEnabledAsync(user).Returns(enrolled);
@@ -248,7 +247,7 @@ public class IdentityPageModelExtensionsTests
 
         using var users = CreateUserManager();
         var signIn = CreateSignInManager(users);
-        var user = new SampleUser { Id = "u1", Email = "u@example.test" };
+        var user = new IdentityUser { Id = "u1", Email = "u@example.test" };
         users.FindByEmailAsync("u@example.test").Returns(user);
         signIn.CanSignInAsync(user).Returns(true);
         users.GetTwoFactorEnabledAsync(user).Returns(false);
@@ -297,25 +296,25 @@ public class IdentityPageModelExtensionsTests
     private sealed class ProbePageModel : PageModel;
 
     private sealed class MinimalLoginPage(
-        SignInManager<SampleUser> signInManager,
+        SignInManager<IdentityUser> signInManager,
         IOptions<AuthorizationOptions> authorizationOptions,
         TimeProvider timeProvider,
         AuthenticationClaimConfig claimConfig)
-        : LoginPageModel<SampleUser>(signInManager, authorizationOptions, timeProvider, claimConfig)
+        : LoginPageModel<IdentityUser>(signInManager, authorizationOptions, timeProvider, claimConfig)
     {
         protected override string HomePageName => "/Home";
     }
 
-    private sealed class MinimalLoginWith2FaPage(SignInManager<SampleUser> signInManager)
-        : LoginWith2FaPageModel<SampleUser>(signInManager)
+    private sealed class MinimalLoginWith2FaPage(SignInManager<IdentityUser> signInManager)
+        : LoginWith2FaPageModel<IdentityUser>(signInManager)
     {
         protected override string LockoutPageName => "/Lockout";
         protected override string HomePageName => "/Home";
     }
 
     private sealed class MinimalEnableAuthenticatorPage(
-        SignInManager<SampleUser> signInManager,
+        SignInManager<IdentityUser> signInManager,
         IOptions<AuthorizationOptions> authorization,
         AuthenticationClaimConfig claims)
-        : EnableAuthenticatorPageModel<SampleUser>(signInManager, authorization, claims);
+        : EnableAuthenticatorPageModel<IdentityUser>(signInManager, authorization, claims);
 }

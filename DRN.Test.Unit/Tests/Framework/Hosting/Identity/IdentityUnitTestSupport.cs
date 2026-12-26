@@ -3,63 +3,55 @@ using DRN.Framework.Utils.Auth;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 
 internal static class IdentityUnitTestSupport
 {
-    internal static IIdentityAttemptStore<SampleUser> ConfigureFactorAttempts(UserManager<SampleUser> users)
+    internal static async Task RunMailWorkerAsync(IServiceProvider services)
     {
-        var store = (IIdentityAttemptStore<SampleUser>)users.ServiceProvider.GetRequiredService<IUserStore<SampleUser>>();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        await IdentityMailWorker.GetWorker(services).StartAsync(deadline.Token);
+        await IdentityMailWorker.StopAndDrainAsync(services, deadline.Token);
+    }
+
+    internal static IIdentityAttemptStore<IdentityUser> ConfigureFactorAttempts(UserManager<IdentityUser> users)
+    {
+        var store = (IIdentityAttemptStore<IdentityUser>)users.ServiceProvider.GetRequiredService<IUserStore<IdentityUser>>();
         var active = false;
         store.IsAttemptActive.Returns(_ => active);
-        store.ExecuteAttemptAsync(Arg.Any<SampleUser>(), Arg.Any<Func<Task<FactorChangeResult>>>(), Arg.Any<CancellationToken>())
+        store.ExecuteAttemptAsync(Arg.Any<IdentityUser>(), Arg.Any<Func<Task<FactorChangeResult>>>(), Arg.Any<CancellationToken>())
             .Returns(async call =>
             {
                 active = true;
                 try { return await call.Arg<Func<Task<FactorChangeResult>>>()(); }
                 finally { active = false; }
             });
-        store.ExecuteAttemptAsync(Arg.Any<SampleUser>(), Arg.Any<Func<Task<AuthenticatorProvision>>>(), Arg.Any<CancellationToken>())
+        store.ExecuteAttemptAsync(Arg.Any<IdentityUser>(), Arg.Any<Func<Task<AuthenticatorProvision>>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.Arg<Func<Task<AuthenticatorProvision>>>()());
         users.SupportsUserLockout.Returns(true);
-        users.GetLockoutEnabledAsync(Arg.Any<SampleUser>()).Returns(true);
-        users.AccessFailedAsync(Arg.Any<SampleUser>()).Returns(IdentityResult.Success);
-        users.ResetAccessFailedCountAsync(Arg.Any<SampleUser>()).Returns(IdentityResult.Success);
+        users.GetLockoutEnabledAsync(Arg.Any<IdentityUser>()).Returns(true);
+        users.AccessFailedAsync(Arg.Any<IdentityUser>()).Returns(IdentityResult.Success);
+        users.ResetAccessFailedCountAsync(Arg.Any<IdentityUser>()).Returns(IdentityResult.Success);
         return store;
     }
 
-    internal static UserManager<SampleUser> CreateUserManager(IdentityOptions? options = null,
-        params IPasswordValidator<SampleUser>[] passwordValidators) =>
-        CreateUserManagerWithStore(Substitute.For<IIdentityAttemptStore<SampleUser>>(), options, passwordValidators);
+    internal static UserManager<IdentityUser> CreateUserManager(IdentityOptions? options = null) =>
+        IdentityManagerSubstitutes.CreateUserManager(Substitute.For<IIdentityAttemptStore<IdentityUser>>(), options);
 
-    internal static UserManager<SampleUser> CreateUserManagerWithStore(IUserStore<SampleUser> store, IdentityOptions? options = null,
-        params IPasswordValidator<SampleUser>[] passwordValidators)
-    {
-        var services = Substitute.For<IServiceProvider>();
-        services.GetService(typeof(IUserStore<SampleUser>)).Returns(store);
-        return Substitute.For<UserManager<SampleUser>>(store, Options.Create(options ?? new IdentityOptions()), new PasswordHasher<SampleUser>(),
-            Array.Empty<IUserValidator<SampleUser>>(), passwordValidators, new UpperInvariantLookupNormalizer(), new IdentityErrorDescriber(),
-            services, NullLogger<UserManager<SampleUser>>.Instance);
-    }
-
-    internal static SignInManager<SampleUser> CreateSignInManager(UserManager<SampleUser> users)
+    internal static SignInManager<IdentityUser> CreateSignInManager(UserManager<IdentityUser> users)
     {
         users.Options.Tokens.ProviderMap[users.Options.Tokens.AuthenticatorTokenProvider] =
-            new TokenProviderDescriptor(typeof(DrnAuthenticatorTokenProvider<SampleUser>));
-        return Substitute.For<SignInManager<SampleUser>>(
-            users, Substitute.For<IHttpContextAccessor>(), Substitute.For<IUserClaimsPrincipalFactory<SampleUser>>(),
-            Options.Create(new IdentityOptions()), NullLogger<SignInManager<SampleUser>>.Instance,
-            Substitute.For<IAuthenticationSchemeProvider>(), Substitute.For<IUserConfirmation<SampleUser>>());
+            new TokenProviderDescriptor(typeof(DrnAuthenticatorTokenProvider<IdentityUser>));
+        return IdentityManagerSubstitutes.CreateSignInManager(users);
     }
 
     internal static TestDrnSignInManager CreateTestDrnSignInManager(
-        UserManager<SampleUser> users,
+        UserManager<IdentityUser> users,
         HttpContext httpContext,
-        ILogger<DrnSignInManager<SampleUser>> logger,
+        ILogger<DrnSignInManager<IdentityUser>> logger,
         IdentityOptions? identityOptions = null,
         AuthenticationClaimConfig? claims = null)
     {
@@ -68,11 +60,11 @@ internal static class IdentityUnitTestSupport
         return new TestDrnSignInManager(
             users,
             accessor,
-            Substitute.For<IUserClaimsPrincipalFactory<SampleUser>>(),
+            Substitute.For<IUserClaimsPrincipalFactory<IdentityUser>>(),
             Options.Create(identityOptions ?? new IdentityOptions()),
             logger,
             Substitute.For<IAuthenticationSchemeProvider>(),
-            Substitute.For<IUserConfirmation<SampleUser>>(),
+            Substitute.For<IUserConfirmation<IdentityUser>>(),
             claims ?? AuthenticationClaimConfig.Default)
         {
             Context = httpContext
@@ -85,20 +77,20 @@ internal static class IdentityUnitTestSupport
             Equals(call.GetArguments()[1], eventId));
 
     internal sealed class TestDrnSignInManager(
-        UserManager<SampleUser> users,
+        UserManager<IdentityUser> users,
         IHttpContextAccessor accessor,
-        IUserClaimsPrincipalFactory<SampleUser> factory,
+        IUserClaimsPrincipalFactory<IdentityUser> factory,
         IOptions<IdentityOptions> options,
-        ILogger<DrnSignInManager<SampleUser>> logger,
+        ILogger<DrnSignInManager<IdentityUser>> logger,
         IAuthenticationSchemeProvider schemes,
-        IUserConfirmation<SampleUser> confirmation,
+        IUserConfirmation<IdentityUser> confirmation,
         AuthenticationClaimConfig claims)
-        : DrnSignInManager<SampleUser>(users, accessor, factory, options, logger, schemes, confirmation, claims)
+        : DrnSignInManager<IdentityUser>(users, accessor, factory, options, logger, schemes, confirmation, claims)
     {
         internal bool SimulateSingleFactorSuccess { get; set; }
         internal bool SimulateTwoFactorLockedOut { get; set; }
 
-        public override Task<SignInResult> PasswordSignInAsync(SampleUser user, string password, bool isPersistent, bool lockoutOnFailure) =>
+        public override Task<SignInResult> PasswordSignInAsync(IdentityUser user, string password, bool isPersistent, bool lockoutOnFailure) =>
             SimulateSingleFactorSuccess
                 ? Task.FromResult(SignInResult.Success)
                 : base.PasswordSignInAsync(user, password, isPersistent, lockoutOnFailure);

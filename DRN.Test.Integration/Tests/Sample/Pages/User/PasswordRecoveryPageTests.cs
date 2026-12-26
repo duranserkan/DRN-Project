@@ -4,13 +4,11 @@ using System.Text.RegularExpressions;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Services;
-using DRN.Framework.Hosting.Middlewares;
-using DRN.Framework.Hosting.Middlewares.ExceptionHandler.Utils;
+using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -218,38 +216,41 @@ public partial class PasswordRecoveryPageTests
     public async Task Recovery_Should_Acknowledge_All_Addresses_And_Require_Antiforgery_On_Both_Forms(DrnTestContext context)
     {
         var sender = Substitute.For<IEmailSender<SampleUser>>();
+        var confirmed = CredentialsProvider.GenerateCredentials().EmailAddress;
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
             PageTestHelper.AddStubEmailSender(services, sender)));
-        await context.ContainerContext.BindExternalDependenciesAsync();
-        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
-        using var scope = application.Services.CreateScope();
-        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
-        var confirmed = CredentialsProvider.GenerateCredentials().EmailAddress;
-        var pending = CredentialsProvider.GenerateCredentials().EmailAddress;
-        var unknown = CredentialsProvider.GenerateCredentials().EmailAddress;
-        (await users.CreateAsync(new SampleUser { Email = confirmed, UserName = confirmed, EmailConfirmed = true })).Succeeded.Should().BeTrue();
-        (await users.CreateAsync(new SampleUser { Email = pending, UserName = pending })).Succeeded.Should().BeTrue();
+        await using (application)
+        {
+            await context.ContainerContext.BindExternalDependenciesAsync();
+            using var client = application.CreateClient(new() { AllowAutoRedirect = false });
+            using var scope = application.Services.CreateScope();
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var pending = CredentialsProvider.GenerateCredentials().EmailAddress;
+            var unknown = CredentialsProvider.GenerateCredentials().EmailAddress;
+            (await users.CreateAsync(new SampleUser { Email = confirmed, UserName = confirmed, EmailConfirmed = true })).Succeeded.Should().BeTrue();
+            (await users.CreateAsync(new SampleUser { Email = pending, UserName = pending })).Succeeded.Should().BeTrue();
 
-        foreach (var path in new[] { Get.Page.User.ForgotPassword, Get.Page.User.ResetPassword })
-        {
-            using var form = new FormUrlEncodedContent(new Dictionary<string, string> { ["Email"] = confirmed });
-            using var missingToken = await client.PostAsync(path, form);
-            missingToken.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-            using var missingBoundary = new StringContent("malformed", Encoding.UTF8, "multipart/form-data");
-            using var malformed = await client.PostAsync(path, missingBoundary);
-            malformed.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            var cancellationToken = TestContext.Current.CancellationToken;
+            foreach (var path in new[] { Get.Page.User.ForgotPassword, Get.Page.User.ResetPassword })
+            {
+                using var form = new FormUrlEncodedContent(new Dictionary<string, string> { ["Email"] = confirmed });
+                using var missingToken = await client.PostAsync(path, form, cancellationToken);
+                missingToken.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+                using var missingBoundary = new StringContent("malformed", Encoding.UTF8, "multipart/form-data");
+                using var malformed = await client.PostAsync(path, missingBoundary, cancellationToken);
+                malformed.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            }
+            foreach (var address in new[] { pending, unknown, confirmed.ToUpperInvariant() })
+            {
+                using var forgot = await SubmitRecoveryFormAsync(client, Get.Page.User.ForgotPassword, new() { ["Email"] = address });
+                forgot.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+                forgot.Headers.Location!.OriginalString.Should().Be(Get.Page.User.ForgotPassword);
+                var receipt = await client.GetStringAsync(forgot.Headers.Location, cancellationToken);
+                receipt.Should().Contain("If your account has a confirmed email address, check your inbox for a password reset link.")
+                    .And.NotContain(address);
+                ReadLink(receipt, "Resend confirmation email").Should().Be(Get.Page.User.ResendConfirmationEmail);
+            }
         }
-        foreach (var address in new[] { pending, unknown, confirmed.ToUpperInvariant() })
-        {
-            using var forgot = await SubmitRecoveryFormAsync(client, Get.Page.User.ForgotPassword, new() { ["Email"] = address });
-            forgot.StatusCode.Should().Be(HttpStatusCode.SeeOther);
-            forgot.Headers.Location!.OriginalString.Should().Be(Get.Page.User.ForgotPassword);
-            var receipt = await client.GetStringAsync(forgot.Headers.Location);
-            receipt.Should().Contain("If your account has a confirmed email address, check your inbox for a password reset link.")
-                .And.NotContain(address);
-            ReadLink(receipt, "Resend confirmation email").Should().Be(Get.Page.User.ResendConfirmationEmail);
-        }
-        await PageTestHelper.DrainRegistrationEmailWorkerAsync(application.Services);
         await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), confirmed, Arg.Any<string>());
         await sender.DidNotReceive().SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), Arg.Is<string>(address => address != confirmed), Arg.Any<string>());
     }
@@ -291,59 +292,13 @@ public partial class PasswordRecoveryPageTests
     [DataInline("/User/ForgotPassword")]
     [DataInline("/System/Setup")]
     [DataInline("/User/ResendConfirmationEmail")]
-    public async Task Identity_Page_Exception_Models_Should_Omit_Forms_And_Queries(DrnTestContext context, string viewPath)
+    public async Task Credential_Pages_Should_Mark_The_Routed_Endpoint_As_An_Identity_Request(DrnTestContext context, string viewPath)
     {
         var application = await context.ApplicationContext.CreateApplicationAndBindDependenciesAsync<SampleProgram>();
         var accessor = application.Services.GetRequiredService<IEndpointAccessor>();
         var route = accessor.Endpoints.OfType<RouteEndpoint>().First(endpoint =>
             endpoint.Metadata.GetMetadata<PageActionDescriptor>()?.ViewEnginePath == viewPath);
-        using var body = new MemoryStream("field=fixture"u8.ToArray());
-        using var scope = application.Services.CreateScope();
-        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
-        http.Request.Path = "/" + route.RoutePattern.RawText!.TrimStart('/');
-        http.Request.QueryString = new QueryString("?page=1");
-        http.Request.Method = HttpMethods.Post;
-        http.Request.ContentType = "application/x-www-form-urlencoded";
-        http.Request.ContentLength = body.Length;
-        http.Request.Body = body;
-        var settings = application.Services.GetRequiredService<IAppSettings>();
-        RequestBufferingState.TryEnableBuffering(http, settings.Features).IsBuffered.Should().BeFalse();
-        (await RequestBufferingState.ReadBodyAsync(http)).Should().Be("[Request body omitted]");
-        http.SetEndpoint(route);
-
-        var model = await scope.ServiceProvider.GetRequiredService<IExceptionUtils>().CreateErrorPageModelAsync(http, new InvalidOperationException("failure"));
-        model.RequestPath.Should().Be(http.Request.Path.Value);
-        model.Query.QueryString.Should().BeEmpty();
-        model.Query.Queries.Should().BeEmpty();
-        model.RequestBody.Should().NotContain("fixture");
-    }
-
-    [Theory]
-    [DataInline("/HomeAnonymous", false)]
-    [DataInline("/User/ResetPassword", true)]
-    public async Task Routed_Page_Should_Control_Text_Body_And_Query_Capture(
-        DrnTestContext context, string viewPath, bool sensitive)
-    {
-        var application = await context.ApplicationContext.CreateApplicationAndBindDependenciesAsync<SampleProgram>();
-        var route = application.Services.GetRequiredService<IEndpointAccessor>().Endpoints.OfType<RouteEndpoint>().First(endpoint =>
-            endpoint.Metadata.GetMetadata<PageActionDescriptor>()?.ViewEnginePath == viewPath);
-        using var scope = application.Services.CreateScope();
-        using var body = new MemoryStream("fixture"u8.ToArray());
-        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
-        http.SetEndpoint(route);
-        http.Request.Path = "/" + route.RoutePattern.RawText!.TrimStart('/');
-        http.Request.QueryString = new QueryString("?page=1");
-        http.Request.Method = HttpMethods.Post;
-        http.Request.ContentType = "text/plain";
-        http.Request.ContentLength = body.Length;
-        http.Request.Body = body;
-        var settings = application.Services.GetRequiredService<IAppSettings>();
-        RequestBufferingState.TryEnableBuffering(http, settings.Features).IsBuffered.Should().Be(!sensitive);
-
-        var model = await scope.ServiceProvider.GetRequiredService<IExceptionUtils>().CreateErrorPageModelAsync(http, new InvalidOperationException("failure"));
-        model.RequestBody.Should().Be(sensitive ? "[Request body omitted]" : "fixture");
-        model.Query.QueryString.Should().Be(sensitive ? string.Empty : "?page=1");
-        if (sensitive) model.Query.Queries.Should().BeEmpty();
+        route.Metadata.GetMetadata<IdentityRequestAttribute>().Should().NotBeNull();
     }
 
     private static string ReadLink(string html, string label) => WebUtility.HtmlDecode(

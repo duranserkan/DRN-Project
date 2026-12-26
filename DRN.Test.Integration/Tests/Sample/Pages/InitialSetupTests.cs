@@ -1,7 +1,6 @@
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
-using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
@@ -21,6 +20,27 @@ namespace DRN.Test.Integration.Tests.Sample.Pages;
 public class InitialSetupTests
 {
     [Theory]
+    [DataInline]
+    public async Task Initial_Admin_Generation_Should_Invalidate_Previous_Tickets_Without_A_Stamp_Change(DrnTestContext context)
+    {
+        var application = await context.ApplicationContext.CreateApplicationAndBindDependenciesAsync<SampleProgram>();
+        using var scope = application.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var signIn = scope.ServiceProvider.GetRequiredService<SignInManager<SampleUser>>();
+        var (user, _, _) = await PageTestHelper.CreateMfaUserAsync(users);
+        var original = await signIn.CreateUserPrincipalAsync(user);
+        var stamp = await users.GetSecurityStampAsync(user);
+
+        var generation = new Claim(UserClaims.InitialAdminCredentialGeneration, Guid.NewGuid().ToString("N"));
+        (await users.AddClaimAsync(user, generation)).Succeeded.Should().BeTrue();
+        (await users.GetSecurityStampAsync(user)).Should().Be(stamp);
+        using var previous = application.Services.CreateScope();
+        await AssertPreviousTicketsAsync(previous.ServiceProvider, original, false);
+        using var current = application.Services.CreateScope();
+        await AssertPreviousTicketsAsync(current.ServiceProvider, await signIn.CreateUserPrincipalAsync(user), true);
+    }
+
+    [Theory]
     [DataInline(false, false)]
     [DataInline(true, false)]
     [DataInline(false, true)]
@@ -30,17 +50,13 @@ public class InitialSetupTests
         var credentials = CredentialsProvider.GenerateCredentials();
         context.AddToConfiguration("Identity:InitialSystemAdminEmail", legacyGrant ? "" : credentials.EmailAddress);
         var sender = Substitute.For<IEmailSender<SampleUser>>();
-        var instructions = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        sender.SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>())
-            .Returns(_ => { instructions.TrySetResult(); return Task.CompletedTask; });
-        sender.SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>())
-            .Returns(_ => { instructions.TrySetResult(); return Task.CompletedTask; });
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var setupCode = PageTestHelper.CaptureResetCode(sender, credentials.EmailAddress);
+        var confirmationLink = PageTestHelper.CaptureConfirmationLink(sender, credentials.EmailAddress);
         var app = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services => PageTestHelper.AddStubEmailSender(services, sender)));
         await InitialSetupDatabase.PrepareAsync(context, app, grantsAdmin: legacyGrant);
         using var client = app.CreateClient(new() { AllowAutoRedirect = false, BaseAddress = new Uri("https://localhost") });
-        var queue = app.Services.GetRequiredService<RegistrationEmailQueue>();
-        var initialSlots = queue.Requests.AvailableSlots;
         string previousConfirmation;
         ClaimsPrincipal previousPrincipal;
         using (var seed = app.Services.CreateScope())
@@ -77,39 +93,40 @@ public class InitialSetupTests
                 using var submitted = await PageTestHelper.PostFormAsync(client, Get.Page.System.Setup, new() { ["Email"] = email });
                 submitted.StatusCode.Should().Be(HttpStatusCode.SeeOther);
                 submitted.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Login);
-                using var acknowledgement = await client.GetAsync(submitted.Headers.Location);
-                (await acknowledgement.Content.ReadAsStringAsync()).Should().Contain(
+                using var acknowledgement = await client.GetAsync(submitted.Headers.Location, cancellationToken);
+                (await acknowledgement.Content.ReadAsStringAsync(cancellationToken)).Should().Contain(
                     "If setup instructions are available for this address, follow the link in your email to continue.");
             }
-            await instructions.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await (alreadyConfirmed ? setupCode : confirmationLink).WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
         }
         await sender.Received(alreadyConfirmed ? 1 : 0).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
+
+        await using (app)
+        {
+            using var confirmation = await PageTestHelper.ConfirmEmailAsync(client, previousConfirmation);
+            confirmation.StatusCode.Should().Be(alreadyConfirmed ? HttpStatusCode.Unauthorized : HttpStatusCode.OK);
+            using var scope = app.Services.CreateScope();
+            var manager = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var user = (await manager.FindByEmailAsync(credentials.EmailAddress))!;
+            (await manager.IsEmailConfirmedAsync(user)).Should().BeTrue();
+            (await manager.CheckPasswordAsync(user, credentials.Password)).Should().Be(alreadyConfirmed);
+            (await manager.GetTwoFactorEnabledAsync(user)).Should().Be(alreadyConfirmed);
+            (await manager.GetAuthenticatorKeyAsync(user) != null).Should().Be(alreadyConfirmed);
+            (await manager.CountRecoveryCodesAsync(user)).Should().Be(alreadyConfirmed ? 1 : 0);
+            (await manager.GetLoginsAsync(user)).Count.Should().Be(alreadyConfirmed ? 1 : 0);
+            await AssertPreviousTicketsAsync(scope.ServiceProvider, previousPrincipal, alreadyConfirmed);
+            if (!alreadyConfirmed)
+            {
+                await setupCode.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+                using var replay = await PageTestHelper.ConfirmEmailAsync(client, previousConfirmation);
+                replay.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            }
+            if (!legacyGrant) await InitialSetupDatabase.AssertUnclaimedAsync(app.Services);
+        }
+        await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
         await sender.Received(alreadyConfirmed || legacyGrant ? 0 : 1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
         await sender.DidNotReceive().SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), "unrelated@example.test", Arg.Any<string>());
         await sender.DidNotReceive().SendConfirmationLinkAsync(Arg.Any<SampleUser>(), "unrelated@example.test", Arg.Any<string>());
-
-        using var confirmation = await PageTestHelper.ConfirmEmailAsync(client, previousConfirmation);
-        confirmation.StatusCode.Should().Be(alreadyConfirmed ? HttpStatusCode.Unauthorized : HttpStatusCode.OK);
-        using var scope = app.Services.CreateScope();
-        var manager = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
-        var user = (await manager.FindByEmailAsync(credentials.EmailAddress))!;
-        (await manager.IsEmailConfirmedAsync(user)).Should().BeTrue();
-        (await manager.CheckPasswordAsync(user, credentials.Password)).Should().Be(alreadyConfirmed);
-        (await manager.GetTwoFactorEnabledAsync(user)).Should().Be(alreadyConfirmed);
-        (await manager.GetAuthenticatorKeyAsync(user) != null).Should().Be(alreadyConfirmed);
-        (await manager.CountRecoveryCodesAsync(user)).Should().Be(alreadyConfirmed ? 1 : 0);
-        (await manager.GetLoginsAsync(user)).Count.Should().Be(alreadyConfirmed ? 1 : 0);
-        await AssertPreviousTicketsAsync(scope.ServiceProvider, previousPrincipal, alreadyConfirmed);
-        if (!alreadyConfirmed)
-        {
-            await PageTestHelper.WaitForRegistrationEmailSlotsAsync(queue, initialSlots);
-            await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
-            using var replay = await PageTestHelper.ConfirmEmailAsync(client, previousConfirmation);
-            replay.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-        }
-        await PageTestHelper.DrainRegistrationEmailWorkerAsync(app.Services);
-        await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>());
-        if (!legacyGrant) await InitialSetupDatabase.AssertUnclaimedAsync(app.Services);
     }
 
     private static async Task AssertPreviousTicketsAsync(IServiceProvider services, ClaimsPrincipal principal, bool stillCurrent)
@@ -120,7 +137,13 @@ public class InitialSetupTests
         var access = bearer.BearerTokenProtector.Protect(new AuthenticationTicket(principal, properties, IdentityConstants.BearerScheme));
         http.Request.Headers.Authorization = $"Bearer {access}";
         var cookies = services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(IdentityConstants.ApplicationScheme);
-        http.Request.Headers.Cookie = PageTestHelper.CookieHeader(cookies, new AuthenticationTicket(principal, properties, IdentityConstants.ApplicationScheme));
+        // Issue and validate on separate requests so authentication handlers cannot reuse a cached result.
+        using var issuingScope = services.CreateScope();
+        var issue = new DefaultHttpContext { RequestServices = issuingScope.ServiceProvider, Request = { Scheme = "https" } };
+        await issue.SignInAsync(IdentityConstants.ApplicationScheme, principal);
+        var issued = issue.Response.GetTypedHeaders().SetCookie
+            .Single(cookie => cookie.Name.Value == cookies.Cookie.Name);
+        http.Request.Headers.Cookie = $"{issued.Name}={issued.Value}";
         (await http.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Succeeded.Should().Be(stillCurrent);
         (await http.AuthenticateAsync(IdentityConstants.BearerScheme)).Succeeded.Should().Be(stillCurrent);
     }
@@ -139,12 +162,8 @@ public class InitialSetupTests
         var clock = new MfaTestClock();
         var submittedEmail = configured ? credentials.EmailAddress.ToUpperInvariant() : credentials.EmailAddress;
         var sender = Substitute.For<IEmailSender<SampleUser>>();
-        var confirmation = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        sender.SendConfirmationLinkAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Any<string>())
-            .Returns(call => { confirmation.TrySetResult(call.ArgAt<string>(2)); return Task.CompletedTask; });
-        string? resetCode = null;
-        sender.SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), credentials.EmailAddress, Arg.Do<string>(code => resetCode = code))
-            .Returns(Task.CompletedTask);
+        var confirmation = PageTestHelper.CaptureConfirmationLink(sender, credentials.EmailAddress);
+        var setup = PageTestHelper.CaptureResetCode(sender, credentials.EmailAddress);
         var app = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services =>
             {
@@ -192,16 +211,16 @@ public class InitialSetupTests
         var login = new LoginRequest { Email = credentials.EmailAddress, Password = credentials.Password };
         using var unconfirmed = await client.PostAsJsonAsync(loginUrl, login);
         unconfirmed.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-        var confirmationLink = await confirmation.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var confirmationLink = await confirmation.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         using var confirmed = await PageTestHelper.ConfirmEmailAsync(client, new Uri(WebUtility.HtmlDecode(confirmationLink)).PathAndQuery);
         confirmed.StatusCode.Should().Be(HttpStatusCode.OK);
-        await PageTestHelper.DrainRegistrationEmailWorkerAsync(app.Services);
+        var resetCode = await setup.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         resetCode.Should().NotBeNullOrEmpty();
         using var previous = await client.PostAsJsonAsync(loginUrl, login);
         previous.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         login = new LoginRequest { Email = credentials.EmailAddress, Password = CredentialsProvider.GenerateCredentials().Password };
         using var reset = await client.PostAsJsonAsync(identity.PasswordController.Reset.RoutePattern,
-            new ResetPasswordRequest { Email = login.Email, ResetCode = resetCode!, NewPassword = login.Password });
+            new ResetPasswordRequest { Email = login.Email, ResetCode = resetCode, NewPassword = login.Password });
         reset.StatusCode.Should().Be(HttpStatusCode.OK);
 
         using var scope = app.Services.CreateScope();

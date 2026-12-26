@@ -297,15 +297,15 @@ public class IdentityEndpointsIntegrationTests
             ["Input.Password"] = credentials.Password,
             ["__RequestVerificationToken"] = token
         });
-        using var browserLogin = await client.PostAsync(Get.Page.User.Login, form);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var browserLogin = await client.PostAsync(Get.Page.User.Login, form, cancellationToken);
         browserLogin.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await browserLogin.Content.ReadAsStringAsync()).Should().Contain("Invalid login attempt.");
-        using var logout = await client.GetAsync(Get.Page.User.Logout);
-        logout.StatusCode.Should().Be(HttpStatusCode.SeeOther);
-        logout.Headers.Location!.OriginalString.Should().Be(Get.Page.Root.Root);
+        (await browserLogin.Content.ReadAsStringAsync(cancellationToken)).Should().Contain("Invalid login attempt.");
+        using var info = await client.GetAsync(Get.Endpoint.User.Identity.ManagementController.GetInfo.RoutePattern!, cancellationToken);
+        info.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
         using var apiLogin = await client.PostAsJsonAsync(Get.Endpoint.User.Identity.LoginController.Login.RoutePattern!,
-            new LoginRequest { Email = credentials.EmailAddress, Password = credentials.Password });
+            new LoginRequest { Email = credentials.EmailAddress, Password = credentials.Password }, cancellationToken);
         apiLogin.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 

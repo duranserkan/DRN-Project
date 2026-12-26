@@ -20,35 +20,27 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Sample.Hosted.Controllers.User;
-using Sample.Hosted.Identity;
-using Sample.Hosted.Settings;
-using Sample.Domain.SampleIdentity.Users;
-using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 using IdentitySignInResult = Microsoft.AspNetCore.Identity.SignInResult;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 
 public partial class IdentityControllersUnitTests
 {
-    private static (IdentityRegisterControllerBase<SampleUser> Controller, RegistrationEmailQueue Queue, IUserAdminRepository Admins)
-        CreateRegistrationController(DrnTestContextUnit services, UserManager<SampleUser> users, bool sample = false)
+    private readonly record struct RegistrationContext(BaseRegisterProbeController Controller, RegistrationEmailQueue Queue);
+
+    private static RegistrationContext CreateRegistrationController(DrnTestContextUnit services, UserManager<IdentityUser> users)
     {
         var queue = new RegistrationEmailQueue(clock: new DRN.Test.Utils.Testing.TestTimeProvider());
-        var admins = Substitute.For<IUserAdminRepository>();
         services.ServiceCollection.AddSingleton(queue);
         services.ServiceCollection.AddSingleton(CreateSignInManager(users));
-        services.ServiceCollection.AddSingleton<IUserStore<SampleUser>>(Substitute.For<IUserEmailStore<SampleUser>>());
+        services.ServiceCollection.AddSingleton<IUserStore<IdentityUser>>(Substitute.For<IUserEmailStore<IdentityUser>>());
         ScopeContext.InitializeForTest(services);
         users.SupportsUserEmail.Returns(true);
-        IdentityRegisterControllerBase<SampleUser> controller = sample
-            ? new SampleIdentityRegisterController(new InitialAdminRegistration(new IdentityConfig(), admins, users))
-            : new BaseRegisterProbeController();
-        controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } };
-        return (controller, queue, admins);
+        var http = new DefaultHttpContext { RequestServices = services, RequestAborted = TestContext.Current.CancellationToken };
+        var controller = new BaseRegisterProbeController { ControllerContext = new ControllerContext { HttpContext = http } };
+        return new(controller, queue);
     }
 
     [Theory]
@@ -62,16 +54,43 @@ public partial class IdentityControllersUnitTests
 
         await register.Should().ThrowExactlyAsync<ConfigurationException>().WithMessage("*email support*");
         ScopeContext.Problem.Detail.Should().BeNull();
-        await users.DidNotReceive().CreateAsync(Arg.Any<SampleUser>());
+        await users.DidNotReceive().CreateAsync(Arg.Any<IdentityUser>());
     }
 
     [Theory]
     [DataInlineUnit(false)]
     [DataInlineUnit(true)]
-    public async Task Suppressed_Registration_Should_Not_Create_An_Account(DrnTestContextUnit services, bool sample)
+    public async Task Registration_Should_Reject_A_Full_Or_Closed_Queue_Before_Creating_An_Account(
+        DrnTestContextUnit services, bool closed)
     {
         using var users = CreateUserManager();
-        var (controller, queue, admins) = CreateRegistrationController(services, users, sample);
+        var (controller, queue) = CreateRegistrationController(services, users);
+        List<IDisposable> held = [];
+        try
+        {
+            if (closed) queue.Requests.Complete();
+            else
+                while (queue.Requests.TryReserve() is { } slot) held.Add(slot);
+
+            var result = await controller.Register(new RegisterEmailRequest { Email = "new@example.org" });
+
+            result.Should().BeOfType<StatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+            await users.DidNotReceive().CreateAsync(Arg.Any<IdentityUser>());
+            await users.DidNotReceiveWithAnyArgs().CreateAsync(default!, default!);
+            controller.HttpContext.Features.Get<IdentityMailReservation>().Should().BeNull();
+        }
+        finally
+        {
+            foreach (var slot in held) slot.Dispose();
+        }
+    }
+
+    [Theory]
+    [DataInlineUnit]
+    public async Task Suppressed_Registration_Should_Not_Create_An_Account(DrnTestContextUnit services)
+    {
+        using var users = CreateUserManager();
+        var (controller, queue) = CreateRegistrationController(services, users);
         var http = controller.HttpContext;
         var log = ScopeContext.Log;
         http.Features.Set<IScopedLog>(log);
@@ -83,28 +102,24 @@ public partial class IdentityControllersUnitTests
         result.Should().BeOfType<Ok>();
         log.GetLogs()["IdentityMailSuppressionReason"].Should().Be("CallerLimit");
         http.Features.Get<IdentityMailReservation>().Should().BeNull();
-        await users.DidNotReceive().CreateAsync(Arg.Any<SampleUser>());
-        await admins.DidNotReceive().CreateRegistrationAsync(Arg.Any<SampleUser>());
+        await users.DidNotReceive().CreateAsync(Arg.Any<IdentityUser>());
     }
 
     [Theory]
-    [DataInlineUnit("stored@example.com", true)]
-    [DataInlineUnit("stored@example.com", false)]
-    [DataInlineUnit(null, true)]
-    [DataInlineUnit(null, false)]
-    public async Task Register_Should_Use_Only_The_Persisted_Recipient(DrnTestContextUnit services, string? storedEmail, bool sample)
+    [DataInlineUnit("stored@example.com")]
+    [DataInlineUnit((string?)null)]
+    public async Task Register_Should_Use_Only_The_Persisted_Recipient(DrnTestContextUnit services, string? storedEmail)
     {
         using var users = CreateUserManager();
         var confirmation = Substitute.For<IIdentityConfirmationService>();
         services.ServiceCollection.AddSingleton(confirmation);
-        var (controller, queue, admins) = CreateRegistrationController(services, users, sample);
-        admins.CreateRegistrationAsync(Arg.Any<SampleUser>()).Returns(IdentityResult.Success);
-        users.GetEmailAsync(Arg.Any<SampleUser>()).Returns(storedEmail);
-        users.CreateAsync(Arg.Any<SampleUser>()).Returns(IdentityResult.Success);
+        var (controller, queue) = CreateRegistrationController(services, users);
+        users.GetEmailAsync(Arg.Any<IdentityUser>()).Returns(storedEmail);
+        users.CreateAsync(Arg.Any<IdentityUser>()).Returns(IdentityResult.Success);
 
         var registration = new RegisterEmailRequest { Email = "input@example.com" };
         var result = await controller.Register(registration);
-        await users.Received(sample ? 0 : 1).CreateAsync(Arg.Any<SampleUser>());
+        await users.Received(1).CreateAsync(Arg.Any<IdentityUser>());
         await users.DidNotReceiveWithAnyArgs().CreateAsync(default!, default!);
         confirmation.ReceivedCalls().Should().BeEmpty();
 
@@ -114,7 +129,7 @@ public partial class IdentityControllersUnitTests
         {
             queued.Add(request.Email);
             return Task.CompletedTask;
-        }, Timeout.InfiniteTimeSpan);
+        }, Timeout.InfiniteTimeSpan, cancellationToken: TestContext.Current.CancellationToken);
         if (storedEmail == null)
         {
             result.Should().BeOfType<ValidationProblem>();
@@ -135,9 +150,9 @@ public partial class IdentityControllersUnitTests
     {
         const string address = "owner@example.test";
         using var users = CreateUserManager();
-        var (controller, queue, _) = CreateRegistrationController(services, users);
-        users.GetEmailAsync(Arg.Any<SampleUser>()).Returns(address);
-        users.CreateAsync(Arg.Any<SampleUser>()).Returns(_ =>
+        var (controller, queue) = CreateRegistrationController(services, users);
+        users.GetEmailAsync(Arg.Any<IdentityUser>()).Returns(address);
+        users.CreateAsync(Arg.Any<IdentityUser>()).Returns(_ =>
         {
             if (closedDuringWrite) queue.Requests.Complete();
             return IdentityResult.Success;
@@ -146,13 +161,13 @@ public partial class IdentityControllersUnitTests
         var log = ScopeContext.Log;
         http.Features.Set<IScopedLog>(log);
         if (!closedDuringWrite)
-            queue.MarkDelivered(new RegistrationEmailKey(typeof(SampleUser), http.Request.Host, http.Request.PathBase.Value,
+            queue.MarkDelivered(new RegistrationEmailKey(typeof(IdentityUser), http.Request.Host, http.Request.PathBase.Value,
                 string.Empty, address.ToUpperInvariant(), false));
         var capacity = queue.Requests.AvailableSlots;
 
         (await controller.Register(new RegisterEmailRequest { Email = address })).Should().BeOfType<Ok>();
 
-        await users.Received(1).CreateAsync(Arg.Any<SampleUser>());
+        await users.Received(1).CreateAsync(Arg.Any<IdentityUser>());
         queue.Requests.AvailableSlots.Should().Be(capacity);
         if (closedDuringWrite) log.EventReason.Should().Be("registration_dispatch_failed");
         else
@@ -168,39 +183,36 @@ public partial class IdentityControllersUnitTests
     public async Task Default_Register_Should_Acknowledge_Duplicate_Identifiers_Without_Delivery(DrnTestContextUnit services, bool email)
     {
         using var users = CreateUserManager();
-        var (controller, queue, _) = CreateRegistrationController(services, users);
+        var (controller, queue) = CreateRegistrationController(services, users);
         var address = "known@example.com";
         var errors = users.ErrorDescriber;
-        users.CreateAsync(Arg.Any<SampleUser>()).Returns(IdentityResult.Failed(
+        users.CreateAsync(Arg.Any<IdentityUser>()).Returns(IdentityResult.Failed(
             email ? errors.DuplicateEmail(address) : errors.DuplicateUserName(address)));
         (await controller.Register(new RegisterEmailRequest { Email = address })).Should().BeOfType<Ok>();
         queue.Requests.Complete();
         var delivered = false;
-        await queue.Requests.RunAsync((_, _) => { delivered = true; return Task.CompletedTask; }, Timeout.InfiniteTimeSpan);
+        await queue.Requests.RunAsync((_, _) => { delivered = true; return Task.CompletedTask; }, Timeout.InfiniteTimeSpan,
+            cancellationToken: TestContext.Current.CancellationToken);
         delivered.Should().BeFalse();
     }
 
     [Theory]
-    [DataInlineUnit(false)]
-    [DataInlineUnit(true)]
-    public async Task Registration_Should_Reject_Invalid_Account_Names_And_Hide_Duplicates_In_Mixed_Errors(
-        DrnTestContextUnit services, bool sample)
+    [DataInlineUnit]
+    public async Task Registration_Should_Reject_Invalid_Account_Names_And_Hide_Duplicates_In_Mixed_Errors(DrnTestContextUnit services)
     {
         using var users = CreateUserManager();
-        var (controller, _, admins) = CreateRegistrationController(services, users, sample);
+        var controller = CreateRegistrationController(services, users).Controller;
 
         var invalid = await controller.Register(new RegisterEmailRequest { Email = "bad!name@example.com" });
         invalid.Should().BeOfType<ValidationProblem>().Which.ProblemDetails.Errors.Should().ContainKey("InvalidEmail");
-        await users.DidNotReceive().CreateAsync(Arg.Any<SampleUser>());
-        await admins.DidNotReceive().CreateRegistrationAsync(Arg.Any<SampleUser>());
+        await users.DidNotReceive().CreateAsync(Arg.Any<IdentityUser>());
 
         const string email = "known@example.com";
         var errors = users.ErrorDescriber;
         var policy = new IdentityError { Code = "Policy", Description = "Registration is unavailable." };
         var mixed = IdentityResult.Failed(errors.DuplicateEmail(email), policy, errors.DuplicateUserName(email));
         var single = IdentityResult.Failed(policy);
-        users.CreateAsync(Arg.Any<SampleUser>()).Returns(mixed, single);
-        admins.CreateRegistrationAsync(Arg.Any<SampleUser>()).Returns(mixed, single);
+        users.CreateAsync(Arg.Any<IdentityUser>()).Returns(mixed, single);
 
         var known = await controller.Register(new RegisterEmailRequest { Email = email });
         var unknown = await controller.Register(new RegisterEmailRequest { Email = "unknown@example.com" });
@@ -215,7 +227,7 @@ public partial class IdentityControllersUnitTests
     public async Task Confirmation_Should_Reject_Previously_Set_Passwords(DrnTestContextUnit services)
     {
         using var users = CreateUserManager();
-        var user = new SampleUser { Id = "u-pending" };
+        var user = new IdentityUser { Id = "u-pending" };
         users.FindByIdAsync(user.Id).Returns(user);
         users.HasPasswordAsync(user).Returns(true);
         services.ServiceCollection.AddSingleton(CreateSignInManager(users));
@@ -238,21 +250,21 @@ public partial class IdentityControllersUnitTests
         var confirmationService = Substitute.For<IIdentityConfirmationService>();
         services.ServiceCollection.AddSingleton(CreateSignInManager(userManager));
         services.ServiceCollection.AddSingleton(userManager);
-        services.ServiceCollection.AddSingleton(Substitute.For<IUserStore<SampleUser>>());
+        services.ServiceCollection.AddSingleton(Substitute.For<IUserStore<IdentityUser>>());
         services.ServiceCollection.AddSingleton(confirmationService);
         services.ServiceCollection.AddSingleton<RegistrationEmailQueue>();
         ScopeContext.InitializeForTest(services);
 
-        var user = new SampleUser { Id = "u1", Email = "stored@example.com" };
-        var confirmed = new SampleUser { Id = "u2", Email = "confirmed@example.com", EmailConfirmed = true };
-        userManager.FindByEmailAsync(Arg.Any<string>()).Returns((SampleUser?)null);
+        var user = new IdentityUser { Id = "u1", Email = "stored@example.com" };
+        var confirmed = new IdentityUser { Id = "u2", Email = "confirmed@example.com", EmailConfirmed = true };
+        userManager.FindByEmailAsync(Arg.Any<string>()).Returns((IdentityUser?)null);
         userManager.FindByEmailAsync("CALLER@EXAMPLE.COM").Returns(user);
         userManager.FindByEmailAsync("confirmed@example.com").Returns(confirmed);
         userManager.IsEmailConfirmedAsync(confirmed).Returns(true);
         userManager.GetEmailAsync(user).Returns("stored@example.com");
 
         var httpContext = new DefaultHttpContext { RequestServices = services };
-        var controller = new SampleIdentityRegisterController(null!)
+        var controller = new BaseRegisterProbeController
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };
@@ -282,28 +294,28 @@ public partial class IdentityControllersUnitTests
         {
             processed.Add(request.Email);
             (await request.DeliverAsync(httpContext)).Should().BeNull();
-        }, Timeout.InfiniteTimeSpan);
+        }, Timeout.InfiniteTimeSpan, cancellationToken: TestContext.Current.CancellationToken);
         processed.Should().Equal(addresses.Concat(legacy));
         await confirmationService.Received(1).SendConfirmationEmailAsync(
             user, userManager, httpContext, controller.EmailEndpoint, "stored@example.com", false);
         await confirmationService.DidNotReceive().SendConfirmationEmailAsync(
-            confirmed, Arg.Any<UserManager<SampleUser>>(), Arg.Any<HttpContext>(), Arg.Any<ApiEndpoint>(), Arg.Any<string>(), Arg.Any<bool>());
+            confirmed, Arg.Any<UserManager<IdentityUser>>(), Arg.Any<HttpContext>(), Arg.Any<ApiEndpoint>(), Arg.Any<string>(), Arg.Any<bool>());
     }
 
     [Fact]
     public async Task Standalone_Resend_Should_Deliver_A_Confirmation_Link_Through_The_Host_Sender()
     {
         const string email = "recipient@example.test";
-        var user = new SampleUser { Id = "user1", Email = email };
+        var user = new IdentityUser { Id = "user1", Email = email };
         using var users = CreateUserManager();
         users.FindByEmailAsync(email).Returns(user);
         users.GetEmailAsync(user).Returns(email);
         users.GetUserIdAsync(user).Returns(user.Id);
         users.GenerateEmailConfirmationTokenAsync(user).Returns("confirmation-token");
-        var sender = Substitute.For<IEmailSender<SampleUser>>();
+        var sender = Substitute.For<IEmailSender<IdentityUser>>();
         var services = new ServiceCollection().AddSingleton(users).AddSingleton(sender);
         IdentityEmailDelivery.RegisterResendQueue(services);
-        var endpoint = new ApiEndpoint(typeof(SampleIdentityRegisterController), nameof(SampleIdentityRegisterController.ConfirmEmail));
+        var endpoint = ConfirmationEndpoint;
         var route = new RouteEndpoint(static _ => Task.CompletedTask,
             RoutePatternFactory.Parse("/confirm"), 0,
             new EndpointMetadataCollection(new RouteNameMetadata(endpoint.EndpointName)), "Confirm");
@@ -313,11 +325,8 @@ public partial class IdentityControllersUnitTests
         http.Request.Scheme = "https";
         http.Request.Host = new HostString("identity.example");
         http.Request.PathBase = "/accounts";
-        IdentityEmailDelivery.QueueRegistrationInstructions<SampleUser>(http, email, endpoint).Should().Be(IdentityEmailAdmission.Acknowledged);
-        provider.GetRequiredService<RegistrationEmailQueue>().Requests.Complete();
-        var worker = provider.GetServices<IHostedService>().OfType<RegistrationEmailWorker>().Single();
-        await worker.StartAsync(CancellationToken.None);
-        await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+        IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(http, email, endpoint).Should().Be(IdentityEmailAdmission.Acknowledged);
+        await RunMailWorkerAsync(provider);
 
         await sender.Received(1).SendConfirmationLinkAsync(user, email,
             Arg.Is<string>(link => link.StartsWith("https://identity.example/accounts/confirm?") && link.Contains("userId=user1") && link.Contains("code=")));
@@ -331,7 +340,7 @@ public partial class IdentityControllersUnitTests
         const string email = "caller@example.com";
         using var userManager = CreateUserManager();
         var confirmationService = Substitute.For<IIdentityConfirmationService>();
-        var user = new SampleUser { Id = "u1" };
+        var user = new IdentityUser { Id = "u1" };
         userManager.FindByEmailAsync(email).Returns(user);
         userManager.GetEmailAsync(user).Returns(storedEmail);
         var logger = Substitute.For<ILogger>();
@@ -343,18 +352,15 @@ public partial class IdentityControllersUnitTests
         await using var provider = services.BuildServiceProvider();
 
         var http = new DefaultHttpContext { RequestServices = provider };
-        var endpoint = new ApiEndpoint(typeof(SampleIdentityRegisterController), nameof(SampleIdentityRegisterController.ConfirmEmail));
-        IdentityEmailDelivery.QueueRegistrationInstructions<SampleUser>(http, email, endpoint).Should().Be(IdentityEmailAdmission.Acknowledged);
-        provider.GetRequiredService<RegistrationEmailQueue>().Requests.Complete();
-        var worker = provider.GetServices<IHostedService>().OfType<RegistrationEmailWorker>().Single();
-        await worker.StartAsync(CancellationToken.None);
-        await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+        var endpoint = ConfirmationEndpoint;
+        IdentityEmailDelivery.QueueRegistrationInstructions<IdentityUser>(http, email, endpoint).Should().Be(IdentityEmailAdmission.Acknowledged);
+        await RunMailWorkerAsync(provider);
 
         var warnings = logger.ReceivedCalls().Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log) &&
             Equals(call.GetArguments()[0], LogLevel.Warning));
         warnings.Should().ContainSingle().Which.GetArguments()[2]!.ToString().Should()
             .Be("Confirmation email resend skipped because the account has no stored email address.");
-        await confirmationService.DidNotReceiveWithAnyArgs().SendConfirmationEmailAsync<SampleUser>(
+        await confirmationService.DidNotReceiveWithAnyArgs().SendConfirmationEmailAsync<IdentityUser>(
             null!, null!, null!, null!, null!, default);
     }
 
@@ -370,7 +376,7 @@ public partial class IdentityControllersUnitTests
     {
         using var users = CreateUserManager();
         services.ServiceCollection.AddSingleton(CreateSignInManager(users));
-        services.ServiceCollection.AddSingleton(Substitute.For<IUserStore<SampleUser>>());
+        services.ServiceCollection.AddSingleton(Substitute.For<IUserStore<IdentityUser>>());
         services.ServiceCollection.AddSingleton(Substitute.For<IIdentityConfirmationService>());
         ScopeContext.InitializeForTest(services);
         var controller = new BaseRegisterProbeController
@@ -393,12 +399,12 @@ public partial class IdentityControllersUnitTests
     {
         using var users = CreateUserManager();
         services.ServiceCollection.AddSingleton(CreateSignInManager(users));
-        var store = Substitute.For<IStagedIdentityStore<SampleUser>>();
-        services.ServiceCollection.AddSingleton<IUserStore<SampleUser>>(store);
+        var store = Substitute.For<IStagedIdentityStore<IdentityUser>>();
+        services.ServiceCollection.AddSingleton<IUserStore<IdentityUser>>(store);
         services.ServiceCollection.AddSingleton(Substitute.For<IIdentityConfirmationService>());
         ScopeContext.InitializeForTest(services);
 
-        var user = new SampleUser { Id = "u-confirm" };
+        var user = new IdentityUser { Id = "u-confirm" };
         users.GetUserIdAsync(user).Returns(user.Id);
         if (succeeds)
         {
@@ -408,7 +414,7 @@ public partial class IdentityControllersUnitTests
         }
         else
         {
-            users.FindByIdAsync("untrusted-raw-id").Returns((SampleUser?)null);
+            users.FindByIdAsync("untrusted-raw-id").Returns((IdentityUser?)null);
         }
 
         using var settings = SettingsProvider.Development();
@@ -449,11 +455,11 @@ public partial class IdentityControllersUnitTests
     [DataInlineUnit(true)]
     public async Task Uncommitted_Email_Change_Should_Discard_The_Staged_Name(DrnTestContextUnit services, bool canceled)
     {
-        var store = Substitute.For<IStagedIdentityStore<SampleUser>>();
-        using var users = CreateUserManagerWithStore(store);
-        services.ServiceCollection.AddSingleton<IUserStore<SampleUser>>(store);
+        var store = Substitute.For<IStagedIdentityStore<IdentityUser>>();
+        using var users = IdentityManagerSubstitutes.CreateUserManager(store);
+        services.ServiceCollection.AddSingleton<IUserStore<IdentityUser>>(store);
         services.ServiceCollection.AddSingleton(CreateSignInManager(users));
-        var user = new SampleUser { Id = "u1" };
+        var user = new IdentityUser { Id = "u1" };
         users.FindByIdAsync(user.Id).Returns(user);
         users.IsEmailConfirmedAsync(user).Returns(true);
         const string address = "updated@example.com";
@@ -482,19 +488,20 @@ public partial class IdentityControllersUnitTests
         var services = new ServiceCollection();
         services.AddSingleton(CreateSignInManager(users));
         services.AddSingleton(users);
-        var sender = Substitute.For<IEmailSender<SampleUser>>();
+        var sender = Substitute.For<IEmailSender<IdentityUser>>();
         services.AddSingleton(sender);
         IdentityEmailDelivery.RegisterResendQueue(services);
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
 
-        var user = new SampleUser { Id = "u-confirm" };
+        var user = new IdentityUser { Id = "u-confirm" };
         users.FindByIdAsync(user.Id).Returns(user);
         users.IsEmailConfirmedAsync(user).Returns(false, true);
         users.GetEmailAsync(user).Returns("owner@example.test");
         users.FindByEmailAsync("owner@example.test").Returns(user);
         users.GeneratePasswordResetTokenAsync(user).Returns("setup-token");
         users.ConfirmEmailAsync(user, "raw-token").Returns(IdentityResult.Success);
-        var http = new DefaultHttpContext { RequestServices = provider };
+        using var client = new CancellationTokenSource();
+        var http = new DefaultHttpContext { RequestServices = provider, RequestAborted = client.Token };
         http.Request.Headers.Accept = accept;
         var controller = new BaseRegisterProbeController { ControllerContext = new ControllerContext { HttpContext = http } };
         var code = IdentityApiHelper.EncodeToken("raw-token");
@@ -502,7 +509,7 @@ public partial class IdentityControllersUnitTests
         var queue = provider.GetRequiredService<RegistrationEmailQueue>();
         for (var i = 0; i < 5; i++)
             queue.ReserveCaller(new DefaultHttpContext());
-        IdentityEmailDelivery.QueuePasswordResetCode<SampleUser>(http, "owner@example.test", out var suppressed)
+        IdentityEmailDelivery.QueuePasswordResetCode<IdentityUser>(http, "owner@example.test", out var suppressed)
             .Should().Be(IdentityEmailAdmission.Acknowledged);
         suppressed.Should().BeTrue();
 
@@ -513,8 +520,12 @@ public partial class IdentityControllersUnitTests
         (await controller.ApplyConfirmation(user.Id, code, null)).Should().BeOfType<UnauthorizedHttpResult>();
         await users.Received(1).ConfirmEmailAsync(user, "raw-token");
         await users.Received(1).GetEmailAsync(user);
+        await sender.DidNotReceiveWithAnyArgs().SendPasswordResetCodeAsync(default!, default!, default!);
+        await client.CancelAsync();
         queue.Requests.Complete();
-        await queue.Requests.RunAsync((request, _) => request.DeliverAsync(http), Timeout.InfiniteTimeSpan);
+        var worker = new DefaultHttpContext { RequestServices = provider };
+        await queue.Requests.RunAsync((request, _) => request.DeliverAsync(worker), Timeout.InfiniteTimeSpan,
+            cancellationToken: TestContext.Current.CancellationToken);
         await sender.Received(1).SendPasswordResetCodeAsync(user, "owner@example.test", Arg.Any<string>());
         await sender.ReceivedWithAnyArgs(1).SendPasswordResetCodeAsync(default!, default!, default!);
     }
@@ -531,15 +542,15 @@ public partial class IdentityControllersUnitTests
         pageUtils.RenderPageAsync(Arg.Any<string>(), Arg.Any<Action<ConfirmationResultModel>>(), Arg.Any<HttpContext>())
             .Returns(Task.FromException<string>(new InvalidOperationException("View rendering unavailable.")));
         services.ServiceCollection.AddSingleton(CreateSignInManager(users));
-        services.ServiceCollection.AddSingleton(Substitute.For<IUserStore<SampleUser>>());
+        services.ServiceCollection.AddSingleton(Substitute.For<IUserStore<IdentityUser>>());
         services.ServiceCollection.AddSingleton(Substitute.For<IIdentityConfirmationService>());
         services.ServiceCollection.AddSingleton(pageUtils);
-        services.ServiceCollection.AddSingleton(Substitute.For<IEmailSender<SampleUser>>());
+        services.ServiceCollection.AddSingleton(Substitute.For<IEmailSender<IdentityUser>>());
         services.ServiceCollection.Configure<DrnPageOptions>(options => options.Confirmation.ResultPage = "/User/ConfirmationResult");
         services.ServiceCollection.AddTransient<IdentityConfirmationViews>();
         ScopeContext.InitializeForTest(services);
 
-        var user = new SampleUser { Id = "u-confirm" };
+        var user = new IdentityUser { Id = "u-confirm" };
         users.FindByIdAsync(user.Id).Returns(user);
         users.ConfirmEmailAsync(user, "raw-token").Returns(confirmed ? IdentityResult.Success : IdentityResult.Failed());
 
@@ -573,11 +584,14 @@ public partial class IdentityControllersUnitTests
             Arg.Any<Action<ConfirmationResultModel>>(), http);
     }
 
-    private sealed class ConfirmationPageProbe : ConfirmEmailPageModel<SampleUser>;
+    private sealed class ConfirmationPageProbe : ConfirmEmailPageModel<IdentityUser>;
 
-    private sealed class BaseRegisterProbeController : IdentityRegisterControllerBase<SampleUser>
+    private static readonly ApiEndpoint ConfirmationEndpoint =
+        new(typeof(BaseRegisterProbeController), nameof(BaseRegisterProbeController.ConfirmEmail));
+
+    private sealed class BaseRegisterProbeController : IdentityRegisterControllerBase<IdentityUser>
     {
         [Sensitive(false, Justification = "Email confirmation endpoint descriptor.")]
-        public override ApiEndpoint EmailEndpoint => global::Sample.Hosted.Helpers.Get.Endpoint.User.Identity.RegisterController.ConfirmEmail;
+        public override ApiEndpoint EmailEndpoint => ConfirmationEndpoint;
     }
 }

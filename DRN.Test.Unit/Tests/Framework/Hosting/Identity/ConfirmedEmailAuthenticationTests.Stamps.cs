@@ -261,8 +261,7 @@ public partial class ConfirmedEmailAuthenticationTests
         {
             AllowRefresh = false, IssuedUtc = issued, ExpiresUtc = issued.AddMinutes(5)
         }, scheme);
-        IdentityApplicationCookieEvents.RecordSessionStart(ticket.Properties, TimeProvider.System);
-        http.Request.Headers.Cookie = $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}";
+        http.Request.Headers.Cookie = IdentityTicket.CookieHeader(options, ticket);
 
         if (hostFails)
         {
