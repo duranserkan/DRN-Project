@@ -226,16 +226,21 @@ test('partial field swaps retain sibling validation and submit the current form 
     });
     const save = page.getByRole('button', { name: 'Save' });
     const city = page.getByRole('textbox', { name: 'City' });
+    const nameError = profileForm.locator('[data-valmsg-for="Name"]');
+    const cityError = profileForm.locator('[data-valmsg-for="City"]');
     for (const round of [1, 2]) {
         await page.evaluate(() => window.htmx.ajax('get', '/validation-field', { target: '#replace-field' }));
         await city.fill('');
         await save.click();
-        await expect(page.locator('[data-valmsg-for="Name"]')).toHaveText(`Name ${round} is required`);
-        await expect(page.locator('[data-valmsg-for="City"]')).toHaveText('City is required');
+        await expect(nameError).toHaveText(`Name ${round} is required`);
+        await expect(cityError).toHaveText('City is required');
         await expect(profileForm).toHaveAttribute('data-submissions', String(round - 1));
 
         await page.getByRole('textbox', { name: 'Name' }).fill(`User ${round}`);
         await city.fill('Ankara');
+        // Clearing either inline error can move Save during the click.
+        await expect(nameError).toBeEmpty();
+        await expect(cityError).toBeEmpty();
         const saved = page.waitForResponse('**/validation-result?*');
         await save.click();
         const fields = new URL((await saved).url()).searchParams;
