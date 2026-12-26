@@ -13,9 +13,6 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NSubstitute.Extensions;
-using Sample.Domain.SampleIdentity.Users;
-using Sample.Hosted.Identity;
-using Sample.Hosted.Settings;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.Auth;
 

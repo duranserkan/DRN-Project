@@ -1,10 +1,12 @@
 using System.Net.Http.Json;
 using System.Text;
 using DRN.Framework.Hosting.Auth;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
@@ -16,6 +18,58 @@ namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 
 public class IdentityPasswordEndpointTests
 {
+    [Theory]
+    [DataInline]
+    public async Task The_Same_Worker_Should_Retry_Failed_Confirmation_And_Cool_Down_Delivered_Setup(DrnTestContext context)
+    {
+        var pending = CredentialsProvider.GenerateCredentials().EmailAddress;
+        var confirmed = CredentialsProvider.GenerateCredentials().EmailAddress;
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var sender = Substitute.For<IEmailSender<SampleUser>>();
+        var setupSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var retried = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        sender.SendConfirmationLinkAsync(Arg.Any<SampleUser>(), pending, Arg.Any<string>()).Returns(
+            _ => Task.FromException(new IOException("Delivery unavailable")),
+            _ => { retried.TrySetResult(); return Task.CompletedTask; });
+        sender.SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), confirmed, Arg.Any<string>())
+            .Returns(_ => { setupSent.TrySetResult(); return Task.CompletedTask; });
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
+            builder.ConfigureServices(services => PageTestHelper.AddStubEmailSender(services, sender)));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
+        using var scope = application.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        (await users.CreateAsync(new SampleUser { UserName = pending, Email = pending })).Succeeded.Should().BeTrue();
+        (await users.CreateAsync(new SampleUser { UserName = confirmed, Email = confirmed, EmailConfirmed = true })).Succeeded.Should().BeTrue();
+        var register = Get.Endpoint.User.Identity.RegisterController;
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider, RequestAborted = cancellationToken };
+        var origin = client.BaseAddress!;
+        http.Request.Host = new HostString(origin.Authority);
+        http.Request.Scheme = origin.Scheme;
+
+        // The FIFO worker releases the preceding recipient before starting the next delivery.
+        await ResendAsync();
+        IdentityEmailDelivery.QueueRegistrationInstructions<SampleUser>(http, confirmed, register.ConfirmEmail, out _, includeAccountSetup: true)
+            .Should().Be(IdentityEmailAdmission.Acknowledged);
+        await setupSent.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+        await ResendAsync();
+        await retried.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+        IdentityEmailDelivery.QueuePasswordResetCode<SampleUser>(http, confirmed, out var suppressed)
+            .Should().Be(IdentityEmailAdmission.Acknowledged);
+        suppressed.Should().BeTrue();
+        await IdentityMailWorker.StopAndDrainAsync(application.Services, cancellationToken);
+        await sender.Received(2).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), pending, Arg.Any<string>());
+        await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), confirmed, Arg.Any<string>());
+
+        async Task ResendAsync()
+        {
+            using var response = await client.PostAsJsonAsync(register.ResendConfirmationEmail.RoutePattern,
+                new ResendConfirmationEmailRequest { Email = pending }, cancellationToken);
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            (await response.Content.ReadAsStringAsync(cancellationToken)).Should().BeEmpty();
+        }
+    }
+
     [Theory]
     [DataInline(true)]
     [DataInline(false)]
@@ -70,7 +124,7 @@ public class IdentityPasswordEndpointTests
         {
             releaseDelivery.TrySetException(new System.Net.Mail.SmtpException("Relay unavailable"));
         }
-        await PageTestHelper.DrainRegistrationEmailWorkerAsync(application.Services);
+        await IdentityMailWorker.StopAndDrainAsync(application.Services, TestContext.Current.CancellationToken);
         await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), confirmedEmail, Arg.Any<string>());
         await sender.DidNotReceive().SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), Arg.Is<string>(address => address != confirmedEmail), Arg.Any<string>());
         await sender.Received(1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), unconfirmedEmail, Arg.Any<string>());

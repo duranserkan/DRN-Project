@@ -19,14 +19,8 @@ using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Sample.Hosted.Controllers.User;
-using Sample.Hosted.Identity;
-using Sample.Hosted.Settings;
-using Sample.Domain.SampleIdentity.Users;
-using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 using IdentitySignInResult = Microsoft.AspNetCore.Identity.SignInResult;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
@@ -41,18 +35,18 @@ public partial class IdentityControllersUnitTests
         using var provider = services.BuildServiceProvider();
         const string email = "owner@example.test";
         const string code = "reset-code-probe";
-        var ticket = PasswordResetLink.CreateTicket<SampleUser>(provider, email, code);
-        var link = PasswordResetLink.ReadTicket<SampleUser>(provider, ticket);
+        var ticket = PasswordResetLink.CreateTicket<IdentityUser>(provider, email, code);
+        var link = PasswordResetLink.ReadTicket<IdentityUser>(provider, ticket);
         link.Should().NotBeNull();
         link!.Email.Should().Be(email);
         link.Code.Should().Be(code);
-        PasswordResetLink.ReadTicket<IdentityUser>(provider, ticket).Should().BeNull();
-        PasswordResetLink.ReadTicket<SampleUser>(provider, ticket[1..]).Should().BeNull();
-        PasswordResetLink.ReadTicket<SampleUser>(provider, "malformed!").Should().BeNull();
+        PasswordResetLink.ReadTicket<IdentityUser<string>>(provider, ticket).Should().BeNull();
+        PasswordResetLink.ReadTicket<IdentityUser>(provider, ticket[1..]).Should().BeNull();
+        PasswordResetLink.ReadTicket<IdentityUser>(provider, "malformed!").Should().BeNull();
 
         provider.GetRequiredService<IOptions<DataProtectionTokenProviderOptions>>().Value.TokenLifespan = TimeSpan.FromMinutes(-1);
-        var expired = PasswordResetLink.CreateTicket<SampleUser>(provider, email, code);
-        PasswordResetLink.ReadTicket<SampleUser>(provider, expired).Should().BeNull();
+        var expired = PasswordResetLink.CreateTicket<IdentityUser>(provider, email, code);
+        PasswordResetLink.ReadTicket<IdentityUser>(provider, expired).Should().BeNull();
     }
 
     [Theory]
@@ -65,12 +59,12 @@ public partial class IdentityControllersUnitTests
     {
         var attribute = new IdentityEmailAddressAttribute();
         attribute.FormatErrorMessage("Email").Should().Be("Enter a valid email address.");
-        var store = Substitute.For<IUserEmailStore<SampleUser>>();
-        var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<SampleUser>>(store);
-        services.AddIdentityCore<SampleUser>();
+        var store = Substitute.For<IUserEmailStore<IdentityUser>>();
+        var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<IdentityUser>>(store);
+        services.AddIdentityCore<IdentityUser>();
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
-        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
 
         var result = await IdentityPasswordRecovery.ResetAsync(users, email, code, "NewPassword!42");
         result.Errors.Should().ContainSingle().Which.Code.Should().Be(nameof(IdentityErrorDescriber.InvalidToken));
@@ -84,7 +78,7 @@ public partial class IdentityControllersUnitTests
     {
         const string submittedEmail = "submitted@example.test";
         using var users = CreateUserManager();
-        var user = new SampleUser { Id = "stored-id" };
+        var user = new IdentityUser { Id = "stored-id" };
         users.FindByEmailAsync(submittedEmail).Returns(found ? user : null);
         users.IsEmailConfirmedAsync(user).Returns(false);
         users.GetUserIdAsync(user).Returns(user.Id);
@@ -114,8 +108,8 @@ public partial class IdentityControllersUnitTests
         string? storedEmail, bool hasRequestLog)
     {
         using var users = CreateUserManager();
-        var sender = Substitute.For<IEmailSender<SampleUser>>();
-        var user = new SampleUser { Id = "u1", Email = storedEmail, EmailConfirmed = true };
+        var sender = Substitute.For<IEmailSender<IdentityUser>>();
+        var user = new IdentityUser { Id = "u1", Email = storedEmail, EmailConfirmed = true };
         users.FindByEmailAsync("caller@example.com").Returns(user);
         users.IsEmailConfirmedAsync(user).Returns(true);
         users.GetEmailAsync(user).Returns(storedEmail);
@@ -139,13 +133,13 @@ public partial class IdentityControllersUnitTests
     public async Task Queued_Recovery_Should_Record_The_Smtp_Stage_Or_Log_A_Fallback_Warning(bool hasScopedLog)
     {
         const string email = "recipient@example.test";
-        var user = new SampleUser { Email = email, EmailConfirmed = true };
+        var user = new IdentityUser { Email = email, EmailConfirmed = true };
         using var users = CreateUserManager();
         users.FindByEmailAsync(email).Returns(user);
         users.IsEmailConfirmedAsync(user).Returns(true);
         users.GetEmailAsync(user).Returns(email);
         users.GeneratePasswordResetTokenAsync(user).Returns("test-token");
-        var sender = Substitute.For<IEmailSender<SampleUser>>();
+        var sender = Substitute.For<IEmailSender<IdentityUser>>();
         sender.SendPasswordResetCodeAsync(user, email, Arg.Any<string>()).Returns(Task.FromException(new InvalidOperationException(email)));
         var logger = Substitute.For<ILogger>();
         var loggerFactory = Substitute.For<ILoggerFactory>();
@@ -156,12 +150,8 @@ public partial class IdentityControllersUnitTests
         IdentityEmailDelivery.RegisterResendQueue(services);
         await using var provider = services.BuildServiceProvider();
         var http = new DefaultHttpContext { RequestServices = provider };
-        IdentityEmailDelivery.QueuePasswordResetCode<SampleUser>(http, email).Should().Be(IdentityEmailAdmission.Acknowledged);
-        provider.GetRequiredService<RegistrationEmailQueue>().Requests.Complete();
-
-        var worker = provider.GetServices<IHostedService>().OfType<RegistrationEmailWorker>().Single();
-        await worker.StartAsync(CancellationToken.None);
-        await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+        IdentityEmailDelivery.QueuePasswordResetCode<IdentityUser>(http, email).Should().Be(IdentityEmailAdmission.Acknowledged);
+        await RunMailWorkerAsync(provider);
 
         const string expectedWarning = "Password reset email delivery failed during Send.";
         if (hasScopedLog)
@@ -185,14 +175,14 @@ public partial class IdentityControllersUnitTests
     public async Task Direct_Recovery_Should_Attempt_Stored_Email_Delivery(DrnTestContextUnit services, bool deliveryFails, string? failingDiagnostic)
     {
         using var userManager = CreateUserManager();
-        var emailSender = Substitute.For<IEmailSender<SampleUser>>();
+        var emailSender = Substitute.For<IEmailSender<IdentityUser>>();
         services.ServiceCollection.AddSingleton(userManager);
         services.ServiceCollection.AddSingleton(emailSender);
         ScopeContext.InitializeForTest(services);
 
-        var user = new SampleUser { Id = "u1", Email = "stored@example.com" };
+        var user = new IdentityUser { Id = "u1", Email = "stored@example.com" };
         userManager.FindByEmailAsync("CALLER@EXAMPLE.COM").Returns(user);
-        userManager.FindByEmailAsync("unknown@example.com").Returns((SampleUser?)null);
+        userManager.FindByEmailAsync("unknown@example.com").Returns((IdentityUser?)null);
         userManager.IsEmailConfirmedAsync(user).Returns(true);
         userManager.GetEmailAsync(user).Returns("stored@example.com");
         userManager.GeneratePasswordResetTokenAsync(user).Returns("reset-token");
@@ -239,12 +229,12 @@ public partial class IdentityControllersUnitTests
         DrnTestContextUnit services, string? storedEmail)
     {
         using var userManager = CreateUserManager();
-        var emailSender = Substitute.For<IEmailSender<SampleUser>>();
+        var emailSender = Substitute.For<IEmailSender<IdentityUser>>();
         services.ServiceCollection.AddSingleton(userManager);
         services.ServiceCollection.AddSingleton(emailSender);
         ScopeContext.InitializeForTest(services);
 
-        var user = new SampleUser { Id = "u1" };
+        var user = new IdentityUser { Id = "u1" };
         userManager.FindByEmailAsync("caller@example.com").Returns(user);
         userManager.IsEmailConfirmedAsync(user).Returns(true);
         userManager.GetEmailAsync(user).Returns(storedEmail);
@@ -299,7 +289,7 @@ public partial class IdentityControllersUnitTests
     {
         using var users = CreateUserManager();
         const string email = "owner@example.test";
-        var user = new SampleUser { Email = email };
+        var user = new IdentityUser { Email = email };
         users.FindByEmailAsync(email).Returns(user);
         users.IsEmailConfirmedAsync(user).Returns(true);
 
@@ -320,7 +310,7 @@ public partial class IdentityControllersUnitTests
         using var users = CreateUserManager();
         var logger = new FailingAuditLogger(failOnEnabled);
         users.Logger = logger;
-        var user = new SampleUser { Id = "user-1", Email = "owner@example.test" };
+        var user = new IdentityUser { Id = "user-1", Email = "owner@example.test" };
         users.FindByEmailAsync(user.Email).Returns(user);
         users.IsEmailConfirmedAsync(user).Returns(true);
         users.GetUserIdAsync(user).Returns(user.Id);
@@ -360,14 +350,14 @@ public partial class IdentityControllersUnitTests
     public async Task IdentityPasswordRecovery_Should_Emit_Correlated_Recovery_Audit_Events_Without_Secrets(DrnTestContextUnit services)
     {
         using var users = CreateUserManager();
-        var user = new SampleUser { Id = "u-rec", Email = "secret@example.com" };
+        var user = new IdentityUser { Id = "u-rec", Email = "secret@example.com" };
         users.FindByEmailAsync("secret@example.com").Returns(user);
         users.IsEmailConfirmedAsync(user).Returns(true);
         users.GetEmailAsync(user).Returns("secret@example.com");
         users.GetUserIdAsync(user).Returns("u-rec");
         users.GeneratePasswordResetTokenAsync(user).Returns("raw-reset-token");
         users.ResetPasswordAsync(user, "raw-reset-token", "NewPass!123").Returns(IdentityResult.Success);
-        var sender = Substitute.For<IEmailSender<SampleUser>>();
+        var sender = Substitute.For<IEmailSender<IdentityUser>>();
         using var settings = SettingsProvider.Development();
         var dispatchLog = new ScopedLog(settings);
         var dispatchHttp = new DefaultHttpContext { RequestServices = services };
@@ -403,12 +393,12 @@ public partial class IdentityControllersUnitTests
         DrnTestContextUnit services, bool emailConfirmed)
     {
         using var users = CreateUserManager();
-        var user = new SampleUser { Id = "u-rec", Email = "secret@example.com", EmailConfirmed = emailConfirmed };
+        var user = new IdentityUser { Id = "u-rec", Email = "secret@example.com", EmailConfirmed = emailConfirmed };
         users.IsEmailConfirmedAsync(user).Returns(emailConfirmed);
         users.GetEmailAsync(user).Returns("secret@example.com");
         users.GetUserIdAsync(user).Returns("u-rec");
         users.GeneratePasswordResetTokenAsync(user).Returns("raw-reset-token");
-        var sender = Substitute.For<IEmailSender<SampleUser>>();
+        var sender = Substitute.For<IEmailSender<IdentityUser>>();
         using var settings = SettingsProvider.Development();
         var dispatchLog = new ScopedLog(settings);
         var dispatchHttp = new DefaultHttpContext { RequestServices = services };

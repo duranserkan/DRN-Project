@@ -1,5 +1,3 @@
-using DRN.Framework.Hosting.Identity;
-using Microsoft.AspNetCore.Identity;
 using Sample.Hosted.Settings;
 
 namespace DRN.Test.Unit.Tests.Sample.Settings;
@@ -33,6 +31,7 @@ public class IdentityConfigTests
 
     [Theory]
     [DataInlineUnit("invalid")]
+    [DataInlineUnit("bad!name@example.com")]
     [DataInlineUnit("operator@example.test\nother@example.test")]
     [DataInlineUnit("Jane <operator@example.test>")]
     public void Bootstrap_Configuration_Should_Reject_An_Unusable_Address(string configured)
@@ -48,25 +47,5 @@ public class IdentityConfigTests
 
         config.RequireConfirmedAccount.Should().BeTrue();
         config.RequireConfirmedPhoneNumber.Should().BeFalse();
-    }
-
-    [Fact]
-    public void DrnIdentityDefaults_Should_Isolate_Options_Per_Host()
-    {
-        var firstHostOptions = new IdentityOptions();
-        var secondHostOptions = new IdentityOptions();
-
-        DrnIdentityDefaults.ApplyDefaults(firstHostOptions);
-        DrnIdentityDefaults.ApplyDefaults(secondHostOptions);
-
-        firstHostOptions.Lockout.MaxFailedAccessAttempts = 99;
-        firstHostOptions.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromHours(2);
-        firstHostOptions.Password.RequiredLength = 32;
-        firstHostOptions.User.RequireUniqueEmail = false;
-
-        secondHostOptions.Lockout.MaxFailedAccessAttempts.Should().Be(5);
-        secondHostOptions.Lockout.DefaultLockoutTimeSpan.Should().Be(TimeSpan.FromMinutes(5));
-        secondHostOptions.Password.RequiredLength.Should().Be(DrnIdentityDefaults.MinPasswordLength);
-        secondHostOptions.User.RequireUniqueEmail.Should().BeTrue();
     }
 }

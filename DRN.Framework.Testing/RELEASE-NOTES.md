@@ -11,6 +11,9 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### New Features
 
+- Use `IdentityManagerSubstitutes` to create ASP.NET Core Identity user and sign-in manager substitutes for unit tests. Supply a store or user options directly, or use `CreateUserManagerFromServices<TUser>(scope.ServiceProvider)` for registered token providers.
+- Create client-side request cookies with `IdentityTicket.CookieHeader`. It preserves the DRN session start and uses the configured cookie manager for prefixes and chunks.
+- Use `IdentityMailWorker.StopAndDrainAsync` after the last mail request to close the Identity queue and wait for the worker without stopping the host. Timed-out senders can outlive the worker.
 - Share a PostgreSQL container across tests with `ContainerContext.Postgres.Shared.ApplyMigrationsAsync("orders")` or `ContainerContext.BindExternalDependenciesAsync("orders")`. Each key keeps its container and migration history for the test run. Bindings on one test context run in sequence. If container construction fails, retry the same key with corrected settings. Existing calls use `PostgresSharedContext.DefaultKey`.
 - Start an isolated Mailpit inbox with `ContainerContext.Mailpit.StartAsync()`. The default image is pinned to `v1.35.1`. Use `WaitForMessageAsync` to wait for delivery, then read or clear messages. Development hosts can reuse an inbox through `LaunchExternalDependenciesAsync`.
 

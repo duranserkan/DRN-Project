@@ -1,7 +1,7 @@
 ---
 name: drn-testing
 description: "Choose DRN test types under Duran's Testing Technique (DTT), data attributes, contexts, fixtures, and MTP entry points."
-last-updated: 2026-12-20
+last-updated: 2026-12-26
 difficulty: intermediate
 ---
 
@@ -40,6 +40,9 @@ Duran's Testing Technique (DTT) favors honest feedback with the least necessary 
 - Use `[Theory]` with these attributes, and `[Fact]` when no data, generation, or context is needed.
 - Request a context only for services, settings, files, service validation, containers, or app startup. Put the optional context first, followed by attribute data. AutoFixture and NSubstitute fill missing parameters.
 - Unit projects use `DrnTestContextUnit`. Full `DrnTestContext` belongs in integration projects and adds real dependencies and application hosting.
+- For Identity unit tests, check the installed Testing README for `IdentityManagerSubstitutes` before rebuilding manager constructors. Configure authentication outcomes in the test. Keep application policy and framework-specific store behavior in their owning suites.
+- Use `IdentityTicket.CookieHeader` for client-side tickets. Match the request scheme and path base. Use `SignInAsync` with a session store. Keep raw tickets for tests of missing session metadata.
+- Use `IdentityMailWorker.StopAndDrainAsync` only after the last mail request. It closes admission permanently. Verify delivery separately and wait for timed-out senders before checking final counts.
 - For one null inline value, use an explicit cast such as `[DataInlineUnit((string?)null)]`. Bare `null` can bind to the entire `params` array.
 - Auto-mocked interface or abstract parameters can replace matching `ServiceCollection` registrations. Use substitutes for dependencies, never for concrete methods under test.
 - Assertions use `AwesomeAssertions`.

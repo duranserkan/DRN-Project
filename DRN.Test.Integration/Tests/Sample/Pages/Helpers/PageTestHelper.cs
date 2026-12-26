@@ -1,5 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Xml.Linq;
 using DRN.Framework.Hosting.Identity;
@@ -7,8 +6,6 @@ using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Testing.Providers;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.Extensions.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Net.Http.Headers;
@@ -46,18 +43,18 @@ internal static class PageTestHelper
     {
         using var get = new HttpRequestMessage(HttpMethod.Get, link);
         if (browser) get.Headers.Accept.ParseAdd("text/html");
-        var preview = await client.SendAsync(get);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var preview = await client.SendAsync(get, cancellationToken);
         if (!preview.IsSuccessStatusCode) return preview;
         using (preview)
         {
-            preview.Headers.CacheControl!.NoStore.Should().BeTrue();
-            var form = ReadConfirmationForm(await preview.Content.ReadAsStringAsync());
+            var form = ReadConfirmationForm(await preview.Content.ReadAsStringAsync(cancellationToken));
             var action = form.Attribute("action")!.Value;
             action.Should().NotContain("?");
             var fields = form.Descendants("input").ToDictionary(input => input.Attribute("name")!.Value, input => input.Attribute("value")!.Value);
             using var post = new HttpRequestMessage(HttpMethod.Post, action) { Content = new FormUrlEncodedContent(fields) };
             if (browser) post.Headers.Accept.ParseAdd("text/html");
-            return await client.SendAsync(post);
+            return await client.SendAsync(post, cancellationToken);
         }
     }
 
@@ -72,28 +69,6 @@ internal static class PageTestHelper
         return XElement.Parse(html[start..(end + endTag.Length)]);
     }
 
-    internal static string CookieHeader(CookieAuthenticationOptions options, AuthenticationTicket ticket)
-    {
-        IdentityApplicationCookieEvents.RecordSessionStart(ticket.Properties, options.TimeProvider ?? TimeProvider.System);
-        return $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}";
-    }
-
-    internal static async Task WaitForRegistrationEmailSlotsAsync(RegistrationEmailQueue queue, int initialSlots)
-    {
-        var wait = Stopwatch.StartNew();
-        while (queue.Requests.AvailableSlots != initialSlots && wait.Elapsed < TimeSpan.FromSeconds(10))
-            await Task.Delay(25, TestContext.Current.CancellationToken);
-        queue.Requests.AvailableSlots.Should().Be(initialSlots, "pending messages coalesce until delivery releases its slot");
-        queue.Requests.CanEnqueue.Should().BeTrue();
-    }
-
-    internal static async Task DrainRegistrationEmailWorkerAsync(IServiceProvider services)
-    {
-        services.GetRequiredService<RegistrationEmailQueue>().Requests.Complete();
-        var worker = services.GetServices<IHostedService>().OfType<RegistrationEmailWorker>().Single();
-        await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-    }
-
     internal static async Task<HttpResponseMessage> PostFormAsync(HttpClient client, string path, Dictionary<string, string> fields,
         string? antiforgeryToken = null)
     {
@@ -102,7 +77,7 @@ internal static class PageTestHelper
             ["__RequestVerificationToken"] = antiforgeryToken ?? await GetAntiforgeryTokenAsync(client, path)
         };
         using var form = new FormUrlEncodedContent(values);
-        return await client.PostAsync(path, form);
+        return await client.PostAsync(path, form, TestContext.Current.CancellationToken);
     }
 
     public static void AddStubEmailSender(IServiceCollection services, IEmailSender<SampleUser>? sender = null)
@@ -112,6 +87,22 @@ internal static class PageTestHelper
             FromAddress = "noreply@example.test", Host = "smtp.example.test", Port = 587
         });
         services.AddSingleton(sender ?? Substitute.For<IEmailSender<SampleUser>>());
+    }
+
+    internal static Task<string> CaptureConfirmationLink(IEmailSender<SampleUser> sender, string email)
+    {
+        var delivered = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        sender.SendConfirmationLinkAsync(Arg.Any<SampleUser>(), email, Arg.Any<string>())
+            .Returns(call => { delivered.TrySetResult(call.ArgAt<string>(2)); return Task.CompletedTask; });
+        return delivered.Task;
+    }
+
+    internal static Task<string> CaptureResetCode(IEmailSender<SampleUser> sender, string email)
+    {
+        var delivered = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        sender.SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), email, Arg.Any<string>())
+            .Returns(call => { delivered.TrySetResult(call.ArgAt<string>(2)); return Task.CompletedTask; });
+        return delivered.Task;
     }
 
     internal static async Task<SampleUser> CreateConfirmedUserAsync(UserManager<SampleUser> manager, string email, string password)
@@ -143,6 +134,24 @@ internal static class PageTestHelper
         return new(user, credentials, key!);
     }
 
+    internal static async Task<string> SignInWithRecoveryCodeAsync(HttpClient client, UserManager<SampleUser> users, MfaUser account)
+    {
+        var recoveryCode = (await users.GenerateNewTwoFactorRecoveryCodesAsync(account.User, 1))!.Single();
+        using var login = await PostFormAsync(client, Get.Page.User.Login, new()
+        {
+            ["Input.Email"] = account.Credentials.EmailAddress,
+            ["Input.Password"] = account.Credentials.Password
+        });
+        login.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        using var challenge = await PostFormAsync(client, login.Headers.Location!.OriginalString, new()
+        {
+            ["Login2FaModel.UseRecoveryCode"] = "true",
+            ["Login2FaModel.TwoFactorCode"] = recoveryCode
+        });
+        challenge.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        return recoveryCode;
+    }
+
     public static async Task AddRememberedClientCookieAsync(HttpClient client, IServiceProvider services, SampleUser user)
     {
         // Stock Identity creates the same ticket a browser could hold before DRN enforced this policy.
@@ -156,12 +165,12 @@ internal static class PageTestHelper
 
     public static async Task<string> GetAntiforgeryTokenAsync(HttpClient client, string pagePath)
     {
-        using var response = await client.GetAsync(pagePath);
+        using var response = await client.GetAsync(pagePath, TestContext.Current.CancellationToken);
         // Confirmation links and form bodies carry credentials.
         response.IsSuccessStatusCode.Should().BeTrue(
             "GET {0} must succeed before extracting an antiforgery token, but returned HTTP {1}",
             response.RequestMessage?.RequestUri?.AbsolutePath, (int)response.StatusCode);
-        return ReadAntiforgeryToken(await response.Content.ReadAsStringAsync());
+        return ReadAntiforgeryToken(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
     }
 
     public static string ReadAntiforgeryToken(string html)

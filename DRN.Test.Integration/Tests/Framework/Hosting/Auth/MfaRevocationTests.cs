@@ -13,7 +13,6 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
-using Sample.Domain.SampleIdentity.Users;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
@@ -30,6 +29,11 @@ public class MfaRevocationTests
     public async Task Cookie_Renewal_Should_Check_The_Issued_Generation_With_An_Unchanged_Stamp(
         DrnTestContext context, bool scopedEvents, bool rotateDuringRenewal, bool rebuildPrincipal)
     {
+        const string generationClaim = "test-ticket-generation";
+        string? currentGeneration = null;
+        var validator = Substitute.For<IConfirmedEmailTicketValidator<SampleUser>>();
+        validator.IsCurrentAsync(Arg.Any<SampleUser>(), Arg.Any<ClaimsPrincipal>()).Returns(call =>
+            call.Arg<ClaimsPrincipal>().FindFirst(generationClaim)?.Value == currentGeneration);
         Func<Task>? rotate = null;
         async Task ValidateAsync(CookieValidatePrincipalContext _)
         {
@@ -38,6 +42,7 @@ public class MfaRevocationTests
 
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
         {
+            services.AddSingleton(validator);
             services.Configure<SecurityStampValidatorOptions>(options =>
                 options.ValidationInterval = rebuildPrincipal ? TimeSpan.Zero : TimeSpan.MaxValue);
             if (scopedEvents)
@@ -64,14 +69,15 @@ public class MfaRevocationTests
             var principal = await signIn.CreateUserPrincipalAsync(user);
             ((ClaimsIdentity)principal.Identity!).AddClaim(new Claim("amr", "mfa"));
             var ticket = new AuthenticationTicket(principal, properties, IdentityConstants.ApplicationScheme);
-            return PageTestHelper.CookieHeader(options, ticket);
+            return IdentityTicket.CookieHeader(options, ticket);
         }
 
         var original = await IssueCookieAsync();
         var stamp = await users.GetSecurityStampAsync(user);
         async Task RotateAsync()
         {
-            (await users.AddClaimAsync(user, new Claim(UserClaims.InitialAdminCredentialGeneration, Guid.NewGuid().ToString("N")))).Succeeded.Should().BeTrue();
+            currentGeneration = Guid.NewGuid().ToString("N");
+            (await users.AddClaimAsync(user, new Claim(generationClaim, currentGeneration))).Succeeded.Should().BeTrue();
             (await users.GetSecurityStampAsync(user)).Should().Be(stamp);
         }
         if (rotateDuringRenewal) rotate = RotateAsync;
@@ -125,7 +131,7 @@ public class MfaRevocationTests
         var properties = new AuthenticationProperties { IssuedUtc = forwardSignIn ? now.AddHours(-2) : now, ExpiresUtc = now.AddHours(1) };
         var ticket = new AuthenticationTicket(await signIn.CreateUserPrincipalAsync(user), properties, IdentityConstants.ApplicationScheme);
         using var request = new HttpRequestMessage(HttpMethod.Get, Get.Endpoint.User.Identity.ManagementController.GetInfo.RoutePattern);
-        request.Headers.Add(HeaderNames.Cookie, PageTestHelper.CookieHeader(options, ticket));
+        request.Headers.Add(HeaderNames.Cookie, IdentityTicket.CookieHeader(options, ticket));
 
         using var response = await client.SendAsync(request);
 
@@ -277,7 +283,7 @@ public class MfaRevocationTests
                 {
                     IssuedUtc = issuedAt.AddMinutes(-31), ExpiresUtc = issuedAt.AddMinutes(29)
                 }, IdentityConstants.ApplicationScheme);
-                var cookieHeader = PageTestHelper.CookieHeader(cookie, slidingTicket);
+                var cookieHeader = IdentityTicket.CookieHeader(cookie, slidingTicket);
                 await AssertSlidingCookieResponseAsync(client, cookieHeader, cookie.Cookie.Name!, confirmed: true);
                 user.EmailConfirmed = false;
                 (await manager.UpdateAsync(user)).Succeeded.Should().BeTrue();
@@ -382,7 +388,7 @@ public class MfaRevocationTests
             {
                 IssuedUtc = issuedAt, ExpiresUtc = issuedAt.AddHours(1)
             }, IdentityConstants.ApplicationScheme);
-            http.Request.Headers.Cookie = PageTestHelper.CookieHeader(options, ticket);
+            http.Request.Headers.Cookie = IdentityTicket.CookieHeader(options, ticket);
             var result = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
             return result.Succeeded;
         }

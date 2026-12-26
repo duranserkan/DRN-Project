@@ -22,45 +22,41 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.AspNetCore.WebUtilities;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
-using Sample.Hosted.Controllers.User;
-using Sample.Hosted.Identity;
-using Sample.Hosted.Settings;
-using Sample.Domain.SampleIdentity.Users;
-using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 using IdentitySignInResult = Microsoft.AspNetCore.Identity.SignInResult;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 
 public partial class IdentityControllersUnitTests
 {
+    private sealed class LoginProbeController : IdentityLoginControllerBase<IdentityUser>;
+
     [Theory]
     [DataInlineUnit(false)]
     [DataInlineUnit(true)]
     public async Task Password_Store_Outage_Should_Match_Unknown_Account(DrnTestContextUnit services, bool enrolled)
     {
-        var store = Substitute.For<IIdentityAttemptStore<SampleUser>>();
-        using var users = CreateUserManagerWithStore(store);
+        var store = Substitute.For<IIdentityAttemptStore<IdentityUser>>();
+        using var users = IdentityManagerSubstitutes.CreateUserManager(store);
         var http = new DefaultHttpContext { RequestServices = services };
-        var manager = CreateTestDrnSignInManager(users, http, Substitute.For<ILogger<DrnSignInManager<SampleUser>>>());
-        services.ServiceCollection.AddSingleton<SignInManager<SampleUser>>(manager);
+        var manager = CreateTestDrnSignInManager(users, http, Substitute.For<ILogger<DrnSignInManager<IdentityUser>>>());
+        services.ServiceCollection.AddSingleton<SignInManager<IdentityUser>>(manager);
         services.ServiceCollection.AddSingleton(Options.Create(new AuthorizationOptions
         {
             DefaultPolicy = new AuthorizationPolicyBuilder().AddRequirements(new MfaRequirement()).Build()
         }));
-        var user = new SampleUser { Id = "u1" };
+        var user = new IdentityUser { Id = "u1" };
         const string email = "user@example.com";
         const string missingEmail = "missing@example.com";
         users.SupportsUserEmail.Returns(true);
         users.FindByEmailAsync(email).Returns(user);
-        users.FindByEmailAsync(missingEmail).Returns((SampleUser?)null);
+        users.FindByEmailAsync(missingEmail).Returns((IdentityUser?)null);
         users.GetTwoFactorEnabledAsync(user).Returns(enrolled);
         store.ExecuteAttemptAsync(user, Arg.Any<Func<Task<IdentitySignInResult>>>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException<IdentitySignInResult>(new InvalidOperationException("Store unavailable.")));
-        var controller = new SampleIdentityLoginController { ControllerContext = new ControllerContext { HttpContext = http } };
+        var controller = new LoginProbeController { ControllerContext = new ControllerContext { HttpContext = http } };
 
         var failed = await controller.Login(new LoginRequest { Email = email, Password = "Password!1" }, false, false);
         var missing = await controller.Login(new LoginRequest { Email = missingEmail, Password = "Password!1" }, false, false);
@@ -79,17 +75,17 @@ public partial class IdentityControllersUnitTests
     public async Task Optional_Bearer_Login_Should_Provision_Before_Issuance_Or_Return_Unavailable(
         DrnTestContextUnit services, bool failProvision)
     {
-        var store = Substitute.For<IUserStore<SampleUser>>();
-        using var users = CreateUserManagerWithStore(store);
+        var store = Substitute.For<IUserStore<IdentityUser>>();
+        using var users = IdentityManagerSubstitutes.CreateUserManager(store);
         var http = new DefaultHttpContext { RequestServices = services };
-        var manager = CreateTestDrnSignInManager(users, http, Substitute.For<ILogger<DrnSignInManager<SampleUser>>>());
+        var manager = CreateTestDrnSignInManager(users, http, Substitute.For<ILogger<DrnSignInManager<IdentityUser>>>());
         var auth = Substitute.For<IAuthenticationService>();
         services.ServiceCollection.AddSingleton(store);
-        services.ServiceCollection.AddSingleton<SignInManager<SampleUser>>(manager);
+        services.ServiceCollection.AddSingleton<SignInManager<IdentityUser>>(manager);
         services.ServiceCollection.AddSingleton(auth);
         services.ServiceCollection.AddSingleton(Options.Create(new AuthorizationOptions()));
         const string email = "user@example.com";
-        var user = new SampleUser { Id = "u1", SecurityStamp = "original" };
+        var user = new IdentityUser { Id = "u1", SecurityStamp = "original" };
         users.SupportsUserEmail.Returns(true);
         users.SupportsUserSecurityStamp.Returns(true);
         users.SupportsUserAuthenticatorKey.Returns(true);
@@ -109,7 +105,7 @@ public partial class IdentityControllersUnitTests
         manager.ClaimsFactory.CreateAsync(user).Returns(_ => new ClaimsPrincipal(new ClaimsIdentity([
             new Claim(ClaimTypes.NameIdentifier, user.Id), new Claim(stampType, user.SecurityStamp!)
         ], IdentityConstants.ApplicationScheme)));
-        var controller = new SampleIdentityLoginController { ControllerContext = new ControllerContext { HttpContext = http } };
+        var controller = new LoginProbeController { ControllerContext = new ControllerContext { HttpContext = http } };
 
         var result = await controller.Login(new LoginRequest { Email = email, Password = "Password!1" }, false, false);
 
@@ -148,7 +144,7 @@ public partial class IdentityControllersUnitTests
         var manager = CreateSignInManager(users);
         services.ServiceCollection.AddSingleton(manager);
         const string email = "user@example.com";
-        var user = new SampleUser();
+        var user = new IdentityUser();
         users.SupportsUserEmail.Returns(true);
         users.FindByEmailAsync(email).Returns(user);
         users.GetTwoFactorEnabledAsync(user).Returns(true);
@@ -161,7 +157,7 @@ public partial class IdentityControllersUnitTests
             await http.SignInAsync(scheme, http.User);
             return IdentitySignInResult.Success;
         });
-        var controller = new SampleIdentityLoginController { ControllerContext = new ControllerContext { HttpContext = http } };
+        var controller = new LoginProbeController { ControllerContext = new ControllerContext { HttpContext = http } };
 
         var result = await controller.Login(new LoginRequest { Email = email, Password = "Password!1" }, false, false);
 
@@ -196,7 +192,7 @@ public partial class IdentityControllersUnitTests
         services.ServiceCollection.AddSingleton(AuthenticationClaimConfig.Default);
         ScopeContext.InitializeForTest(services);
 
-        var user = new SampleUser { Id = "u1", Email = "user@example.com", UserName = "user@example.com" };
+        var user = new IdentityUser { Id = "u1", Email = "user@example.com", UserName = "user@example.com" };
         userManager.SupportsUserEmail.Returns(true);
         userManager.FindByEmailAsync("user@example.com").Returns(user);
         if (mfaEnforced)
@@ -209,7 +205,7 @@ public partial class IdentityControllersUnitTests
         signInManager.TwoFactorAuthenticatorSignInAsync("123456", true, Arg.Any<bool>())
             .Returns(IdentitySignInResult.Success);
 
-        var controller = new SampleIdentityLoginController
+        var controller = new LoginProbeController
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
         };
@@ -237,10 +233,10 @@ public partial class IdentityControllersUnitTests
         var protector = new TicketDataFormat(new EphemeralDataProtectionProvider().CreateProtector("refresh-test"));
         var bearerMonitor = Substitute.For<IOptionsMonitor<BearerTokenOptions>>();
         bearerMonitor.Get(Arg.Any<string>()).Returns(new BearerTokenOptions { RefreshTokenProtector = protector });
-        var validator = Substitute.For<IConfirmedEmailTicketValidator<SampleUser>>();
-        var accepting = Substitute.For<IConfirmedEmailTicketValidator<SampleUser>>();
-        accepting.IsCurrentAsync(Arg.Any<SampleUser>(), Arg.Any<ClaimsPrincipal>()).Returns(true);
-        services.ServiceCollection.AddSingleton<IConfirmedEmailTicketValidator<SampleUser>>(new IdentitySessionValidator<SampleUser>(signInManager));
+        var validator = Substitute.For<IConfirmedEmailTicketValidator<IdentityUser>>();
+        var accepting = Substitute.For<IConfirmedEmailTicketValidator<IdentityUser>>();
+        accepting.IsCurrentAsync(Arg.Any<IdentityUser>(), Arg.Any<ClaimsPrincipal>()).Returns(true);
+        services.ServiceCollection.AddSingleton<IConfirmedEmailTicketValidator<IdentityUser>>(new IdentitySessionValidator<IdentityUser>(signInManager));
         services.ServiceCollection.AddSingleton(rejectingValidatorFirst ? validator : accepting);
         services.ServiceCollection.AddSingleton(rejectingValidatorFirst ? accepting : validator);
         services.ServiceCollection.AddSingleton(signInManager);
@@ -250,7 +246,7 @@ public partial class IdentityControllersUnitTests
         services.ServiceCollection.AddSingleton(AuthenticationClaimConfig.Default);
         ScopeContext.InitializeForTest(services);
 
-        var user = new SampleUser { Id = "u1" };
+        var user = new IdentityUser { Id = "u1" };
         var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id)], IdentityConstants.BearerScheme));
         signInManager.ValidateSecurityStampAsync(Arg.Any<ClaimsPrincipal?>()).Returns(user);
         signInManager.CanSignInAsync(user).Returns(canSignIn);
@@ -259,7 +255,7 @@ public partial class IdentityControllersUnitTests
         validator.IsCurrentAsync(user, Arg.Any<ClaimsPrincipal>()).Returns(false);
         var refreshToken = protector.Protect(new AuthenticationTicket(principal,
             new AuthenticationProperties { ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(5) }, $"{IdentityConstants.BearerScheme}:RefreshToken"));
-        var controller = new SampleIdentityLoginController
+        var controller = new LoginProbeController
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
         };
@@ -271,7 +267,7 @@ public partial class IdentityControllersUnitTests
         await userManager.Received(canSignIn ? 1 : 0).IsLockedOutAsync(user);
         await validator.Received(canSignIn ? 1 : 0).IsCurrentAsync(user, Arg.Any<ClaimsPrincipal>());
         await accepting.Received(canSignIn && !rejectingValidatorFirst ? 1 : 0).IsCurrentAsync(user, Arg.Any<ClaimsPrincipal>());
-        await signInManager.DidNotReceive().CreateUserPrincipalAsync(Arg.Any<SampleUser>());
+        await signInManager.DidNotReceive().CreateUserPrincipalAsync(Arg.Any<IdentityUser>());
     }
 
     [Theory]
@@ -292,13 +288,13 @@ public partial class IdentityControllersUnitTests
         ScopeContext.InitializeForTest(services);
 
         var identifier = supportsEmail ? "alice@example.com" : "alice";
-        var user = new SampleUser { UserName = identifier };
+        var user = new IdentityUser { UserName = identifier };
         userManager.SupportsUserEmail.Returns(supportsEmail);
-        userManager.FindByEmailAsync(identifier).Returns((SampleUser?)null);
+        userManager.FindByEmailAsync(identifier).Returns((IdentityUser?)null);
         userManager.FindByNameAsync(identifier).Returns(user);
         signInManager.PasswordSignInAsync(user, "Password!1", false, true).Returns(IdentitySignInResult.Success);
 
-        var controller = new SampleIdentityLoginController
+        var controller = new LoginProbeController
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
         };
@@ -337,7 +333,7 @@ public partial class IdentityControllersUnitTests
         services.ServiceCollection.AddSingleton(AuthenticationClaimConfig.Default);
         ScopeContext.InitializeForTest(services);
 
-        var user = new SampleUser { Id = "u1", Email = "user@example.com", UserName = "user@example.com" };
+        var user = new IdentityUser { Id = "u1", Email = "user@example.com", UserName = "user@example.com" };
         userManager.SupportsUserEmail.Returns(true);
         userManager.FindByEmailAsync("user@example.com").Returns(user);
         userManager.GetUserIdAsync(user).Returns(user.Id);
@@ -347,7 +343,7 @@ public partial class IdentityControllersUnitTests
         signInManager.TwoFactorRecoveryCodeSignInAsync("BAD-CODE").Returns(IdentitySignInResult.LockedOut);
 
         var http = new DefaultHttpContext { RequestServices = services };
-        var controller = new SampleIdentityLoginController { ControllerContext = new ControllerContext { HttpContext = http } };
+        var controller = new LoginProbeController { ControllerContext = new ControllerContext { HttpContext = http } };
         var request = scenario switch
         {
             "missing" => new LoginRequest { Email = "user@example.com", Password = "Password!1" },
@@ -388,7 +384,7 @@ public partial class IdentityControllersUnitTests
         services.ServiceCollection.AddSingleton(AuthenticationClaimConfig.Default);
         ScopeContext.InitializeForTest(services);
 
-        var user = new SampleUser { Id = "u1", Email = "user@example.com", UserName = "user@example.com" };
+        var user = new IdentityUser { Id = "u1", Email = "user@example.com", UserName = "user@example.com" };
         userManager.SupportsUserEmail.Returns(true);
         userManager.FindByEmailAsync("user@example.com").Returns(user);
         userManager.GetUserIdAsync(user).Returns(user.Id);
@@ -401,7 +397,7 @@ public partial class IdentityControllersUnitTests
         var log = new ScopedLog(settings);
         var http = new DefaultHttpContext { RequestServices = services };
         http.Features.Set<IScopedLog>(log);
-        var controller = new SampleIdentityLoginController { ControllerContext = new ControllerContext { HttpContext = http } };
+        var controller = new LoginProbeController { ControllerContext = new ControllerContext { HttpContext = http } };
 
         var recoveryCode = new string('A', codeLength);
         var result = await controller.Login(new LoginRequest
@@ -450,14 +446,14 @@ public partial class IdentityControllersUnitTests
         services.ServiceCollection.AddSingleton(AuthenticationClaimConfig.Default);
         ScopeContext.InitializeForTest(services);
 
-        var user = new SampleUser { Id = "u1", Email = "user@example.com", UserName = "user@example.com" };
+        var user = new IdentityUser { Id = "u1", Email = "user@example.com", UserName = "user@example.com" };
         userManager.SupportsUserEmail.Returns(true);
         userManager.FindByEmailAsync("user@example.com").Returns(user);
         userManager.GetTwoFactorEnabledAsync(user).Returns(true);
         userManager.GetValidTwoFactorProvidersAsync(user).Returns(rememberedClient ? ["Authenticator"] : []);
         signInManager.IsTwoFactorClientRememberedAsync(user).Returns(rememberedClient);
 
-        var controller = new SampleIdentityLoginController
+        var controller = new LoginProbeController
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
         };
@@ -467,7 +463,7 @@ public partial class IdentityControllersUnitTests
 
         result.Should().BeOfType<ProblemHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
         await signInManager.Received(rememberedClient ? 1 : 0).ForgetTwoFactorClientAsync();
-        await signInManager.DidNotReceiveWithAnyArgs().PasswordSignInAsync(default(SampleUser)!, default!, default, default);
+        await signInManager.DidNotReceiveWithAnyArgs().PasswordSignInAsync(default(IdentityUser)!, default!, default, default);
     }
 
     [Theory]
@@ -499,7 +495,7 @@ public partial class IdentityControllersUnitTests
         services.ServiceCollection.AddSingleton(AuthenticationClaimConfig.Default);
         ScopeContext.InitializeForTest(services);
 
-        var user = new SampleUser { Id = "u1", Email = "user@example.com", UserName = "user@example.com" };
+        var user = new IdentityUser { Id = "u1", Email = "user@example.com", UserName = "user@example.com" };
         userManager.SupportsUserEmail.Returns(true);
         userManager.FindByEmailAsync("user@example.com").Returns(user);
         userManager.GetUserIdAsync(user).Returns(user.Id);
@@ -515,7 +511,7 @@ public partial class IdentityControllersUnitTests
         });
 
         var http = new DefaultHttpContext { RequestServices = services, User = new ClaimsPrincipal(new ClaimsIdentity("single-factor")) };
-        var controller = new SampleIdentityLoginController { ControllerContext = new ControllerContext { HttpContext = http } };
+        var controller = new LoginProbeController { ControllerContext = new ControllerContext { HttpContext = http } };
 
         var result = await controller.Login(new LoginRequest { Email = "user@example.com", Password = "Password!1" },
             useCookies: useCookies, useSessionCookies: false);
@@ -547,7 +543,7 @@ public partial class IdentityControllersUnitTests
         services.ServiceCollection.AddSingleton(AuthenticationClaimConfig.Default);
         ScopeContext.InitializeForTest(services);
 
-        var user = new SampleUser { Id = "u1", Email = "user@example.com", UserName = "user@example.com" };
+        var user = new IdentityUser { Id = "u1", Email = "user@example.com", UserName = "user@example.com" };
         userManager.SupportsUserEmail.Returns(true);
         userManager.FindByEmailAsync("user@example.com").Returns(user);
         userManager.GetTwoFactorEnabledAsync(user).Returns(true);
@@ -567,7 +563,7 @@ public partial class IdentityControllersUnitTests
             return IdentitySignInResult.Success;
         });
 
-        var controller = new SampleIdentityLoginController
+        var controller = new LoginProbeController
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
         };
@@ -595,10 +591,10 @@ public partial class IdentityControllersUnitTests
     public async Task Login_Should_Run_Dummy_Hash_On_NonDrn_Skipped_Password_Paths(
         DrnTestContextUnit services, string scenario, int expectedDummyHashes)
     {
-        var hasher = Substitute.For<IPasswordHasher<SampleUser>>();
-        hasher.HashPassword(Arg.Any<SampleUser>(), Arg.Any<string>()).Returns("dummy-hash");
-        var store = Substitute.For<IUserPasswordStore<SampleUser>, IUserLockoutStore<SampleUser>, IUserEmailStore<SampleUser>>();
-        using var userManager = CreateUserManagerWithStore(store);
+        var hasher = Substitute.For<IPasswordHasher<IdentityUser>>();
+        hasher.HashPassword(Arg.Any<IdentityUser>(), Arg.Any<string>()).Returns("dummy-hash");
+        var store = Substitute.For<IUserPasswordStore<IdentityUser>, IUserLockoutStore<IdentityUser>, IUserEmailStore<IdentityUser>>();
+        using var userManager = IdentityManagerSubstitutes.CreateUserManager(store);
         var signInManager = CreateSignInManager(userManager);
         var mfaEnforced = scenario is "mfa-no-providers" or "mfa-remembered";
         var authOptions = new AuthorizationOptions
@@ -617,7 +613,7 @@ public partial class IdentityControllersUnitTests
         services.ServiceCollection.AddSingleton(AuthenticationClaimConfig.Default);
         ScopeContext.InitializeForTest(services);
 
-        var user = new SampleUser { Id = "u1", Email = "user@example.com", UserName = "user@example.com" };
+        var user = new IdentityUser { Id = "u1", Email = "user@example.com", UserName = "user@example.com" };
         userManager.SupportsUserEmail.Returns(true);
         userManager.SupportsUserLockout.Returns(true);
         userManager.SupportsUserPassword.Returns(true);
@@ -634,7 +630,7 @@ public partial class IdentityControllersUnitTests
             _ => IdentitySignInResult.Failed
         });
 
-        var controller = new SampleIdentityLoginController
+        var controller = new LoginProbeController
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } }
         };
@@ -643,7 +639,7 @@ public partial class IdentityControllersUnitTests
             useCookies: false, useSessionCookies: false);
 
         result.Should().BeOfType<ProblemHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
-        hasher.Received(expectedDummyHashes).HashPassword(Arg.Any<SampleUser>(), Arg.Any<string>());
+        hasher.Received(expectedDummyHashes).HashPassword(Arg.Any<IdentityUser>(), Arg.Any<string>());
     }
 
     private sealed class StubAuthHandler : IAuthenticationHandler
