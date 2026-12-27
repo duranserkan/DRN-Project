@@ -3,15 +3,27 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliCompress, brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
+import type { BrotliOptions, CompressCallback } from 'node:zlib';
 import { build } from 'vite';
+import type { Rolldown } from 'vite';
 import { parseAssetManifest, precompressAssets } from '../../../../vite.config.plugin.ts';
+
+const compression = vi.hoisted(() => ({ active: 0, peak: 0 }));
 
 vi.mock('node:zlib', async (importOriginal) => {
     const zlib = await importOriginal<typeof import('node:zlib')>();
-    return { ...zlib, brotliCompress: vi.fn(zlib.brotliCompress) };
+    const trackedCompress = vi.fn((input: Buffer, options: BrotliOptions, callback: CompressCallback) => {
+        compression.active++;
+        compression.peak = Math.max(compression.peak, compression.active);
+        zlib.brotliCompress(input, options, (error, result) => {
+            compression.active--;
+            callback(error, result);
+        });
+    });
+    return { ...zlib, brotliCompress: trackedCompress };
 });
 
 async function temporaryCache() {
@@ -79,6 +91,37 @@ for (const referenced of [false, true])
         } else assert.equal(original, undefined);
         assert.ok(!bundle.output.some((file) => file.fileName.endsWith('.gz')));
     });
+
+test('Vite limits cold-cache compression to two assets and emits every sidecar', async () => {
+    const root = await temporaryCache();
+    const entries = ['one', 'two', 'three', 'four', 'five'];
+    const input = entries.map((name) => join(root, name + '.ts'));
+    await Promise.all(input.map((path) => writeFile(path, `console.log("${basename(path).repeat(1000)}");`)));
+    compression.peak = 0;
+    const result = await build({
+        root,
+        configFile: false,
+        cacheDir: join(root, 'cache'),
+        publicDir: false,
+        logLevel: 'silent',
+        plugins: [precompressAssets([])],
+        build: { manifest: true, write: false, rolldownOptions: { input } },
+    });
+    const [bundle] = Array.isArray(result) ? result : [result];
+    assert.ok(bundle && 'output' in bundle);
+    assert.ok(compression.peak > 0 && compression.peak <= 2, `Peak compressions: ${compression.peak}`);
+    const chunks = bundle.output.filter((file) => file.type === 'chunk');
+    assert.equal(chunks.length, entries.length);
+    const sidecars = new Map<string, Rolldown.OutputAsset>();
+    for (const file of bundle.output) {
+        if (file.type === 'asset' && file.fileName.endsWith('.br')) sidecars.set(file.fileName, file);
+    }
+    for (const chunk of chunks) {
+        const br = sidecars.get(chunk.fileName + '.br');
+        assert.ok(br && typeof br.source !== 'string');
+        assert.equal(brotliDecompressSync(br.source).toString(), chunk.code);
+    }
+});
 
 async function buildAsset(cacheDir: string) {
     const sourceKey = 'buildwww/app/ts/drn/drnUtils.ts';

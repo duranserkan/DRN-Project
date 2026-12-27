@@ -10,6 +10,12 @@ type AssetEntry = Pick<ManifestChunk, 'file' | 'imports' | 'dynamicImports' | 'a
     brotliOnly?: boolean;
 };
 type AssetManifest = Record<string, AssetEntry>;
+type ProcessedAsset = {
+    file: string;
+    entries: AssetEntry[];
+    hash: string;
+    br: Buffer | undefined;
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -61,6 +67,7 @@ function outputBytes(output: Rolldown.OutputBundle[string]): Buffer {
 const compress = promisify(brotliCompress);
 const decompress = promisify(brotliDecompress);
 const quality = constants.BROTLI_MAX_QUALITY;
+const maxConcurrentAssets = 2;
 
 async function readCachedAsset(path: string, original: Buffer): Promise<Buffer | undefined> {
     try {
@@ -122,16 +129,21 @@ export function precompressAssets(razorEntries: readonly string[]): Plugin {
                 const outputs = Object.values(bundle).filter((output) => output.fileName !== '.vite/manifest.json');
                 const bodies = new Map(outputs.map((output) => [output.fileName, outputBytes(output)]));
                 const groups = Map.groupBy(Object.values(manifest), (entry) => entry.file);
-                const assets = await Promise.all(
-                    Array.from(groups, async ([file, entries]) => {
+                const assets: ProcessedAsset[] = [];
+                // Workers share one iterator so only a bounded number of Brotli encoders are live.
+                const pending = Array.from(groups).entries();
+                async function compressNextAssets() {
+                    for (const [index, [file, entries]] of pending) {
                         const original = bodies.get(file);
                         if (!original) throw new Error(`Missing manifest output: ${file}`);
                         const digest = createHash('sha256').update(original).digest();
                         const path = join(cacheDir, digest.toString('hex') + '.br');
                         const br = await compressIfSmaller(file, original, path);
-                        return { file, entries, hash: digest.toString('base64'), br };
-                    }),
-                );
+                        assets[index] = { file, entries, hash: digest.toString('base64'), br };
+                    }
+                }
+                const workerCount = Math.min(maxConcurrentAssets, groups.size);
+                await Promise.all(Array.from({ length: workerCount }, compressNextAssets));
                 // Keep manifest and bundle mutations in input order regardless of completion order.
                 for (const { file, entries, hash, br } of assets) {
                     if (br) this.emitFile({ type: 'asset', fileName: file + '.br', source: br });
