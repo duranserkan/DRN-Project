@@ -380,6 +380,8 @@ After a boosted link replaces the page, focus moves to the new heading if the br
 
 Full and targeted Vite builds record the Base64 SHA-256 hash of each manifest asset's uncompressed bytes. They emit a Brotli quality 11 `.br` file when it is smaller. Entries listed in `precompressAssets` must be requested through the Razor tag helpers. The build omits their originals when no bundled output references the original URL and marks them `brotliOnly` in the manifest. Keep entries with external or dynamically constructed original URLs off that list. Deploy the emitted files and manifest together. Razor links directly to the available Brotli file under the current proxy prefix.
 
+Vite compresses assets concurrently and reuses verified Brotli files in the `precompress-assets/` directory under its local cache. Clearing this directory causes the next build to recompress assets.
+
 Application TypeScript lives in `buildwww/app/ts/`. HTMX and Bootstrap adapters stay under `buildwww/lib/`. Vite emits browser JavaScript under `wwwroot/`.
 
 RSJS component modules live in `buildwww/app/ts/behaviors/`, grouped by UI area. Each area has a separate entry, hashed output, and manifest:

@@ -1,6 +1,8 @@
-import { createHash } from 'node:crypto';
-import { basename } from 'node:path';
-import { brotliCompressSync, constants } from 'node:zlib';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+import { promisify } from 'node:util';
+import { brotliCompress, brotliDecompress, constants } from 'node:zlib';
 import type { ManifestChunk, Plugin, Rolldown } from 'vite';
 
 type AssetEntry = Pick<ManifestChunk, 'file' | 'imports' | 'dynamicImports' | 'assets' | 'css' | 'isEntry'> & {
@@ -8,6 +10,12 @@ type AssetEntry = Pick<ManifestChunk, 'file' | 'imports' | 'dynamicImports' | 'a
     brotliOnly?: boolean;
 };
 type AssetManifest = Record<string, AssetEntry>;
+type ProcessedAsset = {
+    file: string;
+    entries: AssetEntry[];
+    hash: string;
+    br: Buffer | undefined;
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -56,39 +64,93 @@ function outputBytes(output: Rolldown.OutputBundle[string]): Buffer {
     return Buffer.from(output.type === 'chunk' ? output.code : output.source);
 }
 
-function compressIfSmaller(file: string, original: Buffer): Buffer | undefined {
+const compress = promisify(brotliCompress);
+const decompress = promisify(brotliDecompress);
+const quality = constants.BROTLI_MAX_QUALITY;
+const maxConcurrentAssets = 2;
+
+async function readCachedAsset(path: string, original: Buffer): Promise<Buffer | undefined> {
+    try {
+        const cached = await readFile(path, {
+            buffer: (size) => {
+                if (size === 0 || size >= original.length) throw new RangeError('Invalid Brotli cache entry size');
+                return Buffer.alloc(size);
+            },
+        });
+        const decoded = await decompress(cached, { maxOutputLength: original.length, rejectGarbageAfterEnd: true });
+        return decoded.equals(original) ? cached : undefined;
+    } catch {
+        // Missing, unreadable and corrupt entries are all cache misses.
+        return undefined;
+    }
+}
+
+async function cacheAsset(path: string, compressed: Buffer): Promise<void> {
+    const temporary = path + '.' + randomUUID();
+    try {
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(temporary, compressed, { flag: 'wx' });
+        // Publish only complete entries, even when builds share a cache.
+        await rename(temporary, path);
+    } catch {
+        // A read-only cache must not prevent the build from emitting the asset.
+        await unlink(temporary).catch(() => undefined);
+    }
+}
+
+async function compressIfSmaller(file: string, original: Buffer, path: string): Promise<Buffer | undefined> {
     if (!/\.(?:js|css|svg|json|txt|xml|wasm|ttf|otf)$/i.test(file)) return undefined;
-    const compressed = brotliCompressSync(original, {
-        params: { [constants.BROTLI_PARAM_QUALITY]: constants.BROTLI_MAX_QUALITY },
+    const cached = await readCachedAsset(path, original);
+    if (cached) return cached;
+    const compressed = await compress(original, {
+        params: { [constants.BROTLI_PARAM_QUALITY]: quality },
     });
-    return compressed.length < original.length ? compressed : undefined;
+    if (compressed.length >= original.length) return undefined;
+    await cacheAsset(path, compressed);
+    return compressed;
 }
 
 export function precompressAssets(razorEntries: readonly string[]): Plugin {
+    let cacheDir: string;
     return {
         name: 'precompress-assets',
         apply: 'build',
+        configResolved(config) {
+            cacheDir = join(config.cacheDir, 'precompress-assets', `brotli-${process.versions.brotli}-q${quality}`);
+        },
         generateBundle: {
             order: 'post',
-            handler(_options, bundle) {
+            async handler(_options, bundle) {
                 const manifestAsset = bundle['.vite/manifest.json'];
                 if (manifestAsset?.type !== 'asset') throw new Error('Expected the Vite build manifest');
                 const manifest = parseAssetManifest(Buffer.from(manifestAsset.source).toString('utf8'));
                 const keepOriginal = collectRequiredOriginals(manifest, razorEntries);
                 // Literal URLs in HTML, CSS or scripts can also bypass the manifest.
                 const outputs = Object.values(bundle).filter((output) => output.fileName !== '.vite/manifest.json');
-                const bodies = outputs.map(outputBytes);
-                for (const [file, entries] of Map.groupBy(Object.values(manifest), (entry) => entry.file)) {
-                    const output = bundle[file];
-                    if (!output) throw new Error(`Missing manifest output: ${file}`);
-                    const original = outputBytes(output);
-                    const hash = createHash('sha256').update(original).digest('base64');
-                    const br = compressIfSmaller(file, original);
+                const bodies = new Map(outputs.map((output) => [output.fileName, outputBytes(output)]));
+                const groups = Map.groupBy(Object.values(manifest), (entry) => entry.file);
+                const assets: ProcessedAsset[] = [];
+                // Workers share one iterator so only a bounded number of Brotli encoders are live.
+                const pending = Array.from(groups).entries();
+                async function compressNextAssets() {
+                    for (const [index, [file, entries]] of pending) {
+                        const original = bodies.get(file);
+                        if (!original) throw new Error(`Missing manifest output: ${file}`);
+                        const digest = createHash('sha256').update(original).digest();
+                        const path = join(cacheDir, digest.toString('hex') + '.br');
+                        const br = await compressIfSmaller(file, original, path);
+                        assets[index] = { file, entries, hash: digest.toString('base64'), br };
+                    }
+                }
+                const workerCount = Math.min(maxConcurrentAssets, groups.size);
+                await Promise.all(Array.from({ length: workerCount }, compressNextAssets));
+                // Keep manifest and bundle mutations in input order regardless of completion order.
+                for (const { file, entries, hash, br } of assets) {
                     if (br) this.emitFile({ type: 'asset', fileName: file + '.br', source: br });
                     const brotliOnly =
                         br !== undefined &&
                         !keepOriginal.has(file) &&
-                        !bodies.some((body) => body.includes(basename(file)));
+                        !bodies.values().some((body) => body.includes(basename(file)));
                     if (brotliOnly) delete bundle[file];
                     for (const entry of entries) {
                         entry.hash = hash;
