@@ -923,6 +923,22 @@ Startup rejects pending model changes in every environment unless the prototype 
 > [!NOTE]
 > Set `Environment` in base configuration, an environment variable, mounted configuration, or a command-line argument. An environment-specific settings file cannot select itself.
 
+### Multiple PostgreSQL Hosts
+
+List hosts in the context's connection string. Npgsql supports multiple hosts without additional DRN registration.
+
+```json
+{
+  "ConnectionStrings": {
+    "QAContext": "Host=db1,db2;Database=qa;Target Session Attributes=read-write"
+  }
+}
+```
+
+For contexts that write to a replicated cluster, use `Target Session Attributes=read-write` to select a writable server. Omit this setting for a single host. Npgsql tries hosts in order by default. Add `Load Balance Hosts=true` to rotate the starting host.
+
+Your PostgreSQL infrastructure manages replication and server promotion. Connection failover does not automatically replay failed commands or transactions. See [Npgsql failover and load balancing](https://www.npgsql.org/doc/failover-and-load-balancing.html).
+
 ### Non-Development (Production/Staging)
 
 Supply `ConnectionStrings:{ContextName}` through configuration. Replace `<password>` with the database secret.

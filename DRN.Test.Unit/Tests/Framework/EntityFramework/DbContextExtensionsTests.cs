@@ -60,6 +60,46 @@ public class DbContextExtensionsTests
         csBuilder.CommandTimeout.Should().Be(42);
     }
 
+    [Theory]
+    [DataInlineUnit("Host=db1,db2;Database=qa", null, false)]
+    [DataInlineUnit("Host=db1,db2;Database=qa;Target Session Attributes=read-write;Load Balance Hosts=true", "read-write", true)]
+    public void AddDbContextWithConventions_Should_Isolate_SingleHost_And_MultiHost_DataSources(
+        DrnTestContextUnit context, string multiHostConnectionString, string? targetSessionAttributes, bool loadBalanceHosts)
+    {
+        context.AddToConfiguration("ConnectionStrings", nameof(TestContextWithDefaults),
+            "Host=localhost;Database=local;Application Name=LocalApp");
+        context.AddToConfiguration("ConnectionStrings", nameof(TestContextWithCustomAttribute), multiHostConnectionString);
+        context.ServiceCollection.AddServicesWithAttributes(typeof(DbContextConventions).Assembly);
+        context.ServiceCollection.AddDbContextWithConventions<TestContextWithDefaults>();
+        context.ServiceCollection.AddDbContextWithConventions<TestContextWithCustomAttribute>();
+
+        using var scope = context.CreateScope();
+        var services = scope.ServiceProvider;
+        var singleSource = services.GetRequiredKeyedService<NpgsqlDataSource>(nameof(TestContextWithDefaults));
+        var multiSource = services.GetRequiredKeyedService<NpgsqlDataSource>(nameof(TestContextWithCustomAttribute));
+        var singleContext = services.GetRequiredService<TestContextWithDefaults>();
+        var multiContext = services.GetRequiredService<TestContextWithCustomAttribute>();
+
+        singleSource.Should().NotBeOfType<NpgsqlMultiHostDataSource>();
+        singleContext.Database.GetDbConnection().ConnectionString.Should().Be(singleSource.ConnectionString);
+        var single = new NpgsqlConnectionStringBuilder(singleSource.ConnectionString);
+        single.Host.Should().Be("localhost");
+        single.Database.Should().Be("local");
+        single.ApplicationName.Should().Be("LocalApp");
+        single.TargetSessionAttributes.Should().BeNull();
+        single.LoadBalanceHosts.Should().BeFalse();
+
+        multiSource.Should().BeOfType<NpgsqlMultiHostDataSource>();
+        multiContext.Database.GetDbConnection().ConnectionString.Should().Be(multiSource.ConnectionString);
+        var multi = new NpgsqlConnectionStringBuilder(multiSource.ConnectionString);
+        multi.Host.Should().Be("db1,db2");
+        multi.Database.Should().Be("qa");
+        multi.TargetSessionAttributes.Should().Be(targetSessionAttributes);
+        multi.LoadBalanceHosts.Should().Be(loadBalanceHosts);
+        multi.ApplicationName.Should().Be("CustomApp");
+        multi.CommandTimeout.Should().Be(42);
+    }
+
     [Fact]
     public void ConfigureNpgsqlDataSourceBuilder_Should_Override_Inherited_Performance_Defaults_And_Apply_Custom_Options()
     {
