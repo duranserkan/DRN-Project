@@ -171,6 +171,10 @@ Choose the smallest context the test needs. Both contexts implement `IKeyedServi
 
 Register services and configuration before resolving them. Context-managed resolution applies generated substitutes to matching interface or abstract dependencies. Calling `context.ServiceCollection.BuildServiceProvider()` directly bypasses that step.
 
+Generated substitutes follow the last unkeyed registration's lifetime, including manual registrations and DRN utility defaults. Without a registration, they use the scoped lifetime until you register the service and rebuild the provider.
+
+When the effective unkeyed mode is `TryAdd` or `Replace`, the context replaces the unkeyed implementations with the substitutes. With `RegistrationMode.Add` or no unkeyed attribute, the context appends each substitute once, even when you rebuild the provider. Keyed services stay intact.
+
 Implement `ITestStartupJob` in the test assembly with a public parameterless constructor. Jobs discovered in the assembly of the first test creating a `DrnTestContext` run during its initialization, once per process after successful completion. Unit contexts do not run startup jobs. Jobs in separate support assemblies are not discovered automatically.
 
 `BuildServiceProvider()` replaces the previous context-owned provider. It adds DRN utilities, configuration and logging with no output providers. Services can resolve `ILogger<T>` without emitting logs through that default setup. Hosted logging has separate [debugger conditions](#test-output-logging).

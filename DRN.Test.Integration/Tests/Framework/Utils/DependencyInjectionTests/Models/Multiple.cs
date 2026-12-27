@@ -4,7 +4,7 @@ public interface IMultiple
 {
 }
 
-[Transient<IMultiple>(tryAdd: false)]
+[Transient<IMultiple>(RegistrationMode.Add)]
 public class Multiple : IMultiple
 {
     public IMultipleIndependent Independent { get; }
@@ -15,7 +15,7 @@ public class Multiple : IMultiple
     }
 }
 
-[Transient<IMultiple>(tryAdd: false)]
+[Transient<IMultiple>(RegistrationMode.Add)]
 public class Multiple2 : IMultiple
 {
 }

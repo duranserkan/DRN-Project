@@ -14,13 +14,13 @@ public class KeyedA : IKeyed;
 [ScopedWithKey<IKeyed>("B")]
 public class KeyedB : IKeyed;
 
-[ScopedWithKey<IKeyed>("Multiple", tryAdd: false)]
+[ScopedWithKey<IKeyed>("Multiple", RegistrationMode.Add)]
 public class KeyedMultiple1 : IKeyed;
 
-[ScopedWithKey<IKeyed>("Multiple", tryAdd: false)]
+[ScopedWithKey<IKeyed>("Multiple", RegistrationMode.Add)]
 public class KeyedMultiple2 : IKeyed;
 
-[ScopedWithKey<IKeyed>("Multiple", tryAdd: true)]
+[ScopedWithKey<IKeyed>("Multiple", RegistrationMode.TryAdd)]
 public class KeyedMultiple3 : IKeyed;
 
 [ScopedWithKey<IKeyed>(Keyed.First)]

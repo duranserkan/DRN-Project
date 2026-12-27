@@ -1,7 +1,7 @@
 ---
 name: drn-utils
 description: "DRN utilities for DI, configuration, scoped diagnostics, HTTP, Source-Known IDs, cancellation, and MFA."
-last-updated: 2026-12-15
+last-updated: 2026-12-27
 difficulty: intermediate
 ---
 
@@ -17,7 +17,7 @@ Apply [reuse checks](../basic-agentic-development/SKILL.md#1-discovery). Extend 
 
 - Register each module through a public static `*Module` class calling `services.AddServicesWithAttributes()` directly (`DRN.Framework.Utils.DependencyInjection`). The SharedKernel generator binds the module assembly at compile time. Use an explicit assembly for other targets or when caller detection is unreliable without the generator. Apply `[Scoped<T>]`, `[Transient<T>]`, `[Singleton<T>]`, keyed, or `[HostedService]` attributes (`DRN.Framework.Utils.DependencyInjection.Attributes`).
 - **Transient lifetime enforcement (v0.11.0)**: Implementations of `IDomainService` and `ISourceKnownService<TEntity>` must use a transient lifetime (such as `[Transient<IOrderService>]`). Non-transient bindings warn under `DRNDEPENDENCYINJECTION004` and throw `ConfigurationException` at registration time (`LifetimeAttribute.GetLifetime`). Repositories may remain scoped.
-- Attribute registrations default to `TryAdd`, preserving existing bindings. Opt out when registering multiple implementations. Keep registrations idempotent per service collection and validation scoped to the provider being validated.
+- Lifetime attributes default to `RegistrationMode.TryAdd`. Use `RegistrationMode.Add` to append or `RegistrationMode.Replace` to replace the first match by service type and key. Register once per collection and validate each provider separately.
 - `AddDrnUtils()` supplies `HybridCache` and the system `TimeProvider`. Register a distributed cache first when needed. Use `[Config]` for a section and `[ConfigRoot]` for the root, validating nested options explicitly.
 - Follow [configuration source precedence](../overview-drn-framework/SKILL.md#maintenance-reference-configuration-sources). Use double underscores for nested environment keys. Configuration debug views redact secret-looking keys by default (best-effort key matching, not a security boundary). Raw debug views are restricted to Development.
 - Set `DrnAppDataSettings__TempPath` and `DrnAppDataSettings__DataPath` before loading settings. On injected `IAppData`, use `appData.Data.GetPath(...)` for persistent files or `appData.Temp.GetPath(...)` for scratch files. Normal startup recreates temp.
@@ -67,7 +67,7 @@ Set `NexusAppSettings:AppId` (0 to 127) and `AppInstanceId` (0 to 63) explicitly
 - Use stream hashing for large inputs, bounded stream reads (10 MB default), strict RFC 4648 `Base32Encoding`, `JpegValidator`, `Type.GetPropertiesOfType<T>`, and `Aes256` (safe for concurrent portable operations on .NET 11).
 - `RecurringAction` runs synchronous callbacks. Use `RecurringActionAsync` for async work with token-aware callbacks. `Stop()` requests cancellation without waiting, while async restart and disposal wait for active work.
 - Use `BoundedWorkQueue<T>` for on-demand background work with a limit on queued and active items. The Utils README covers deadlines, consumer shutdown, and draining.
-- Prefer `[UnsafeAccessor]` for known compile-time accessible types (exact declaring type for static methods). Use reflection only for dynamic or inaccessible types.
+- Follow [runtime access](../basic-agentic-development/SKILL.md#runtime-access), including `[UnsafeAccessorType]` for inaccessible types.
 
 ## Related Skills
 

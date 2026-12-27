@@ -218,7 +218,15 @@ Lifetime discovery includes visible, concrete classes. Attribute definitions are
 | `[ConfigRoot]` | Singleton | `[ConfigRoot] public class RootSettings` |
 
 > [!NOTE]
-> `[Singleton<T>]`, `[Scoped<T>]`, `[Transient<T>]`, and their keyed variants accept an optional `tryAdd` parameter (default: `true`). When `true`, `TryAdd` is used so existing registrations are not overwritten. Set it to `false` to allow multiple implementations of the same service type.
+Singleton, scoped and transient attributes accept an optional `RegistrationMode`. Registrations match by service type and key.
+
+| Mode | Example | Behavior |
+|---|---|---|
+| `TryAdd` (default) | `[Scoped<IMyService>]` | Add only if no match exists. |
+| `Add` | `[Scoped<IMyService>(RegistrationMode.Add)]` | Append another implementation. |
+| `Replace` | `[ScopedWithKey<IMyService>("key", RegistrationMode.Replace)]` | Remove the first match if present, then append the new registration. |
+
+Configuration and hosted services keep their own registration rules.
 
 Register `IDomainService` and `ISourceKnownService<TEntity>` implementations with a transient lifetime. For example, use `[Transient<IOrderService>]` on a SourceKnown application service. Its repository can use `[Scoped<IOrderRepository>]`. DRN checks the lifetime declared by the attribute. If `TryAdd` keeps an existing registration, DRN skips the lifetime check for that retained registration.
 
@@ -248,7 +256,17 @@ public class MyBackgroundWorker : BackgroundService
 > [!NOTE]
 > `DrnProgramBase` automatically runs this validation at startup.
 
-- **Validation**: Ensure all registrations are resolvable via `ValidateServicesAddedByAttributesAsync()`.
+Use `ValidateServicesAddedByAttributesAsync()` to check registrations once per service type and key. If any registration uses `Add` or `Replace`, validation checks every implementation returned by DI for that group, even when another attribute uses `TryAdd`. For explicit `IEnumerable<T>` registrations, validation checks the selected collection and resolves `T` separately.
+
+In these groups, a null collection or null element triggers `ConfigurationException`. A separate lookup of `T` that returns null also triggers `ConfigurationException` when the provider confirms the registration. Otherwise, validation uses required resolution, which can throw `InvalidOperationException` for a null result.
+
+Validation requests `IEnumerable<T>` directly, so superseded collection factories are skipped. With built-in Microsoft DI, matching open-generic and wildcard collection registrations also trigger a separate lookup of `T`. Wrapped scopes and providers without registration metadata always resolve `T` separately for these groups. This can activate a transient twice when the collection already includes it.
+
+With built-in Microsoft DI, startup validation checks the containers returned by an unkeyed `IEnumerable<>` registration first, then any missing instances added by `AddServicesWithAttributes()`. Each container instance is checked once. An explicit `IEnumerable<DrnServiceContainer>` registration takes precedence, even when empty.
+
+For wrapped scopes, validation respects a nonempty selection. If the selection is empty and the wrapper forwards Microsoft DI registration metadata, validation recovers containers hidden by an unkeyed `IEnumerable<>` unless an explicit `IEnumerable<DrnServiceContainer>` is registered.
+
+Validation awaits disposal of its scope, including services that only implement `IAsyncDisposable`.
 
 ```csharp
 // In Program.cs

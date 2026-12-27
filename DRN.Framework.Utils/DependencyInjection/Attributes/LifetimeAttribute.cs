@@ -3,26 +3,31 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace DRN.Framework.Utils.DependencyInjection.Attributes;
 
+public enum RegistrationMode
+{
+    TryAdd=1,
+    Add,
+    Replace
+}
+
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = false)]
-public abstract class LifetimeAttribute(ServiceLifetime serviceLifetime, Type serviceType, bool tryAdd, object? key)
+public abstract class LifetimeAttribute(ServiceLifetime serviceLifetime, Type serviceType, RegistrationMode mode, object? key)
     : Attribute
 {
     public ServiceLifetime ServiceLifetime { get; } = serviceLifetime;
     public Type ServiceType { get; } = serviceType;
     public Type ImplementationType { get; internal set; } = serviceType; //will be overridden by implementation when assembly scanning performed
-    public bool TryAdd { get; } = tryAdd;
+    public RegistrationMode Mode { get; } = mode;
     [Sensitive(false, Justification = "Dependency injection service selector.")]
     public object? Key { get; } = key;
     [Sensitive(false, Justification = "Whether the registration has a service selector.")]
     public bool HasKey => Key != null;
-    //todo: add replace
 
     public static bool HasLifetime(Type type) =>
         type is { IsAbstract: false, IsClass: true, IsVisible: true } && GetLifetimeAttributes(type, true).Any();
 
     public static LifetimeAttribute GetLifetime(Type type)
     {
-        // TODO: Generate fresh lifetime attributes per container and check transient-only contracts from type symbols.
         var attributes = GetLifetimeAttributes(type, false).ToArray();
         if (attributes.Length == 0)
             attributes = GetLifetimeAttributes(type, true).ToArray();
@@ -44,33 +49,39 @@ public abstract class LifetimeAttribute(ServiceLifetime serviceLifetime, Type se
 }
 
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = false)]
-public class LifetimeAttribute<TService>(ServiceLifetime serviceLifetime, bool tryAdd = true, object? key = null)
-    : LifetimeAttribute(serviceLifetime, typeof(TService), tryAdd, key);
+public class LifetimeAttribute<TService>(ServiceLifetime serviceLifetime, RegistrationMode mode = RegistrationMode.TryAdd, object? key = null)
+    : LifetimeAttribute(serviceLifetime, typeof(TService), mode, key);
 
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = false)]
-public class LifetimeWithKeyAttribute<TService>(ServiceLifetime serviceLifetime, object key, bool tryAdd = true)
-    : LifetimeAttribute(serviceLifetime, typeof(TService), tryAdd, key);
+public class LifetimeWithKeyAttribute<TService>(ServiceLifetime serviceLifetime, object key, RegistrationMode mode = RegistrationMode.TryAdd)
+    : LifetimeAttribute(serviceLifetime, typeof(TService), mode, key);
 
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = false)]
-public class ScopedAttribute<TService>(bool tryAdd = true) : LifetimeAttribute<TService>(ServiceLifetime.Scoped, tryAdd);
+public class ScopedAttribute<TService>(RegistrationMode mode = RegistrationMode.TryAdd)
+    : LifetimeAttribute<TService>(ServiceLifetime.Scoped, mode);
 
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = false)]
-public class ScopedWithKeyAttribute<TService>(object key, bool tryAdd = true) : LifetimeWithKeyAttribute<TService>(ServiceLifetime.Scoped, key, tryAdd);
+public class ScopedWithKeyAttribute<TService>(object key, RegistrationMode mode = RegistrationMode.TryAdd)
+    : LifetimeWithKeyAttribute<TService>(ServiceLifetime.Scoped, key, mode);
 
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = false)]
-public class TransientAttribute<TService>(bool tryAdd = true) : LifetimeAttribute<TService>(ServiceLifetime.Transient, tryAdd);
+public class TransientAttribute<TService>(RegistrationMode mode = RegistrationMode.TryAdd)
+    : LifetimeAttribute<TService>(ServiceLifetime.Transient, mode);
 
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = false)]
-public class TransientWithKeyAttribute<TService>(object key, bool tryAdd = true) : LifetimeWithKeyAttribute<TService>(ServiceLifetime.Transient, key, tryAdd);
+public class TransientWithKeyAttribute<TService>(object key, RegistrationMode mode = RegistrationMode.TryAdd)
+    : LifetimeWithKeyAttribute<TService>(ServiceLifetime.Transient, key, mode);
 
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = false)]
-public class SingletonAttribute<TService>(bool tryAdd = true) : LifetimeAttribute<TService>(ServiceLifetime.Singleton, tryAdd);
+public class SingletonAttribute<TService>(RegistrationMode mode = RegistrationMode.TryAdd)
+    : LifetimeAttribute<TService>(ServiceLifetime.Singleton, mode);
 
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = false)]
-public class SingletonWithKeyAttribute<TService>(object key, bool tryAdd = true) : LifetimeWithKeyAttribute<TService>(ServiceLifetime.Singleton, key, tryAdd);
+public class SingletonWithKeyAttribute<TService>(object key, RegistrationMode mode = RegistrationMode.TryAdd)
+    : LifetimeWithKeyAttribute<TService>(ServiceLifetime.Singleton, key, mode);
 
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = false)]
-public class HostedServiceAttribute() : LifetimeAttribute<object>(ServiceLifetime.Singleton, false);
+public class HostedServiceAttribute() : LifetimeAttribute<object>(ServiceLifetime.Singleton, RegistrationMode.Add);
 
 /// <summary>
 /// Specifies configuration binding behavior for a class.

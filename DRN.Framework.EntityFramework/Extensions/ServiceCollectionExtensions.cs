@@ -16,9 +16,6 @@ public static class ServiceCollectionExtensions
     {
         var contextName = typeof(TContext).Name;
 
-        //todo: check MultiHost usability
-        //https://www.npgsql.org/doc/failover-and-load-balancing.html
-        //https://www.npgsql.org/doc/basic-usage.html
         sc.AddNpgsqlDataSource("", (serviceProvider, dataSourceBuilderBuilder) =>
         {
             var appSettings = serviceProvider.GetRequiredService<IAppSettings>();
@@ -43,7 +40,6 @@ public static class ServiceCollectionExtensions
 
     public static void AddDbContextsWithConventions(this IServiceCollection sc, Assembly? assembly)
     {
-        // TODO: Emit AddDbContextWithConventions<TContext>() for known DRN contexts to avoid rescanning the service assembly.
         assembly ??= Assembly.GetCallingAssembly();
         var contextTypes = assembly.GetTypesAssignableTo(typeof(IDrnContext))
             .Where(t => t is { IsClass: true, IsAbstract: false, IsVisible: true });

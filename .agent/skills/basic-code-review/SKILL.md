@@ -1,7 +1,7 @@
 ---
 name: basic-code-review
 description: Use when reviewing code changes, pull requests, staged diffs, or self-reviewing work for security, correctness, clarity, simplicity, performance, breaking changes, and missing verification.
-last-updated: 2026-12-20
+last-updated: 2026-12-27
 difficulty: intermediate
 ---
 
@@ -45,7 +45,7 @@ Resolve contradictions with TRIZ first. Then evaluate every change in order:
 - Apply [allocation and lookup guidance](../basic-agentic-development/SKILL.md#allocations-and-stable-lookups). Require source evidence or measurements for claimed benefits, explicit assumptions, and preserved correctness.
 - In C#, prefer an expression-bodied getter for a compile-time constant such as a string literal or `nameof` expression. Keep stored properties for captured inputs, stable object identity, and one-time initialization.
 - Public behavior changes are documented and classified as breaking or non-breaking.
-- Follow the repository profile's runtime-access conventions.
+- Flag [avoidable reflection](../basic-agentic-development/SKILL.md#runtime-access).
 - Apply the [deprecated-code rule](../basic-agentic-development/SKILL.md#anti-patterns).
 - Prefer pit of success.
 - Verify third-party API accessibility independently of XML documentation, which may include internal members. Prefer documented public factories and registration APIs over constructing implementation types. When builds are not executed, verify external and BCL overload signatures directly instead of assuming `Span` and array overloads share optional parameter defaults.

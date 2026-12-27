@@ -23,7 +23,6 @@ public class DrnServiceContainer
     {
     }
 
-    // TODO: Let direct container construction reuse generated module metadata to avoid scanning the assembly.
     public DrnServiceContainer(
         Assembly assembly,
         LifetimeAttribute[] lifetimeAttributes,
@@ -65,7 +64,6 @@ public class DrnServiceContainer
 
     private void AddLifetimesToServiceCollection(IServiceCollection sc)
     {
-        // TODO: Generate activation factories when constructor selection is known to avoid DI constructor reflection.
         foreach (var lifetime in LifetimeAttributes)
         {
             var descriptor = lifetime.HasKey
@@ -74,10 +72,20 @@ public class DrnServiceContainer
 
             if (HandleSpecialLifetimes(sc, lifetime)) continue;
 
-            if (lifetime.TryAdd)
-                sc.TryAdd(descriptor);
-            else
-                sc.Add(descriptor);
+            switch (lifetime.Mode)
+            {
+                case RegistrationMode.TryAdd:
+                    sc.TryAdd(descriptor);
+                    break;
+                case RegistrationMode.Add:
+                    sc.Add(descriptor);
+                    break;
+                case RegistrationMode.Replace:
+                    sc.Replace(descriptor);
+                    break;
+                default:
+                    throw ExceptionFor.Configuration($"Unknown registration mode '{lifetime.Mode}' for '{lifetime.ServiceType}'.");
+            }
         }
     }
 
@@ -85,7 +93,6 @@ public class DrnServiceContainer
     {
         if (lifetime is HostedServiceAttribute)
         {
-            // TODO: Emit AddHostedService<T>() for known IHostedService implementations to avoid reflective invocation.
             if (!lifetime.ImplementationType.IsAssignableTo(typeof(IHostedService))) return true;
 
             var extensionClass = typeof(ServiceCollectionHostedServiceExtensions);
@@ -108,8 +115,6 @@ public class DrnServiceContainer
 
     private static object CreateConfigObject(LifetimeAttribute lifetime, IServiceProvider sp, ConfigAttribute ca)
     {
-        // TODO: Generate typed configuration binders and fallback factories in place of InvokeMethod and Activator.
-        // Preserve root binding, unknown-key checks and access to nonpublic properties where requested.
         var appSettings = sp.GetRequiredService<IAppSettings>();
         try
         {
@@ -141,7 +146,6 @@ public class DrnServiceContainer
 
     private void AddAttributeSpecifiedModules(IServiceCollection serviceCollection)
     {
-        // TODO: Generate factories for inherited and repeated registration attributes while retaining deduplication and validation hooks.
         var moduleAttributes = _serviceRegistrationTypes
             .SelectMany(ServiceRegistrationAttribute.GetModuleAttributes)
             .Distinct().ToArray();

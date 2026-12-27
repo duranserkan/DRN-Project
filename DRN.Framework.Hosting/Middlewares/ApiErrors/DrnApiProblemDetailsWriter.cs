@@ -3,7 +3,7 @@ using Microsoft.Extensions.Options;
 namespace DRN.Framework.Hosting.Middlewares.ApiErrors;
 
 // Register before AddProblemDetails so API errors do not depend on Accept negotiation.
-[Singleton<IProblemDetailsWriter>(tryAdd: false)]
+[Singleton<IProblemDetailsWriter>(RegistrationMode.Add)]
 public sealed class DrnApiProblemDetailsWriter(DrnApiErrorResponse response, IOptions<ProblemDetailsOptions> options) : IProblemDetailsWriter
 {
     public bool CanWrite(ProblemDetailsContext context) =>

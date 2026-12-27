@@ -8,7 +8,7 @@ using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Auth;
 
-[Singleton<IAuthorizationMiddlewareResultHandler>(tryAdd: false)]
+[Singleton<IAuthorizationMiddlewareResultHandler>(RegistrationMode.Add)]
 public sealed class MfaEnforcingAuthorizationMiddlewareResultHandler(
     IOptions<AuthorizationOptions> authorizationOptions,
     AuthenticationClaimConfig? claimConfig = null,

@@ -7,7 +7,7 @@ namespace DRN.Framework.Hosting.Auth.Policies;
 
 public sealed record MfaRequirement : IAuthorizationRequirement;
 
-[Singleton<IAuthorizationHandler>(tryAdd: false)]
+[Singleton<IAuthorizationHandler>(RegistrationMode.Add)]
 public class RequireMfaHandler(AuthenticationClaimConfig? claimConfig = null, MfaExemptionOptions? exemptionOptions = null)
     : AuthorizationHandler<MfaRequirement>
 {

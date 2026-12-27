@@ -115,11 +115,11 @@ public abstract class RateLimitRule : IRateLimitRule
 /// <summary>
 /// Convenience base class for singleton rate limit rules.
 /// </summary>
-[Singleton<ISingletonRateLimitRule>(tryAdd: false)]
+[Singleton<ISingletonRateLimitRule>(RegistrationMode.Add)]
 public abstract class SingletonRateLimitRule : RateLimitRule, ISingletonRateLimitRule;
 
 /// <summary>
 /// Convenience base class for scoped rate limit rules.
 /// </summary>
-[Scoped<IScopedRateLimitRule>(tryAdd: false)]
+[Scoped<IScopedRateLimitRule>(RegistrationMode.Add)]
 public abstract class ScopedRateLimitRule : RateLimitRule, IScopedRateLimitRule;

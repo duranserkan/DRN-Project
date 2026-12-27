@@ -266,9 +266,13 @@ For mapped inheritance, the key and shared properties belong to the EF hierarchy
 
 ### Startup Validation
 
+Context and host assembly discovery follow the same [container selection rules as service validation](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/README.md#validation--testing). With Microsoft DI, an open-generic `IEnumerable<>` registration cannot hide attribute-registered contexts or assemblies. An explicit `IEnumerable<DrnServiceContainer>` takes precedence, even when empty.
+
+Prefer a closed `IEnumerable<T>` registration for the collection you want to customize. An open-generic override can also hide EF Core's `IDbContextOptionsConfiguration<TContext>` registrations. Startup fails if this leaves a context without a database provider.
+
 When the framework startup validation lifecycle runs, registered contexts are validated:
 
-- Registered contexts must resolve from dependency injection.
+- All discovered contexts must resolve from dependency injection before DRN reads migration history for the first context.
 - Concrete, non-private Source-Known entities require unique `(EntityType, AppId)` pairs. A different application partition may reuse the entity byte.
 - A single context cannot contain multiple non-test `AppId` partitions. `NexusAppSettings:AppId` must match its partition or another registered host partition.
 - Abstract and effectively private entities are excluded from model and assembly discovery. An entity is effectively private if it or any enclosing type is private, matching analyzer eligibility.
@@ -692,7 +696,11 @@ public class QuestionModel
 
 ### DrnContextServiceRegistrationAttribute
 
-Registers discovered contexts when their assembly is scanned and participates in [startup validation](#startup-validation). It is inherited from the context base class; do not reapply it.
+Call `AddServicesWithAttributes()` from the context assembly or pass the assembly explicitly. To trigger context discovery, at least one visible, concrete class in that assembly must declare or inherit `[DrnContextServiceRegistration]`.
+
+`DrnContext` and `DrnContextIdentity` subclasses inherit the attribute. Do not reapply it. If the assembly contains only unattributed contexts that implement `IDrnContext` directly, add `[DrnContextServiceRegistration]` to one visible, concrete context.
+
+DRN then registers all visible, concrete `IDrnContext` classes in assembly discovery order, including those without the attribute. The attribute also participates in [startup validation](#startup-validation).
 
 ### DrnContextDefaultsAttribute
 
@@ -922,6 +930,22 @@ Startup rejects pending model changes in every environment unless the prototype 
 
 > [!NOTE]
 > Set `Environment` in base configuration, an environment variable, mounted configuration, or a command-line argument. An environment-specific settings file cannot select itself.
+
+### Multiple PostgreSQL Hosts
+
+List hosts in the context's connection string. Npgsql supports multiple hosts without additional DRN registration.
+
+```json
+{
+  "ConnectionStrings": {
+    "QAContext": "Host=db1,db2;Database=qa;Target Session Attributes=read-write"
+  }
+}
+```
+
+For contexts that write to a replicated cluster, use `Target Session Attributes=read-write` to select a writable server. Omit this setting for a single host. Npgsql tries hosts in order by default. Add `Load Balance Hosts=true` to rotate the starting host.
+
+Your PostgreSQL infrastructure manages replication and server promotion. Connection failover does not automatically replay failed commands or transactions. See [Npgsql failover and load balancing](https://www.npgsql.org/doc/failover-and-load-balancing.html).
 
 ### Non-Development (Production/Staging)
 

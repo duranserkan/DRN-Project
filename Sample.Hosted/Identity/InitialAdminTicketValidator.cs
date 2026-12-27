@@ -5,7 +5,7 @@ using Sample.Domain.SampleIdentity.Users;
 
 namespace Sample.Hosted.Identity;
 
-[Scoped<IConfirmedEmailTicketValidator<SampleUser>>(tryAdd: false)]
+[Scoped<IConfirmedEmailTicketValidator<SampleUser>>(RegistrationMode.Add)]
 public sealed class InitialAdminTicketValidator(IUserAdminRepository admins, IHttpContextAccessor? accessor = null) : IConfirmedEmailTicketValidator<SampleUser>
 {
     public Task<bool> IsCurrentAsync(SampleUser user, ClaimsPrincipal principal) =>

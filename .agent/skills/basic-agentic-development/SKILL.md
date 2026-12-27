@@ -1,7 +1,7 @@
 ---
 name: basic-agentic-development
 description: Use when planning, implementing, refactoring, or verifying work under repository autonomy and execution rules.
-last-updated: 2026-12-15
+last-updated: 2026-12-27
 difficulty: basic
 ---
 
@@ -69,6 +69,10 @@ These tiers do not override workflow, command, or VCS gates.
 - Follow the repository profile's dependency-injection and configuration conventions
 - Respect the repository's `.editorconfig` and build-time style or warning enforcement (`TreatWarningsAsErrors`, `EnforceCodeStyleInBuild`, `IDE*`/`CA*`, and frontend linter configs). Fix violations instead of weakening enforcement or adding unapproved suppressions.
 - **No Unapproved Helper Scripts**: Ad-hoc helper scripts or code are prohibited under the sync safety contract. For non-sync tasks, first provide purpose, full content, exact commands, and risks. Obtain explicit approval before writing or executing them.
+
+#### Runtime Access
+
+Prefer public APIs. For non-public .NET members, use `[UnsafeAccessor]` over reflection whenever possible. Verify the exact declaring type and signature. For inaccessible types, use `[UnsafeAccessorType]` where supported. Reserve reflection for runtime discovery or access the target runtime cannot express safely.
 
 #### Evaluating Tradeoffs
 

@@ -24,6 +24,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### Bug Fixes
 
+- Generated substitutes respect the effective unkeyed registration mode and lifetime, including manual registrations and DRN utility defaults. Rebuilding a provider picks up new registrations without duplicating substitutes or changing keyed services.
 - Hosted tests can bind database connections before startup checks resolve services such as Identity stores. Creating the factory no longer starts hosted services. Startup failures surface when the host starts.
 - Shared and isolated PostgreSQL containers retry startup once with a fresh container when Docker assigns a busy host port. This applies only to unnamed containers with reuse disabled.
 - Failed application creation restores prior service registrations, including when automatic binding or startup fails. The failed factory and its routes are removed immediately. Context disposal retries failed cleanup.

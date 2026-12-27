@@ -155,13 +155,12 @@ internal static class DrnContextServiceRegistrationHelper
     }
 
     internal static List<DbContext> GetRegisteredDbContexts(IServiceProvider serviceProvider) =>
-        serviceProvider.GetServices<DrnServiceContainer>()
+        serviceProvider.GetValidationContainers()
             .SelectMany(container => container.AttributeSpecifiedModules)
             .Where(module => module.ModuleAttribute is DrnContextServiceRegistrationAttribute)
             .SelectMany(module => module.ServiceDescriptors)
             .Where(descriptor => descriptor.ServiceType.IsAssignableTo(typeof(DbContext)))
-            .Select(descriptor => serviceProvider.GetService(descriptor.ServiceType))
-            .OfType<DbContext>()
+            .Select(descriptor => (DbContext)serviceProvider.GetRequiredService(descriptor.ServiceType))
             .ToList();
 
     internal static void ValidateHostEntityTypes(EntityTypeValidationResult hostValidation, IScopedLog? scopedLog)
@@ -303,7 +302,7 @@ internal static class DrnContextServiceRegistrationHelper
         IReadOnlyCollection<DbContext> contexts,
         Type[] modelTypes)
     {
-        var containerAssemblies = serviceProvider?.GetServices<DrnServiceContainer>().Select(container => container.Assembly) ?? [];
+        var containerAssemblies = serviceProvider?.GetValidationContainers().Select(container => container.Assembly) ?? [];
         var contextAssemblies = contexts.Select(context => context.GetType().Assembly);
         var modelAssemblies = modelTypes.Select(modelType => modelType.Assembly);
 
