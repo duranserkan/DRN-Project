@@ -26,6 +26,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### Bug Fixes
 
+- Startup validation includes contexts and host assemblies hidden by an open-generic `IEnumerable<>` registration in Microsoft DI. DRN requires all discovered contexts to resolve and checks their partitions before reading migration history for any context.
 - Missing Development connections now identify Release builds and explain how to use a Debug-only Testcontainers launcher or configure an external PostgreSQL server.
 - Migration scaffolding respects `RootNamespace` when it differs from the assembly name.
 - Protected stores return Identity errors for concurrent duplicate email or username writes against PostgreSQL's `EmailIndex` or `UserNameIndex`.

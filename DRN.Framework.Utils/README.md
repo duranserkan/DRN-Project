@@ -256,7 +256,15 @@ public class MyBackgroundWorker : BackgroundService
 > [!NOTE]
 > `DrnProgramBase` automatically runs this validation at startup.
 
-Use `ValidateServicesAddedByAttributesAsync()` to check registrations once per service type and key. If any registration uses `Add` or `Replace`, validation checks every implementation returned by DI for that group, even when another attribute uses `TryAdd`. If you register an explicit `IEnumerable<T>`, validation checks its contents and resolves `T` separately. A factory returning `null` in these groups triggers `ConfigurationException`.
+Use `ValidateServicesAddedByAttributesAsync()` to check registrations once per service type and key. If any registration uses `Add` or `Replace`, validation checks every implementation returned by DI for that group, even when another attribute uses `TryAdd`. For explicit `IEnumerable<T>` registrations, validation checks the selected collection and resolves `T` separately.
+
+In these groups, a null collection or null element triggers `ConfigurationException`. A separate lookup of `T` that returns null also triggers `ConfigurationException` when the provider confirms the registration. Otherwise, validation uses required resolution, which can throw `InvalidOperationException` for a null result.
+
+Validation requests `IEnumerable<T>` directly, so superseded collection factories are skipped. With built-in Microsoft DI, matching open-generic and wildcard collection registrations also trigger a separate lookup of `T`. Wrapped scopes and providers without registration metadata always resolve `T` separately for these groups. This can activate a transient twice when the collection already includes it.
+
+With built-in Microsoft DI, startup validation checks the containers returned by an unkeyed `IEnumerable<>` registration first, then any missing instances added by `AddServicesWithAttributes()`. Each container instance is checked once. An explicit `IEnumerable<DrnServiceContainer>` registration takes precedence, even when empty.
+
+For wrapped scopes, validation respects a nonempty selection. If the selection is empty and the wrapper forwards Microsoft DI registration metadata, validation recovers containers hidden by an unkeyed `IEnumerable<>` unless an explicit `IEnumerable<DrnServiceContainer>` is registered.
 
 Validation awaits disposal of its scope, including services that only implement `IAsyncDisposable`.
 

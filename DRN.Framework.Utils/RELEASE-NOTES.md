@@ -34,7 +34,8 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### Bug Fixes
 
-- Startup validation awaits asynchronous scope disposal and checks each service type and key once. Groups containing `Add` or `Replace` reject null factory results with `ConfigurationException` regardless of attribute order. An explicit `IEnumerable<T>` no longer hides a failure to resolve `T`. `ServiceTypeAndLifetimeMappings` prefers the current unkeyed attribute when multiple registrations share a service type.
+- Startup validation awaits asynchronous scope disposal and checks each service type and key once. Groups containing `Add` or `Replace` reject null collections and null elements with `ConfigurationException` regardless of attribute order. Validation skips superseded collection factories and checks direct service resolution for explicit collections. Wrapped providers and providers without registration metadata can activate a transient twice when the collection includes it. `ServiceTypeAndLifetimeMappings` prefers the current unkeyed attribute when multiple registrations share a service type.
+- With Microsoft DI, startup validation checks both the containers returned by an unkeyed `IEnumerable<>` and any hidden attribute containers, once per instance. Wrapped scopes that return an empty collection and forward Microsoft DI registration metadata also recover hidden containers.
 - Rebuild C# modules with the SharedKernel tooling so direct `AddServicesWithAttributes()` calls scan their own assembly even when the JIT inlines the module method.
 - Configuration summaries hide named MFA seeds, the SMTP host, username and sender address when raw values are disabled.
 - Invalid first-cursor errors report the supplied `FirstId`.

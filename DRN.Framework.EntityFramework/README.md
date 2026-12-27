@@ -266,9 +266,13 @@ For mapped inheritance, the key and shared properties belong to the EF hierarchy
 
 ### Startup Validation
 
+Context and host assembly discovery follow the same [container selection rules as service validation](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/README.md#validation--testing). With Microsoft DI, an open-generic `IEnumerable<>` registration cannot hide attribute-registered contexts or assemblies. An explicit `IEnumerable<DrnServiceContainer>` takes precedence, even when empty.
+
+Prefer a closed `IEnumerable<T>` registration for the collection you want to customize. An open-generic override can also hide EF Core's `IDbContextOptionsConfiguration<TContext>` registrations. Startup fails if this leaves a context without a database provider.
+
 When the framework startup validation lifecycle runs, registered contexts are validated:
 
-- Registered contexts must resolve from dependency injection.
+- All discovered contexts must resolve from dependency injection before DRN reads migration history for the first context.
 - Concrete, non-private Source-Known entities require unique `(EntityType, AppId)` pairs. A different application partition may reuse the entity byte.
 - A single context cannot contain multiple non-test `AppId` partitions. `NexusAppSettings:AppId` must match its partition or another registered host partition.
 - Abstract and effectively private entities are excluded from model and assembly discovery. An entity is effectively private if it or any enclosing type is private, matching analyzer eligibility.

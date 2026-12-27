@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using DRN.Framework.Utils.Time;
 
 namespace DRN.Test.Unit.Tests.Framework.Utils.DependencyInjection;
@@ -190,6 +191,343 @@ public class ServiceProviderIsolationTests
         provider.GetKeyedServices<IProviderValidationProbe>(key).Should().ContainSingle().Which.Should().BeOfType<FirstValidProbe>();
         Func<Task> validate = () => provider.ValidateServicesAddedByAttributesAsync();
         await validate.Should().ThrowAsync<InvalidOperationException>().WithMessage("*IMissingProbeDependency*");
+    }
+
+    [Theory]
+    [DataInlineUnit((string?)null)]
+    [DataInlineUnit("selected")]
+    public async Task Validation_Should_Resolve_Only_The_Effective_Collection_And_The_Direct_Service(string? key)
+    {
+        var services = CreateServices();
+        var registration = new LifetimeAttribute<IProviderValidationProbe>(ServiceLifetime.Transient, RegistrationMode.Add, key)
+        {
+            ImplementationType = typeof(FirstValidProbe)
+        };
+        var container = new DrnServiceContainer(typeof(ServiceProviderIsolationTests).Assembly, [registration], serviceRegistrationTypes: []);
+        container.AddServices(services);
+        var directCalls = 0;
+        var collectionCalls = 0;
+        services.AddKeyedTransient<IProviderValidationProbe>(key, (_, _) =>
+        {
+            directCalls++;
+            return new FirstValidProbe();
+        });
+        services.AddKeyedTransient<IEnumerable<IProviderValidationProbe>>(key, (_, _) =>
+            throw new InvalidOperationException("Superseded collection factory invoked."));
+        services.AddKeyedTransient<IEnumerable<IProviderValidationProbe>>(key, (_, _) =>
+        {
+            collectionCalls++;
+            return new IProviderValidationProbe[] { new SecondValidProbe() };
+        });
+
+        using var provider = services.BuildServiceProvider();
+        await provider.ValidateServicesAddedByAttributesAsync();
+
+        collectionCalls.Should().Be(1);
+        directCalls.Should().Be(1);
+    }
+
+    [Theory]
+    [DataInlineUnit(null, false, 2)]
+    [DataInlineUnit(null, true, 1)]
+    [DataInlineUnit("selected", false, 2)]
+    [DataInlineUnit("selected", true, 1)]
+    public async Task Validation_Without_Descriptors_Should_Resolve_Transients_According_To_Collection_Availability(
+        string? key, bool explicitCollection, int expectedDirectCalls)
+    {
+        var services = CreateServices();
+        var registration = new LifetimeAttribute<IProviderValidationProbe>(ServiceLifetime.Transient, RegistrationMode.Add, key)
+        {
+            ImplementationType = typeof(FirstValidProbe)
+        };
+        var container = new DrnServiceContainer(typeof(ServiceProviderIsolationTests).Assembly, [registration], serviceRegistrationTypes: []);
+        container.AddServices(services);
+        var directCalls = 0;
+        var collectionCalls = 0;
+        services.AddKeyedTransient<IProviderValidationProbe>(key, (_, _) =>
+        {
+            directCalls++;
+            return new SecondValidProbe();
+        });
+        if (explicitCollection)
+        {
+            services.AddKeyedTransient<IEnumerable<IProviderValidationProbe>>(key, (_, _) =>
+                throw new InvalidOperationException("Superseded collection factory invoked."));
+            services.AddKeyedTransient<IEnumerable<IProviderValidationProbe>>(key, (_, _) =>
+            {
+                collectionCalls++;
+                return new IProviderValidationProbe[] { new FirstValidProbe() };
+            });
+        }
+
+        using var provider = services.BuildServiceProvider();
+        using var inner = provider.CreateScope();
+        var scoped = Substitute.For<IKeyedServiceProvider>();
+        scoped.GetService(Arg.Any<Type>()).Returns(call => inner.ServiceProvider.GetService(call.Arg<Type>()));
+        scoped.GetKeyedService(Arg.Any<Type>(), Arg.Any<object?>()).Returns(call =>
+            inner.ServiceProvider.GetKeyedService(call.Arg<Type>(), call[1]));
+        await CreateRoot(scoped).ValidateServicesAddedByAttributesAsync();
+
+        directCalls.Should().Be(expectedDirectCalls);
+        collectionCalls.Should().Be(explicitCollection ? 1 : 0);
+    }
+
+    [Theory]
+    [DataInlineUnit((string?)null)]
+    [DataInlineUnit("selected")]
+    public async Task Validation_Without_Registration_Metadata_Should_Require_The_Direct_Service_When_Its_Factory_Returns_Null(string? key)
+    {
+        var services = CreateServices();
+        var registration = new LifetimeAttribute<IProviderValidationProbe>(ServiceLifetime.Transient, RegistrationMode.Add, key)
+        {
+            ImplementationType = typeof(FirstValidProbe)
+        };
+        var container = new DrnServiceContainer(typeof(ServiceProviderIsolationTests).Assembly, [registration], serviceRegistrationTypes: []);
+        container.AddServices(services);
+        services.AddKeyedSingleton<IEnumerable<IProviderValidationProbe>>(key, [new FirstValidProbe()]);
+        var directCalls = 0;
+        services.AddKeyedTransient<IProviderValidationProbe>(key, (_, _) =>
+        {
+            directCalls++;
+            return null!;
+        });
+
+        using var provider = services.BuildServiceProvider();
+        using var inner = provider.CreateScope();
+        var scoped = Substitute.For<IKeyedServiceProvider>();
+        scoped.GetService(Arg.Any<Type>()).Returns(call =>
+        {
+            var type = call.Arg<Type>();
+            if (type == typeof(IServiceProviderIsService) || type == typeof(IServiceProviderIsKeyedService)) return null;
+            return inner.ServiceProvider.GetService(type);
+        });
+        scoped.GetKeyedService(Arg.Any<Type>(), Arg.Any<object?>()).Returns(call =>
+            inner.ServiceProvider.GetKeyedService(call.Arg<Type>(), call[1]));
+        scoped.GetRequiredKeyedService(Arg.Any<Type>(), Arg.Any<object?>()).Returns(call =>
+            inner.ServiceProvider.GetRequiredKeyedService(call.Arg<Type>(), call[1]));
+
+        Func<Task> validate = () => CreateRoot(scoped).ValidateServicesAddedByAttributesAsync();
+        await validate.Should().ThrowExactlyAsync<InvalidOperationException>().WithMessage("*IProviderValidationProbe*");
+        directCalls.Should().Be(1);
+    }
+
+    [Theory]
+    [DataInlineUnit("selected", false)]
+    [DataInlineUnit("selected", true)]
+    [DataInlineUnit(null, true)]
+    public async Task Matching_Wildcard_Or_Open_Generic_Collection_Should_Validate_The_Direct_Factory(string? key, bool openGeneric)
+    {
+        var services = CreateServices();
+        var registration = new LifetimeAttribute<IProviderValidationProbe>(ServiceLifetime.Transient, RegistrationMode.Add, key)
+        {
+            ImplementationType = typeof(FirstValidProbe)
+        };
+        var container = new DrnServiceContainer(typeof(ServiceProviderIsolationTests).Assembly, [registration], serviceRegistrationTypes: []);
+        container.AddServices(services);
+        services.AddKeyedTransient<IProviderValidationProbe>(key, (_, _) => null!);
+        if (openGeneric)
+            services.AddKeyedTransient(typeof(IEnumerable<>), key, typeof(Collection<>));
+        else
+            services.AddKeyedSingleton<IEnumerable<IProviderValidationProbe>>(KeyedService.AnyKey, [new SecondValidProbe()]);
+
+        using var provider = services.BuildServiceProvider();
+        if (key is null)
+            provider.GetServices<DrnServiceContainer>().Should().BeEmpty();
+        var collection = provider.GetKeyedServices<IProviderValidationProbe>(key);
+        if (openGeneric)
+            collection.Should().BeEmpty();
+        else
+            collection.Should().ContainSingle().Which.Should().BeOfType<SecondValidProbe>();
+
+        Func<Task> validate = () => provider.ValidateServicesAddedByAttributesAsync();
+        await validate.Should().ThrowExactlyAsync<ConfigurationException>().WithMessage("*IProviderValidationProbe*returned null*");
+    }
+
+    [Theory]
+    [DataInlineUnit((string?)null)]
+    [DataInlineUnit("selected")]
+    public async Task Forwarded_Open_Generic_Collection_Should_Not_Hide_Validation_Containers(string? key)
+    {
+        var services = CreateServices();
+        var registration = new LifetimeAttribute<IProviderValidationProbe>(ServiceLifetime.Transient, RegistrationMode.Add, key)
+        {
+            ImplementationType = typeof(InvalidProbe)
+        };
+        var container = new DrnServiceContainer(typeof(ServiceProviderIsolationTests).Assembly, [registration], serviceRegistrationTypes: []);
+        container.AddServices(services);
+        services.AddSingleton(new DrnServiceContainer(typeof(DrnServiceContainer).Assembly, [], serviceRegistrationTypes: []));
+        services.AddTransient(typeof(IEnumerable<>), typeof(Collection<>));
+
+        using var provider = services.BuildServiceProvider();
+        using var inner = provider.CreateScope();
+        var scoped = Substitute.For<IKeyedServiceProvider>();
+        scoped.GetService(Arg.Any<Type>()).Returns(call => inner.ServiceProvider.GetService(call.Arg<Type>()));
+        scoped.GetKeyedService(Arg.Any<Type>(), Arg.Any<object?>()).Returns(call =>
+            inner.ServiceProvider.GetKeyedService(call.Arg<Type>(), call[1]));
+        scoped.GetServices<DrnServiceContainer>().Should().BeEmpty();
+
+        Func<Task> validate = () => CreateRoot(scoped).ValidateServicesAddedByAttributesAsync();
+        await validate.Should().ThrowAsync<InvalidOperationException>().WithMessage("*IMissingProbeDependency*");
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Wrapped_Validation_Should_Respect_Explicit_Empty_Or_Wrapper_Selected_Containers(bool explicitEmpty)
+    {
+        var services = CreateServices();
+        var registration = new TransientAttribute<IProviderValidationProbe>(RegistrationMode.Add)
+        {
+            ImplementationType = typeof(InvalidProbe)
+        };
+        var assembly = typeof(ServiceProviderIsolationTests).Assembly;
+        var container = new DrnServiceContainer(assembly, [registration], serviceRegistrationTypes: []);
+        container.AddServices(services);
+        services.AddTransient(typeof(IEnumerable<>), typeof(Collection<>));
+        if (explicitEmpty)
+            services.AddSingleton<IEnumerable<DrnServiceContainer>>([]);
+
+        using var provider = services.BuildServiceProvider();
+        using var inner = provider.CreateScope();
+        var scoped = Substitute.For<IServiceProvider>();
+        scoped.GetService(Arg.Any<Type>()).Returns(call => inner.ServiceProvider.GetService(call.Arg<Type>()));
+        var selectedRegistration = new SingletonAttribute<IAppSettings>();
+        if (!explicitEmpty)
+        {
+            DrnServiceContainer[] selected = [new DrnServiceContainer(assembly, [selectedRegistration], serviceRegistrationTypes: [])];
+            scoped.GetService(typeof(IEnumerable<DrnServiceContainer>)).Returns(selected);
+        }
+
+        var visited = new List<LifetimeAttribute>();
+        await CreateRoot(scoped).ValidateServicesAddedByAttributesAsync(ignore: attribute =>
+        {
+            visited.Add(attribute);
+            return false;
+        });
+
+        if (explicitEmpty)
+            visited.Should().BeEmpty();
+        else
+            visited.Should().ContainSingle().Which.Should().BeSameAs(selectedRegistration);
+    }
+
+    [Fact]
+    public async Task Open_Generic_Collection_Should_Validate_A_Factory_Created_Container()
+    {
+        var services = CreateServices();
+        var assembly = typeof(ServiceProviderIsolationTests).Assembly;
+        var registration = new TransientAttribute<IProviderValidationProbe> { ImplementationType = typeof(InvalidProbe) };
+        services.AddSingleton(new DrnServiceContainer(assembly, [], serviceRegistrationTypes: []));
+        services.AddSingleton(_ => new DrnServiceContainer(assembly, [registration], serviceRegistrationTypes: []));
+        services.AddTransient<IProviderValidationProbe, InvalidProbe>();
+        services.AddTransient(typeof(IEnumerable<>), typeof(DirectServiceCollection<>));
+
+        using var provider = services.BuildServiceProvider();
+        Func<Task> validate = () => provider.ValidateServicesAddedByAttributesAsync();
+        await validate.Should().ThrowAsync<InvalidOperationException>().WithMessage("*IMissingProbeDependency*");
+    }
+
+    [Fact]
+    public async Task Open_Generic_Collection_Should_Visit_Selected_And_Hidden_Containers_Once_Each()
+    {
+        var services = CreateServices();
+        var assembly = typeof(ServiceProviderIsolationTests).Assembly;
+        var hidden = new SingletonAttribute<IAppSettings>();
+        var selected = new SingletonAttribute<IAppSettings>();
+        services.AddSingleton(new DrnServiceContainer(assembly, [hidden], serviceRegistrationTypes: []));
+        services.AddSingleton(new DrnServiceContainer(assembly, [selected], serviceRegistrationTypes: []));
+        services.AddTransient(typeof(IEnumerable<>), typeof(DirectServiceCollection<>));
+
+        using var provider = services.BuildServiceProvider();
+        var visited = new List<LifetimeAttribute>();
+        await provider.ValidateServicesAddedByAttributesAsync(ignore: attribute =>
+        {
+            visited.Add(attribute);
+            return false;
+        });
+
+        visited.Should().HaveCount(2);
+        visited[0].Should().BeSameAs(selected);
+        visited[1].Should().BeSameAs(hidden);
+    }
+
+    [Fact]
+    public async Task Explicit_Validation_Containers_Should_Take_Precedence_Over_An_Open_Generic_Collection()
+    {
+        var services = CreateServices();
+        var registration = new TransientAttribute<IProviderValidationProbe>(RegistrationMode.Add)
+        {
+            ImplementationType = typeof(InvalidProbe)
+        };
+        var assembly = typeof(ServiceProviderIsolationTests).Assembly;
+        services.AddSingleton(new DrnServiceContainer(assembly, [], serviceRegistrationTypes: []));
+        var selected = new DrnServiceContainer(assembly, [registration], serviceRegistrationTypes: []);
+        services.AddSingleton<IEnumerable<DrnServiceContainer>>([selected]);
+        services.AddTransient<IProviderValidationProbe, InvalidProbe>();
+        services.AddTransient(typeof(IEnumerable<>), typeof(Collection<>));
+
+        using var provider = services.BuildServiceProvider();
+        Func<Task> validate = () => provider.ValidateServicesAddedByAttributesAsync();
+        await validate.Should().ThrowAsync<InvalidOperationException>().WithMessage("*IMissingProbeDependency*");
+    }
+
+    [Theory]
+    [DataInlineUnit((string?)null)]
+    [DataInlineUnit("selected")]
+    public async Task Unrelated_Collections_Should_Not_Activate_A_Transient_Twice(string? key)
+    {
+        var services = CreateServices();
+        var registration = new LifetimeAttribute<IProviderValidationProbe>(ServiceLifetime.Transient, RegistrationMode.Add, key)
+        {
+            ImplementationType = typeof(FirstValidProbe)
+        };
+        var container = new DrnServiceContainer(typeof(ServiceProviderIsolationTests).Assembly, [registration], serviceRegistrationTypes: []);
+        container.AddServices(services);
+        var calls = 0;
+        services.AddKeyedTransient<IProviderValidationProbe>(key, (_, _) =>
+        {
+            calls++;
+            return new SecondValidProbe();
+        });
+        services.AddKeyedTransient(typeof(IEnumerable<>), "other", typeof(Collection<>));
+        services.AddKeyedSingleton<IEnumerable<IProviderValidationProbe>>(key is null ? KeyedService.AnyKey : "other", [new FirstValidProbe()]);
+
+        using var provider = services.BuildServiceProvider();
+        await provider.ValidateServicesAddedByAttributesAsync();
+        calls.Should().Be(1);
+    }
+
+    [Theory]
+    [DataInlineUnit((string?)null)]
+    [DataInlineUnit("selected")]
+    public async Task Forwarded_Metadata_Should_Not_Let_A_Wrapper_Collection_Hide_A_Broken_Direct_Service(string? key)
+    {
+        var services = CreateServices();
+        var registration = new LifetimeAttribute<IProviderValidationProbe>(ServiceLifetime.Transient, RegistrationMode.Add, key)
+        {
+            ImplementationType = typeof(InvalidProbe)
+        };
+        var container = new DrnServiceContainer(typeof(ServiceProviderIsolationTests).Assembly, [registration], serviceRegistrationTypes: []);
+        container.AddServices(services);
+
+        using var provider = services.BuildServiceProvider();
+        using var inner = provider.CreateScope();
+        var scoped = Substitute.For<IKeyedServiceProvider>();
+        IProviderValidationProbe[] collection = [new FirstValidProbe()];
+        scoped.GetService(Arg.Any<Type>()).Returns(call => Resolve(call.Arg<Type>(), null));
+        scoped.GetKeyedService(Arg.Any<Type>(), Arg.Any<object?>()).Returns(call => Resolve(call.Arg<Type>(), call[1]));
+
+        Func<Task> validate = () => CreateRoot(scoped).ValidateServicesAddedByAttributesAsync();
+        await validate.Should().ThrowAsync<InvalidOperationException>().WithMessage("*IMissingProbeDependency*");
+
+        object? Resolve(Type type, object? serviceKey)
+        {
+            if (Equals(serviceKey, key) && type == typeof(IEnumerable<IProviderValidationProbe>)) return collection;
+
+            return serviceKey is null
+                ? inner.ServiceProvider.GetService(type)
+                : inner.ServiceProvider.GetKeyedService(type, serviceKey);
+        }
     }
 
     [Theory]
@@ -470,6 +808,17 @@ public class ServiceProviderIsolationTests
         }
     }
 
+    private static IServiceProvider CreateRoot(IServiceProvider scoped)
+    {
+        var scope = Substitute.For<IServiceScope>();
+        scope.ServiceProvider.Returns(scoped);
+        var factory = Substitute.For<IServiceScopeFactory>();
+        factory.CreateScope().Returns(scope);
+        var root = Substitute.For<IServiceProvider>();
+        root.GetService(typeof(IServiceScopeFactory)).Returns(factory);
+        return root;
+    }
+
     private static ServiceCollection CreateServices()
     {
         var services = new ServiceCollection();
@@ -496,6 +845,8 @@ public class ServiceProviderIsolationTests
 
         return services.BuildServiceProvider();
     }
+
+    private sealed class DirectServiceCollection<T>(T service) : Collection<T>([service]);
 
     public interface IProviderValidationProbe;
 

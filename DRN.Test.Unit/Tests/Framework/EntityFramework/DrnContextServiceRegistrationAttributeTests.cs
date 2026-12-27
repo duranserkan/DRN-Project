@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.EntityFramework.Context;
@@ -11,6 +12,8 @@ using DRN.Nexus.Infra.Databases.NexusIdentity;
 using DRN.Test.Utils.Testing;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Npgsql;
 using Sample.Infra.Databases.DrnDataProtection;
 using Sample.Infra.Databases.QA;
@@ -264,6 +267,116 @@ public class DrnContextServiceRegistrationAttributeTests
         var act = () => DrnContextServiceRegistrationAttribute.ValidateEntityTypes(dbContext, scopedLog: null, primaryAppSettings, serviceProvider);
 
         act.Should().NotThrow();
+    }
+
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public void Open_Generic_Collection_Should_Respect_Host_Context_And_Assembly_Selection(bool explicitEmpty)
+    {
+        using var settings = SettingsProvider.Development<FirstValidationApp>();
+        using var primary = new TestValidationDbContext(new DbContextOptionsBuilder<TestValidationDbContext>()
+            .UseNpgsql(npgsqlOptionsAction: null).Options);
+        using var secondary = new TestSecondaryValidationDbContext(new DbContextOptionsBuilder<TestSecondaryValidationDbContext>()
+            .UseNpgsql(npgsqlOptionsAction: null).Options);
+        var services = CreateValidationServices(settings, ServiceDescriptor.Singleton(primary), ServiceDescriptor.Singleton(secondary));
+        var hostEntity = typeof(DRN.MultiApp.Testing.CoLocatedNonModelDomainEntity);
+        services.AddSingleton(new DrnServiceContainer(hostEntity.Assembly, [], serviceRegistrationTypes: []));
+        if (explicitEmpty)
+            services.AddSingleton<IEnumerable<DrnServiceContainer>>([]);
+
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var scoped = scope.ServiceProvider;
+        scoped.GetServices<DrnServiceContainer>().Should().BeEmpty();
+        var registered = DrnContextServiceRegistrationHelper.GetRegisteredDbContexts(scoped);
+        var hostTypes = DrnContextServiceRegistrationAttribute.GetHostDomainEntityTypes(scoped, registered);
+        var validate = () => DrnContextServiceRegistrationAttribute.ValidateEntityTypes(secondary, null, settings, scoped);
+
+        if (explicitEmpty)
+        {
+            registered.Should().BeEmpty();
+            hostTypes.Should().NotContain(hostEntity);
+            validate.Should().ThrowExactly<ConfigurationException>().WithMessage("*NexusAppSettings:AppId*");
+            return;
+        }
+
+        registered.Should().Equal(primary, secondary);
+        hostTypes.Should().Contain(hostEntity);
+        validate.Should().NotThrow();
+    }
+
+    [Fact]
+    public async Task Startup_Should_Reject_A_Hidden_Invalid_Context_Before_Reading_The_First_Database()
+    {
+        using var settings = SettingsProvider.Development<FirstValidationApp>();
+        // Neither context has a connection. Reading migration history before validating both models would fail.
+        await using var first = new TestValidationDbContext(new DbContextOptionsBuilder<TestValidationDbContext>()
+            .UseNpgsql(npgsqlOptionsAction: null).Options);
+        await using var invalid = new TestMultiAppValidationDbContext(new DbContextOptionsBuilder<TestMultiAppValidationDbContext>()
+            .UseNpgsql(npgsqlOptionsAction: null).Options);
+        var services = CreateValidationServices(settings, ServiceDescriptor.Singleton(first), ServiceDescriptor.Singleton(invalid));
+        await using var provider = services.BuildServiceProvider();
+
+        Func<Task> validate = () => provider.ValidateServicesAddedByAttributesAsync();
+
+        await validate.Should().ThrowExactlyAsync<ConfigurationException>().WithMessage("*multipleAppIds*");
+    }
+
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Startup_Should_Require_Every_Hidden_Context_Before_Reading_The_First_Database(bool removeRegistration)
+    {
+        using var settings = SettingsProvider.Development<FirstValidationApp>();
+        await using var first = new TestValidationDbContext(new DbContextOptionsBuilder<TestValidationDbContext>()
+            .UseNpgsql(npgsqlOptionsAction: null).Options);
+        var second = ServiceDescriptor.Scoped<TestSecondaryValidationDbContext>(_ => null!);
+        var services = CreateValidationServices(settings, ServiceDescriptor.Singleton(first), second);
+        if (removeRegistration)
+            services.Remove(second).Should().BeTrue();
+
+        await using var provider = services.BuildServiceProvider();
+
+        Func<Task> validate = () => provider.ValidateServicesAddedByAttributesAsync();
+
+        await validate.Should().ThrowExactlyAsync<InvalidOperationException>()
+            .WithMessage($"*{nameof(TestSecondaryValidationDbContext)}*");
+    }
+
+    [Theory]
+    [DataInlineUnit]
+    public async Task Startup_Should_Reject_A_Context_When_An_Open_Generic_Collection_Hides_EF_Options(DrnTestContextUnit context)
+    {
+        var assembly = Substitute.For<Assembly>();
+        assembly.GetTypes().Returns([typeof(QAContext)]);
+        context.AddToConfiguration("ConnectionStrings", nameof(QAContext), "Host=localhost;Database=QAContext");
+        context.ServiceCollection.AddServicesWithAttributes(assembly);
+        context.ServiceCollection.AddTransient(typeof(IEnumerable<>), typeof(Collection<>));
+
+        using var scope = context.CreateScope();
+        var scoped = scope.ServiceProvider;
+        scoped.GetRequiredService<IDbContextOptionsConfiguration<QAContext>>().Should().NotBeNull();
+        scoped.GetServices<IDbContextOptionsConfiguration<QAContext>>().Should().BeEmpty();
+        var registered = DrnContextServiceRegistrationHelper.GetRegisteredDbContexts(scoped);
+        registered.Should().ContainSingle().Which.Should().BeOfType<QAContext>();
+
+        Func<Task> validate = () => context.ValidateServicesAsync(ignore: _ => true);
+
+        await validate.Should().ThrowExactlyAsync<InvalidOperationException>().WithMessage(CoreStrings.NoProviderConfigured);
+    }
+
+    private static IServiceCollection CreateValidationServices(IAppSettings settings, params ServiceDescriptor[] descriptors)
+    {
+        IServiceCollection services = new ServiceCollection();
+        services.AddSingleton(settings);
+        services.Add(descriptors);
+
+        var module = new AttributeSpecifiedServiceModule(descriptors, new DrnContextServiceRegistrationAttribute());
+        services.AddSingleton(new DrnServiceContainer(typeof(TestValidationDbContext).Assembly, [], serviceRegistrationTypes: [],
+            attributeSpecifiedModules: [module]));
+        services.AddTransient(typeof(IEnumerable<>), typeof(Collection<>));
+        return services;
     }
 
     [Fact]

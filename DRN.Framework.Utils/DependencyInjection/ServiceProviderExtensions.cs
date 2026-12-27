@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using DRN.Framework.Utils.Data.Validation;
 using DRN.Framework.Utils.Logging;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,9 +10,6 @@ public static class ServiceProviderExtensions
     private readonly record struct ServiceRegistration(Type ServiceType,
         [property: Sensitive(false, Justification = "Dependency injection service selector.")] object? ServiceKey)
     {
-        private IEnumerable<object?> ResolveAll(IServiceProvider provider, Type type) =>
-            ServiceKey is null ? provider.GetServices(type) : provider.GetKeyedServices(type, ServiceKey);
-
         public void ResolveRequired(IServiceProvider provider)
         {
             if (ServiceKey is null)
@@ -20,17 +18,11 @@ public static class ServiceProviderExtensions
                 provider.GetRequiredKeyedService(ServiceType, ServiceKey);
         }
 
-        public void ValidateImplementations(IServiceProvider provider)
+        public void ValidateImplementations(IServiceProvider provider, ServiceDescriptor[]? descriptors)
         {
-            // Only explicitly registered collections appear as elements of IEnumerable<IEnumerable<T>>.
-            // They can return different services from a direct request for T.
             var collectionType = typeof(IEnumerable<>).MakeGenericType(ServiceType);
-            IEnumerable<object?>? explicitCollection = null;
-            foreach (var collection in ResolveAll(provider, collectionType))
-                explicitCollection = (IEnumerable<object?>?)collection
-                    ?? throw ExceptionFor.Configuration($"A registration for '{collectionType}' returned null.");
-
-            var services = explicitCollection ?? ResolveAll(provider, ServiceType);
+            var services = (IEnumerable<object?>?)Resolve(provider, collectionType)
+                ?? throw ExceptionFor.Configuration($"A registration for '{collectionType}' returned null.");
             var found = false;
             foreach (var service in services)
             {
@@ -38,10 +30,26 @@ public static class ServiceProviderExtensions
                 found = true;
             }
 
-            if (explicitCollection != null)
+            // Without descriptors the collection may omit the direct registration.
+            if (descriptors is null || HasExplicitCollection(descriptors, collectionType))
                 ValidateDirectImplementation(provider);
             else if (!found)
                 ResolveRequired(provider);
+        }
+
+        private object? Resolve(IServiceProvider provider, Type type) =>
+            ServiceKey is null ? provider.GetService(type) : provider.GetKeyedService(type, ServiceKey);
+
+        private bool HasExplicitCollection(ServiceDescriptor[] descriptors, Type collectionType)
+        {
+            foreach (var descriptor in descriptors)
+            {
+                if (descriptor.ServiceType != collectionType && descriptor.ServiceType != typeof(IEnumerable<>)) continue;
+                if (Equals(descriptor.ServiceKey, ServiceKey) || (ServiceKey != null && descriptor.ServiceKey == KeyedService.AnyKey))
+                    return true;
+            }
+
+            return false;
         }
 
         private void ValidateDirectImplementation(IServiceProvider provider)
@@ -56,7 +64,7 @@ public static class ServiceProviderExtensions
                 return;
             }
 
-            EnsureNotNull(ServiceKey is null ? provider.GetService(ServiceType) : provider.GetKeyedService(ServiceType, ServiceKey));
+            EnsureNotNull(Resolve(provider, ServiceType));
         }
 
         private void EnsureNotNull(object? service)
@@ -82,7 +90,7 @@ public static class ServiceProviderExtensions
         if (appSettings.DevelopmentSettings.SkipValidation)
             return;
 
-        var containers = serviceProvider.GetServices<DrnServiceContainer>().ToArray();
+        var containers = GetValidationContainers(serviceProvider, out var descriptors);
         var lifetimeAttributes = containers.SelectMany(container => container.LifetimeAttributes)
             .Where(attribute => ignore?.Invoke(attribute) != true && attribute is not HostedServiceAttribute)
             .ToArray();
@@ -105,7 +113,7 @@ public static class ServiceProviderExtensions
             if (!validated.Add(registration)) continue;
 
             if (multiRegistrationGroups.Contains(registration))
-                registration.ValidateImplementations(serviceProvider);
+                registration.ValidateImplementations(serviceProvider, descriptors);
             else
                 registration.ResolveRequired(serviceProvider);
         }
@@ -119,6 +127,54 @@ public static class ServiceProviderExtensions
                     : serviceProvider.GetRequiredService(descriptor.ServiceType);
                 await module.ModuleAttribute.PostStartupValidationAsync(service, serviceProvider, scopedLog);
             }
+        }
+    }
+
+    internal static DrnServiceContainer[] GetValidationContainers(this IServiceProvider provider) =>
+        GetValidationContainers(provider, out _);
+
+    private static DrnServiceContainer[] GetValidationContainers(IServiceProvider provider, out ServiceDescriptor[]? descriptors)
+    {
+        var builtInScope = provider.GetType().Assembly == typeof(ServiceProvider).Assembly;
+        descriptors = builtInScope ? GetProviderDescriptors(provider) : null;
+        var selected = provider.GetServices<DrnServiceContainer>().ToArray();
+        if (!builtInScope && selected.Length != 0) return selected;
+
+        // Forwarded descriptors can recover hidden containers, but cannot describe a wrapper's service selection.
+        var containerDescriptors = builtInScope ? descriptors : GetProviderDescriptors(provider);
+        // An open IEnumerable<> can hide the singleton instances registered by AddServices.
+        if (containerDescriptors is null ||
+            !containerDescriptors.Any(d => !d.IsKeyedService && d.ServiceType == typeof(IEnumerable<>)) ||
+            containerDescriptors.Any(d => !d.IsKeyedService && d.ServiceType == typeof(IEnumerable<DrnServiceContainer>)))
+            return selected;
+
+        var registered = containerDescriptors
+            .Where(d => !d.IsKeyedService && d.ServiceType == typeof(DrnServiceContainer))
+            .Select(d => d.ImplementationInstance)
+            .OfType<DrnServiceContainer>();
+        return selected.Union<DrnServiceContainer>(registered, ReferenceEqualityComparer.Instance).ToArray();
+    }
+
+    private const string CallSiteFactoryName = "Microsoft.Extensions.DependencyInjection.ServiceLookup.CallSiteFactory";
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Descriptors")]
+    private static extern ServiceDescriptor[] GetDescriptors(
+        [UnsafeAccessorType(CallSiteFactoryName + ", Microsoft.Extensions.DependencyInjection")] object factory);
+
+    private static ServiceDescriptor[]? GetProviderDescriptors(IServiceProvider provider)
+    {
+        var lookup = provider.GetService<IServiceProviderIsService>();
+        if (lookup is null || lookup.GetType().Assembly != typeof(ServiceProvider).Assembly || lookup.GetType().FullName != CallSiteFactoryName)
+            return null;
+
+        try
+        {
+            return GetDescriptors(lookup);
+        }
+        catch (MissingMethodException)
+        {
+            // A different Microsoft DI version may no longer expose this internal getter.
+            return null;
         }
     }
 
