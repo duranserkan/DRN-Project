@@ -53,7 +53,7 @@ reviews:
         - Treat public types, members, configuration keys, serialized shapes, TagHelper attributes, and MSBuild targets as NuGet public API.
         - Flag breaking or renaming changes unless package README and RELEASE-NOTES.md are updated with migration guidance.
         - Enforce package dependency direction: SharedKernel has no DRN dependencies; Utils depends on SharedKernel; EntityFramework and Hosting depend on Utils; Testing may depend on EntityFramework and Hosting; production packages must not depend on Testing.
-        - Prefer attribute-based DI with [Scoped<T>], [Singleton<T>], [Transient<T>], [HostedService], [Config], and [ConfigRoot]; flag manual registration of attribute-decorated services unless it is an intentional test override or tryAdd:false multi-registration.
+        - Prefer attribute-based DI with [Scoped<T>], [Singleton<T>], [Transient<T>], [HostedService], [Config], and [ConfigRoot]. Flag manual registration of attribute-decorated services unless it is an intentional test override or multi-registration with RegistrationMode.Add.
         - Keep package READMEs self-contained for important behavior, defaults, config keys, examples, and public API.
 
     - path: "DRN.Framework.Utils/Ids/**"

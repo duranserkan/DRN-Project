@@ -692,9 +692,11 @@ public class QuestionModel
 
 ### DrnContextServiceRegistrationAttribute
 
-Registers discovered contexts when their assembly is scanned and participates in [startup validation](#startup-validation). The context base class supplies this attribute. Do not reapply it.
+Call `AddServicesWithAttributes()` from the context assembly or pass the assembly explicitly. To trigger context discovery, at least one visible, concrete class in that assembly must declare or inherit `[DrnContextServiceRegistration]`.
 
-Call `AddServicesWithAttributes()` in the context assembly or pass the assembly explicitly. DRN registers visible, concrete `IDrnContext` classes in assembly discovery order.
+`DrnContext` and `DrnContextIdentity` subclasses inherit the attribute. Do not reapply it. If the assembly contains only unattributed contexts that implement `IDrnContext` directly, add `[DrnContextServiceRegistration]` to one visible, concrete context.
+
+DRN then registers all visible, concrete `IDrnContext` classes in assembly discovery order, including those without the attribute. The attribute also participates in [startup validation](#startup-validation).
 
 ### DrnContextDefaultsAttribute
 

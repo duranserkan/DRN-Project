@@ -1,7 +1,7 @@
 using DRN.Framework.SharedKernel;
 using DRN.Framework.Testing.Extensions;
 using DRN.Framework.Utils.DependencyInjection;
-using DRN.Framework.Utils.Extensions;
+using DRN.Framework.Utils.DependencyInjection.Attributes;
 
 namespace DRN.Framework.Testing.Contexts;
 
@@ -78,24 +78,50 @@ public class MethodContext(MethodInfo testMethod)
 
     internal void ReplaceSubstitutedInterfaces(IServiceCollection serviceCollection)
     {
-        var containerCollection = serviceCollection.BuildServiceProvider().GetService<DrnServiceContainerCollection>();
+        if (SubstitutePairs.Count == 0) return;
+
+        using var provider = serviceCollection.BuildServiceProvider();
+        var mappings = provider.GetService<DrnServiceContainerCollection>()?.ServiceTypeAndLifetimeMappings;
         foreach (var grouping in SubstitutePairs.GroupBy(p => p.InterfaceType))
         {
-            var type = grouping.Key;
-            var implementations = grouping.Select(p => p.Implementation).ToArray();
+            var registration = mappings?.GetValueOrDefault(grouping.Key);
+            if (registration?.HasKey == true) registration = null;
 
-            if (containerCollection == null || !containerCollection.ServiceTypeAndLifetimeMappings.TryGetValue(type, out var lifetime))
+            var lifetime = PrepareSubstitutes(serviceCollection, grouping.Key, registration);
+            foreach (var pair in grouping)
+                serviceCollection.Add(new SubstituteDescriptor(pair, lifetime));
+        }
+    }
+
+    private static ServiceLifetime? PrepareSubstitutes(IServiceCollection services, Type type, LifetimeAttribute? registration)
+    {
+        var replace = registration?.Mode is RegistrationMode.TryAdd or RegistrationMode.Replace;
+        ServiceLifetime? lifetime = null;
+        ServiceLifetime? previousLifetime = null;
+        for (var i = services.Count - 1; i >= 0; i--)
+        {
+            var descriptor = services[i];
+            if (descriptor.ServiceType != type || descriptor.IsKeyedService) continue;
+
+            if (descriptor is SubstituteDescriptor previous)
+                previousLifetime ??= previous.RegisteredLifetime;
+            else
             {
-                foreach (var implementation in implementations)
-                    serviceCollection.AddScoped(type, _ => implementation);
-                continue;
+                lifetime ??= descriptor.Lifetime;
+                if (!replace) continue;
             }
 
-            if (lifetime.TryAdd) //If not try-add that means service can have multiple implementations
-                serviceCollection.ReplaceInstance(type, implementations, lifetime.ServiceLifetime);
-            else // It is ok to not replace existing implementations
-                foreach (var implementation in implementations)
-                    serviceCollection.Add(new ServiceDescriptor(type, sp => implementation, lifetime.ServiceLifetime));
+            services.RemoveAt(i);
         }
+
+        // Retain a manual lifetime across replacements, but let a later registration supersede the scoped fallback.
+        if (replace) lifetime ??= previousLifetime;
+        return lifetime ?? registration?.ServiceLifetime;
+    }
+
+    private sealed class SubstituteDescriptor(SubstitutePair pair, ServiceLifetime? registeredLifetime)
+        : ServiceDescriptor(pair.InterfaceType, _ => pair.Implementation, registeredLifetime ?? ServiceLifetime.Scoped)
+    {
+        public ServiceLifetime? RegisteredLifetime { get; } = registeredLifetime;
     }
 }

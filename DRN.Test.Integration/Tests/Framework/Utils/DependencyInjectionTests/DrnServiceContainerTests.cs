@@ -1,3 +1,4 @@
+using DRN.Framework.Utils.Time;
 using DRN.Nexus.Application;
 using DRN.Nexus.Infra;
 using DRN.Test.Integration.Tests.Framework.Utils.DependencyInjectionTests.Models;
@@ -8,6 +9,19 @@ namespace DRN.Test.Integration.Tests.Framework.Utils.DependencyInjectionTests;
 
 public class DrnServiceContainerTests
 {
+    [Theory]
+    [DataInline]
+    public void Default_Utils_Substitutes_Should_Keep_Their_Declared_Lifetime_Across_Builds(
+        DrnTestContext context, IDateTimeProvider substitute)
+    {
+        for (var build = 0; build < 2; build++)
+        {
+            var provider = context.BuildServiceProvider();
+            context.ServiceCollection.Single(d => d.ServiceType == typeof(IDateTimeProvider)).Lifetime.Should().Be(ServiceLifetime.Singleton);
+            provider.GetRequiredService<IDateTimeProvider>().Should().BeSameAs(substitute);
+        }
+    }
+
     [Theory]
     [DataInline]
     public async Task Services_Marked_By_Lifetime_Attributes_Should_Be_Added_To_ServiceProvider(DrnTestContext context)

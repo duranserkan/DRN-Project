@@ -382,12 +382,12 @@ public sealed class ConventionRegistrationTests
     }
 
     [Theory]
-    [DataInlineUnit("public class CustomAttribute() : LifetimeAttribute(ServiceLifetime.Scoped, typeof(IWorker), true, null);", "[Custom]", false)]
-    [DataInlineUnit("public class CustomAttribute : LifetimeAttribute { public CustomAttribute() : base(ServiceLifetime.Scoped, typeof(IWorker), true, null) { } }", "[Custom]", false)]
-    [DataInlineUnit("public class CustomAttribute(System.Type service) : LifetimeAttribute(ServiceLifetime.Scoped, service, true, null);", "[Custom(typeof(IWorker))]", false)]
-    [DataInlineUnit("public class CustomAttribute : LifetimeAttribute { public CustomAttribute() : this(typeof(IWorker)) { } private CustomAttribute(System.Type service) : base(key: null, tryAdd: true, serviceType: service, serviceLifetime: ServiceLifetime.Scoped) { } }", "[Custom]", false)]
-    [DataInlineUnit("public class CustomAttribute() : LifetimeAttribute(ServiceLifetime.Scoped, typeof(object), true, null);", "[Custom]", true)]
-    [DataInlineUnit("public class CustomAttribute() : LifetimeAttribute(ServiceLifetime.Scoped, Resolve(), true, null) { private static System.Type Resolve() => typeof(IWorker); }", "[Custom]", true)]
+    [DataInlineUnit("public class CustomAttribute() : LifetimeAttribute(ServiceLifetime.Scoped, typeof(IWorker), RegistrationMode.TryAdd, null);", "[Custom]", false)]
+    [DataInlineUnit("public class CustomAttribute : LifetimeAttribute { public CustomAttribute() : base(ServiceLifetime.Scoped, typeof(IWorker), RegistrationMode.Add, null) { } }", "[Custom]", false)]
+    [DataInlineUnit("public class CustomAttribute(System.Type service) : LifetimeAttribute(ServiceLifetime.Scoped, service, RegistrationMode.Replace, null);", "[Custom(typeof(IWorker))]", false)]
+    [DataInlineUnit("public class CustomAttribute : LifetimeAttribute { public CustomAttribute() : this(typeof(IWorker)) { } private CustomAttribute(System.Type service) : base(key: null, mode: RegistrationMode.TryAdd, serviceType: service, serviceLifetime: ServiceLifetime.Scoped) { } }", "[Custom]", false)]
+    [DataInlineUnit("public class CustomAttribute() : LifetimeAttribute(ServiceLifetime.Scoped, typeof(object), RegistrationMode.TryAdd, null);", "[Custom]", true)]
+    [DataInlineUnit("public class CustomAttribute() : LifetimeAttribute(ServiceLifetime.Scoped, Resolve(), RegistrationMode.TryAdd, null) { private static System.Type Resolve() => typeof(IWorker); }", "[Custom]", true)]
     public void Custom_Lifetime_Constructor_Bindings_Should_Be_Proven_And_Shared(string declaration, string attribute, bool missing)
     {
         var facts = Analyze($$"""

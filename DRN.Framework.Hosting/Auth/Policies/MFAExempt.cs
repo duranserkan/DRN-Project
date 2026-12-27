@@ -5,7 +5,7 @@ namespace DRN.Framework.Hosting.Auth.Policies;
 
 public class MfaExemptRequirement : IAuthorizationRequirement;
 
-[Singleton<IAuthorizationHandler>(tryAdd: false)]
+[Singleton<IAuthorizationHandler>(RegistrationMode.Add)]
 public class MfaExemptHandler : AuthorizationHandler<MfaExemptRequirement>
 {
     protected override Task HandleRequirementAsync(AuthorizationHandlerContext context, MfaExemptRequirement requirement)

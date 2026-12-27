@@ -72,10 +72,20 @@ public class DrnServiceContainer
 
             if (HandleSpecialLifetimes(sc, lifetime)) continue;
 
-            if (lifetime.TryAdd)
-                sc.TryAdd(descriptor);
-            else
-                sc.Add(descriptor);
+            switch (lifetime.Mode)
+            {
+                case RegistrationMode.TryAdd:
+                    sc.TryAdd(descriptor);
+                    break;
+                case RegistrationMode.Add:
+                    sc.Add(descriptor);
+                    break;
+                case RegistrationMode.Replace:
+                    sc.Replace(descriptor);
+                    break;
+                default:
+                    throw ExceptionFor.Configuration($"Unknown registration mode '{lifetime.Mode}' for '{lifetime.ServiceType}'.");
+            }
         }
     }
 

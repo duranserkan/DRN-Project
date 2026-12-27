@@ -1007,7 +1007,7 @@ Configure defaults under `DrnAppFeatures:DrnRateLimit`. Read them through `IAppS
 
 #### Rule Extension Points
 
-Add rules by deriving from `SingletonRateLimitRule` or `ScopedRateLimitRule`; the base classes include attribute-based DI registration. Direct interface implementations must opt into multi-registration with `[Singleton<ISingletonRateLimitRule>(tryAdd: false)]` or `[Scoped<IScopedRateLimitRule>(tryAdd: false)]`.
+Add rules by deriving from `SingletonRateLimitRule` or `ScopedRateLimitRule`. The base classes include attribute-based DI registration. Direct interface implementations must opt into multi-registration with `[Singleton<ISingletonRateLimitRule>(RegistrationMode.Add)]` or `[Scoped<IScopedRateLimitRule>(RegistrationMode.Add)]`.
 
 Rules run by ascending `Order`; framework defaults run last. Matching rules compose through .NET's chained limiter, so tenant + user + IP policies can all apply to one request. `ScopedRateLimitRule` is post-auth only.
 

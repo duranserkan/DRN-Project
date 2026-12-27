@@ -5,6 +5,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 ### Breaking Changes
 
 - Requires .NET 11.
+- **Service lifetime attributes.** Rebuild assemblies that use or derive from lifetime attributes, even when they omit the optional argument. The constructor now takes `RegistrationMode mode` in place of `bool tryAdd`. Map `true` to `RegistrationMode.TryAdd` (the default) and `false` to `RegistrationMode.Add`. Read `LifetimeAttribute.Mode` instead of `TryAdd`. Use `RegistrationMode.Replace` to replace the first matching service type and key or add the service if absent.
 - **Settings validation.** Catch `ConfigurationException` for invalid annotations on app settings, registered configuration and diagnostic options. This includes invalid Nexus identifiers and rate limits. Direct calls to `ValidateDataAnnotationsThrowIfInvalid()` still throw `ValidationException` for invalid input.
 - **Authenticator secrets.** `UnprotectAuthenticatorKey` now throws `CryptographicException` for unprefixed plaintext keys. Re-enroll users with existing plaintext authenticator keys before upgrading. `TotpUtils` rejects Base32 keys shorter than 16 decoded bytes. Use at least 128 bits of random key material.
 - **Scoped users.** JSON serialization omits raw claim groups and `ClaimsByType`. Diagnostics retain `Id`, redact names and email addresses including those in user summaries, and skip raw principals, identities, claims, `AmrClaim` and `RoleClaim`. Select the individual public fields your client needs.
@@ -33,6 +34,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### Bug Fixes
 
+- Startup validation awaits asynchronous scope disposal and checks each service type and key once. Groups containing `Add` or `Replace` reject null factory results with `ConfigurationException` regardless of attribute order. An explicit `IEnumerable<T>` no longer hides a failure to resolve `T`. `ServiceTypeAndLifetimeMappings` prefers the current unkeyed attribute when multiple registrations share a service type.
 - Rebuild C# modules with the SharedKernel tooling so direct `AddServicesWithAttributes()` calls scan their own assembly even when the JIT inlines the module method.
 - Configuration summaries hide named MFA seeds, the SMTP host, username and sender address when raw values are disabled.
 - Invalid first-cursor errors report the supplied `FirstId`.

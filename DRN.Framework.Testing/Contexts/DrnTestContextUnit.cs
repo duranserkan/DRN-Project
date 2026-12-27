@@ -38,13 +38,13 @@ public class DrnTestContextUnit : IDisposable, IKeyedServiceProvider
     {
         //dispose previously initiated sp to create new
         DisposeServiceProvider();
+        ServiceCollection.AddDrnUtils();
         MethodContext.ReplaceSubstitutedInterfaces(ServiceCollection);
 
         var configuration = BuildConfigurationRoot(appSettingsName);
         _serviceProvider = ServiceCollection
             .AddSingleton<IConfiguration>(_ => configuration)
             .AddLogging(logging => { logging.ClearProviders(); })
-            .AddDrnUtils()
             .BuildServiceProvider(false);
 
         return _serviceProvider;

@@ -66,6 +66,20 @@ public class DrnContextServiceRegistrationAttributeTests
     }
 
     [Fact]
+    public void Context_Registration_Should_Not_Run_When_Assembly_Contains_Only_Unattributed_Contexts()
+    {
+        var assembly = Substitute.For<Assembly>();
+        assembly.GetTypes().Returns([typeof(UnattributedContext)]);
+        var services = new ServiceCollection();
+
+        var container = services.AddServicesWithAttributes(assembly);
+
+        container.AttributeSpecifiedModules.Should().BeEmpty();
+        services.Should().NotContain(d => d.ServiceType == typeof(UnattributedContext));
+        services.Should().NotContain(d => d.ServiceType == typeof(NpgsqlDataSource) && Equals(d.ServiceKey, nameof(UnattributedContext)));
+    }
+
+    [Fact]
     public void Context_Registration_Should_Include_Unattributed_Contexts_In_Assembly_Order()
     {
         typeof(UnattributedContext).GetCustomAttributes<ServiceRegistrationAttribute>(inherit: true).Should().BeEmpty();

@@ -3,7 +3,7 @@ using Microsoft.Extensions.Options;
 
 namespace DRN.Framework.Hosting.Auth;
 
-[Singleton<IAuthorizationPolicyProvider>(tryAdd: false)]
+[Singleton<IAuthorizationPolicyProvider>(RegistrationMode.Add)]
 public class MfaEnforcingAuthorizationPolicyProvider(IOptions<AuthorizationOptions> options) : IAuthorizationPolicyProvider
 {
     private readonly DefaultAuthorizationPolicyProvider _policyProvider = new(options);
