@@ -1,4 +1,6 @@
+using System.Net.Sockets;
 using DRN.Framework.EntityFramework.Context;
+using DRN.Framework.EntityFramework.Extensions;
 using DRN.Framework.SharedKernel.Enums;
 using DRN.Framework.Testing.Contexts.Postgres;
 using DRN.Framework.Utils.Data.Encodings;
@@ -11,6 +13,49 @@ namespace DRN.Test.Integration.Tests.Framework.EntityFramework;
 
 public class DrnContextDevelopmentConnectionTests
 {
+    [Theory]
+    [DataInline]
+    public async Task AddDbContextWithConventions_Should_Fall_Back_To_A_Writable_Host(DrnTestContext testContext)
+    {
+        var container = await PostgresContext.StartAsync();
+        using var firstHost = new TcpListener(IPAddress.Loopback, 0);
+        firstHost.Start();
+
+        var settings = new NpgsqlConnectionStringBuilder(container.GetConnectionString())
+        {
+            Host = $"{firstHost.LocalEndpoint},{container.Hostname}",
+            TargetSessionAttributes = "read-write",
+            Pooling = false
+        };
+        testContext.AddToConfiguration("ConnectionStrings", nameof(QAContext), settings.ConnectionString);
+        testContext.ServiceCollection.AddServicesWithAttributes(typeof(DbContextConventions).Assembly);
+        testContext.ServiceCollection.AddDbContextWithConventions<QAContext>();
+
+        await using var scope = testContext.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<QAContext>().Database;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+
+        // Require an actual first attempt and close it before PostgreSQL negotiation completes.
+        async Task RejectFirstConnectionAsync()
+        {
+            using var client = await firstHost.AcceptTcpClientAsync(timeout.Token);
+            firstHost.Stop();
+        }
+
+        await Task.WhenAll(RejectFirstConnectionAsync(), database.OpenConnectionAsync(timeout.Token));
+
+        var connection = (NpgsqlConnection)database.GetDbConnection();
+        connection.Host.Should().Be(container.Hostname);
+        connection.Port.Should().Be(settings.Port);
+        new NpgsqlConnectionStringBuilder(connection.ConnectionString).TargetSessionAttributes.Should().Be("read-write");
+
+        var writable = await database.SqlQueryRaw<bool>(
+            "SELECT NOT pg_is_in_recovery() AND current_setting('transaction_read_only') = 'off' AS \"Value\"")
+            .SingleAsync(timeout.Token);
+        writable.Should().BeTrue();
+    }
+
     [Theory]
     [DataInline(AppEnvironment.Development, "ViveLaRépublique", true)]
     [DataInline(AppEnvironment.Production, "ViveLaRépublique", true)]

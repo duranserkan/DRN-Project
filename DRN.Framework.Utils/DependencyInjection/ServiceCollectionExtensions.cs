@@ -37,7 +37,6 @@ public static class ServiceCollectionExtensions
 
     private static DrnServiceContainer CreateDrnServiceContainer(Assembly assembly)
     {
-        // TODO: Use generated registrations when available and keep this scan for assemblies without them.
         // Preserve diagnostic classification for all types, including those that are never registered as services.
         var metadata = AssemblyScanMetadataCache.GetValue(assembly, static scannedAssembly =>
         {

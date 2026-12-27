@@ -40,7 +40,6 @@ public static class ServiceCollectionExtensions
 
     public static void AddDbContextsWithConventions(this IServiceCollection sc, Assembly? assembly)
     {
-        // TODO: Emit AddDbContextWithConventions<TContext>() for known DRN contexts to avoid rescanning the service assembly.
         assembly ??= Assembly.GetCallingAssembly();
         var contextTypes = assembly.GetTypesAssignableTo(typeof(IDrnContext))
             .Where(t => t is { IsClass: true, IsAbstract: false, IsVisible: true });

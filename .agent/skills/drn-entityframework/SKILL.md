@@ -41,6 +41,7 @@ public class OrdersContext : DrnContext<OrdersContext>
 ```
 
 - Scan the context assembly via `services.AddServicesWithAttributes(typeof(OrdersContext).Assembly)`. Connection string key defaults to `ConnectionStrings:{ContextName}`. The default model scan discovers `IEntityTypeConfiguration<T>` in the context's assembly and exact or child namespace.
+- Keep context registration inside `DrnContextServiceRegistrationAttribute`. Preserve assembly order in both the module descriptors and the application collection, including contexts without registration attributes.
 - DRN Hosting runs startup validation automatically. Standalone hosts must invoke startup validation explicitly.
 
 ### Augmented Entity Behavior
