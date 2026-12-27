@@ -450,6 +450,8 @@ The browser checks cover notification and form-error behavior without a running 
 
 CI runs the fixtures with the preinstalled Chromium in [Microsoft's Playwright image](https://playwright.dev/docs/docker). Before installing dependencies, the browser job checks that the image tag matches the `@playwright/test` version in `package-lock.json`. When upgrading Playwright, update the npm package and lockfile together with the matching image tag and digest in the [browser workflow](../.github/workflows/frontend-browser-tests.yml). Failed fixture runs upload any recorded traces for seven days. Frontend jobs reuse npm downloads keyed by the tested lockfile. After each install, signature verification and the vulnerability audit run in parallel. Both must pass.
 
+Playwright browser fixtures load the compiled Bootstrap theme from `wwwroot` and support both plain and Brotli-only CSS. Rebuild the Bootstrap assets after changing the theme and before starting the browser suite.
+
 The fixture suite scans the expanded notification dialog and the profile form after a validation error with axe. It also checks keyboard navigation and focus.
 
 For hosted browser tests, [start Sample.Hosted](#run-locally), then run `npm run test:browser:hosted` from `Sample.Hosted/`. The suite defaults to `http://localhost:5998/`. It checks that rejecting optional cookies survives a reload and scans the anonymous home page for accessibility violations after the React island renders. The identity tests follow registration and recovery links without submitting credentials. They check field labels, accessibility and scrolling at 320 × 480. Set `SAMPLE_HOSTED_URL` to use another running instance. Include the trailing slash when the application is hosted under a path prefix.

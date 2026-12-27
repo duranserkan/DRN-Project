@@ -1,6 +1,5 @@
-import 'bootstrap/dist/css/bootstrap.css';
-import 'bootstrap-icons/font/bootstrap-icons.css';
-import '../../app/css/site.css';
+import 'virtual:fixture-bootstrap.css';
+import '../../app/css/app.css';
 import '../../app/ts/appPreload.ts';
 import '../../lib/htmx/htmx.ts';
 import '../../lib/bootstrap/bootstrapBundle.ts';
