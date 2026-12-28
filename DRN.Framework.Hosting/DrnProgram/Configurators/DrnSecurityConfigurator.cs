@@ -191,8 +191,10 @@ internal static class DrnSecurityConfigurator
         {
             var current = context.CurrentPrincipal
                           ?? throw new System.Security.SecurityException("Cannot renew without an original principal.");
-            // Host callbacks and principal factories can share or mutate identities.
-            var original = MfaClaimPreservation.CopyPrincipal(current);
+            // Snapshot before a host callback can change either principal.
+            var original = previous == null && MfaClaimPreservation.CanPreserveDirectly(current, context.NewPrincipal)
+                ? current
+                : MfaClaimPreservation.CopyPrincipal(current);
             if (previous != null)
                 await previous(context);
             if (context.NewPrincipal is not { } renewed || !MfaClaimPreservation.Preserve(original, renewed, claims))

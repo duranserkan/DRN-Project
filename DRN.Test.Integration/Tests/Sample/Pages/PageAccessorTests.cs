@@ -1,5 +1,7 @@
+using System.Text.RegularExpressions;
 using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.Endpoints;
+using DRN.Framework.Utils.Auth.MFA;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
@@ -12,7 +14,7 @@ using Sample.Domain.SampleIdentity.Users;
 
 namespace DRN.Test.Integration.Tests.Sample.Pages;
 
-public class PageAccessorTests
+public partial class PageAccessorTests
 {
     [Theory]
     [DataInline]
@@ -88,10 +90,31 @@ public class PageAccessorTests
         using var redirect = await client.GetAsync(prefix + profile);
         redirect.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         redirect.Headers.Location!.OriginalString.Should().Be(prefix + expectedUrl);
-        using var destination = await client.GetAsync(redirect.Headers.Location);
+        var cancellation = TestContext.Current.CancellationToken;
+        using var destination = await client.GetAsync(redirect.Headers.Location, cancellation);
         destination.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await destination.Content.ReadAsStringAsync()).Should().Contain("QrCodeVerify.Code");
+        var pagePath = prefix + expectedUrl;
+        var preview = await destination.Content.ReadAsStringAsync(cancellation);
+        var start = PageTestHelper.ReadEnrollmentForm(preview, pagePath, showsSetupCode: false);
+        ManualSetupKey().IsMatch(preview).Should().BeFalse();
+        using var setup = await PageTestHelper.PostFormAsync(client, start.Action, [], start.AntiforgeryToken);
+        setup.StatusCode.Should().Be(HttpStatusCode.OK);
+        setup.Headers.CacheControl!.NoStore.Should().BeTrue();
+        var setupHtml = await setup.Content.ReadAsStringAsync(cancellation);
+        var verify = PageTestHelper.ReadEnrollmentForm(setupHtml, pagePath, showsSetupCode: true);
+
+        var key = ManualSetupKey().Matches(setupHtml).Single().Groups["key"].Value.Replace(" ", string.Empty, StringComparison.Ordinal);
+        using var completed = await PageTestHelper.PostFormAsync(client, verify.Action, new()
+        {
+            ["QrCodeVerify.Code"] = TotpUtils.GenerateTotpCode(key)
+        }, verify.AntiforgeryToken);
+        completed.StatusCode.Should().Be(HttpStatusCode.OK);
+        var result = await completed.Content.ReadAsStringAsync(cancellation);
+        result.Contains("Save these recovery codes", StringComparison.Ordinal).Should().BeTrue();
     }
+
+    [GeneratedRegex("""<code\b[^>]*>(?<key>[A-Za-z2-7 ]+)</code>""", RegexOptions.None, 1000)]
+    private static partial Regex ManualSetupKey();
 
     [Theory]
     [DataInline("User/Profile/Details")]

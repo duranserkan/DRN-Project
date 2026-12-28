@@ -11,15 +11,31 @@ public interface IConfirmedEmailTicketValidator<TUser> where TUser : class
     Task<bool> IsCurrentAsync(TUser user, ClaimsPrincipal principal);
 }
 
-internal sealed class IdentitySessionValidator<TUser>(SignInManager<TUser> signIn) : IConfirmedEmailTicketValidator<TUser> where TUser : class
+/// <summary>
+/// Validates a user and the first value of one claim. Equal inputs may share a check within one cookie authentication.
+/// Use <see cref="IConfirmedEmailTicketValidator{TUser}"/> directly when other ticket evidence matters.
+/// </summary>
+public abstract class ClaimValueTicketValidator<TUser>(string claimType) : IConfirmedEmailTicketValidator<TUser> where TUser : class
 {
-    public async Task<bool> IsCurrentAsync(TUser user, ClaimsPrincipal principal)
+    public Task<bool> IsCurrentAsync(TUser user, ClaimsPrincipal principal) =>
+        IsValueCurrentAsync(user, principal.FindFirstValue(claimType));
+
+    internal bool HasSameValue(ClaimsPrincipal issued, ClaimsPrincipal current) =>
+        issued.FindFirstValue(claimType) == current.FindFirstValue(claimType);
+
+    /// <summary>Check the account even when the ticket has no value for the selected claim.</summary>
+    protected abstract Task<bool> IsValueCurrentAsync(TUser user, string? value);
+}
+
+internal sealed class IdentitySessionValidator<TUser>(SignInManager<TUser> signIn)
+    : ClaimValueTicketValidator<TUser>(signIn.UserManager.Options.ClaimsIdentity.SecurityStampClaimType) where TUser : class
+{
+    protected override async Task<bool> IsValueCurrentAsync(TUser user, string? value)
     {
         var users = signIn.UserManager;
         if (users.SupportsUserLockout && await users.IsLockedOutAsync(user)) return false;
         if (!users.SupportsUserSecurityStamp) return true;
-        var stamp = principal.FindFirstValue(users.Options.ClaimsIdentity.SecurityStampClaimType);
-        return !string.IsNullOrEmpty(stamp) && await signIn.ValidateSecurityStampAsync(user, stamp);
+        return !string.IsNullOrEmpty(value) && await signIn.ValidateSecurityStampAsync(user, value);
     }
 }
 

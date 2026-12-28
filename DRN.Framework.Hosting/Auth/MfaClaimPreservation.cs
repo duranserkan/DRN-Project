@@ -11,11 +11,27 @@ public static class MfaClaimPreservation
     internal static ClaimsPrincipal CopyPrincipal(ClaimsPrincipal principal) =>
         new(principal.Identities.Select(identity => identity.Clone()));
 
+    internal static bool CanPreserveDirectly(ClaimsPrincipal source, ClaimsPrincipal? target) =>
+        target != null && SingleIdentity(source) is { } issued && SingleIdentity(target) is { } renewed &&
+        !ReferenceEquals(issued, renewed) && HasPlainClaims(issued) && HasPlainClaims(renewed);
+
+    private static ClaimsIdentity? SingleIdentity(ClaimsPrincipal principal) =>
+        principal.GetType() == typeof(ClaimsPrincipal) && principal.Identities is List<ClaimsIdentity> { Count: 1 } identities
+            ? identities[0] : null;
+
+    // Custom clones and external claims can expose different evidence from the issued snapshot.
+    private static bool HasPlainClaims(ClaimsIdentity identity) =>
+        identity.GetType() == typeof(ClaimsIdentity) && identity.Actor == null && identity.Claims is List<Claim> claims &&
+        claims.TrueForAll(static claim => claim.GetType() == typeof(Claim));
+
     public static bool Preserve(ClaimsPrincipal source, ClaimsPrincipal target, AuthenticationClaimConfig config)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(config);
+        if (SingleIdentity(target) is { } identity)
+            return Preserve(source, identity, config);
+
         var targets = target.Identities is ClaimsIdentity[] array ? array : target.Identities.ToArray();
         return Preserve(source, targets.AsSpan(), config);
     }

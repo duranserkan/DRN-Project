@@ -36,7 +36,7 @@ Global MFA covers roles and named policies. Use `[AllowAnonymous]` for public ro
 
 ### GDPR And Consent
 
-Use [cookie and CSP defaults](references/cookies-and-csp.md). `ScopeContext.Cookies` needs no registration. Apps own scripts, categories and `IsEssential`.
+Use [cookie and CSP defaults](references/cookies-and-csp.md). Identity defaults to Strict. Only completed tickets may opt into Lax. `ScopeContext.Cookies` needs no registration. Apps own scripts, categories and `IsEssential`.
 
 ### Swagger And Developer Tool Authorization
 

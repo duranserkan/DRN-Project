@@ -1,3 +1,6 @@
+// A boosted response can predate a choice made while it was in flight.
+let lastSave: { cookieName: string; consent: { AnalyticsConsent: boolean; MarketingConsent: boolean } } | undefined;
+
 DRN.Onmount.register('[data-js-drn-footer]', function (options) {
     if (!(this instanceof HTMLElement)) return;
     const cookieName = this.dataset.preferencesCookieName;
@@ -35,7 +38,8 @@ DRN.Onmount.register('[data-js-drn-footer]', function (options) {
         analytics.checked = analyticsConsent;
         marketing.checked = marketingConsent;
         const consent = { AnalyticsConsent: analyticsConsent, MarketingConsent: marketingConsent };
-        DRN.Cookie.set(cookieName, consent, { days: 365, encoding: 'base64' });
+        DRN.Cookie.set(cookieName, consent, { days: 365, encoding: 'base64', sameSite: 'Lax' });
+        lastSave = { cookieName, consent };
         showBanner(false);
     };
 
@@ -45,6 +49,17 @@ DRN.Onmount.register('[data-js-drn-footer]', function (options) {
     reject.addEventListener('click', () => savePreferences(false, false), { signal });
     save.addEventListener('click', () => savePreferences(analytics.checked, marketing.checked), { signal });
 
-    showBanner(this.dataset.showCookieBanner === 'true');
+    if (
+        lastSave?.cookieName === cookieName &&
+        DRN.Cookie.get(cookieName, { encoding: 'none', deserialize: false }) ===
+            DRN.Utils.urlSafeBase64Encode(JSON.stringify(lastSave.consent))
+    ) {
+        analytics.checked = lastSave.consent.AnalyticsConsent;
+        marketing.checked = lastSave.consent.MarketingConsent;
+        showBanner(false);
+    } else {
+        lastSave = undefined;
+        showBanner(this.dataset.showCookieBanner === 'true');
+    }
     options.disposable = { dispose: () => controller.abort() };
 });

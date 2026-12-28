@@ -529,6 +529,40 @@ Nexus reads `DataProtection:KeyDirectory` (absolute non-default path), `DataProt
 
 #### Application cookie defaults
 
+With `AddDrnIdentity`, application tickets default to `SameSite=Strict`. A browser following a link from another site omits the ticket on the first request. Use the [login continuation](#identity-mfa-razor-pages) to check for an existing session before showing the password form.
+
+The protected browser ticket carries the original sign-in time and any per-ticket Strict restriction. Hosting requires neither ASP.NET Core Session nor a server-side ticket store. Requests can move between replicas without load balancer affinity. Share the Identity database, application seed, Data Protection key ring, decryption material and application name within a deployment. Keep clocks synchronized and cookie settings consistent.
+
+To let external links open authenticated pages on the initial top-level GET, opt into `SameSite=Lax` for completed sign-ins. Keep the global minimum Strict.
+
+```csharp
+services.ConfigureApplicationCookie(options => options.Cookie.SameSite = SameSiteMode.Lax);
+```
+
+You can set `Cookie.SameSite` before or after `AddDrnIdentity`. Later host settings take precedence. Restricted MFA tickets stay Strict.
+
+Register cookie events such as `OnSigningIn` **after** `AddDrnIdentity` with `ConfigureApplicationCookie`, or use `ApplicationCookie.Configure` in `ConfigureIdentityOptions`. [ASP.NET Core Identity replaces earlier event delegates](https://github.com/dotnet/aspnetcore/blob/v11.0.1/src/Identity/Core/src/IdentityCookiesBuilderExtensions.cs#L43-L53). On a Lax scheme, setting `context.CookieOptions.SameSite = SameSiteMode.Strict` in `OnSigningIn` keeps that ticket Strict through sliding and security stamp renewals.
+
+Changing the scheme affects new and renewed cookies. An existing Lax cookie can still accompany an external link until replacement or expiry. An existing Strict cookie can still be absent on first entry. For an immediate cutover, change the application cookie name on all replicas together and require a fresh sign-in.
+
+| Cookie owner and purpose | Effective SameSite in the default DRN pipeline | HttpOnly | Lifetime |
+|---|---|---|---|
+| Identity completed application ticket, including renewal and chunks | Strict or explicit Lax | Yes | Session or persistent, subject to ticket expiry |
+| Restricted application ticket for setup or challenge | Strict | Yes | Five minutes maximum, no refresh |
+| Identity two-factor user ID and temporary external ticket | Strict | Yes | Five-minute tickets |
+| Identity remembered browser, when allowed | Strict | Yes | Persistent, 14-day scheme default |
+| Antiforgery and MVC TempData | Strict | Yes | Browser session by default |
+| DRN application cookies and other server writes | Strict | DRN defaults to yes, others choose | DRN defaults to session, others choose |
+| Server consent and Sample browser preferences | Strict for server writes, Lax for Sample's browser write | No | 365 days |
+
+Server cookies through the default policy require Secure outside Development and follow the request scheme in Development. Browser scripts bypass that policy. Sample uses Secure on HTTPS. The default policy keeps expired chunks and deletions Strict. Host append callbacks can further restrict each write.
+
+The Lax exception requires DRN's application cookie handler and either its default manager or the built-in `ChunkingCookieManager`. Replacing the handler or using a custom manager, including a subclass, keeps the Strict minimum for sign-in and renewal through the default pipeline.
+
+Keep GET and HEAD free of account changes. Protect every cookie-authenticated mutation, including HTMX and API requests, with antiforgery or a verified equivalent. Razor Pages validates form POSTs automatically. Review MVC and Minimal API endpoints individually. Sample and Nexus require the request token for cookie-authenticated Identity management POSTs. See [ASP.NET Core antiforgery](https://learn.microsoft.com/en-us/aspnet/core/security/anti-request-forgery?view=aspnetcore-11.0) and [OWASP CSRF prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
+
+External provider correlation and OIDC nonce cookies are separate from the Identity external ticket. The Strict minimum can block a callback that needs `SameSite=None; Secure`. Verify the actual provider callback, scope any exception to that protocol and retain Strict for unrelated writes. See [ASP.NET Core SameSite defaults](https://learn.microsoft.com/en-us/aspnet/core/security/samesite?view=aspnetcore-11.0).
+
 `AddDrnIdentity` sets a 24-hour ticket lifetime for `Identity.Application`. Sliding expiration, `HttpOnly`, essential status and the `ReturnUrl` query parameter retain their ASP.NET Core defaults. With `IAppSettings`, DRN sets the cookie name with [`settings.GetCookieName("Identity")`](#cookies-and-consent) and uses the PascalCase application name for the claims issuer. Changing the cookie name requires existing users to sign in again.
 
 Outside Development the default Identity application, challenge and remembered-client cookies require HTTPS. Root deployments add a `__Host-` prefix when the cookie is secure, scoped to `/` without a domain, and not already prefixed with `__Host-` or `__Secure-`. A forwarded path prefix, custom domain or path, or lowered `SecurePolicy` over HTTP keeps the unprefixed name. Configure these settings on the scheme. Per-request overrides that invalidate a generated `__Host-` prefix throw before the cookie is written.
@@ -725,6 +759,8 @@ Keep `IdentityOptions.SignIn.RequireConfirmedEmail` enabled. Startup rejects `Fo
 
 Register scoped `IConfirmedEmailTicketValidator<TUser>` implementations for additional checks. Every validator must accept the issued credential for cookie authentication, bearer authentication and bearer refresh. If a cookie callback changes the principal, both the issued and current credentials must pass.
 
+For a check that depends only on the account and the first value of one claim, derive from `ClaimValueTicketValidator<TUser>` and implement `IsValueCurrentAsync`. Handle a missing claim as a null value. When all validators use this contract, the same account and equal claim values share one validation pass within a cookie authentication. Each new authentication checks the account again. Use the full interface for checks that depend on issuers, claim properties, multiple values or other principal data.
+
 Sliding renewal waits for validation and uses the issued principal, persistence setting and ticket lifetime. Set `ShouldRenew = true` during host validation to renew with the validated replacement and edited properties. If confirmed-email lookup or validation throws, the exception propagates and the client retains the existing application cookie without renewal or deletion. Explicit host cookie writes are preserved.
 
 #### SMTP delivery
@@ -832,6 +868,10 @@ With global MFA disabled, users can enroll with an ordinary login credential. On
 
 Use the [Identity MFA policies](#custom-identity-registration) and supply your own Razor views. The page models and helpers are in `DRN.Framework.Hosting.Identity`.
 
+When `LoginPageModel<TUser>.RequiresSameSiteEntry` is true, show a **Continue** link in place of the credential form. Use `asp-page-handler="Continue"` and `asp-route-returnUrl="@Model.Input.ReturnUrl"`. Disable boosted navigation on this link. The login page prompts on cross-site entry and when `Sec-Fetch-Site` is missing. The Continue handler accepts a missing header so the prompt does not repeat.
+
+The same-site GET checks for a returning Strict cookie. A completed session resumes at the validated local destination or home. Otherwise the view can render a fresh antiforgery token for the current identity. Post credentials to the default login handler. See [Sample's login view](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/Login.cshtml).
+
 After password verification, issue a five-minute non-refreshable, non-persistent application cookie with `IdentityMfaPolicy.CreatePartialMfaCookieProperties(timeProvider)` (duration `IdentityMfaPolicy.PartialMfaLifetime`), `DrnSignInManagerExtensions.SignInForMfaSetupAsync` / `SignInForMfaChallengeAsync`, or `IdentityPageModelExtensions.RedirectToMfaSetupAsync` / `RedirectToMfaChallengeAsync`. Use `IdentityPageModelExtensions.AddIdentityErrors` and `PageWithIdentityErrors` to copy `IdentityResult` errors into `ModelState` with an optional field selector.
 
 Keep the sign-in manager on the local `Identity.Application` cookie scheme for these helpers. If a default selector forwards other operations, pin `ForwardSignIn` to `IdentityConstants.ApplicationScheme`. `RedirectToMfaChallengeAsync` uses ASP.NET Core's local URL check and clears missing or nonlocal return URLs. Challenge redirects replace any configured `ReturnUrl` and `RememberMe` values with the validated login inputs and preserve other parameters and the fragment.
@@ -846,7 +886,7 @@ For each model, `DrnProgramBase` looks for one page under `Pages` with a single 
 | Page model | What the application supplies |
 |---|---|
 | [`LoginPageModel<TUser>`](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/Login.cshtml.cs) | Override `HomePageName` (and `ConfirmationEndpoint` for unconfirmed-email resends). `MfaSetupPageName` and `MfaChallengePageName` default to discovered or configured MFA destinations when omitted. Render `Input.Email`, `Input.Password`, `Input.RememberMe`, and `Input.ReturnUrl`. |
-| [`EnableAuthenticatorPageModel<TUser>`](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/Management/EnableAuthenticator.cshtml.cs) | `LoginPageName` and `LogoutPageName` default to the unique `[IdentityLoginPage]` and `[IdentityLogoutPage]` pages in `DrnProgramBase` hosts (override explicitly in standalone hosts). Render the QR code from `AuthenticatorUri` during enrollment. Post `QrCodeVerify.Code` to the `Verify` handler. |
+| [`EnableAuthenticatorPageModel<TUser>`](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/Management/EnableAuthenticator.cshtml.cs) | `LoginPageName` and `LogoutPageName` default to the unique `[IdentityLoginPage]` and `[IdentityLogoutPage]` pages in `DrnProgramBase` hosts (override explicitly in standalone hosts). GET displays the setup form. Post to `Start` with antiforgery protection to provision or retrieve the key. Render the QR code from `AuthenticatorUri` and post `QrCodeVerify.Code` to `Verify`. |
 | [`LoginWith2FaPageModel<TUser>`](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/LoginWith2Fa.cshtml.cs) | Override `LockoutPageName` and `HomePageName` (`LoginPageName` defaults to the discovered `[IdentityLoginPage]`). Post `Login2FaModel.TwoFactorCode` to the default handler. Set `Login2FaModel.UseRecoveryCode` for recovery codes. Preserve `Login2FaModel.ReturnUrl` and `Login2FaModel.RememberMe` in the form. |
 
 All three pages require antiforgery-protected form posts and disable response caching. Keep code inputs blank on failed submissions. The login base constructor takes `SignInManager<TUser>`, `IOptions<AuthorizationOptions>`, `TimeProvider` and `AuthenticationClaimConfig`. The enrollment base constructor takes `SignInManager<TUser>`, `IOptions<AuthorizationOptions>` and `AuthenticationClaimConfig`. Use the sign-in manager's user manager for account operations. The authenticator issuer comes from `IAppSettings.ApplicationName` or, when DRN settings are absent, `IHostEnvironment.ApplicationName`.
@@ -934,7 +974,7 @@ protected override void ConfigureCookies(DrnCookieOptions cookies) =>
     cookies.Add(ThemeCookie, options => options.MaxAge = TimeSpan.FromDays(30));
 ```
 
-Each callback runs once at startup. Keep `IsEssential` for required cookies. Use a path starting with `/` and the same definition for deletion. Cookie policy can tighten the settings. `DrnDefaults` enforces at least `SameSite=Strict` and sets `Secure` to `Always` outside Development and `SameAsRequest` in Development. Each cookie controls its own `HttpOnly` setting. DRN enables it for antiforgery and TempData.
+Each callback runs once at startup. Keep `IsEssential` for required cookies. Use a path starting with `/` and the same definition for deletion. Cookie policy enforces Strict for application preferences. See [effective cookie defaults](#application-cookie-defaults) for transport and the Identity exception.
 
 Use a distinct, application-controlled purpose and put variable data in the value. ASP.NET Core looks up incoming cookie names case-insensitively. Never distinguish purposes by case alone. Duplicate registrations, case variants of a registered purpose and reserved purposes throw `ConfigurationException`. Use the registered spelling for all three operations.
 

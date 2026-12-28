@@ -311,9 +311,12 @@ public partial class ConfirmedEmailAuthenticationTests
         var scheme = IdentityConstants.ApplicationScheme;
         var options = services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme);
         var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId)], scheme));
-        var issued = (options.TimeProvider ?? TimeProvider.System).GetUtcNow() - age;
+        var clock = options.TimeProvider ?? TimeProvider.System;
+        var issued = clock.GetUtcNow() - age;
         var ticket = new AuthenticationTicket(principal,
             new AuthenticationProperties { IssuedUtc = issued, ExpiresUtc = issued.AddMinutes(10), IsPersistent = persistent }, scheme);
+        if (options.Events is IdentityApplicationCookieEvents { EnforceFixedMfaDeadline: true })
+            IdentityApplicationCookieEvents.RecordSessionStart(ticket.Properties, clock);
         var (http, response) = CreateStartableHttpContext(services);
         http.Request.Headers.Cookie = $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}";
         return (http, response);

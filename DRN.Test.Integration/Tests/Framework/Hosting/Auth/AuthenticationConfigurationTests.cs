@@ -230,6 +230,7 @@ public class AuthenticationConfigurationTests
             choices!.AnalyticsConsent.Should().Be(analytics);
             choices.MarketingConsent.Should().Be(marketing);
             var cookies = SetCookieHeaderValue.ParseList(response.Headers.GetValues(HeaderNames.SetCookie).ToArray());
+            cookies.All(cookie => cookie.SameSite == Microsoft.Net.Http.Headers.SameSiteMode.Strict).Should().BeTrue();
             cookies.Should().ContainSingle(c => c.Name.Value == essentialName)
                 .Which.Path.Value.Should().Be(AuthenticationConfigurationTestProgram.Root);
             cookies.Any(c => c.Name.Value == preferencesName).Should().Be(canTrack);

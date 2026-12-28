@@ -45,6 +45,13 @@ else if (recoveryCodesUnavailable)
 {
     <p class="text-body-secondary mb-0">Recovery codes are unavailable for this account.</p>
 }
+else if (!Model.AuthenticatorEnabled && string.IsNullOrEmpty(Model.SharedKey) && Model.ModelState.IsValid)
+{
+    <p class="text-body-secondary">Have your authenticator app ready to scan a QR code.</p>
+    <form method="post" asp-page-handler="Start" hx-boost="false">
+        <button type="submit" class="@LayoutStyles.IdentityAction">Show setup code</button>
+    </form>
+}
 else
 {
     @if (Model.AuthenticatorEnabled)

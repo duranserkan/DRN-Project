@@ -1,0 +1,161 @@
+import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
+
+// Network traces include the ticket even when assertions only inspect cookie names.
+test.use({ trace: 'off', screenshot: 'off', video: 'off' });
+
+// Playwright also takes an accessibility snapshot at context teardown, independently of tracing.
+test.afterEach(async ({ page }) => {
+    await page.close();
+});
+
+async function enterCredential(field: Locator, value: string, origin: string) {
+    await field.waitFor({ state: 'visible' });
+    if (new URL(field.page().url()).origin !== origin) throw new Error('Unexpected sign-in origin');
+
+    // fill() and keyboard actions include their arguments in Playwright's call log or step titles.
+    await field.evaluate(
+        (input, secret) => {
+            if (
+                !(input instanceof HTMLInputElement) ||
+                input.disabled ||
+                input.readOnly ||
+                !window.isSecureContext ||
+                location.origin !== secret.origin ||
+                input.form?.method !== 'post' ||
+                new URL(input.form.action).origin !== secret.origin
+            )
+                throw new Error('Expected an editable credential field in a secure, same-origin POST form');
+            input.value = secret.value;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+        },
+        { value, origin },
+    );
+}
+
+const external = 'https://outside.invalid/';
+
+async function externalPage(page: Page, profile: string) {
+    const login = new URL('../Login', profile);
+    login.searchParams.set('ReturnUrl', new URL(profile).pathname);
+    const logout = new URL('../Logout', profile).href;
+    await page.route(external, (route) =>
+        route.fulfill({
+            contentType: 'text/html',
+            body: `<a href="${profile}">Profile</a>
+                <a href="${login.href}">Log in</a>
+                <form method="post" action="${logout}"><button>Log out</button></form>`,
+        }),
+    );
+    await page.goto(external);
+    return login.href;
+}
+
+async function cookieNames(request: Request) {
+    const header = await request.headerValue('cookie');
+    return new Set(header?.split(/;\s*/).map((pair) => pair.slice(0, pair.indexOf('='))));
+}
+
+async function followExternalLink(page: Page, name: string, destination: string) {
+    const response = page.waitForResponse((item) => item.url() === destination && item.request().isNavigationRequest());
+    await page.getByRole('link', { name, exact: true }).click();
+    const entry = await response;
+    expect(entry.request().method()).toBe('GET');
+    expect(await entry.request().headerValue('sec-fetch-site')).toBe('cross-site');
+    return entry;
+}
+
+async function continueSignIn(page: Page) {
+    const main = page.getByRole('main');
+    const link = main.getByRole('link', { name: 'Continue', exact: true });
+    await link.waitFor();
+    expect(await main.locator('input[type="password"]').count()).toBe(0);
+    const [request] = await Promise.all([
+        page.waitForRequest((item) => item.isNavigationRequest() && item.frame() === page.mainFrame()),
+        link.click(),
+    ]);
+    expect(request.method()).toBe('GET');
+    expect(await request.headerValue('sec-fetch-site')).toBe('same-origin');
+}
+
+async function expectAuthenticatedProfile(page: Page, profile: string) {
+    // Page matchers can attach their own accessibility snapshot to a failed assertion.
+    await page.waitForURL(profile);
+    await page.getByRole('heading', { name: 'Profile details', exact: true, level: 1 }).waitFor();
+    expect(await page.locator('[aria-controls="account-menu"]').count()).toBe(1);
+}
+
+test('an anonymous external visitor must sign in to open a profile', async ({ page, baseURL }) => {
+    const profile = new URL('./User/Profile/Details', baseURL).href;
+    await externalPage(page, profile);
+    expect((await followExternalLink(page, 'Profile', profile)).status()).toBe(303);
+    await continueSignIn(page);
+    const main = page.getByRole('main');
+    await expect(main.getByRole('heading', { name: 'Log in', exact: true })).toBeVisible();
+    await expect(main.getByRole('textbox', { name: 'Email address' })).toBeEditable();
+    await expect(main.getByLabel('Password', { exact: true })).toBeEditable();
+    await expect(main.locator('[name="Input.ReturnUrl"]')).toHaveValue(new URL(profile).pathname);
+});
+
+const strict = process.env.SAMPLE_EXPECT_STRICT !== 'false';
+test(`external profile entry with ${strict ? 'Strict' : 'Lax'} authentication`, async ({ page, baseURL }) => {
+    const email = process.env.SAMPLE_TEST_EMAIL;
+    const password = process.env.SAMPLE_TEST_PASSWORD;
+    const recovery = process.env.SAMPLE_TEST_RECOVERY_CODE;
+    test.skip(!email && !password && !recovery, 'Requires a disposable MFA account and unused recovery code');
+    if (!email || !password || !recovery) throw new Error('Incomplete Sample test credentials');
+
+    const profile = new URL('./User/Profile/Details', baseURL).href;
+    const origin = new URL(profile).origin;
+    const login = await externalPage(page, profile);
+    expect((await followExternalLink(page, 'Log in', login)).status()).toBe(200);
+    await continueSignIn(page);
+    const main = page.getByRole('main');
+    await enterCredential(main.getByRole('textbox', { name: 'Email address' }), email, origin);
+    await enterCredential(main.getByLabel('Password', { exact: true }), password, origin);
+    await main.getByRole('button', { name: 'Log in', exact: true }).click();
+    await main.locator('[name="Login2FaModel.UseRecoveryCode"][type="checkbox"]').check();
+    const pending = (await page.context().cookies(profile)).filter((cookie) => cookie.httpOnly);
+    expect(pending.length).toBeGreaterThan(1);
+    expect(pending.every((cookie) => cookie.sameSite === 'Strict')).toBe(true);
+    await enterCredential(main.locator('[name="Login2FaModel.TwoFactorCode"]'), recovery, origin);
+    await main.getByRole('button', { name: 'Verify and log in' }).click();
+    await expectAuthenticatedProfile(page, profile);
+    const protectedCookies = (await page.context().cookies(profile)).filter((cookie) => cookie.httpOnly);
+    const restricted = protectedCookies.filter((cookie) => cookie.sameSite === 'Strict');
+    expect(restricted.length).toBeGreaterThan(0);
+    const tickets = protectedCookies.filter((cookie) => cookie.sameSite === 'Lax');
+    expect(restricted.length + tickets.length).toBe(protectedCookies.length);
+    expect(tickets.length > 0).toBe(!strict);
+
+    await page.goto(external);
+    const navigations: string[] = [];
+    page.on('request', (request) => {
+        if (request.isNavigationRequest() || request.url().includes('/User/Login')) navigations.push(request.url());
+    });
+    const entry = await followExternalLink(page, 'Profile', profile);
+    const sent = await cookieNames(entry.request());
+    expect(restricted.some((cookie) => sent.has(cookie.name))).toBe(false);
+    expect(entry.status()).toBe(strict ? 303 : 200);
+    if (strict) {
+        await continueSignIn(page);
+    } else {
+        expect(tickets.every((cookie) => sent.has(cookie.name))).toBe(true);
+        expect((await entry.text()).includes('aria-controls="account-menu"')).toBe(true);
+    }
+    await expectAuthenticatedProfile(page, profile);
+    if (!strict) expect(navigations).toEqual([profile]);
+
+    await page.goto(external);
+    const logout = new URL('../Logout', profile).href;
+    const rejected = page.waitForResponse(
+        (response) => response.request().method() === 'POST' && response.url() === logout,
+    );
+    await page.getByRole('button', { name: 'Log out' }).click();
+    const post = await rejected;
+    expect(await post.request().headerValue('sec-fetch-site')).toBe('cross-site');
+    expect(post.status()).toBe(400);
+    const posted = await cookieNames(post.request());
+    expect(protectedCookies.some((cookie) => posted.has(cookie.name))).toBe(false);
+    expect((await page.goto(profile))?.status()).toBe(200);
+});

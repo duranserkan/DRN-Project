@@ -219,6 +219,7 @@ public class DrnProgramBaseCompositionTests
         services.AddDrnIdentity<IdentityUser>(identity => identity.ApplicationCookie.Configure = cookie =>
         {
             cookie.ExpireTimeSpan.Should().Be(TimeSpan.FromHours(24));
+            cookie.Cookie.SameSite.Should().Be(Microsoft.AspNetCore.Http.SameSiteMode.Strict);
             cookie.Cookie.Name.Should().Be(settings.GetAppSpecificName("Identity"));
             cookie.Cookie.Name = "custom";
             cookie.LoginPath = "/login";
@@ -227,6 +228,7 @@ public class DrnProgramBaseCompositionTests
         services.ConfigureApplicationCookie(cookie =>
         {
             cookie.LoginPath = "/sign-in";
+            cookie.Cookie.SameSite = Microsoft.AspNetCore.Http.SameSiteMode.Lax;
             cookie.ExpireTimeSpan = TimeSpan.FromMinutes(30);
         });
         using var provider = services.BuildServiceProvider();
@@ -234,6 +236,7 @@ public class DrnProgramBaseCompositionTests
         var application = cookies.Get(IdentityConstants.ApplicationScheme);
 
         application.Cookie.Name.Should().Be("custom");
+        application.Cookie.SameSite.Should().Be(Microsoft.AspNetCore.Http.SameSiteMode.Lax);
         application.LoginPath.Value.Should().Be("/sign-in");
         application.ExpireTimeSpan.Should().Be(TimeSpan.FromMinutes(30));
         application.SlidingExpiration.Should().BeFalse();
@@ -403,6 +406,7 @@ public class DrnProgramBaseCompositionTests
 
         var issued = SetCookieHeaderValue.Parse(http.Response.Headers.SetCookie.Single()!);
         var recreated = provider.GetRequiredService<IOptionsFactory<CookieAuthenticationOptions>>().Create(scheme);
+        issued.SameSite.Should().Be(Microsoft.Net.Http.Headers.SameSiteMode.Strict);
         issued.Name.Value.Should().Be(recreated.Cookie.Name);
         recreated.ClaimsIssuer.Should().Be("Café");
         using var other = SettingsProvider.Development(new { ApplicationName = "Cafè" });
@@ -690,6 +694,38 @@ public class DrnProgramBaseCompositionTests
             resolve.Should().NotThrow();
         else
             resolve.Should().Throw<OptionsValidationException>().WithMessage("*AppPages*");
+    }
+
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task SecurityStampRenewal_Without_A_Callback_Should_Keep_Only_Issued_Evidence(bool customTarget)
+    {
+        var current = Account("user");
+        current.AddClaim(new Claim("amr", "pwd"));
+        var renewed = customTarget ? new MutatingIdentity(current) : Account("user");
+        renewed.AddClaim(new Claim("amr", "mfa"));
+        var options = new SecurityStampValidatorOptions();
+        DefaultsProgram.ConfigureRenewal(options);
+
+        await options.OnRefreshingPrincipal!(new SecurityStampRefreshingPrincipalContext
+        {
+            CurrentPrincipal = new ClaimsPrincipal(current),
+            NewPrincipal = new ClaimsPrincipal(renewed)
+        });
+
+        current.FindFirst("amr")!.Value.Should().Be(customTarget ? "mfa" : "pwd");
+        renewed.FindAll("amr").Should().ContainSingle().Which.Value.Should().Be("pwd");
+    }
+
+    private sealed class MutatingIdentity(ClaimsIdentity issued) : ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "user")], "test")
+    {
+        public override void RemoveClaim(Claim? claim)
+        {
+            base.RemoveClaim(claim);
+            issued.RemoveClaim(issued.FindFirst("amr")!);
+            issued.AddClaim(new Claim("amr", "mfa"));
+        }
     }
 
     [Theory]

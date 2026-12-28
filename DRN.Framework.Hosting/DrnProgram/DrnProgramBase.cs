@@ -403,6 +403,8 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
         }
 
         services.Configure<CookiePolicyOptions>(options => ConfigureCookiePolicy(options, appSettings));
+        services.AddOptions<CookiePolicyOptions>()
+            .PostConfigure<IServiceProviderIsService>(IdentityApplicationCookieHandler.ConfigureApplicationWrite);
         services.Configure<CookieTempDataProviderOptions>(options => ConfigureCookieTempDataProvider(options, appSettings));
         services.Configure(ConfigureStaticFileOptions(appSettings));
         services.AddOptions<StaticFileOptions>().PostConfigure<IViteManifest>(DrnStaticFileConfigurator.ConfigureViteSidecars);

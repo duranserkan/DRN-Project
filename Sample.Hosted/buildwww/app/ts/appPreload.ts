@@ -8,6 +8,7 @@ import drnApp from './drn/drnApp.ts';
 import drnOnmount from './drn/drnOnmount.ts';
 import drnUtils from './drn/drnUtils.ts';
 import drnCookieManager from './drn/drnCookieManager.ts';
+import drnStorageManager from './drn/drnStorageManager.ts';
 import drnToast from './drn/drnToast.ts';
 import drnProblem from './drn/drnProblem.ts';
 import drnNotifications from './drn/drnNotifications.ts';
@@ -19,6 +20,7 @@ if (typeof window !== 'undefined' && !window.DRN?.ErrorHandler) {
         Onmount: drnOnmount,
         Utils: drnUtils,
         Cookie: drnCookieManager,
+        Storage: drnStorageManager,
         Toast: drnToast,
         Problem: drnProblem,
         Notifications: drnNotifications,

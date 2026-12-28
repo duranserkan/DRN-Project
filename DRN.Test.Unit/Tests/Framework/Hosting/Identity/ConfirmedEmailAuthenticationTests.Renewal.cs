@@ -81,13 +81,17 @@ public partial class ConfirmedEmailAuthenticationTests
     }
 
     [Theory]
-    [DataInlineUnit(false)]
-    [DataInlineUnit(true)]
-    public async Task Host_Rejection_During_Sliding_Renewal_Should_Avoid_Premature_Renewal_And_Respect_Host_SignOut(bool hostSignsOut)
+    [DataInlineUnit(false, false)]
+    [DataInlineUnit(true, false)]
+    [DataInlineUnit(false, true)]
+    [DataInlineUnit(true, true)]
+    public async Task Host_Rejection_During_Sliding_Renewal_Should_Avoid_Premature_Renewal_And_Respect_Host_SignOut(
+        bool hostSignsOut, bool mfaOnly)
     {
         var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<IdentityUser>>(Substitute.For<IUserEmailStore<IdentityUser>>());
         services.AddDataProtection().UseEphemeralDataProtectionProvider();
         services.AddIdentityApiEndpoints<IdentityUser>();
+        var validations = 0;
         var signOuts = 0;
         services.ConfigureApplicationCookie(options =>
         {
@@ -99,11 +103,13 @@ public partial class ConfirmedEmailAuthenticationTests
             };
             options.Events.OnValidatePrincipal = async cookie =>
             {
+                validations++;
                 cookie.RejectPrincipal();
                 if (hostSignsOut) await cookie.HttpContext.SignOutAsync(cookie.Scheme.Name);
             };
         });
-        services.AddConfirmedEmailAuthentication<IdentityUser>();
+        if (mfaOnly) services.AddDrnIdentityMfaPolicies();
+        else services.AddConfirmedEmailAuthentication<IdentityUser>();
         await using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
         var (http, response) = CreateStartableCookieRequest(scope.ServiceProvider, "rejected", TimeSpan.FromMinutes(9));
@@ -111,6 +117,7 @@ public partial class ConfirmedEmailAuthenticationTests
         (await http.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Succeeded.Should().BeFalse();
         await response.StartAsync();
 
+        validations.Should().Be(1);
         signOuts.Should().Be(hostSignsOut ? 1 : 0);
         if (hostSignsOut) AssertApplicationCookieDeleted(http);
         else http.Response.Headers.SetCookie.Should().BeEmpty();

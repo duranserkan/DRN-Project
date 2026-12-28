@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { phoneViewport, skipToContent } from './pageChecks.ts';
 
 test('footer links work on a phone before choosing cookie preferences', async ({ page }) => {
@@ -39,6 +39,7 @@ for (const { action, checked, json } of [
         await expect(banner).toBeHidden();
         const consent = (await page.context().cookies()).find((cookie) => cookie.name === cookieName);
         expect(consent?.value).toBe(Buffer.from(json).toString('base64url'));
+        expect(consent?.sameSite).toBe('Lax');
 
         await page.reload();
         await expect(footer).toHaveAttribute('data-show-cookie-banner', 'false');
@@ -52,6 +53,84 @@ for (const { action, checked, json } of [
         }
     });
 }
+
+async function followExternalLink(page: Page, home: string) {
+    const external = 'https://outside.invalid/';
+    await page.route(external, (route) =>
+        route.fulfill({ contentType: 'text/html', body: `<a href="${home}">Return to Sample</a>` }),
+    );
+    await page.goto(external);
+    const refreshes: string[] = [];
+    page.on('request', (request) => {
+        if (new URL(request.url()).searchParams.get('handler') === 'Footer') refreshes.push(request.url());
+    });
+    const navigation = page.waitForRequest((request) => request.isNavigationRequest() && request.url() === home);
+    await page.getByRole('link', { name: 'Return to Sample' }).click();
+    const entry = await navigation;
+    expect(await entry.headerValue('sec-fetch-site')).toBe('cross-site');
+    return { entry, refreshes };
+}
+
+test('a first-time cross-site visitor can choose preferences without a footer request', async ({ page, baseURL }) => {
+    const { refreshes } = await followExternalLink(page, new URL('./', baseURL).href);
+    const footer = page.getByRole('contentinfo');
+    const banner = footer.getByRole('alert');
+    await expect(banner).toBeVisible();
+    await banner.getByRole('button', { name: 'Reject', exact: true }).click();
+    await expect(banner).toBeHidden();
+    expect(refreshes).toHaveLength(0);
+});
+
+test('a cross-site link sends Lax consent on entry without a footer request', async ({ page }) => {
+    await page.goto('./');
+    const home = page.url();
+    const footer = page.getByRole('contentinfo');
+    const name = await footer.getAttribute('data-preferences-cookie-name');
+    if (!name) throw new Error('Missing consent cookie name');
+    await footer.getByRole('button', { name: 'Accept', exact: true }).click();
+    const consent = (await page.context().cookies(home)).find((cookie) => cookie.name === name);
+    expect(consent?.sameSite).toBe('Lax');
+
+    const { entry, refreshes } = await followExternalLink(page, home);
+    expect(entry.method()).toBe('GET');
+    expect((await entry.headerValue('cookie'))?.split('; ')).toContain(`${name}=${consent?.value}`);
+
+    await expect(footer).toHaveAttribute('data-show-cookie-banner', 'false');
+    expect(refreshes).toHaveLength(0);
+    await expect(footer.getByRole('alert')).toBeHidden();
+    await footer.getByRole('button', { name: 'Preferences', exact: true }).click();
+    for (const category of ['Analytics cookies', 'Marketing cookies']) {
+        await expect(footer.getByRole('checkbox', { name: category })).toBeChecked();
+    }
+});
+
+test('saving after a delayed Privacy swap preserves consent accepted during navigation', async ({ page }) => {
+    await page.goto('./');
+    const footer = page.getByRole('contentinfo');
+    const name = await footer.getAttribute('data-preferences-cookie-name');
+    if (!name) throw new Error('Missing consent cookie name');
+    const privacy = Promise.withResolvers<Route>();
+    await page.route('./Privacy', (route) => privacy.resolve(route));
+    await footer.getByRole('link', { name: 'Privacy', exact: true }).click();
+    const route = await privacy.promise;
+    expect(route.request().headers()['hx-boosted']).toBe('true');
+    const response = await route.fetch();
+    await footer.getByRole('button', { name: 'Accept', exact: true }).click();
+    await route.fulfill({ response });
+
+    await expect(page.getByRole('heading', { level: 1, name: 'Privacy' })).toBeVisible();
+    await expect(footer).toHaveAttribute('data-show-cookie-banner', 'true');
+    await footer.getByRole('button', { name: 'Preferences', exact: true }).click();
+    for (const category of ['Analytics cookies', 'Marketing cookies']) {
+        const input = footer.getByRole('checkbox', { name: category });
+        await expect(input).toHaveJSProperty('defaultChecked', false);
+        await expect(input).toBeChecked();
+    }
+    await expect(footer.getByRole('alert')).toBeHidden();
+    await footer.getByRole('button', { name: 'Save preferences' }).click();
+    const saved = (await page.context().cookies(page.url())).find((cookie) => cookie.name === name);
+    expect(saved?.value).toBe(Buffer.from('{"AnalyticsConsent":true,"MarketingConsent":true}').toString('base64url'));
+});
 
 test('invalid consent starts unchecked and a partial choice survives boosted navigation', async ({ page }) => {
     await page.goto('./');
@@ -73,6 +152,8 @@ test('invalid consent starts unchecked and a partial choice survives boosted nav
     await analytics.check();
     await footer.getByRole('button', { name: 'Save preferences' }).click();
     await expect(footer.getByRole('alert')).toBeHidden();
+    const saved = (await page.context().cookies(page.url())).find((cookie) => cookie.name === name);
+    expect(saved?.sameSite).toBe('Lax');
 
     const response = page.waitForResponse('./Privacy');
     await footer.getByRole('link', { name: 'Privacy', exact: true }).click();

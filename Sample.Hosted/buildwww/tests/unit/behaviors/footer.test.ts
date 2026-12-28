@@ -2,6 +2,7 @@ import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import { behaviorRegistry } from './behaviorRegistry.ts';
 import { installBrowserGlobals } from '../browserGlobals.ts';
+import drnUtils from '../../../app/ts/drn/drnUtils.ts';
 
 test('footer keeps rendered preferences, writes each choice, and releases click handlers on disposal', async () => {
     class Input extends EventTarget {
@@ -35,15 +36,17 @@ test('footer keeps rendered preferences, writes each choice, and releases click 
     const footer = new Footer();
     const registry = behaviorRegistry();
     const writes = vi.fn();
+    const get = vi.fn<() => string | null>().mockReturnValue(null);
     const app = { ShowCookieBanner: false };
     installBrowserGlobals({
         HTMLElement: Footer,
         HTMLInputElement: Input,
-        DRN: { App: app, Cookie: { set: writes }, Onmount: registry },
+        DRN: { App: app, Cookie: { set: writes, get }, Utils: drnUtils, Onmount: registry },
     });
     await import('../../../app/ts/behaviors/layout/drn-footer.ts');
     const selector = '[data-js-drn-footer]';
     const { disposable } = registry.mount(selector, footer);
+    assert.equal(get.mock.calls.length, 0);
     assert.equal(app.ShowCookieBanner, true);
     assert.deepEqual(bannerClasses, new Set(['d-flex']));
     controls.accept.dispatchEvent(new Event('click'));
@@ -59,7 +62,7 @@ test('footer keeps rendered preferences, writes each choice, and releases click 
     ].map(([AnalyticsConsent, MarketingConsent]) => [
         'site-preferences',
         { AnalyticsConsent, MarketingConsent },
-        { days: 365, encoding: 'base64' },
+        { days: 365, encoding: 'base64', sameSite: 'Lax' },
     ]);
     assert.deepEqual(writes.mock.calls, expected);
     assert.ok(disposable);
@@ -67,6 +70,15 @@ test('footer keeps rendered preferences, writes each choice, and releases click 
     for (const button of Object.values(controls)) button.dispatchEvent(new Event('click'));
     assert.equal(writes.mock.calls.length, 3);
 
+    get.mockReturnValue(Buffer.from('{"AnalyticsConsent":false,"MarketingConsent":true}').toString('base64url'));
+    marketing.checked = false;
+    const delayed = registry.mount(selector, new Footer());
+    assert.deepEqual([analytics.checked, marketing.checked], [false, true]);
+    assert.equal(app.ShowCookieBanner, false);
+    assert.equal(writes.mock.calls.length, 3);
+    delayed.disposable?.dispose?.();
+
+    get.mockReturnValue(null);
     footer.dataset.showCookieBanner = 'false';
     analytics.checked = true;
     marketing.checked = false;

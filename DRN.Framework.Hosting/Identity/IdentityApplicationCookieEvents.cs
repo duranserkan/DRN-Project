@@ -15,6 +15,12 @@ namespace DRN.Framework.Hosting.Identity;
 internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEvents
 {
     private const string SessionStart = ".drn.session-start";
+    private const string StrictCookie = ".drn.same-site-strict";
+    private static readonly Func<CookieSlidingExpirationContext, Task> DefaultSlidingCheck =
+        new CookieAuthenticationEvents().OnCheckSlidingExpiration;
+    private Func<bool>? _usesDefaultSlidingCheck;
+
+    internal static bool RequiresStrictCookie(AuthenticationProperties properties) => properties.Items.ContainsKey(StrictCookie);
 
     internal Func<PrincipalContext<CookieAuthenticationOptions>, IssuedCookie>? Capture { get; set; }
     internal bool EnforceFixedMfaDeadline { get; set; }
@@ -54,6 +60,13 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
             OnRedirectToReturnUrl = context => HostEvents(context.HttpContext).RedirectToReturnUrl(context),
             OnValidatePrincipal = context => ApplicationCookieStampValidator.ValidatePrincipalAsync(context, HostEvents(context.HttpContext))
         };
+        if (eventsType == null && events.GetType() == typeof(CookieAuthenticationEvents))
+        {
+            // A later configurator can replace either delegate. Only skip a known no-op.
+            var forward = wrapped.OnCheckSlidingExpiration;
+            wrapped._usesDefaultSlidingCheck = () =>
+                wrapped.OnCheckSlidingExpiration == forward && events.OnCheckSlidingExpiration == DefaultSlidingCheck;
+        }
         options.Events = wrapped;
         return wrapped;
     }
@@ -94,14 +107,17 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
         var originalStart = context.Properties.Items[SessionStart];
         var deadline = SessionDeadline(start);
         var restricted = MfaPrincipal.IsRestricted(context.Principal);
+        var strict = RequiresStrictCookie(context.Properties);
         var issued = context.Properties.IssuedUtc;
         var originalExpiry = context.Properties.ExpiresUtc;
         await base.SigningIn(context);
 
         // A host may shorten a session. Reapply the original bounds after it finishes editing the ticket.
         context.Properties.Items[SessionStart] = originalStart;
-        if (restricted)
+        var tightened = context.Options.Cookie.SameSite == SameSiteMode.Lax && context.CookieOptions.SameSite == SameSiteMode.Strict;
+        if (restricted || MfaPrincipal.IsRestricted(context.Principal))
         {
+            context.CookieOptions.SameSite = SameSiteMode.Strict;
             if (deadline - start > IdentityMfaPolicy.PartialMfaLifetime)
                 deadline = start.Add(IdentityMfaPolicy.PartialMfaLifetime);
             if (originalExpiry is { } expiry && expiry < deadline) deadline = expiry;
@@ -110,6 +126,12 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
             context.Properties.IsPersistent = false;
             context.CookieOptions.Expires = null;
             context.CookieOptions.MaxAge = null;
+        }
+        else if (strict || tightened)
+        {
+            // Renewals rebuild cookie options. Carry the host's tighter choice in the protected ticket.
+            context.Properties.Items[StrictCookie] = "1";
+            context.CookieOptions.SameSite = SameSiteMode.Strict;
         }
         if (context.Properties.ExpiresUtc is { } shorter && shorter < deadline) deadline = shorter;
         context.Properties.ExpiresUtc = deadline;
@@ -133,27 +155,30 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
             context.ShouldRenew = false;
             return;
         }
-        if (Capture == null)
-        {
-            await base.CheckSlidingExpiration(context);
-            return;
-        }
-        var cookie = Capture(context);
-        var issuedProperties = context.Properties.Clone();
-        context.HttpContext.Features.Set(cookie);
+        // Validation still captures the principal if no sliding callback or renewal needs it here.
+        if (!context.ShouldRenew && _usesDefaultSlidingCheck?.Invoke() == true) return;
+
+        var cookie = Capture?.Invoke(context);
+        var originalStart = EnforceFixedMfaDeadline ? context.Properties.Items[SessionStart] : null;
+        var strict = RequiresStrictCookie(context.Properties);
+        // A callback can request renewal and edit the same ticket. Only Items persist across requests.
+        var issuedItems = cookie == null ? null : new Dictionary<string, string?>(context.Properties.Items, StringComparer.Ordinal);
+        if (cookie != null) context.HttpContext.Features.Set(cookie);
         try
         {
             await base.CheckSlidingExpiration(context);
+            if (originalStart != null) context.Properties.Items[SessionStart] = originalStart;
+            if (strict) context.Properties.Items[StrictCookie] = "1";
         }
         catch
         {
-            context.HttpContext.Features.Set<IssuedCookie>(null);
+            if (cookie != null) context.HttpContext.Features.Set<IssuedCookie>(null);
             throw;
         }
         // The handler checks sliding expiry before validation. Only schedule the write after acceptance.
-        if (context.ShouldRenew)
+        if (context.ShouldRenew && cookie != null)
         {
-            cookie.SlidingRenewal = new AuthenticationTicket(cookie.Original, issuedProperties, context.Scheme.Name);
+            cookie.SlidingRenewal = new AuthenticationTicket(cookie.Original, new AuthenticationProperties(issuedItems!), context.Scheme.Name);
             context.ShouldRenew = false;
         }
     }
@@ -176,15 +201,17 @@ internal sealed class IdentityApplicationCookieEvents : CookieAuthenticationEven
             var claims = restricted ? http.RequestServices.GetRequiredService<AuthenticationClaimConfig>() : null;
             var subject = claims == null ? null : IdentityMfaPolicy.AccountSubject(context.Principal, claims);
             var originalStart = EnforceFixedMfaDeadline ? context.Properties.Items[SessionStart] : null;
+            var strict = RequiresStrictCookie(context.Properties);
             var expires = context.Properties.ExpiresUtc;
             var issued = context.Properties.IssuedUtc;
             await base.ValidatePrincipal(context);
             if (originalStart != null) context.Properties.Items[SessionStart] = originalStart;
+            if (strict) context.Properties.Items[StrictCookie] = "1";
             if (claims != null && context.Principal is { } validated &&
                 (pending is { Setup: true, Challenge: true } || pending != MfaPrincipal.PendingState(validated) ||
                  !SubjectClaims.SameAccount(subject, IdentityMfaPolicy.AccountSubject(validated, claims))))
                 context.RejectPrincipal();
-            if (restricted)
+            if (restricted || MfaPrincipal.IsRestricted(context.Principal))
             {
                 context.Properties.AllowRefresh = false;
                 context.Properties.IssuedUtc = issued;
@@ -307,21 +334,33 @@ internal sealed class IssuedCookie<TUser> : IssuedCookie where TUser : class
     {
         if (_issuedUserId == null) return false;
         var issuedUser = currentUser;
-        if (_issuedUserId != _users.GetUserId(principal))
+        var sameAccount = _issuedUserId == _users.GetUserId(principal);
+        if (!sameAccount)
         {
             var originalUser = await _users.FindByIdAsync(_issuedUserId);
             if (originalUser == null || !await _users.IsEmailConfirmedAsync(originalUser)) return false;
             issuedUser = originalUser;
         }
 
-        // Keep the copy for sliding renewal isolated from host validators.
-        if (_validators.Length > 0 && HasChanged(principal) &&
-            !await ConfirmedEmailAuthentication.IsTicketCurrentAsync(_validators, issuedUser, MfaClaimPreservation.CopyPrincipal(Original)))
-            return false;
+        if (_validators.Length > 0 && (!sameAccount || HasChanged(principal)))
+        {
+            // Only a pending automatic renewal still needs an untouched copy after validation.
+            var issued = SlidingRenewal == null ? Original : MfaClaimPreservation.CopyPrincipal(Original);
+            if (!await ConfirmedEmailAuthentication.IsTicketCurrentAsync(_validators, issuedUser, issued)) return false;
+        }
 
         return await ConfirmedEmailAuthentication.IsTicketCurrentAsync(_validators, currentUser, principal);
     }
 
-    private bool HasChanged(ClaimsPrincipal principal) =>
-        !ReferenceEquals(_original, principal) || !Original.Identities.SequenceEqual(principal.Identities, IdentityComparer);
+    private bool HasChanged(ClaimsPrincipal principal)
+    {
+        // General validators may observe in-place edits to any claim, its properties or its actor.
+        foreach (var validator in _validators)
+        {
+            if (validator is not ClaimValueTicketValidator<TUser> claim)
+                return !ReferenceEquals(_original, principal) || !Original.Identities.SequenceEqual(principal.Identities, IdentityComparer);
+            if (!claim.HasSameValue(Original, principal)) return true;
+        }
+        return false;
+    }
 }

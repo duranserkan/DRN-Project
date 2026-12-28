@@ -59,9 +59,15 @@ Use `DRN.App.url(applicationRoute)` for application requests. Only `~/` receives
 - Actionbar attendance persists per application, account, and panel. Use `data-actionbar-attention-version` when capped or unchanged counts must signal new activity.
 - Toasts render opaque inside `data-toast-host` (or viewport fallback) below modal/offcanvas backdrops. Toast closing, eviction, or HTMX cleanup never dismisses notification history.
 
+### Browser Storage
+
+Use `DRN.Storage.local` or `.session` for independent keys. Scope keys to the application and verified account where relevant. Validate JSON with a runtime guard. Use raw strings for existing formats and check size before parsing bounded records. Check write results and distinguish inaccessible storage from missing data. Keep consent, expiry and memory fallback with the consumer. Never persist sensitive data or infer a first visit from missing state.
+
+Keep injected storage for notification history. Its Web Lock covers a read, merge and write using the same storage instance. It needs exact serialized comparisons and exceptions to drive recovery. Preserve ownership checks and tab-local fallback.
+
 ### Cookie Manager
 
-Render the footer's initial banner and checkbox states from `ConsentContext.ConsentCookie`. Keep those values on mount. Reading the cookie again with `DRN.Cookie.get<T>` skips server validation. Save the two booleans with `DRN.Cookie.set`, the rendered name and `encoding: 'base64'` for a single [Base64Url grant](../drn-hosting/references/cookies-and-csp.md#review-boundaries).
+Render the footer's initial banner and checkbox states from `ConsentContext.ConsentCookie`. Save the two booleans with `DRN.Cookie.set`, the rendered name and `encoding: 'base64'` for a single [Base64Url grant](../drn-hosting/references/cookies-and-csp.md#review-boundaries). A delayed swap may restore the current document's last saved choice only when the cookie name and raw grant still match. Keep server-rendered values otherwise. `DRN.Cookie.get<T>` does not validate consent.
 
 ## Script Loading Order
 
