@@ -16,6 +16,7 @@
 ## TL;DR
 
 - **Security defaults**: `DrnDefaults` enforces MFA, nonce-based script CSP, and HSTS outside Development.
+- Use [`ScopeContext.Cookies`](#cookies-and-consent) for application preferences. Most pages need no [CSP configuration](#route-specific-security-headers).
 - **Startup**: `DrnProgramBase` provides hooks for registration, middleware, and validation.
 - **Routing**: Typed controller endpoint accessors bind to mapped routes; page accessors generate Razor paths.
 - **Local infrastructure**: `DRN.Framework.Testing` can start PostgreSQL and Mailpit in Development.
@@ -33,7 +34,7 @@ Under [DRN project conventions](https://github.com/duranserkan/DRN-Project/blob/
 - [Security Features](#security-features)
   - [Identity registration](#add-drn-identity-to-a-host) · [Application cookies](#application-cookie-defaults) · [Sign-in](#registration-and-sign-in) · [Pending accounts](#upgrading-pending-registrations)
   - [Email delivery](#queued-email) · [Renewal](#renewal-and-assurance) · [Revocation](#identity-revocation-contract)
-  - [Browser security](#browser-security) · [Rate limiting](#rate-limiting)
+  - [Browser security](#browser-security) · [Cookies and consent](#cookies-and-consent) · [Endpoint CSP](#route-specific-security-headers) · [Rate limiting](#rate-limiting)
 - [Source-Known Controllers](#source-known-controllers)
 - [Endpoint Management](#endpoint-management)
 - [Razor TagHelpers](#razor-taghelpers)
@@ -183,7 +184,9 @@ These hooks register services or customize configuration. Options callbacks run 
 | **Security** | `ConfigureDefaultSecurityHeaders` | Define global headers (HSTS, CSP, FrameOptions). |
 | **Security** | `ConfigureDefaultCsp` | Customize CSP directives (Script, Image, Style sources). |
 | **Security** | `ConfigureDefaultCspBase` | Customize shared CSP directives such as base URI, form actions, and frame ancestors. |
+| **Security** | [`ConfigureCspPolicies`](#route-specific-security-headers) | Add a named variation of the default CSP for specific endpoints. |
 | **Security** | `ConfigureSecurityHeaderPolicyBuilder` | Advanced conditional security policies (e.g., per-route CSP). |
+| **Cookies** | [`ConfigureCookies`](#cookies-and-consent) | Customize application cookies by purpose. Ordinary preferences need no setup. |
 | **Cookies** | `ConfigureCookiePolicy` | Set GDPR consent logic and security attributes for all cookies. |
 | **Cookies** | `ConfigureCookieTempDataProvider` | Configure TempData cookie settings (HttpOnly, IsEssential). |
 | **Pages** | `ConfigurePages` | Configure browser error pages, the favicon, confirmation responses and MFA navigation via `DrnPageOptions`. |
@@ -905,21 +908,52 @@ Standard security headers are injected into responses:
 
 ### Cookies and consent
 
-The `DrnDefaults` pipeline sets `SameSite=Strict`. Its global cookie policy sets `Secure` to `Always` outside Development and `SameAsRequest` in Development. Each cookie controls its own `HttpOnly` setting. DRN enables it for antiforgery and TempData cookies.
-
-Use `IAppSettings.GetCookieName` for custom cookies. DRN uses the same extension for Identity, antiforgery, consent and culture cookies.
+Use `ScopeContext.Cookies` during a DRN HTTP request. A session preference needs no registration. With the [global usings](#global-usings), an antiforgery-protected POST handler can toggle a theme directly.
 
 ```csharp
-using DRN.Framework.Hosting.Extensions;
-
-var preferencesCookieName = settings.GetCookieName("Preferences");
+const string theme = "Ui.Theme";
+var cookies = ScopeContext.Cookies;
+if (cookies.Get(theme) == "dark")
+    cookies.Delete(theme);
+else
+    cookies.Append(theme, "dark");
 ```
 
-Choose a distinct, nonempty HTTP token for each purpose, such as `Preferences` or `Ui.Theme`. The method throws `ArgumentException` for purposes containing spaces, non-ASCII characters or separators such as `=` and `/`.
+`Get` reads the incoming string or returns null. Calling `Append` or `Delete` only changes the response, so a second read in the same request returns the original value. Treat incoming values as untrusted.
+
+`Append` withholds nonessential writes without tracking permission. Check `cookies.CanTrack` only when the UI needs to explain why a preference cannot be saved. Deletion still works after consent is withdrawn.
+
+The default is a nonessential, host-only session cookie with `HttpOnly`, `SameSite=Strict` and `Path=/`. It requires `Secure` outside Development, on HTTPS and with `SameSite=None`. Write or delete before the response starts. You can reuse `cookies` across `await` within the same request.
+
+To persist a preference, change only the lifetime in your program. Use `Program.ThemeCookie` in handlers to share the registered spelling. A host can also register a frequently used purpose with `cookies.Add("Ui.Layout")` to reuse the defaults.
+
+```csharp
+public const string ThemeCookie = "Ui.Theme";
+
+protected override void ConfigureCookies(DrnCookieOptions cookies) =>
+    cookies.Add(ThemeCookie, options => options.MaxAge = TimeSpan.FromDays(30));
+```
+
+Each callback runs once at startup. Keep `IsEssential` for required cookies. Use a path starting with `/` and the same definition for deletion. Cookie policy can tighten the settings. `DrnDefaults` enforces at least `SameSite=Strict` and sets `Secure` to `Always` outside Development and `SameAsRequest` in Development. Each cookie controls its own `HttpOnly` setting. DRN enables it for antiforgery and TempData.
+
+Use a distinct, application-controlled purpose and put variable data in the value. ASP.NET Core looks up incoming cookie names case-insensitively. Never distinguish purposes by case alone. Duplicate registrations, case variants of a registered purpose and reserved purposes throw `ConfigurationException`. Use the registered spelling for all three operations.
+
+Accessing `ScopeContext.Cookies` without a DRN HTTP request throws `InvalidOperationException`. The scoped API takes purpose names and honors host registration. If you own the definition and have an explicit `HttpContext`, create an `AppCookie` once and reuse it directly. Give it a distinct purpose because it does not consult the host registry.
+
+```csharp
+using DRN.Framework.Hosting;
+
+var density = new AppCookie(settings, "Ui.Density");
+density.Append(context, "compact");
+```
+
+ASP.NET Core escapes strings for transport. Protect sensitive data separately and leave sign-in cookies to the authentication scheme.
+
+`AppCookie` rejects `Identity`, `Challenge`, `RememberClient`, `Antiforgery`, `CookieConsent` and `Culture` in any casing. It uses `settings.GetCookieName(purpose)` from `DRN.Framework.Hosting.Extensions`. This method requires a nonempty HTTP token and throws `ArgumentException` for spaces, non-ASCII characters or separators such as `=` and `/`.
 
 Application names can contain Unicode. The extension preserves valid cookie names from `GetAppSpecificName` and converts invalid names to stable ASCII names. A blank name from custom settings raises `ConfigurationException`.
 
-`CheckConsentNeeded = true` withholds nonessential response cookies until consent is granted. `ConsentContext` exposes the current request's preferences. Applications decide which scripts need consent and which cookies are essential.
+Keep `UseCookiePolicy` in custom pipelines. The default grant matches Sample's Base64Url encoding of `{"AnalyticsConsent":true,"MarketingConsent":true}` exactly, including property order and case. Partial choices remain available through `ConsentContext` for individual scripts. Malformed JSON, duplicate or unknown fields and double-encoded grants convey no preferences. Ask for consent again after upgrading from a double-encoded grant.
 
 For example, load an application-owned analytics entry only after analytics consent:
 
@@ -935,41 +969,45 @@ For example, load an application-owned analytics entry only after analytics cons
 
 ### Route-specific security headers
 
+Ordinary pages already use a fresh script nonce. Make no policy call for those pages. If an endpoint needs an exception, select it before writing the response.
+
+- `ScopeContext.Csp.UseSelf()` allows same-origin external scripts and blocks inline scripts even when they carry a nonce.
+- `ScopeContext.Csp.UseInline()` also allows inline scripts. Reserve it for pages that require this exception.
+
+Both policies keep nonce-based styles and block inline event handlers. Neither supplies a script nonce in the policy. Keep the default for Sample's inline startup script and [HTMX navigation](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/README.md#htmx-navigation).
+
+Override `ConfigureCspPolicies` to register custom policies at startup. Each callback starts with the host's default CSP. This example lets the reports page request same-origin frames while retaining script nonces. Each framed page must also allow embedding.
+
+```csharp
+public const string ReportsPolicy = "Reports";
+
+protected override void ConfigureCspPolicies(DrnCspOptions policies) =>
+    policies.Add(ReportsPolicy, csp => csp.AddFrameSrc().Self());
+```
+
+Select the policy only in the handler that needs it.
+
+```csharp
+ScopeContext.Csp.Use(Program.ReportsPolicy);
+```
+
+With an explicit context, use `CspFor.Use(HttpContext, Program.ReportsPolicy)`, `UseSelf` or `UseInline` from `DRN.Framework.Hosting.Endpoints`. The scoped adapter can span an `await` within the same request. Access outside an active DRN HTTP request or selection after the response starts throws `InvalidOperationException`.
+
+Names are case-sensitive and local to the host. Blank or duplicate names, null callbacks and the reserved names `CspPolicySelf`, `CspPolicyInline` and `CspPolicySwagger` fail configuration. DRN's replacement HTML error pages use the default policy even if an endpoint selects a policy in `OnStarting`. Application-rendered errors keep their selection. Swagger path precedence still applies.
+
+The selector accepts custom names and the exact Self and Inline names in `HttpContext.Items[CspFor.CspPolicyName]`, including Sample's `Get.Csp.SelfPolicy` and `Get.Csp.InlinePolicy`. Never select a policy from client input. Missing, unknown or restricted selections fall back to the default policy. The Swagger UI path takes precedence.
+
 Leading and trailing slashes are removed from the configured Swagger UI prefix before both middleware routing and CSP selection; `/docs/` becomes `docs`.
 
 When Swagger is enabled, its UI `RoutePrefix` must be nonempty after trimming slashes, for example `swagger`, `docs/swagger`, or `api-docs`. Validation runs after `ConfigureSwaggerUIOptionsAction`. A null, empty, or slash-only prefix fails startup with `ConfigurationException`: a root mount would apply Swagger CSP across the application.
 
 The complete configured subtree is reserved for `CspFor.CspPolicySwagger`, including application endpoints beneath it. Matching is case-insensitive and respects path segment boundaries. Keep ordinary application pages outside that subtree. Disabling Swagger leaves application policies unchanged.
 
-The Swagger policy allows scripts from `'self'` and styles from `'self' 'unsafe-inline'` to support inline SVG styles without changing the generated document or its caching. It replaces the shared `style-src` directive. Self/inline endpoint policies retain their nonce-based styles. Replace `CspFor.CspPolicySwagger` through `builder.AddPolicy` after calling base to customize Swagger independently; selecting that name through `CspPolicyName` does not opt unrelated endpoints into it.
+The Swagger policy allows scripts from `'self'` and styles from `'self' 'unsafe-inline'` to support inline SVG styles without changing the generated document or its caching. It replaces the shared `style-src` directive. Selecting `CspFor.CspPolicySwagger` through `CspPolicyName` cannot opt unrelated endpoints into it.
 
-Customize security headers for specific routes by overriding `ConfigureSecurityHeaderPolicyBuilder`. This example replaces the base policy selector: routes outside `/legacy` receive the default policy, including Swagger routes. Preserve the base selection rules too if the application uses Swagger or endpoint-selected CSP policies.
+Use `ConfigureDefaultSecurityHeaders` for shared headers, `ConfigureDefaultCspBase` for shared directives and `ConfigureDefaultCsp` for directives inherited by the default and custom policies. Call base first to preserve the other protections.
 
-```csharp
-protected override void ConfigureSecurityHeaderPolicyBuilder(
-    SecurityHeaderPolicyBuilder builder,
-    IServiceProvider serviceProvider,
-    IAppSettings appSettings)
-{
-    base.ConfigureSecurityHeaderPolicyBuilder(builder, serviceProvider, appSettings);
-    
-    // Allow legacy inline scripts on /legacy routes.
-    var legacyPolicy = new HeaderPolicyCollection();
-    ConfigureDefaultSecurityHeaders(legacyPolicy, serviceProvider, appSettings);
-    legacyPolicy.Remove("Content-Security-Policy");
-    legacyPolicy.AddContentSecurityPolicy(csp =>
-    {
-        ConfigureDefaultCspBase(csp);
-        csp.AddFrameAncestors().Self();
-        csp.AddScriptSrc().Self().UnsafeInline(); // Only for selected legacy routes
-    });
-    builder.AddPolicy("legacy-inline-csp", legacyPolicy);
-    builder.SetPolicySelector(selector =>
-        selector.HttpContext.Request.Path.StartsWithSegments("/legacy")
-            ? selector.ConfiguredPolicies["legacy-inline-csp"]
-            : selector.DefaultPolicy);
-}
-```
+To replace a built-in policy, call base in `ConfigureSecurityHeaderPolicyBuilder`, then call `builder.AddPolicy` with the same name and a complete header collection. The last registration wins for that application. Other `AddPolicy` registrations stay separate from the selectable custom CSPs. Replacing the selector makes the host responsible for Swagger precedence, endpoint selection and replacement HTML errors.
 
 ### Rate Limiting
 
@@ -1817,10 +1855,12 @@ public class MyService(IServerSettings server)
 
 Suggested global usings for Hosted applications to reduce boilerplate:
 ```csharp
+global using DRN.Framework.Hosting;
 global using DRN.Framework.Hosting.DrnProgram;
 global using DRN.Framework.Hosting.Endpoints;
 global using DRN.Framework.Utils.DependencyInjection;
 global using DRN.Framework.Utils.Logging;
+global using DRN.Framework.Utils.Scope;
 global using DRN.Framework.Utils.Settings;
 global using Microsoft.AspNetCore.Mvc;
 ```

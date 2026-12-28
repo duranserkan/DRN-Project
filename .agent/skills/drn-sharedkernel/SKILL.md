@@ -1,7 +1,7 @@
 ---
 name: drn-sharedkernel
 description: "DRN domain primitives, Source-Known identity and time, repository and service contracts, pagination, exceptions, and attributes."
-last-updated: 2026-12-15
+last-updated: 2026-12-28
 difficulty: intermediate
 ---
 
@@ -64,6 +64,7 @@ The epoch and minimum UTC have built-in defaults. To override them, call `Source
 ### JSON And Paths
 
 - `JsonConventions.DefaultOptions` uses camelCase, string enums, trailing commas and max depth 32. It writes `long` values as numbers within JavaScript's safe integer range and strings outside it. Conversion errors omit the submitted input.
+- DRN initializes process-wide JSON defaults. When a consumer compares exact bytes or requires stricter parsing, use dedicated reusable options for that contract. Verify casing, order and encoding with an independent consumer fixture. A round trip through the same serializer can hide mismatches.
 - Use `GetPathWithinDirectory()` to reject parent traversal and symbolic links. It accepts missing child paths while checking existing ancestors for symlinks. [Utils app data](../drn-utils/SKILL.md#registration-and-configuration)
 
 ## Attributes

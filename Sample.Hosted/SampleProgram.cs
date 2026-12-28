@@ -1,4 +1,3 @@
-using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity;

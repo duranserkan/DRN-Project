@@ -1,3 +1,4 @@
+global using DRN.Framework.Hosting;
 global using DRN.Framework.Hosting.Auth.Policies;
 global using DRN.Framework.SharedKernel;
 global using DRN.Framework.Utils.DependencyInjection;

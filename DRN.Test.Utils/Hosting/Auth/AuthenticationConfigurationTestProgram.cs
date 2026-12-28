@@ -1,13 +1,16 @@
 using System.Collections.Concurrent;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
+using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.Auth;
+using DRN.Framework.Hosting.Consent;
 using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler.Utils.Models;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Logging;
+using DRN.Framework.Utils.Scope;
 using DRN.Framework.Utils.Settings;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
@@ -22,6 +25,8 @@ public sealed class AuthenticationConfigurationTestProgram : DrnProgramBase<Auth
     public const string SecondScheme = "RegressionSecond";
     public const string CredentialHeader = "X-Regression-Credential";
     public const string Root = "/authentication-regression";
+    public const string ReportsPolicy = "Reports";
+    private const string EssentialCookie = "Essential";
 
     public static Task Main(string[] args) => RunAsync(args);
 
@@ -52,6 +57,32 @@ public sealed class AuthenticationConfigurationTestProgram : DrnProgramBase<Auth
     {
         base.ConfigureSwaggerOptions(options, appSettings);
         options.AddSwagger = false;
+    }
+
+    protected override void ConfigureCookies(DrnCookieOptions cookies)
+    {
+        cookies.Add(EssentialCookie, options =>
+        {
+            options.IsEssential = true;
+            options.Path = Root;
+        });
+    }
+
+    protected override void ConfigureCspPolicies(DrnCspOptions policies)
+    {
+        policies.Add(ReportsPolicy, csp => csp.AddFrameSrc().Self());
+    }
+
+    protected override void ConfigureDefaultCspBase(CspBuilder builder)
+    {
+        base.ConfigureDefaultCspBase(builder);
+        builder.AddManifestSrc().None();
+    }
+
+    protected override void ConfigureDefaultCsp(CspBuilder builder)
+    {
+        base.ConfigureDefaultCsp(builder);
+        builder.AddMediaSrc().None();
     }
 
     protected override void ConfigureDefaultSecurityHeaders(HeaderPolicyCollection policies, IServiceProvider serviceProvider, IAppSettings appSettings)
@@ -85,14 +116,26 @@ public sealed class AuthenticationConfigurationTestProgram : DrnProgramBase<Auth
     {
         base.MapApplicationEndpoints(application, appSettings);
         application.MapGet(Root + "/anonymous", () => "anonymous").AllowAnonymous();
+        application.MapGet(Root + "/cookies", () =>
+        {
+            var cookies = ScopeContext.Cookies;
+            cookies.Append(EssentialCookie, "required");
+            cookies.Append("Preferences", "dark");
+            return ConsentContext.ConsentCookie.Values;
+        }).AllowAnonymous();
+        application.MapGet(Root + "/reports", () =>
+        {
+            ScopeContext.Csp.Use(ReportsPolicy);
+            return "reports";
+        }).AllowAnonymous();
         application.MapGet(Root + "/self", (HttpContext context) =>
         {
-            context.Items[CspFor.CspPolicyName] = CspFor.CspPolicySelf;
+            CspFor.UseSelf(context);
             return "self";
         }).AllowAnonymous();
         application.MapGet(Root + "/inline", (HttpContext context) =>
         {
-            context.Items[CspFor.CspPolicyName] = CspFor.CspPolicyInline;
+            CspFor.UseInline(context);
             return "inline";
         }).AllowAnonymous();
         application.MapGet(Root + "/protected", PrincipalResult).RequireAuthorization();

@@ -9,6 +9,7 @@ using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
+using DRN.Framework.Utils.Scope;
 using DRN.Test.Utils.Hosting;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
@@ -863,27 +864,121 @@ public class DrnProgramBaseCompositionTests
         new([new Claim(ClaimTypes.NameIdentifier, subject)], authenticated ? "test" : null);
 
     [Fact]
-    public void SecurityPolicies_Should_Compose_Virtual_Header_And_Csp_Hooks_For_Every_Policy()
+    public void SecurityPolicies_Should_Configure_Each_Application_Policy_Once()
     {
         var program = new SecurityProgram();
-        var appSettings = Substitute.For<IAppSettings>();
-        appSettings.IsDevelopmentEnvironment.Returns(true);
         var services = new ServiceCollection();
         var builder = services.AddSecurityHeaderPolicies();
         using var provider = services.BuildServiceProvider();
 
-        program.ConfigureHeaders([], provider, appSettings);
-        program.Calls.Should().Equal("headers", "csp", "csp-base");
+        program.ConfigurePolicies(builder, provider, Substitute.For<IAppSettings>());
 
-        program.Calls.Clear();
-        program.ConfigurePolicies(builder, provider, appSettings);
+        program.ReportsConfigured.Should().Be(1);
+    }
 
-        program.Calls.Should().Equal(
-            "headers", "csp", "csp-base", "csp-base",
-            "headers", "csp", "csp-base", "csp-base",
-            "headers", "csp", "csp-base", "csp-base");
-        program.Policies.Should().HaveCount(4);
-        program.Policies.Should().OnlyContain(policy => policy.ContainsKey("X-Program-Customization"));
+    [Theory]
+    [DataInlineUnit(" ")]
+    [DataInlineUnit(CspFor.CspPolicySelf)]
+    [DataInlineUnit(CspFor.CspPolicyInline)]
+    [DataInlineUnit(CspFor.CspPolicySwagger)]
+    public void Custom_Csp_Should_Reject_Blank_And_Reserved_Names_During_Configuration(string name)
+    {
+        var policies = new DrnCspOptions();
+        Action configure = () => policies.Add(name, csp => csp.AddFrameSrc().Self());
+        configure.Should().Throw<ConfigurationException>().WithMessage("*ConfigureCspPolicies*");
+    }
+
+    [Theory]
+    [DataInlineUnit]
+    public async Task Scope_Csp_Should_Select_Only_For_The_Active_Request(DrnTestContextUnit services)
+    {
+        var accessor = Substitute.For<IHttpContextAccessor>();
+        services.ServiceCollection.AddSingleton(accessor);
+        ScopeContext.InitializeForTest(services);
+        var first = new DefaultHttpContext();
+        accessor.HttpContext.Returns(first);
+        var csp = ScopeContext.Csp;
+        await Task.Yield();
+        csp.Use("Reports");
+        first.Items[CspFor.CspPolicyName].Should().Be("Reports");
+
+        var second = new DefaultHttpContext();
+        accessor.HttpContext.Returns(second);
+        ScopeContext.Csp.UseSelf();
+        second.Items[CspFor.CspPolicyName].Should().Be(CspFor.CspPolicySelf);
+        ScopeContext.Csp.UseInline();
+        second.Items[CspFor.CspPolicyName].Should().Be(CspFor.CspPolicyInline);
+        first.Items[CspFor.CspPolicyName].Should().Be("Reports");
+
+        accessor.HttpContext.Returns((HttpContext?)null);
+        Action select = () => ScopeContext.Csp.Use("Reports");
+        select.Should().Throw<InvalidOperationException>().WithMessage("*ScopeContext.Csp*active DRN HTTP request*");
+    }
+
+    [Fact]
+    public void Custom_Csp_Should_Reject_Duplicate_Names_And_Missing_Callbacks()
+    {
+        var policies = new DrnCspOptions();
+        policies.Add("Reports", csp => csp.AddFrameSrc().Self());
+        Action duplicate = () => policies.Add("Reports", csp => csp.AddFrameSrc().None());
+        Action missing = () => policies.Add("Preview", null!);
+
+        duplicate.Should().Throw<ConfigurationException>().WithMessage("*already defines 'Reports'*");
+        missing.Should().Throw<ConfigurationException>().WithMessage("*callback for 'Preview'*");
+    }
+
+    [Fact]
+    public void Csp_Selection_After_Response_Start_Should_Fail_And_Keep_The_Original_Selection()
+    {
+        var http = new DefaultHttpContext();
+        var response = Substitute.For<IHttpResponseFeature>();
+        http.Features.Set(response);
+        CspFor.Use(http, "Reports");
+        response.HasStarted.Returns(true);
+
+        Action select = () => CspFor.UseInline(http);
+
+        select.Should().Throw<InvalidOperationException>().WithMessage("*before the response starts*");
+        http.Items[CspFor.CspPolicyName].Should().Be("Reports");
+    }
+
+    [Fact]
+    public void Csp_Selection_Should_Require_An_Allowed_Name_And_A_Registered_Policy()
+    {
+        var http = new DefaultHttpContext();
+        var inline = Substitute.For<IReadOnlyHeaderPolicyCollection>();
+        var policies = new Dictionary<string, IReadOnlyHeaderPolicyCollection>(StringComparer.OrdinalIgnoreCase)
+        {
+            [CspFor.CspPolicyInline] = inline,
+            ["host-only"] = inline
+        };
+        var reports = Substitute.For<IReadOnlyHeaderPolicyCollection>();
+        var custom = new Dictionary<string, IReadOnlyHeaderPolicyCollection>(StringComparer.Ordinal) { ["Reports"] = reports };
+        IReadOnlyHeaderPolicyCollection? Resolve(PathString? swaggerPrefix = null) =>
+            DrnSecurityConfigurator.ResolveCsp(http, swaggerPrefix, policies, custom);
+
+        foreach (var selection in new object?[] { null, 42, " ", "csppolicyinline", "host-only", "reports", CspFor.CspPolicySwagger })
+        {
+            http.Items[CspFor.CspPolicyName] = selection;
+            Resolve().Should().BeNull();
+        }
+
+        CspFor.UseSelf(http);
+        Resolve().Should().BeNull();
+        CspFor.UseInline(http);
+        Resolve().Should().BeSameAs(inline);
+        CspFor.Use(http, "Reports");
+        Resolve().Should().BeSameAs(reports);
+
+        http.Request.Path = "/Docs/index.html";
+        var prefix = new PathString("/docs");
+        Resolve(prefix).Should().BeNull();
+        policies.Add(CspFor.CspPolicySwagger, inline);
+        Resolve(prefix).Should().BeSameAs(inline);
+        DrnSecurityConfigurator.MarkReplacementHtml(http);
+        CspFor.Use(http, "Reports");
+        Resolve().Should().BeNull();
+        Resolve(prefix).Should().BeSameAs(inline);
     }
 
     private static async Task RunValidateEndpointsAsync<TProgram>(bool registerIdentityQueue = false, params Endpoint[] endpoints)
@@ -999,36 +1094,21 @@ public class DrnProgramBaseCompositionTests
     private sealed class SecurityProgram : DrnProgramBase<SecurityProgram>, IDrnProgram
     {
         public static NLogAspNetCoreOptions LoggingOptions => NLogOptions;
-        public List<string> Calls { get; } = [];
-        public List<HeaderPolicyCollection> Policies { get; } = [];
+        public int ReportsConfigured { get; private set; }
+
+        protected override void ConfigureCspPolicies(DrnCspOptions policies)
+        {
+            policies.Add("Reports", csp =>
+            {
+                ReportsConfigured++;
+                csp.AddFrameSrc().Self();
+            });
+        }
 
         public static Task Main(string[] args) => Task.CompletedTask;
 
-        public void ConfigureHeaders(HeaderPolicyCollection policies, IServiceProvider provider, IAppSettings appSettings) =>
-            ConfigureDefaultSecurityHeaders(policies, provider, appSettings);
-
         public void ConfigurePolicies(SecurityHeaderPolicyBuilder builder, IServiceProvider provider, IAppSettings appSettings) =>
             ConfigureSecurityHeaderPolicyBuilder(builder, provider, appSettings);
-
-        protected override void ConfigureDefaultSecurityHeaders(HeaderPolicyCollection policies, IServiceProvider serviceProvider, IAppSettings appSettings)
-        {
-            Calls.Add("headers");
-            base.ConfigureDefaultSecurityHeaders(policies, serviceProvider, appSettings);
-            policies.AddCustomHeader("X-Program-Customization", "preserved");
-            Policies.Add(policies);
-        }
-
-        protected override void ConfigureDefaultCsp(CspBuilder builder)
-        {
-            Calls.Add("csp");
-            base.ConfigureDefaultCsp(builder);
-        }
-
-        protected override void ConfigureDefaultCspBase(CspBuilder builder)
-        {
-            Calls.Add("csp-base");
-            base.ConfigureDefaultCspBase(builder);
-        }
 
         protected override Task AddServicesAsync(WebApplicationBuilder builder, IAppSettings appSettings, IScopedLog scopedLog) =>
             Task.CompletedTask;

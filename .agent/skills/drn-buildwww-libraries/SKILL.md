@@ -1,7 +1,7 @@
 ---
 name: drn-buildwww-libraries
 description: "DRN browser behaviors, DrnOnmount, Problem Details consumer, diagnostics privacy, notifications, htmx, and Bootstrap."
-last-updated: 2026-12-04
+last-updated: 2026-12-28
 difficulty: intermediate
 ---
 
@@ -61,7 +61,7 @@ Use `DRN.App.url(applicationRoute)` for application requests. Only `~/` receives
 
 ### Cookie Manager
 
-Footer consent controls use `DRN.Cookie.get` and `DRN.Cookie.set` with Base64 encoding and the server-rendered cookie name (see `buildwww/types/drnCookieManager.types.ts`).
+Render the footer's initial banner and checkbox states from `ConsentContext.ConsentCookie`. Keep those values on mount. Reading the cookie again with `DRN.Cookie.get<T>` skips server validation. Save the two booleans with `DRN.Cookie.set`, the rendered name and `encoding: 'base64'` for a single [Base64Url grant](../drn-hosting/references/cookies-and-csp.md#review-boundaries).
 
 ## Script Loading Order
 

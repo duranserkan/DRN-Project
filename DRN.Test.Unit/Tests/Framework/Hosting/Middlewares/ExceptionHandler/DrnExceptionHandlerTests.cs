@@ -33,6 +33,7 @@ public class DrnExceptionHandlerTests
             Response = { Body = body, StatusCode = StatusCodes.Status503ServiceUnavailable }
         };
         context.Request.Headers.Accept = "text/html";
+        CspFor.UseInline(context);
         pageUtils.RenderPageAsync("/Pages/Errors/Server.cshtml", Arg.Any<Action<ServerErrorPageModel>>(), context)
             .Returns(_ => renderingFails
                 ? Task.FromException<string>(new InvalidOperationException("private-render-error"))
@@ -48,6 +49,7 @@ public class DrnExceptionHandlerTests
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
         context.Response.ContentType.Should().Be(expectHtml ? "text/html; charset=utf-8" : "text/plain; charset=utf-8");
+        context.Items[CspFor.CspPolicyName].Should().Be(expectHtml ? null : CspFor.CspPolicyInline);
         body.Position = 0;
         using var reader = new StreamReader(body);
         (await reader.ReadToEndAsync()).Should().Contain(expectHtml ? "Safe error" : "safe-reference")
@@ -156,9 +158,11 @@ public class DrnExceptionHandlerTests
     }
 
     [Theory]
-    [DataInlineUnit(false)]
-    [DataInlineUnit(true)]
-    public async Task Development_Browser_And_Opted_Out_Responses_Should_Keep_Diagnostics(bool disableApiInPreFilter)
+    [DataInlineUnit(false, "text/html", true)]
+    [DataInlineUnit(true, "text/html; charset=utf-8", true)]
+    [DataInlineUnit(false, "text/plain", false)]
+    public async Task Development_Browser_And_Opted_Out_Responses_Should_Keep_Diagnostics(
+        bool disableApiInPreFilter, string contentType, bool expectHtml)
     {
         using var services = DiagnosticsServices().AddSingleton(new DrnApiErrorResponse(
             Options.Create(new DrnApiErrorOptions { PathPrefixes = ["/Api"] }))).BuildServiceProvider();
@@ -170,6 +174,7 @@ public class DrnExceptionHandlerTests
         };
         context.Request.Path = disableApiInPreFilter ? "/Api/test" : "/Browser";
         context.Response.Headers.CacheControl = "public, max-age=600";
+        CspFor.Use(context, "Reports");
         context.User = DiagnosticsUser();
         context.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(new Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute()), "Public"));
         var exception = new InvalidOperationException("original");
@@ -187,14 +192,15 @@ public class DrnExceptionHandlerTests
         });
         var contentProvider = Substitute.For<IExceptionPageContentProvider>();
         contentProvider.CreateErrorContentResult(context, exception, model)
-            .Returns(new ExceptionContentResult("text/html", "development diagnostics"));
+            .Returns(new ExceptionContentResult(contentType, "development diagnostics"));
         using var diagnosticSource = new DiagnosticListener(nameof(DrnExceptionHandlerTests));
         var handler = new DrnExceptionHandler(Substitute.For<IScopedLog>(), appSettings,
             exceptionUtils, disableApiInPreFilter ? [filter] : [], contentProvider, diagnosticSource);
 
         await handler.HandleExceptionAsync(context, exception);
 
-        context.Response.ContentType.Should().Be("text/html");
+        context.Response.ContentType.Should().Be(contentType);
+        context.Items[CspFor.CspPolicyName].Should().Be(expectHtml ? null : "Reports");
         context.Response.Headers.CacheControl.ToString().Should().Be("no-store");
         await exceptionUtils.Received(1).CreateErrorPageModelAsync(context, exception);
         await contentProvider.Received(1).CreateErrorContentResult(context, exception, model);

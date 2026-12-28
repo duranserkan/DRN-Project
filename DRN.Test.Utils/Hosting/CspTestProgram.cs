@@ -60,6 +60,11 @@ public sealed class CspTestProgram : DrnProgramBase<CspTestProgram>, IDrnProgram
         base.MapApplicationEndpoints(application, appSettings);
         application.MapGet("/{**path}", Probe).AllowAnonymous();
         application.MapGet("/swagger/policy-probe", Probe).AllowAnonymous();
+        application.MapGet("/application-error", (HttpContext context) =>
+        {
+            CspFor.UseSelf(context);
+            return Results.Content("<h1>Application error</h1>", "text/html", statusCode: StatusCodes.Status404NotFound);
+        }).AllowAnonymous();
 
         static IResult Probe(HttpContext context)
         {

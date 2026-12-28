@@ -1,7 +1,7 @@
 ---
 name: drn-hosting
-description: "Configure DRN hosts, MFA, API errors, rate limits, Razor endpoints, CSP, static assets, and TagHelpers."
-last-updated: 2026-12-20
+description: "DRN hosts, MFA, cookies, CSP, API errors, rate limits, Razor endpoints, assets and TagHelpers."
+last-updated: 2026-12-28
 difficulty: advanced
 ---
 
@@ -15,7 +15,7 @@ See [installed README/XML docs](../overview-drn-framework/SKILL.md#documentation
 - `DrnProgramActions` hooks `ApplicationBuilderCreatedAsync`, `ApplicationBuiltAsync`, `ApplicationValidatedAsync`.
 - All hosts validate Source-Known generation time even with `SkipValidation`. Set overrides before startup or first ID/epoch use.
 - Temporary apps skip endpoint validation. `IEndpointAccessor` resolves with empty collections. Service validation honors `SkipValidation`. Async provider-neutral `IDrnStartupCheck` and `ApplicationValidatedAsync` run before exit.
-- Use `DrnDevelopmentSettings` flags for tests. Never weaken runtime checks via environment branches. [DRN testing](../drn-testing/SKILL.md)
+- Use `DrnDevelopmentSettings` for [tests](../drn-testing/SKILL.md). Never weaken runtime checks via environment branches.
 - Precompress static assets in frontend builds (no runtime compression or pre-warming). Razor uses IDE or `dotnet watch` Hot Reload.
 - **Forwarded headers**: Defaults use `XForwardedFor | XForwardedProto | XForwardedPrefix` (no `X-Forwarded-Host`), `ForwardLimit = 1`, loopback `KnownIPNetworks` (`TrustPrivateNetworks = false`), and empty `KnownProxies`. Set `KnownIPNetworks`/`KnownProxies`, `ForwardLimit`, or `XForwardedHost` explicitly for Kubernetes or multi-hop proxies.
 
@@ -36,13 +36,14 @@ Global MFA covers roles and named policies. Use `[AllowAnonymous]` for public ro
 
 ### GDPR And Consent
 
-`DrnDefaults` withholds nonessential cookies until consent. Apps own scripts, category preferences and `IsEssential`. Name cookies with `settings.GetCookieName(purpose)`.
+Use [cookie and CSP defaults](references/cookies-and-csp.md). `ScopeContext.Cookies` needs no registration. Apps own scripts, categories and `IsEssential`.
 
 ### Swagger And Developer Tool Authorization
 
-- Swagger defaults to Development and serves **OpenAPI 3.2** (set `OpenApiVersion = OpenApiSpecVersion.OpenApi3_1` in `ConfigureSwaggerEndpointOptionsAction` if needed). Set `AddSwaggerUI = false` for OpenAPI docs only.
-- Outside Development, call base in `ConfigureSwaggerOptions` and set `AddSwagger = true`. Nonblank `AuthorizationPolicy` protects UI, assets, and OpenAPI docs (even without UI). Null uses the fallback policy. MFA still applies.
-- `RoutePrefix` allows nonempty ASCII alphanumeric/hyphen/underscore segments and rejects root mounts. Reserve its subtree for Swagger CSP and keep base in `ConfigureSecurityHeaderPolicyBuilder`. Tab titles default to API name/version.
+- Swagger defaults to Development and OpenAPI 3.2. For 3.1 set `OpenApiVersion = OpenApiSpecVersion.OpenApi3_1` in `ConfigureSwaggerEndpointOptionsAction`. Use `AddSwaggerUI = false` for docs only.
+- Outside Development call base in `ConfigureSwaggerOptions`, then set `AddSwagger = true`. Nonblank `AuthorizationPolicy` protects UI, assets and docs even without UI. Null uses fallback. MFA applies.
+- Reserve `RoutePrefix` for Swagger CSP. Require one or more `[A-Za-z0-9_-]+` segments. Tab titles default to API name/version.
+- Keep base in `ConfigureSecurityHeaderPolicyBuilder`. Keep nonce CSP by default. Never select policies from client input.
 
 ## Page And Endpoint Management
 

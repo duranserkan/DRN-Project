@@ -1,7 +1,12 @@
+using System.Buffers.Text;
+using System.Net.Http.Json;
 using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.Auth.Policies;
+using DRN.Framework.Hosting.Consent;
 using DRN.Framework.Hosting.DrnProgram;
+using DRN.Framework.Hosting.Extensions;
 using DRN.Framework.Hosting.Identity;
+using DRN.Framework.Utils.Data.Encodings;
 using DRN.Test.Integration.Helpers;
 using DRN.Test.Utils.Hosting.Auth;
 using Microsoft.AspNetCore.Authentication;
@@ -10,6 +15,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
 
 namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 
@@ -194,6 +200,43 @@ public class AuthenticationConfigurationTests
     }
 
     [Theory]
+    [IsolatedHostingData]
+    public async Task Only_Full_Browser_Consent_Should_Allow_Nonessential_Cookies(DrnTestContext context)
+    {
+        using var testEnvironment = TestEnvironment.SetTestContextEnabledScope(true);
+        var application = context.ApplicationContext.CreateApplication<AuthenticationConfigurationTestProgram>();
+        using var client = application.CreateClient(new() { HandleCookies = false });
+        var settings = application.Services.GetRequiredService<IAppSettings>();
+        var consentName = settings.GetCookieName("CookieConsent");
+        var essentialName = settings.GetCookieName("Essential");
+        var preferencesName = settings.GetCookieName("Preferences");
+
+        await CheckAsync(null, null, null);
+        await CheckAsync("invalid!", null, null);
+        await CheckAsync(ConsentCookie.DefaultValue.Encode(), null, null);
+        await CheckAsync(Base64Url.EncodeToString("""{"AnalyticsConsent":false,"MarketingConsent":false}"""u8), false, false);
+        await CheckAsync(Base64Url.EncodeToString("""{"AnalyticsConsent":true,"MarketingConsent":false}"""u8), true, false);
+        await CheckAsync(Base64Url.EncodeToString("""{"MarketingConsent":true,"AnalyticsConsent":true}"""u8), true, true);
+        await CheckAsync(Base64Url.EncodeToString("""{"AnalyticsConsent":true,"MarketingConsent":true}"""u8), true, true, canTrack: true);
+
+        async Task CheckAsync(string? consent, bool? analytics, bool? marketing, bool canTrack = false)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, AuthenticationConfigurationTestProgram.Root + "/cookies");
+            if (consent != null)
+                request.Headers.Add(HeaderNames.Cookie, $"{consentName}={consent}");
+            using var response = await client.SendAsync(request);
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            var choices = await response.Content.ReadFromJsonAsync<ConsentCookieValues>();
+            choices!.AnalyticsConsent.Should().Be(analytics);
+            choices.MarketingConsent.Should().Be(marketing);
+            var cookies = SetCookieHeaderValue.ParseList(response.Headers.GetValues(HeaderNames.SetCookie).ToArray());
+            cookies.Should().ContainSingle(c => c.Name.Value == essentialName)
+                .Which.Path.Value.Should().Be(AuthenticationConfigurationTestProgram.Root);
+            cookies.Any(c => c.Name.Value == preferencesName).Should().Be(canTrack);
+        }
+    }
+
+    [Theory]
     [IsolatedHostingData("anonymous")]
     [IsolatedHostingData("self")]
     [IsolatedHostingData("inline")]
@@ -208,9 +251,9 @@ public class AuthenticationConfigurationTests
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Headers.GetValues("X-Program-Customization").Should().Equal("preserved");
-        response.Headers.GetValues("Content-Security-Policy").Should().ContainSingle();
-        var scriptPolicy = response.Headers.GetValues("Content-Security-Policy").Single()
-            .Split(';', StringSplitOptions.TrimEntries).Single(directive => directive.StartsWith("script-src ", StringComparison.Ordinal));
+        response.CspDirectives().Should().Contain("manifest-src 'none'")
+            .And.Contain(endpoint == "anonymous" ? "media-src 'none'" : "media-src 'self'");
+        var scriptPolicy = response.ScriptSource();
         if (endpoint == "inline") scriptPolicy.Should().Be("script-src 'self' 'unsafe-inline'");
         if (endpoint == "self") scriptPolicy.Should().Be("script-src 'self'");
         if (endpoint == "anonymous") scriptPolicy.Should().Contain("'nonce-");

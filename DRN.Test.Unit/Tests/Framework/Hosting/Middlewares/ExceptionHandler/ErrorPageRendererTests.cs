@@ -145,6 +145,7 @@ public class ErrorPageRendererTests
             TraceIdentifier = "not-found-reference",
             Response = { Body = body, StatusCode = StatusCodes.Status404NotFound }
         };
+        CspFor.Use(context, "Reports");
         pageUtils.RenderPageAsync("/Pages/Errors/Missing.cshtml",
                 Arg.Is<Action<NotFoundPageModel>>(configure => MatchesNotFound(configure)), context)
             .Returns("<h1>Missing page</h1>");
@@ -152,6 +153,7 @@ public class ErrorPageRendererTests
         await renderer.WriteErrorAsync(context);
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status404NotFound);
+        context.Items.Should().NotContainKey(CspFor.CspPolicyName);
         context.Response.Headers.Location.ToString().Should().BeEmpty();
         context.Response.Headers.CacheControl.ToString().Should().Contain("no-store");
         body.Position = 0;

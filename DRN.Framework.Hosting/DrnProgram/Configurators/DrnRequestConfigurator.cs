@@ -101,7 +101,7 @@ internal static class DrnRequestConfigurator
         {
             var cookieRequestCultureProvider = new CookieRequestCultureProvider
             {
-                CookieName = appSettings.GetCookieName("Culture")
+                CookieName = appSettings.GetCookieName(nameof(DrnCookiePurpose.Culture))
             };
 
             options.RequestCultureProviders.Clear();

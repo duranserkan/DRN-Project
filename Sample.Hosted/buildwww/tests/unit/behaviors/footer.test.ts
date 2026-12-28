@@ -1,8 +1,9 @@
 import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
+import { behaviorRegistry } from './behaviorRegistry.ts';
 import { installBrowserGlobals } from '../browserGlobals.ts';
 
-test('footer restores consent, writes each choice, and releases click handlers on disposal', async () => {
+test('footer keeps rendered preferences, writes each choice, and releases click handlers on disposal', async () => {
     class Input extends EventTarget {
         checked = false;
     }
@@ -32,28 +33,21 @@ test('footer restores consent, writes each choice, and releases click handlers o
         }
     }
     const footer = new Footer();
-    const options: { disposable?: { dispose(): void } } = {};
+    const registry = behaviorRegistry();
     const writes = vi.fn();
-    const get = vi.fn(() => ({ AnalyticsConsent: true, MarketingConsent: false }));
+    const app = { ShowCookieBanner: false };
     installBrowserGlobals({
         HTMLElement: Footer,
         HTMLInputElement: Input,
-        DRN: {
-            App: {},
-            Cookie: { get, set: writes },
-            Onmount: {
-                register(selector: string, callback: (this: Footer, options: object) => void) {
-                    assert.equal(selector, '[data-js-drn-footer]');
-                    callback.call(footer, options);
-                },
-            },
-        },
+        DRN: { App: app, Cookie: { set: writes }, Onmount: registry },
     });
     await import('../../../app/ts/behaviors/layout/drn-footer.ts');
-    assert.deepEqual(get.mock.calls[0], ['site-preferences', { encoding: 'base64' }]);
-    assert.deepEqual([analytics.checked, marketing.checked], [true, false]);
+    const selector = '[data-js-drn-footer]';
+    const { disposable } = registry.mount(selector, footer);
+    assert.equal(app.ShowCookieBanner, true);
     assert.deepEqual(bannerClasses, new Set(['d-flex']));
     controls.accept.dispatchEvent(new Event('click'));
+    assert.equal(app.ShowCookieBanner, false);
     assert.deepEqual(bannerClasses, new Set(['d-none']));
     controls.reject.dispatchEvent(new Event('click'));
     marketing.checked = true;
@@ -68,8 +62,17 @@ test('footer restores consent, writes each choice, and releases click handlers o
         { days: 365, encoding: 'base64' },
     ]);
     assert.deepEqual(writes.mock.calls, expected);
-    assert.ok(options.disposable);
-    options.disposable.dispose();
+    assert.ok(disposable);
+    disposable.dispose?.();
     for (const button of Object.values(controls)) button.dispatchEvent(new Event('click'));
     assert.equal(writes.mock.calls.length, 3);
+
+    footer.dataset.showCookieBanner = 'false';
+    analytics.checked = true;
+    marketing.checked = false;
+    const restored = registry.mount(selector, footer);
+    assert.deepEqual([analytics.checked, marketing.checked], [true, false]);
+    assert.deepEqual(bannerClasses, new Set(['d-none']));
+    assert.equal(writes.mock.calls.length, 3);
+    restored.disposable?.dispose?.();
 });

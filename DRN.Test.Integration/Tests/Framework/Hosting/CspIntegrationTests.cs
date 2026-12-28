@@ -1,4 +1,5 @@
 using DRN.Framework.Hosting.Endpoints;
+using DRN.Test.Integration.Helpers;
 using DRN.Test.Utils.Hosting;
 using DRN.Test.Utils.Hosting.Auth;
 
@@ -6,6 +7,80 @@ namespace DRN.Test.Integration.Tests.Framework.Hosting;
 
 public class CspIntegrationTests
 {
+    [Theory]
+    [IsolatedHostingData]
+    public async Task Named_Policies_Should_Stay_Local_To_Their_Host(DrnTestContext context)
+    {
+        using var environment = TestEnvironment.SetTestContextEnabledScope(true);
+        context.AddToConfiguration("DrnDevelopmentSettings:SkipValidation", "true");
+        using var custom = context.ApplicationContext.CreateApplication<AuthenticationConfigurationTestProgram>().CreateClient();
+        using var standard = context.ApplicationContext.CreateApplication<CspTestProgram>().CreateClient();
+
+        using var self = await custom.GetAsync(AuthenticationConfigurationTestProgram.Root + "/self");
+        using var other = await standard.GetAsync($"/?policy={CspFor.CspPolicySelf}");
+        self.StatusCode.Should().Be(HttpStatusCode.OK);
+        other.StatusCode.Should().Be(HttpStatusCode.OK);
+        self.ScriptSource().Should().Be("script-src 'self'");
+        other.ScriptSource().Should().Be("script-src 'self'");
+        self.Headers.GetValues("X-Program-Customization").Should().Equal("preserved");
+        other.Headers.Contains("X-Program-Customization").Should().BeFalse();
+
+        const string path = AuthenticationConfigurationTestProgram.Root + "/reports";
+        using var first = await custom.GetAsync(path);
+        using var second = await custom.GetAsync(path);
+        using var unknown = await standard.GetAsync($"/?policy={AuthenticationConfigurationTestProgram.ReportsPolicy}");
+        first.StatusCode.Should().Be(HttpStatusCode.OK);
+        second.StatusCode.Should().Be(HttpStatusCode.OK);
+        unknown.StatusCode.Should().Be(HttpStatusCode.OK);
+        first.Headers.GetValues("X-Program-Customization").Should().Equal("preserved");
+        first.CspDirectives().Should().Contain("frame-src 'self'")
+            .And.Contain("manifest-src 'none'").And.Contain("media-src 'none'");
+        second.CspDirectives().Should().Contain("frame-src 'self'");
+        unknown.CspDirectives().Should().NotContain("frame-src 'self'")
+            .And.Contain("manifest-src 'self'").And.Contain("media-src 'self'");
+        var firstScript = first.ScriptSource();
+        firstScript.Should().StartWith("script-src 'nonce-");
+        second.ScriptSource().Should().StartWith("script-src 'nonce-").And.NotBe(firstScript);
+        unknown.ScriptSource().Should().StartWith("script-src 'nonce-");
+    }
+
+    [Theory]
+    [IsolatedHostingData]
+    public async Task Request_Input_Should_Not_Select_A_Policy_Or_Reuse_A_Nonce(DrnTestContext context)
+    {
+        using var environment = TestEnvironment.SetTestContextEnabledScope(true);
+        using var client = context.ApplicationContext.CreateApplication<AuthenticationConfigurationTestProgram>().CreateClient();
+        const string path = AuthenticationConfigurationTestProgram.Root + "/anonymous";
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{path}?policy={CspFor.CspPolicyInline}");
+        request.Headers.Add(CspFor.CspPolicyName, CspFor.CspPolicyInline);
+        request.Headers.Add("Cookie", $"{CspFor.CspPolicyName}={CspFor.CspPolicyInline}");
+
+        using var first = await client.SendAsync(request);
+        using var second = await client.GetAsync(path);
+        first.StatusCode.Should().Be(HttpStatusCode.OK);
+        second.StatusCode.Should().Be(HttpStatusCode.OK);
+        var firstScript = first.ScriptSource();
+        firstScript.Should().StartWith("script-src 'nonce-").And.NotContain("'unsafe-inline'");
+        second.ScriptSource().Should().StartWith("script-src 'nonce-").And.NotBe(firstScript);
+    }
+
+    [Theory]
+    [IsolatedHostingData]
+    public async Task Application_Rendered_404_Should_Keep_Its_Selected_Policy(DrnTestContext context)
+    {
+        using var environment = TestEnvironment.SetTestContextEnabledScope(true);
+        context.AddToConfiguration("DrnDevelopmentSettings:SkipValidation", "true");
+        using var client = context.ApplicationContext.CreateApplication<CspTestProgram>().CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/application-error");
+        request.Headers.Accept.ParseAdd("text/html");
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await response.Content.ReadAsStringAsync()).Should().Be("<h1>Application error</h1>");
+        response.ScriptSource().Should().Be("script-src 'self'");
+    }
+
     [Theory]
     [DataInline(null, HttpStatusCode.Unauthorized)]
     [DataInline("password", HttpStatusCode.Forbidden)]
@@ -23,8 +98,7 @@ public class CspIntegrationTests
         {
             using var response = await client.GetAsync(path);
             response.StatusCode.Should().Be(expected);
-            response.Headers.GetValues("Content-Security-Policy").Single().Should()
-                .Contain("script-src 'self'").And.Contain("style-src 'self' 'unsafe-inline'");
+            AssertSwaggerCsp(response);
         }
     }
 
@@ -49,10 +123,10 @@ public class CspIntegrationTests
         client.DefaultRequestHeaders.Add(NonDefaultExemptValues.CookieHeader, "mfa");
         using var response = await client.GetAsync(requestPath);
         response.EnsureSuccessStatusCode();
-        var csp = response.Headers.GetValues("Content-Security-Policy").Single();
-        var styleSrc = csp.Split(';', StringSplitOptions.TrimEntries).Single(value => value.StartsWith("style-src "));
-        var scriptSrc = csp.Split(';', StringSplitOptions.TrimEntries).Single(value => value.StartsWith("script-src "));
-        csp.Split(';', StringSplitOptions.TrimEntries).Should().Contain("default-src 'none'")
+        var directives = response.CspDirectives();
+        var styleSrc = directives.Single(value => value.StartsWith("style-src ", StringComparison.Ordinal));
+        var scriptSrc = directives.Single(value => value.StartsWith("script-src ", StringComparison.Ordinal));
+        directives.Should().Contain("default-src 'none'")
             .And.Contain("object-src 'none'").And.Contain("script-src-attr 'none'");
 
         if (isSwagger)
@@ -83,22 +157,19 @@ public class CspIntegrationTests
         client.DefaultRequestHeaders.Add(NonDefaultExemptValues.CookieHeader, "mfa");
         using var swagger = await client.GetAsync("/swagger/index.html");
         swagger.EnsureSuccessStatusCode();
-        swagger.Headers.GetValues("Content-Security-Policy").Single()
-            .Split(';', StringSplitOptions.TrimEntries).Should().Contain("script-src 'none'");
+        swagger.ScriptSource().Should().Be("script-src 'none'");
 
         using var self = await client.GetAsync($"/?policy={CspFor.CspPolicySelf}");
         self.EnsureSuccessStatusCode();
-        self.Headers.GetValues("Content-Security-Policy").Single()
-            .Split(';', StringSplitOptions.TrimEntries).Should().Contain("script-src 'self'");
+        self.ScriptSource().Should().Be("script-src 'self'");
 
         using var inline = await client.GetAsync($"/?policy={CspFor.CspPolicyInline}");
         inline.EnsureSuccessStatusCode();
-        inline.Headers.GetValues("Content-Security-Policy").Single()
-            .Split(';', StringSplitOptions.TrimEntries).Should().Contain("script-src 'self' 'unsafe-inline'");
+        inline.ScriptSource().Should().Be("script-src 'self' 'unsafe-inline'");
 
         using var fallback = await client.GetAsync("/");
         fallback.EnsureSuccessStatusCode();
-        fallback.Headers.GetValues("Content-Security-Policy").Single().Should().Contain("script-src 'nonce-");
+        fallback.ScriptSource().Should().StartWith("script-src 'nonce-");
     }
 
     [Theory]
@@ -116,9 +187,7 @@ public class CspIntegrationTests
         using var first = await client.GetAsync(documentPath);
         first.EnsureSuccessStatusCode();
         var html = await first.Content.ReadAsStringAsync();
-        var csp = first.Headers.GetValues("Content-Security-Policy").Single();
-        csp.Split(';', StringSplitOptions.TrimEntries).Should().Contain("style-src 'self' 'unsafe-inline'")
-            .And.Contain("script-src 'self'");
+        AssertSwaggerCsp(first);
         html.Should().Contain("Custom API docs").And.Contain("content=\"preserved\"")
             .And.Contain("swagger-ui-bundle.js").And.NotContain("nonce=").And.NotContain("Reflect.apply");
         first.Headers.CacheControl!.MaxAge.Should().Be(TimeSpan.FromHours(1));
@@ -128,24 +197,24 @@ public class CspIntegrationTests
         request.Headers.IfNoneMatch.Add(first.Headers.ETag!);
         using var second = await client.SendAsync(request);
         second.StatusCode.Should().Be(HttpStatusCode.NotModified);
-        second.Headers.GetValues("Content-Security-Policy").Single().Should().Be(csp);
+        second.CspHeader().Should().Be(first.CspHeader());
 
         const string applicationPath = "/application-page";
         using var fallback = await client.GetAsync(applicationPath);
         fallback.EnsureSuccessStatusCode();
-        fallback.Headers.GetValues("Content-Security-Policy").Single().Should()
+        fallback.CspHeader().Should()
             .Contain("script-src 'nonce-").And.Contain("style-src 'self' 'nonce-");
 
         using var inline = await client.GetAsync($"{applicationPath}?policy={CspFor.CspPolicyInline}");
         inline.EnsureSuccessStatusCode();
-        inline.Headers.GetValues("Content-Security-Policy").Single().Should()
+        inline.CspHeader().Should()
             .Contain("script-src 'self' 'unsafe-inline'").And.Contain("style-src 'self' 'nonce-");
 
         if (routePrefix.Length > 0)
         {
             using var outside = await client.GetAsync($"/{routePrefix}-other");
             outside.EnsureSuccessStatusCode();
-            outside.Headers.GetValues("Content-Security-Policy").Single().Should().Contain("script-src 'nonce-");
+            outside.ScriptSource().Should().StartWith("script-src 'nonce-");
         }
     }
 
@@ -169,14 +238,12 @@ public class CspIntegrationTests
         redirect.StatusCode.Should().Be(HttpStatusCode.MovedPermanently);
         var documentUri = new Uri(new Uri(client.BaseAddress!, requestPath), redirect.Headers.Location!);
         documentUri.AbsolutePath.Should().Be("/docs/index.html");
-        var csp = redirect.Headers.GetValues("Content-Security-Policy").Single();
-        csp.Split(';', StringSplitOptions.TrimEntries).Should().Contain("style-src 'self' 'unsafe-inline'")
-            .And.Contain("script-src 'self'");
+        AssertSwaggerCsp(redirect);
 
         using var document = await client.GetAsync(documentUri);
         document.EnsureSuccessStatusCode();
         (await document.Content.ReadAsStringAsync()).Should().Contain("Custom API docs").And.Contain("swagger-ui-bundle.js");
-        document.Headers.GetValues("Content-Security-Policy").Single().Should().Be(csp);
+        document.CspHeader().Should().Be(redirect.CspHeader());
     }
 
     [Theory]
@@ -189,7 +256,10 @@ public class CspIntegrationTests
         using var client = await context.ApplicationContext.CreateClientAsync<CspTestProgram>();
         using var response = await client.GetAsync(path);
         response.EnsureSuccessStatusCode();
-        response.Headers.GetValues("Content-Security-Policy").Single().Should()
+        response.CspHeader().Should()
             .Contain("script-src 'nonce-").And.Contain("style-src 'self' 'nonce-");
     }
+
+    private static void AssertSwaggerCsp(HttpResponseMessage response) =>
+        response.CspDirectives().Should().Contain("style-src 'self' 'unsafe-inline'").And.Contain("script-src 'self'");
 }

@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using DRN.Framework.Hosting.Auth;
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Consent;
@@ -5,7 +6,6 @@ using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Extensions;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Middlewares;
-using DRN.Framework.Utils.Data.Encodings;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
@@ -16,11 +16,14 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Options;
 using NetEscapades.AspNetCore.SecurityHeaders.Headers;
 using NetEscapades.AspNetCore.SecurityHeaders.Infrastructure;
+using HeaderNames = Microsoft.Net.Http.Headers.HeaderNames;
 
 namespace DRN.Framework.Hosting.DrnProgram.Configurators;
 
 internal static class DrnSecurityConfigurator
 {
+    private static readonly object ReplacementHtmlKey = new();
+
     internal static void ConfigureIdentityClaims(IdentityOptions options, AuthenticationClaimConfig claims)
     {
         options.ClaimsIdentity.UserIdClaimType = claims.Subject.Type;
@@ -33,7 +36,7 @@ internal static class DrnSecurityConfigurator
     {
         services.AddAntiforgery(options =>
         {
-            options.Cookie.Name = appSettings.GetCookieName("Antiforgery");
+            options.Cookie.Name = appSettings.GetCookieName(nameof(DrnCookiePurpose.Antiforgery));
             options.Cookie.IsEssential = true;
             options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
             options.Cookie.HttpOnly = true;
@@ -106,62 +109,59 @@ internal static class DrnSecurityConfigurator
         builder.AddWorkerSrc().Self().Blob();
     }
 
-    internal static void ConfigureSecurityHeaderPolicyBuilder(SecurityHeaderPolicyBuilder builder,
-        IServiceProvider serviceProvider, IAppSettings appSettings, DrnProgramSwaggerOptions swaggerOptions,
-        Action<HeaderPolicyCollection, IServiceProvider, IAppSettings> configureDefaultSecurityHeaders,
-        Action<CspBuilder> configureDefaultCspBase)
+    internal static void ConfigureSecurityHeaderPolicyBuilder(SecurityHeaderPolicyBuilder builder, HeaderPolicyCollection sharedHeaders,
+        DrnProgramSwaggerOptions swaggerOptions, Action<CspBuilder> configureDefaultCspBase,
+        Action<CspBuilder> configureDefaultCsp, Action<DrnCspOptions> configureCspPolicies)
     {
-        //todo: csp policy dictionary
-        var selfCsp = new HeaderPolicyCollection();
-        configureDefaultSecurityHeaders(selfCsp, serviceProvider, appSettings);
-        selfCsp.Remove("Content-Security-Policy");
-        selfCsp.AddContentSecurityPolicy(x =>
+        // Keep host overrides on every named policy and build only the CSP that varies.
+        sharedHeaders.Remove(HeaderNames.ContentSecurityPolicy);
+        builder.AddPolicy(CspFor.CspPolicySelf, BuildPolicy(configureDefaultCspBase, csp => csp.AddScriptSrc().Self()));
+        builder.AddPolicy(CspFor.CspPolicySwagger, BuildPolicy(configureDefaultCspBase, csp =>
         {
-            configureDefaultCspBase(x);
-            x.AddScriptSrc().Self();
-        });
-        builder.AddPolicy(CspFor.CspPolicySelf, selfCsp);
-
-        var swaggerCsp = new HeaderPolicyCollection();
-        configureDefaultSecurityHeaders(swaggerCsp, serviceProvider, appSettings);
-        swaggerCsp.Remove("Content-Security-Policy");
-        swaggerCsp.AddContentSecurityPolicy(x =>
-        {
-            configureDefaultCspBase(x);
-            x.AddScriptSrc().Self();
+            csp.AddScriptSrc().Self();
             // Swagger renders inline SVG styles. Replace the nonce directive so unsafe-inline is effective.
-            x.AddStyleSrc().Self().UnsafeInline();
-        });
-        builder.AddPolicy(CspFor.CspPolicySwagger, swaggerCsp);
+            csp.AddStyleSrc().Self().UnsafeInline();
+        }));
+        builder.AddPolicy(CspFor.CspPolicyInline, BuildPolicy(configureDefaultCspBase, csp => csp.AddScriptSrc().Self().UnsafeInline()));
 
-        var inlineCspPolicy = new HeaderPolicyCollection();
-        configureDefaultSecurityHeaders(inlineCspPolicy, serviceProvider, appSettings);
-        inlineCspPolicy.Remove("Content-Security-Policy");
-        inlineCspPolicy.AddContentSecurityPolicy(x =>
-        {
-            configureDefaultCspBase(x);
-            x.AddScriptSrc().Self().UnsafeInline();
-        });
-        builder.AddPolicy(CspFor.CspPolicyInline, inlineCspPolicy);
+        var options = new DrnCspOptions();
+        configureCspPolicies(options);
+        var custom = options.Policies.ToFrozenDictionary(pair => pair.Key,
+            pair => (IReadOnlyHeaderPolicyCollection)BuildPolicy(configureDefaultCsp, pair.Value), StringComparer.Ordinal);
 
         builder.SetPolicySelector(x =>
-        {
-            var context = x.HttpContext;
-            if (swaggerOptions.SwaggerUIPathPrefix is { } prefix &&
-                context.Request.Path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase))
-                return x.ConfiguredPolicies[CspFor.CspPolicySwagger];
+            ResolveCsp(x.HttpContext, swaggerOptions.SwaggerUIPathPrefix, x.ConfiguredPolicies, custom) ?? x.DefaultPolicy);
 
-            var policyApplied = context.Items.TryGetValue(CspFor.CspPolicyName, out var policy);
-            if (!policyApplied)
-                return x.DefaultPolicy;
-
-            return (policy as string) switch
+        HeaderPolicyCollection BuildPolicy(Action<CspBuilder> configureBase, Action<CspBuilder> configure) =>
+            sharedHeaders.Copy().AddContentSecurityPolicy(csp =>
             {
-                CspFor.CspPolicySelf => x.ConfiguredPolicies[CspFor.CspPolicySelf],
-                CspFor.CspPolicyInline => x.ConfiguredPolicies[CspFor.CspPolicyInline],
-                _ => x.DefaultPolicy
-            };
-        });
+                configureBase(csp);
+                configure(csp);
+            });
+    }
+
+    internal static void MarkReplacementHtml(HttpContext context)
+    {
+        context.Items.Remove(CspFor.CspPolicyName);
+        // An endpoint's OnStarting callback can select a policy again before security headers run.
+        context.Items[ReplacementHtmlKey] = true;
+    }
+
+    internal static IReadOnlyHeaderPolicyCollection? ResolveCsp(HttpContext context, PathString? swaggerPrefix,
+        IReadOnlyDictionary<string, IReadOnlyHeaderPolicyCollection> policies,
+        IReadOnlyDictionary<string, IReadOnlyHeaderPolicyCollection> custom)
+    {
+        if (swaggerPrefix is { } prefix && context.Request.Path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase))
+            return policies.GetValueOrDefault(CspFor.CspPolicySwagger);
+
+        if (!context.Items.TryGetValue(CspFor.CspPolicyName, out var selection) || selection is not string name ||
+            context.Items.ContainsKey(ReplacementHtmlKey))
+            return null;
+
+        // Only explicit CSP registrations can be selected through request items.
+        return name is CspFor.CspPolicySelf or CspFor.CspPolicyInline
+            ? policies.GetValueOrDefault(name)
+            : custom.GetValueOrDefault(name);
     }
 
     internal static void ConfigureCookiePolicy(CookiePolicyOptions options, IAppSettings appSettings)
@@ -171,9 +171,9 @@ internal static class DrnSecurityConfigurator
         options.MinimumSameSitePolicy = SameSiteMode.Strict;
         options.Secure = appSettings.IsDevelopmentEnvironment ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
 
-        options.ConsentCookieValue = ConsentCookie.DefaultValue.Encode();
+        options.ConsentCookieValue = ConsentCookie.EncodedDefaultValue;
         // The default cookie name (.AspNet.Consent) exposes the server.
-        options.ConsentCookie.Name = appSettings.GetCookieName("CookieConsent");
+        options.ConsentCookie.Name = appSettings.GetCookieName(nameof(DrnCookiePurpose.CookieConsent));
         options.CheckConsentNeeded = _ => true; // User consent is required for non-essential cookies.
     }
 

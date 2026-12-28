@@ -19,9 +19,9 @@ internal static class DrnApplicationCookieConfigurator
     internal static void Register(IServiceCollection services)
     {
         services.AddOptions<CookieAuthenticationOptions>(IdentityConstants.TwoFactorUserIdScheme)
-            .Configure<IServiceProvider>((cookie, provider) => ConfigureTransport(cookie, provider, "Challenge"));
+            .Configure<IServiceProvider>((cookie, provider) => ConfigureTransport(cookie, provider, DrnCookiePurpose.Challenge));
         services.AddOptions<CookieAuthenticationOptions>(IdentityConstants.TwoFactorRememberMeScheme)
-            .Configure<IServiceProvider>((cookie, provider) => ConfigureTransport(cookie, provider, "RememberClient"));
+            .Configure<IServiceProvider>((cookie, provider) => ConfigureTransport(cookie, provider, DrnCookiePurpose.RememberClient));
         services.AddSingleton(provider =>
         {
             if (provider.GetService<DrnPageConfigurator>()?.CookiePaths is not { } paths) return new IdentityCookiePaths();
@@ -38,7 +38,7 @@ internal static class DrnApplicationCookieConfigurator
     private static void Configure(CookieAuthenticationOptions cookie, IServiceProvider services)
     {
         cookie.ExpireTimeSpan = TimeSpan.FromHours(24);
-        ConfigureTransport(cookie, services, "Identity");
+        ConfigureTransport(cookie, services, DrnCookiePurpose.Identity);
 
         var paths = services.GetRequiredService<IdentityCookiePaths>();
         if (paths.Login.HasValue) cookie.LoginPath = paths.Login;
@@ -48,14 +48,14 @@ internal static class DrnApplicationCookieConfigurator
         services.GetRequiredService<IOptions<DrnIdentityOptions>>().Value.ApplicationCookie.Configure?.Invoke(cookie);
     }
 
-    private static void ConfigureTransport(CookieAuthenticationOptions cookie, IServiceProvider services, string purpose)
+    private static void ConfigureTransport(CookieAuthenticationOptions cookie, IServiceProvider services, DrnCookiePurpose purpose)
     {
         var settings = services.GetService<IAppSettings>();
         var host = services.GetService<IHostEnvironment>();
         if (settings != null)
         {
-            if (purpose == "Identity") cookie.ClaimsIssuer = settings.ApplicationName.ToPascalCase();
-            if (purpose == "Identity" || host != null) cookie.Cookie.Name = settings.GetCookieName(purpose);
+            if (purpose == DrnCookiePurpose.Identity) cookie.ClaimsIssuer = settings.ApplicationName.ToPascalCase();
+            if (purpose == DrnCookiePurpose.Identity || host != null) cookie.Cookie.Name = settings.GetCookieName(purpose.ToString());
         }
         if (host == null || (settings?.IsDevelopmentEnvironment ?? host.IsDevelopment())) return;
         cookie.Cookie.SecurePolicy = CookieSecurePolicy.Always;

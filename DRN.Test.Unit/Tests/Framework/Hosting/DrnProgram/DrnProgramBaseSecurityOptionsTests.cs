@@ -1,6 +1,8 @@
+using System.Buffers.Text;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using DRN.Framework.Hosting.Auth.Policies;
+using DRN.Framework.Hosting.Consent;
 using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Auth;
@@ -145,7 +147,14 @@ public class DrnProgramBaseSecurityOptionsTests
         cookies.ConsentCookie.Name.Should().Be("_test_Consent");
         cookies.CheckConsentNeeded.Should().NotBeNull();
         cookies.CheckConsentNeeded!(new DefaultHttpContext()).Should().BeTrue();
-        cookies.ConsentCookieValue.Should().NotBeNullOrEmpty();
+        const string fullGrant = """{"AnalyticsConsent":true,"MarketingConsent":true}""";
+        ConsentCookie.DefaultValue.Should().Be(fullGrant);
+        cookies.ConsentCookieValue.Should().Be(Base64Url.EncodeToString(Encoding.UTF8.GetBytes(fullGrant)));
+        var consent = new ConsentCookie(cookies.ConsentCookie.Name!, cookies.ConsentCookieValue);
+        consent.ConsentString.Should().Be(fullGrant);
+        consent.UserResponded.Should().BeTrue();
+        consent.Values.AnalyticsConsent.Should().BeTrue();
+        consent.Values.MarketingConsent.Should().BeTrue();
         tempData.Cookie.HttpOnly.Should().BeTrue();
         tempData.Cookie.IsEssential.Should().BeTrue();
         antiforgery.Cookie.Name.Should().Be("_test_Antiforgery");

@@ -3,6 +3,7 @@
 using System.Diagnostics;
 using System.Net;
 using DRN.Framework.Hosting.Auth.Policies;
+using DRN.Framework.Hosting.DrnProgram.Configurators;
 using DRN.Framework.Hosting.Middlewares.ApiErrors;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler.Utils;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler.Utils.Models;
@@ -153,6 +154,9 @@ public class DrnExceptionHandler(
         {
             context.Response.Headers.CacheControl = "no-store";
             context.Response.ContentType = result.ContentType;
+            if (context.Response.GetTypedHeaders().ContentType?.MediaType.Equals("text/html", StringComparison.OrdinalIgnoreCase) == true)
+                DrnSecurityConfigurator.MarkReplacementHtml(context);
+
             await context.Response.WriteAsync(result.Content, context.RequestAborted);
             return;
         }

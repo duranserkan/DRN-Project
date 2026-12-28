@@ -1,13 +1,11 @@
 ---
 name: basic-code-review
 description: Use when reviewing code changes, pull requests, staged diffs, or self-reviewing work for security, correctness, clarity, simplicity, performance, breaking changes, and missing verification.
-last-updated: 2026-12-27
+last-updated: 2026-12-28
 difficulty: intermediate
 ---
 
 # Code Review Standards
-
-> Portable review criteria. Load `.agent/repository-profile.md` first when present, then apply any local framework rules as an overlay.
 
 ## Scrutiny Mandate
 
@@ -15,10 +13,9 @@ Review diffs, commits, PRs, and agent output critically. Support claims with rep
 
 ## Repository Context Gate
 
-1. Read `AGENTS.md` and `.agent/repository-profile.md` when present.
-2. Load only relevant scoped skills, such as framework, frontend, testing, or security skills.
-3. Verify source-of-truth files instead of assuming conventions from examples.
-4. Treat generic checklist items as prompts, not proof that a repository uses a specific framework.
+1. Read `AGENTS.md` and `.agent/repository-profile.md` when present, then apply local framework rules.
+2. Load only relevant skills.
+3. Verify conventions and framework use in source. Examples and generic checklists are prompts.
 
 ## Priority Stack Review Gate
 
@@ -47,7 +44,7 @@ Resolve contradictions with TRIZ first. Then evaluate every change in order:
 - Public behavior changes are documented and classified as breaking or non-breaking.
 - Flag [avoidable reflection](../basic-agentic-development/SKILL.md#runtime-access).
 - Apply the [deprecated-code rule](../basic-agentic-development/SKILL.md#anti-patterns).
-- Prefer pit of success.
+- Check [convention over configuration](../basic-agentic-development/SKILL.md#convention-over-configuration). Trace a caller using defaults and one changing a single option. Flag avoidable setup and verify how invalid input is handled.
 - Verify third-party API accessibility independently of XML documentation, which may include internal members. Prefer documented public factories and registration APIs over constructing implementation types. When builds are not executed, verify external and BCL overload signatures directly instead of assuming `Span` and array overloads share optional parameter defaults.
 
 ## Diagnostic Suppressions

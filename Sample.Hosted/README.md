@@ -85,7 +85,7 @@ QA aggregates use `Entity` names under `Sample.Domain.QA.<AggregateName>`, with 
 
 [Helpers/_Get.cs](Helpers/_Get.cs) lists all Sample helper groups. Use `Get.Page` and `Get.Endpoint` for the generated collections and `Get.PackageVersions` for the cached versions displayed on the home page.
 
-Use `Get.Csp.SelfPolicy`, `Get.Csp.InlinePolicy` and `Get.Csp.SwaggerPolicy` for Hosting's Content Security Policy names.
+Keep [Hosting's default nonce policy](../DRN.Framework.Hosting/README.md#route-specific-security-headers) on pages using the shared layout. `ScopeContext.Csp.UseSelf()` blocks the inline script that sets `DRN.App` options, including the CSRF token. `Get.Csp` exposes the built-in names. Swagger's policy is reserved for its UI subtree.
 
 Sample's PageFor and EndpointFor declarations are generated automatically from `SampleProgram` under `Sample.Hosted.Helpers`. `Helpers/AccessorDeclarations.cs` contains compatibility overrides only. Controllers use the `Get.Route` templates in [Helpers/RouteFor.cs](Helpers/RouteFor.cs), for example `[Route(Get.Route.QA)]`. The templates preserve MVC's `[controller]` token. The generator infers legacy route metadata from those declarations. Authored partials retain compatibility page destinations. `SampleProgram.ConfigureEndpointCollection` supplies `Get.Endpoint` for startup binding. Add ordinary local controllers or Razor pages without adding handwritten accessor leaves. Use `Url.Endpoint` to generate request-aware URLs. See [automatic hosted accessors](../DRN.Framework.Hosting/README.md#automatic-hosted-accessors) for exclusions, diagnostics and output ownership.
 
@@ -364,13 +364,19 @@ Before generating assets, `npm run build` runs `npm run check`. Oxfmt and Oxlint
 
 Build scripts use inline environment assignments such as `BUILD_TYPE=app vite build` and require a POSIX-compatible shell unless the scripts are made cross-platform. Vite selects each target through `BUILD_TYPE`, which targeted npm build scripts set explicitly. Direct Vite calls also use `BUILD_TYPE` and default to `app` when it is unset or empty.
 
+### Cookie preferences
+
+The [footer](Pages/Shared/_Footer.cshtml) renders the banner state and checkboxes from [Hosting's validated consent](../DRN.Framework.Hosting/README.md#cookies-and-consent). Missing or invalid consent prompts again. A partial choice restores just the selected categories. Only accepting both categories in the expected format grants tracking permission.
+
+The [footer behavior](buildwww/app/ts/behaviors/layout/drn-footer.ts) writes the choices as a single Base64Url-encoded JSON object. Deploy changes to the footer markup together with its [layout bundle and manifest](#independently-updating-component-behaviors).
+
 ### HTMX navigation
 
 HTMX swaps settle immediately by default so shared elements such as the page heading use the destination page's styles before the next paint. Set an explicit `settle:` delay on an individual swap only when its transition needs one.
 
 Same-origin swaps keep scripts only when their nonce matches the nonempty `HX-Nonce` response header, if supplied, and every CSP policy that restricts scripts. Each policy uses the first directive it defines from `script-src-elem`, `script-src`, and `default-src`, in that order. Without a header nonce, CSP must supply one. Cross-origin swaps strip all scripts. These rules also cover nested templates. If filtering fails, HTMX receives empty content.
 
-Swapped markup cannot disable `safe-nonce` through `hx-ext` or `data-hx-ext`.
+Hosting's `UseSelf()` and `UseInline()` policies supply no script nonce, so HTMX removes scripts from those swaps even with a matching `HX-Nonce`. Swapped markup cannot disable `safe-nonce` through `hx-ext` or `data-hx-ext`.
 
 Fragment links such as `#section` preserve unsaved input. Back or Forward to a boosted history entry reloads the page and can discard a draft.
 

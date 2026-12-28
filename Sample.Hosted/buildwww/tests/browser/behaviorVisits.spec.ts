@@ -317,6 +317,8 @@ const nonceCases = [
     { scenario: 'matching nonce from another origin', crossOrigin: true, accepted: false },
     { scenario: 'neither header nor policy', sendHeader: false, accepted: false },
     { scenario: 'CSP nonce fallback', sendHeader: false, policy: "script-src 'nonce-response-nonce'", accepted: true },
+    { scenario: 'self policy without script nonce', policy: "script-src 'self'", accepted: false },
+    { scenario: 'inline policy without script nonce', policy: "script-src 'self' 'unsafe-inline'", accepted: false },
     {
         scenario: 'script policy overrides default',
         sendHeader: false,

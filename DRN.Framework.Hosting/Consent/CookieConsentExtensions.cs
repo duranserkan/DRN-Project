@@ -8,13 +8,8 @@ public static class CookieConsentExtensions
     {
         ArgumentNullException.ThrowIfNull(httpContext);
 
-        var cookieName = options.ConsentCookie.Name;
-        if (cookieName == null)
-            return new ConsentCookie(string.Empty, null);
-
-        _ = httpContext.Request.Cookies.TryGetValue(cookieName, out var consentCookie);
-        var consentModel = new ConsentCookie(cookieName, consentCookie);
-
-        return consentModel;
+        return options.ConsentCookie.Name is { } name
+            ? new ConsentCookie(name, httpContext.Request.Cookies[name])
+            : new ConsentCookie(string.Empty, null);
     }
 }

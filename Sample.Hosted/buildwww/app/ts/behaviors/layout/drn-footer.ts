@@ -25,13 +25,8 @@ DRN.Onmount.register('[data-js-drn-footer]', function (options) {
         );
         return;
     }
-    const preferences = DRN.Cookie.get<{ AnalyticsConsent?: boolean; MarketingConsent?: boolean }>(cookieName, {
-        encoding: 'base64',
-    });
-    analytics.checked = preferences?.AnalyticsConsent ?? false;
-    marketing.checked = preferences?.MarketingConsent ?? false;
-
     const showBanner = (visible: boolean) => {
+        DRN.App.ShowCookieBanner = visible;
         alert.classList.toggle('d-none', !visible);
         alert.classList.toggle('d-flex', visible);
     };
@@ -50,7 +45,6 @@ DRN.Onmount.register('[data-js-drn-footer]', function (options) {
     reject.addEventListener('click', () => savePreferences(false, false), { signal });
     save.addEventListener('click', () => savePreferences(analytics.checked, marketing.checked), { signal });
 
-    DRN.App.ShowCookieBanner = this.dataset.showCookieBanner === 'true';
-    showBanner(DRN.App.ShowCookieBanner);
+    showBanner(this.dataset.showCookieBanner === 'true');
     options.disposable = { dispose: () => controller.abort() };
 });
