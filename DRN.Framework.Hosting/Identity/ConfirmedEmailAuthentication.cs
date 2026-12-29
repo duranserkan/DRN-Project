@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using DRN.Framework.SharedKernel.Attributes;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;
@@ -12,7 +13,7 @@ public interface IConfirmedEmailTicketValidator<TUser> where TUser : class
 }
 
 /// <summary>The account and claim check from a single cookie lookup. A missing user always fails.</summary>
-public readonly record struct CookieUserCheck<TUser>(TUser? User, bool IsCurrent) where TUser : class;
+public readonly record struct CookieUserCheck<TUser>([property: Sensitive, IgnoreLog] TUser? User, bool IsCurrent) where TUser : class;
 
 /// <summary>
 /// Validates a user and the first value of one claim. Equal inputs may share a check within one cookie authentication.

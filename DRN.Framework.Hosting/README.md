@@ -765,6 +765,8 @@ For a check that depends only on the account and the first value of one claim, d
 
 If your store can load the Identity account and check that claim together, derive from `CookieUserTicketValidator<TUser>` as the sole host validator after `AddDrnIdentity<TUser>()`. Implement `CheckCookieUserAsync` with a fresh lookup that preserves the user manager's account selection rules. DRN can use it for ordinary requests, sliding renewal and security stamp renewal for the same account. Return `new CookieUserCheck<TUser>(user, false)` for a revoked credential or a missing user. Return `null` only to delegate to the standard lookup. A mismatched account is rejected without attributing the rejection to that account. Keep `IsValueCurrentAsync` equivalent for changed claims, other credentials and custom configurations. DRN still checks confirmed email, lockout and the security stamp.
 
+DRN diagnostic property capture skips `CookieUserCheck<TUser>.User` and keeps `IsCurrent` available.
+
 Sliding renewal waits for validation and uses the issued principal, persistence setting and ticket lifetime. Set `ShouldRenew = true` during host validation to renew with the validated replacement and edited properties. If confirmed-email lookup or validation throws, the exception propagates and the client retains the existing application cookie without renewal or deletion. Explicit host cookie writes are preserved.
 
 #### SMTP delivery

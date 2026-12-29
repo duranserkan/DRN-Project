@@ -1,4 +1,5 @@
 using DRN.Framework.EntityFramework.Context.Identity;
+using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.DependencyInjection.Attributes;
 using Microsoft.AspNetCore.Identity;
 using Sample.Domain.SampleIdentity.Users;
@@ -92,7 +93,7 @@ public class UserAdminRepository(UserManager<SampleUser> userManager, RoleManage
         !await identityContext.UserClaims.AnyAsync(claim => claim.UserId == user.Id &&
             claim.ClaimType == UserClaims.InitialAdminCredentialGeneration && claim.ClaimValue != generation, cancellationToken);
 
-    internal readonly record struct CredentialCheck(SampleUser? User, bool IsCurrent);
+    internal readonly record struct CredentialCheck([property: Sensitive, IgnoreLog] SampleUser? User, bool IsCurrent);
 
     internal Task<CredentialCheck>? CheckCookieUserAsync(UserManager<SampleUser> users, string userId, string? generation,
         CancellationToken cancellationToken)
