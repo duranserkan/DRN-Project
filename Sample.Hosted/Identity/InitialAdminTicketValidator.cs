@@ -13,12 +13,11 @@ public sealed class InitialAdminTicketValidator(IUserAdminRepository admins, IHt
     protected override async ValueTask<CookieUserCheck<SampleUser>?> CheckCookieUserAsync(UserManager<SampleUser> users,
         string userId, string? value, CancellationToken cancellationToken)
     {
-        if (admins is not UserAdminRepository repository || repository.GetType() != typeof(UserAdminRepository) ||
-            repository.CheckCookieUserAsync(users, userId, value, cancellationToken) is not { } lookup)
+        if (admins is not UserAdminRepository repository || repository.GetType() != typeof(UserAdminRepository))
             return null;
 
-        var check = await lookup;
-        return new CookieUserCheck<SampleUser>(check.User, check.IsCurrent);
+        var lookup = await repository.CheckCookieUserAsync(users, userId, value, cancellationToken);
+        return lookup is { } check ? new CookieUserCheck<SampleUser>(check.User, check.IsCurrent) : null;
     }
 
     protected override Task<bool> IsValueCurrentAsync(SampleUser user, string? value) =>

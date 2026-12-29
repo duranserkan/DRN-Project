@@ -69,7 +69,7 @@ async function continueSignIn(page: Page) {
     const main = page.getByRole('main');
     const link = main.getByRole('link', { name: 'Continue', exact: true });
     await link.waitFor();
-    expect(await main.locator('input[type="password"]').count()).toBe(0);
+    await expect(main.locator('input[type="password"]')).toHaveCount(0);
     const [request] = await Promise.all([
         page.waitForRequest((item) => item.isNavigationRequest() && item.frame() === page.mainFrame()),
         link.click(),
@@ -82,7 +82,7 @@ async function expectAuthenticatedProfile(page: Page, profile: string) {
     // Page matchers can attach their own accessibility snapshot to a failed assertion.
     await page.waitForURL(profile);
     await page.getByRole('heading', { name: 'Profile details', exact: true, level: 1 }).waitFor();
-    expect(await page.locator('[aria-controls="account-menu"]').count()).toBe(1);
+    await expect(page.locator('[aria-controls="account-menu"]')).toHaveCount(1);
 }
 
 test('an anonymous external visitor must sign in to open a profile', async ({ page, baseURL }) => {
@@ -121,6 +121,7 @@ for (const strict of both ? [true, false] : [policy !== 'false']) {
         const email = process.env[`${prefix}EMAIL`];
         const password = process.env[`${prefix}PASSWORD`];
         const recovery = process.env[`${prefix}RECOVERY_CODE`];
+        // This sign-in consumes a single-use recovery code. Skip only runs with no MFA configuration.
         test.skip(policy === undefined && !email && !password && !recovery, 'Requires a disposable MFA account');
         if (!email || !password || !recovery) throw new Error('Incomplete Sample test credentials');
         await verifyNavigation(page, new URL('./User/Profile/Details', host).href, strict, email, password, recovery);

@@ -95,7 +95,7 @@ public class UserAdminRepository(UserManager<SampleUser> userManager, RoleManage
 
     internal readonly record struct CredentialCheck([property: Sensitive, IgnoreLog] SampleUser? User, bool IsCurrent);
 
-    internal Task<CredentialCheck>? CheckCookieUserAsync(UserManager<SampleUser> users, string userId, string? generation,
+    internal async ValueTask<CredentialCheck?> CheckCookieUserAsync(UserManager<SampleUser> users, string userId, string? generation,
         CancellationToken cancellationToken)
     {
         // Custom Identity lookups can apply additional account rules.
@@ -104,7 +104,7 @@ public class UserAdminRepository(UserManager<SampleUser> userManager, RoleManage
             return null;
 
         // A tracked account can predate a stamp change or lockout in another scope.
-        return identityContext.Users.AsNoTracking().Where(user => user.Id == userId)
+        return await identityContext.Users.AsNoTracking().Where(user => user.Id == userId)
             .Select(user => new CredentialCheck(user, !identityContext.UserClaims.Any(claim => claim.UserId == user.Id &&
                 claim.ClaimType == UserClaims.InitialAdminCredentialGeneration && claim.ClaimValue != generation)))
             .SingleOrDefaultAsync(cancellationToken);

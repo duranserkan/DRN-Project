@@ -22,7 +22,7 @@ internal sealed class IdentityApplicationCookieHandler(IOptionsMonitor<CookieAut
         var result = await base.HandleAuthenticateAsync();
         // Sliding and stamp refresh bypass SigningIn. FinishResponseAsync uses this expiry for both store and browser.
         if (result.Succeeded && Events is IdentityApplicationCookieEvents { EnforceFixedMfaDeadline: true } events &&
-            result.Properties is { } properties && CookieHandlerAccess.GetRefreshExpiry(this) != null)
+            result.Properties is { } properties && CookieHandlerAccess.TryGetRefreshExpiry(this, out _))
         {
             var deadline = events.SessionDeadline(IdentityApplicationCookieEvents.RecordSessionStart(properties, TimeProvider));
             CookieHandlerAccess.LimitRefreshExpiry(this, deadline);
@@ -50,7 +50,7 @@ internal sealed class IdentityApplicationCookieHandler(IOptionsMonitor<CookieAut
     {
         // The stock handler can schedule a slide before validation rejects the ticket or throws.
         if (_renewStrict == null && Events is IdentityApplicationCookieEvents { EnforceFixedMfaDeadline: true }) return;
-        if (Options.CookieManager is not RenewalCookieManager || CookieHandlerAccess.GetRefreshExpiry(this) == null)
+        if (Options.CookieManager is not RenewalCookieManager || !CookieHandlerAccess.TryGetRefreshExpiry(this, out _))
         {
             await base.FinishResponseAsync();
             return;
@@ -139,7 +139,8 @@ internal sealed class IdentityApplicationCookieHandler(IOptionsMonitor<CookieAut
         private static void ApplyRenewalRestrictions(IdentityApplicationCookieHandler handler, CookieOptions options)
         {
             if (handler._renewStrict == true) options.SameSite = SameSiteMode.Strict;
-            if (options.MaxAge is { } age && CookieHandlerAccess.GetRefreshExpiry(handler) is { } expiry && age > expiry - handler.TimeProvider.GetUtcNow())
+            if (options.MaxAge is { } age && CookieHandlerAccess.TryGetRefreshExpiry(handler, out var expiry) &&
+                age > expiry - handler.TimeProvider.GetUtcNow())
                 options.MaxAge = null;
         }
     }

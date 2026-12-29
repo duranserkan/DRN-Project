@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Diagnostics.CodeAnalysis;
 using DRN.Framework.Hosting.Extensions;
 using DRN.Framework.SharedKernel;
 using Microsoft.AspNetCore.Http.Features;
@@ -22,7 +23,10 @@ public sealed class AppCookie
     private static readonly FrozenSet<string> ReservedPurposes = Enum.GetNames<DrnCookiePurpose>().ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     // Only copies leave the definition. Cookie policy may change options on each response.
+    [SuppressMessage("SonarQube", "S2092", Justification = "Development permits local HTTP. CreateOptions sets Secure on every HTTPS write and deletion.")]
     private static readonly CookieOptions DevelopmentDefaults = new() { HttpOnly = true, SameSite = SameSiteMode.Strict };
+
+    [SuppressMessage("SonarQube", "S3330", Justification = "The CookieOptions copy constructor preserves HttpOnly = true from DevelopmentDefaults.")]
     private static readonly CookieOptions SecureDefaults = new(DevelopmentDefaults) { Secure = true };
     private readonly CookieOptions _options;
 
@@ -31,6 +35,8 @@ public sealed class AppCookie
 
     /// <summary>Choose a distinct application purpose and optionally customize the nonessential, HttpOnly session cookie.</summary>
     /// <exception cref="ConfigurationException">The purpose is reserved by DRN or the configured path does not start with a slash.</exception>
+    [SuppressMessage("SonarQube", "S2092", Justification = "Both copies enforce Secure outside Development. SameSite=None and HTTPS also force Secure before emission.")]
+    [SuppressMessage("SonarQube", "S3330", Justification = "Both defaults enable HttpOnly. The configured copy preserves an explicit opt-out for script-readable preferences.")]
     public AppCookie(IAppSettings settings, string purpose, Action<CookieOptions>? configure = null)
     {
         Name = GetName(settings, purpose);
@@ -79,6 +85,8 @@ public sealed class AppCookie
     /// <summary>Expire the cookie in its configured scope, including after consent is withdrawn.</summary>
     public void Delete(HttpContext context) => context.Response.Cookies.Delete(Name, CreateOptions(context));
 
+    [SuppressMessage("SonarQube", "S2092", Justification = "Only HTTP in Development may omit Secure. HTTPS always sets it and cannot weaken the configured policy.")]
+    [SuppressMessage("SonarQube", "S3330", Justification = "The copy preserves the cookie's HttpOnly setting, which defaults to true unless the host opts out.")]
     private CookieOptions CreateOptions(HttpContext context) => new(_options)
     {
         Secure = _options.Secure || context.Request.IsHttps

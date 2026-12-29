@@ -46,7 +46,7 @@ internal sealed class IssuedCookie<TUser> : IssuedCookie where TUser : class
         ClaimValueTicketValidator<TUser>? Host,
         [property: Sensitive] string? HostValue)
     {
-        internal static CredentialSnapshot? Capture(ClaimsPrincipal principal, IConfirmedEmailTicketValidator<TUser>[] validators)
+        internal static CredentialSnapshot? TryCreate(ClaimsPrincipal principal, IConfirmedEmailTicketValidator<TUser>[] validators)
         {
             return validators switch
             {
@@ -71,7 +71,7 @@ internal sealed class IssuedCookie<TUser> : IssuedCookie where TUser : class
         _original = original;
         _issuedUserId = users.GetUserId(original);
         _validators = validators;
-        _snapshot = CredentialSnapshot.Capture(original, validators);
+        _snapshot = CredentialSnapshot.TryCreate(original, validators);
         var needsFullPrincipal = sliding || (_snapshot == null && validators.Length > 0);
         Original = needsFullPrincipal ? MfaClaimPreservation.CopyPrincipal(original) : original;
     }

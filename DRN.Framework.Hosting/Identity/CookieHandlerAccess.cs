@@ -9,7 +9,12 @@ namespace DRN.Framework.Hosting.Identity;
 // Verify these member signatures and the renewal and sign-out tests when upgrading ASP.NET Core.
 internal static class CookieHandlerAccess
 {
-    internal static DateTimeOffset? GetRefreshExpiry(CookieAuthenticationHandler handler) => RefreshExpiry(handler);
+    internal static bool TryGetRefreshExpiry(CookieAuthenticationHandler handler, out DateTimeOffset expiry)
+    {
+        var pending = RefreshExpiry(handler);
+        expiry = pending.GetValueOrDefault();
+        return pending.HasValue;
+    }
 
     internal static void LimitRefreshExpiry(CookieAuthenticationHandler handler, DateTimeOffset deadline)
     {
