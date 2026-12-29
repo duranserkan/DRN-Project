@@ -222,12 +222,29 @@ body .location {
     font-size: 1.1em;
 }
 
+#startuppage {
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+}
+#startuppage details {
+    border-top: 1px solid var(--color-border);
+}
+#startuppage summary {
+    font-size: 1.2em;
+    font-weight: 600;
+}
+#startuppage tr > * {
+    min-width: 0;
+    vertical-align: top;
+}
+
 /* Raw exception details */
 .rawExceptionBlock {
     font-size: 1.2em;
     border-top: 1px solid var(--color-border);
     border-bottom: 1px solid var(--color-border);
 }
+#startuppage summary,
 .rawExceptionBlock summary {
     color: var(--color-link);
     padding: 10px 0;
@@ -235,6 +252,7 @@ body .location {
 }
 #header button:focus-visible,
 .expandCollapseButton:focus-visible,
+#startuppage summary:focus-visible,
 .rawExceptionBlock summary:focus-visible {
     outline: 2px solid var(--color-link);
     outline-offset: 2px;
@@ -247,6 +265,7 @@ body .location {
     font-size: 1.1em;
 }
 
+#startuppage summary:hover,
 .rawExceptionBlock summary:hover {
     color: var(--color-link-hover);
     text-decoration: underline;

@@ -77,6 +77,10 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
     <li><button type="button" id="querystring" aria-controls="querystringpage" aria-pressed="false">Query String</button></li>
     <li><button type="button" id="requestbody" aria-controls="requestbodypage" aria-pressed="false">Request Body</button></li>
     <li><button type="button" id="configuration" aria-controls="configurationpage" aria-pressed="false">App Configuration</button></li>
+    @if (Model.Startup != null)
+    {
+        <li><button type="button" id="startup" aria-controls="startuppage" aria-pressed="false">Startup</button></li>
+    }
 </ul>
 
 <div id="stackpage" class="page">
@@ -408,6 +412,20 @@ Source code in this file is derived from https://github.com/dotnet/aspnetcore/bl
         <p>No log</p>
     }
 </div>
+
+@if (Model.Startup is { } startup)
+{
+    <section id="startuppage" class="page" aria-labelledby="startup" hidden>
+        @if (startup.Report is { } report)
+        {
+            <partial name="/Areas/Developer/Pages/Shared/_ApplicationStartupReport.cshtml" model="report"/>
+        }
+        else
+        {
+            <p>The startup report is unavailable for this host.</p>
+        }
+    </section>
+}
 
 @if (errorModel.Logs.Any())
 {

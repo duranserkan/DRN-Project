@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using System.Xml.Linq;
 using DRN.Framework.Hosting;
+using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler.Utils.Models;
 using DRN.Framework.Utils.Auth.MFA;
@@ -90,6 +91,8 @@ public class DeveloperToolsAuthorizationTests
             BaseAddress = new Uri("https://localhost")
         });
         application.Services.GetRequiredService<IAppSettings>().Environment.ToString().Should().Be(environment);
+        var report = application.Services.GetRequiredService<ApplicationStartupReportProvider>().Report;
+        (report != null).Should().Be(environment == "Development");
         var cookieAccepted = previewScheme != IdentityConstants.BearerScheme;
         var previewAllowed = cookieAccepted && environment == "Development" && grant is UserRoles.SystemAdmin or UserClaims.TestPagesAccess;
         if (environment != "Development" && grant == null)
@@ -108,7 +111,7 @@ public class DeveloperToolsAuthorizationTests
             using var denied = await client.GetAsync(pathBase + path);
             denied.StatusCode.Should().BeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.SeeOther);
             (await denied.Content.ReadAsStringAsync()).Should().NotContain("Developer diagnostics preview.")
-                .And.NotContain("class=\"frame\"");
+                .And.NotContain("class=\"frame\"").And.NotContain("startuppage");
         }
         using var scope = application.Services.CreateScope();
         var manager = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
@@ -142,7 +145,7 @@ public class DeveloperToolsAuthorizationTests
             using var denied = await client.GetAsync(pathBase + path);
             denied.StatusCode.Should().BeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden, HttpStatusCode.SeeOther);
             (await denied.Content.ReadAsStringAsync()).Should().NotContain("Developer diagnostics preview.")
-                .And.NotContain("class=\"frame\"");
+                .And.NotContain("class=\"frame\"").And.NotContain("startuppage");
         }
 
         var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, challengePath);
@@ -208,7 +211,7 @@ public class DeveloperToolsAuthorizationTests
                 else
                     response.StatusCode.Should().BeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.SeeOther);
                 (await response.Content.ReadAsStringAsync()).Should().NotContain("Developer diagnostics preview.")
-                    .And.NotContain("class=\"frame\"");
+                    .And.NotContain("class=\"frame\"").And.NotContain("startuppage");
                 continue;
             }
             // Identity's default cookie/bearer composite forwards forbid responses to the bearer handler.
@@ -219,6 +222,8 @@ public class DeveloperToolsAuthorizationTests
             if (allowed && path == modelPath)
             {
                 response.Headers.CacheControl!.NoStore.Should().BeTrue();
+                (await response.Content.ReadAsStringAsync()).Should().NotContain("startupReport")
+                    .And.NotContain("middlewareDetails").And.NotContain("creationDuration").And.NotContain("npm-dev-transitive");
                 var model = await response.Content.ReadFromJsonAsync<DrnExceptionModel>();
                 model.Should().NotBeNull();
                 model!.RequestPath.Should().Be(pathBase + modelPath);
@@ -237,13 +242,13 @@ public class DeveloperToolsAuthorizationTests
 
             response.Headers.Location.Should().BeNull();
             (await response.Content.ReadAsStringAsync()).Should().NotContain("Developer diagnostics preview.")
-                .And.NotContain("class=\"frame\"");
+                .And.NotContain("class=\"frame\"").And.NotContain("startuppage");
             using var accessDenied = await client.GetAsync(pathBase + Get.Page.Root.AccessDenied);
             accessDenied.StatusCode.Should().Be(HttpStatusCode.Forbidden);
             accessDenied.Headers.Location.Should().BeNull();
             (await accessDenied.Content.ReadAsStringAsync()).Should().Contain("You do not have permission")
                 .And.NotContain("Developer diagnostics preview.")
-                .And.NotContain("class=\"frame\"");
+                .And.NotContain("class=\"frame\"").And.NotContain("startuppage");
         }
         if (testPagesAllowed)
         {
@@ -285,9 +290,31 @@ public class DeveloperToolsAuthorizationTests
         if (previewAllowed)
         {
             using var preview = await client.GetAsync(pathBase + Get.Page.Test.DeveloperView);
-            (await preview.Content.ReadAsStringAsync()).Should().Contain("Developer diagnostics preview.")
+            var previewHtml = await preview.Content.ReadAsStringAsync();
+            var headerStart = previewHtml.IndexOf("<ul id=\"header\">", StringComparison.Ordinal);
+            headerStart.Should().BeGreaterThanOrEqualTo(0);
+            var headerEnd = previewHtml.IndexOf("</ul>", headerStart, StringComparison.Ordinal);
+            headerEnd.Should().BeGreaterThan(headerStart);
+            var buttons = XElement.Parse(previewHtml[headerStart..(headerEnd + "</ul>".Length)]).Descendants("button").ToArray();
+            buttons.TakeLast(2).Select(button => button.Value).Should().Equal("App Configuration", "Startup");
+            buttons.Single(button => (string?)button.Attribute("aria-pressed") == "true").Value.Should().Be("Stack Frames");
+            previewHtml.Should().Contain("Developer diagnostics preview.")
                 .And.Contain("class=\"frame\"")
-                .And.Contain("DeveloperView.OnGetAsync()");
+                .And.Contain("DeveloperView.OnGetAsync()")
+                .And.Contain("aria-controls=\"startuppage\" aria-pressed=\"false\">Startup</button>")
+                .And.Contain("id=\"startuppage\" class=\"page\" aria-labelledby=\"startup\" hidden")
+                .And.Contain($"{report!.ApplicationName} (Development)")
+                .And.Contain("ValidateServicesAsync")
+                .And.Contain("CaptureRoutedQueryAsync")
+                .And.Contain($"Route selectors ({report.Endpoints.Routes.Count})")
+                .And.Contain($"PageFor identities and shortcuts ({report.Endpoints.PageFor.Count})")
+                .And.Contain($"EndpointFor action labels ({report.Endpoints.EndpointFor.Count})")
+                .And.Contain("Declared frameworks (").And.Contain("Microsoft.AspNetCore.App")
+                .And.Contain("Packages (").And.Contain("Projects (")
+                .And.Contain("Frontend dependencies")
+                .And.Contain("Direct packages (").And.Contain("<td>bootstrap</td>")
+                .And.Contain("Direct development tools (").And.Contain("<td>vite</td>")
+                .And.Contain("Transitive packages (").And.Contain("Transitive development packages (");
             preview.Headers.CacheControl!.NoStore.Should().BeTrue();
         }
     }

@@ -1,7 +1,7 @@
 ---
 name: drn-hosting
 description: "DRN hosts, MFA, cookies, CSP, API errors, rate limits, Razor endpoints, assets and TagHelpers."
-last-updated: 2026-12-28
+last-updated: 2026-12-29
 difficulty: advanced
 ---
 
@@ -12,7 +12,7 @@ See [installed README/XML docs](../overview-drn-framework/SKILL.md#documentation
 ## DrnProgramBase Pattern
 
 - Derive from `DrnProgramBase<TProgram>` (`IDrnProgram`, `AddServicesAsync`). Program classes end with `Program` (`DRNHOSTING002`).
-- `DrnProgramActions` hooks `ApplicationBuilderCreatedAsync`, `ApplicationBuiltAsync`, `ApplicationValidatedAsync`.
+- `DrnProgramActions` hooks `ApplicationBuilderCreatedAsync`, `ApplicationBuiltAsync`, `ApplicationValidatedAsync`. Limit `app.GetApplicationStartupReport()` to trusted Development code or MFA-protected, no-store previews.
 - All hosts validate Source-Known generation time even with `SkipValidation`. Set overrides before startup or first ID/epoch use.
 - Temporary apps skip endpoint validation. `IEndpointAccessor` resolves with empty collections. Service validation honors `SkipValidation`. Async provider-neutral `IDrnStartupCheck` and `ApplicationValidatedAsync` run before exit.
 - Use `DrnDevelopmentSettings` for [tests](../drn-testing/SKILL.md). Never weaken runtime checks via environment branches.
@@ -49,7 +49,7 @@ Use [cookie and CSP defaults](references/cookies-and-csp.md). Identity defaults 
 
 - **Source-Known controllers**: `SourceKnownReadOnlyController<TEntity, TResponse>`, `SourceKnownController<TEntity, TResponse, TCreateRequest>`, `SourceKnownWriteOnlyController<TEntity, TResponse, TCreateRequest>` (protected `Service`/`Repository`, virtual `CreateEntityAsync`).
 - `DRNAUTHORIZATION001` requires nonblank named policies on exposed Source-Known actions. Keep resource checks in app code. Disable inherited actions via `[NonAction]` (`IgnoreApi` only hides OpenAPI). SPA APIs use bearer-only schemes. Cookie APIs require antiforgery.
-- **Hosted accessors**: SDK Web hosts generate `<ProgramStem>EndpointFor`/`<ProgramStem>PageFor` in `<ProgramNamespace>.Helpers` (`App*` for `Program`). Return `EndpointCollection<TProgram>` from `ConfigureEndpointCollection()` with `PageCollection`. Inject `IEndpointAccessor`. Customize via partials and `[AccessorGroup]`, `[AccessorController]`, `[AccessorMember]`, `[EndpointAction]`. Keep `Get` facades and route constants handwritten. Controller accessors require `ControllerBase` (`DRNHOSTING001`).
+- Web SDK generates `<ProgramStem>EndpointFor` and `<ProgramStem>PageFor` in `<ProgramNamespace>.Helpers` (`App*` for `Program`). Return the singleton from `ConfigureEndpointCollection()`. Inject `IEndpointAccessor`. Customize via partials, `[AccessorGroup]`, `[AccessorController]`, `[AccessorMember]`, `[EndpointAction]`. Handwrite `Get` and route constants. Controllers need `ControllerBase` (`DRNHOSTING001`).
 - Start paths with `/`. Assets honor `PathBase` unless `drn-asset="false"`. Use MVC, `Url.Endpoint`, `LinkGenerator.GetUriByEndpoint`, `~/`, `Url.Content`, or `Request.ApplicationUrl`. Never cache request URLs or auth results statically. [Razor](../frontend-razor/SKILL.md)
 - `IPageUtils.RenderPageAsync` (instance or `Action<TModel>`) initializes `PageContext`/`ViewData` before callbacks, disposes framework-created models (`IAsyncDisposable`/`IDisposable`) without disposing caller models, preserves `TraceIdentifier`/`PathBase`/nonce via `parentContext`, supports `_ViewStart`/layouts/links for unmatched requests, and disposes its child scope asynchronously.
 
