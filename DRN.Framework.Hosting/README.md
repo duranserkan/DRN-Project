@@ -1536,6 +1536,8 @@ You can call `app.GetRequestPipelineSummary()` and `app.GetApplicationDependency
 
 Development startup logs contain registration names and availability under `RequestPipelineSummary`, plus duration and counts under `ApplicationStartupReport`. Unavailable counts are null. DRN scoped logging ignores the full report, provider and route and dependency inventories even in the unredacted viewer. Keep serialized copies private. If capture or provider publication fails, check `StartupReportFailure.Category` for `CaptureFailed` or `ProviderFailed`. You can still read the application snapshot if only the provider failed.
 
+If a diagnostic log write throws, `report.DiagnosticWriteFailed` is true and the Startup tab shows a warning. Remaining writes still run. The report retains no exception details and does not retry the failed write.
+
 #### Dependency groups
 
 | Member of `report.Dependencies` | Source and meaning |
@@ -1546,7 +1548,9 @@ Development startup logs contain registration names and availability under `Requ
 
 The .NET files live in the application base directory. For frontend reporting, keep `package.json` and npm lockfile v2 or v3 in the host's content root. The npm project name must match the application name ignoring case. Root application, optional and development dependencies must agree with the lockfile and use exact versions. Root `optionalDependencies` count as direct packages and take precedence over matching `dependencies` entries.
 
-The report checks unconditional exact npm `overrides` against locked versions, including `.` entries and references to direct pins such as `$ui`. For ranges, version selectors and nested overrides, it displays npm's locked resolution without independently resolving the dependency tree. Only names, versions and kinds appear in the report. No package manager or installed modules are needed.
+The report checks unconditional exact npm `overrides` against locked versions, including `.` entries and references to direct pins such as `$ui`. For ranges, version selectors and nested overrides, it displays npm's locked resolution without independently resolving the dependency tree. No package manager or installed modules are needed.
+
+In groups with overrides, **Requested** lists distinct version requests for that package name across the tree. **Override target** shows the configured versions or ranges, with direct references expanded. **Resolved** is the locked version for that row. Read these values through `library.Override?.Requested`, `library.Override?.Target` and `library.Version`. **Overridden** identifies a global rule, even if the version stayed the same. **Conditional override** means a nested or version-qualified rule exists for the name. The lockfile cannot always identify which installation it affected. Missing or unsafe specifications such as URLs and paths appear as unavailable.
 
 Each manifest has a 4 MiB limit. Missing, invalid or mismatched sources leave the other groups available. `Frameworks` and `Frontend` are null when unavailable. An empty `Frontend` means the matching lockfile has no packages.
 

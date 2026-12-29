@@ -147,17 +147,18 @@ public class ApplicationDependencySummaryTests
     }
 
     [Theory]
-    [DataInlineUnit("""{"shared":"2.0.0"}""", true)]
-    [DataInlineUnit("""{"shared":"1.0.0"}""", false)]
-    [DataInlineUnit("""{"shared":{".":"1.0.0"}}""", false)]
-    [DataInlineUnit("""{"shared":"$ui"}""", true)]
-    [DataInlineUnit("""{"ui":"1.0.0"}""", false)]
-    [DataInlineUnit("""{"ui":{"shared":"2.0.0"}}""", true)]
-    [DataInlineUnit("""{"shared":"1.0.0","ui":{"shared":"2.0.0"}}""", true)]
-    [DataInlineUnit("""{"shared":"1.0.0","ui":{"other":"2.0.0"}}""", false)]
-    [DataInlineUnit("""{"shared":"^2.0.0"}""", true)]
+    [DataInlineUnit("""{"shared":"2.0.0"}""", "2.0.0", false)]
+    [DataInlineUnit("""{"shared":"1.0.0"}""", null, false)]
+    [DataInlineUnit("""{"shared":{".":"1.0.0"}}""", null, false)]
+    [DataInlineUnit("""{"shared":{".":"2.0.0"}}""", "2.0.0", false)]
+    [DataInlineUnit("""{"shared":"$ui"}""", "2.0.0", false)]
+    [DataInlineUnit("""{"ui":"1.0.0"}""", null, false)]
+    [DataInlineUnit("""{"ui":{"shared":"2.0.0"}}""", "2.0.0", true)]
+    [DataInlineUnit("""{"shared":"1.0.0","ui":{"shared":"2.0.0"}}""", "1.0.0, 2.0.0", true)]
+    [DataInlineUnit("""{"shared":"1.0.0","ui":{"other":"2.0.0"}}""", null, false)]
+    [DataInlineUnit("""{"shared":"^2.0.0"}""", "^2.0.0", false)]
     public void Optional_Packages_Should_Stay_Direct_And_Overrides_Should_Use_Locked_Versions(
-        DrnTestContextUnit context, string overrides, bool valid)
+        DrnTestContextUnit context, string overrides, string? target, bool conditional)
     {
         var directory = context.GetTempPath();
         File.WriteAllText(Path.Combine(directory, "package.json"), $$"""
@@ -176,14 +177,49 @@ public class ApplicationDependencySummaryTests
 
         var groups = ApplicationDependencySummary.Read("Host", directory).Frontend;
 
-        if (!valid)
+        if (target == null)
         {
             groups.Should().BeNull();
             return;
         }
         groups!.Select(group => group.Kind).Should().Equal("npm", "npm-transitive");
         groups![0].Libraries.Should().Equal(new ApplicationDependency("ui", "2.0.0", "npm"));
-        groups[1].Libraries.Should().Equal(new ApplicationDependency("shared", "2.0.0", "npm-transitive"));
+        var shared = groups[1].Libraries.Should().ContainSingle().Which;
+        shared.Name.Should().Be("shared");
+        shared.Version.Should().Be("2.0.0");
+        shared.Override.Should().Be(new ApplicationDependencyOverride("^1.0.0", target, conditional));
+    }
+
+    [Theory]
+    [DataInlineUnit]
+    public void Override_Details_Should_Deduplicate_Requests_And_Exclude_Private_Specifications(DrnTestContextUnit context)
+    {
+        var directory = context.GetTempPath();
+        File.WriteAllText(Path.Combine(directory, "package.json"), """
+            {"name":"host","dependencies":{"ui":"2.0.0"},
+             "overrides":{"ui":"$ui","@scope/shared@1":"2.0.0","other":"https://private-registry/token"}}
+            """);
+        File.WriteAllText(Path.Combine(directory, "package-lock.json"), """
+            {
+              "lockfileVersion":3,
+              "packages":{
+                "":{"name":"host","dependencies":{"ui":"2.0.0"}},
+                "node_modules/ui":{"version":"2.0.0","dependencies":{"@scope/shared":"^1.0.0","other":"file:private-path"}},
+                "node_modules/a":{"version":"1.0.0","peerDependencies":{"@scope/shared":">=1.0.0"}},
+                "node_modules/b":{"version":"1.0.0","optionalDependencies":{"@scope/shared":"^1.0.0"}},
+                "node_modules/@scope/shared":{"version":"2.0.0"},
+                "node_modules/other":{"version":"3.0.0"}
+              }
+            }
+            """);
+
+        var groups = ApplicationDependencySummary.Read("Host", directory).Frontend!;
+        var libraries = groups.SelectMany(group => group.Libraries).ToDictionary(item => item.Name);
+        libraries["ui"].Override.Should().Be(new ApplicationDependencyOverride("2.0.0", "2.0.0", false));
+        libraries["@scope/shared"].Override.Should().Be(new ApplicationDependencyOverride(">=1.0.0, ^1.0.0", "2.0.0", true));
+        libraries["a"].Override.Should().BeNull();
+        libraries["other"].Override.Should().Be(new ApplicationDependencyOverride(null, null, false));
+        JsonSerializer.Serialize(groups).Should().NotContain("private-");
     }
 
     [Theory]

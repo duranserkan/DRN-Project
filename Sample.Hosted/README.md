@@ -148,6 +148,8 @@ Open **Startup**, the last tab after **App Configuration**, to inspect the [appl
 
 Under **.NET dependencies**, compare declared frameworks, packages and projects. **Frontend dependencies** separates direct packages and development tools from their transitive dependencies. The [dependency groups](../DRN.Framework.Hosting/README.md#dependency-groups) show versions from [package-lock.json](package-lock.json), including optional packages. If frontend data is unavailable, check that [package.json](package.json) and the lockfile are present in the content root and agree on the pinned dependencies.
 
+For **Overridden** packages, compare **Requested**, **Override target** and **Resolved**. Requests are collected across parents. **Conditional override** marks a rule that may apply to only some installations. A startup log warning means at least one diagnostic write failed while the snapshot was being published.
+
 `SampleDrnExceptionFilter` is an opt-in demonstration, registered explicitly by its integration test. It is not registered in the normal application, so its empty post-creation callback does not force diagnostic model collection for ordinary errors.
 
 The HTMX test page has separate **Trigger server exception** and **Trigger browser exception** buttons. The server test sends a CSRF-protected HTMX POST and throws an unhandled exception, producing a toast and a history entry with a request reference. The browser test throws an uncaught JavaScript error, producing a generic error toast and one history entry with a client error reference. Open notification history to inspect each result. See [Browser error reporting](#browser-error-reporting) for reporting limits.

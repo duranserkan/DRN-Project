@@ -3,10 +3,16 @@ using DRN.Framework.SharedKernel.Attributes;
 
 namespace DRN.Framework.Hosting.DrnProgram;
 
+/// <summary>Safe version requests and npm override targets for a package name across the host's dependency tree.</summary>
+[IgnoreLog]
+public sealed record ApplicationDependencyOverride(string? Requested, string? Target, bool IsConditional);
+
 /// <summary>One library, framework declaration or locked frontend package.</summary>
 [IgnoreLog]
 public readonly record struct ApplicationDependency(string Name, string Version, string Kind)
 {
+    public ApplicationDependencyOverride? Override { get; init; }
+
     internal static int Compare(ApplicationDependency left, ApplicationDependency right)
     {
         var byName = string.CompareOrdinal(left.Name, right.Name);

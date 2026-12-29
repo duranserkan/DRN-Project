@@ -7,14 +7,41 @@
 
     void RenderGroup(ApplicationDependencyGroup group, string title)
     {
+        var showOverrides = group.Libraries.Any(item => item.Override != null);
         <details>
             <summary>@title (@group.Libraries.Count)</summary>
             <table>
-                <thead><tr><th scope="col">Name</th><th scope="col">Version</th></tr></thead>
+                <thead>
+                <tr>
+                    <th scope="col">Name</th>
+                    @if (showOverrides)
+                    {
+                        <th scope="col">Requested</th>
+                        <th scope="col">Override target</th>
+                    }
+                    <th scope="col">@(showOverrides ? "Resolved" : "Version")</th>
+                </tr>
+                </thead>
                 <tbody>
                 @foreach (var library in group.Libraries)
                 {
-                    <tr><td>@library.Name</td><td>@library.Version</td></tr>
+                    <tr>
+                        @if (library.Override is { } rule)
+                        {
+                            <td>@library.Name<div><strong>@(rule.IsConditional ? "Conditional override" : "Overridden")</strong></div></td>
+                            <td>@(rule.Requested ?? "Unavailable")</td>
+                            <td>@(rule.Target ?? "Unavailable")</td>
+                        }
+                        else
+                        {
+                            <td>@library.Name</td>
+                            if (showOverrides)
+                            {
+                                <td></td><td></td>
+                            }
+                        }
+                        <td>@library.Version</td>
+                    </tr>
                 }
                 </tbody>
             </table>
@@ -23,6 +50,10 @@
 }
 
 <h2>@Model.ApplicationName (@Model.EnvironmentName)</h2>
+@if (Model.DiagnosticWriteFailed)
+{
+    <p><strong>Warning</strong> One or more startup diagnostic entries could not be written to the log.</p>
+}
 <p>Application creation took <strong>@Model.CreationDuration.TotalMilliseconds.ToString("N2") ms</strong> through validation.
     This snapshot excludes server start and later changes.</p>
 <p>Temporary application <strong>@Model.TemporaryApplication</strong> &middot; Skip validation <strong>@Model.SkipValidation</strong></p>
@@ -170,6 +201,10 @@ else
 @if (dependencies.Frontend is { Count: > 0 } frontend)
 {
     <p>Locked npm versions include optional packages. The browser bundle may use only a subset.</p>
+    @if (frontend.Any(group => group.Libraries.Any(item => item.Override != null)))
+    {
+        <p>Requests and targets are grouped by package name across the tree. A conditional override may apply to only some installations.</p>
+    }
     foreach (var group in frontend)
     {
         RenderGroup(group, group.Kind switch

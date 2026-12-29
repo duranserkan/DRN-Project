@@ -53,9 +53,11 @@ public class ExceptionPageContentProviderTests
     }
 
     [Theory]
-    [DataInline(false)]
-    [DataInline(true)]
-    public async Task Startup_Preview_Should_Encode_Host_Data_And_Explain_Missing_Sections(DrnTestContext context, bool available)
+    [DataInline(false, false)]
+    [DataInline(true, false)]
+    [DataInline(true, true)]
+    public async Task Startup_Preview_Should_Encode_Host_Data_And_Explain_Missing_Sections(
+        DrnTestContext context, bool available, bool overrides)
     {
         var application = await context.ApplicationContext.CreateApplicationAndBindDependenciesAsync<ForwardedHeadersTestProgram>();
         using var scope = application.Services.CreateScope();
@@ -64,7 +66,17 @@ public class ExceptionPageContentProviderTests
         if (available)
             provider.Report = new ApplicationStartupReport("Host<probe>", "Development", TimeSpan.Zero, true, false, [],
                 new RequestPipelineSummary([], []) { StartupFiltersAvailable = false, MiddlewaresAvailable = false },
-                new ApplicationDependencySummary(true, [new ApplicationDependency("<library>", "1&2", "project")]),
+                new ApplicationDependencySummary(true, [new ApplicationDependency("<library>", "1&2", "project")])
+                {
+                    Frontend = overrides
+                        ? [new ApplicationDependencyGroup("npm-transitive", [
+                            new ApplicationDependency("shared", "2.1.0", "npm-transitive")
+                                { Override = new ApplicationDependencyOverride("<2.0.0", "^2.0.0", false) },
+                            new ApplicationDependency("scoped", "3.0.0", "npm-transitive")
+                                { Override = new ApplicationDependencyOverride(null, "3.0.0", true) }
+                        ])]
+                        : null
+                },
                 new ApplicationEndpointSummary(false, [], [], []));
         var page = new RuntimeExceptionPage
         {
@@ -77,12 +89,17 @@ public class ExceptionPageContentProviderTests
             .RenderPageAsync(ExceptionPageAccessor.RuntimeExceptionPagePath, page, http);
 
         html.Should().Contain("id=\"startuppage\"");
+        if (overrides)
+            html.Should().Contain(">Requested</th>").And.Contain(">Override target</th>").And.Contain(">Resolved</th>")
+                .And.Contain(">Overridden</strong>").And.Contain(">Conditional override</strong>")
+                .And.Contain("<td>&lt;2.0.0</td>").And.Contain("<td>^2.0.0</td>").And.Contain("<td>2.1.0</td>");
+        else if (available)
+            html.Should().Contain("Frontend dependencies are unavailable.").And.NotContain(">Override target</th>");
         if (available)
             html.Should().Contain("Host&lt;probe&gt;").And.Contain("&lt;library&gt;").And.Contain("1&amp;2")
                 .And.NotContain("<library>").And.Contain("Startup filters are unavailable.")
                 .And.Contain("Middleware registrations are unavailable.").And.Contain("Validated routes and typed labels are unavailable.")
-                .And.Contain("Projects (1)").And.Contain("Framework declarations are unavailable.")
-                .And.Contain("Frontend dependencies are unavailable.");
+                .And.Contain("Projects (1)").And.Contain("Framework declarations are unavailable.");
         else
             html.Should().Contain("The startup report is unavailable for this host.");
     }

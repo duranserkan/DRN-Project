@@ -26,6 +26,7 @@ public sealed record ApplicationStartupReport(
     ApplicationEndpointSummary Endpoints)
 {
     public IReadOnlyList<StartupStageTiming> Stages { get; init; } = [];
+    public bool DiagnosticWriteFailed { get; private set; }
 
     internal static void TryLogFailedPipeline(WebApplication app, IScopedLog log, StartupRecorder startup)
     {
@@ -64,23 +65,27 @@ public sealed record ApplicationStartupReport(
         }
         catch (Exception)
         {
-            TryAdd(log, "StartupReportFailure.Category", "ProviderFailed");
+            TryAdd(log, "StartupReportFailure.Category", "ProviderFailed", report);
         }
 
-        TryLogPipeline(log, report.Pipeline);
+        TryLogPipeline(log, report.Pipeline, report);
         TryAdd(log, nameof(ApplicationStartupReport), new StartupCounts(report.CreationDuration, report.StartupChecks.Count,
             report.Dependencies.IsAvailable ? report.Dependencies.Libraries.Count : null,
-            report.Endpoints.IsAvailable ? report.Endpoints.Routes.Count : null));
+            report.Endpoints.IsAvailable ? report.Endpoints.Routes.Count : null), report);
     }
 
-    private static void TryLogPipeline(IScopedLog log, RequestPipelineSummary pipeline) =>
+    private static void TryLogPipeline(IScopedLog log, RequestPipelineSummary pipeline, ApplicationStartupReport? report = null) =>
         TryAdd(log, nameof(RequestPipelineSummary), new PipelineLog(pipeline.StartupFilters, pipeline.Middlewares,
-            pipeline.StartupFiltersAvailable, pipeline.MiddlewaresAvailable));
+            pipeline.StartupFiltersAvailable, pipeline.MiddlewaresAvailable), report);
 
-    private static void TryAdd(IScopedLog log, string key, object value)
+    private static void TryAdd(IScopedLog log, string key, object value, ApplicationStartupReport? report = null)
     {
         try { log.Add(key, value); }
-        catch (Exception) { /* A custom sink cannot invalidate startup or replace the original exception. */ }
+        catch (Exception)
+        {
+            // Never send a failure back through the same sink or retain its exception.
+            if (report != null) report.DiagnosticWriteFailed = true;
+        }
     }
 
     private sealed record PipelineLog(IList<string> StartupFilters, IList<string> Middlewares,

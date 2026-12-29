@@ -40,7 +40,7 @@ internal static class FrontendDependencies
                 return null;
 
             var overrides = manifest.RootElement.TryGetProperty("overrides", out var rules)
-                ? ReadGlobalPins(rules, direct)
+                ? ReadOverrides(rules, packages, direct)
                 : null;
             return ReadPackages(packages, direct, overrides);
         }
@@ -80,50 +80,93 @@ internal static class FrontendDependencies
         return !hasOverrides || !hasLocked || matched == locked.GetPropertyCount();
     }
 
-    private static Dictionary<string, string>? ReadGlobalPins(JsonElement rules, Dictionary<string, ApplicationDependency> direct)
+    private sealed class OverrideRequests
     {
-        Dictionary<string, string>? pins = null;
-        foreach (var rule in rules.EnumerateObject())
-        {
-            var name = rule.Name;
-            var value = rule.Value;
-            if (!IsPackageName(name)) continue;
-            if (value.ValueKind == JsonValueKind.Object)
-            {
-                if (!value.TryGetProperty(".", out var self)) continue;
-                value = self;
-            }
-            if (value.GetString() is not { } spec) continue;
-            if (spec.StartsWith('$') && direct.TryGetValue(spec[1..], out var reference))
-                spec = reference.Version;
-            if (!IsVersion(spec)) continue;
-            var suffix = spec.AsSpan().IndexOfAny('-', '+');
-            var core = suffix < 0 ? spec.AsSpan() : spec.AsSpan(0, suffix);
-            if (core.Count('.') != 2 || core.ContainsAnyExcept("0123456789.")) continue;
-            pins ??= [with(StringComparer.Ordinal)];
-            pins.Add(name, spec);
-        }
-        if (pins != null) ExcludeContextualPins(rules, pins, false);
-        return pins;
+        internal readonly SortedSet<string> Requested = [with(StringComparer.Ordinal)];
+        internal readonly SortedSet<string> Targets = [with(StringComparer.Ordinal)];
+        internal bool Conditional;
     }
 
-    // Hoisting hides ancestry. Only npm can decide which contextual rule won for a given installation.
-    private static void ExcludeContextualPins(JsonElement rules, Dictionary<string, string> pins, bool nested)
+    private static Dictionary<string, ApplicationDependencyOverride>? ReadOverrides(JsonElement rules, JsonElement packages,
+        Dictionary<string, ApplicationDependency> direct)
+    {
+        var requests = new Dictionary<string, OverrideRequests>(StringComparer.Ordinal);
+        CollectRules(rules, direct, requests, false);
+        if (requests.Count == 0) return null;
+
+        // Hoisting hides ancestry. Keep requests by package name rather than guessing which parent owns a location.
+        foreach (var entry in packages.EnumerateObject())
+        {
+            if (entry.NameEquals("")) continue;
+            CollectRequests(entry.Value, "dependencies", requests);
+            CollectRequests(entry.Value, "optionalDependencies", requests);
+            CollectRequests(entry.Value, "peerDependencies", requests);
+        }
+
+        var result = new Dictionary<string, ApplicationDependencyOverride>(requests.Count, StringComparer.Ordinal);
+        foreach (var (name, request) in requests)
+        {
+            if (direct.TryGetValue(name, out var declaration) && IsVersion(declaration.Version))
+                request.Requested.Add(declaration.Version);
+            result.Add(name, new ApplicationDependencyOverride(
+                request.Requested.Count == 0 ? null : string.Join(", ", request.Requested),
+                request.Targets.Count == 0 ? null : string.Join(", ", request.Targets), request.Conditional));
+        }
+        return result;
+    }
+
+    private static void CollectRules(JsonElement rules, Dictionary<string, ApplicationDependency> direct,
+        Dictionary<string, OverrideRequests> requests, bool nested)
     {
         foreach (var rule in rules.EnumerateObject())
         {
             if (rule.NameEquals(".")) continue;
             var name = rule.Name;
             var qualifier = name.LastIndexOf('@');
-            if (qualifier > 0) pins.Remove(name[..qualifier]);
-            else if (nested) pins.Remove(name);
-            if (rule.Value.ValueKind == JsonValueKind.Object)
-                ExcludeContextualPins(rule.Value, pins, true);
+            if (qualifier > 0) name = name[..qualifier];
+            var value = rule.Value;
+            if (!IsPackageName(name)) continue;
+            if (value.ValueKind == JsonValueKind.Object)
+            {
+                CollectRules(value, direct, requests, true);
+                if (!value.TryGetProperty(".", out var self)) continue;
+                value = self;
+            }
+            if (!requests.TryGetValue(name, out var request))
+            {
+                request = new OverrideRequests();
+                requests.Add(name, request);
+            }
+            request.Conditional |= nested || qualifier > 0;
+            if (value.GetString() is not { } spec) continue;
+            if (spec.StartsWith('$') && direct.TryGetValue(spec[1..], out var reference))
+                spec = reference.Version;
+            if (IsSafeRequest(spec)) request.Targets.Add(spec);
         }
     }
 
+    private static void CollectRequests(JsonElement package, string property, Dictionary<string, OverrideRequests> requests)
+    {
+        if (!package.TryGetProperty(property, out var dependencies)) return;
+        foreach (var dependency in dependencies.EnumerateObject())
+            if (requests.TryGetValue(dependency.Name, out var request) &&
+                dependency.Value.GetString() is { } spec && IsSafeRequest(spec))
+                request.Requested.Add(spec);
+    }
+
+    private static bool IsSafeRequest(string spec) => IsVersion(spec) ||
+        spec.Length is > 0 and <= 256 && !spec.AsSpan().ContainsAnyExcept("0123456789.xX*^~<>= |-");
+
+    private static bool IsExactPin(string spec)
+    {
+        if (!IsVersion(spec)) return false;
+        var suffix = spec.AsSpan().IndexOfAny('-', '+');
+        var core = suffix < 0 ? spec.AsSpan() : spec.AsSpan(0, suffix);
+        return core.Count('.') == 2 && !core.ContainsAnyExcept("0123456789.");
+    }
+
     private static IReadOnlyList<ApplicationDependencyGroup>? ReadPackages(JsonElement packages,
-        Dictionary<string, ApplicationDependency> direct, Dictionary<string, string>? overrides)
+        Dictionary<string, ApplicationDependency> direct, Dictionary<string, ApplicationDependencyOverride>? overrides)
     {
         List<ApplicationDependency> application = [];
         List<ApplicationDependency> development = [];
@@ -138,19 +181,21 @@ internal static class FrontendDependencies
             var name = path[(modulesStart + Modules.Length)..];
             if (!IsPackageName(name) || !entry.Value.TryGetProperty("version", out var resolved))
                 return null;
-            if (overrides != null && overrides.TryGetValue(name, out var pin) && !resolved.ValueEquals(pin))
+            var rule = overrides?.GetValueOrDefault(name);
+            if (rule is { IsConditional: false, Target: { } pin } && IsExactPin(pin) && !resolved.ValueEquals(pin))
                 return null;
 
             if (modulesStart == 0 && direct.Remove(name, out var declaration))
             {
                 if (!IsVersion(declaration.Version) || !resolved.ValueEquals(declaration.Version)) return null;
-                (declaration.Kind == Direct ? application : development).Add(declaration);
+                (declaration.Kind == Direct ? application : development).Add(declaration with { Override = rule });
                 continue;
             }
 
             if (resolved.GetString() is not { } version || !IsVersion(version)) return null;
             var dev = entry.Value.TryGetProperty("dev", out var flag) && flag.GetBoolean();
-            (dev ? tools : transitive).Add(new ApplicationDependency(name, version, dev ? TransitiveDevelopment : Transitive));
+            (dev ? tools : transitive).Add(new ApplicationDependency(name, version, dev ? TransitiveDevelopment : Transitive)
+                { Override = rule });
         }
         if (direct.Count != 0) return null;
 

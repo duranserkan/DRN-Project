@@ -2,6 +2,7 @@ using System.Text.Json;
 using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.SharedKernel.Enums;
+using DRN.Framework.Utils.Logging.Diagnostics;
 using DRN.Test.Utils.Hosting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -137,10 +138,11 @@ public class ApplicationStartupReportTests
         log.Add("Selector", report.Endpoints.Routes.Single());
         log.Add("Inventory", new ApplicationDependencySummary(true, [library]));
         log.Add("Group", new ApplicationDependencyGroup("npm", [library]));
+        log.Add("Override", new ApplicationDependencyOverride("private-version", "private-target", false));
         log.Add("Library", library);
 
         var entries = log.GetLogs(redact);
-        foreach (var key in new[] { "Snapshot", "Provider", "Selectors", "Selector", "Inventory", "Group", "Library" })
+        foreach (var key in new[] { "Snapshot", "Provider", "Selectors", "Selector", "Inventory", "Group", "Override", "Library" })
             entries[key].Should().Be(ScopedLogConventions.IgnoredLogValue);
         var pipeline = JsonSerializer.SerializeToElement(entries[nameof(RequestPipelineSummary)]);
         pipeline.GetProperty("Middlewares").EnumerateArray().Select(item => item.GetString()).Should().Equal(report.Pipeline.Middlewares);
@@ -152,20 +154,53 @@ public class ApplicationStartupReportTests
         JsonSerializer.Serialize(entries).Should().NotContain("private-selector").And.NotContain("private-version");
     }
 
-    [Fact]
-    public async Task Pipeline_Log_Failure_Should_Not_Prevent_Publication_Or_Counts()
+    [Theory]
+    [DataInlineUnit(false, false)]
+    [DataInlineUnit(true, false)]
+    [DataInlineUnit(false, true)]
+    [DataInlineUnit(true, true)]
+    public async Task Log_Failures_Should_Leave_A_Bounded_Warning_Without_Retrying(bool failPipeline, bool failCounts)
     {
         using var settings = SettingsProvider.Development();
         await using var app = CreateHost();
         var log = Substitute.For<IScopedLog>();
-        log.When(sink => sink.Add(nameof(RequestPipelineSummary), Arg.Any<object>()))
-            .Do(_ => throw new InvalidOperationException("private log failure"));
+        if (failPipeline)
+            log.When(sink => sink.Add(nameof(RequestPipelineSummary), Arg.Any<object>()))
+                .Do(_ => throw new InvalidOperationException("private log failure"));
+        if (failCounts)
+            log.When(sink => sink.Add(nameof(ApplicationStartupReport), Arg.Any<object>()))
+                .Do(_ => throw new InvalidOperationException("private log failure"));
 
         ApplicationStartupReport.TryCapture<ClientAddressTestProgram>(app, settings, log, CreateRecorder(app));
 
-        app.GetApplicationStartupReport()!.Endpoints.IsAvailable.Should().BeTrue();
-        app.Services.GetRequiredService<ApplicationStartupReportProvider>().Report.Should().BeSameAs(app.GetApplicationStartupReport());
+        var report = app.GetApplicationStartupReport()!;
+        report.Endpoints.IsAvailable.Should().BeTrue();
+        report.DiagnosticWriteFailed.Should().Be(failPipeline || failCounts);
+        app.Services.GetRequiredService<ApplicationStartupReportProvider>().Report.Should().BeSameAs(report);
+        log.Received(2).Add(Arg.Any<string>(), Arg.Any<object>());
+        log.Received(1).Add(nameof(RequestPipelineSummary), Arg.Any<object>());
         log.Received(1).Add(nameof(ApplicationStartupReport), Arg.Any<object>());
+    }
+
+    [Fact]
+    public async Task Throwing_Sanitizer_Should_Leave_Only_A_Warning_And_Still_Attempt_Counts()
+    {
+        using var settings = SettingsProvider.Development();
+        await using var app = CreateHost();
+        var sanitizer = Substitute.For<IDiagnosticSanitizer>();
+        sanitizer.Options.Returns(new DiagnosticLogOptions());
+        sanitizer.SanitizeKey(Arg.Any<string>()).Returns(call => call.Arg<string>());
+        var log = new ScopedLog(settings, sanitizer);
+        sanitizer.When(s => s.SanitizeValue(nameof(RequestPipelineSummary), Arg.Any<object>()))
+            .Do(_ => throw new InvalidOperationException("private sanitizer details"));
+
+        ApplicationStartupReport.TryCapture<ClientAddressTestProgram>(app, settings, log, CreateRecorder(app));
+
+        var report = app.GetApplicationStartupReport()!;
+        report.DiagnosticWriteFailed.Should().BeTrue();
+        JsonSerializer.Serialize(report).Should().NotContain("private sanitizer details");
+        sanitizer.Received(1).SanitizeValue(nameof(RequestPipelineSummary), Arg.Any<object>());
+        sanitizer.Received(1).SanitizeValue(nameof(ApplicationStartupReport), Arg.Any<object>());
     }
 
     [Fact]
