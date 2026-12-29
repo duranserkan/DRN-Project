@@ -2,6 +2,7 @@ using System.Buffers.Text;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using DRN.Framework.SharedKernel.Attributes;
 
 namespace DRN.Framework.Hosting.Consent;
 
@@ -35,7 +36,7 @@ public class ConsentCookie
     public static readonly string DefaultValue = FullGrant.Json;
     internal static readonly string EncodedDefaultValue = FullGrant.Encoded;
 
-    private readonly record struct BrowserChoice(ConsentCookieValues Values, string Json, string Encoded);
+    private readonly record struct BrowserChoice(ConsentCookieValues Values, string Json, [property: Sensitive(false)] string Encoded);
 
     private static BrowserChoice Encode(ConsentCookieValues values)
     {
