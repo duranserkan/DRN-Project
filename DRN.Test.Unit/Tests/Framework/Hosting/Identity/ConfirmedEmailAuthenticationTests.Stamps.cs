@@ -15,13 +15,19 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 public partial class ConfirmedEmailAuthenticationTests
 {
     [Theory]
-    [DataInlineUnit(false, false)]
-    [DataInlineUnit(true, false)]
-    [DataInlineUnit(false, true)]
-    [DataInlineUnit(true, true)]
-    public async Task Sliding_Renewal_Should_Require_The_Original_Session_Start(bool legacy, bool validateEmail)
+    [DataInlineUnit(false, false, 13)]
+    [DataInlineUnit(true, false, 13)]
+    [DataInlineUnit(false, true, 13)]
+    [DataInlineUnit(true, true, 13)]
+    [DataInlineUnit(false, false, 1)]
+    [DataInlineUnit(true, false, 1)]
+    [DataInlineUnit(false, true, 1)]
+    [DataInlineUnit(true, true, 1)]
+    public async Task Cookies_Should_Require_The_Original_Session_Start_Even_Before_Renewal(
+        bool legacy, bool validateEmail, int ageHours)
     {
-        var clock = new TestTimeProvider(DateTimeOffset.UtcNow);
+        var clock = new TestTimeProvider(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
+        var deadline = clock.UtcNow.AddHours(24);
         var scheme = IdentityConstants.ApplicationScheme;
         var user = new IdentityUser { Id = "user" };
         var store = Substitute.For<IUserEmailStore<IdentityUser>>();
@@ -51,17 +57,17 @@ public partial class ConfirmedEmailAuthenticationTests
         if (legacy)
         {
             var options = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme);
-            var properties = new AuthenticationProperties { IssuedUtc = clock.UtcNow, ExpiresUtc = clock.UtcNow.AddHours(24) };
+            var properties = new AuthenticationProperties { IssuedUtc = clock.UtcNow, ExpiresUtc = deadline };
             header = $"{cookie.Name}={options.TicketDataFormat.Protect(new AuthenticationTicket(principal, properties, scheme))}";
         }
 
-        clock.Advance(TimeSpan.FromHours(13));
+        clock.Advance(TimeSpan.FromHours(ageHours));
         using var renewal = provider.CreateScope();
         var (http, response) = CreateStartableHttpContext(renewal.ServiceProvider);
         http.Request.Headers.Cookie = header;
         (await http.AuthenticateAsync(scheme)).Succeeded.Should().Be(!legacy);
         await response.StartAsync();
-        if (legacy)
+        if (legacy || ageHours <= 12)
         {
             http.Response.Headers.SetCookie.Should().BeEmpty();
             return;
@@ -72,9 +78,9 @@ public partial class ConfirmedEmailAuthenticationTests
         renewedOptions.Cookie.MaxAge.Should().Be(TimeSpan.FromHours(18));
         renewed.MaxAge.Should().BeNull();
         var renewedTicket = renewedOptions.TicketDataFormat.Unprotect(Uri.UnescapeDataString(renewed.Value.Value!))!;
-        renewedTicket.Properties.ExpiresUtc.Should().Be(DateTimeOffset.FromUnixTimeSeconds(clock.UtcNow.AddHours(11).ToUnixTimeSeconds()));
+        renewedTicket.Properties.ExpiresUtc.Should().Be(deadline);
         if (validateEmail) renewed.Expires.Should().Be(renewedTicket.Properties.ExpiresUtc);
-        clock.Advance(TimeSpan.FromHours(11));
+        clock.UtcNow = deadline;
         using var expired = provider.CreateScope();
         var (last, lastResponse) = CreateStartableHttpContext(expired.ServiceProvider);
         last.Request.Headers.Cookie = $"{renewed.Name}={renewed.Value}";

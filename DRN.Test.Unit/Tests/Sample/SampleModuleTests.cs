@@ -82,14 +82,16 @@ public class SampleModuleTests
     }
 
     [Theory]
-    [DataInlineUnit(null, null, "stamp", false, true, 1)]
-    [DataInlineUnit("current", "current", "stamp", false, true, 1)]
-    [DataInlineUnit("current", "current", "stamp", true, true, 2)]
-    [DataInlineUnit("current", "current", "expired", false, false, 0)]
-    [DataInlineUnit("revoked", "current", "stamp", false, false, 1)]
-    [DataInlineUnit("current", "revoked", "stamp", false, false, 2)]
-    public async Task Cookie_Replacement_Should_Share_Only_Equivalent_Generation_Checks(
-        string? issued, string? replacement, string issuedStamp, bool generalValidator, bool accepted, int lookups)
+    [DataInlineUnit(null, null, "stamp", false, false, true, 1)]
+    [DataInlineUnit("current", "current", "stamp", false, false, true, 1)]
+    [DataInlineUnit("current", "current", "stamp", true, false, true, 2)]
+    [DataInlineUnit("current", "current", "expired", false, false, false, 0)]
+    [DataInlineUnit("revoked", "current", "stamp", false, false, false, 1)]
+    [DataInlineUnit("current", "revoked", "stamp", false, false, false, 2)]
+    [DataInlineUnit("revoked", null, "stamp", false, true, false, 1)]
+    [DataInlineUnit(null, "revoked", "stamp", false, true, false, 2)]
+    public async Task Cookie_Changes_Should_Share_Only_Equivalent_Generation_Checks(
+        string? issued, string? replacement, string issuedStamp, bool generalValidator, bool inPlace, bool accepted, int lookups)
     {
         var user = new SampleUser();
         var store = Substitute.For<IUserEmailStore<SampleUser>, IUserSecurityStampStore<SampleUser>>();
@@ -110,7 +112,12 @@ public class SampleModuleTests
         if (generalValidator) services.AddSingleton(host);
         services.ConfigureApplicationCookie(options => options.Events.OnValidatePrincipal = context =>
         {
-            context.ReplacePrincipal(Principal(replacement, "stamp"));
+            var snapshot = context.HttpContext.Features.Get<IssuedCookie>()!;
+            ReferenceEquals(snapshot.Original, context.Principal).Should().Be(!generalValidator);
+            if (inPlace)
+                ReplaceGeneration((ClaimsIdentity)context.Principal!.Identity!, replacement);
+            else
+                context.ReplacePrincipal(Principal(replacement, "stamp"));
             return Task.CompletedTask;
         });
         await using var provider = services.BuildServiceProvider();
@@ -132,9 +139,15 @@ public class SampleModuleTests
             var identity = new ClaimsIdentity(IdentityConstants.ApplicationScheme);
             identity.AddClaim(new Claim(ClaimTypes.NameIdentifier, user.Id));
             identity.AddClaim(new Claim(new IdentityOptions().ClaimsIdentity.SecurityStampClaimType, stamp));
-            if (generation != null) identity.AddClaim(new Claim(UserClaims.InitialAdminCredentialGeneration, generation));
+            ReplaceGeneration(identity, generation);
             return new ClaimsPrincipal(identity);
         }
+    }
+
+    private static void ReplaceGeneration(ClaimsIdentity identity, string? generation)
+    {
+        if (identity.FindFirst(UserClaims.InitialAdminCredentialGeneration) is { } claim) identity.RemoveClaim(claim);
+        if (generation != null) identity.AddClaim(new Claim(UserClaims.InitialAdminCredentialGeneration, generation));
     }
 
     [Theory]

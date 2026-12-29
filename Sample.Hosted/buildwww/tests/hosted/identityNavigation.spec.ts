@@ -97,15 +97,44 @@ test('an anonymous external visitor must sign in to open a profile', async ({ pa
     await expect(main.locator('[name="Input.ReturnUrl"]')).toHaveValue(new URL(profile).pathname);
 });
 
-const strict = process.env.SAMPLE_EXPECT_STRICT !== 'false';
-test(`external profile entry with ${strict ? 'Strict' : 'Lax'} authentication`, async ({ page, baseURL }) => {
-    const email = process.env.SAMPLE_TEST_EMAIL;
-    const password = process.env.SAMPLE_TEST_PASSWORD;
-    const recovery = process.env.SAMPLE_TEST_RECOVERY_CODE;
-    test.skip(!email && !password && !recovery, 'Requires a disposable MFA account and unused recovery code');
-    if (!email || !password || !recovery) throw new Error('Incomplete Sample test credentials');
+const policy = process.env.SAMPLE_EXPECT_STRICT;
+const both = policy === 'both';
+if (policy !== undefined && !both && policy !== 'true' && policy !== 'false')
+    throw new Error('SAMPLE_EXPECT_STRICT must be true, false or both');
 
-    const profile = new URL('./User/Profile/Details', baseURL).href;
+// Check both configurations before consuming either account's single-use recovery code.
+if (both) {
+    for (const prefix of ['SAMPLE_', 'SAMPLE_LAX_']) {
+        const url = process.env[`${prefix}HOSTED_URL`];
+        if (!url || !URL.canParse(url)) throw new Error(`Invalid or missing ${prefix}HOSTED_URL`);
+        for (const field of ['EMAIL', 'PASSWORD', 'RECOVERY_CODE']) {
+            if (!process.env[`${prefix}TEST_${field}`]) throw new Error(`Missing ${prefix}TEST_${field}`);
+        }
+    }
+}
+
+for (const strict of both ? [true, false] : [policy !== 'false']) {
+    test(`external profile entry with ${strict ? 'Strict' : 'Lax'} authentication`, async ({ page, baseURL }) => {
+        const secondary = both && !strict;
+        const host = secondary ? process.env.SAMPLE_LAX_HOSTED_URL : baseURL;
+        const prefix = secondary ? 'SAMPLE_LAX_TEST_' : 'SAMPLE_TEST_';
+        const email = process.env[`${prefix}EMAIL`];
+        const password = process.env[`${prefix}PASSWORD`];
+        const recovery = process.env[`${prefix}RECOVERY_CODE`];
+        test.skip(policy === undefined && !email && !password && !recovery, 'Requires a disposable MFA account');
+        if (!email || !password || !recovery) throw new Error('Incomplete Sample test credentials');
+        await verifyNavigation(page, new URL('./User/Profile/Details', host).href, strict, email, password, recovery);
+    });
+}
+
+async function verifyNavigation(
+    page: Page,
+    profile: string,
+    strict: boolean,
+    email: string,
+    password: string,
+    recovery: string,
+) {
     const origin = new URL(profile).origin;
     const login = await externalPage(page, profile);
     expect((await followExternalLink(page, 'Log in', login)).status()).toBe(200);
@@ -158,4 +187,5 @@ test(`external profile entry with ${strict ? 'Strict' : 'Lax'} authentication`, 
     const posted = await cookieNames(post.request());
     expect(protectedCookies.some((cookie) => posted.has(cookie.name))).toBe(false);
     expect((await page.goto(profile))?.status()).toBe(200);
-});
+    await expectAuthenticatedProfile(page, profile);
+}

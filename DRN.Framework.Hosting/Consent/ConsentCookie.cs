@@ -18,11 +18,30 @@ public class ConsentCookieValues
 
 public class ConsentCookie
 {
-    // Cookie policy compares the browser's PascalCase JSON byte for byte. DRN's web defaults use camelCase.
+    // DRN replaces process-wide serializer defaults. The consent contract requires strict PascalCase JSON.
     private static readonly JsonSerializerOptions CookieJson = new(JsonSerializerDefaults.Strict);
     private static readonly ConsentCookieValues NoPreferences = new();
-    public static readonly string DefaultValue = JsonSerializer.Serialize(ConsentCookieValues.Default, CookieJson);
-    internal static readonly string EncodedDefaultValue = Base64Url.EncodeToString(Encoding.UTF8.GetBytes(DefaultValue));
+    private static readonly BrowserChoice FullGrant = Encode(ConsentCookieValues.Default);
+
+    // Only the four exact browser encodings can be reused. Cookie policy grants tracking for FullGrant alone.
+    private static readonly BrowserChoice[] BrowserChoices =
+    [
+        FullGrant,
+        Encode(new() { AnalyticsConsent = false, MarketingConsent = false }),
+        Encode(new() { AnalyticsConsent = true, MarketingConsent = false }),
+        Encode(new() { AnalyticsConsent = false, MarketingConsent = true })
+    ];
+
+    public static readonly string DefaultValue = FullGrant.Json;
+    internal static readonly string EncodedDefaultValue = FullGrant.Encoded;
+
+    private readonly record struct BrowserChoice(ConsentCookieValues Values, string Json, string Encoded);
+
+    private static BrowserChoice Encode(ConsentCookieValues values)
+    {
+        var json = JsonSerializer.Serialize(values, CookieJson);
+        return new(values, json, Base64Url.EncodeToString(Encoding.UTF8.GetBytes(json)));
+    }
 
     public ConsentCookie(string name, string? cookieString)
     {
@@ -30,10 +49,11 @@ public class ConsentCookie
         if (string.IsNullOrEmpty(cookieString))
             return;
 
-        if (cookieString == EncodedDefaultValue)
+        foreach (var choice in BrowserChoices)
         {
-            ConsentString = DefaultValue;
-            Values = ConsentCookieValues.Default;
+            if (cookieString != choice.Encoded) continue;
+            ConsentString = choice.Json;
+            Values = choice.Values;
             return;
         }
 

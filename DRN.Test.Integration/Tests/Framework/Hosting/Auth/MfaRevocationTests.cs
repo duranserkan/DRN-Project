@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Claims;
@@ -14,16 +15,132 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Session;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
+using Sample.Infra.Databases.SampleIdentity;
 using HeaderSameSite = Microsoft.Net.Http.Headers.SameSiteMode;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
+using UserClaims = Sample.Domain.SampleIdentity.Users.UserClaims;
 
 namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 
 public class MfaRevocationTests
 {
+    [Theory]
+    [DataInline]
+    public async Task Ordinary_Cookie_Should_Recheck_The_Account_And_Generation_In_One_Query(DrnTestContext context)
+    {
+        var reads = new IdentityReads();
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
+            services.ConfigureDbContext<SampleIdentityContext>(options => options.AddInterceptors(reads))));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        using var seed = application.Services.CreateScope();
+        var users = seed.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var signIn = seed.ServiceProvider.GetRequiredService<SignInManager<SampleUser>>();
+        var (user, _, _) = await PageTestHelper.CreateMfaUserAsync(users);
+        var stamp = await users.GetSecurityStampAsync(user);
+        var principal = await signIn.CreateUserPrincipalAsync(user);
+        var identity = (ClaimsIdentity)principal.Identity!;
+        identity.AddClaim(new Claim("amr", "mfa"));
+        await CheckAsync(true);
+
+        var generation = new Claim(UserClaims.InitialAdminCredentialGeneration, Guid.NewGuid().ToString("N"));
+        (await users.AddClaimAsync(user, generation)).Succeeded.Should().BeTrue();
+        (await users.GetSecurityStampAsync(user)).Should().Be(stamp);
+        await CheckAsync(false);
+        identity.AddClaim(generation);
+        await CheckAsync(true);
+        var stampClaim = identity.FindFirst(users.Options.ClaimsIdentity.SecurityStampClaimType)!;
+        identity.RemoveClaim(stampClaim);
+        await CheckAsync(false);
+        identity.AddClaim(stampClaim);
+        await CheckAsync(true);
+        (await users.AddClaimAsync(user, new Claim(generation.Type, "conflict"))).Succeeded.Should().BeTrue();
+        await CheckAsync(false);
+
+        async Task CheckAsync(bool expected)
+        {
+            reads.Count = 0;
+            (await CookieAcceptedAsync(application.Services, principal, DateTimeOffset.UtcNow, reads)).Should().Be(expected);
+            reads.Count.Should().Be(1);
+        }
+    }
+
+    public enum Revocation { Stamp, Lockout, Email, Generation }
+
+    [Theory]
+    [DataInline(0, Revocation.Stamp)]
+    [DataInline(6, Revocation.Stamp)]
+    [DataInline(6, Revocation.Lockout)]
+    [DataInline(6, Revocation.Email)]
+    [DataInline(6, Revocation.Generation)]
+    [DataInline(35, Revocation.Stamp)]
+    [DataInline(35, Revocation.Lockout)]
+    [DataInline(35, Revocation.Email)]
+    public async Task Cookie_Should_Reject_Revocation_When_The_Account_Is_Already_Tracked(
+        DrnTestContext context, int ageMinutes, Revocation revocation)
+    {
+        // Six minutes triggers stamp renewal. Isolate sliding renewal past the halfway point of the one-hour ticket.
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
+            services.PostConfigure<SecurityStampValidatorOptions>(options =>
+                options.ValidationInterval = ageMinutes > 30 ? TimeSpan.MaxValue : TimeSpan.FromMinutes(5))));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        using var admin = application.Services.CreateScope();
+        var users = admin.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var signIn = admin.ServiceProvider.GetRequiredService<SignInManager<SampleUser>>();
+        var (user, _, _) = await PageTestHelper.CreateMfaUserAsync(users);
+        var principal = await signIn.CreateUserPrincipalAsync(user);
+        ((ClaimsIdentity)principal.Identity!).AddClaim(new Claim("amr", "mfa"));
+        var issuedAt = DateTimeOffset.UtcNow.AddMinutes(-ageMinutes);
+        (await CookieAcceptedAsync(application.Services, principal, issuedAt)).Should().BeTrue();
+
+        using var request = application.Services.CreateScope();
+        var database = request.ServiceProvider.GetRequiredService<SampleIdentityContext>();
+        var tracked = await database.Users.AsTracking().SingleAsync(account => account.Id == user.Id);
+        var originalStamp = await users.GetSecurityStampAsync(user);
+        switch (revocation)
+        {
+            case Revocation.Stamp:
+                (await users.UpdateSecurityStampAsync(user)).Succeeded.Should().BeTrue();
+                (await users.GetSecurityStampAsync(user)).Should().NotBe(originalStamp);
+                break;
+            case Revocation.Lockout:
+                (await users.SetLockoutEndDateAsync(user, DateTimeOffset.UtcNow.AddMinutes(5))).Succeeded.Should().BeTrue();
+                (await users.IsLockedOutAsync(user)).Should().BeTrue();
+                break;
+            case Revocation.Email:
+                user.EmailConfirmed = false;
+                (await users.UpdateAsync(user)).Succeeded.Should().BeTrue();
+                tracked.EmailConfirmed.Should().BeTrue();
+                break;
+            case Revocation.Generation:
+                // A stamp refresh can rebuild the principal with the new generation. The issued claim must still pass.
+                var generation = new Claim(UserClaims.InitialAdminCredentialGeneration, Guid.NewGuid().ToString("N"));
+                (await users.AddClaimAsync(user, generation)).Succeeded.Should().BeTrue();
+                (await users.GetSecurityStampAsync(user)).Should().Be(originalStamp);
+                break;
+        }
+        tracked.SecurityStamp.Should().Be(originalStamp);
+
+        (await CookieAcceptedAsync(request, principal, issuedAt)).Should().BeFalse();
+    }
+
+    private sealed class IdentityReads : DbCommandInterceptor
+    {
+        internal SampleIdentityContext? Context { get; set; }
+        internal int Count { get; set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (ReferenceEquals(eventData.Context, Context)) Count++;
+            return new(result);
+        }
+    }
+
     [Theory]
     [DataInline(false, false, false)]
     [DataInline(true, false, false)]
@@ -67,17 +184,7 @@ public class MfaRevocationTests
         var issued = await SignInAsync(client, strictAtSignIn);
 
         using var peer = first.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
-        {
-            services.PostConfigure<SecurityStampValidatorOptions>(options => options.ValidationInterval = TimeSpan.FromMinutes(5));
-            if (strictOnPeer)
-                services.ConfigureApplicationCookie(options => options.Cookie.SameSite = Microsoft.AspNetCore.Http.SameSiteMode.Strict);
-            if (customPeerHandler)
-            {
-                services.PostConfigure<AuthenticationOptions>(options =>
-                    options.SchemeMap[IdentityConstants.ApplicationScheme].HandlerType = typeof(DerivedCookieHandler));
-                services.ConfigureApplicationCookie(options => options.Events.OnSigningIn = static _ => Task.CompletedTask);
-            }
-        }));
+            ConfigureRenewalPeer(services, strictOnPeer, customPeerHandler)));
         using var other = peer.CreateClient(new() { AllowAutoRedirect = false, HandleCookies = false, BaseAddress = client.BaseAddress! });
         ApplicationCookieName(peer.Services).Should().Be(name);
 
@@ -87,7 +194,18 @@ public class MfaRevocationTests
         clock.Advance(TimeSpan.FromHours(13));
         await RenewAsync(client, renewed, strictAtSignIn);
         if (customPeerHandler)
+        {
             await SignInAsync(other, strict: true);
+            // The replacement handler's renewed ticket can outlive the server-side session deadline.
+            clock.UtcNow = issuedAt.AddHours(24);
+            using var expired = new HttpRequestMessage(HttpMethod.Get, Get.Endpoint.User.Identity.ManagementController.GetInfo.RoutePattern!);
+            expired.Headers.Add(HeaderNames.Cookie, renewed);
+            using var response = await other.SendAsync(expired, cancellation);
+            response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            if (response.Headers.TryGetValues(HeaderNames.SetCookie, out var headers))
+                SetCookieHeaderValue.ParseList(headers.ToArray()).Should().NotContain(cookie =>
+                    cookie.Name.Value!.StartsWith(name, StringComparison.Ordinal) && !string.IsNullOrEmpty(cookie.Value.Value));
+        }
 
         static string ApplicationCookieName(IServiceProvider provider)
         {
@@ -128,6 +246,18 @@ public class MfaRevocationTests
             chunks.All(cookie => cookie.Expires == expectedExpiry).Should().BeTrue();
             return string.Join("; ", chunks.Select(cookie => $"{cookie.Name}={cookie.Value}"));
         }
+    }
+
+    private static void ConfigureRenewalPeer(IServiceCollection services, bool strictOnPeer, bool customPeerHandler)
+    {
+        services.PostConfigure<SecurityStampValidatorOptions>(options => options.ValidationInterval = TimeSpan.FromMinutes(5));
+        if (strictOnPeer)
+            services.ConfigureApplicationCookie(options => options.Cookie.SameSite = Microsoft.AspNetCore.Http.SameSiteMode.Strict);
+        if (!customPeerHandler) return;
+
+        services.PostConfigure<AuthenticationOptions>(options =>
+            options.SchemeMap[IdentityConstants.ApplicationScheme].HandlerType = typeof(DerivedCookieHandler));
+        services.ConfigureApplicationCookie(options => options.Events.OnSigningIn = static _ => Task.CompletedTask);
     }
 
     private sealed class DerivedCookieHandler(IOptionsMonitor<CookieAuthenticationOptions> options,
@@ -511,9 +641,16 @@ public class MfaRevocationTests
         return response.StatusCode;
     }
 
-    private static async Task<bool> CookieAcceptedAsync(IServiceProvider services, ClaimsPrincipal principal, DateTimeOffset issuedAt)
+    private static async Task<bool> CookieAcceptedAsync(IServiceProvider services, ClaimsPrincipal principal, DateTimeOffset issuedAt,
+        IdentityReads? reads = null)
     {
         using var scope = services.CreateScope();
+        if (reads != null) reads.Context = scope.ServiceProvider.GetRequiredService<SampleIdentityContext>();
+        return await CookieAcceptedAsync(scope, principal, issuedAt);
+    }
+
+    private static async Task<bool> CookieAcceptedAsync(IServiceScope scope, ClaimsPrincipal principal, DateTimeOffset issuedAt)
+    {
         var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
         var accessor = scope.ServiceProvider.GetRequiredService<IHttpContextAccessor>();
         var previous = accessor.HttpContext;

@@ -9,11 +9,16 @@ public static class MfaClaimPreservation
     private const string AuthenticationTime = AuthClaimTypes.AuthenticationTime;
 
     internal static ClaimsPrincipal CopyPrincipal(ClaimsPrincipal principal) =>
-        new(principal.Identities.Select(identity => identity.Clone()));
+        SingleIdentity(principal) is { } single
+            ? new ClaimsPrincipal(single.Clone())
+            : new ClaimsPrincipal(principal.Identities.Select(static identity => identity.Clone()));
 
     internal static bool CanPreserveDirectly(ClaimsPrincipal source, ClaimsPrincipal? target) =>
         target != null && SingleIdentity(source) is { } issued && SingleIdentity(target) is { } renewed &&
         !ReferenceEquals(issued, renewed) && HasPlainClaims(issued) && HasPlainClaims(renewed);
+
+    internal static bool HasPlainIdentity(ClaimsPrincipal principal) =>
+        SingleIdentity(principal) is { } identity && HasPlainClaims(identity);
 
     private static ClaimsIdentity? SingleIdentity(ClaimsPrincipal principal) =>
         principal.GetType() == typeof(ClaimsPrincipal) && principal.Identities is List<ClaimsIdentity> { Count: 1 } identities

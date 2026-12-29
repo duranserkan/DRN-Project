@@ -2,12 +2,14 @@ using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Test.Utils.Testing;
+using DRN.Test.Unit.Tests.Support;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.BearerToken;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 
@@ -258,6 +260,96 @@ public partial class ConfirmedEmailAuthenticationTests
         else
             await validate.Should().ThrowAsync<OptionsValidationException>()
                 .WithMessage("*ForwardAuthenticate*ForwardDefault*ForwardDefaultSelector*");
+    }
+
+    [Theory]
+    [DataInlineUnit("current", "current", true, 1)]
+    [DataInlineUnit("revoked", "current", false, 1)]
+    [DataInlineUnit("current", "revoked", false, 2)]
+    public async Task Claim_Only_Validator_Should_Retain_Issued_Evidence_Across_In_Place_Edits(
+        string issued, string replacement, bool accepted, int checks)
+    {
+        var user = new IdentityUser();
+        var store = Substitute.For<IUserEmailStore<IdentityUser>>();
+        store.FindByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        store.GetUserIdAsync(user, Arg.Any<CancellationToken>()).Returns(user.Id);
+        store.GetEmailConfirmedAsync(user, Arg.Any<CancellationToken>()).Returns(true);
+        var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<IdentityUser>>(store);
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddIdentityApiEndpoints<IdentityUser>();
+        services.AddScoped<IConfirmedEmailTicketValidator<IdentityUser>, IdentitySessionValidator<IdentityUser>>();
+        var validator = new GenerationValidator();
+        services.AddSingleton<IConfirmedEmailTicketValidator<IdentityUser>>(validator);
+        await using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        var scheme = new AuthenticationScheme(IdentityConstants.ApplicationScheme, null, typeof(CookieAuthenticationHandler));
+        var identity = new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id), new Claim("generation", issued)], scheme.Name);
+        var principal = new ClaimsPrincipal(identity);
+        var ticket = new AuthenticationTicket(principal, scheme.Name);
+        var cookie = IssuedCookie<IdentityUser>.Capture(new CookieValidatePrincipalContext(http, scheme, new CookieAuthenticationOptions(), ticket));
+        cookie.Original.Should().BeSameAs(principal);
+
+        identity.RemoveClaim(identity.FindFirst("generation")!);
+        identity.AddClaim(new Claim("generation", replacement));
+
+        (await cookie.ValidateAsync(http, principal)).Should().Be(accepted);
+        validator.Checks.Should().Be(checks);
+        await store.Received(1).FindByIdAsync(user.Id, Arg.Any<CancellationToken>());
+    }
+
+    private sealed class GenerationValidator() : ClaimValueTicketValidator<IdentityUser>("generation")
+    {
+        internal int Checks { get; private set; }
+
+        protected override Task<bool> IsValueCurrentAsync(IdentityUser user, string? value)
+        {
+            Checks++;
+            return Task.FromResult(value != "revoked");
+        }
+    }
+
+    [Theory]
+    [DataInlineUnit("unrelated", true)]
+    [DataInlineUnit("unrelated", false)]
+    [DataInlineUnit("issued", true)]
+    public async Task Rejected_Sliding_Cookie_Should_Only_Audit_A_Matching_Account(string returnedId, bool confirmed)
+    {
+        var account = new IdentityUser { Id = returnedId };
+        var store = Substitute.For<IUserEmailStore<IdentityUser>>();
+        store.GetUserIdAsync(account, Arg.Any<CancellationToken>()).Returns(account.Id);
+        store.GetEmailConfirmedAsync(account, Arg.Any<CancellationToken>()).Returns(confirmed);
+        var logger = new RecordingLogger<UserManager<IdentityUser>>();
+        var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<IdentityUser>>(store);
+        services.AddSingleton<ILogger<UserManager<IdentityUser>>>(logger);
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddIdentityApiEndpoints<IdentityUser>();
+        services.AddSingleton(Substitute.For<ISecurityStampValidator>());
+        services.AddConfirmedEmailAuthentication<IdentityUser>();
+        services.AddDrnIdentityMfaPolicies();
+        services.AddScoped<IConfirmedEmailTicketValidator<IdentityUser>, IdentitySessionValidator<IdentityUser>>();
+        services.AddSingleton<IConfirmedEmailTicketValidator<IdentityUser>>(new LookupValidator(account));
+        await using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var (http, response) = CreateStartableCookieRequest(scope.ServiceProvider, "issued", TimeSpan.FromMinutes(6));
+
+        (await http.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Succeeded.Should().BeFalse();
+        await response.StartAsync();
+
+        await store.DidNotReceive().FindByIdAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        logger.ByEvent(HostingLogEvents.IdentityRevocation).Should().ContainSingle().Which.Property("UserId")
+            .Should().Be(returnedId == "issued" ? "issued" : "unknown");
+        AssertApplicationCookieDeleted(http);
+    }
+
+    private sealed class LookupValidator(IdentityUser account) : CookieUserTicketValidator<IdentityUser>("generation")
+    {
+        protected internal override ValueTask<CookieUserCheck<IdentityUser>?> CheckCookieUserAsync(UserManager<IdentityUser> users,
+            string userId, string? value, CancellationToken cancellationToken) =>
+            ValueTask.FromResult<CookieUserCheck<IdentityUser>?>(new CookieUserCheck<IdentityUser>(account, account.Id != userId));
+
+        protected override Task<bool> IsValueCurrentAsync(IdentityUser user, string? value) =>
+            throw new InvalidOperationException("The combined lookup already checked this claim.");
     }
 
     [Fact]

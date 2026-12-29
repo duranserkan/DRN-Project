@@ -93,16 +93,7 @@ public partial class LoginPageTests
                     return Task.CompletedTask;
                 };
             });
-            services.Configure<CookiePolicyOptions>(policy => policy.OnAppendCookie = append =>
-            {
-                if (append.CookieName != name) return;
-                if (tightenOnAppend) append.CookieOptions.SameSite = Microsoft.AspNetCore.Http.SameSiteMode.Strict;
-                append.Context.Response.Cookies.Append("nested", "test", new()
-                {
-                    IsEssential = true, SameSite = Microsoft.AspNetCore.Http.SameSiteMode.None
-                });
-                append.Context.Response.Cookies.Append("optional", "test");
-            });
+            services.Configure<CookiePolicyOptions>(policy => ConfigureNestedCookies(policy, name, tightenOnAppend));
         }));
         await context.ContainerContext.BindExternalDependenciesAsync();
         using var client = application.CreateClient(new() { AllowAutoRedirect = false, BaseAddress = new Uri("https://localhost") });
@@ -137,7 +128,7 @@ public partial class LoginPageTests
         var temp = application.Services.GetRequiredService<IOptions<Microsoft.AspNetCore.Mvc.CookieTempDataProviderOptions>>().Value;
         headers.Any(cookie => cookie.Name.Value == temp.Cookie.Name && cookie.HttpOnly && cookie.SameSite == SameSiteMode.Strict)
             .Should().BeTrue();
-        headers.Any(cookie => cookie.Name.Value == "nested" && cookie.SameSite == SameSiteMode.Strict).Should().BeTrue();
+        headers.Any(cookie => cookie.Name.Value == "nested" && cookie.Secure && cookie.SameSite == SameSiteMode.Strict).Should().BeTrue();
         headers.Any(cookie => cookie.Name.Value == "optional").Should().BeFalse();
         var expected = strict || tightenOnAppend ? SameSiteMode.Strict : SameSiteMode.Lax;
         var chunks = headers.Where(cookie => cookie.Name.Value!.StartsWith(name, StringComparison.Ordinal) &&
@@ -156,6 +147,20 @@ public partial class LoginPageTests
 
         static IList<SetCookieHeaderValue> Headers(HttpResponseMessage response) =>
             SetCookieHeaderValue.ParseList(response.Headers.GetValues(HeaderNames.SetCookie).ToArray());
+    }
+
+    private static void ConfigureNestedCookies(CookiePolicyOptions policy, string name, bool tightenOnAppend)
+    {
+        policy.OnAppendCookie = append =>
+        {
+            if (append.CookieName != name) return;
+            if (tightenOnAppend) append.CookieOptions.SameSite = Microsoft.AspNetCore.Http.SameSiteMode.Strict;
+            append.Context.Response.Cookies.Append("nested", "test", new()
+            {
+                IsEssential = true, SameSite = Microsoft.AspNetCore.Http.SameSiteMode.None, Secure = true
+            });
+            append.Context.Response.Cookies.Append("optional", "test", new() { Secure = true });
+        };
     }
 
     [Theory]

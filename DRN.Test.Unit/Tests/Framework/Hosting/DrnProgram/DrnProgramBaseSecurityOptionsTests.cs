@@ -173,8 +173,9 @@ public class DrnProgramBaseSecurityOptionsTests
         pipeline.Run(http =>
         {
             foreach (var mode in new[] { SameSiteMode.Unspecified, SameSiteMode.None, SameSiteMode.Lax })
-                http.Response.Cookies.Append(mode.ToString(), "test", new CookieOptions { IsEssential = true, SameSite = mode });
-            http.Response.Cookies.Append("optional", "test");
+                http.Response.Cookies.Append(mode.ToString(), "test",
+                    new CookieOptions { IsEssential = true, SameSite = mode, Secure = true });
+            http.Response.Cookies.Append("optional", "test", new CookieOptions { Secure = true });
             http.Response.Cookies.Delete("expired", new CookieOptions { SameSite = SameSiteMode.Lax });
             return Task.CompletedTask;
         });
@@ -183,8 +184,8 @@ public class DrnProgramBaseSecurityOptionsTests
         await pipeline.Build()(request);
         var emitted = request.Response.GetTypedHeaders().SetCookie;
         emitted.Select(cookie => cookie.Name.Value).Should().Equal("Unspecified", "None", "Lax", "expired");
-        emitted.All(cookie => cookie.SameSite == HeaderSameSite.Strict && cookie.Secure == !isDevelopment)
-            .Should().BeTrue();
+        emitted.All(cookie => cookie.SameSite == HeaderSameSite.Strict).Should().BeTrue();
+        emitted.Select(cookie => cookie.Secure).Should().Equal(true, true, true, !isDevelopment);
     }
 
     [Theory]

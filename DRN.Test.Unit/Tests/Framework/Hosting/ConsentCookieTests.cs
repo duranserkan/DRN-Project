@@ -27,8 +27,12 @@ public class ConsentCookieTests
     [Theory]
     [DataInlineUnit("""{"AnalyticsConsent":true}""", true, null)]
     [DataInlineUnit("""{"MarketingConsent":false}""", null, false)]
+    [DataInlineUnit("""{"AnalyticsConsent":true,"MarketingConsent":true}""", true, true)]
+    [DataInlineUnit("""{"AnalyticsConsent":false,"MarketingConsent":false}""", false, false)]
+    [DataInlineUnit("""{"AnalyticsConsent":true,"MarketingConsent":false}""", true, false)]
     [DataInlineUnit("""{"AnalyticsConsent":false,"MarketingConsent":true}""", false, true)]
-    public void Partial_Preferences_Should_Preserve_The_Submitted_Categories(string json, bool? analytics, bool? marketing)
+    [DataInlineUnit("""{"MarketingConsent":true,"AnalyticsConsent":true}""", true, true)]
+    public void Preferences_Should_Preserve_The_Submitted_Json_And_Categories(string json, bool? analytics, bool? marketing)
     {
         var consent = new ConsentCookie("Preferences", Base64Url.EncodeToString(Encoding.UTF8.GetBytes(json)));
 

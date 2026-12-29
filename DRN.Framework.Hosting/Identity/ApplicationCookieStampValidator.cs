@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using DRN.Framework.Hosting.Auth;
@@ -23,17 +22,14 @@ internal sealed class IdentityApplicationCookieHandler(IOptionsMonitor<CookieAut
         var result = await base.HandleAuthenticateAsync();
         // Sliding and stamp refresh bypass SigningIn. FinishResponseAsync uses this expiry for both store and browser.
         if (result.Succeeded && Events is IdentityApplicationCookieEvents { EnforceFixedMfaDeadline: true } events &&
-            result.Properties is { } properties && RefreshExpiry(this) is { } expiry)
+            result.Properties is { } properties && CookieHandlerAccess.GetRefreshExpiry(this) != null)
         {
             var deadline = events.SessionDeadline(IdentityApplicationCookieEvents.RecordSessionStart(properties, TimeProvider));
-            if (expiry > deadline) RefreshExpiry(this) = deadline;
+            CookieHandlerAccess.LimitRefreshExpiry(this, deadline);
             _renewStrict = IdentityApplicationCookieEvents.RequiresStrictCookie(properties);
         }
         return result;
     }
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_refreshExpiresUtc")]
-    private static extern ref DateTimeOffset? RefreshExpiry(CookieAuthenticationHandler handler);
 
     protected override async Task HandleSignInAsync(ClaimsPrincipal user, AuthenticationProperties? properties)
     {
@@ -54,7 +50,7 @@ internal sealed class IdentityApplicationCookieHandler(IOptionsMonitor<CookieAut
     {
         // The stock handler can schedule a slide before validation rejects the ticket or throws.
         if (_renewStrict == null && Events is IdentityApplicationCookieEvents { EnforceFixedMfaDeadline: true }) return;
-        if (Options.CookieManager is not RenewalCookieManager || RefreshExpiry(this) == null)
+        if (Options.CookieManager is not RenewalCookieManager || CookieHandlerAccess.GetRefreshExpiry(this) == null)
         {
             await base.FinishResponseAsync();
             return;
@@ -117,12 +113,7 @@ internal sealed class IdentityApplicationCookieHandler(IOptionsMonitor<CookieAut
         {
             // The handler rebuilds these per-write options from the scheme after ticket validation.
             var handler = context.Features.Get<IdentityApplicationCookieHandler>();
-            if (handler != null)
-            {
-                if (handler._renewStrict == true) options.SameSite = SameSiteMode.Strict;
-                if (options.MaxAge is { } age && RefreshExpiry(handler) is { } expiry && age > expiry - handler.TimeProvider.GetUtcNow())
-                    options.MaxAge = null;
-            }
+            if (handler != null) ApplyRenewalRestrictions(handler, options);
             if (AllowLax is { } allowed && options.SameSite == SameSiteMode.Lax)
             {
                 var activeManager = handler?.Options.CookieManager ?? context.Features.Get<RenewalCookieManager>();
@@ -143,6 +134,13 @@ internal sealed class IdentityApplicationCookieHandler(IOptionsMonitor<CookieAut
                 if (previous == null) items.Remove(ApplicationWrite);
                 else items[ApplicationWrite] = previous;
             }
+        }
+
+        private static void ApplyRenewalRestrictions(IdentityApplicationCookieHandler handler, CookieOptions options)
+        {
+            if (handler._renewStrict == true) options.SameSite = SameSiteMode.Strict;
+            if (options.MaxAge is { } age && CookieHandlerAccess.GetRefreshExpiry(handler) is { } expiry && age > expiry - handler.TimeProvider.GetUtcNow())
+                options.MaxAge = null;
         }
     }
 

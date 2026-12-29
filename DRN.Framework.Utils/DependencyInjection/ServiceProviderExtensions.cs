@@ -95,6 +95,23 @@ public static class ServiceProviderExtensions
             .Where(attribute => ignore?.Invoke(attribute) != true && attribute is not HostedServiceAttribute)
             .ToArray();
         var attributeSpecifiedModules = containers.SelectMany(container => container.AttributeSpecifiedModules).ToArray();
+        ValidateRegistrations(serviceProvider, lifetimeAttributes, descriptors);
+
+        foreach (var module in attributeSpecifiedModules)
+        {
+            foreach (var descriptor in module.ServiceDescriptors)
+            {
+                var service = descriptor.IsKeyedService
+                    ? serviceProvider.GetRequiredKeyedService(descriptor.ServiceType, descriptor.ServiceKey)
+                    : serviceProvider.GetRequiredService(descriptor.ServiceType);
+                await module.ModuleAttribute.PostStartupValidationAsync(service, serviceProvider, scopedLog);
+            }
+        }
+    }
+
+    private static void ValidateRegistrations(IServiceProvider serviceProvider, LifetimeAttribute[] lifetimeAttributes,
+        ServiceDescriptor[]? descriptors)
+    {
         var multiRegistrationGroups = lifetimeAttributes
             .Where(attribute => attribute.Mode is RegistrationMode.Add or RegistrationMode.Replace)
             .Select(attribute => new ServiceRegistration(attribute.ServiceType, attribute.Key))
@@ -116,17 +133,6 @@ public static class ServiceProviderExtensions
                 registration.ValidateImplementations(serviceProvider, descriptors);
             else
                 registration.ResolveRequired(serviceProvider);
-        }
-
-        foreach (var module in attributeSpecifiedModules)
-        {
-            foreach (var descriptor in module.ServiceDescriptors)
-            {
-                var service = descriptor.IsKeyedService
-                    ? serviceProvider.GetRequiredKeyedService(descriptor.ServiceType, descriptor.ServiceKey)
-                    : serviceProvider.GetRequiredService(descriptor.ServiceType);
-                await module.ModuleAttribute.PostStartupValidationAsync(service, serviceProvider, scopedLog);
-            }
         }
     }
 
