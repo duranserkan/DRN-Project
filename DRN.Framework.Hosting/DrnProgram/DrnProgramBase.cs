@@ -105,8 +105,6 @@ public interface IDrnProgram
     static abstract Task Main(string[] args);
 }
 
-//todo: review page for and endpoint for
-//todo: unify startup, middleware and endpoint reports
 //todo: add support for minimal apis (MapMinimalEndpoints, HttpJsonOptions, DrnEndpointSource discovery)
 /// <summary>
 /// Derive from this class to compose an application's services, security policies, and request pipeline
@@ -133,6 +131,7 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
     where TProgram : DrnProgramBase<TProgram>, IDrnProgram, new()
 {
     public const string NlogConfigSectionName = "NLog";
+    private StartupRecorder? _startup;
 
     // Keep virtual hooks here as the application contract; internal configurators own their default implementations.
     /// <summary>
@@ -199,7 +198,6 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
             var lifetime = application.Services.GetRequiredService<IHostApplicationLifetime>();
             ApplicationLifetime.ShutdownAction = lifetime.StopApplication;
 
-            //todo create startup report for dev environment
             await application.StartAsync();
             await application.WaitForShutdownAsync();
             scopedLog.AddToActions("Application Shutdown Gracefully");
@@ -242,13 +240,19 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
         Action<WebApplicationBuilder>? configureBuilder)
     {
         InitializeGenerationTime(appSettings.Configuration);
+        var startup = appSettings.IsDevelopmentEnvironment ? new StartupRecorder() : null;
         var actions = GetApplicationAssembly().CreateSubType<DrnProgramActions>();
         var setup = await CreateApplicationBuilder(args, appSettings, scopeLog, configureBuilder);
         var (program, applicationBuilder) = setup;
+        startup?.CompleteStage(nameof(CreateApplicationBuilder));
         WebApplication application;
         try
         {
-            await (actions?.ApplicationBuilderCreatedAsync(program, applicationBuilder, appSettings, scopeLog) ?? Task.CompletedTask);
+            if (actions != null)
+            {
+                await actions.ApplicationBuilderCreatedAsync(program, applicationBuilder, appSettings, scopeLog);
+                startup?.CompleteStage(nameof(DrnProgramActions.ApplicationBuilderCreatedAsync));
+            }
             application = applicationBuilder.Build();
         }
         catch
@@ -258,25 +262,48 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
         }
         try
         {
+            program._startup = startup;
+            startup?.CompleteStage(nameof(applicationBuilder.Build));
+            startup?.Attach(application);
             program.ConfigureApplication(application, appSettings);
-            await (actions?.ApplicationBuiltAsync(program, application, appSettings, scopeLog) ?? Task.CompletedTask);
-
-            var requestPipelineSummary = application.GetRequestPipelineSummary();
-            if (appSettings.IsDevelopmentEnvironment)
-                scopeLog.Add(nameof(RequestPipelineSummary), requestPipelineSummary);
+            startup?.CompleteStage(nameof(ConfigureApplication));
+            if (actions != null)
+            {
+                await actions.ApplicationBuiltAsync(program, application, appSettings, scopeLog);
+                startup?.CompleteStage(nameof(DrnProgramActions.ApplicationBuiltAsync));
+            }
 
             program.ValidateEndpoints(application, appSettings);
+            startup?.CompleteStage(nameof(ValidateEndpoints));
             await program.ValidateServicesAsync(application, scopeLog);
+            startup?.CompleteStage(nameof(ValidateServicesAsync));
             foreach (var check in application.Services.GetServices<IDrnStartupCheck>())
+            {
                 await check.ValidateAsync(application.Lifetime.ApplicationStopping);
-            await (actions?.ApplicationValidatedAsync(program, application, appSettings, scopeLog) ?? Task.CompletedTask);
+                startup?.CompleteCheck(check);
+            }
+            startup?.CompleteStage(nameof(IDrnStartupCheck));
+            if (actions != null)
+            {
+                await actions.ApplicationValidatedAsync(program, application, appSettings, scopeLog);
+                startup?.CompleteStage(nameof(DrnProgramActions.ApplicationValidatedAsync));
+            }
+
+            if (startup != null)
+                ApplicationStartupReport.TryCapture<TProgram>(application, appSettings, scopeLog, startup);
 
             return application;
         }
         catch
         {
+            if (startup != null)
+                ApplicationStartupReport.TryLogFailedPipeline(application, scopeLog, startup);
             await DisposeFailedApplicationAsync(application, setup.InitialContentRootProvider).ConfigureAwait(false);
             throw;
+        }
+        finally
+        {
+            program._startup = null;
         }
     }
 
@@ -478,7 +505,7 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
             MapEndpoints = MapApplicationEndpoints,
             CreatePostAuthRateLimiterOptions = CreatePostAuthRateLimiterOptions
         };
-        pipeline.Configure(application, appSettings);
+        pipeline.Configure(application, appSettings, _startup);
     }
 
     /// <summary>
@@ -903,7 +930,10 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
         var pages = DrnPageConfigurator.ResolvePages(application.Services, endpoints);
         EndpointCatalog<TProgram>.SetEndpointDataSource(helper, ConfigureEndpointCollection());
         if (application.Services.GetService<IEndpointAccessor>() is EndpointAccessor accessor)
+        {
             accessor.Bind(endpoints, EndpointCatalog<TProgram>.ApiEndpoints, pages);
+            if (_startup != null) _startup.ValidatedEndpoints = accessor;
+        }
     }
 
     /// <summary>

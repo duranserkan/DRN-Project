@@ -1,3 +1,6 @@
+using DRN.Framework.Hosting.Areas.Developer.Pages;
+using DRN.Framework.Hosting.DrnProgram;
+using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler.Utils;
 using DRN.Test.Utils.Hosting;
@@ -29,6 +32,8 @@ public class ExceptionPageContentProviderTests
             .CreateErrorContentResult(http, exception, model);
 
         result.ContentType.Should().Be("text/html; charset=utf-8");
+        result.Content.Should().NotContain("startuppage").And.NotContain("CaptureRoutedQueryAsync")
+            .And.NotContain("Frontend dependencies");
         var label = compilation ? "Show compilation source" : "Show exception details";
         result.Content.Should().Contain("<details class=\"rawExceptionBlock\">").And.Contain($"<summary>{label}</summary>");
         result.Content.Should().Contain($"href=\"{pathBase}/_content/DRN.Framework.Hosting/css/error-page.css\"")
@@ -45,6 +50,41 @@ public class ExceptionPageContentProviderTests
             result.Content.Should().MatchRegex(
                 """<script\b(?=[^>]*\bid="exception-log-data")(?=[^>]*\btype="application/json")[^>]*\bNonce="error-page-test-nonce"[^>]*>""");
         }
+    }
+
+    [Theory]
+    [DataInline(false)]
+    [DataInline(true)]
+    public async Task Startup_Preview_Should_Encode_Host_Data_And_Explain_Missing_Sections(DrnTestContext context, bool available)
+    {
+        var application = await context.ApplicationContext.CreateApplicationAndBindDependenciesAsync<ForwardedHeadersTestProgram>();
+        using var scope = application.Services.CreateScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        var provider = new ApplicationStartupReportProvider();
+        if (available)
+            provider.Report = new ApplicationStartupReport("Host<probe>", "Development", TimeSpan.Zero, true, false, [],
+                new RequestPipelineSummary([], []) { StartupFiltersAvailable = false, MiddlewaresAvailable = false },
+                new ApplicationDependencySummary(true, [new ApplicationDependency("<library>", "1&2", "project")]),
+                new ApplicationEndpointSummary(false, [], [], []));
+        var page = new RuntimeExceptionPage
+        {
+            Startup = provider,
+            ErrorModel = await scope.ServiceProvider.GetRequiredService<IExceptionUtils>()
+                .CreateErrorPageModelAsync(http, new InvalidOperationException("preview"))
+        };
+
+        var html = await scope.ServiceProvider.GetRequiredService<IPageUtils>()
+            .RenderPageAsync(ExceptionPageAccessor.RuntimeExceptionPagePath, page, http);
+
+        html.Should().Contain("id=\"startuppage\"");
+        if (available)
+            html.Should().Contain("Host&lt;probe&gt;").And.Contain("&lt;library&gt;").And.Contain("1&amp;2")
+                .And.NotContain("<library>").And.Contain("Startup filters are unavailable.")
+                .And.Contain("Middleware registrations are unavailable.").And.Contain("Validated routes and typed labels are unavailable.")
+                .And.Contain("Projects (1)").And.Contain("Framework declarations are unavailable.")
+                .And.Contain("Frontend dependencies are unavailable.");
+        else
+            html.Should().Contain("The startup report is unavailable for this host.");
     }
 
     private sealed class TestCompilationException : Exception, ICompilationException

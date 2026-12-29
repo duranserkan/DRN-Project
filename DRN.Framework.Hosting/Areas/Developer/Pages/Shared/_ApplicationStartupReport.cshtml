@@ -1,0 +1,192 @@
+@using DRN.Framework.Hosting.DrnProgram
+@model ApplicationStartupReport
+@{
+    var pipeline = Model.Pipeline;
+    var endpoints = Model.Endpoints;
+    var dependencies = Model.Dependencies;
+
+    void RenderGroup(ApplicationDependencyGroup group, string title)
+    {
+        <details>
+            <summary>@title (@group.Libraries.Count)</summary>
+            <table>
+                <thead><tr><th scope="col">Name</th><th scope="col">Version</th></tr></thead>
+                <tbody>
+                @foreach (var library in group.Libraries)
+                {
+                    <tr><td>@library.Name</td><td>@library.Version</td></tr>
+                }
+                </tbody>
+            </table>
+        </details>
+    }
+}
+
+<h2>@Model.ApplicationName (@Model.EnvironmentName)</h2>
+<p>Application creation took <strong>@Model.CreationDuration.TotalMilliseconds.ToString("N2") ms</strong> through validation.
+    This snapshot excludes server start and later changes.</p>
+<p>Temporary application <strong>@Model.TemporaryApplication</strong> &middot; Skip validation <strong>@Model.SkipValidation</strong></p>
+
+<details open>
+    <summary>Creation stages and startup checks (@Model.StartupChecks.Count checks)</summary>
+    <table>
+        <thead><tr><th scope="col">Stage</th><th scope="col">Time (ms)</th></tr></thead>
+        <tbody>
+        @foreach (var stage in Model.Stages)
+        {
+            <tr><td>@stage.Stage</td><td>@stage.Duration.TotalMilliseconds.ToString("N2")</td></tr>
+        }
+        </tbody>
+    </table>
+    @if (Model.StartupChecks.Count > 0)
+    {
+        <h3>Completed startup checks</h3>
+        <ol>
+            @foreach (var check in Model.StartupChecks)
+            {
+                <li>@check</li>
+            }
+        </ol>
+    }
+</details>
+
+@if (pipeline.StartupFiltersAvailable)
+{
+    <details>
+        <summary>Startup filters (@pipeline.StartupFilters.Count)</summary>
+        <ol>
+            @foreach (var filter in pipeline.StartupFilters)
+            {
+                <li>@filter</li>
+            }
+        </ol>
+    </details>
+}
+else
+{
+    <p>Startup filters are unavailable.</p>
+}
+@if (pipeline.MiddlewaresAvailable)
+{
+    <details>
+        <summary>Middleware (@pipeline.MiddlewareDetails.Count)</summary>
+        <table>
+            <thead><tr><th scope="col">Order</th><th scope="col">Stage</th><th scope="col">Registration</th></tr></thead>
+            <tbody>
+            @foreach (var item in pipeline.MiddlewareDetails)
+            {
+                <tr><td>@item.Order</td><td>@item.Stage</td><td>@item.Name</td></tr>
+            }
+            </tbody>
+        </table>
+    </details>
+}
+else
+{
+    <p>Middleware registrations are unavailable.</p>
+}
+
+@if (endpoints.IsAvailable)
+{
+    <details>
+        <summary>Route selectors (@endpoints.Routes.Count)</summary>
+        <table>
+            <thead><tr><th scope="col">Pattern and methods</th><th scope="col">Target and names</th><th scope="col">Order</th></tr></thead>
+            <tbody>
+            @foreach (var route in endpoints.Routes)
+            {
+                <tr>
+                    <td>
+                        <code>@(route.Pattern ?? "Pattern unavailable")</code>
+                        <div>@(route.HttpMethods.Count == 0 ? "Any method" : string.Join(", ", route.HttpMethods))</div>
+                        @if (route.SuppressMatching) { <div>Matching suppressed</div> }
+                        @if (route.SuppressLinkGeneration) { <div>Link generation suppressed</div> }
+                    </td>
+                    <td>
+                        @if (route.Area != null) { <div>Area <strong>@route.Area</strong></div> }
+                        @if (route.Page != null) { <div>Page <strong>@route.Page</strong></div> }
+                        @if (route.ControllerAction != null) { <div>Action <strong>@route.ControllerAction</strong></div> }
+                        @if (route.RouteName != null) { <div>Route <strong>@route.RouteName</strong></div> }
+                        @if (route.EndpointName != null) { <div>Endpoint <strong>@route.EndpointName</strong></div> }
+                    </td>
+                    <td>@route.Order</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </details>
+    <details>
+        <summary>PageFor identities and shortcuts (@endpoints.PageFor.Count)</summary>
+        <ul>
+            @foreach (var identity in endpoints.PageFor)
+            {
+                <li>@identity</li>
+            }
+        </ul>
+    </details>
+    <details>
+        <summary>EndpointFor action labels (@endpoints.EndpointFor.Count)</summary>
+        <ul>
+            @foreach (var action in endpoints.EndpointFor)
+            {
+                <li>@action</li>
+            }
+        </ul>
+    </details>
+}
+else
+{
+    <p>Validated routes and typed labels are unavailable.</p>
+}
+
+<h2>.NET dependencies</h2>
+@if (dependencies.Frameworks is { } frameworks)
+{
+    RenderGroup(frameworks, "Declared frameworks");
+}
+else
+{
+    <p>Framework declarations are unavailable.</p>
+}
+@if (dependencies.IsAvailable)
+{
+    foreach (var group in dependencies.LibraryGroups)
+    {
+        RenderGroup(group, group.Kind switch
+        {
+            "package" => "Packages",
+            "project" => "Projects",
+            "referenceassembly" => "Reference assemblies",
+            _ => group.Kind
+        });
+    }
+}
+else
+{
+    <p>The .NET dependency manifest is unavailable.</p>
+}
+
+<h2>Frontend dependencies</h2>
+@if (dependencies.Frontend is { Count: > 0 } frontend)
+{
+    <p>Locked npm versions include optional packages. The browser bundle may use only a subset.</p>
+    foreach (var group in frontend)
+    {
+        RenderGroup(group, group.Kind switch
+        {
+            "npm" => "Direct packages",
+            "npm-dev" => "Direct development tools",
+            "npm-transitive" => "Transitive packages",
+            "npm-dev-transitive" => "Transitive development packages",
+            _ => group.Kind
+        });
+    }
+}
+else if (dependencies.Frontend == null)
+{
+    <p>Frontend dependencies are unavailable. Check the host's package.json and package-lock.json.</p>
+}
+else
+{
+    <p>The npm lockfile contains no packages.</p>
+}

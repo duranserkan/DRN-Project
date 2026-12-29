@@ -1,3 +1,4 @@
+using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Utils.Logging;
 using DRN.Test.Utils.Hosting;
 using Microsoft.AspNetCore.Builder;
@@ -22,7 +23,12 @@ public class DrnProgramActionsTests
         });
         var log = Substitute.For<IScopedLog>();
         var probe = new ProgramActionsProbe();
-        var create = ProgramActionsTestProgram.CreateApplicationAsync(Arguments, settings, log, probe.ConfigureBuilder);
+        var check = Substitute.For<IDrnStartupCheck>();
+        var create = ProgramActionsTestProgram.CreateApplicationAsync(Arguments, settings, log, builder =>
+        {
+            probe.ConfigureBuilder(builder);
+            builder.Services.AddSingleton(check);
+        });
         string[][] pendingEvents =
         [
             ["builder:configured", "hook:0:start"],
@@ -38,7 +44,15 @@ public class DrnProgramActionsTests
                 await probe.Gates[hook].Entered.Task.WaitAsync(Timeout);
                 create.IsCompleted.Should().BeFalse();
                 probe.Events.Should().Equal(pendingEvents[hook]);
-                if (hook == 0) probe.Application.Should().BeNull();
+                if (hook == 0)
+                    probe.Application.Should().BeNull();
+                else
+                {
+                    var pending = probe.Application!;
+                    pending.GetApplicationStartupReport().Should().BeNull();
+                    // The hook is paused at its gate. Register the same delegate in both phases.
+                    pending.Use(static next => next);
+                }
                 probe.Gates[hook].Release.SetResult();
             }
 
@@ -51,6 +65,26 @@ public class DrnProgramActionsTests
                 && ReferenceEquals(a.Settings, settings) && ReferenceEquals(a.Log, log));
             probe.ActionInstances.Should().HaveCount(3).And.OnlyContain(a => ReferenceEquals(a, probe.ActionInstances[0]));
             probe.ValidationResolutions.Should().Be(skipValidation ? 0 : 1);
+            var report = application.GetApplicationStartupReport();
+            report.Should().NotBeNull();
+            report!.ApplicationName.Should().Be(typeof(ProgramActionsTestProgram).GetAssemblyName());
+            report.EnvironmentName.Should().Be("Development");
+            report.CreationDuration.Should().BeGreaterThan(TimeSpan.Zero);
+            report.Stages.Select(stage => stage.Stage).Should().Equal(
+                "CreateApplicationBuilder", nameof(DrnProgramActions.ApplicationBuilderCreatedAsync), "Build",
+                "ConfigureApplication", nameof(DrnProgramActions.ApplicationBuiltAsync), "ValidateEndpoints",
+                "ValidateServicesAsync", nameof(IDrnStartupCheck), nameof(DrnProgramActions.ApplicationValidatedAsync));
+            report.Stages.Should().OnlyContain(stage => stage.Duration >= TimeSpan.Zero);
+            var elapsedTicks = report.Stages.Sum(stage => stage.Duration.Ticks);
+            Math.Abs(elapsedTicks - report.CreationDuration.Ticks).Should().BeLessThanOrEqualTo(report.Stages.Count);
+            report.TemporaryApplication.Should().Be(temporary);
+            report.SkipValidation.Should().Be(skipValidation);
+            report.StartupChecks.Should().Equal(check.GetType().FullName!);
+            report.Pipeline.MiddlewareDetails.Select(item => item.Stage).Should().Equal(
+                nameof(DrnProgramActions.ApplicationBuiltAsync), nameof(DrnProgramActions.ApplicationValidatedAsync));
+            report.Endpoints.IsAvailable.Should().BeFalse();
+            log.Received(1).Add(nameof(RequestPipelineSummary), Arg.Any<object>());
+            log.Received(1).Add(nameof(ApplicationStartupReport), Arg.Any<object>());
         }
         finally
         {
@@ -66,7 +100,11 @@ public class DrnProgramActionsTests
     {
         using var settings = SettingsProvider.Development();
         var probe = new ProgramActionsProbe { FailingHook = hook };
-        var create = ProgramActionsTestProgram.CreateApplicationAsync(Arguments, settings, Substitute.For<IScopedLog>(), probe.ConfigureBuilder);
+        var log = Substitute.For<IScopedLog>();
+        if (hook == 2)
+            log.When(sink => sink.Add(nameof(RequestPipelineSummary), Arg.Any<object>()))
+                .Do(_ => throw new InvalidOperationException("Failed diagnostic write"));
+        var create = ProgramActionsTestProgram.CreateApplicationAsync(Arguments, settings, log, probe.ConfigureBuilder);
 
         try
         {
@@ -84,6 +122,8 @@ public class DrnProgramActionsTests
             probe.Events.Last().Should().Be($"hook:{hook}:start");
             probe.ValidationResolutions.Should().Be(hook == 2 ? 1 : 0);
             if (hook == 0) probe.Application.Should().BeNull();
+            else log.Received(1).Add(nameof(RequestPipelineSummary), Arg.Any<object>());
+            log.DidNotReceive().Add(nameof(ApplicationStartupReport), Arg.Any<object>());
         }
         finally
         {

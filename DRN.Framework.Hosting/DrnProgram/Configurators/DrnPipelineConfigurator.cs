@@ -21,15 +21,22 @@ internal sealed class DrnPipelineConfigurator
     internal required Action<WebApplication, IAppSettings> MapEndpoints { get; init; }
     internal required Func<IServiceProvider, IAppSettings, RateLimiterOptions> CreatePostAuthRateLimiterOptions { get; init; }
 
-    internal void Configure(WebApplication application, IAppSettings appSettings)
+    internal void Configure(WebApplication application, IAppSettings appSettings, StartupRecorder? startup = null)
     {
+        // An override can add middleware before calling base.ConfigureApplication.
+        startup?.RecordMiddlewareStage("ConfigureApplication");
         PipelineStart(application, appSettings);
+        startup?.RecordMiddlewareStage("ConfigureApplicationPipelineStart");
 
         PreScopeStart(application, appSettings);
+        startup?.RecordMiddlewareStage("ConfigureApplicationPreScopeStart");
         application.UseMiddleware<HttpScopeMiddleware>();
+        startup?.RecordMiddlewareStage("ScopeStart");
         PostScopeStart(application, appSettings);
+        startup?.RecordMiddlewareStage("ConfigureApplicationPostScopeStart");
 
         application.UseStatusCodePages(DrnStatusCodePages.HandleAsync);
+        startup?.RecordMiddlewareStage("StatusCodePages");
 
         application.UseRouting();
         application.Use((HttpContext context, RequestDelegate next) =>
@@ -37,22 +44,35 @@ internal sealed class DrnPipelineConfigurator
             RequestBufferingState.TryEnableBuffering(context, appSettings.Features);
             return HttpScopeMiddleware.CaptureRoutedQueryAsync(context, next);
         });
+        startup?.RecordMiddlewareStage("Routing", nameof(HttpScopeMiddleware.CaptureRoutedQueryAsync));
 
         if (!appSettings.Features.RateLimit.Disabled)
+        {
             application.UseMiddleware<PreAuthRateLimitingMiddleware>();
+            startup?.RecordMiddlewareStage("PreAuthRateLimiting");
+        }
 
         PreAuthentication(application, appSettings);
+        startup?.RecordMiddlewareStage("ConfigureApplicationPreAuthentication");
         application.UseAuthentication();
         application.UseMiddleware<ScopedUserMiddleware>();
+        startup?.RecordMiddlewareStage("Authentication");
 
         if (!appSettings.Features.RateLimit.Disabled)
+        {
             application.UseRateLimiter(CreatePostAuthRateLimiterOptions(application.Services, appSettings));
+            startup?.RecordMiddlewareStage("PostAuthRateLimiting");
+        }
 
         PostAuthentication(application, appSettings);
+        startup?.RecordMiddlewareStage("ConfigureApplicationPostAuthentication");
         application.UseAuthorization();
+        startup?.RecordMiddlewareStage("Authorization");
         PostAuthorization(application, appSettings);
+        startup?.RecordMiddlewareStage("ConfigureApplicationPostAuthorization");
 
         MapEndpoints(application, appSettings);
+        startup?.RecordMiddlewareStage("MapApplicationEndpoints");
 
         if (appSettings.DevelopmentSettings is { SkipValidation: false, TemporaryApplication: false })
         {

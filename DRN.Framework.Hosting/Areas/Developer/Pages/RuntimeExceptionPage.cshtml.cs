@@ -1,5 +1,8 @@
 using System.Text.Encodings.Web;
+using System.Text.Json.Serialization;
+using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler.Utils.Models;
+using DRN.Framework.SharedKernel.Attributes;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace DRN.Framework.Hosting.Areas.Developer.Pages;
@@ -17,6 +20,10 @@ public class RuntimeExceptionPage : PageModel
     public static readonly char[] LineBreaks = [LineBreak2, LineBreak3];
     protected HtmlEncoder HtmlEncoder { get; set; } = HtmlEncoder.Default;
     public DrnExceptionModel ErrorModel { get; set; } = null!;
+
+    /// <summary>Set only when rendering an authorized Development preview.</summary>
+    [JsonIgnore, IgnoreLog]
+    public ApplicationStartupReportProvider? Startup { get; init; }
 
     [SuppressMessage("Performance", "CA1822", Justification = "Razor Pages discovers OnGet as an instance handler.")]
     public void OnGet()

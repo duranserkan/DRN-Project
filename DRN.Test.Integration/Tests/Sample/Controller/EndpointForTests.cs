@@ -1,3 +1,4 @@
+using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Extensions;
 using DRN.Framework.SharedKernel.Attributes;
@@ -41,6 +42,19 @@ public class SampleEndpointForTests
 
         var confirmEmailEndpoint = Get.Endpoint.User.Identity.RegisterController.ConfirmEmail;
         confirmEmailEndpoint.RoutePattern.Should().NotBeNull();
+
+        var report = application.Services.GetRequiredService<ApplicationStartupReportProvider>().Report;
+        report.Should().NotBeNull();
+        report!.Pipeline.MiddlewareDetails.Should().Contain(entry => entry.Stage == "ValidateEndpoints");
+        report.ApplicationName.Should().Be(typeof(SampleProgram).GetAssemblyName());
+        report.Dependencies.Libraries.Should().Contain(library => library.Name == report.ApplicationName && library.Kind == "project");
+        report.Endpoints.IsAvailable.Should().BeTrue();
+        report.Endpoints.PageFor.Should().BeEquivalentTo(Get.Page.All);
+        report.Endpoints.EndpointFor.Should().Contain(confirmEmailEndpoint.EndpointName);
+        report.Endpoints.Routes.Select(route => route.Pattern).Should().Equal(routes.Select(route => route.RoutePattern.RawText));
+        report.Endpoints.Routes.Should().Contain(route => route.ControllerAction == confirmEmailEndpoint.EndpointName &&
+            route.Pattern == confirmEmailEndpoint.RoutePattern);
+        report.Endpoints.Routes.Should().Contain(route => route.Page == Get.Page.Test.DeveloperView);
 
         var confirmationEndpoints = Get.Endpoint.User.Identity.RegisterController.Endpoints;
         confirmationEndpoints.Should().HaveCountGreaterThan(0);

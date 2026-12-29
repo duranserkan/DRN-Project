@@ -1503,7 +1503,50 @@ The role check accepts the exact claim types configured in `AuthenticationClaimC
 
 Development exception pages opt out of redaction for their log viewer and request details, including headers, cookies, URLs, route values, and buffered bodies. The log viewer uses `ScopedLog.GetLogs(redact: false)`. Emitted diagnostics remain redacted, while scope events retain their contents. Diagnostic capture limits, `[IgnoreLog]`, HTML encoding, access rules, and configuration debug-view protections remain active. Keep these pages and saved startup reports private.
 
-Failures while generating startup reports record the exception type, stack trace, and fixed `ReportGenerationFailed` category in scoped diagnostics. Their exception messages are omitted.
+Failures while generating startup exception reports record the exception type, stack trace, and fixed `ReportGenerationFailed` category in scoped diagnostics. Their exception messages are omitted.
+
+### Application startup report
+
+In Development, `DrnProgramBase` captures one in-memory report per application after `ApplicationValidatedAsync` completes and before the server starts. Read it from the returned application or inject `ApplicationStartupReportProvider` in a host using `AddDrnHosting`.
+
+```csharp
+using DRN.Framework.Hosting.DrnProgram;
+
+if (app.GetApplicationStartupReport() is { } report)
+{
+    foreach (var item in report.Pipeline.MiddlewareDetails)
+        Console.WriteLine($"{item.Order}. {item.Stage}  {item.Name}");
+}
+```
+
+Both `GetApplicationStartupReport()` and the provider's `Report` return null before publication and outside Development. The snapshot identifies the host assembly and environment, records `TemporaryApplication` and `SkipValidation`, and lists completed `StartupChecks`. A failed startup produces no successful snapshot.
+
+In Sample, open **Startup** on [the protected developer preview](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/README.md#swagger-and-test-pages). Hosting adds no report endpoint. To include the panel in your own authorized HTML preview, supply the provider through `RuntimeExceptionPage.Startup`. Require Development, completed MFA and an explicit developer permission. Disable response caching. Keep the inventory out of ordinary errors, APIs and shared logs.
+
+| Section | What to inspect |
+|---|---|
+| `Stages` | Elapsed time for builder creation, build, pipeline setup, endpoint and service validation, startup checks as a group and any program action hooks. `CreationDuration` ends at the last completed stage. It excludes report generation and server start. |
+| `Pipeline` | Startup filter types and top-level middleware in registration order. Each registration has a one-based order, name and hook or framework stage. `Unattributed` means DRN did not observe the registration at a stage boundary. Startup filters can wrap this pipeline when the server starts. |
+| `Dependencies` | Expand each dependency type to inspect its names and versions. Framework declarations, .NET libraries and locked npm packages have separate availability indicators. |
+| `Endpoints` | Selectors bound by endpoint validation, including aliases, patterns, order, methods, names, areas, pages and controller actions. Check `SuppressMatching` and `SuppressLinkGeneration` before treating a selector as reachable or usable for links. Compare with the separate `PageFor` identities and shortcuts and `EndpointFor` action labels. |
+
+Temporary hosts and overrides that skip binding the DRN endpoint accessor report `Endpoints.IsAvailable == false`. A validated host with no routes reports an available, empty list. The report leaves pending route conventions alone and excludes changes made after binding.
+
+You can call `app.GetRequestPipelineSummary()` and `app.GetApplicationDependencySummary()` explicitly in any environment. These calls resolve startup filters or reread the manifests without refreshing the snapshot. Check `StartupFiltersAvailable` and `MiddlewaresAvailable` independently. Outside Development, automatic stage tracking is off and explicit pipeline inspection shows `Unattributed`.
+
+Development startup logs contain registration names and availability under `RequestPipelineSummary`, plus duration and counts under `ApplicationStartupReport`. Unavailable counts are null. DRN scoped logging ignores the full report, provider and route and dependency inventories even in the unredacted viewer. Keep serialized copies private. If capture or provider publication fails, check `StartupReportFailure.Category` for `CaptureFailed` or `ProviderFailed`. You can still read the application snapshot if only the provider failed.
+
+#### Dependency groups
+
+| Member of `report.Dependencies` | Source and meaning |
+|---|---|
+| `Frameworks` | The host's `.runtimeconfig.json` declares framework names and versions. The runtime can select a different installed patch. |
+| `LibraryGroups` | The host's `.deps.json` groups packages, projects, reference assemblies and other declared types. `Libraries` remains the flat list ordered by name and version. `IsAvailable` and the startup log's library count refer to this source. |
+| `Frontend` | The host's npm lockfile separates direct packages (`npm`), direct development tools (`npm-dev`), transitive packages (`npm-transitive`) and transitive development packages (`npm-dev-transitive`). Each group lists a name and version pair once. Optional platform packages can appear even when the browser bundle omits them. |
+
+The .NET files live in the application base directory. For frontend reporting, keep `package.json` and npm lockfile v2 or v3 in the host's content root. The npm project name must match the application name ignoring case. The root application and development dependencies must agree with the lockfile and use exact versions. Only names, versions and kinds appear in the report. No package manager or installed modules are needed.
+
+Each manifest has a 4 MiB limit. Missing, invalid or mismatched sources leave the other groups available. `Frameworks` and `Frontend` are null when unavailable. An empty `Frontend` means the matching lockfile has no packages.
 
 ### Logging conventions
 
