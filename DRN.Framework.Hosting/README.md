@@ -1544,7 +1544,9 @@ Development startup logs contain registration names and availability under `Requ
 | `LibraryGroups` | The host's `.deps.json` groups packages, projects, reference assemblies and other declared types. `Libraries` remains the flat list ordered by name and version. `IsAvailable` and the startup log's library count refer to this source. |
 | `Frontend` | The host's npm lockfile separates direct packages (`npm`), direct development tools (`npm-dev`), transitive packages (`npm-transitive`) and transitive development packages (`npm-dev-transitive`). Each group lists a name and version pair once. Optional platform packages can appear even when the browser bundle omits them. |
 
-The .NET files live in the application base directory. For frontend reporting, keep `package.json` and npm lockfile v2 or v3 in the host's content root. The npm project name must match the application name ignoring case. The root application and development dependencies must agree with the lockfile and use exact versions. Only names, versions and kinds appear in the report. No package manager or installed modules are needed.
+The .NET files live in the application base directory. For frontend reporting, keep `package.json` and npm lockfile v2 or v3 in the host's content root. The npm project name must match the application name ignoring case. Root application, optional and development dependencies must agree with the lockfile and use exact versions. Root `optionalDependencies` count as direct packages and take precedence over matching `dependencies` entries.
+
+The report checks unconditional exact npm `overrides` against locked versions, including `.` entries and references to direct pins such as `$ui`. For ranges, version selectors and nested overrides, it displays npm's locked resolution without independently resolving the dependency tree. Only names, versions and kinds appear in the report. No package manager or installed modules are needed.
 
 Each manifest has a 4 MiB limit. Missing, invalid or mismatched sources leave the other groups available. `Frameworks` and `Frontend` are null when unavailable. An empty `Frontend` means the matching lockfile has no packages.
 

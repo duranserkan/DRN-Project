@@ -116,6 +116,77 @@ public class ApplicationDependencySummaryTests
     }
 
     [Theory]
+    [DataInlineUnit("""{"name":"host","optionalDependencies":{"ui":"2.0.0"}}""", "2.0.0", true)]
+    [DataInlineUnit("""{"name":"host","dependencies":{"ui":"1.0.0"},"optionalDependencies":{"ui":"2.0.0"}}""", "2.0.0", true)]
+    [DataInlineUnit("""{"name":"host","optionalDependencies":{"ui":"1.0.0"}}""", "2.0.0", false)]
+    [DataInlineUnit("""{"name":"host","optionalDependencies":{"ui":"2.0.0"}}""", "1.0.0", false)]
+    [DataInlineUnit("""{"name":"host","dependencies":{"ui":"1.0.0"}}""", "1.0.0", false)]
+    public void Optional_Declaration_Should_Override_Regular_Pin_And_Match_The_Lockfile(
+        DrnTestContextUnit context, string project, string resolved, bool valid)
+    {
+        var directory = context.GetTempPath();
+        File.WriteAllText(Path.Combine(directory, "package.json"), """
+            {"name":"host","dependencies":{"ui":"1.0.0"},"optionalDependencies":{"ui":"2.0.0"}}
+            """);
+        File.WriteAllText(Path.Combine(directory, "package-lock.json"), $$"""
+            {
+              "lockfileVersion":3,
+              "packages":{
+                "":{{project}},
+                "node_modules/ui":{"version":"{{resolved}}","optional":true}
+              }
+            }
+            """);
+
+        var groups = ApplicationDependencySummary.Read("Host", directory).Frontend;
+
+        if (valid)
+            groups!.Should().ContainSingle().Which.Libraries.Should().Equal(new ApplicationDependency("ui", "2.0.0", "npm"));
+        else
+            groups.Should().BeNull();
+    }
+
+    [Theory]
+    [DataInlineUnit("""{"shared":"2.0.0"}""", true)]
+    [DataInlineUnit("""{"shared":"1.0.0"}""", false)]
+    [DataInlineUnit("""{"shared":{".":"1.0.0"}}""", false)]
+    [DataInlineUnit("""{"shared":"$ui"}""", true)]
+    [DataInlineUnit("""{"ui":"1.0.0"}""", false)]
+    [DataInlineUnit("""{"ui":{"shared":"2.0.0"}}""", true)]
+    [DataInlineUnit("""{"shared":"1.0.0","ui":{"shared":"2.0.0"}}""", true)]
+    [DataInlineUnit("""{"shared":"1.0.0","ui":{"other":"2.0.0"}}""", false)]
+    [DataInlineUnit("""{"shared":"^2.0.0"}""", true)]
+    public void Optional_Packages_Should_Stay_Direct_And_Overrides_Should_Use_Locked_Versions(
+        DrnTestContextUnit context, string overrides, bool valid)
+    {
+        var directory = context.GetTempPath();
+        File.WriteAllText(Path.Combine(directory, "package.json"), $$"""
+            {"name":"host","optionalDependencies":{"ui":"2.0.0"},"overrides":{{overrides}} }
+            """);
+        File.WriteAllText(Path.Combine(directory, "package-lock.json"), """
+            {
+              "lockfileVersion":3,
+              "packages":{
+                "":{"name":"host","optionalDependencies":{"ui":"2.0.0"}},
+                "node_modules/ui":{"version":"2.0.0","optional":true,"dependencies":{"shared":"^1.0.0"}},
+                "node_modules/shared":{"version":"2.0.0"}
+              }
+            }
+            """);
+
+        var groups = ApplicationDependencySummary.Read("Host", directory).Frontend;
+
+        if (!valid)
+        {
+            groups.Should().BeNull();
+            return;
+        }
+        groups!.Select(group => group.Kind).Should().Equal("npm", "npm-transitive");
+        groups![0].Libraries.Should().Equal(new ApplicationDependency("ui", "2.0.0", "npm"));
+        groups[1].Libraries.Should().Equal(new ApplicationDependency("shared", "2.0.0", "npm-transitive"));
+    }
+
+    [Theory]
     [DataInlineUnit]
     public void Empty_Lockfile_Should_Be_Distinct_From_A_Missing_One(DrnTestContextUnit context)
     {
