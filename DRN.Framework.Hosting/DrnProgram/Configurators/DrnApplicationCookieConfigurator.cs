@@ -18,10 +18,14 @@ internal static class DrnApplicationCookieConfigurator
 {
     internal static void Register(IServiceCollection services)
     {
+        // Apply the default before host settings, even when ConfigureApplicationCookie ran first.
+        services.Insert(0, ServiceDescriptor.Singleton<IConfigureOptions<CookieAuthenticationOptions>>(
+            new ConfigureNamedOptions<CookieAuthenticationOptions>(IdentityConstants.ApplicationScheme,
+                static options => options.Cookie.SameSite = SameSiteMode.Strict)));
         services.AddOptions<CookieAuthenticationOptions>(IdentityConstants.TwoFactorUserIdScheme)
-            .Configure<IServiceProvider>((cookie, provider) => ConfigureTransport(cookie, provider, "Challenge"));
+            .Configure<IServiceProvider>((cookie, provider) => ConfigureTransport(cookie, provider, DrnCookiePurpose.Challenge));
         services.AddOptions<CookieAuthenticationOptions>(IdentityConstants.TwoFactorRememberMeScheme)
-            .Configure<IServiceProvider>((cookie, provider) => ConfigureTransport(cookie, provider, "RememberClient"));
+            .Configure<IServiceProvider>((cookie, provider) => ConfigureTransport(cookie, provider, DrnCookiePurpose.RememberClient));
         services.AddSingleton(provider =>
         {
             if (provider.GetService<DrnPageConfigurator>()?.CookiePaths is not { } paths) return new IdentityCookiePaths();
@@ -38,7 +42,7 @@ internal static class DrnApplicationCookieConfigurator
     private static void Configure(CookieAuthenticationOptions cookie, IServiceProvider services)
     {
         cookie.ExpireTimeSpan = TimeSpan.FromHours(24);
-        ConfigureTransport(cookie, services, "Identity");
+        ConfigureTransport(cookie, services, DrnCookiePurpose.Identity);
 
         var paths = services.GetRequiredService<IdentityCookiePaths>();
         if (paths.Login.HasValue) cookie.LoginPath = paths.Login;
@@ -48,19 +52,23 @@ internal static class DrnApplicationCookieConfigurator
         services.GetRequiredService<IOptions<DrnIdentityOptions>>().Value.ApplicationCookie.Configure?.Invoke(cookie);
     }
 
-    private static void ConfigureTransport(CookieAuthenticationOptions cookie, IServiceProvider services, string purpose)
+    private static void ConfigureTransport(CookieAuthenticationOptions cookie, IServiceProvider services, DrnCookiePurpose purpose)
     {
         var settings = services.GetService<IAppSettings>();
         var host = services.GetService<IHostEnvironment>();
         if (settings != null)
         {
-            if (purpose == "Identity") cookie.ClaimsIssuer = settings.ApplicationName.ToPascalCase();
-            if (purpose == "Identity" || host != null) cookie.Cookie.Name = settings.GetCookieName(purpose);
+            if (purpose == DrnCookiePurpose.Identity) cookie.ClaimsIssuer = settings.ApplicationName.ToPascalCase();
+            if (purpose == DrnCookiePurpose.Identity || host != null) cookie.Cookie.Name = settings.GetCookieName(purpose.ToString());
         }
         if (host == null || (settings?.IsDevelopmentEnvironment ?? host.IsDevelopment())) return;
         cookie.Cookie.SecurePolicy = CookieSecurePolicy.Always;
         cookie.CookieManager ??= new HostCookieManager(cookie);
     }
+
+    // A custom manager can batch unrelated cookies with the same mutable options.
+    internal static bool IsTicketOnlyManager(ICookieManager manager) =>
+        manager is HostCookieManager || manager.GetType() == typeof(ChunkingCookieManager);
 
     // Forwarded prefixes and transport policies can vary. RFC 6265bis __Host- cookies require Secure, Path=/, and no Domain.
     private sealed class HostCookieManager(CookieAuthenticationOptions configuration) : ICookieManager
@@ -108,6 +116,7 @@ internal static class DrnApplicationCookieConfigurator
 
     private static void PostConfigure(CookieAuthenticationOptions cookie, IServiceProvider services)
     {
+        IdentityApplicationCookieHandler.EnableApplicationLax(cookie);
         var paths = services.GetRequiredService<IdentityCookiePaths>();
         var events = cookie.Events;
         events.OnRedirectToLogin = WithLiteralPath(cookie.LoginPath, paths.Login, events.OnRedirectToLogin);

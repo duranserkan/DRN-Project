@@ -105,8 +105,6 @@ public interface IDrnProgram
     static abstract Task Main(string[] args);
 }
 
-//todo: add cookie manager
-//todo: add csp manager
 //todo: review page for and endpoint for
 //todo: unify startup, middleware and endpoint reports
 //todo: add support for minimal apis (MapMinimalEndpoints, HttpJsonOptions, DrnEndpointSource discovery)
@@ -379,6 +377,7 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
         var services = applicationBuilder.Services;
         services.AddSingleton(ConfigureAuthenticationClaims());
         services.AddDrnHosting(DrnProgramSwaggerOptions, appSettings.Configuration);
+        services.AddSingleton(new AppCookieRegistry(appSettings, ConfigureCookies));
         DrnPageConfigurator.Register<TProgram>(services, ConfigurePages);
         services.Configure<DrnIdentityOptions>(ConfigureIdentityOptions);
         services.AddSingleton<IEndpointAccessor>(sp =>
@@ -404,6 +403,8 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
         }
 
         services.Configure<CookiePolicyOptions>(options => ConfigureCookiePolicy(options, appSettings));
+        services.AddOptions<CookiePolicyOptions>()
+            .PostConfigure<IServiceProviderIsService>(IdentityApplicationCookieHandler.ConfigureApplicationWrite);
         services.Configure<CookieTempDataProviderOptions>(options => ConfigureCookieTempDataProvider(options, appSettings));
         services.Configure(ConfigureStaticFileOptions(appSettings));
         services.AddOptions<StaticFileOptions>().PostConfigure<IViteManifest>(DrnStaticFileConfigurator.ConfigureViteSidecars);
@@ -421,9 +422,7 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
 
         services.AddSecurityHeaderPolicies((builder, provider) =>
         {
-            var policyCollection = new HeaderPolicyCollection();
-            ConfigureDefaultSecurityHeaders(policyCollection, provider, appSettings);
-            builder.SetDefaultPolicy(policyCollection);
+            builder.SetDefaultPolicy(CreateDefaultSecurityHeaders(provider, appSettings));
             ConfigureSecurityHeaderPolicyBuilder(builder, provider, appSettings);
         });
     }
@@ -486,9 +485,9 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
     /// Override to adapt cross-origin isolation, framing, permissions, or custom headers to the application's browser integrations.
     /// </summary>
     /// <remarks>
-    /// Call base before applying targeted changes to retain the other protections. This hook builds the default
-    /// and named CSP policies; it can run multiple times and is not a per-request callback.
-    /// Named policies replace its CSP afterward; use <see cref="ConfigureDefaultCspBase"/> for shared CSP directives.
+    /// Call base before applying targeted changes to retain the other protections. This hook can run multiple times
+    /// at startup. Named policies can share header instances, so keep request state out of them.
+    /// Named policies replace the CSP afterward. Use <see cref="ConfigureDefaultCspBase"/> for shared CSP directives.
     /// <para>References and validation tools:</para>
     /// <list type="bullet">
     /// <item><description><a href="https://securityheaders.com/">Security Headers scanner</a></description></item>
@@ -533,16 +532,33 @@ public abstract class DrnProgramBase<TProgram> : DrnProgram
     protected virtual void ConfigureDefaultCspBase(CspBuilder builder) =>
         DrnSecurityConfigurator.ConfigureDefaultCspBase(builder);
 
+    /// <summary>Optional endpoint policies start with the default CSP. Configure only the directives that differ.</summary>
+    protected virtual void ConfigureCspPolicies(DrnCspOptions policies)
+    {
+    }
+
     /// <summary>
     /// Override to register additional named header policies or select policies for application-specific routes.
     /// </summary>
     /// <remarks>
-    /// Call base to retain DRN's self/inline/Swagger policies and selector. Replacing the selector must also account for
-    /// Swagger and endpoint-selected policies if those behaviors are still needed.
+    /// Call base to retain DRN's built-in and application policies. Replacing the selector makes the host responsible
+    /// for Swagger precedence, endpoint selection and the default policy on replacement HTML errors.
     /// </remarks>
     protected virtual void ConfigureSecurityHeaderPolicyBuilder(SecurityHeaderPolicyBuilder builder, IServiceProvider serviceProvider, IAppSettings appSettings) =>
-        DrnSecurityConfigurator.ConfigureSecurityHeaderPolicyBuilder(builder, serviceProvider, appSettings, DrnProgramSwaggerOptions,
-            ConfigureDefaultSecurityHeaders, ConfigureDefaultCspBase);
+        DrnSecurityConfigurator.ConfigureSecurityHeaderPolicyBuilder(builder, CreateDefaultSecurityHeaders(serviceProvider, appSettings),
+            DrnProgramSwaggerOptions, ConfigureDefaultCspBase, ConfigureDefaultCsp, ConfigureCspPolicies);
+
+    private HeaderPolicyCollection CreateDefaultSecurityHeaders(IServiceProvider serviceProvider, IAppSettings appSettings)
+    {
+        var headers = new HeaderPolicyCollection();
+        ConfigureDefaultSecurityHeaders(headers, serviceProvider, appSettings);
+        return headers;
+    }
+
+    /// <summary>Optionally customize a cookie or register a frequently used purpose. Other purposes use AppCookie defaults.</summary>
+    protected virtual void ConfigureCookies(DrnCookieOptions cookies)
+    {
+    }
 
     /// <summary>
     /// Override to adapt consent handling and cookie transport or SameSite rules to the application's browser flows.

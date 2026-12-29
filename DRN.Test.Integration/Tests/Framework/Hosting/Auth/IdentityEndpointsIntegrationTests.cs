@@ -16,7 +16,9 @@ using DRN.Nexus.Domain.NexusIdentity.Users;
 using DRN.Nexus.Hosted;
 using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -28,6 +30,7 @@ using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using Sample.Hosted.Controllers.User;
 using Sample.Infra.Databases.SampleIdentity;
@@ -125,6 +128,7 @@ public class IdentityEndpointsIntegrationTests
         var address = client.BaseAddress!;
         var origin = address.GetLeftPart(UriPartial.Authority);
         var cookies = SetCookieHeaderValue.ParseList(setup.Headers.GetValues(HeaderNames.SetCookie).ToArray());
+        cookies.All(cookie => cookie.SameSite == Microsoft.Net.Http.Headers.SameSiteMode.Strict).Should().BeTrue();
         var cookieHeader = string.Join("; ", cookies.Select(cookie => $"{cookie.Name}={cookie.Value}"));
         await AssertHeaderStatusAsync(StatusCodes.Status200OK, HeaderNames.Origin, origin);
         await AssertHeaderStatusAsync(StatusCodes.Status403Forbidden, HeaderNames.Origin, $"{address.Scheme}://{address.Host}:8080");
@@ -164,6 +168,9 @@ public class IdentityEndpointsIntegrationTests
             Email = credentials.EmailAddress, Password = credentials.Password, TwoFactorCode = loginCode
         });
         login.EnsureSuccessStatusCode();
+        var completed = SetCookieHeaderValue.ParseList(login.Headers.GetValues(HeaderNames.SetCookie).ToArray());
+        completed.Any(cookie => cookie.HttpOnly && !string.IsNullOrEmpty(cookie.Value.Value)).Should().BeTrue();
+        completed.All(cookie => cookie.SameSite == Microsoft.Net.Http.Headers.SameSiteMode.Strict).Should().BeTrue();
         await SetRequestTokenAsync(sendHeaders: false);
         using var noProof = await client.PostAsJsonAsync(factorUrl, new TwoFactorRequest { ResetRecoveryCodes = true });
         await ProblemDetailsAssertions.AssertValidationErrorAsync(noProof, "RequiresTwoFactor");
@@ -331,8 +338,17 @@ public class IdentityEndpointsIntegrationTests
         {
             var signIn = issuanceScope.ServiceProvider.GetRequiredService<SignInManager<SampleUser>>();
             signIn.Context = new DefaultHttpContext { RequestServices = issuanceScope.ServiceProvider };
-            await signIn.RememberTwoFactorClientAsync(user);
+            var pipeline = new ApplicationBuilder(issuanceScope.ServiceProvider);
+            pipeline.UseCookiePolicy();
+            pipeline.Run(_ => signIn.RememberTwoFactorClientAsync(user));
+            await pipeline.Build()(signIn.Context);
             signIn.Context.Response.Headers.ContainsKey("Set-Cookie").Should().Be(!enforceMfa);
+            if (!enforceMfa)
+            {
+                var remember = SetCookieHeaderValue.Parse(signIn.Context.Response.Headers.SetCookie.Single()!);
+                remember.SameSite.Should().Be(Microsoft.Net.Http.Headers.SameSiteMode.Strict);
+                remember.HttpOnly.Should().BeTrue();
+            }
         }
         await PageTestHelper.AddRememberedClientCookieAsync(client, scope.ServiceProvider, user);
         var loginUrl = $"{Get.Endpoint.User.Identity.LoginController.Login.RoutePattern!}?useCookies=true";
@@ -358,7 +374,13 @@ public class IdentityEndpointsIntegrationTests
         });
         mfaLogin.StatusCode.Should().Be(HttpStatusCode.OK);
         if (mfaLogin.Headers.TryGetValues("Set-Cookie", out var setCookies))
-            string.Join(";", setCookies).Should().NotContain(IdentityConstants.TwoFactorRememberMeScheme);
+        {
+            var options = application.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>();
+            var remembered = options.Get(IdentityConstants.TwoFactorRememberMeScheme).Cookie.Name;
+            SetCookieHeaderValue.ParseList(setCookies.ToArray()).Any(cookie =>
+                (cookie.Name.Value == remembered || cookie.Name.Value == $"__Host-{remembered}") &&
+                !string.IsNullOrEmpty(cookie.Value.Value)).Should().BeFalse();
+        }
 
         using var secondLoginWithoutCode = await client.PostAsJsonAsync(loginUrl, new LoginRequest
         {

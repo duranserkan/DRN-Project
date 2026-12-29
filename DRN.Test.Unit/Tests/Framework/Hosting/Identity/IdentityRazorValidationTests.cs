@@ -129,7 +129,7 @@ public class IdentityRazorValidationTests
         var page = new EnableAuthenticator(CreateSignInManager(users), Options.Create(new AuthorizationOptions()), claims)
             { PageContext = new PageContext { HttpContext = http } };
 
-        (await page.OnGetAsync()).Should().BeOfType<PageResult>();
+        (await page.OnPostStartAsync()).Should().BeOfType<PageResult>();
 
         var uri = new Uri(page.AuthenticatorUri, UriKind.Absolute);
         Uri.UnescapeDataString(uri.AbsolutePath).Should().Be("/Standalone:account");
@@ -199,7 +199,7 @@ public class IdentityRazorValidationTests
     [DataInlineUnit(true, true)]
     [DataInlineUnit(true, false)]
     [DataInlineUnit(false, true)]
-    public async Task EnableAuthenticator_OnGet_Should_Expose_A_Provisioning_Key_Only_After_Reset_Succeeds(
+    public async Task EnableAuthenticator_OnPostStart_Should_Expose_A_Provisioning_Key_Only_After_Reset_Succeeds(
         DrnTestContextUnit services, bool persisted, bool supportsEmail)
     {
         var claims = AuthenticationClaimConfig.Default;
@@ -225,7 +225,10 @@ public class IdentityRazorValidationTests
         var page = new EnableAuthenticator(signIn, services.GetRequiredService<IOptions<AuthorizationOptions>>(), claims)
             { PageContext = new PageContext { HttpContext = http } };
 
-        var result = await page.OnGetAsync();
+        (await page.OnGetAsync()).Should().BeOfType<PageResult>();
+        page.AuthenticatorUri.Should().BeEmpty();
+        await users.DidNotReceive().GetAuthenticatorKeyAsync(user);
+        var result = await page.OnPostStartAsync();
         if (!persisted)
         {
             result.Should().BeOfType<StatusCodeResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);

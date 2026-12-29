@@ -15,13 +15,19 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 public partial class ConfirmedEmailAuthenticationTests
 {
     [Theory]
-    [DataInlineUnit(false, false)]
-    [DataInlineUnit(true, false)]
-    [DataInlineUnit(false, true)]
-    [DataInlineUnit(true, true)]
-    public async Task Sliding_Renewal_Should_Require_The_Original_Session_Start(bool legacy, bool validateEmail)
+    [DataInlineUnit(false, false, 13)]
+    [DataInlineUnit(true, false, 13)]
+    [DataInlineUnit(false, true, 13)]
+    [DataInlineUnit(true, true, 13)]
+    [DataInlineUnit(false, false, 1)]
+    [DataInlineUnit(true, false, 1)]
+    [DataInlineUnit(false, true, 1)]
+    [DataInlineUnit(true, true, 1)]
+    public async Task Cookies_Should_Require_The_Original_Session_Start_Even_Before_Renewal(
+        bool legacy, bool validateEmail, int ageHours)
     {
-        var clock = new TestTimeProvider(DateTimeOffset.UtcNow);
+        var clock = new TestTimeProvider(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
+        var deadline = clock.UtcNow.AddHours(24);
         var scheme = IdentityConstants.ApplicationScheme;
         var user = new IdentityUser { Id = "user" };
         var store = Substitute.For<IUserEmailStore<IdentityUser>>();
@@ -51,17 +57,17 @@ public partial class ConfirmedEmailAuthenticationTests
         if (legacy)
         {
             var options = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme);
-            var properties = new AuthenticationProperties { IssuedUtc = clock.UtcNow, ExpiresUtc = clock.UtcNow.AddHours(24) };
+            var properties = new AuthenticationProperties { IssuedUtc = clock.UtcNow, ExpiresUtc = deadline };
             header = $"{cookie.Name}={options.TicketDataFormat.Protect(new AuthenticationTicket(principal, properties, scheme))}";
         }
 
-        clock.Advance(TimeSpan.FromHours(13));
+        clock.Advance(TimeSpan.FromHours(ageHours));
         using var renewal = provider.CreateScope();
         var (http, response) = CreateStartableHttpContext(renewal.ServiceProvider);
         http.Request.Headers.Cookie = header;
         (await http.AuthenticateAsync(scheme)).Succeeded.Should().Be(!legacy);
         await response.StartAsync();
-        if (legacy)
+        if (legacy || ageHours <= 12)
         {
             http.Response.Headers.SetCookie.Should().BeEmpty();
             return;
@@ -72,15 +78,96 @@ public partial class ConfirmedEmailAuthenticationTests
         renewedOptions.Cookie.MaxAge.Should().Be(TimeSpan.FromHours(18));
         renewed.MaxAge.Should().BeNull();
         var renewedTicket = renewedOptions.TicketDataFormat.Unprotect(Uri.UnescapeDataString(renewed.Value.Value!))!;
-        renewedTicket.Properties.ExpiresUtc.Should().Be(DateTimeOffset.FromUnixTimeSeconds(clock.UtcNow.AddHours(11).ToUnixTimeSeconds()));
+        renewedTicket.Properties.ExpiresUtc.Should().Be(deadline);
         if (validateEmail) renewed.Expires.Should().Be(renewedTicket.Properties.ExpiresUtc);
-        clock.Advance(TimeSpan.FromHours(11));
+        clock.UtcNow = deadline;
         using var expired = provider.CreateScope();
         var (last, lastResponse) = CreateStartableHttpContext(expired.ServiceProvider);
         last.Request.Headers.Cookie = $"{renewed.Name}={renewed.Value}";
         (await last.AuthenticateAsync(scheme)).Succeeded.Should().BeFalse();
         await lastResponse.StartAsync();
         last.Response.Headers.SetCookie.Should().BeEmpty();
+    }
+
+    [Theory]
+    [DataInlineUnit(false, true)]
+    [DataInlineUnit(true, true)]
+    [DataInlineUnit(true, false)]
+    public async Task Sliding_Callback_Should_Not_Reset_The_Session_Deadline_Or_Strict_Restriction(
+        bool validateEmail, bool stampRenewal)
+    {
+        var start = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        var deadline = start.AddHours(24);
+        var clock = new TestTimeProvider(start);
+        var scheme = IdentityConstants.ApplicationScheme;
+        var user = new IdentityUser { Id = "user" };
+        var store = Substitute.For<IUserEmailStore<IdentityUser>>();
+        store.FindByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        store.GetEmailConfirmedAsync(user, Arg.Any<CancellationToken>()).Returns(true);
+        var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<IdentityUser>>(store);
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddIdentityApiEndpoints<IdentityUser>();
+        var validator = Substitute.For<ISecurityStampValidator>();
+        validator.ValidateAsync(Arg.Any<CookieValidatePrincipalContext>()).Returns(call =>
+        {
+            call.Arg<CookieValidatePrincipalContext>().ShouldRenew = stampRenewal;
+            return Task.CompletedTask;
+        });
+        services.AddSingleton(validator);
+        if (validateEmail) services.AddConfirmedEmailAuthentication<IdentityUser>();
+        services.AddDrnIdentityMfaPolicies();
+        services.ConfigureApplicationCookie(options =>
+        {
+            options.TimeProvider = clock;
+            options.Cookie.SameSite = Microsoft.AspNetCore.Http.SameSiteMode.Lax;
+            options.Events.OnSigningIn = context =>
+            {
+                context.CookieOptions.SameSite = Microsoft.AspNetCore.Http.SameSiteMode.Strict;
+                return Task.CompletedTask;
+            };
+            options.Events.OnCheckSlidingExpiration = context =>
+            {
+                context.ShouldRenew.Should().BeFalse();
+                // Rebuilding the items drops Strict and records this request as a new session.
+                var properties = context.Properties;
+                properties.Items.Clear();
+                IdentityApplicationCookieEvents.RecordSessionStart(properties, clock).Should().Be(clock.UtcNow);
+                properties.IssuedUtc = start;
+                properties.ExpiresUtc = deadline;
+                properties.IsPersistent = true;
+                properties.Items["scope"] = "request";
+                context.ShouldRenew = !stampRenewal;
+                return Task.CompletedTask;
+            };
+        });
+        await using var provider = services.BuildServiceProvider();
+        using var issue = provider.CreateScope();
+        var initial = new DefaultHttpContext { RequestServices = issue.ServiceProvider };
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id)], scheme));
+        var issued = new AuthenticationProperties { IsPersistent = true };
+        issued.Items["scope"] = "issued";
+        await initial.SignInAsync(scheme, principal, issued);
+        var cookie = SetCookieHeaderValue.Parse(initial.Response.Headers.SetCookie.Single()!);
+
+        clock.Advance(TimeSpan.FromHours(1));
+        using var renewal = provider.CreateScope();
+        var (http, response) = CreateStartableHttpContext(renewal.ServiceProvider);
+        http.Request.Headers.Cookie = $"{cookie.Name}={cookie.Value}";
+        var result = await http.AuthenticateAsync(scheme);
+        result.Succeeded.Should().BeTrue();
+        result.Properties!.GetString("scope").Should().Be("request");
+        await response.StartAsync();
+
+        var renewed = SetCookieHeaderValue.Parse(http.Response.Headers.SetCookie.Single()!);
+        renewed.SameSite.Should().Be(Microsoft.Net.Http.Headers.SameSiteMode.Strict);
+        renewed.Expires.Should().Be(deadline);
+        var options = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme);
+        var ticket = options.TicketDataFormat.Unprotect(Uri.UnescapeDataString(renewed.Value.Value!))!;
+        ticket.Properties.IssuedUtc.Should().Be(clock.UtcNow);
+        ticket.Properties.ExpiresUtc.Should().Be(deadline);
+        IdentityApplicationCookieEvents.RecordSessionStart(ticket.Properties, clock).Should().Be(start);
+        IdentityApplicationCookieEvents.RequiresStrictCookie(ticket.Properties).Should().BeTrue();
+        if (!stampRenewal) ticket.Properties.GetString("scope").Should().Be("issued");
     }
 
     [Theory]

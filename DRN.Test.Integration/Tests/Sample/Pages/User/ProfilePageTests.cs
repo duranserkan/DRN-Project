@@ -1,11 +1,10 @@
-using System.Text.RegularExpressions;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Identity;
 using Sample.Domain.SampleIdentity.Users;
 
 namespace DRN.Test.Integration.Tests.Sample.Pages.User;
 
-public partial class ProfilePageTests
+public class ProfilePageTests
 {
     [Theory]
     [DataInline]
@@ -21,7 +20,7 @@ public partial class ProfilePageTests
 
         var path = Get.Page.User.Profile.Edit;
         var html = await client.GetStringAsync(path, cancellationToken);
-        var form = PageForm().Matches(html).Single(match => match.Groups["body"].Value.Contains("name=\"Input.SlimUI\"", StringComparison.Ordinal));
+        var form = PageTestHelper.ReadPageForm(html, "name=\"Input.SlimUI\"");
         var attributes = form.Groups["attributes"].Value;
         attributes.Contains("method=\"post\"", StringComparison.OrdinalIgnoreCase).Should().BeTrue();
         if (attributes.Contains("action=", StringComparison.OrdinalIgnoreCase))
@@ -53,7 +52,4 @@ public partial class ProfilePageTests
         stored.PhoneNumberConfirmed.Should().BeFalse();
         (await reader.GetClaimsAsync(stored)).Should().ContainSingle(claim => claim.Type == UserClaims.SlimUI && claim.Value == bool.TrueString);
     }
-
-    [GeneratedRegex("""<form\b(?<attributes>[^>]*)>(?<body>.*?)</form>""", RegexOptions.Singleline, 1000)]
-    private static partial Regex PageForm();
 }

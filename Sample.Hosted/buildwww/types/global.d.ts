@@ -12,6 +12,7 @@ import type { IDrnReact } from './drnReact.types';
 import type { IDrnOnmount, OnMountStatic } from './drnOnmount.types';
 import type { IDrnUtils } from './drnUtils.types';
 import type { IDrnCookieManager } from './drnCookieManager.types';
+import type { IDrnStorageManager } from './drnStorageManager.types';
 import type { IDrnProblem } from './drnProblem.types';
 import type { IDrnErrorHandler } from './drnErrorHandler.types';
 import type { IDrnDiagnostics } from './drnDiagnostics.types';
@@ -35,6 +36,7 @@ declare global {
         Onmount: IDrnOnmount;
         Utils: IDrnUtils;
         Cookie: IDrnCookieManager;
+        Storage: IDrnStorageManager;
         React: IDrnReact;
         Toast: IDrnToast;
         Problem: IDrnProblem;

@@ -16,6 +16,7 @@
 ## TL;DR
 
 - **Security defaults**: `DrnDefaults` enforces MFA, nonce-based script CSP, and HSTS outside Development.
+- Use [`ScopeContext.Cookies`](#cookies-and-consent) for application preferences. Most pages need no [CSP configuration](#route-specific-security-headers).
 - **Startup**: `DrnProgramBase` provides hooks for registration, middleware, and validation.
 - **Routing**: Typed controller endpoint accessors bind to mapped routes; page accessors generate Razor paths.
 - **Local infrastructure**: `DRN.Framework.Testing` can start PostgreSQL and Mailpit in Development.
@@ -33,7 +34,7 @@ Under [DRN project conventions](https://github.com/duranserkan/DRN-Project/blob/
 - [Security Features](#security-features)
   - [Identity registration](#add-drn-identity-to-a-host) · [Application cookies](#application-cookie-defaults) · [Sign-in](#registration-and-sign-in) · [Pending accounts](#upgrading-pending-registrations)
   - [Email delivery](#queued-email) · [Renewal](#renewal-and-assurance) · [Revocation](#identity-revocation-contract)
-  - [Browser security](#browser-security) · [Rate limiting](#rate-limiting)
+  - [Browser security](#browser-security) · [Cookies and consent](#cookies-and-consent) · [Endpoint CSP](#route-specific-security-headers) · [Rate limiting](#rate-limiting)
 - [Source-Known Controllers](#source-known-controllers)
 - [Endpoint Management](#endpoint-management)
 - [Razor TagHelpers](#razor-taghelpers)
@@ -183,7 +184,9 @@ These hooks register services or customize configuration. Options callbacks run 
 | **Security** | `ConfigureDefaultSecurityHeaders` | Define global headers (HSTS, CSP, FrameOptions). |
 | **Security** | `ConfigureDefaultCsp` | Customize CSP directives (Script, Image, Style sources). |
 | **Security** | `ConfigureDefaultCspBase` | Customize shared CSP directives such as base URI, form actions, and frame ancestors. |
+| **Security** | [`ConfigureCspPolicies`](#route-specific-security-headers) | Add a named variation of the default CSP for specific endpoints. |
 | **Security** | `ConfigureSecurityHeaderPolicyBuilder` | Advanced conditional security policies (e.g., per-route CSP). |
+| **Cookies** | [`ConfigureCookies`](#cookies-and-consent) | Customize application cookies by purpose. Ordinary preferences need no setup. |
 | **Cookies** | `ConfigureCookiePolicy` | Set GDPR consent logic and security attributes for all cookies. |
 | **Cookies** | `ConfigureCookieTempDataProvider` | Configure TempData cookie settings (HttpOnly, IsEssential). |
 | **Pages** | `ConfigurePages` | Configure browser error pages, the favicon, confirmation responses and MFA navigation via `DrnPageOptions`. |
@@ -526,6 +529,42 @@ Nexus reads `DataProtection:KeyDirectory` (absolute non-default path), `DataProt
 
 #### Application cookie defaults
 
+With `AddDrnIdentity`, application tickets default to `SameSite=Strict`. A browser following a link from another site omits the ticket on the first request. Use the [login continuation](#identity-mfa-razor-pages) to check for an existing session before showing the password form.
+
+The protected browser ticket carries the original sign-in time and any per-ticket Strict restriction. Hosting requires neither ASP.NET Core Session nor a server-side ticket store. Requests can move between replicas without load balancer affinity. Share the Identity database, application seed, Data Protection key ring, decryption material and application name within a deployment. Keep clocks synchronized and cookie settings consistent.
+
+To let external links open authenticated pages on the initial top-level GET, opt into `SameSite=Lax` for completed sign-ins. Keep the global minimum Strict.
+
+```csharp
+services.ConfigureApplicationCookie(options => options.Cookie.SameSite = SameSiteMode.Lax);
+```
+
+You can set `Cookie.SameSite` before or after `AddDrnIdentity`. Later host settings take precedence. Restricted MFA tickets stay Strict.
+
+Register cookie events such as `OnSigningIn` **after** `AddDrnIdentity` with `ConfigureApplicationCookie`, or use `ApplicationCookie.Configure` in `ConfigureIdentityOptions`. [ASP.NET Core Identity replaces earlier event delegates](https://github.com/dotnet/aspnetcore/blob/v11.0.1/src/Identity/Core/src/IdentityCookiesBuilderExtensions.cs#L43-L53). On a Lax scheme, setting `context.CookieOptions.SameSite = SameSiteMode.Strict` in `OnSigningIn` keeps that ticket Strict through sliding and security stamp renewals.
+
+Changing the scheme affects new and renewed cookies. An existing Lax cookie can still accompany an external link until replacement or expiry. An existing Strict cookie can still be absent on first entry. For an immediate cutover, change the application cookie name on all replicas together and require a fresh sign-in.
+
+| Cookie owner and purpose | Effective SameSite in the default DRN pipeline | HttpOnly | Lifetime |
+|---|---|---|---|
+| Identity completed application ticket, including renewal and chunks | Strict or explicit Lax | Yes | Session or persistent, subject to ticket expiry |
+| Restricted application ticket for setup or challenge | Strict | Yes | Five minutes maximum, no refresh |
+| Identity two-factor user ID and temporary external ticket | Strict | Yes | Five-minute tickets |
+| Identity remembered browser, when allowed | Strict | Yes | Persistent, 14-day scheme default |
+| Antiforgery and MVC TempData | Strict | Yes | Browser session by default |
+| DRN application cookies and other server writes | Strict | DRN defaults to yes, others choose | DRN defaults to session, others choose |
+| Server consent and Sample browser preferences | Strict for server writes, Lax for Sample's browser write | No | 365 days |
+
+Server cookies through the default policy require Secure outside Development and follow the request scheme in Development. Browser scripts bypass that policy. Sample uses Secure on HTTPS. The default policy keeps expired chunks and deletions Strict. Host append callbacks can further restrict each write.
+
+The Lax exception requires DRN's application cookie handler and either its default manager or the built-in `ChunkingCookieManager`. Replacing the handler or using a custom manager, including a subclass, keeps the Strict minimum for sign-in and renewal through the default pipeline.
+
+DRN's handler caps a renewed persistent cookie's expiry at the original session deadline. A replacement handler must enforce that browser expiry itself. With DRN's validation events intact, the server still rejects the ticket at the original deadline even if the browser continues sending it.
+
+Keep GET and HEAD free of account changes. Protect every cookie-authenticated mutation, including HTMX and API requests, with antiforgery or a verified equivalent. Razor Pages validates form POSTs automatically. Review MVC and Minimal API endpoints individually. Sample and Nexus require the request token for cookie-authenticated Identity management POSTs. See [ASP.NET Core antiforgery](https://learn.microsoft.com/en-us/aspnet/core/security/anti-request-forgery?view=aspnetcore-11.0) and [OWASP CSRF prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
+
+External provider correlation and OIDC nonce cookies are separate from the Identity external ticket. The Strict minimum can block a callback that needs `SameSite=None; Secure`. Verify the actual provider callback, scope any exception to that protocol and retain Strict for unrelated writes. See [ASP.NET Core SameSite defaults](https://learn.microsoft.com/en-us/aspnet/core/security/samesite?view=aspnetcore-11.0).
+
 `AddDrnIdentity` sets a 24-hour ticket lifetime for `Identity.Application`. Sliding expiration, `HttpOnly`, essential status and the `ReturnUrl` query parameter retain their ASP.NET Core defaults. With `IAppSettings`, DRN sets the cookie name with [`settings.GetCookieName("Identity")`](#cookies-and-consent) and uses the PascalCase application name for the claims issuer. Changing the cookie name requires existing users to sign in again.
 
 Outside Development the default Identity application, challenge and remembered-client cookies require HTTPS. Root deployments add a `__Host-` prefix when the cookie is secure, scoped to `/` without a domain, and not already prefixed with `__Host-` or `__Secure-`. A forwarded path prefix, custom domain or path, or lowered `SecurePolicy` over HTTP keeps the unprefixed name. Configure these settings on the scheme. Per-request overrides that invalidate a generated `__Host-` prefix throw before the cookie is written.
@@ -722,6 +761,12 @@ Keep `IdentityOptions.SignIn.RequireConfirmedEmail` enabled. Startup rejects `Fo
 
 Register scoped `IConfirmedEmailTicketValidator<TUser>` implementations for additional checks. Every validator must accept the issued credential for cookie authentication, bearer authentication and bearer refresh. If a cookie callback changes the principal, both the issued and current credentials must pass.
 
+For a check that depends only on the account and the first value of one claim, derive from `ClaimValueTicketValidator<TUser>` and implement `IsValueCurrentAsync`. Handle a missing claim as a null value. When all validators use this contract, the same account and equal claim values share one validation pass within a cookie authentication. Each new authentication checks the account again. Use the full interface for checks that depend on issuers, claim properties, multiple values or other principal data.
+
+If your store can load the Identity account and check that claim together, derive from `CookieUserTicketValidator<TUser>` as the sole host validator after `AddDrnIdentity<TUser>()`. Implement `CheckCookieUserAsync` with a fresh lookup that preserves the user manager's account selection rules. DRN can use it for ordinary requests, sliding renewal and security stamp renewal for the same account. Return `new CookieUserCheck<TUser>(user, false)` for a revoked credential or a missing user. Return `null` only to delegate to the standard lookup. A mismatched account is rejected without attributing the rejection to that account. Keep `IsValueCurrentAsync` equivalent for changed claims, other credentials and custom configurations. DRN still checks confirmed email, lockout and the security stamp.
+
+DRN diagnostic property capture skips `CookieUserCheck<TUser>.User` and keeps `IsCurrent` available.
+
 Sliding renewal waits for validation and uses the issued principal, persistence setting and ticket lifetime. Set `ShouldRenew = true` during host validation to renew with the validated replacement and edited properties. If confirmed-email lookup or validation throws, the exception propagates and the client retains the existing application cookie without renewal or deletion. Explicit host cookie writes are preserved.
 
 #### SMTP delivery
@@ -829,6 +874,10 @@ With global MFA disabled, users can enroll with an ordinary login credential. On
 
 Use the [Identity MFA policies](#custom-identity-registration) and supply your own Razor views. The page models and helpers are in `DRN.Framework.Hosting.Identity`.
 
+When `LoginPageModel<TUser>.RequiresSameSiteEntry` is true, show a **Continue** link in place of the credential form. Use `asp-page-handler="Continue"` and `asp-route-returnUrl="@Model.Input.ReturnUrl"`. Disable boosted navigation on this link. The login page prompts on cross-site entry and when `Sec-Fetch-Site` is missing. The Continue handler accepts a missing header so the prompt does not repeat.
+
+The same-site GET checks for a returning Strict cookie. A completed session resumes at the validated local destination or home. Otherwise the view can render a fresh antiforgery token for the current identity. Post credentials to the default login handler. See [Sample's login view](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/Login.cshtml).
+
 After password verification, issue a five-minute non-refreshable, non-persistent application cookie with `IdentityMfaPolicy.CreatePartialMfaCookieProperties(timeProvider)` (duration `IdentityMfaPolicy.PartialMfaLifetime`), `DrnSignInManagerExtensions.SignInForMfaSetupAsync` / `SignInForMfaChallengeAsync`, or `IdentityPageModelExtensions.RedirectToMfaSetupAsync` / `RedirectToMfaChallengeAsync`. Use `IdentityPageModelExtensions.AddIdentityErrors` and `PageWithIdentityErrors` to copy `IdentityResult` errors into `ModelState` with an optional field selector.
 
 Keep the sign-in manager on the local `Identity.Application` cookie scheme for these helpers. If a default selector forwards other operations, pin `ForwardSignIn` to `IdentityConstants.ApplicationScheme`. `RedirectToMfaChallengeAsync` uses ASP.NET Core's local URL check and clears missing or nonlocal return URLs. Challenge redirects replace any configured `ReturnUrl` and `RememberMe` values with the validated login inputs and preserve other parameters and the fragment.
@@ -843,7 +892,7 @@ For each model, `DrnProgramBase` looks for one page under `Pages` with a single 
 | Page model | What the application supplies |
 |---|---|
 | [`LoginPageModel<TUser>`](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/Login.cshtml.cs) | Override `HomePageName` (and `ConfirmationEndpoint` for unconfirmed-email resends). `MfaSetupPageName` and `MfaChallengePageName` default to discovered or configured MFA destinations when omitted. Render `Input.Email`, `Input.Password`, `Input.RememberMe`, and `Input.ReturnUrl`. |
-| [`EnableAuthenticatorPageModel<TUser>`](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/Management/EnableAuthenticator.cshtml.cs) | `LoginPageName` and `LogoutPageName` default to the unique `[IdentityLoginPage]` and `[IdentityLogoutPage]` pages in `DrnProgramBase` hosts (override explicitly in standalone hosts). Render the QR code from `AuthenticatorUri` during enrollment. Post `QrCodeVerify.Code` to the `Verify` handler. |
+| [`EnableAuthenticatorPageModel<TUser>`](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/Management/EnableAuthenticator.cshtml.cs) | `LoginPageName` and `LogoutPageName` default to the unique `[IdentityLoginPage]` and `[IdentityLogoutPage]` pages in `DrnProgramBase` hosts (override explicitly in standalone hosts). GET displays the setup form. Post to `Start` with antiforgery protection to provision or retrieve the key. Render the QR code from `AuthenticatorUri` and post `QrCodeVerify.Code` to `Verify`. |
 | [`LoginWith2FaPageModel<TUser>`](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/LoginWith2Fa.cshtml.cs) | Override `LockoutPageName` and `HomePageName` (`LoginPageName` defaults to the discovered `[IdentityLoginPage]`). Post `Login2FaModel.TwoFactorCode` to the default handler. Set `Login2FaModel.UseRecoveryCode` for recovery codes. Preserve `Login2FaModel.ReturnUrl` and `Login2FaModel.RememberMe` in the form. |
 
 All three pages require antiforgery-protected form posts and disable response caching. Keep code inputs blank on failed submissions. The login base constructor takes `SignInManager<TUser>`, `IOptions<AuthorizationOptions>`, `TimeProvider` and `AuthenticationClaimConfig`. The enrollment base constructor takes `SignInManager<TUser>`, `IOptions<AuthorizationOptions>` and `AuthenticationClaimConfig`. Use the sign-in manager's user manager for account operations. The authenticator issuer comes from `IAppSettings.ApplicationName` or, when DRN settings are absent, `IHostEnvironment.ApplicationName`.
@@ -905,21 +954,52 @@ Standard security headers are injected into responses:
 
 ### Cookies and consent
 
-The `DrnDefaults` pipeline sets `SameSite=Strict`. Its global cookie policy sets `Secure` to `Always` outside Development and `SameAsRequest` in Development. Each cookie controls its own `HttpOnly` setting. DRN enables it for antiforgery and TempData cookies.
-
-Use `IAppSettings.GetCookieName` for custom cookies. DRN uses the same extension for Identity, antiforgery, consent and culture cookies.
+Use `ScopeContext.Cookies` during a DRN HTTP request. A session preference needs no registration. With the [global usings](#global-usings), an antiforgery-protected POST handler can toggle a theme directly.
 
 ```csharp
-using DRN.Framework.Hosting.Extensions;
-
-var preferencesCookieName = settings.GetCookieName("Preferences");
+const string theme = "Ui.Theme";
+var cookies = ScopeContext.Cookies;
+if (cookies.Get(theme) == "dark")
+    cookies.Delete(theme);
+else
+    cookies.Append(theme, "dark");
 ```
 
-Choose a distinct, nonempty HTTP token for each purpose, such as `Preferences` or `Ui.Theme`. The method throws `ArgumentException` for purposes containing spaces, non-ASCII characters or separators such as `=` and `/`.
+`Get` reads the incoming string or returns null. Calling `Append` or `Delete` only changes the response, so a second read in the same request returns the original value. Treat incoming values as untrusted.
+
+`Append` withholds nonessential writes without tracking permission. Check `cookies.CanTrack` only when the UI needs to explain why a preference cannot be saved. Deletion still works after consent is withdrawn.
+
+The default is a nonessential, host-only session cookie with `HttpOnly`, `SameSite=Strict` and `Path=/`. It requires `Secure` outside Development, on HTTPS and with `SameSite=None`. Write or delete before the response starts. You can reuse `cookies` across `await` within the same request.
+
+To persist a preference, change only the lifetime in your program. Use `Program.ThemeCookie` in handlers to share the registered spelling. A host can also register a frequently used purpose with `cookies.Add("Ui.Layout")` to reuse the defaults.
+
+```csharp
+public const string ThemeCookie = "Ui.Theme";
+
+protected override void ConfigureCookies(DrnCookieOptions cookies) =>
+    cookies.Add(ThemeCookie, options => options.MaxAge = TimeSpan.FromDays(30));
+```
+
+Each callback runs once at startup. Keep `IsEssential` for required cookies. Use a path starting with `/` and the same definition for deletion. Cookie policy enforces Strict for application preferences. See [effective cookie defaults](#application-cookie-defaults) for transport and the Identity exception.
+
+Use a distinct, application-controlled purpose and put variable data in the value. ASP.NET Core looks up incoming cookie names case-insensitively. Never distinguish purposes by case alone. Duplicate registrations, case variants of a registered purpose and reserved purposes throw `ConfigurationException`. Use the registered spelling for all three operations.
+
+Accessing `ScopeContext.Cookies` without a DRN HTTP request throws `InvalidOperationException`. The scoped API takes purpose names and honors host registration. If you own the definition and have an explicit `HttpContext`, create an `AppCookie` once and reuse it directly. Give it a distinct purpose because it does not consult the host registry.
+
+```csharp
+using DRN.Framework.Hosting;
+
+var density = new AppCookie(settings, "Ui.Density");
+density.Append(context, "compact");
+```
+
+ASP.NET Core escapes strings for transport. Protect sensitive data separately and leave sign-in cookies to the authentication scheme.
+
+`AppCookie` rejects `Identity`, `Challenge`, `RememberClient`, `Antiforgery`, `CookieConsent` and `Culture` in any casing. It uses `settings.GetCookieName(purpose)` from `DRN.Framework.Hosting.Extensions`. This method requires a nonempty HTTP token and throws `ArgumentException` for spaces, non-ASCII characters or separators such as `=` and `/`.
 
 Application names can contain Unicode. The extension preserves valid cookie names from `GetAppSpecificName` and converts invalid names to stable ASCII names. A blank name from custom settings raises `ConfigurationException`.
 
-`CheckConsentNeeded = true` withholds nonessential response cookies until consent is granted. `ConsentContext` exposes the current request's preferences. Applications decide which scripts need consent and which cookies are essential.
+Keep `UseCookiePolicy` in custom pipelines. The default grant matches Sample's Base64Url encoding of `{"AnalyticsConsent":true,"MarketingConsent":true}` exactly, including property order and case. Partial choices remain available through `ConsentContext` for individual scripts. Malformed JSON, duplicate or unknown fields and double-encoded grants convey no preferences. Ask for consent again after upgrading from a double-encoded grant.
 
 For example, load an application-owned analytics entry only after analytics consent:
 
@@ -935,41 +1015,45 @@ For example, load an application-owned analytics entry only after analytics cons
 
 ### Route-specific security headers
 
+Ordinary pages already use a fresh script nonce. Make no policy call for those pages. If an endpoint needs an exception, select it before writing the response.
+
+- `ScopeContext.Csp.UseSelf()` allows same-origin external scripts and blocks inline scripts even when they carry a nonce.
+- `ScopeContext.Csp.UseInline()` also allows inline scripts. Reserve it for pages that require this exception.
+
+Both policies keep nonce-based styles and block inline event handlers. Neither supplies a script nonce in the policy. Keep the default for Sample's inline startup script and [HTMX navigation](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/README.md#htmx-navigation).
+
+Override `ConfigureCspPolicies` to register custom policies at startup. Each callback starts with the host's default CSP. This example lets the reports page request same-origin frames while retaining script nonces. Each framed page must also allow embedding.
+
+```csharp
+public const string ReportsPolicy = "Reports";
+
+protected override void ConfigureCspPolicies(DrnCspOptions policies) =>
+    policies.Add(ReportsPolicy, csp => csp.AddFrameSrc().Self());
+```
+
+Select the policy only in the handler that needs it.
+
+```csharp
+ScopeContext.Csp.Use(Program.ReportsPolicy);
+```
+
+With an explicit context, use `CspFor.Use(HttpContext, Program.ReportsPolicy)`, `UseSelf` or `UseInline` from `DRN.Framework.Hosting.Endpoints`. The scoped adapter can span an `await` within the same request. Access outside an active DRN HTTP request or selection after the response starts throws `InvalidOperationException`.
+
+Names are case-sensitive and local to the host. Blank or duplicate names, null callbacks and the reserved names `CspPolicySelf`, `CspPolicyInline` and `CspPolicySwagger` fail configuration. DRN's replacement HTML error pages use the default policy even if an endpoint selects a policy in `OnStarting`. Application-rendered errors keep their selection. Swagger path precedence still applies.
+
+The selector accepts custom names and the exact Self and Inline names in `HttpContext.Items[CspFor.CspPolicyName]`, including Sample's `Get.Csp.SelfPolicy` and `Get.Csp.InlinePolicy`. Never select a policy from client input. Missing, unknown or restricted selections fall back to the default policy. The Swagger UI path takes precedence.
+
 Leading and trailing slashes are removed from the configured Swagger UI prefix before both middleware routing and CSP selection; `/docs/` becomes `docs`.
 
 When Swagger is enabled, its UI `RoutePrefix` must be nonempty after trimming slashes, for example `swagger`, `docs/swagger`, or `api-docs`. Validation runs after `ConfigureSwaggerUIOptionsAction`. A null, empty, or slash-only prefix fails startup with `ConfigurationException`: a root mount would apply Swagger CSP across the application.
 
 The complete configured subtree is reserved for `CspFor.CspPolicySwagger`, including application endpoints beneath it. Matching is case-insensitive and respects path segment boundaries. Keep ordinary application pages outside that subtree. Disabling Swagger leaves application policies unchanged.
 
-The Swagger policy allows scripts from `'self'` and styles from `'self' 'unsafe-inline'` to support inline SVG styles without changing the generated document or its caching. It replaces the shared `style-src` directive. Self/inline endpoint policies retain their nonce-based styles. Replace `CspFor.CspPolicySwagger` through `builder.AddPolicy` after calling base to customize Swagger independently; selecting that name through `CspPolicyName` does not opt unrelated endpoints into it.
+The Swagger policy allows scripts from `'self'` and styles from `'self' 'unsafe-inline'` to support inline SVG styles without changing the generated document or its caching. It replaces the shared `style-src` directive. Selecting `CspFor.CspPolicySwagger` through `CspPolicyName` cannot opt unrelated endpoints into it.
 
-Customize security headers for specific routes by overriding `ConfigureSecurityHeaderPolicyBuilder`. This example replaces the base policy selector: routes outside `/legacy` receive the default policy, including Swagger routes. Preserve the base selection rules too if the application uses Swagger or endpoint-selected CSP policies.
+Use `ConfigureDefaultSecurityHeaders` for shared headers, `ConfigureDefaultCspBase` for shared directives and `ConfigureDefaultCsp` for directives inherited by the default and custom policies. Call base first to preserve the other protections.
 
-```csharp
-protected override void ConfigureSecurityHeaderPolicyBuilder(
-    SecurityHeaderPolicyBuilder builder,
-    IServiceProvider serviceProvider,
-    IAppSettings appSettings)
-{
-    base.ConfigureSecurityHeaderPolicyBuilder(builder, serviceProvider, appSettings);
-    
-    // Allow legacy inline scripts on /legacy routes.
-    var legacyPolicy = new HeaderPolicyCollection();
-    ConfigureDefaultSecurityHeaders(legacyPolicy, serviceProvider, appSettings);
-    legacyPolicy.Remove("Content-Security-Policy");
-    legacyPolicy.AddContentSecurityPolicy(csp =>
-    {
-        ConfigureDefaultCspBase(csp);
-        csp.AddFrameAncestors().Self();
-        csp.AddScriptSrc().Self().UnsafeInline(); // Only for selected legacy routes
-    });
-    builder.AddPolicy("legacy-inline-csp", legacyPolicy);
-    builder.SetPolicySelector(selector =>
-        selector.HttpContext.Request.Path.StartsWithSegments("/legacy")
-            ? selector.ConfiguredPolicies["legacy-inline-csp"]
-            : selector.DefaultPolicy);
-}
-```
+To replace a built-in policy, call base in `ConfigureSecurityHeaderPolicyBuilder`, then call `builder.AddPolicy` with the same name and a complete header collection. The last registration wins for that application. Other `AddPolicy` registrations stay separate from the selectable custom CSPs. Replacing the selector makes the host responsible for Swagger precedence, endpoint selection and replacement HTML errors.
 
 ### Rate Limiting
 
@@ -1817,10 +1901,12 @@ public class MyService(IServerSettings server)
 
 Suggested global usings for Hosted applications to reduce boilerplate:
 ```csharp
+global using DRN.Framework.Hosting;
 global using DRN.Framework.Hosting.DrnProgram;
 global using DRN.Framework.Hosting.Endpoints;
 global using DRN.Framework.Utils.DependencyInjection;
 global using DRN.Framework.Utils.Logging;
+global using DRN.Framework.Utils.Scope;
 global using DRN.Framework.Utils.Settings;
 global using Microsoft.AspNetCore.Mvc;
 ```

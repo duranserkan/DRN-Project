@@ -154,10 +154,10 @@
       },
       "MailKit": {
         "type": "Transitive",
-        "resolved": "5.2.0",
-        "contentHash": "Ppqoq2BKkwwDDQJgsNmNRmr+qkDH6WSG8T3HrjX+qhkIzbohpHak0idVT/aF1L8VFhnMHOGIMAfxh9/2acxteg==",
+        "resolved": "5.2.1",
+        "contentHash": "z9+SvfkJUUMVZLJNZAFcNX/LXmaVpTui96o0CqNS+4oIh+hU0jlZMqLxpMxoAwwcrYYA6iWZNAmY7ZcAHbY6bQ==",
         "dependencies": {
-          "MimeKit.Core": "5.2.0"
+          "MimeKit.Core": "5.2.1"
         }
       },
       "Microsoft.AspNetCore.DataProtection.EntityFrameworkCore": {
@@ -372,8 +372,8 @@
       },
       "MimeKit.Core": {
         "type": "Transitive",
-        "resolved": "5.2.0",
-        "contentHash": "70fuALKkNl9z/fpuRfIv7EkCsE27c649E0crdYlRiTBQiI5r/m55gDgoXMzi8XRO88s5D+6LOVsXoPkeODWvaQ=="
+        "resolved": "5.2.1",
+        "contentHash": "iMtY/O8Y68iLcd7zLmdMDyB/KVzzBpqbkWR9n65j5SykDRZG5zGt+iHDREuIw4wjLgGDauA1N3n9WDN23rlVVQ=="
       },
       "Mono.TextTemplating": {
         "type": "Transitive",
@@ -662,7 +662,7 @@
           "Blake3.Native": "[3.1.0, )",
           "DRN.Framework.SharedKernel": "[1.0.0, )",
           "Flurl.Http": "[4.0.2, )",
-          "MailKit": "[5.2.0, )",
+          "MailKit": "[5.2.1, )",
           "Microsoft.EntityFrameworkCore": "[11.0.1, )",
           "Microsoft.Extensions.Caching.Hybrid": "[11.1.0, )",
           "Microsoft.Extensions.Compliance.Redaction": "[11.1.0, )",

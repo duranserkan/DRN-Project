@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using DRN.Framework.SharedKernel.Attributes;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;
@@ -11,15 +12,47 @@ public interface IConfirmedEmailTicketValidator<TUser> where TUser : class
     Task<bool> IsCurrentAsync(TUser user, ClaimsPrincipal principal);
 }
 
-internal sealed class IdentitySessionValidator<TUser>(SignInManager<TUser> signIn) : IConfirmedEmailTicketValidator<TUser> where TUser : class
+/// <summary>The account and claim check from a single cookie lookup. A missing user always fails.</summary>
+public readonly record struct CookieUserCheck<TUser>([property: Sensitive, IgnoreLog] TUser? User, bool IsCurrent) where TUser : class;
+
+/// <summary>
+/// Validates a user and the first value of one claim. Equal inputs may share a check within one cookie authentication.
+/// Use <see cref="IConfirmedEmailTicketValidator{TUser}"/> directly when other ticket evidence matters.
+/// </summary>
+public abstract class ClaimValueTicketValidator<TUser>(string claimType) : IConfirmedEmailTicketValidator<TUser> where TUser : class
 {
-    public async Task<bool> IsCurrentAsync(TUser user, ClaimsPrincipal principal)
+    public Task<bool> IsCurrentAsync(TUser user, ClaimsPrincipal principal) =>
+        IsValueCurrentAsync(user, ReadValue(principal));
+
+    internal string? ReadValue(ClaimsPrincipal principal) => principal.FindFirstValue(claimType);
+
+    internal Task<bool> ValidateSnapshotAsync(TUser user, string? value) => IsValueCurrentAsync(user, value);
+
+    internal bool HasSameValue(ClaimsPrincipal issued, ClaimsPrincipal current) =>
+        ReadValue(issued) == ReadValue(current);
+
+    /// <summary>Check the account even when the ticket has no value for the selected claim.</summary>
+    protected abstract Task<bool> IsValueCurrentAsync(TUser user, string? value);
+}
+
+/// <summary>Load the Identity account and verify the selected claim in one fresh cookie lookup.</summary>
+public abstract class CookieUserTicketValidator<TUser>(string claimType) : ClaimValueTicketValidator<TUser>(claimType) where TUser : class
+{
+    /// <summary>Return null to use standard user lookup and validation. Return a failed check for a missing
+    /// account or revoked credential. Never reuse a result across authentications.</summary>
+    protected internal abstract ValueTask<CookieUserCheck<TUser>?> CheckCookieUserAsync(UserManager<TUser> users, string userId,
+        string? value, CancellationToken cancellationToken);
+}
+
+internal sealed class IdentitySessionValidator<TUser>(SignInManager<TUser> signIn)
+    : ClaimValueTicketValidator<TUser>(signIn.UserManager.Options.ClaimsIdentity.SecurityStampClaimType) where TUser : class
+{
+    protected override async Task<bool> IsValueCurrentAsync(TUser user, string? value)
     {
         var users = signIn.UserManager;
         if (users.SupportsUserLockout && await users.IsLockedOutAsync(user)) return false;
         if (!users.SupportsUserSecurityStamp) return true;
-        var stamp = principal.FindFirstValue(users.Options.ClaimsIdentity.SecurityStampClaimType);
-        return !string.IsNullOrEmpty(stamp) && await signIn.ValidateSecurityStampAsync(user, stamp);
+        return !string.IsNullOrEmpty(value) && await signIn.ValidateSecurityStampAsync(user, value);
     }
 }
 

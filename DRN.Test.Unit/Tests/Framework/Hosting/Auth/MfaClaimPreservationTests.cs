@@ -6,6 +6,24 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Auth;
 
 public class MfaClaimPreservationTests
 {
+    [Fact]
+    public void Direct_Preservation_Should_Require_Independent_Single_Identities()
+    {
+        var identity = Account("user", "issuer");
+        var source = new ClaimsPrincipal(identity);
+        var target = new ClaimsPrincipal(Account("user", "issuer"));
+        var multiple = new ClaimsPrincipal([identity, Account("user", "issuer", "secondary")]);
+
+        MfaClaimPreservation.CanPreserveDirectly(source, target).Should().BeTrue();
+        MfaClaimPreservation.CanPreserveDirectly(source, new ClaimsPrincipal(identity)).Should().BeFalse();
+        MfaClaimPreservation.CanPreserveDirectly(multiple, target).Should().BeFalse();
+        MfaClaimPreservation.CanPreserveDirectly(target, multiple).Should().BeFalse();
+
+        identity.Actor = Account("delegate", "issuer");
+        MfaClaimPreservation.CanPreserveDirectly(source, target).Should().BeFalse();
+        MfaClaimPreservation.CanPreserveDirectly(target, source).Should().BeFalse();
+    }
+
     [Theory]
     [DataInlineUnit(true)]
     [DataInlineUnit(false)]

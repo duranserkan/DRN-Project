@@ -29,7 +29,7 @@ public class IdentityPageModelTests
     [DataInlineUnit(true, true, true, null, true)]
     [DataInlineUnit(false, true, false, MfaClaimValues.MfaSetupRequired, false)]
     [DataInlineUnit(false, true, false, null, true)]
-    public void Login_OnGet_Should_Redirect_Only_When_Mfa_Policy_Is_Met(
+    public void Login_And_Continuation_Should_Redirect_Only_When_Mfa_Policy_Is_Met(
         bool mfaEnforced, bool authenticated, bool mfaCompleted, string? mfaState, bool shouldRedirectHome)
     {
         using var userManager = CreateUserManager();
@@ -40,14 +40,35 @@ public class IdentityPageModelTests
             Url = CreateUrlHelper()
         };
 
-        var result = model.OnGet("/orders/current");
+        const string target = "/orders/current?tab=items&sort=date";
+        var result = model.OnGet(target);
 
         if (shouldRedirectHome)
+        {
             result.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be("/Dashboard");
+            model.OnGetContinue(target).Should().BeOfType<LocalRedirectResult>().Which.Url.Should().Be(target);
+            model.OnGetContinue("//outside.invalid").Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be("/Dashboard");
+        }
         else
         {
             result.Should().BeOfType<PageResult>();
-            model.Input.ReturnUrl.Should().Be("/orders/current");
+            model.Input.ReturnUrl.Should().Be(target);
+            model.RequiresSameSiteEntry.Should().BeTrue();
+            model.OnGetContinue(target).Should().BeOfType<PageResult>();
+            model.RequiresSameSiteEntry.Should().BeFalse();
+            model.Input.ReturnUrl.Should().Be(target);
+            model.Request.Headers["Sec-Fetch-Site"] = "cross-site";
+            model.OnGet("https://outside.invalid/").Should().BeOfType<PageResult>();
+            model.Input.ReturnUrl.Should().BeEmpty();
+            model.RequiresSameSiteEntry.Should().BeTrue();
+            model.OnGetContinue(target).Should().BeOfType<PageResult>();
+            model.RequiresSameSiteEntry.Should().BeTrue();
+            model.Request.Headers["Sec-Fetch-Site"] = "same-origin";
+            model.OnGet(target).Should().BeOfType<PageResult>();
+            model.RequiresSameSiteEntry.Should().BeFalse();
+            model.OnGetContinue(target).Should().BeOfType<PageResult>();
+            model.RequiresSameSiteEntry.Should().BeFalse();
+            model.Input.ReturnUrl.Should().Be(target);
         }
     }
 
@@ -531,7 +552,10 @@ public class IdentityPageModelTests
             PageContext = new PageContext { HttpContext = http }
         };
 
-        var result = await page.OnGetAsync();
+        (await page.OnGetAsync()).Should().BeOfType<PageResult>();
+        page.SharedKey.Should().BeEmpty();
+        await users.DidNotReceive().ResetAuthenticatorKeyAsync(user);
+        var result = await page.OnPostStartAsync();
 
         await users.Received(1).GetSecurityStampAsync(user);
         await authentication.DidNotReceiveWithAnyArgs().SignInAsync(default!, default, default!, default);
@@ -684,7 +708,7 @@ public class IdentityPageModelTests
                 PageContext = new PageContext { HttpContext = fixture.Http }
             };
 
-            (await page.OnGetAsync()).Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be("/Account/Login");
+            (await page.OnPostStartAsync()).Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be("/Account/Login");
 
             fixture.Log.EventId.Should().Be(HostingLogEvents.IdentityRevocation.Id);
             fixture.Log.EventOutcome.Should().Be("forced");

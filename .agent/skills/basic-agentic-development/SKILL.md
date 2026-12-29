@@ -1,7 +1,7 @@
 ---
 name: basic-agentic-development
 description: Use when planning, implementing, refactoring, or verifying work under repository autonomy and execution rules.
-last-updated: 2026-12-27
+last-updated: 2026-12-28
 difficulty: basic
 ---
 
@@ -29,14 +29,8 @@ These tiers do not override workflow, command, or VCS gates.
 
 ## Context Economy
 
-| Principle | Action |
-|-----------|--------|
-| Thin loading by default | Use the current workflow and scoped loader. Reserve `/load-skills-all` for explicit broad context or `/update all` agent-configuration self-sync |
-| Summarize, don't echo | Summarize findings and cite relevant files instead of repeating file contents |
-| Batch reads | Read related files together |
-| Early exit | Stop reading when you have enough context |
-| Prefer outlines | Inspect outline/symbols before full file reads when the platform supports it |
-| Cache mentally | Don't re-read files already in context |
+- Use the current workflow and scoped loader. Reserve `/load-skills-all` for explicit broad context or `/update all` agent-configuration self-sync.
+- Batch related reads and reuse loaded context. Summarize findings and cite relevant files.
 
 ---
 
@@ -56,7 +50,6 @@ These tiers do not override workflow, command, or VCS gates.
 - Identify affected files and dependencies
 - Consider security implications (Priority Stack)
 - For significant changes: write plan, seek approval
-- Design and optimize for pit of success
 - Omit restore/build/run/test/benchmark/load-test steps from plans unless explicitly allowed.
 
 ### 3. Execution
@@ -65,10 +58,15 @@ These tiers do not override workflow, command, or VCS gates.
 - Keep changes unstaged for review by default. Do not stage changes, commit, or amend commits unless the user explicitly authorizes the action. Preserve any pre-existing staged changes.
 - Validate after each change (build, lint, test) only when the active instructions allow those commands
 - Follow existing patterns in the codebase
-- Avoid unnecessary allocations and repeated work. Simplify algorithms and choose data structures that fit access patterns, ordering, and lifetime needs. Use source evidence and explicit assumptions to justify changes. Measure uncertain tradeoffs, preserve correctness, and avoid complexity whose benefit is unproven.
+- Avoid needless allocations and repeated work. Match algorithms and data structures to access, ordering and lifetime. Justify complexity with source evidence and explicit assumptions. Preserve correctness and measure uncertain tradeoffs when authorized.
 - Follow the repository profile's dependency-injection and configuration conventions
 - Respect the repository's `.editorconfig` and build-time style or warning enforcement (`TreatWarningsAsErrors`, `EnforceCodeStyleInBuild`, `IDE*`/`CA*`, and frontend linter configs). Fix violations instead of weakening enforcement or adding unapproved suppressions.
 - **No Unapproved Helper Scripts**: Ad-hoc helper scripts or code are prohibited under the sync safety contract. For non-sync tasks, first provide purpose, full content, exact commands, and risks. Obtain explicit approval before writing or executing them.
+
+#### Convention Over Configuration
+
+- Make the common path easy to discover. Safe defaults should work without setup. Avoid extra calls, redundant registration, no-op callbacks and unnecessary aliases.
+- Let callers override only what differs. Keep required inputs, ownership and security decisions explicit. Check default, customized and invalid uses at the consumer boundary.
 
 #### Runtime Access
 
@@ -96,7 +94,7 @@ Prefer public APIs. For non-public .NET members, use `[UnsafeAccessor]` over ref
 
 - Distinguish startup, lazy first-use, and steady-state costs. Inspect dependency implementations before attributing allocations. Move stable initialization outside repeated callbacks.
 - Avoid temporary lookup keys. Use spans for string slicing and comparison when supported. Retain original strings when downstream APIs need them. Prefer direct loops when they remove verified closure or enumeration allocations without obscuring intent.
-- Cache reusable read-only views and lookup adapters. Use an immutable snapshot when later configuration changes must not affect active readers. Keep configuration builders and response headers mutable.
+- Reuse read-only views and lookup adapters. Bound caches and isolate request state. Copy shared defaults before mutation. Keep builders and response headers mutable. Use immutable snapshots when readers need isolation from later changes.
 - Consider an immutable index for data built infrequently and queried repeatedly. Group entries by lookup key so requests visit only matching rules. Keep a direct comparison for a single entry. Do not assume an index wins for small collections or invent a crossover threshold without measurements.
 - In .NET, `FrozenDictionary` can support these indexes. For span queries, cache a compatible `GetAlternateLookup<ReadOnlySpan<char>>()` adapter instead of calling `ToString()` per lookup. Verify target framework and comparer support.
 - Preserve comparer semantics, duplicate-key policy, order within groups, snapshot isolation, and lazy initialization. Cache stable inputs without caching a custom provider's potentially changing answer. Verify hits, misses, case variants, duplicates, multiple values per key, and changes after snapshot creation.

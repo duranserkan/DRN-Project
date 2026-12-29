@@ -1,3 +1,5 @@
+using DRN.Framework.EntityFramework.Context.Identity;
+using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.DependencyInjection.Attributes;
 using Microsoft.AspNetCore.Identity;
 using Sample.Domain.SampleIdentity.Users;
@@ -6,7 +8,7 @@ namespace Sample.Infra.Databases.SampleIdentity.Repositories;
 
 [Scoped<IUserAdminRepository>]
 public class UserAdminRepository(UserManager<SampleUser> userManager, RoleManager<IdentityRole> roleManager,
-    SampleIdentityContext identityContext) : IUserAdminRepository
+    SampleIdentityContext identityContext, IUserStore<SampleUser>? store = null) : IUserAdminRepository
 {
     internal const long BootstrapLockId = 0x53414D504C454144L;
 
@@ -90,6 +92,23 @@ public class UserAdminRepository(UserManager<SampleUser> userManager, RoleManage
     public async Task<bool> IsCredentialCurrentAsync(SampleUser user, string? generation, CancellationToken cancellationToken = default) =>
         !await identityContext.UserClaims.AnyAsync(claim => claim.UserId == user.Id &&
             claim.ClaimType == UserClaims.InitialAdminCredentialGeneration && claim.ClaimValue != generation, cancellationToken);
+
+    internal readonly record struct CredentialCheck([property: Sensitive, IgnoreLog] SampleUser? User, bool IsCurrent);
+
+    internal Task<CredentialCheck>? CheckCookieUserAsync(UserManager<SampleUser> users, string userId, string? generation,
+        CancellationToken cancellationToken)
+    {
+        // Custom Identity lookups can apply additional account rules.
+        if (!ReferenceEquals(users, userManager) || users.GetType() != typeof(UserManager<SampleUser>) ||
+            store?.GetType() != typeof(DrnProtectedUserStore<SampleUser, IdentityRole, SampleIdentityContext, string>))
+            return null;
+
+        // A tracked account can predate a stamp change or lockout in another scope.
+        return identityContext.Users.AsNoTracking().Where(user => user.Id == userId)
+            .Select(user => new CredentialCheck(user, !identityContext.UserClaims.Any(claim => claim.UserId == user.Id &&
+                claim.ClaimType == UserClaims.InitialAdminCredentialGeneration && claim.ClaimValue != generation)))
+            .SingleOrDefaultAsync(cancellationToken);
+    }
 
     private Task<int> LockSetupAsync(CancellationToken cancellationToken) =>
         identityContext.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock({0})", [BootstrapLockId], cancellationToken);

@@ -7,7 +7,15 @@
     ViewData[Get.ViewDataKeys.IdentityIcon] = "bi-shield-lock";
 }
 
-<form method="post" hx-boost="false">
+@if (Model.RequiresSameSiteEntry)
+{
+    <p class="text-body-secondary">Continue to check whether you’re already logged in.</p>
+    <a asp-page-handler="Continue" asp-route-returnUrl="@Model.Input.ReturnUrl"
+       hx-boost="false" class="@LayoutStyles.IdentityAction">Continue</a>
+    return;
+}
+
+<form method="post" asp-page="@Get.Page.User.Login" hx-boost="false">
     <div asp-validation-summary="ModelOnly" class="text-danger" role="alert"></div>
     <input asp-for="Input.ReturnUrl" type="hidden"/>
 

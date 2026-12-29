@@ -1,4 +1,3 @@
-using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity;
@@ -33,5 +32,9 @@ public class SampleProgram : DrnProgramBase<SampleProgram>, IDrnProgram
     }
 
     protected override void ConfigureIdentityOptions(DrnIdentityOptions options)
-        => options.EmailConfirmation.Subject = "Confirm your email address for Sample";
+    {
+        // Strict is the default. Set Lax here to include completed sign-ins on external links.
+        options.ApplicationCookie.Configure = static cookie => cookie.Cookie.SameSite = SameSiteMode.Strict;
+        options.EmailConfirmation.Subject = "Confirm your email address for Sample";
+    }
 }

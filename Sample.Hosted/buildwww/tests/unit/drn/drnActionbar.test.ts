@@ -1,6 +1,7 @@
 import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import { installActionbarEvents } from '../../../app/ts/drn/drnActionbar.ts';
+import drnStorageManager from '../../../app/ts/drn/drnStorageManager.ts';
 import { installBrowserGlobals } from '../browserGlobals.ts';
 
 function actionbar() {
@@ -20,7 +21,7 @@ function actionbar() {
         querySelector: () => marker,
         querySelectorAll: () => [control],
     });
-    const window = new EventTarget();
+    const window = Object.assign(new EventTarget(), { DRN: { Storage: drnStorageManager } });
     const saved = new Map<string, string>();
     const storage = {
         getItem: (key: string) => saved.get(key) ?? null,
@@ -52,6 +53,7 @@ test('actionbar acknowledgments follow the attention version and belong to the c
     bar.open();
     assert.equal(bar.highlighted(), false);
     assert.equal(bar.badge.textContent.trim(), '2');
+    assert.equal(bar.saved.get('drn.actionbar.v3:["/","alice"]:#messages'), '2');
     bar.marker.dataset.notificationOwner = 'bob';
     bar.document.dispatchEvent(new Event('drn:notification-context-changed'));
     assert.equal(bar.highlighted(), true);
@@ -60,6 +62,25 @@ test('actionbar acknowledgments follow the attention version and belong to the c
     assert.equal(bar.highlighted(), false);
     bar.control.dataset.actionbarAttentionVersion = 'new-message';
     bar.document.dispatchEvent(new Event('htmx:load'));
+    assert.equal(bar.highlighted(), true);
+});
+
+test('actionbar rejects invalid legacy owners and oversized records and refreshes raw attendance across tabs', () => {
+    const bar = actionbar();
+    const legacy = 'drn.actionbar.v2:["/","alice"]';
+    const key = 'drn.actionbar.v3:["/","alice"]:#messages';
+    const entries = [['#messages', '2']];
+    const oversized = JSON.stringify({ owner: 'alice', entries }) + ' '.repeat(65536);
+    for (const raw of ['{', JSON.stringify({ owner: 'bob', entries }), oversized]) {
+        bar.saved.set(legacy, raw);
+        bar.document.dispatchEvent(new Event('htmx:load'));
+        assert.equal(bar.highlighted(), true);
+    }
+    bar.saved.set(key, '2');
+    bar.window.dispatchEvent(Object.assign(new Event('storage'), { key }));
+    assert.equal(bar.highlighted(), false);
+    bar.marker.dataset.notificationApp = '/other/';
+    bar.document.dispatchEvent(new Event('drn:notification-context-changed'));
     assert.equal(bar.highlighted(), true);
 });
 

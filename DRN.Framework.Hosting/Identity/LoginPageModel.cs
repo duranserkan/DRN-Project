@@ -39,16 +39,34 @@ public abstract class LoginPageModel<TUser>(
     [BindProperty, FromForm]
     public LoginInput Input { get; set; } = new();
 
+    /// <summary>Show a link to the Continue GET handler before rendering the credential form on external entry.</summary>
+    public bool RequiresSameSiteEntry { get; private set; }
+
     public virtual IActionResult OnGet(string? returnUrl = null)
     {
         if (HasSatisfiedLoginPolicy())
             return RedirectToPage(HomePageName);
 
+        // A Strict ticket omitted on the external GET can return on POST and invalidate an anonymous antiforgery token.
+        RequiresSameSiteEntry = Request.Headers["Sec-Fetch-Site"] is [] or ["cross-site"];
         Input = new LoginInput
         {
             ReturnUrl = Url?.IsLocalUrl(returnUrl) == true ? returnUrl : string.Empty
         };
         return Page();
+    }
+
+    /// <summary>Resume a completed session at a local destination or show the login page for the current identity.</summary>
+    public virtual IActionResult OnGetContinue(string? returnUrl = null)
+    {
+        if (HasSatisfiedLoginPolicy() && Url.IsLocalUrl(returnUrl))
+            return LocalRedirect(returnUrl);
+
+        var result = OnGet(returnUrl);
+        // A proxy may omit fetch metadata on both requests. Prompt only once in that case.
+        if (Request.Headers["Sec-Fetch-Site"].Count == 0)
+            RequiresSameSiteEntry = false;
+        return result;
     }
 
     public virtual async Task<IActionResult> OnPostAsync()

@@ -191,6 +191,7 @@ public class ErrorPageTests
 
         using var notFound = await client.GetAsync(pathBase + "/?errorProbe=404");
         notFound.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        notFound.ScriptSource().Should().StartWith("script-src 'nonce-").And.NotContain("'unsafe-inline'");
         notFound.Headers.Location.Should().BeNull();
         notFound.Headers.CacheControl!.NoStore.Should().BeTrue();
         (await notFound.Content.ReadAsStringAsync()).Should().Contain("Page not found")
@@ -199,6 +200,7 @@ public class ErrorPageTests
 
         using var thrownNotFound = await client.GetAsync(pathBase + "/?errorProbe=throw404");
         thrownNotFound.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        thrownNotFound.ScriptSource().Should().StartWith("script-src 'nonce-").And.NotContain("'unsafe-inline'");
         (await thrownNotFound.Content.ReadAsStringAsync()).Should().Contain("Page not found")
             .And.Contain("aria-label=\"Request reference\">error-page-test-reference</code>")
             .And.NotContain(SensitiveMessage);
@@ -262,6 +264,7 @@ public class ErrorPageTests
         (await nonHtmlBadRequest.Content.ReadAsStringAsync()).Should().BeEmpty();
         using var nonHtmlNotFound = await client.GetAsync(pathBase + "/?errorProbe=404");
         nonHtmlNotFound.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        nonHtmlNotFound.ScriptSource().Should().Be("script-src 'self' 'unsafe-inline'");
         (await nonHtmlNotFound.Content.ReadAsStringAsync()).Should().BeEmpty();
         using var nonHtml = await client.GetAsync(pathBase + "/?errorProbe=throw");
         nonHtml.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
@@ -370,6 +373,17 @@ public class ErrorPageTests
             {
                 await next();
                 return;
+            }
+
+            if (probe is "404" or "throw404")
+            {
+                var http = context.HttpContext;
+                CspFor.UseSelf(http);
+                http.Response.OnStarting(() =>
+                {
+                    CspFor.UseInline(http);
+                    return Task.CompletedTask;
+                });
             }
 
             if (probe == "throw")

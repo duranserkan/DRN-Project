@@ -8,6 +8,7 @@ x-sample-postgres-connection: &sample-postgres-connection "Host=postgres;Port=54
 services:
   sample:
     container_name: drn-sample
+    stop_grace_period: 40s
     image: ${DOCKER_REGISTRY-}sample:${APP_VERSION:-0.0.1}
     build:
       context: .

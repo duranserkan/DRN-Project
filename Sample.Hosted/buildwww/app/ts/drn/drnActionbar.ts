@@ -35,20 +35,17 @@ export function installActionbarEvents() {
         for (const control of controls) {
             const target = control.dataset.bsTarget;
             if (!target) continue;
-            try {
-                const raw = localStorage.getItem(storageKey + target);
-                if (raw !== null) attended.set(target, raw);
-            } catch {
-                /* Keep the last known acknowledgment when storage is blocked. */
-            }
+            const raw = window.DRN.Storage.local.getRaw(storageKey + target);
+            if (typeof raw === 'string') attended.set(target, raw);
             if (unsaved.has(target)) attended.set(target, unsaved.get(target)!);
         }
         return controls;
     }
 
     function restoreLegacyAttendance() {
+        const raw = window.DRN.Storage.local.getRaw(legacyKey);
+        if (raw === undefined) return;
         try {
-            const raw = localStorage.getItem(legacyKey);
             const saved: unknown = raw && raw.length <= 65536 ? JSON.parse(raw) : null;
             attended = new Map<string, string>();
             if (!saved || typeof saved !== 'object' || !('owner' in saved) || saved.owner !== owner) return;
@@ -59,18 +56,14 @@ export function installActionbarEvents() {
                 if (typeof entry[0] === 'string' && typeof entry[1] === 'string') attended.set(entry[0], entry[1]);
             }
         } catch {
-            /* Blocked or invalid storage leaves attention state in memory. */
+            /* Invalid legacy JSON leaves attention state in memory. */
         }
     }
 
     function save(target: string, current: string) {
-        try {
-            // Separate keys make acknowledgments of different panels independent across tabs.
-            localStorage.setItem(storageKey + target, current);
-            unsaved.delete(target);
-        } catch {
-            unsaved.set(target, current);
-        }
+        // Separate keys make acknowledgments of different panels independent across tabs.
+        if (window.DRN.Storage.local.setRaw(storageKey + target, current)) unsaved.delete(target);
+        else unsaved.set(target, current);
     }
 
     function refresh() {

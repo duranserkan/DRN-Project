@@ -4,9 +4,11 @@ using DRN.Framework.Utils.Auth.MFA;
 using DRN.Test.Integration.Helpers;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
+using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using Sample.Domain.SampleIdentity.Users;
@@ -17,6 +19,150 @@ namespace DRN.Test.Integration.Tests.Sample.Pages.User;
 
 public partial class LoginPageTests
 {
+    [Theory]
+    [DataInline(true)]
+    [DataInline(false)]
+    public async Task External_Login_Should_Check_The_Current_Session_Before_Rendering_Credentials(
+        DrnTestContext context, bool sendFetchMetadata)
+    {
+        const string prefix = "/gateway";
+        var login = prefix + Get.Page.User.Login;
+        var target = prefix + Get.Page.User.Profile.Details + "?tab=profile&sort=name";
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<IStartupFilter>(new PathBaseStartupFilter(prefix))));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
+        var cancellation = TestContext.Current.CancellationToken;
+
+        using var external = new HttpRequestMessage(HttpMethod.Get, login + "?ReturnUrl=" + Uri.EscapeDataString(target));
+        if (sendFetchMetadata) external.Headers.Add("Sec-Fetch-Site", "cross-site");
+        using var response = await client.SendAsync(external, cancellation);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var landing = await response.Content.ReadAsStringAsync(cancellation);
+        landing.Contains("name=\"Input.Password\"", StringComparison.Ordinal).Should().BeFalse();
+        var link = PageTestHelper.ReadLink(landing, "Continue");
+        link.Should().StartWith(login + "?");
+
+        if (sendFetchMetadata) client.DefaultRequestHeaders.Add("Sec-Fetch-Site", "same-origin");
+        var form = await client.GetStringAsync(link, cancellation);
+        var token = PageTestHelper.ReadAntiforgeryToken(PageTestHelper.ReadPageForm(form, "name=\"Input.Password\"").Groups["body"].Value);
+        using var rejected = await PageTestHelper.PostFormAsync(client, login, [], "invalid");
+        rejected.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        using var scope = application.Services.CreateScope();
+        var account = await PageTestHelper.CreateMfaUserAsync(scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>());
+        using var challenge = await PageTestHelper.PostFormAsync(client, login, new()
+        {
+            ["Input.Email"] = account.Credentials.EmailAddress,
+            ["Input.Password"] = account.Credentials.Password,
+            ["Input.ReturnUrl"] = target
+        }, token);
+        challenge.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        using var completed = await PageTestHelper.PostFormAsync(client, challenge.Headers.Location!.OriginalString, new()
+        {
+            ["Login2FaModel.TwoFactorCode"] = TotpUtils.GenerateTotpCode(account.AuthenticatorKey)
+        });
+        completed.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+
+        // The same link now sees the Strict ticket that was absent on external entry.
+        using var resumed = await client.GetAsync(link, cancellation);
+        resumed.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        resumed.Headers.Location!.OriginalString.Should().Be(target);
+    }
+
+    [Theory]
+    [DataInline(false, false)]
+    [DataInline(true, false)]
+    [DataInline(false, true)]
+    public async Task Only_Completed_Application_Chunks_Should_Allow_External_Entry(
+        DrnTestContext context, bool strict, bool tightenOnAppend)
+    {
+        const string name = "custom.ticket";
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
+        {
+            services.ConfigureApplicationCookie(options =>
+            {
+                if (!strict) options.Cookie.SameSite = Microsoft.AspNetCore.Http.SameSiteMode.Lax;
+                options.Cookie.Name = name;
+                options.CookieManager = new ChunkingCookieManager { ChunkSize = 600 };
+                options.Events.OnSignedIn = signed =>
+                {
+                    var http = signed.HttpContext;
+                    http.RequestServices.GetRequiredService<ITempDataProvider>().SaveTempData(http,
+                        new Dictionary<string, object> { ["notice"] = "signed" });
+                    return Task.CompletedTask;
+                };
+            });
+            services.Configure<CookiePolicyOptions>(policy => ConfigureNestedCookies(policy, name, tightenOnAppend));
+        }));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false, BaseAddress = new Uri("https://localhost") });
+        using var scope = application.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var account = await PageTestHelper.CreateMfaUserAsync(users);
+        var cancellation = TestContext.Current.CancellationToken;
+        using var request = new HttpRequestMessage(HttpMethod.Get, Get.Page.User.Login);
+        request.Headers.Add("Sec-Fetch-Site", "same-origin");
+        using var first = await client.SendAsync(request, cancellation);
+        var token = PageTestHelper.ReadAntiforgeryToken(await first.Content.ReadAsStringAsync(cancellation));
+        var antiforgery = application.Services.GetRequiredService<IOptions<Microsoft.AspNetCore.Antiforgery.AntiforgeryOptions>>().Value;
+        var csrf = Headers(first).Single(cookie => cookie.Name.Value == antiforgery.Cookie.Name);
+        (csrf.HttpOnly && csrf.Secure && csrf.SameSite == SameSiteMode.Strict).Should().BeTrue();
+
+        using var login = await PageTestHelper.PostFormAsync(client, Get.Page.User.Login, new()
+        {
+            ["Input.Email"] = account.Credentials.EmailAddress,
+            ["Input.Password"] = account.Credentials.Password
+        }, token);
+        login.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        var pending = Headers(login);
+        pending.Any(cookie => cookie.Name.Value == name).Should().BeTrue();
+        pending.All(cookie => cookie.SameSite == SameSiteMode.Strict).Should().BeTrue();
+
+        using var completed = await PageTestHelper.PostFormAsync(client, login.Headers.Location!.OriginalString, new()
+        {
+            ["Login2FaModel.TwoFactorCode"] = TotpUtils.GenerateTotpCode(account.AuthenticatorKey)
+        });
+        completed.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        var headers = Headers(completed);
+        var temp = application.Services.GetRequiredService<IOptions<Microsoft.AspNetCore.Mvc.CookieTempDataProviderOptions>>().Value;
+        headers.Any(cookie => cookie.Name.Value == temp.Cookie.Name && cookie.HttpOnly && cookie.SameSite == SameSiteMode.Strict)
+            .Should().BeTrue();
+        headers.Any(cookie => cookie.Name.Value == "nested" && cookie.Secure && cookie.SameSite == SameSiteMode.Strict).Should().BeTrue();
+        headers.Any(cookie => cookie.Name.Value == "optional").Should().BeFalse();
+        var expected = strict || tightenOnAppend ? SameSiteMode.Strict : SameSiteMode.Lax;
+        var chunks = headers.Where(cookie => cookie.Name.Value!.StartsWith(name, StringComparison.Ordinal) &&
+                                             !string.IsNullOrEmpty(cookie.Value.Value)).ToArray();
+        chunks.Length.Should().BeGreaterThan(1);
+        chunks.All(cookie => cookie.SameSite == expected && cookie.HttpOnly && cookie.Secure).Should().BeTrue();
+        using var profile = await client.GetAsync(Get.Page.User.Profile.Details, cancellation);
+        profile.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var logout = await PageTestHelper.PostFormAsync(client, Get.Page.User.Logout, new());
+        logout.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        var expired = Headers(logout);
+        chunks.All(chunk => expired.Any(cookie => cookie.Name == chunk.Name && cookie.Expires <= DateTimeOffset.UnixEpoch &&
+            cookie.SameSite == SameSiteMode.Strict && cookie.Secure && cookie.HttpOnly)).Should().BeTrue();
+        using var anonymous = await client.GetAsync(Get.Page.User.Profile.Details, cancellation);
+        anonymous.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+
+        static IList<SetCookieHeaderValue> Headers(HttpResponseMessage response) =>
+            SetCookieHeaderValue.ParseList(response.Headers.GetValues(HeaderNames.SetCookie).ToArray());
+    }
+
+    private static void ConfigureNestedCookies(CookiePolicyOptions policy, string name, bool tightenOnAppend)
+    {
+        policy.OnAppendCookie = append =>
+        {
+            if (append.CookieName != name) return;
+            if (tightenOnAppend) append.CookieOptions.SameSite = Microsoft.AspNetCore.Http.SameSiteMode.Strict;
+            append.Context.Response.Cookies.Append("nested", "test", new()
+            {
+                IsEssential = true, SameSite = Microsoft.AspNetCore.Http.SameSiteMode.None, Secure = true
+            });
+            append.Context.Response.Cookies.Append("optional", "test", new() { Secure = true });
+        };
+    }
+
     [Theory]
     [DataInline(false)]
     [DataInline(true)]
@@ -286,15 +432,24 @@ public partial class LoginPageTests
             login.StatusCode.Should().Be(HttpStatusCode.SeeOther);
             expectedReturnPath = pathBase + Get.Page.User.Management.EnableAuthenticator;
             login.Headers.Location!.OriginalString.Should().Be(expectedReturnPath);
-            postPath = expectedReturnPath + "?handler=Verify";
+            var enrollment = await client.GetStringAsync(expectedReturnPath, TestContext.Current.CancellationToken);
+            var start = PageTestHelper.ReadEnrollmentForm(enrollment, expectedReturnPath, showsSetupCode: false);
+            postPath = start.Action;
             expectedLabel = "Return to authenticator setup";
-            token = await PageTestHelper.GetAntiforgeryTokenAsync(client, expectedReturnPath);
-            firstFields = new() { ["QrCodeVerify.Code"] = "abcdef" };
+            token = start.AntiforgeryToken;
+            firstFields = [];
             throttledFields = new() { ["QrCodeVerify.Code"] = secretProbe };
         }
 
         using var allowed = await PageTestHelper.PostFormAsync(client, postPath, firstFields, token);
         allowed.StatusCode.Should().Be(HttpStatusCode.OK);
+        if (scenario == "authenticator")
+        {
+            var setup = await allowed.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+            var verify = PageTestHelper.ReadEnrollmentForm(setup, expectedReturnPath, showsSetupCode: true);
+            postPath = verify.Action;
+            token = verify.AntiforgeryToken;
+        }
 
         using var rejected = await PageTestHelper.PostFormAsync(client, postPath, throttledFields, token);
         rejected.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);

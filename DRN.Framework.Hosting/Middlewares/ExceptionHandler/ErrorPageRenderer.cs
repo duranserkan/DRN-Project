@@ -1,4 +1,5 @@
 using System.Globalization;
+using DRN.Framework.Hosting.DrnProgram.Configurators;
 using DRN.Framework.Hosting.Endpoints;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -70,6 +71,7 @@ public class ErrorPageRenderer(IPageUtils pageUtils, IOptions<DrnPageOptions> op
                 model.OnInitialize();
             }, context)
         };
+        DrnSecurityConfigurator.MarkReplacementHtml(context);
         context.Response.ContentLength = null;
         context.Response.ContentType = "text/html; charset=utf-8";
         context.Response.Headers.CacheControl = "no-store, no-cache";

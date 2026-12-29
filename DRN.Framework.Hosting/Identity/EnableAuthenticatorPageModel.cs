@@ -40,11 +40,15 @@ public abstract class EnableAuthenticatorPageModel<TUser>(SignInManager<TUser> s
     [Sensitive(false, Justification = "Authenticator enrollment status flag.")]
     public bool AuthenticatorEnabled { get; private set; }
 
-    public Task<IActionResult> OnGetAsync() => ManageAsync(verify: false);
+    public Task<IActionResult> OnGetAsync() => ManageAsync(EnrollmentAction.View);
 
-    public Task<IActionResult> OnPostVerifyAsync() => ManageAsync(verify: true);
+    public Task<IActionResult> OnPostStartAsync() => ManageAsync(EnrollmentAction.Start);
 
-    private async Task<IActionResult> ManageAsync(bool verify)
+    public Task<IActionResult> OnPostVerifyAsync() => ManageAsync(EnrollmentAction.Verify);
+
+    private enum EnrollmentAction { View, Start, Verify }
+
+    private async Task<IActionResult> ManageAsync(EnrollmentAction action)
     {
         var userManager = signInManager.UserManager;
         var user = await IdentityMfaPolicy.GetAccountAsync(userManager, User, claims);
@@ -58,9 +62,14 @@ public abstract class EnableAuthenticatorPageModel<TUser>(SignInManager<TUser> s
         if (!IdentityMfaPolicy.CanManage(User, AuthenticatorEnabled, enforced, claims))
             return Forbid(IdentityConstants.ApplicationScheme);
 
-        if (AuthenticatorEnabled && !CanGenerateCodes)
+        if (action == EnrollmentAction.View || (AuthenticatorEnabled && !CanGenerateCodes))
             return Page();
-        if (!verify) return await LoadSharedKeyAndQrCodeUriAsync(user);
+        if (action == EnrollmentAction.Start)
+        {
+            // Start has no verification input. Only the next form requires a code.
+            ModelState.Clear();
+            return await LoadSharedKeyAndQrCodeUriAsync(user);
+        }
         return await VerifyAsync(user);
     }
 

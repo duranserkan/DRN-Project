@@ -1,6 +1,8 @@
 using DRN.Framework.SharedKernel;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Settings;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.Http.Features;
@@ -77,6 +79,75 @@ public class SampleModuleTests
         validators.Should().HaveCount(2);
         validators[0].Should().BeSameAs(hostValidator);
         validators[1].Should().BeOfType<InitialAdminTicketValidator>();
+    }
+
+    [Theory]
+    [DataInlineUnit(null, null, "stamp", false, false, true, 1)]
+    [DataInlineUnit("current", "current", "stamp", false, false, true, 1)]
+    [DataInlineUnit("current", "current", "stamp", true, false, true, 2)]
+    [DataInlineUnit("current", "current", "expired", false, false, false, 0)]
+    [DataInlineUnit("revoked", "current", "stamp", false, false, false, 1)]
+    [DataInlineUnit("current", "revoked", "stamp", false, false, false, 2)]
+    [DataInlineUnit("revoked", null, "stamp", false, true, false, 1)]
+    [DataInlineUnit(null, "revoked", "stamp", false, true, false, 2)]
+    public async Task Cookie_Changes_Should_Share_Only_Equivalent_Generation_Checks(
+        string? issued, string? replacement, string issuedStamp, bool generalValidator, bool inPlace, bool accepted, int lookups)
+    {
+        var user = new SampleUser();
+        var store = Substitute.For<IUserEmailStore<SampleUser>, IUserSecurityStampStore<SampleUser>>();
+        store.FindByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        store.GetEmailConfirmedAsync(user, Arg.Any<CancellationToken>()).Returns(true);
+        ((IUserSecurityStampStore<SampleUser>)store).GetSecurityStampAsync(user, Arg.Any<CancellationToken>()).Returns("stamp");
+        var admins = Substitute.For<IUserAdminRepository>();
+        admins.IsCredentialCurrentAsync(user, Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.ArgAt<string?>(1) != "revoked");
+        var services = new ServiceCollection().AddLogging().AddSingleton<IUserStore<SampleUser>>(store).AddSingleton(admins);
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddIdentityApiEndpoints<SampleUser>();
+        services.AddConfirmedEmailAuthentication<SampleUser>();
+        services.AddScoped<IConfirmedEmailTicketValidator<SampleUser>, IdentitySessionValidator<SampleUser>>();
+        services.AddScoped<IConfirmedEmailTicketValidator<SampleUser>, InitialAdminTicketValidator>();
+        var host = Substitute.For<IConfirmedEmailTicketValidator<SampleUser>>();
+        host.IsCurrentAsync(user, Arg.Any<ClaimsPrincipal>()).Returns(true);
+        if (generalValidator) services.AddSingleton(host);
+        services.ConfigureApplicationCookie(options => options.Events.OnValidatePrincipal = context =>
+        {
+            var snapshot = context.HttpContext.Features.Get<IssuedCookie>()!;
+            ReferenceEquals(snapshot.Original, context.Principal).Should().Be(!generalValidator);
+            if (inPlace)
+                ReplaceGeneration((ClaimsIdentity)context.Principal!.Identity!, replacement);
+            else
+                context.ReplacePrincipal(Principal(replacement, "stamp"));
+            return Task.CompletedTask;
+        });
+        await using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var scheme = IdentityConstants.ApplicationScheme;
+        var options = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme);
+        var now = DateTimeOffset.UtcNow;
+        var properties = new AuthenticationProperties { IssuedUtc = now, ExpiresUtc = now.AddMinutes(10) };
+        var ticket = new AuthenticationTicket(Principal(issued, issuedStamp), properties, scheme);
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        http.Request.Headers.Cookie = $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}";
+
+        (await http.AuthenticateAsync(scheme)).Succeeded.Should().Be(accepted);
+        await admins.Received(lookups).IsCredentialCurrentAsync(user, Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        if (generalValidator) await host.Received(2).IsCurrentAsync(user, Arg.Any<ClaimsPrincipal>());
+
+        ClaimsPrincipal Principal(string? generation, string stamp)
+        {
+            var identity = new ClaimsIdentity(IdentityConstants.ApplicationScheme);
+            identity.AddClaim(new Claim(ClaimTypes.NameIdentifier, user.Id));
+            identity.AddClaim(new Claim(new IdentityOptions().ClaimsIdentity.SecurityStampClaimType, stamp));
+            ReplaceGeneration(identity, generation);
+            return new ClaimsPrincipal(identity);
+        }
+    }
+
+    private static void ReplaceGeneration(ClaimsIdentity identity, string? generation)
+    {
+        if (identity.FindFirst(UserClaims.InitialAdminCredentialGeneration) is { } claim) identity.RemoveClaim(claim);
+        if (generation != null) identity.AddClaim(new Claim(UserClaims.InitialAdminCredentialGeneration, generation));
     }
 
     [Theory]

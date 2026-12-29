@@ -1,20 +1,27 @@
+using System.Buffers.Text;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using DRN.Framework.Hosting.Auth.Policies;
+using DRN.Framework.Hosting.Consent;
 using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Auth;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.CookiePolicy;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HostFiltering;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.AspNetCore.Session;
 using Microsoft.Extensions.Options;
 using HeaderNames = Microsoft.Net.Http.Headers.HeaderNames;
+using HeaderSameSite = Microsoft.Net.Http.Headers.SameSiteMode;
 
 namespace DRN.Test.Unit.Tests.Framework.Hosting.DrnProgram;
 
@@ -141,17 +148,100 @@ public class DrnProgramBaseSecurityOptionsTests
 
         cookies.Secure.Should().Be(isDevelopment ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always);
         cookies.MinimumSameSitePolicy.Should().Be(SameSiteMode.Strict);
+        cookies.OnAppendCookie.Should().BeNull();
         cookies.HttpOnly.Should().Be(HttpOnlyPolicy.None);
         cookies.ConsentCookie.Name.Should().Be("_test_Consent");
         cookies.CheckConsentNeeded.Should().NotBeNull();
         cookies.CheckConsentNeeded!(new DefaultHttpContext()).Should().BeTrue();
-        cookies.ConsentCookieValue.Should().NotBeNullOrEmpty();
+        const string fullGrant = """{"AnalyticsConsent":true,"MarketingConsent":true}""";
+        ConsentCookie.DefaultValue.Should().Be(fullGrant);
+        cookies.ConsentCookieValue.Should().Be(Base64Url.EncodeToString(Encoding.UTF8.GetBytes(fullGrant)));
+        var consent = new ConsentCookie(cookies.ConsentCookie.Name!, cookies.ConsentCookieValue);
+        consent.ConsentString.Should().Be(fullGrant);
+        consent.UserResponded.Should().BeTrue();
+        consent.Values.AnalyticsConsent.Should().BeTrue();
+        consent.Values.MarketingConsent.Should().BeTrue();
         tempData.Cookie.HttpOnly.Should().BeTrue();
         tempData.Cookie.IsEssential.Should().BeTrue();
         antiforgery.Cookie.Name.Should().Be("_test_Antiforgery");
         antiforgery.Cookie.HttpOnly.Should().BeTrue();
         antiforgery.Cookie.IsEssential.Should().BeTrue();
         antiforgery.Cookie.SecurePolicy.Should().Be(CookieSecurePolicy.SameAsRequest);
+
+        var pipeline = new ApplicationBuilder(provider);
+        pipeline.UseCookiePolicy();
+        pipeline.Run(http =>
+        {
+            foreach (var mode in new[] { SameSiteMode.Unspecified, SameSiteMode.None, SameSiteMode.Lax })
+                http.Response.Cookies.Append(mode.ToString(), "test",
+                    new CookieOptions { IsEssential = true, SameSite = mode, Secure = true });
+            http.Response.Cookies.Append("optional", "test", new CookieOptions { Secure = true });
+            http.Response.Cookies.Delete("expired", new CookieOptions { SameSite = SameSiteMode.Lax });
+            return Task.CompletedTask;
+        });
+        var request = new DefaultHttpContext { RequestServices = provider };
+        request.Request.Scheme = "http";
+        await pipeline.Build()(request);
+        var emitted = request.Response.GetTypedHeaders().SetCookie;
+        emitted.Select(cookie => cookie.Name.Value).Should().Equal("Unspecified", "None", "Lax", "expired");
+        emitted.All(cookie => cookie.SameSite == HeaderSameSite.Strict).Should().BeTrue();
+        emitted.Select(cookie => cookie.Secure).Should().Equal(true, true, true, !isDevelopment);
+    }
+
+    [Theory]
+    [DataInlineUnit(false, false)]
+    [DataInlineUnit(true, false)]
+    [DataInlineUnit(true, true)]
+    public async Task Identity_Should_Require_An_Explicit_Lax_Choice_And_A_Trusted_Manager(bool optIntoLax, bool customManager)
+    {
+        using var settings = SettingsProvider.Development();
+        var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
+        using var configuration = builder.Configuration;
+        new TestProgram().RegisterDefaults(builder, settings);
+        var services = builder.Services;
+        services.AddSingleton<IAppSettings>(settings);
+        services.AddSingleton(settings.Features);
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        if (optIntoLax)
+            services.ConfigureApplicationCookie(options => options.Cookie.SameSite = SameSiteMode.Lax);
+        services.AddDrnIdentity<IdentityUser>();
+        services.ConfigureApplicationCookie(options =>
+        {
+            options.Cookie.Name = "ticket";
+            if (customManager) options.CookieManager = new SharedOptionsCookieManager();
+        });
+        await using var provider = services.BuildServiceProvider();
+        var scheme = IdentityConstants.ApplicationScheme;
+        var application = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme);
+        provider.GetRequiredService<IServiceProviderIsService>().IsService(typeof(ISessionStore)).Should().BeFalse();
+        application.SessionStore.Should().BeNull();
+        application.Cookie.SameSite.Should().Be(optIntoLax ? SameSiteMode.Lax : SameSiteMode.Strict);
+
+        var pipeline = new ApplicationBuilder(provider);
+        pipeline.UseCookiePolicy();
+        var identity = new ClaimsIdentity([new Claim("uid", "viewer"), new Claim("amr", "mfa")], scheme);
+        pipeline.Run(http => http.SignInAsync(scheme, new ClaimsPrincipal(identity)));
+        using var scope = provider.CreateScope();
+        var request = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        request.Request.Scheme = "https";
+
+        await pipeline.Build()(request);
+
+        var emitted = request.Response.GetTypedHeaders().SetCookie;
+        string[] names = customManager ? ["ticket", "auxiliary", "separate"] : ["ticket"];
+        emitted.Select(cookie => cookie.Name.Value).Should().Equal(names);
+        var expected = optIntoLax && !customManager ? HeaderSameSite.Lax : HeaderSameSite.Strict;
+        emitted.All(cookie => cookie.SameSite == expected && cookie.Secure && cookie.HttpOnly).Should().BeTrue();
+    }
+
+    // A derived manager can reuse the ticket options across both batched and individual writes.
+    private sealed class SharedOptionsCookieManager : ChunkingCookieManager, ICookieManager
+    {
+        void ICookieManager.AppendResponseCookie(HttpContext context, string key, string? value, CookieOptions options)
+        {
+            context.Response.Cookies.Append([KeyValuePair.Create(key, value!), KeyValuePair.Create("auxiliary", "test")], options);
+            context.Response.Cookies.Append("separate", "test", options);
+        }
     }
 
     [Theory]

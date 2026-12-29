@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.SharedKernel.Attributes;
@@ -13,7 +14,7 @@ using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 
-internal static class PageTestHelper
+internal static partial class PageTestHelper
 {
     internal static Action<IServiceCollection> ConfigureSampleEnvironment(DrnTestContext context, string environment)
     {
@@ -67,6 +68,43 @@ internal static class PageTestHelper
         start.Should().BeGreaterThanOrEqualTo(0);
         end.Should().BeGreaterThan(start);
         return XElement.Parse(html[start..(end + endTag.Length)]);
+    }
+
+    internal static string ReadLink(string html, string label) => WebUtility.HtmlDecode(
+        PageLink().Matches(html).Single(match => match.Groups["label"].Value == label).Groups["href"].Value);
+
+    [GeneratedRegex("""<a\b[^>]*\bhref="(?<href>[^"]+)"[^>]*>(?<label>[^<]+)</a>""", RegexOptions.None, 1000)]
+    private static partial Regex PageLink();
+
+    [GeneratedRegex("""<form\b(?<attributes>[^>]*)>(?<body>.*?)</form>""", RegexOptions.Singleline, 1000)]
+    private static partial Regex PageForm();
+
+    internal static Match ReadPageForm(string html, string marker) =>
+        PageForm().Matches(html).Single(match => match.Groups["body"].ValueSpan.Contains(marker, StringComparison.Ordinal));
+
+    internal readonly record struct EnrollmentForm(string Action, [property: Sensitive] string AntiforgeryToken)
+    {
+        public override string ToString() => nameof(EnrollmentForm);
+    }
+
+    internal static EnrollmentForm ReadEnrollmentForm(string html, string pagePath, bool showsSetupCode)
+    {
+        // Assert on flags only. The rendered page can contain an MFA secret and antiforgery proof.
+        html.Contains("src=\"data:image/png;base64,", StringComparison.Ordinal).Should().Be(showsSetupCode);
+        html.Contains("Enter the setup key manually", StringComparison.Ordinal).Should().Be(showsSetupCode);
+        html.Contains("name=\"QrCodeVerify.Code\"", StringComparison.Ordinal).Should().Be(showsSetupCode);
+
+        var form = ReadPageForm(html, showsSetupCode ? "Verify code" : "Show setup code");
+        var handler = showsSetupCode ? "Verify" : "Start";
+        var attributes = XElement.Parse($"<form{form.Groups["attributes"].Value}/>");
+        var action = (string?)attributes.Attribute("action");
+        string.Equals((string?)attributes.Attribute("method"), "post", StringComparison.OrdinalIgnoreCase).Should().BeTrue();
+        string.Equals(action, $"{pagePath}?handler={handler}", StringComparison.Ordinal).Should().BeTrue(
+            "the {0} action must preserve the enrollment route and path base", handler);
+        var body = form.Groups["body"].Value;
+        body.Contains("type=\"submit\"", StringComparison.Ordinal).Should().BeTrue();
+        body.Contains("name=\"QrCodeVerify.Code\"", StringComparison.Ordinal).Should().Be(showsSetupCode);
+        return new(action!, ReadAntiforgeryToken(body));
     }
 
     internal static async Task<HttpResponseMessage> PostFormAsync(HttpClient client, string path, Dictionary<string, string> fields,
@@ -165,7 +203,10 @@ internal static class PageTestHelper
 
     public static async Task<string> GetAntiforgeryTokenAsync(HttpClient client, string pagePath)
     {
-        using var response = await client.GetAsync(pagePath, TestContext.Current.CancellationToken);
+        using var request = new HttpRequestMessage(HttpMethod.Get, pagePath);
+        if (pagePath.EndsWith(Get.Page.User.Login, StringComparison.Ordinal))
+            request.Headers.Add("Sec-Fetch-Site", "same-origin");
+        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
         // Confirmation links and form bodies carry credentials.
         response.IsSuccessStatusCode.Should().BeTrue(
             "GET {0} must succeed before extracting an antiforgery token, but returned HTTP {1}",

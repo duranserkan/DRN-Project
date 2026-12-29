@@ -12,6 +12,7 @@ This guide covers local startup, developer tools, error handling, notifications,
 - [Error handling conventions](#error-handling-conventions)
 - [HTMX errors](#htmx-errors)
 - [Browser error reporting](#browser-error-reporting)
+- [Browser storage](#browser-storage)
 - [Notification history](#notification-history)
 - [UI patterns](#ui-patterns)
 - [Frontend assets](#frontend-assets)
@@ -37,6 +38,14 @@ The base configuration defaults to Production. Outside Development set `AllowedH
 
 Sample uses [Hosting's application cookie defaults](../DRN.Framework.Hosting/README.md#application-cookie-defaults). The login and logout page markers and `AccessDeniedPageModel` supply `/User/Login`, `/User/Logout` and `/AccessDenied`.
 
+Sample sets `SameSite=Strict` in [`SampleProgram.ConfigureIdentityOptions`](SampleProgram.cs). When an external link opens the login page or the request lacks `Sec-Fetch-Site`, select **Continue** to check for an existing session. Signed-in visitors can return to the requested local page without entering credentials again. Otherwise the [login page](Pages/User/Login.cshtml) shows the form with a fresh antiforgery token.
+
+To allow external entry on the first request for completed sign-ins, change `SameSiteMode.Strict` to `SameSiteMode.Lax` in that method and rebuild. MFA setup and challenge cookies stay Strict. Only code controls this policy.
+
+Deploy the same policy to every replica. Changes take effect when the browser receives a new or renewed ticket. An existing `Lax` cookie can still accompany an external link after a switch to `Strict` until replacement or expiry.
+
+During enrollment select **Show setup code** to request the QR code, then verify it with your authenticator.
+
 Sample limits each multipart form section to 1,000 KiB. Server and proxy request limits still apply. Profile pictures retain a 100 KiB file limit and a 110 KiB total request limit.
 
 Every account needs a confirmed email to sign in, including in Development. Select **Register** in the navigation bar, enter your email and select **Send confirmation email**. In local Development, open **Confirm your email address for Sample** in the [Sample Mailpit inbox](http://127.0.0.1:6825). Registration, setup, resends and email changes link to `/User/ConfirmEmail`. Opening the link previews the request. Select **Confirm email address** to apply it.
@@ -54,6 +63,8 @@ For first-administrator setup, set `Identity:InitialSystemAdminEmail` to an addr
 3. Enroll an authenticator if needed, then sign in with MFA. The first successful MFA sign-in grants `SystemAdmin` and includes the role in that ticket. Setup stays closed after role or account deletion, or a change to the configured address.
 
 Registration, setup, resends and password links share a [mail queue](../DRN.Framework.Hosting/README.md#queued-email). The first 1,024 client IPs each receive five requests per minute. Additional IPs share five requests for the rest of that minute. The first password link after mailbox confirmation does not consume another request. Matching messages coalesce while pending and for one minute after delivery.
+
+Sample allows 30 seconds for graceful shutdown, matching the default timeout for one email delivery. Docker Compose allows 40 seconds before forcing the container to stop. The entire queue shares the host's shutdown window, so pending mail can still be lost.
 
 When upgrading from v0.10.0, take old Sample instances out of service and apply the Sample identity migration `20261205190000_RecordInitialAdminSetup` before enabling bootstrap. It records completion if the `SystemAdmin` role exists, including an empty role. If the role itself was deleted before migration, leave the email setting blank to keep automatic promotion disabled. The old setup password form has been replaced by the mailbox flow above.
 
@@ -75,6 +86,12 @@ Keep recovery codes safe. If you lose the authenticator, each saved code still a
 
 Sample stores Data Protection keys in PostgreSQL. Set `DataProtection:CertificateThumbprint` to an RSA certificate in the service user's `CurrentUser\My` store to encrypt new keys independently of the application seed. Keep historical certificates and the original application seed available for existing data and backups. `DataProtection:ApplicationName` defaults to `DRN.Sample.Identity`. Use a distinct name for each isolated environment.
 
+The browser carries the protected Identity ticket. Cookie authentication needs no server-side session store or load balancer affinity. Within one deployment, share the Identity database, Data Protection key ring, application name, decryption material and application seed across replicas. Keep their clocks synchronized.
+
+Each request that authenticates a valid application cookie checks the database, even on public pages. Sample normally reads the account and checks credential generation in one query. Renewal and custom validators can require additional queries. Static files served before authentication skip this check.
+
+Keep `NexusAppSettings:AppId` consistent and assign a distinct `NexusAppSettings:AppInstanceId` (0 through 63) to each concurrent ID generator. Hosting's [rate limits](../DRN.Framework.Hosting/README.md#rate-limiting) apply per instance. Enforce any deployment-wide quotas at the gateway or with a distributed limiter.
+
 Sample relies directly on Hosting's hardened `ForwardedHeaders` defaults (one forwarded hop from loopback, excluding `X-Forwarded-Host`, with `TrustPrivateNetworks = false`). Configure `ForwardedHeaders:KnownProxies` or `KnownIPNetworks` for an immediate proxy at another address. The gateway must preserve Host and supply the client address, scheme and path prefix. Restrict access to its backend listener to that gateway.
 
 In Staging and Production, configure `Smtp:Host`, `Smtp:Port` and a sender such as `Smtp:FromAddress=noreply@example.org`. For implicit TLS, set `Smtp:Security=SslOnConnect` and port 465. The default `StartTls` mode is for a relay that requires an upgrade, usually on port 587. The Debug/Development launcher configures Mailpit and supplies `noreply@localhost` when the sender is blank. See the [Hosting email settings](../DRN.Framework.Hosting/README.md).
@@ -85,7 +102,7 @@ QA aggregates use `Entity` names under `Sample.Domain.QA.<AggregateName>`, with 
 
 [Helpers/_Get.cs](Helpers/_Get.cs) lists all Sample helper groups. Use `Get.Page` and `Get.Endpoint` for the generated collections and `Get.PackageVersions` for the cached versions displayed on the home page.
 
-Use `Get.Csp.SelfPolicy`, `Get.Csp.InlinePolicy` and `Get.Csp.SwaggerPolicy` for Hosting's Content Security Policy names.
+Keep [Hosting's default nonce policy](../DRN.Framework.Hosting/README.md#route-specific-security-headers) on pages using the shared layout. `ScopeContext.Csp.UseSelf()` blocks the inline script that sets `DRN.App` options, including the CSRF token. `Get.Csp` exposes the built-in names. Swagger's policy is reserved for its UI subtree.
 
 Sample's PageFor and EndpointFor declarations are generated automatically from `SampleProgram` under `Sample.Hosted.Helpers`. `Helpers/AccessorDeclarations.cs` contains compatibility overrides only. Controllers use the `Get.Route` templates in [Helpers/RouteFor.cs](Helpers/RouteFor.cs), for example `[Route(Get.Route.QA)]`. The templates preserve MVC's `[controller]` token. The generator infers legacy route metadata from those declarations. Authored partials retain compatibility page destinations. `SampleProgram.ConfigureEndpointCollection` supplies `Get.Endpoint` for startup binding. Add ordinary local controllers or Razor pages without adding handwritten accessor leaves. Use `Url.Endpoint` to generate request-aware URLs. See [automatic hosted accessors](../DRN.Framework.Hosting/README.md#automatic-hosted-accessors) for exclusions, diagnostics and output ownership.
 
@@ -260,6 +277,30 @@ The browser sends diagnostics only when the rendered notification context identi
 
 The endpoint requires authentication and uses Hosting's shared client-error quota when DRN rate limiting is enabled. See [Browser Error Reports](../DRN.Framework.Hosting/README.md#browser-error-reports) for the server limits.
 
+## Browser storage
+
+`DRN.Storage.local` and `DRN.Storage.session` expose the same [synchronous API](buildwww/types/drnStorageManager.types.ts). Preload registers both without opening storage or writing a probe. Keys are used verbatim. Include the application base and a verified, non-sensitive account scope for personal preferences. Skip access without the required context and reset in-memory state when it changes.
+
+```ts
+const key = accountScope?.trim()
+    ? 'panel.collapsed.v1:' + JSON.stringify([DRN.App.url('~/'), accountScope])
+    : undefined;
+const area = DRN.Storage.local;
+const saved = key ? area.get(key, (value): value is boolean => typeof value === 'boolean') : undefined;
+let collapsed = saved?.status === 'ok' ? saved.value : false;
+
+function onUserToggle(next: boolean) {
+    collapsed = next;
+    return key !== undefined && area.set(key, next);
+}
+```
+
+`set` uses JSON serialization. Pass JSON-compatible data. `get` requires a runtime type guard and reports `missing`, `invalid` (malformed JSON or failed validation), or `unavailable` separately. Only `ok` carries a value. Validate ownership and limits before using stored content.
+
+Use `setRaw` and `getRaw` for exact strings or to bound input before parsing. A missing key returns `null` from `getRaw` and `false` from `has`. Both return `undefined` on access failure. `has` checks presence only. Check the boolean result of `set`, `setRaw` and `remove`. On failure, keep page state in memory. Remove only keys you own.
+
+Consumers decide consent, retention and cleanup. Never store credentials, tokens or sensitive data. A missing marker cannot establish a first visit because storage may have been cleared. No visit marker is created.
+
 ## Notification history
 
 Severity filters use primary for All, danger for Errors, warning for Warnings, and info for Info. Filters with entries have a colored outline. The selected filter has a matching fill, even when empty. Empty, unselected filters stay neutral. Counts and `aria-pressed` preserve availability and selection information independently of color.
@@ -364,13 +405,23 @@ Before generating assets, `npm run build` runs `npm run check`. Oxfmt and Oxlint
 
 Build scripts use inline environment assignments such as `BUILD_TYPE=app vite build` and require a POSIX-compatible shell unless the scripts are made cross-platform. Vite selects each target through `BUILD_TYPE`, which targeted npm build scripts set explicitly. Direct Vite calls also use `BUILD_TYPE` and default to `app` when it is unset or empty.
 
+### Cookie preferences
+
+The [footer](Pages/Shared/_Footer.cshtml) renders the banner state and checkboxes from [Hosting's validated consent](../DRN.Framework.Hosting/README.md#cookies-and-consent). Missing or invalid consent prompts again. A partial choice restores just the selected categories. Only accepting both categories in the expected format grants tracking permission.
+
+The [footer behavior](buildwww/app/ts/behaviors/layout/drn-footer.ts) writes the choices as a single Base64Url-encoded JSON object. This preference cookie uses `SameSite=Lax` independently of the authentication setting so the server can restore preferences on the first page load from an external link. Existing `Strict` cookies keep their setting until the visitor saves preferences again or the cookie expires.
+
+If you save a choice while a boosted page is loading, the new footer keeps that choice as long as the saved cookie still matches.
+
+Deploy changes to the footer markup together with its [layout bundle and manifest](#independently-updating-component-behaviors).
+
 ### HTMX navigation
 
 HTMX swaps settle immediately by default so shared elements such as the page heading use the destination page's styles before the next paint. Set an explicit `settle:` delay on an individual swap only when its transition needs one.
 
 Same-origin swaps keep scripts only when their nonce matches the nonempty `HX-Nonce` response header, if supplied, and every CSP policy that restricts scripts. Each policy uses the first directive it defines from `script-src-elem`, `script-src`, and `default-src`, in that order. Without a header nonce, CSP must supply one. Cross-origin swaps strip all scripts. These rules also cover nested templates. If filtering fails, HTMX receives empty content.
 
-Swapped markup cannot disable `safe-nonce` through `hx-ext` or `data-hx-ext`.
+Hosting's `UseSelf()` and `UseInline()` policies supply no script nonce, so HTMX removes scripts from those swaps even with a matching `HX-Nonce`. Swapped markup cannot disable `safe-nonce` through `hx-ext` or `data-hx-ext`.
 
 Fragment links such as `#section` preserve unsaved input. Back or Forward to a boosted history entry reloads the page and can discard a draft.
 
@@ -450,6 +501,14 @@ The browser checks cover notification and form-error behavior without a running 
 
 CI runs the fixtures with the preinstalled Chromium in [Microsoft's Playwright image](https://playwright.dev/docs/docker). Before installing dependencies, the browser job checks that the image tag matches the `@playwright/test` version in `package-lock.json`. When upgrading Playwright, update the npm package and lockfile together with the matching image tag and digest in the [browser workflow](../.github/workflows/frontend-browser-tests.yml). Failed fixture runs upload any recorded traces for seven days. Frontend jobs reuse npm downloads keyed by the tested lockfile. After each install, signature verification and the vulnerability audit run in parallel. Both must pass.
 
+Playwright browser fixtures load the compiled Bootstrap theme from `wwwroot` and support both plain and Brotli-only CSS. Rebuild the Bootstrap assets after changing the theme and before starting the browser suite.
+
 The fixture suite scans the expanded notification dialog and the profile form after a validation error with axe. It also checks keyboard navigation and focus.
 
 For hosted browser tests, [start Sample.Hosted](#run-locally), then run `npm run test:browser:hosted` from `Sample.Hosted/`. The suite defaults to `http://localhost:5998/`. It checks that rejecting optional cookies survives a reload and scans the anonymous home page for accessibility violations after the React island renders. The identity tests follow registration and recovery links without submitting credentials. They check field labels, accessibility and scrolling at 320 × 480. Set `SAMPLE_HOSTED_URL` to use another running instance. Include the trailing slash when the application is hosted under a path prefix.
+
+For authenticated navigation, use a disposable MFA account on a trusted test host. Point `SAMPLE_HOSTED_URL` directly at its sign-in origin. Use HTTPS outside loopback. Supply `SAMPLE_TEST_EMAIL`, `SAMPLE_TEST_PASSWORD` and one unused `SAMPLE_TEST_RECOVERY_CODE` through the test environment. The test defaults to Strict and skips authenticated navigation only when the policy and all credentials are absent. Set `SAMPLE_EXPECT_STRICT=true` to require Strict coverage or `false` for a build that opts into Lax in C#. This changes only the test expectation.
+
+For release verification, set `SAMPLE_EXPECT_STRICT=both`. Use the variables above for the Strict host. Supply `SAMPLE_LAX_HOSTED_URL`, `SAMPLE_LAX_TEST_EMAIL`, `SAMPLE_LAX_TEST_PASSWORD` and `SAMPLE_LAX_TEST_RECOVERY_CODE` for a separate trusted Lax build. Each host needs its own unused code. Both authenticated cases must pass, including the session check after a rejected logout.
+
+Keep tracing, screenshots, video and debug logging off for credentialed runs. The [navigation spec](buildwww/tests/hosted/identityNavigation.spec.ts) avoids logging credential values and closes the page before Playwright collects a failure snapshot. When upgrading Playwright, use dummy credentials to check that failure output and test artifacts omit them.

@@ -1,6 +1,5 @@
 using System.Net.Http.Json;
 using System.Text;
-using System.Text.RegularExpressions;
 using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Services;
@@ -17,7 +16,7 @@ using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace DRN.Test.Integration.Tests.Sample.Pages.User;
 
-public partial class PasswordRecoveryPageTests
+public class PasswordRecoveryPageTests
 {
     [Theory]
     [DataInline]
@@ -45,7 +44,8 @@ public partial class PasswordRecoveryPageTests
         var (_, credentials, authenticatorKey) = await PageTestHelper.CreateMfaUserAsync(users);
 
         var loginPath = pathBase + Get.Page.User.Login;
-        var forgotPath = ReadLink(await client.GetStringAsync(loginPath), "Forgot password?");
+        var continuation = PageTestHelper.ReadLink(await client.GetStringAsync(loginPath), "Continue");
+        var forgotPath = PageTestHelper.ReadLink(await client.GetStringAsync(continuation), "Forgot password?");
         forgotPath.Should().Be(pathBase + Get.Page.User.ForgotPassword);
         string receipt;
         try
@@ -248,7 +248,7 @@ public partial class PasswordRecoveryPageTests
                 var receipt = await client.GetStringAsync(forgot.Headers.Location, cancellationToken);
                 receipt.Should().Contain("If your account has a confirmed email address, check your inbox for a password reset link.")
                     .And.NotContain(address);
-                ReadLink(receipt, "Resend confirmation email").Should().Be(Get.Page.User.ResendConfirmationEmail);
+                PageTestHelper.ReadLink(receipt, "Resend confirmation email").Should().Be(Get.Page.User.ResendConfirmationEmail);
             }
         }
         await sender.Received(1).SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), confirmed, Arg.Any<string>());
@@ -300,10 +300,4 @@ public partial class PasswordRecoveryPageTests
             endpoint.Metadata.GetMetadata<PageActionDescriptor>()?.ViewEnginePath == viewPath);
         route.Metadata.GetMetadata<IdentityRequestAttribute>().Should().NotBeNull();
     }
-
-    private static string ReadLink(string html, string label) => WebUtility.HtmlDecode(
-        PageLink().Matches(html).Single(match => match.Groups["label"].Value == label).Groups["href"].Value);
-
-    [GeneratedRegex("""<a\b[^>]*\bhref="(?<href>[^"]+)"[^>]*>(?<label>[^<]+)</a>""", RegexOptions.None, 1000)]
-    private static partial Regex PageLink();
 }

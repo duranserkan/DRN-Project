@@ -13,6 +13,8 @@ test('preload preserves the existing namespace, installs error listeners and sup
     assert.equal(namespace.marker, 'existing');
     assert.equal(globalThis.window.DRN.React.mount('HelloReact', null, { title: 'Pending' }), null);
     assert.equal(typeof globalThis.window.DRN.Problem.fromResponse, 'function');
+    assert.equal(typeof globalThis.window.DRN.Storage.local.get, 'function');
+    assert.equal(typeof globalThis.window.DRN.Storage.session.set, 'function');
     assert.equal(getEventListeners(window, 'error').length, 1);
     assert.equal(getEventListeners(window, 'unhandledrejection').length, 1);
 });
