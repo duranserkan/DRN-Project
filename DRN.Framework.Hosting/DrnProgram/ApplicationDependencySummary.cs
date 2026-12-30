@@ -142,7 +142,9 @@ public sealed record ApplicationDependencySummary(bool IsAvailable, IReadOnlyLis
     private static bool AddFrameworks(JsonElement options, string property, List<ApplicationDependency> frameworks)
     {
         if (!options.TryGetProperty(property, out var items)) return true;
-        return items.EnumerateArray().All(item => AddFramework(item, frameworks));
+        foreach (var item in items.EnumerateArray())
+            if (!AddFramework(item, frameworks)) return false;
+        return true;
     }
 
     private static bool AddFramework(JsonElement item, List<ApplicationDependency> frameworks)

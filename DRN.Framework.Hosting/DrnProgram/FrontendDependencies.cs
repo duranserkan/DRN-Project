@@ -102,7 +102,7 @@ internal static class FrontendDependencies
         Dictionary<string, ApplicationDependency> direct)
     {
         var requests = new Dictionary<string, OverrideRequests>(StringComparer.Ordinal);
-        CollectRules(rules, direct, requests, false);
+        CollectRules(rules, direct.GetAlternateLookup<ReadOnlySpan<char>>(), requests, false);
         if (requests.Count == 0) return null;
 
         // Hoisting hides ancestry. Keep requests by package name rather than guessing which parent owns a location.
@@ -126,7 +126,7 @@ internal static class FrontendDependencies
         return result;
     }
 
-    private static void CollectRules(JsonElement rules, Dictionary<string, ApplicationDependency> direct,
+    private static void CollectRules(JsonElement rules, Dictionary<string, ApplicationDependency>.AlternateLookup<ReadOnlySpan<char>> direct,
         Dictionary<string, OverrideRequests> requests, bool nested)
     {
         foreach (var rule in rules.EnumerateObject())
@@ -148,7 +148,7 @@ internal static class FrontendDependencies
     }
 
     private static void AddOverrideTarget(string name, JsonElement value, bool conditional,
-        Dictionary<string, ApplicationDependency> direct, Dictionary<string, OverrideRequests> requests)
+        Dictionary<string, ApplicationDependency>.AlternateLookup<ReadOnlySpan<char>> direct, Dictionary<string, OverrideRequests> requests)
     {
         if (!requests.TryGetValue(name, out var request))
         {
@@ -157,7 +157,7 @@ internal static class FrontendDependencies
         }
         request.Conditional |= conditional;
         if (value.GetString() is not { } spec) return;
-        if (spec.StartsWith('$') && direct.TryGetValue(spec[1..], out var reference))
+        if (spec.StartsWith('$') && direct.TryGetValue(spec.AsSpan(1), out var reference))
             spec = reference.Version;
         if (IsSafeRequest(spec)) request.Targets.Add(spec);
     }
@@ -189,10 +189,11 @@ internal static class FrontendDependencies
         List<ApplicationDependency> development = [];
         List<ApplicationDependency> transitive = [];
         List<ApplicationDependency> tools = [];
+        var directByName = direct.GetAlternateLookup<ReadOnlySpan<char>>();
         foreach (var entry in packages.EnumerateObject())
         {
             if (entry.NameEquals("")) continue;
-            if (ReadPackage(entry, direct, overrides) is not { } package) return null;
+            if (ReadPackage(entry, directByName, overrides) is not { } package) return null;
             var group = package.Kind switch
             {
                 Direct => application,
@@ -214,19 +215,23 @@ internal static class FrontendDependencies
         return groups.AsReadOnly();
     }
 
-    private static ApplicationDependency? ReadPackage(JsonProperty entry, Dictionary<string, ApplicationDependency> direct,
+    private static ApplicationDependency? ReadPackage(JsonProperty entry,
+        Dictionary<string, ApplicationDependency>.AlternateLookup<ReadOnlySpan<char>> direct,
         Dictionary<string, ApplicationDependencyOverride>? overrides)
     {
         var path = entry.Name;
         if (!path.StartsWith(Modules, StringComparison.Ordinal)) return null;
         var modulesStart = path.LastIndexOf("/node_modules/", StringComparison.Ordinal) + 1;
-        var name = path[(modulesStart + Modules.Length)..];
-        if (!IsPackageName(name) || !entry.Value.TryGetProperty("version", out var resolved)) return null;
+        var nameSpan = path.AsSpan(modulesStart + Modules.Length);
+        if (!IsPackageName(nameSpan) || !entry.Value.TryGetProperty("version", out var resolved)) return null;
+        ApplicationDependency declaration = default;
+        var isDirect = modulesStart == 0 && direct.Remove(nameSpan, out _, out declaration);
+        var name = isDirect ? declaration.Name : nameSpan.ToString();
         var rule = overrides?.GetValueOrDefault(name);
         if (rule is { IsConditional: false, Target: { } pin } && IsExactPin(pin) && !resolved.ValueEquals(pin))
             return null;
 
-        if (modulesStart == 0 && direct.Remove(name, out var declaration))
+        if (isDirect)
         {
             if (!IsVersion(declaration.Version) || !resolved.ValueEquals(declaration.Version)) return null;
             return declaration with { Override = rule };
