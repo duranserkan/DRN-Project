@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using DRN.Framework.Utils.Validators;
 using DRN.Test.Integration.Tests.Sample.Controller.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
@@ -187,10 +188,79 @@ public class ProfilePictureControllerTests
 
     [Theory]
     [DataInline]
-    public async Task Profile_Upload_Should_Enforce_The_Whole_Multipart_Request_Limit_On_Kestrel(DrnTestContext context)
+    public async Task Paced_Upload_Should_Lose_Its_Permit_At_The_Form_Deadline_On_Kestrel(DrnTestContext context)
     {
-        const int limit = 110 * 1024;
-        var cancellationToken = TestContext.Current.CancellationToken;
+        context.AddToConfiguration("DrnAppFeatures:DrnRateLimit:Disabled", "false");
+        context.AddToConfiguration("ProfilePicture:MaxConcurrentUploads", "1");
+        using var client = await CreateKestrelClientAsync(context);
+        var path = Get.Page.User.Profile.Picture;
+        var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, path);
+        using var guard = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        guard.CancelAfter(TimeSpan.FromSeconds(15));
+        var picture = new PacedPictureContent(guard.Token);
+        using var body = new MultipartFormDataContent
+        {
+            { new StringContent(token), "__RequestVerificationToken" },
+            { picture, "Input.ProfilePicture", "portrait.jpg" }
+        };
+        client.DefaultRequestHeaders.ExpectContinue = true;
+        var elapsed = Stopwatch.StartNew();
+        var upload = client.PostAsync(path, body, guard.Token);
+        await picture.Started.Task.WaitAsync(guard.Token);
+        using var busy = await client.PostAsync(path, null, guard.Token);
+        busy.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+
+        try
+        {
+            using var response = await upload;
+            response.StatusCode.Should().Be(HttpStatusCode.RequestTimeout);
+        }
+        catch (HttpRequestException)
+        {
+            // Kestrel can reset the connection before an HTTP response reaches the client.
+        }
+        guard.IsCancellationRequested.Should().BeFalse();
+        elapsed.Elapsed.Should().BeCloseTo(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(2));
+
+        // The transport can close just before rate limiting middleware disposes the lease.
+        using var poll = new PeriodicTimer(TimeSpan.FromMilliseconds(100));
+        while (await poll.WaitForNextTickAsync(guard.Token))
+        {
+            using var retry = await client.PostAsync(path, null, guard.Token);
+            if (retry.StatusCode == HttpStatusCode.TooManyRequests) continue;
+            retry.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            break;
+        }
+    }
+
+    private sealed class PacedPictureContent(CancellationToken cancellationToken) : HttpContent
+    {
+        // Stay above Kestrel's minimum data rate but take 16 seconds to send a legal-sized file.
+        private const int Length = 64 * 1024;
+        internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = Length;
+            return true;
+        }
+
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            var chunk = new byte[1024];
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+            for (var sent = 0; sent < Length; sent += chunk.Length)
+            {
+                await timer.WaitForNextTickAsync(cancellationToken);
+                await stream.WriteAsync(chunk, cancellationToken);
+                await stream.FlushAsync(cancellationToken);
+                Started.TrySetResult();
+            }
+        }
+    }
+
+    private static async Task<HttpClient> CreateKestrelClientAsync(DrnTestContext context)
+    {
         context.AddToConfiguration("Environment", Environments.Development);
         context.AddToConfiguration("Kestrel:Endpoints:All:Url", "http://127.0.0.1:0");
         var app = context.ApplicationContext.CreateApplication<SampleProgram>();
@@ -198,14 +268,32 @@ public class ProfilePictureControllerTests
         await context.ContainerContext.BindExternalDependenciesAsync();
         app.StartServer();
         app.ClientOptions.BaseAddress.IsLoopback.Should().BeTrue();
-        using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
+        var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
         {
             BaseAddress = app.ClientOptions.BaseAddress
         };
-        using var scope = app.Services.CreateScope();
-        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
-        var account = await PageTestHelper.CreateMfaUserAsync(users);
-        await PageTestHelper.SignInWithRecoveryCodeAsync(client, users, account);
+        try
+        {
+            using var scope = app.Services.CreateScope();
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var account = await PageTestHelper.CreateMfaUserAsync(users);
+            await PageTestHelper.SignInWithRecoveryCodeAsync(client, users, account);
+            return client;
+        }
+        catch
+        {
+            client.Dispose();
+            throw;
+        }
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task Profile_Upload_Should_Enforce_The_Whole_Multipart_Request_Limit_On_Kestrel(DrnTestContext context)
+    {
+        const int limit = 110 * 1024;
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var client = await CreateKestrelClientAsync(context);
         var path = Get.Page.User.Profile.Picture;
         var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, path);
         client.DefaultRequestHeaders.ExpectContinue = true;

@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using DRN.Framework.Hosting.Validation;
 using DRN.Framework.Utils.Validators;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Sample.Application.Services.SampleIdentity;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 using ValidationException = DRN.Framework.SharedKernel.ValidationException;
@@ -12,6 +13,7 @@ namespace Sample.Hosted.Pages.User.Profile;
 [RequestSizeLimit(RequestSizeLimit)]
 // Limit buffering before model binding to the file and antiforgery token.
 [RequestFormLimits(ValueCountLimit = 2, MultipartBodyLengthLimit = RequestSizeLimit)]
+[ProfilePictureFormDeadline]
 public class ProfilePictureModel(
     IProfilePictureService service,
     UserManager<SampleUser> userManager,
@@ -76,6 +78,37 @@ public class ProfilePictureModel(
         TempData[Get.TempDataKeys.StatusMessage] = "Your profile picture has been updated";
 
         return RedirectToPage(Get.Page.User.Profile.Picture);
+    }
+}
+
+[AttributeUsage(AttributeTargets.Class)]
+internal sealed class ProfilePictureFormDeadlineAttribute : Attribute, IAsyncAuthorizationFilter, IOrderedFilter
+{
+    // Apply the size and form limits (900) before the first read. Antiforgery (1000) reuses the parsed form.
+    public int Order => 950;
+
+    public async Task OnAuthorizationAsync(AuthorizationFilterContext context)
+    {
+        var request = context.HttpContext.Request;
+        if (!HttpMethods.IsPost(request.Method) || !request.HasFormContentType)
+            return;
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(context.HttpContext.RequestAborted);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        try
+        {
+            await request.ReadFormAsync(deadline.Token);
+        }
+        catch (Exception exception) when (deadline.IsCancellationRequested &&
+                                          exception is OperationCanceledException or IOException)
+        {
+            // FormFeature normally aborts the connection on cancellation.
+            context.Result = new StatusCodeResult(StatusCodes.Status408RequestTimeout);
+        }
+        catch (Exception exception) when (exception is InvalidDataException or IOException)
+        {
+            context.Result = new BadRequestResult();
+        }
     }
 }
 
