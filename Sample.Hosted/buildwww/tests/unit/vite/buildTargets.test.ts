@@ -46,7 +46,10 @@ test('the behavior group builds only its own directories and rejects a shared ou
         assert.equal(options?.build?.write, false);
     }
 
-    const invalid = await createBuilder({ ...config, build: { ...config.build, outDir: 'wwwroot' } }, null);
+    // Vite populates environments.client.build on the input during resolution.
+    const override = inMemory(cliConfig('behaviors'), cache.path);
+    const invalid = await createBuilder({ ...override, build: { ...override.build, outDir: 'wwwroot' } }, null);
+    assert.equal(invalid.environments.client?.config.build.outDir, 'wwwroot');
     await assert.rejects(invalid.buildApp(), /single Vite target/);
     assert.equal(invalid.environments.client?.isBuilt, false);
 });
