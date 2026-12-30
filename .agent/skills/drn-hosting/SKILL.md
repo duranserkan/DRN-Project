@@ -81,7 +81,7 @@ Activate in `_ViewImports.cshtml`:
 ```
 
 - `authorized-only`/`anonymous-only` check `ScopeContext.Authenticated` (not MFA). `policy-only="PolicyName"` checks authorization with optional `policy-resource` and fails on invalid names. Visibility never replaces endpoint authorization.
-- **Vite manifests and headers**: Publish `.vite/manifest.json` (`DrnHostingViteManifestPublishItemsEnabled`, default `true`) with 44-char Base64 SHA-256 uncompressed `hash` (`brotliOnly` needs `.br` only, others need originals, symlinks under web root rejected). Use `DrnStaticFileHeaderOptions` (`Set`, `Remove`, `Override`, `IfMissing`) for exact-path headers. `/robots.txt` defaults to `Cache-Control: no-cache`.
+- Publish `.vite/manifest.json` (`DrnHostingViteManifestPublishItemsEnabled` defaults on) with unique keys, symlink-free paths and Base64 SHA-256 `hash` of original bytes. Deploy originals unless `brotliOnly` requires `.br`. Reserve sidecar URLs. Use `DrnStaticFileHeaderOptions` (`Set`, `Remove`, `Override`, `IfMissing`) for exact paths. `/robots.txt` defaults to `Cache-Control: no-cache`.
 
 ## Related Skills
 

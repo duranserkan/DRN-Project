@@ -1498,6 +1498,8 @@ Under `/gateway`, both `/images/logo.svg` and `~/images/logo.svg` render as `/ga
 
 Vite script and link helpers and `ViteManifest.GetManifestItem` accept `buildwww/` and `node_modules/` entries with an optional `/` or `~/` prefix. For example, `/buildwww/app/ts/appPreload.ts`, `~/buildwww/app/ts/appPreload.ts` and `buildwww/app/ts/appPreload.ts` use the same manifest entry. The rendered URL includes the request's deployment prefix once. Icon links (`rel="icon"`) starting with `/` or `~/` always refer to static files.
 
+For resolved entries, the helpers replace any existing `integrity` attribute with the manifest digest. Use the exact casing of the manifest key.
+
 `CsrfTokenTagHelper` supplies tokens; it does not enable server-side validation for controller or minimal endpoints. Preserve Razor Pages' antiforgery conventions and configure appropriate validation for cookie-authenticated state-changing endpoints.
 
 Set `disable-nonce="true"` to suppress nonce injection on an element. This does not change the Content Security Policy (CSP), so the browser can still block the element. Active-link helpers accept `active-class` to customize their CSS classes and `mark-when-active="false"` to disable class marking. A matching link still receives `aria-current="page"` when class marking is disabled.
@@ -1529,7 +1531,9 @@ For a Brotli-only entry, set `brotliOnly` to `true` and deploy `<file>.br`. All 
 
 During loading, `ViteManifest` rejects manifests outside the resolved root and assets outside their output directory or missing from disk with `ConfigurationException`. Deploy manifests, originals, and sidecars as regular files. Their paths below the web root must be free of symbolic links and reparse points. Normal startup loads manifests during pipeline configuration. Temporary hosts and `SkipValidation` skip that eager check.
 
-Missing manifests or unmatched entry names do not by themselves fail startup. An unresolved Vite script or stylesheet entry is omitted and replaced with an HTML comment in every environment, including Production. Verify that each referenced entry exists after the frontend build.
+Use unique JSON properties and unique source keys across all manifests after removing optional Vite source prefixes. Aliases for the same output must agree on `hash` and `brotliOnly`. Each output reserves its `.br` URL. Use relative file paths with forward slashes and no empty or dot segments, URL escapes, queries or fragments. The host checks hash format at load time. Verify decoded asset bytes against the manifest during deployment.
+
+Missing manifests or unmatched entry names do not by themselves fail startup. An unresolved Vite script or stylesheet entry is omitted and replaced with an HTML comment in every environment, including Production. Verify that each referenced entry exists after the frontend build. With deferred validation, a failed load can retry on the next lookup after repair. A successful load, including an empty result, stays cached until restart.
 
 Disable the publish item injection when an application owns this behavior itself:
 
@@ -1893,7 +1897,9 @@ Paths match exactly and case-insensitively, excluding query strings, deployment 
 
 Deploy the files declared by each Vite manifest. Use `ViteManifestItem.BrowserPath` for the deployed URL and `Path` for the logical original path. Script, stylesheet and preload TagHelpers link directly to the Brotli file when present at manifest load, or to the original otherwise. Direct Brotli URLs require a Brotli-capable browser. The URL includes the request path base, and subresource integrity uses the build-time hash of the decoded bytes. ASP.NET Core static files serve the compressed bytes with `Content-Encoding: br` and the original media type.
 
-Original and Brotli assets have separate URLs and can be cached independently.
+Original and Brotli assets have separate URLs. Each URL serves a fixed representation regardless of `Accept-Encoding`. Restart the application after deploying a new manifest. During a rolling deployment, keep previous hashed URLs available through the previous release or a CDN. If serving old Brotli files from the new host, keep their manifest mappings under distinct keys too.
+
+Preserve the exact case of asset URLs. Vite sidecar lookup is case-sensitive. The default response cache is case-insensitive, so a request with altered casing can hit a cached response even when a cold request would fail. Hosts that distinguish paths by case can set `UseCaseSensitivePaths = true` in `ConfigureResponseCachingOptions`. This affects the whole response cache.
 
 ## Local Development Infrastructure
 

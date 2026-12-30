@@ -76,11 +76,12 @@ internal static class DrnStaticFileConfigurator
 
     private sealed class ViteContentTypeProvider(IContentTypeProvider original, IViteManifest manifest) : IContentTypeProvider
     {
+        // Hosts that defer validation can retry a failed first load after the manifest is repaired.
         private readonly Lazy<FrozenDictionary<string, string>.AlternateLookup<ReadOnlySpan<char>>> _assets = new(() =>
             manifest.GetAllManifestItems()
-                .Select(item => new KeyValuePair<string, string>(item.Path + ".br", item.Path))
+                .Select(item => new KeyValuePair<string, string>(item.SidecarPath, item.Path))
                 .ToFrozenDictionary(StringComparer.Ordinal)
-                .GetAlternateLookup<ReadOnlySpan<char>>());
+                .GetAlternateLookup<ReadOnlySpan<char>>(), LazyThreadSafetyMode.PublicationOnly);
 
         public bool IsSidecar(ReadOnlySpan<char> path) =>
             path.EndsWith(".br", StringComparison.Ordinal) && _assets.Value.ContainsKey(path);

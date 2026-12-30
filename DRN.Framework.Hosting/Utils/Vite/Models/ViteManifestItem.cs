@@ -2,15 +2,21 @@ using System.Text.Json.Serialization;
 
 namespace DRN.Framework.Hosting.Utils.Vite.Models;
 
-// Class to represent an entry in the manifest.json
 public class ViteManifestItem
 {
     private const string HashNotFoundPlaceholder = "HashNotFound";
 
     [JsonConstructor]
     private ViteManifestItem(string file, string src, string outputDir = "/", string hash = "", bool brotliOnly = false)
+        : this(file, src, outputDir, hash, brotliOnly, brotliOnly)
+    {
+    }
+
+    internal ViteManifestItem(string file, string src, string outputDir, string hash, bool brotliOnly, bool hasBrotli)
     {
         Path = $"{outputDir}{file}";
+        SidecarPath = Path + ".br";
+        BrowserPath = hasBrotli ? SidecarPath : Path;
         File = file;
         BrotliOnly = brotliOnly;
         Src = src;
@@ -18,16 +24,13 @@ public class ViteManifestItem
         Hash = hash;
         Integrity = $"sha256-{hash}";
 
-        var parts = file.Split('.');
-        ShortHash = parts.Length >= 3 ? parts[^2] : HashNotFoundPlaceholder;
+        var stem = System.IO.Path.GetFileNameWithoutExtension(file.AsSpan());
+        var separator = stem.LastIndexOf('.');
+        ShortHash = separator < 0 ? HashNotFoundPlaceholder : stem[(separator + 1)..].ToString();
     }
 
-    internal ViteManifestItem WithOutputDirectory(string outputDir, bool hasBrotli) =>
-        new(File, Src, outputDir, Hash, BrotliOnly) { HasBrotli = hasBrotli };
-
-    private bool HasBrotli { get; init; }
-    public string BrowserPath => HasBrotli ? Path + ".br" : Path;
-
+    internal string SidecarPath { get; }
+    public string BrowserPath { get; }
     public string Path { get; }
     public string File { get; }
     public bool BrotliOnly { get; }
