@@ -5,6 +5,7 @@ using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Logging;
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Framework.Utils.Logging;
+using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using DRN.Test.Utils.Testing;
 using Microsoft.AspNetCore.Http;

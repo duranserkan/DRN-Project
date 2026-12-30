@@ -53,7 +53,7 @@ public partial class AuthenticatorRecoveryTests
 
     private static async Task<WebApplicationFactory<SampleProgram>> CreateApplicationAsync(DrnTestContext context,
         string? adminEmail, MfaTestClock clock, EmailTransport transport, ILogger<SampleSignInManager> log, ReplaySaveFailure? fault = null,
-        LookupFailures? failures = null)
+        LookupFailures? failures = null, params AttemptGate[] gates)
     {
         if (adminEmail != null) context.AddToConfiguration("Identity:InitialSystemAdminEmail", adminEmail);
         log.IsEnabled(LogLevel.Warning).Returns(true);
@@ -63,6 +63,7 @@ public partial class AuthenticatorRecoveryTests
             PageTestHelper.AddStubEmailSender(services);
             services.AddSingleton(transport);
             services.AddSingleton(log);
+            foreach (var gate in gates) gate.Register(services);
             if (fault != null) services.ConfigureDbContext<SampleIdentityContext>(options => options.AddInterceptors(fault));
             if (failures != null)
             {
@@ -182,12 +183,7 @@ public partial class AuthenticatorRecoveryTests
         (await cookieRecovery.RedeemAsync(code)).Status.Should().Be(AuthenticatorRecoveryStatus.Rejected);
 
         using var password = app.Services.CreateScope();
-        var signIn = password.ServiceProvider.GetRequiredService<SignInManager<SampleUser>>();
-        signIn.Context = new DefaultHttpContext { RequestServices = password.ServiceProvider };
-        var account = (await signIn.UserManager.FindByIdAsync(target.Id))!;
-        (await signIn.PasswordSignInAsync(account, credentials.Password, false, true)).RequiresTwoFactor.Should().BeTrue();
-        await signIn.SignInForMfaChallengeAsync(account, time);
-        var recovery = password.ServiceProvider.GetRequiredService<AuthenticatorRecovery<SampleUser>>();
+        var recovery = await BeginPasswordChallengeAsync(password.ServiceProvider, target.Id, credentials);
         var ready = await recovery.RedeemAsync(code);
         ready.Status.Should().Be(AuthenticatorRecoveryStatus.Ready);
         var proof = clock.Next(ready.SharedKey!);
@@ -195,6 +191,48 @@ public partial class AuthenticatorRecoveryTests
         (await inlineRecovery.ReplaceAsync(ticket, proof)).Status.Should().Be(AuthenticatorRecoveryStatus.Rejected);
         (await cookieRecovery.ReplaceAsync(ticket, proof)).Status.Should().Be(AuthenticatorRecoveryStatus.Rejected);
         (await recovery.ReplaceAsync(ticket, proof)).Status.Should().Be(AuthenticatorRecoveryStatus.Replaced);
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task Concurrent_Password_Challenges_Should_Redeem_One_Grant_And_Replace_Once(DrnTestContext context)
+    {
+        var redemption = new AttemptGate();
+        var replacement = new AttemptGate();
+        var adminCredentials = CredentialsProvider.GenerateCredentials();
+        var clock = new MfaTestClock();
+        var transport = Substitute.For<EmailTransport>();
+        var app = await CreateApplicationAsync(context, adminCredentials.EmailAddress, clock, transport,
+            Substitute.For<ILogger<SampleSignInManager>>(), gates: [redemption, replacement]);
+        using var admin = app.CreateClient(new() { AllowAutoRedirect = false });
+        using var seed = app.Services.CreateScope();
+        var users = seed.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var administrator = await PageTestHelper.CreateMfaUserAsync(users, adminCredentials);
+        var (target, credentials, _) = await PageTestHelper.CreateMfaUserAsync(users);
+        await PageTestHelper.SignInWithRecoveryCodeAsync(admin, users, administrator);
+        var code = await IssueAsync(admin, transport, credentials.EmailAddress, clock, administrator);
+
+        using var first = app.Services.CreateScope();
+        using var second = app.Services.CreateScope();
+        var left = await BeginPasswordChallengeAsync(first.ServiceProvider, target.Id, credentials);
+        var right = await BeginPasswordChallengeAsync(second.ServiceProvider, target.Id, credentials);
+        var redemptions = await redemption.CompeteAsync(() => left.RedeemAsync(code), () => right.RedeemAsync(code));
+        redemptions.Select(result => result.Status).Should().Equal(
+            AuthenticatorRecoveryStatus.Ready, AuthenticatorRecoveryStatus.Rejected);
+
+        var winner = redemptions[0];
+        var proof = clock.Next(winner.SharedKey!);
+        var ticket = winner.Ticket!;
+        var replacements = await replacement.CompeteAsync(
+            () => left.ReplaceAsync(ticket, proof), () => right.ReplaceAsync(ticket, proof));
+        // The first replacement rotates the security stamp while the second is waiting for the lock.
+        replacements.Select(result => result.Status).Should().Equal(
+            AuthenticatorRecoveryStatus.Replaced, AuthenticatorRecoveryStatus.Unavailable);
+
+        using var verify = app.Services.CreateScope();
+        var persisted = verify.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var account = (await persisted.FindByIdAsync(target.Id))!;
+        (await persisted.GetAuthenticatorKeyAsync(account) == winner.SharedKey).Should().BeTrue();
     }
 
     public enum Outcome { Rejected, Replaced, LockedOut, RetryAfterRollback, NoticeLookupFailed }
@@ -526,6 +564,17 @@ public partial class AuthenticatorRecoveryTests
         var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         body.Contains(submitted, StringComparison.Ordinal).Should().BeFalse();
         return body;
+    }
+
+    private static async Task<AuthenticatorRecovery<SampleUser>> BeginPasswordChallengeAsync(IServiceProvider services,
+        string userId, TestUserCredentials credentials)
+    {
+        var signIn = services.GetRequiredService<SignInManager<SampleUser>>();
+        signIn.Context = new DefaultHttpContext { RequestServices = services };
+        var account = (await signIn.UserManager.FindByIdAsync(userId))!;
+        (await signIn.PasswordSignInAsync(account, credentials.Password, false, true)).RequiresTwoFactor.Should().BeTrue();
+        await signIn.SignInForMfaChallengeAsync(account, services.GetRequiredService<TimeProvider>());
+        return services.GetRequiredService<AuthenticatorRecovery<SampleUser>>();
     }
 
     private static async Task BeginChallengeAsync(HttpClient client, TestUserCredentials credentials)
