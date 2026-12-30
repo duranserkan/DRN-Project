@@ -6,12 +6,14 @@ import { parseArgs } from 'node:util';
 import { startVitest, type CoverageOptions } from 'vitest/node';
 import { defaultCoverageExcludes, unitTestPattern } from '../../vitest.config.ts';
 import { coverageReportPath } from '../../../.github/actions/frontend-validation/coverage.mts';
+import { waitForClose } from './childProcess.ts';
 import { printCoverageReport } from './reporters/summary.ts';
 
 const { values, positionals: testFiles } = parseArgs({
     allowPositionals: true,
     options: {
         browser: { type: 'boolean' },
+        hosted: { type: 'boolean' },
         'default-pattern': { type: 'string', multiple: true },
         coverage: { type: 'boolean' },
         include: { type: 'string', multiple: true },
@@ -20,19 +22,23 @@ const { values, positionals: testFiles } = parseArgs({
     },
 });
 
-function runNode(args: string[]): Promise<number> {
-    const child = spawn(process.execPath, args, { stdio: 'inherit' });
-    return new Promise((resolve) => {
-        child.once('error', (error) => {
-            console.error(error);
-            resolve(1);
-        });
-        child.once('close', (code) => resolve(code ?? 1));
+function runNode(args: string[], env = process.env): Promise<number> {
+    const child = spawn(process.execPath, args, { stdio: 'inherit', env });
+    const logError = (error: Error) => console.error(error);
+    child.once('error', logError);
+    return waitForClose(child).then((code) => {
+        child.off('error', logError);
+        return code ?? 1;
     });
 }
 
-const report = values.coverage ? coverageReportPath(values.report ?? 'coverage-frontend.info') : undefined;
-using output = report ? mkdtempDisposableSync(join(tmpdir(), 'sample-unit-coverage-')) : undefined;
+const collectCoverage = values.coverage || (values.hosted && process.env.CI === 'true');
+const report = collectCoverage ? coverageReportPath(values.report ?? 'coverage-frontend.info') : undefined;
+// Keep the intermediate LCOV private until both suites succeed. The hosted runner
+// accepts report paths only inside the frontend package.
+using output = report
+    ? mkdtempDisposableSync(join(values.hosted ? process.cwd() : tmpdir(), '.sample-unit-coverage-'))
+    : undefined;
 const coverage: CoverageOptions = { enabled: output !== undefined };
 if (output) {
     coverage.reportsDirectory = output.path;
@@ -77,12 +83,28 @@ const include = Array.from(files, (file) =>
         .replace(/[\\()[\]{}*?!+@|]/g, String.raw`\$&`),
 );
 const browser = values.browser ? runNode(['--run', 'test:browser']) : 0;
-await startVitest([], { run: true, include, coverage });
+let browserStatus: number;
+try {
+    await startVitest([], { run: true, include, coverage });
+} finally {
+    // Preparation and shutdown can throw before Vitest sets its exit code.
+    browserStatus = await browser;
+}
 const unitStatus = process.exitCode ?? 0;
-const browserStatus = await browser;
 process.exitCode = unitStatus || browserStatus;
-if (unitStatus === 0 && report && output) {
-    copyFileSync(join(output.path, 'lcov.info'), coverageReportPath(report));
+const intermediate = output && join(output.path, 'lcov.info');
+if (unitStatus === 0 && report && intermediate) {
+    if (!values.hosted) copyFileSync(intermediate, coverageReportPath(report));
     const requiredSources = values.include || values.exclude ? [] : globSync('buildwww/{app,lib}/**/*.tsx');
-    if (!printCoverageReport(report, requiredSources)) process.exitCode = 1;
+    if (!printCoverageReport(values.hosted ? intermediate : report, requiredSources)) process.exitCode = 1;
+}
+if (values.hosted && process.exitCode === 0) {
+    // The fixture suite already installed Chromium when both browser suites were requested.
+    const env = {
+        ...process.env,
+        DRN_HOSTED_LCOV: intermediate,
+        DRN_FILTERED_COVERAGE: values.include || values.exclude ? '1' : '0',
+    };
+    process.exitCode = await runNode(['--run', values.browser ? 'test:browser:managed' : 'test:browser:full'], env);
+    if (process.exitCode === 0 && report && intermediate) copyFileSync(intermediate, coverageReportPath(report));
 }

@@ -1,8 +1,17 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { loadFixture, notificationButton, openNotifications } from './fixturePage.ts';
 
-test.beforeEach(({ page }) => loadFixture(page));
+test.beforeEach(async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('html')).toHaveAttribute('data-fixture-ready', 'true');
+});
+
+// The hosted suite checks the bell and panel. These responses isolate the underlying request state.
+async function expectUnseen(page: Page, count: number) {
+    await expect
+        .poll(() => page.evaluate(() => DRN.Notifications.list().filter((item) => !item.seen).length))
+        .toBe(count);
+}
 
 async function changeAccount(page: Page) {
     await page.route('**/operations/account', (route) =>
@@ -14,8 +23,7 @@ async function changeAccount(page: Page) {
     await page.getByRole('button', { name: 'Change account' }).click();
     await expect(page.locator('[data-notification-context]')).toHaveAttribute('data-notification-owner', 'account-b');
     await expect(page.locator('html')).toHaveAttribute('data-completed-requests', '1');
-    await expect(notificationButton(page)).toBeVisible();
-    await expect(page.locator('[data-notification-count]')).toBeHidden();
+    await expectUnseen(page, 0);
 }
 
 // HTMX processes these headers before the beforeSwap event.
@@ -27,7 +35,7 @@ for (const [header, value] of [
 ] as const) {
     test(`an old account response cannot act through ${header}`, async ({ page }) => {
         await page.evaluate(() => window.DRN.Notifications.publish({ message: 'Account A feedback' }));
-        await expect(notificationButton(page, 1)).toBeVisible();
+        await expectUnseen(page, 1);
         const pending = Promise.withResolvers<void>();
         await page.route('**/operations/pending', async (route) => {
             await pending.promise;
@@ -51,9 +59,10 @@ for (const [header, value] of [
         );
 
         try {
-            const started = page.waitForRequest('**/operations/pending');
-            await page.getByRole('button', { name: 'Start delayed operation' }).click();
-            await started;
+            await Promise.all([
+                page.waitForRequest('**/operations/pending'),
+                page.getByRole('button', { name: 'Start delayed operation' }).click(),
+            ]);
             await changeAccount(page);
             pending.resolve();
             await expect(page.locator('html')).toHaveAttribute('data-completed-requests', '2');
@@ -62,8 +71,6 @@ for (const [header, value] of [
             await expect(page).toHaveURL('/');
             await expect(page.getByLabel('Unsubmitted draft')).toHaveValue('Draft to preserve');
             await expect(page.locator('#operation-result')).toHaveText('Original result');
-            await expect(notificationButton(page)).toBeVisible();
-            await expect(page.locator('[data-notification-count]')).toBeHidden();
             expect(await page.evaluate(() => DRN.Notifications.list())).toEqual([]);
             await expect(page.locator('.toast')).toHaveCount(0);
             expect(unexpectedRequests).toEqual([]);
@@ -72,43 +79,6 @@ for (const [header, value] of [
         }
     });
 }
-
-test('switching accounts discards the previous account’s pending Undo', async ({ page }) => {
-    await page.evaluate(() => DRN.Notifications.publish({ message: 'Account A feedback' }));
-    const panel = await openNotifications(page, 1);
-    await expect(panel).toContainText('Account A feedback');
-    await panel.getByRole('button', { name: 'Clear all' }).click();
-    const undo = panel.getByRole('button', { name: 'Undo' });
-    await expect(undo).toBeVisible();
-    await panel.getByRole('button', { name: 'Close notifications' }).click();
-    await expect(panel).toBeHidden();
-    const undoRegion = page.locator('[data-notification-undo-region]');
-    await expect(undoRegion).toHaveJSProperty('hidden', false);
-    await changeAccount(page);
-    await expect(undoRegion).toHaveJSProperty('hidden', true);
-    await openNotifications(page, 0);
-    await expect(undo).toBeHidden();
-    await expect(panel).toContainText('No notifications.');
-    await expect(panel.getByRole('list', { name: 'Notification history' })).toBeEmpty();
-});
-
-test('current account response feedback remains visible and is retained once', async ({ page }) => {
-    await page.route('**/operations/pending', (route) =>
-        route.fulfill({
-            contentType: 'text/html',
-            body: '<p>Operation completed</p>',
-            headers: { 'HX-Trigger': JSON.stringify({ showToast: { type: 'success', message: 'Profile updated' } }) },
-        }),
-    );
-    await page.getByRole('button', { name: 'Start delayed operation' }).click();
-
-    await expect(page.locator('#operation-result')).toHaveText('Operation completed');
-    await expect(page.locator('.toast-body')).toHaveText('Profile updated');
-    const panel = await openNotifications(page, 1);
-    await expect(panel.getByRole('list', { name: 'Notification history' })).toContainText('Profile updated');
-    const messages = await page.evaluate(() => DRN.Notifications.list().map((entry) => entry.message));
-    expect(messages).toEqual(['Profile updated']);
-});
 
 function profileForm(page: Page) {
     const profile = page.getByRole('form', { name: 'Profile', exact: true });
@@ -160,7 +130,7 @@ test('prefixed field errors preserve input, render public text safely and clear 
     await errorLink.focus();
     await errorLink.press('Enter');
     await expect(name).toBeFocused();
-    await expect(notificationButton(page, 1)).toBeVisible();
+    await expectUnseen(page, 1);
 
     await page.getByRole('button', { name: 'Save preferences', exact: true }).click();
     const otherSummary = page
@@ -183,7 +153,7 @@ test('prefixed field errors preserve input, render public text safely and clear 
     await expect(name).toHaveAttribute('aria-invalid', 'false');
     await expect(name).toHaveAttribute('aria-describedby', 'name-help native-validation');
     await expect(page.locator('#native-validation')).toHaveText('Existing validation hint');
-    await expect(notificationButton(page, 2)).toBeVisible();
+    await expectUnseen(page, 2);
 });
 
 test('clearing a stale operation preserves newer errors on the same form', async ({ page }) => {
@@ -244,12 +214,11 @@ for (const { scenario, status, contentType, header, permitted } of [
         if (permitted) {
             await expect(page.locator('.toast')).toHaveCount(0);
             await expect(page.locator('#profile-result')).toHaveText(message);
-            await expect(notificationButton(page)).toBeVisible();
-            await expect(page.locator('[data-notification-count]')).toBeHidden();
+            await expectUnseen(page, 0);
         } else {
             await expect(page.locator('#profile-result')).toBeEmpty();
             await expect(page.locator('.toast-body')).toHaveText('The request could not be completed.');
-            await expect(notificationButton(page, 1)).toBeVisible();
+            await expectUnseen(page, 1);
         }
     });
 }

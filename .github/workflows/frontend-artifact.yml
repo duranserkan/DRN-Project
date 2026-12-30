@@ -7,11 +7,10 @@ on:
         description: "Run Vitest instead of building the browser bundle."
         type: boolean
         default: false
-      upload-coverage:
-        description: "Publish the unit report for Sonar."
-        type: boolean
-        default: false
     outputs:
+      coverage-id:
+        description: "Vitest LCOV for the hosted coverage merge."
+        value: ${{ jobs.validate.outputs.coverage-id }}
       artifact-id:
         description: "Artifact containing the complete built Sample web root."
         value: ${{ jobs.validate.outputs.artifact-id }}
@@ -26,6 +25,7 @@ jobs:
   validate:
     name: ${{ inputs.unit-coverage && 'Vitest' || 'Vite bundle' }}
     outputs:
+      coverage-id: ${{ steps.units.outputs.artifact-id }}
       artifact-id: ${{ steps.assets.outputs.artifact-id }}
       artifact-digest: ${{ steps.assets.outputs.artifact-digest }}
       sbom-id: ${{ steps.sbom.outputs.artifact-id }}
@@ -55,11 +55,12 @@ jobs:
           repository-directory: ${{ env.SOURCE }}
           working-directory: ${{ env.SOURCE }}/Sample.Hosted
           coverage-report: ${{ inputs.unit-coverage && env.COVERAGE_REPORT || '' }}
-      - name: Upload frontend coverage
-        if: inputs.unit-coverage && inputs.upload-coverage
+      - name: Upload Vitest coverage for the hosted suite
+        id: units
+        if: inputs.unit-coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sample-frontend-coverage
+          name: sample-frontend-unit-coverage
           path: ${{ env.SOURCE }}/Sample.Hosted/${{ env.COVERAGE_REPORT }}
           if-no-files-found: error
           overwrite: true

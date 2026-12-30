@@ -1,7 +1,7 @@
 ---
 name: frontend-razor
 description: "Configure Razor Pages layouts, HTMX shells, page scripts, sidebar/tab navigation collections, and request-safe route/policy accessors."
-last-updated: 2026-12-20
+last-updated: 2026-12-30
 difficulty: intermediate
 ---
 
@@ -14,6 +14,8 @@ Never use an HTML Helper when an equivalent Razor Tag Helper is available.
 In Bootstrap 5 forms, default to `.form-floating` for supported fields. Put the control before its label and include a placeholder on text inputs and textareas. Keep standard labels for checkboxes, radio buttons and file inputs.
 
 Follow [UI accessibility rules](../basic-code-review/SKILL.md#ui-accessibility) for all controls.
+
+Apply the [frontend synchronization check](../../workflows/load-skills-frontend.md#keep-browser-checks-in-sync). Trace changes to `@page`, routing conventions and PageModel permissions through endpoint metadata, including area and alternate routes. Exercise shared partials and Tag Helpers in a consuming view. Raw Razor text and hand-built HTML cannot verify their output. For ModelState errors, submit the form, check the generated error association, then correct the field and check that the hint survives.
 
 ## Shared UI Patterns
 

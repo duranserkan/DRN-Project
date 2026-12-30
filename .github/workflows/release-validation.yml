@@ -73,18 +73,18 @@ jobs:
     uses: ./.github/workflows/frontend-artifact.yml
     with:
       unit-coverage: true
-      upload-coverage: true
 
   playwright:
-    needs: frontend-assets
+    needs: [frontend-assets, frontend]
     permissions:
       contents: read
     uses: ./.github/workflows/frontend-browser-tests.yml
     with:
       artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
+      coverage-id: ${{ needs.frontend.outputs.coverage-id }}
 
   sonar:
-    needs: [verify-release-tag, frontend-assets, frontend]
+    needs: [verify-release-tag, frontend-assets, playwright]
     permissions:
       contents: read
     runs-on: ubuntu-26.04
@@ -97,10 +97,11 @@ jobs:
       - uses: $/.github/actions/restore-frontend-assets
         with:
           artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
-      - name: Download frontend unit coverage
+      - name: Download merged frontend coverage
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: sample-frontend-coverage
+          artifact-ids: ${{ needs.playwright.outputs.coverage-id }}
+          merge-multiple: true
           path: Sample.Hosted
       - name: Install frontend types for Sonar analysis
         uses: $/.github/actions/frontend-validation

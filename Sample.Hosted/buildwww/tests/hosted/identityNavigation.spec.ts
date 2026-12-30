@@ -1,37 +1,10 @@
-import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
+import type { Page, Request } from '@playwright/test';
+import { enterCredential } from './accounts.ts';
+import { account, managed } from './control.ts';
+import { complete, expect, test } from './hosted.ts';
 
 // Network traces include the ticket even when assertions only inspect cookie names.
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
-
-// Playwright also takes an accessibility snapshot at context teardown, independently of tracing.
-test.afterEach(async ({ page }) => {
-    await page.close();
-});
-
-async function enterCredential(field: Locator, value: string, origin: string) {
-    await field.waitFor({ state: 'visible' });
-    if (new URL(field.page().url()).origin !== origin) throw new Error('Unexpected sign-in origin');
-
-    // fill() and keyboard actions include their arguments in Playwright's call log or step titles.
-    await field.evaluate(
-        (input, secret) => {
-            if (
-                !(input instanceof HTMLInputElement) ||
-                input.disabled ||
-                input.readOnly ||
-                !window.isSecureContext ||
-                location.origin !== secret.origin ||
-                input.form?.method !== 'post' ||
-                new URL(input.form.action).origin !== secret.origin
-            )
-                throw new Error('Expected an editable credential field in a secure, same-origin POST form');
-            input.value = secret.value;
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-            input.dispatchEvent(new Event('change', { bubbles: true }));
-        },
-        { value, origin },
-    );
-}
 
 const external = 'https://outside.invalid/';
 
@@ -48,6 +21,7 @@ async function externalPage(page: Page, profile: string) {
         }),
     );
     await page.goto(external);
+    await page.unroute(external);
     return login.href;
 }
 
@@ -57,9 +31,10 @@ async function cookieNames(request: Request) {
 }
 
 async function followExternalLink(page: Page, name: string, destination: string) {
-    const response = page.waitForResponse((item) => item.url() === destination && item.request().isNavigationRequest());
-    await page.getByRole('link', { name, exact: true }).click();
-    const entry = await response;
+    const [entry] = await Promise.all([
+        page.waitForResponse((item) => item.url() === destination && item.request().isNavigationRequest()),
+        page.getByRole('link', { name, exact: true }).click(),
+    ]);
     expect(entry.request().method()).toBe('GET');
     expect(await entry.request().headerValue('sec-fetch-site')).toBe('cross-site');
     return entry;
@@ -97,7 +72,7 @@ test('an anonymous external visitor must sign in to open a profile', async ({ pa
     await expect(main.locator('[name="Input.ReturnUrl"]')).toHaveValue(new URL(profile).pathname);
 });
 
-const policy = process.env.SAMPLE_EXPECT_STRICT;
+const policy = managed ? 'true' : process.env.SAMPLE_EXPECT_STRICT;
 const both = policy === 'both';
 if (policy !== undefined && !both && policy !== 'true' && policy !== 'false')
     throw new Error('SAMPLE_EXPECT_STRICT must be true, false or both');
@@ -118,15 +93,20 @@ for (const strict of both ? [true, false] : [policy !== 'false']) {
         const secondary = both && !strict;
         const host = secondary ? process.env.SAMPLE_LAX_HOSTED_URL : baseURL;
         const prefix = secondary ? 'SAMPLE_LAX_TEST_' : 'SAMPLE_TEST_';
-        const email = process.env[`${prefix}EMAIL`];
-        const password = process.env[`${prefix}PASSWORD`];
-        const recovery = process.env[`${prefix}RECOVERY_CODE`];
+        const { email, password, recoveryCode } = managed
+            ? await account('shell', 'navigation')
+            : {
+                  email: process.env[`${prefix}EMAIL`],
+                  password: process.env[`${prefix}PASSWORD`],
+                  recoveryCode: process.env[`${prefix}RECOVERY_CODE`],
+              };
         // This sign-in consumes a single-use recovery code. Skip only runs with no MFA configuration.
-        test.skip(policy === undefined && !email && !password && !recovery, 'Requires a disposable MFA account');
-        if (!email || !password || !recovery) throw new Error('Incomplete Sample test credentials');
+        test.skip(policy === undefined && !email && !password && !recoveryCode, 'Requires a disposable MFA account');
+        if (!email || !password || !recoveryCode) throw new Error('Incomplete Sample test credentials');
         const profile = new URL('./User/Profile/Details', host).href;
-        await verifyNavigation(page, profile, strict, email, password, recovery);
+        await verifyNavigation(page, profile, strict, email, password, recoveryCode);
         await verifyRecoveryCodeReplacement(page, profile);
+        if (managed) complete('strict-navigation');
     });
 }
 
@@ -170,7 +150,7 @@ async function verifyNavigation(
     expect(restricted.length + tickets.length).toBe(protectedCookies.length);
     expect(tickets.length > 0).toBe(!strict);
 
-    await page.goto(external);
+    await externalPage(page, profile);
     const navigations: string[] = [];
     page.on('request', (request) => {
         if (request.isNavigationRequest() || request.url().includes('/User/Login')) navigations.push(request.url());
@@ -188,13 +168,12 @@ async function verifyNavigation(
     await expectAuthenticatedProfile(page, profile);
     if (!strict) expect(navigations).toEqual([profile]);
 
-    await page.goto(external);
+    await externalPage(page, profile);
     const logout = new URL('../Logout', profile).href;
-    const rejected = page.waitForResponse(
-        (response) => response.request().method() === 'POST' && response.url() === logout,
-    );
-    await page.getByRole('button', { name: 'Log out' }).click();
-    const post = await rejected;
+    const [post] = await Promise.all([
+        page.waitForResponse((response) => response.request().method() === 'POST' && response.url() === logout),
+        page.getByRole('button', { name: 'Log out' }).click(),
+    ]);
     expect(await post.request().headerValue('sec-fetch-site')).toBe('cross-site');
     expect(post.status()).toBe(400);
     const posted = await cookieNames(post.request());

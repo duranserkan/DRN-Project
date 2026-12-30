@@ -428,7 +428,7 @@ Before generating assets, `npm run build` runs `npm run check`. Oxfmt and Oxlint
 
 `npm run check` ends with an advisory Knip report on unused files, dependencies, and exports. The full build prints this report in CI. Run `npm run check:unused` directly to get a failing exit code for findings. The script sets `BUILD_TYPE=app` so Knip discovers that variant’s inputs from Vite. Keep the other variants’ bundle entries in [knip.json](knip.json). Review findings against Razor templates and browser globals before removing code.
 
-Build scripts use inline environment assignments such as `BUILD_TYPE=app vite build` and require a POSIX-compatible shell unless the scripts are made cross-platform. Vite selects each target through `BUILD_TYPE`, which targeted npm build scripts set explicitly. Direct Vite calls also use `BUILD_TYPE` and default to `app` when it is unset or empty.
+Build scripts use inline environment assignments such as `BUILD_TYPE=app vite build` and require a POSIX-compatible shell. Direct Vite calls default to `app` when `BUILD_TYPE` is unset or empty. Unknown targets fail before output is cleaned. The full build (`all`) and behavior group (`behaviors`) each run their targets sequentially in one Vite CLI invocation. Use a single target for watch mode or a custom output directory.
 
 ### Cookie preferences
 
@@ -454,7 +454,7 @@ After a boosted link replaces the page, focus moves to the new heading if the br
 
 ### Independently updating component behaviors
 
-Full and targeted Vite builds record the Base64 SHA-256 hash of each manifest asset's uncompressed bytes. They emit a Brotli quality 11 `.br` file when it is smaller. Entries listed in `precompressAssets` must be requested through the Razor tag helpers. The build omits their originals when no bundled output references the original URL and marks them `brotliOnly` in the manifest. Keep entries with external or dynamically constructed original URLs off that list. Deploy the emitted files and manifest together. Razor links directly to the available Brotli file under the current proxy prefix.
+Full and targeted Vite builds record the Base64 SHA-256 hash of each manifest asset's uncompressed bytes. They emit a Brotli quality 11 `.br` file when it is smaller. Declare Razor entry points once in the target's `razorEntries` in [vite.config.ts](vite.config.ts). The build checks that each appears in the manifest. It can omit an original and mark it `brotliOnly` when no bundled output references its URL. Keep assets with external or dynamically constructed original URLs outside `razorEntries`. Razor links directly to the available Brotli file under the current proxy prefix.
 
 Vite compresses assets concurrently and reuses verified Brotli files in the `precompress-assets/` directory under its local cache. Clearing this directory causes the next build to recompress assets.
 
@@ -468,7 +468,9 @@ RSJS component modules live in `buildwww/app/ts/behaviors/`, grouped by UI area.
 | `homeBehaviors.ts` | `behaviors/home/`: HelloReact island | `HomeAnonymous` page's `Scripts` section | `wwwroot/behaviors/home/` |
 | `testBehaviors.ts` | `behaviors/test/`: browser exception demo | `Test/Htmx` page's `Scripts` section | `wwwroot/behaviors/test/` |
 
-The layout bundle loads after the shared runtimes. Page sections are forwarded through both full-page and HTMX layouts, so navigating to a page loads its entry when needed. Other pages do not reference the home or test entries. Shared runtimes, including React, remain global. Preload provides `DRN.React.mount`, which returns `null` until the React bundle loads. An onmount callback can return `false` to retry on the next poll. Cached scripts can execute again during HTMX navigation. `DRN.Onmount` keeps registration idempotent and owns per-element cleanup. Page bundles must not install unguarded document-level listeners. Browser caching does not mean a script executes only once.
+The layout bundle loads after the shared runtimes. Full-page and HTMX layouts forward page sections, so each page loads only its own entries. Shared runtimes, including React, remain global. Preload provides `DRN.React.mount`, which returns `null` until React loads. Return `false` from a mount callback to retry. React requests a poll when it becomes available. Read DOM styles and start animation timers in the island's readiness callback.
+
+Cached scripts can execute again during HTMX navigation. `DRN.Onmount` registers each selector and optional key once per document. Attach cleanup to `options.disposable` as soon as resources are acquired. Failed mounts release those resources before a later retry. HTMX cleanup, swaps and loads share a pending poll, including swaps that insert no elements. Keep document listeners out of page bundles.
 
 The HTMX bundle installs `DRN.Validation`. To register a custom validation provider, call its `addProvider` method after that bundle loads and before validation bootstraps.
 
@@ -480,15 +482,26 @@ After dependency setup, build all three outputs with one command from `Sample.Ho
 npm run build:behaviors
 ```
 
-For a targeted build, use `npm run build:behaviors:layout`, `npm run build:behaviors:home`, or `npm run build:behaviors:test`. The full `npm run build` includes the aggregate command. Each target cleans its own output directory and writes `.vite/manifest.json` there. These are independent builds, so they do not share generated chunks. With unchanged inputs and tooling, unchanged outputs retain their cache identities.
+For a targeted build, use `npm run build:behaviors:layout`, `npm run build:behaviors:home`, or `npm run build:behaviors:test`. The full `npm run build` includes all three targets. Each target cleans its own output directory and writes `.vite/manifest.json` there. These are independent builds, so they do not share generated chunks. With unchanged inputs and tooling, unchanged outputs retain their cache identities.
 
-Deploy each changed area's hidden `.vite/manifest.json` with its emitted assets. For a `brotliOnly` entry, deploy `<entry>.[hash].js.br`. Otherwise, deploy `<entry>.[hash].js` and any emitted `.br` sidecar. Restart the application because it caches manifest paths and integrity hashes for the process lifetime. Preserve previously deployed hashed files until in-flight pages no longer reference them. Fresh pages use the new behavior URL. Unchanged bundles retain their URLs and browser caches. Already-open pages need a full reload to adopt new behavior code.
+Deploy each changed area's hidden `.vite/manifest.json` with its emitted assets. For a `brotliOnly` entry, deploy `<entry>.[hash].js.br`. Otherwise, deploy `<entry>.[hash].js` and any emitted `.br` sidecar. Restart the application because it caches manifest paths and integrity hashes for the process lifetime. Keep previous URLs available during rollout, including [Brotli mappings](../DRN.Framework.Hosting/README.md#static-asset-compression). Fresh pages use the new behavior URL. Unchanged bundles retain their URLs and browser caches. Already-open pages need a full reload to adopt new behavior code.
 
 Changes confined to one area's modules need only that area's output and manifest. Changes to runtime code, shared configuration, dependencies, or markup can require a broader deployment. The HTMX page retains inline scripts specifically for its nonce acceptance/rejection demonstration. Early application configuration remains in the layout.
 
 ## Frontend tests
 
-Unit tests are grouped by module under `buildwww/tests/unit/<module>/`, starting with `drn/drnCookieManager.test.ts`. `npm test` discovers `.test.js` and `.test.ts` files recursively under `buildwww/tests/`, including top-level suites. `npm run type-check` checks application code and the root Vite and Playwright configurations through `tsconfig.json`, then checks the test project through `tsconfig.tests.json`. Oxlint discovers the test settings through `buildwww/tests/tsconfig.json`. Playwright fixture specs live in `buildwww/tests/browser/`. Hosted application specs live in `buildwww/tests/hosted/`.
+Choose a test by the behavior it needs to observe. Paths below are relative to [buildwww/tests](buildwww/tests/).
+
+| Contract | Where to add the test |
+|---|---|
+| Module decisions and lifecycle | `unit/<module>/*.test.ts`, such as [cookie expiry](buildwww/tests/unit/drn/drnCookieManager.test.ts). Use a fresh store or document per case. |
+| Runner, reporter or coverage rules | Put Vitest checks beside the owner, such as [runner selection](buildwww/tests/run-tests.test.ts), [summaries](buildwww/tests/reporters/summary.test.ts) or [render evidence](buildwww/tests/hosted/pageCoverage.test.ts). |
+| Controlled browser conditions | `browser/*.spec.ts`. Use [classic scripts](buildwww/tests/browser/classicScripts.ts) for repeated execution and nonce checks, or the [Vite fixture](buildwww/tests/browser/fixture.ts) for competing HTMX responses. |
+| Rendered application journeys | `hosted/*.spec.ts`. Use the [hosted fixtures](buildwww/tests/hosted/hosted.ts), [page checks](buildwww/tests/hosted/pageChecks.ts) and [account helpers](buildwww/tests/hosted/accounts.ts). Keep the expected destination and user-visible result in the test. |
+
+`npm test` discovers `.test.js` and `.test.ts` files recursively, including top-level suites. For a focused run, pass package-relative paths or quoted globs, for example `npm test -- 'buildwww/tests/unit/drn/*.test.ts'`. Every selector must match. Overlapping matches run once.
+
+`npm run type-check` checks application code and the root Vite and Playwright configurations through `tsconfig.json`, then checks the test project through `tsconfig.tests.json`. Oxlint discovers the test settings through `buildwww/tests/tsconfig.json`.
 
 After installing and auditing dependencies as above, run frontend checks from `Sample.Hosted/`:
 
@@ -497,43 +510,71 @@ npm test
 npm run test:browser
 ```
 
-Run `npm run test:all` to start the unit and Playwright fixture suites in parallel. The command waits for both suites and fails if either fails. Playwright can also distribute individual fixture tests across workers. Use `npm run build:test:all` to build the assets first.
+Run `npm run test:fast` for Vitest and the isolated Playwright fixtures in parallel. It waits for both suites and fails if either fails. Use `npm run build:test:all:fast` to rebuild frontend assets first. Both fast commands skip the hosted suite and require neither Docker nor the .NET SDK.
 
-Add `--coverage` to print the Vitest coverage summary and write LCOV during the same unit run:
+Run `npm run test:all` to follow those suites with the [full hosted checks](#required-hosted-browser-checks). The hosted phase starts only after both suites and any requested coverage checks pass. The command waits for teardown and returns a failure if any phase fails. Use `npm run build:test:all` to rebuild the frontend assets first. Both full commands require Docker and the .NET SDK. The runner starts Sample.Hosted automatically.
+
+Add `--coverage` to `test:all` to collect Vitest and hosted Chromium line coverage in a single LCOV file. Local runs without the flag skip coverage.
 
 ```bash
 npm run test:all -- --coverage
 npm run test:all -- --coverage --include 'buildwww/lib/**/*.ts' --exclude '**/*.d.ts' --report lib-coverage.info
 ```
 
-`npm run test:coverage` collects unit coverage alone and accepts the same overrides. Each supplied filter replaces the corresponding default. Repeat `--include` or `--exclude` for multiple globs. The defaults include `buildwww/{app,lib}/**/*.{ts,tsx,js}`, exclude `**/*.d.ts`, and write `coverage-frontend.info` in the package directory. Vitest collects V8 coverage for imported and unimported production files. Vite transforms TSX and inline CSS imports. Default coverage fails if any production TSX file lacks line data. Playwright runs separately from unit coverage.
+`npm run test:coverage` collects unit coverage alone and accepts the same overrides. Each supplied filter replaces the corresponding default. Repeat `--include` or `--exclude` for multiple globs. The defaults include `buildwww/{app,lib}/**/*.{ts,tsx,js}`, exclude `**/*.d.ts`, and write `coverage-frontend.info` in the package directory. Vitest defines the executable lines for imported and unimported source files. Default coverage fails if any production TSX file lacks line data.
 
-Pull requests, develop, master and verified release tags run Vitest coverage and the Vite build in independent jobs. Playwright starts as soon as the built web root is available, even if Vitest is still running. On master and verified release tags, the unit job uploads LCOV and the .NET integration suite uses the same built web root as Playwright. Releases publish those assets after all validation gates pass.
+The merged report counts a line once if either suite reached it. Function and branch counters come from Vitest. The isolated browser fixtures do not contribute line hits. Hosted coverage uses the production bundles and generates source maps in memory. Each static JavaScript entry with application or library code must produce a browser hit on a project source line. The default report must include at least one such line per entry. Custom local filters can omit those lines. If the bundles no longer match the source, rebuild the frontend before collecting coverage. Browser script contents, request URLs and source maps are excluded from the report.
+
+Pull requests, develop, master and verified release tags require merged coverage. Vitest and the Vite build run in independent jobs. Once both finish, the [Playwright workflow](../.github/workflows/frontend-browser-tests.yml) runs the isolated and hosted suites in parallel. The hosted job merges the Vitest artifact with browser line hits and publishes `sample-frontend-coverage`. Missing browser data or a failed merge fails the workflow. Releases publish the tested assets after all validation gates pass.
 
 GitHub checks [dependency licenses](../CONTRIBUTING.md#dependency-licenses) independently of the Vite build. If an import adds an existing development dependency to a shipped bundle, review its license even when the lockfile stays unchanged.
 
 Stable and preview release runs publish `sample-frontend.spdx.json` in the `sample-frontend-sbom-attempt-N` artifact. This SPDX 2.3 software bill of materials covers the full npm lockfile, including development tools and optional platform packages. Each build attempt keeps its tested archive as `sample-frontend-assets-attempt-N.zip`. The SBOM attestation identifies that archive by its SHA-256 digest under the name `sample-frontend-assets.zip`.
 
-After one Release build, CI runs the .NET unit, analyzer and integration suites in that order. Each suite contributes a section to the job summary. If a suite fails, CI skips the remaining backend suites.
+After one Release build, the backend job runs the .NET unit, analyzer and integration suites in that order. Each suite contributes a section to the job summary. If a suite fails, CI skips the remaining backend suites. The hosted browser job keeps the solution-wide locked restore and vulnerability scan, then builds only the browser host project and its dependencies with the tested frontend artifact. Ordinary integration runs leave that host disabled.
 
-On master and verified release tags, Sonar imports frontend LCOV and separate coverage reports from all three .NET suites. Sonar excludes `buildwww/tests/` from coverage calculations. One project analysis imports all four reports and waits for the configured SonarCloud quality gate. A failed coverage suite or a report without line data tied to a source file blocks submission.
+On master and verified release tags, Sonar imports the merged frontend LCOV and separate coverage reports from all three .NET suites. Sonar excludes `buildwww/tests/` from coverage calculations. One project analysis imports all four reports and waits for the configured SonarCloud quality gate. A failed coverage suite or a report without line data tied to a source file blocks submission.
 
-Vitest and Playwright print one terminal line with the suite, number passed out of the total, and duration. A unit run fails on an unhandled runner error or if every test is skipped. Failed, skipped, flaky, and unrun counts appear when nonzero. GitHub Actions shows the full counts in a table with expandable failure details. Successful unit coverage runs also show covered lines, total lines, and coverage percentage for all frontend sources and each file extension, including `.tsx`.
+Vitest and isolated Playwright tests print one terminal line with the suite, number passed out of the total, and duration. A unit run fails on an unhandled runner error or if every test is skipped. Failed, skipped, flaky, and unrun counts appear when nonzero. GitHub Actions shows the full counts in a table with expandable failure details. Successful unit coverage runs also show covered lines, total lines, and coverage percentage for all frontend sources and each file extension, including `.tsx`.
 
 Both `--report` and `PLAYWRIGHT_LCOV_REPORT` accept an `.info` or `.lcov` file inside the package working directory. Use a regular file with an existing parent directory. To include an existing report in a Playwright summary, set `PLAYWRIGHT_LCOV_REPORT` to its path. A missing or empty report fails the run. To exercise both reporter adapters locally, run `node buildwww/tests/run-tests.ts buildwww/tests/coverageSummary.test.ts buildwww/tests/reporters/summary.test.ts` from `Sample.Hosted`.
 
-The browser checks cover notification and form-error behavior without a running .NET app or database. Locally, `npm run test:browser` installs Playwright’s matching Chromium headless shell if needed. To install the shell ahead of time, run `npm run test:browser:install`. On Linux, run `npm exec --no --ignore-scripts -- playwright install-deps chromium` if system libraries are missing.
+### Isolated browser checks
+
+The [Vite fixtures](buildwww/tests/browser/) exercise controlled DOM lifecycles, invalid component inputs, script nonces, request races and response handling without a .NET app or database. Keep synthetic inputs only where the condition needs isolation. Avoid copying application HTML, loading raw Razor partials or saving rendered snapshots. Locally, `npm run test:browser` installs Playwright’s matching Chromium headless shell if needed. To install the shell ahead of time, run `npm run test:browser:install`. On Linux, run `npm exec --no --ignore-scripts -- playwright install-deps chromium` if system libraries are missing.
 
 CI runs the fixtures with the preinstalled Chromium in [Microsoft's Playwright image](https://playwright.dev/docs/docker). Before installing dependencies, the browser job checks that the image tag matches the `@playwright/test` version in `package-lock.json`. When upgrading Playwright, update the npm package and lockfile together with the matching image tag and digest in the [browser workflow](../.github/workflows/frontend-browser-tests.yml). Failed fixture runs upload any recorded traces for seven days. Frontend jobs reuse npm downloads keyed by the tested lockfile. After each install, signature verification and the vulnerability audit run in parallel. Both must pass.
 
 Playwright browser fixtures load the compiled Bootstrap theme from `wwwroot` and support both plain and Brotli-only CSS. Rebuild the Bootstrap assets after changing the theme and before starting the browser suite.
 
-The fixture suite scans the expanded notification dialog and the profile form after a validation error with axe. It also checks keyboard navigation and focus.
+### Required hosted browser checks
 
-For hosted browser tests, [start Sample.Hosted](#run-locally), then run `npm run test:browser:hosted` from `Sample.Hosted/`. The suite defaults to `http://localhost:5998/`. It checks that rejecting optional cookies survives a reload and scans the anonymous home page for accessibility violations after the React island renders. The identity tests follow registration and recovery links without submitting credentials. They check field labels, accessibility and scrolling at 320 × 480. Set `SAMPLE_HOSTED_URL` to use another running instance. Include the trailing slash when the application is hosted under a path prefix.
+The [hosted suite](buildwww/tests/hosted/) loads the application's own Razor Pages, layouts, Tag Helpers and built assets. Public checks verify status, destination and a distinctive heading. Dedicated journeys exercise sign-in, email and MFA recovery, setup and administration, saved profile changes, private image replacement and rejection, HTMX swaps, React revisits, notifications, sidebars, responsive navigation and keyboard focus. Axe checks include the expanded notification dialog and the profile form after a validation error.
+
+When changing a route, access rule, shared component or visible content, follow its consumers to these tests. Update the assertions and [page owners](buildwww/tests/hosted/pages.ts) together. A new page needs an owner, an expected access rule and a positive rendered assertion. Use the hosted `page` fixture and call `complete(scenario)` after the assertions. Each selector needs same-origin HTML from a main-frame navigation or boosted request. Protected pages require a successful render. Public error pages declare their expected error status. Managed runs reject focused tests even outside CI.
+
+The [integration host](../DRN.Test.Integration/Tests/Browser/BrowserInventory.cs) reads active Razor endpoints in Sample and Nexus for Development, Staging and Production. [Guard tests](buildwww/tests/hosted/pageCoverage.test.ts) cover new routes, removed or renamed owners, aliases, access changes, invalid exclusions and missing execution evidence. Browser journeys run against Development Sample. Existing backend tests cover environment-specific policy differences. A new host or environment-only selector needs a corresponding runnable check before the guard can pass.
+
+Three views require special handling. ConfirmationResult rejects a direct request with 404 and renders through the confirmation POST. The guard also checks its configured result page. The two shared Developer templates require populated error models. Middleware aborts direct requests. The authorized development preview renders the runtime view. A transient response from the framework renderer provides deterministic compilation frames. These views still require positive browser checks.
+
+To run the full hosted suite alone, use `npm run test:browser:full` from `Sample.Hosted/` with audited dependencies and the built web root. Use the repository SDK and Node versions on a disposable Linux or macOS machine without deployment mounts or production data. Docker must be available on the default local socket because the runner uses a private home directory.
+
+The standalone command installs the matching Chromium headless shell. `test:all` reuses the fixture installation. Both commands build `DRN.Test.Integration` and its dependencies in Release with locked dependencies. This includes Sample.Hosted for browser journeys and Nexus for route discovery.
+
+[The hosted runner](buildwww/tests/hosted/runHosted.ts) invokes `dotnet` solely to start the explicit browser host. Frontend commands skip the .NET unit, analyzer and ordinary integration suites. The managed suite accepts no external account or application URL.
+
+The runner waits for private loopback hosts, verifies the inventory and checks deliberate failures with dummy data before signing in. It provisions temporary PostgreSQL databases and Mailpit inboxes. Mutating journeys use distinct disposable accounts. Read-only shell checks reuse sign-in cookies in memory and open fresh browser contexts. CI uses the pinned browser image with external networking disabled and forwards only the verified application ports. Local runs use installed Chromium. A skip, missing proof, unexpected browser artifact or failed teardown fails the managed run.
+
+Local and CI runs show the source location, test title and duration as each hosted test passes. Playwright collects titles before running fixtures. Treat titles as public, including parameterized values. Never include credentials, account data or tokens. Titles containing email addresses, URLs or query strings fall back to the source location and duration. Failures show the status and source location. There are no hosted trace uploads.
+
+The full run reports the percentage of required browser scenarios with passing evidence. The selector count includes routes discovered across hosts and environments. These checks run independently of [frontend line coverage](#frontend-tests).
+
+### Manual checks on an existing host
+
+For a local subset, [start Sample.Hosted](#run-locally), then run `npm run test:browser:hosted` from `Sample.Hosted/`. The suite defaults to `http://localhost:5998/`. It checks cookie choices, public pages and errors, React, identity links, field labels, accessibility and scrolling at 320 × 480. Set `SAMPLE_HOSTED_URL` to use another trusted test instance. Include the trailing slash when the application is hosted under a path prefix. This subset cannot satisfy the CI gate.
 
 For authenticated navigation, use a disposable MFA account on a trusted test host. Point `SAMPLE_HOSTED_URL` directly at its sign-in origin. Use HTTPS outside loopback. Supply `SAMPLE_TEST_EMAIL`, `SAMPLE_TEST_PASSWORD` and one unused `SAMPLE_TEST_RECOVERY_CODE` through the test environment. The test defaults to Strict and skips authenticated navigation only when the policy and all credentials are absent. Set `SAMPLE_EXPECT_STRICT=true` to require Strict coverage or `false` for a build that opts into Lax in C#. This changes only the test expectation.
 
 For release verification, set `SAMPLE_EXPECT_STRICT=both`. Use the variables above for the Strict host. Supply `SAMPLE_LAX_HOSTED_URL`, `SAMPLE_LAX_TEST_EMAIL`, `SAMPLE_LAX_TEST_PASSWORD` and `SAMPLE_LAX_TEST_RECOVERY_CODE` for a separate trusted Lax build. Each host needs its own unused code. Both authenticated cases must pass, including the session check after a rejected logout.
 
-Keep tracing, screenshots, video and debug logging off for credentialed runs. The [navigation spec](buildwww/tests/hosted/identityNavigation.spec.ts) avoids logging credential values and closes the page before Playwright collects a failure snapshot. When upgrading Playwright, use dummy credentials to check that failure output and test artifacts omit them.
+Keep tracing, screenshots, video, debug logging and external reporters off for hosted runs. Never save session state or share account values, mail links, browser logs or raw application diagnostics. The [hosted fixtures](buildwww/tests/hosted/hosted.ts) close tabs and remove raw errors before Playwright creates failure context. When upgrading Playwright, verify the [privacy probes](buildwww/tests/hosted/privacy.probe.ts) and inspect only sanitized output.

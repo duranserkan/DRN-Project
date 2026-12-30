@@ -1,12 +1,11 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
-import { expectNoHorizontalOverflow, phoneViewport } from './pageChecks.ts';
+import type { Page } from '@playwright/test';
+import { expect, test } from './hosted.ts';
+import { expectNoHorizontalOverflow, followBoostedLink, phoneViewport } from './pageChecks.ts';
 
 async function followRegistrationLink(page: Page) {
     const main = page.getByRole('main');
-    const response = page.waitForResponse('./User/Register');
-    await main.getByRole('link', { name: 'Create an account' }).click();
-    expect((await response).request().headers()['hx-boosted']).toBe('true');
+    await followBoostedLink(page, main.getByRole('link', { name: 'Create an account' }), './User/Register');
     await expect(page).toHaveURL('./User/Register');
     const heading = main.getByRole('heading', { name: 'Create an account', level: 1 });
     await expect(heading).toBeVisible();
@@ -78,9 +77,10 @@ test('an invalid password link offers a fresh link without asking for a code', a
     const main = await openEmailLink(page, './User/ResetPassword?ticket=invalid');
     await expect(main.getByRole('heading', { name: 'Request a new link' })).toBeVisible();
     await expect(main.locator('input')).toHaveCount(0);
-    const recovery = page.waitForRequest('./User/ForgotPassword');
-    await main.getByRole('link', { name: 'Request a new password link' }).click();
-    const request = await recovery;
+    const [request] = await Promise.all([
+        page.waitForRequest('./User/ForgotPassword'),
+        main.getByRole('link', { name: 'Request a new password link' }).click(),
+    ]);
     expect(await request.allHeaders()).not.toHaveProperty('referer');
     await expect(page).toHaveURL('./User/ForgotPassword');
 });
@@ -134,7 +134,7 @@ for (const { route, emailName, action } of [
         await expect(submit).toHaveAttribute('type', 'submit');
         const lastLink = main.getByRole('link').last();
         for (const target of [submit, lastLink, heading]) {
-            await target.scrollIntoViewIfNeeded();
+            await target.evaluate((element) => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
             await expect(target).toBeInViewport({ ratio: 1 });
         }
 

@@ -57,7 +57,7 @@ Resolve contradictions with TRIZ, then apply Security -> Correctness -> Clarity 
 
 Check rendering conditions, refactors, tuples, anonymous objects and avoidable allocations against [basic-code-review](../skills/basic-code-review/SKILL.md#architecture-checks). Identify a suitable named struct or class where possible.
 
-For UI changes, use the [frontend loader](load-skills-frontend.md). Compare the affected journey with adjacent screens and inspect other consumers of shared changes. Check test fixtures against emitted markup. Distinguish source review, automated results and observed keyboard or visual behavior.
+For UI changes, apply the [frontend synchronization check](load-skills-frontend.md#keep-browser-checks-in-sync). Compare the affected journey with adjacent screens. Flag copied application markup, stale page or label references, lost regression assertions and required cases that can silently skip. Distinguish source review, automated results and observed keyboard or visual behavior.
 
 For container tests, check the profile's testing guidance and [isolation](../skills/test-integration/SKILL.md#isolation). Look for avoidable per-test containers, incompatible settings on shared fixtures, cross-test writes or cleanup, and order-dependent assertions.
 

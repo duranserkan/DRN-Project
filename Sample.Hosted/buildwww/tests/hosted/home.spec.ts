@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page, type Route } from '@playwright/test';
-import { phoneViewport, skipToContent } from './pageChecks.ts';
+import type { Page, Route } from '@playwright/test';
+import { expect, test } from './hosted.ts';
+import { followBoostedLink, phoneViewport, skipToContent } from './pageChecks.ts';
 
 test('footer links work on a phone before choosing cookie preferences', async ({ page }) => {
     await page.setViewportSize(phoneViewport);
@@ -60,13 +61,15 @@ async function followExternalLink(page: Page, home: string) {
         route.fulfill({ contentType: 'text/html', body: `<a href="${home}">Return to Sample</a>` }),
     );
     await page.goto(external);
+    await page.unroute(external);
     const refreshes: string[] = [];
     page.on('request', (request) => {
         if (new URL(request.url()).searchParams.get('handler') === 'Footer') refreshes.push(request.url());
     });
-    const navigation = page.waitForRequest((request) => request.isNavigationRequest() && request.url() === home);
-    await page.getByRole('link', { name: 'Return to Sample' }).click();
-    const entry = await navigation;
+    const [entry] = await Promise.all([
+        page.waitForRequest((request) => request.isNavigationRequest() && request.url() === home),
+        page.getByRole('link', { name: 'Return to Sample' }).click(),
+    ]);
     expect(await entry.headerValue('sec-fetch-site')).toBe('cross-site');
     return { entry, refreshes };
 }
@@ -149,16 +152,17 @@ test('invalid consent starts unchecked and a partial choice survives boosted nav
     await preferences.click();
     await expect(analytics).not.toBeChecked();
     await expect(marketing).not.toBeChecked();
+    await using oldPreferences = await preferences.elementHandle();
+    expect(await oldPreferences.evaluate((node) => !!bootstrap.Dropdown.getInstance(node))).toBe(true);
     await analytics.check();
     await footer.getByRole('button', { name: 'Save preferences' }).click();
     await expect(footer.getByRole('alert')).toBeHidden();
     const saved = (await page.context().cookies(page.url())).find((cookie) => cookie.name === name);
     expect(saved?.sameSite).toBe('Lax');
 
-    const response = page.waitForResponse('./Privacy');
-    await footer.getByRole('link', { name: 'Privacy', exact: true }).click();
-    expect((await response).request().headers()['hx-boosted']).toBe('true');
+    await followBoostedLink(page, footer.getByRole('link', { name: 'Privacy', exact: true }), './Privacy');
     await expect(page.getByRole('heading', { level: 1, name: 'Privacy' })).toBeVisible();
+    expect(await oldPreferences.evaluate((node) => bootstrap.Dropdown.getInstance(node) === null)).toBe(true);
     await expect(footer).toHaveAttribute('data-show-cookie-banner', 'false');
     await preferences.click();
     await expect(analytics).toHaveJSProperty('defaultChecked', true);

@@ -1,7 +1,7 @@
 ---
 name: drn-buildwww-vite
 description: "DRN Vite runtime and domain builds, TypeScript config, type ownership, and frontend tests."
-last-updated: 2026-12-20
+last-updated: 2026-12-30
 difficulty: intermediate
 ---
 
@@ -32,8 +32,10 @@ Follow [package imports](../drn-buildwww-packages/SKILL.md#package-imports) when
 
 ### Multi-Build Setup And Precompression
 
-- `vite.config.ts` defines each target's entry points, plugins, and output directory, selected via `BUILD_TYPE` in npm scripts (default target: `app`).
-- Wrap multi-entry classic-script JavaScript chunks in an IIFE to prevent global name collisions between bundles. Single named entries such as React may emit native IIFE output. Strip HTMX's direct `eval` call from the shipped HTMX bundle for strict CSP compatibility.
+- Declare each Razor entry once in its target's `razorEntries` in `vite.config.ts`. Use it for both Vite input and Brotli-only eligibility. Verify corresponding Razor references and the unused-code check's entry list.
+- Keep `BUILD_TYPE` groups and single targets on the same configuration path. Retain independent output directories, fresh plugins per target and the CLI build lock. Propagate the project root and write and cleanup settings to grouped builds.
+- Reproduce production chunks for hosted browser coverage with hidden maps, no disk writes and no precompression. Compare decoded bytes before mapping. Use explicit file extensions in relative runtime imports reachable from the Node coverage merge.
+- Wrap mixed-entry classic scripts in strict IIFEs to isolate bindings. Reject module edges that cannot execute in a classic script. Single named entries such as React may emit native IIFE output. Strip HTMX's direct `eval` call from the shipped HTMX bundle for strict CSP compatibility.
 - Full and targeted builds record a 44-character Base64 SHA-256 `hash` of uncompressed bytes in `.vite/manifest.json` and emit a Brotli quality-11 `.br` sidecar when smaller. Remove uncompressed originals (`brotliOnly: true`) only for verified Razor-managed entries that are not referenced by emitted bundles. Deploy all emitted assets with their `.vite/manifest.json` files (no symlinks below web root).
 - Define application path aliases in `tsconfig.json` (`compilerOptions.paths`, such as `@ts/*` and `@/*`) and enable `resolve.tsconfigPaths` in Vite so every target resolves the same mappings.
 
@@ -93,9 +95,11 @@ DRN Hosting TagHelpers resolve source paths through `.vite/manifest.json`, emitt
 
 ## Frontend Test Organization
 
-- Apply [UI checks](../basic-code-review/SKILL.md#ui-accessibility). Test pure decisions in isolation. Use browser fixtures for component state, keyboard interaction and repeated mount/dispose cycles. Use hosted tests for rendered names, real navigation, validation and layout.
-- Mirror production roles, label relationships, data hooks and state transitions in fixtures. Pair fixture coverage with a check against real markup when a shared contract changes. Assert observable outcomes, including a recovery path. Avoid sleeps and selectors tied to utility classes.
-- Place unit tests in `buildwww/tests/unit/<module>/*.test.ts`. Exercise new production `.tsx` modules in Vitest so source lines appear in LCOV coverage.
+- Apply [UI checks](../basic-code-review/SKILL.md#ui-accessibility) and [keep browser checks in sync](../../workflows/load-skills-frontend.md#keep-browser-checks-in-sync). Use Vitest for pure decisions. Keep Vite fixtures small for controlled inputs such as malformed islands, competing responses and teardown races.
+- Load application UI through the host with its built assets. Avoid importing partials with `?raw`, substituting server values or copying application shells. Check the real mount, disposal and focus behavior on repeat visits. Wait for visible outcomes or request completion. Avoid sleeps and selectors tied to utility classes.
+- Place product tests in `buildwww/tests/unit/<module>/*.test.ts`. Keep infrastructure tests beside their runner, reporter, coverage collector or fixture. Exercise new production `.tsx` modules in Vitest so source lines appear in LCOV coverage.
+- Prefer test-local state and native teardown. Use `unit/browserGlobals.ts` for browser globals in sequential Vitest cases. Register cleanup before setup can throw. Reset modules before dynamic imports when evaluation installs listeners or retains mutable state. Check isolated test copies when adding a fixture dependency.
+- Share browser mechanics only when the expected requests and outcomes match. Keep hosted credentials and session setup out of navigation helpers. Preserve explicit destinations, keyboard activation, focus checks and completion evidence at the call site.
 - Place isolated Vite browser fixture specs in `buildwww/tests/browser/*.spec.ts` and hosted app E2E specs in `buildwww/tests/hosted/*.spec.ts`, using TypeScript for fixtures.
 - Include test files and Vitest/Playwright configs in `tsconfig.tests.json` (with Node types) so `type-check` checks tests as well. Document intentional invalid inputs with scoped `@ts-expect-error` comments.
 - Running tests or type checks requires explicit execution permission under `AGENTS.md`.

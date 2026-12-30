@@ -6,7 +6,9 @@
     "buildwww/lib/htmx/htmxBundle.ts",
     "buildwww/lib/react/reactBundle.tsx",
     "buildwww/types/{global,onmount}.d.ts",
-    "buildwww/tests/**/*.test.{js,ts}"
+    "buildwww/tests/**/*.test.{js,ts}",
+    "buildwww/tests/hosted/**/*.spec.ts",
+    "buildwww/tests/hosted/{browserServer,privacy.probe,runHosted}.ts"
   ],
   "project": ["buildwww/**/*.{js,ts,tsx,css,scss,sass}", "*.config.ts", "vite.config.plugin.ts"],
   "vite": {

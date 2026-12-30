@@ -8,6 +8,15 @@ Read the repository profile and [UI checks](../skills/basic-code-review/SKILL.md
 
 Select only the sections that match the repository and task. Use the profile's frontend guide for project-specific conventions.
 
+## Keep browser checks in sync
+
+For changes to content, routes, access, templates, components, styles or behavior, follow each changed contract to its rendered consumers. Identify the owning browser cases before editing. Include shared shells, narrow screens, keyboard use, error recovery and partial navigation where affected.
+
+- Change the relevant assertions with the UI, or point to existing assertions that still prove the outcome. Check names, descriptions, focus and destinations after interaction. Avoid freezing unrelated wording or generated IDs.
+- Exercise application markup through its renderer. Use the running application for request state, authorization, validation and server responses. Keep a synthetic fixture only for a controlled condition or generic behavior. State why it needs isolation. Preserve its unique assertions when moving coverage.
+- Reconcile added, renamed or removed pages and selectors with the framework's route inventory and executable browser checks. Include areas and environment-specific access. Require a reason and alternate evidence for each exclusion. A redirect or denied request alone cannot establish a successful protected render.
+- Distinguish a smoke check from a completed journey. Verify required tests were selected and passed. If execution is restricted, report the missing evidence. Keep credentials, personal data and sensitive failure output out of diagnostics.
+
 ## Capability check
 
 Before writing or extending browser code, state the required interaction and show where existing behavior falls short. Check removal, semantic HTML and browser APIs, CSS and utilities, bundled component defaults and attributes, navigation or swap features, repository patterns, then installed dependency APIs. Verify actual versions, shipped components, browser support and consumers. Cite source or a reproducible case for each remaining gap.

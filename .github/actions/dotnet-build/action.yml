@@ -6,8 +6,12 @@ inputs:
     required: false
     default: "."
   solution-file:
-    description: "Solution file to restore, scan, and build."
+    description: "Solution to restore, scan and build by default."
     required: true
+  build-project:
+    description: "Optional project to build after restoring and scanning the solution."
+    required: false
+    default: ""
   version:
     description: "Optional package/application version to pass to MSBuild."
     required: false
@@ -61,18 +65,18 @@ runs:
       with:
         working-directory: ${{ inputs.working-directory }}
         solution-file: ${{ inputs.solution-file }}
-    - name: Build solution
+    - name: Build Release binaries
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
-        SOLUTION_FILE: ${{ inputs.solution-file }}
+        BUILD_TARGET: ${{ inputs.build-project || inputs.solution-file }}
         BUILD_VERSION: ${{ inputs.version }}
         SONARQUBE_TARGETS_IMPORTED: ${{ inputs.sonarqube-targets-imported }}
       run: |
         set -euo pipefail
 
         build_args=(
-          dotnet build "$SOLUTION_FILE"
+          dotnet build "$BUILD_TARGET"
           --no-restore
           --no-incremental
           --configuration Release

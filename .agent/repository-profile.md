@@ -55,7 +55,7 @@ Default `/documentation` scope: `DRN.Framework.SharedKernel`, `DRN.Framework.Uti
 
 ## Commands
 
-Apply the `AGENTS.md` command gate to `npm` and `dotnet`. Locally run unit and analyzer before integration. CI runs MTP projects in the order below after one build.
+Keep `AGENTS.md` command gates. Run backend suites in order after one build. The explicit Playwright host alone needs no backend test run.
 
 ```bash
 dotnet build DRN.slnx
@@ -92,7 +92,7 @@ Sample/Nexus require unique confirmed email (phone opt-in). `AddDrnEntityFramewo
 
 ## Frontend Test Scope
 
-`Sample.Hosted/README.md` (Frontend tests) owns CI gates, Playwright image pins, coverage, SBOM and commands. Master and verified tags supply LCOV and assets for Sonar, Playwright and hosted integration tests.
+See [Frontend tests](../Sample.Hosted/README.md#frontend-tests) for browser coverage, CI gates, pins and commands. [Sync UI changes](workflows/load-skills-frontend.md#keep-browser-checks-in-sync).
 
 ## DRN Framework Source Overlay
 
