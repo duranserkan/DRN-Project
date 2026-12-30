@@ -2,12 +2,12 @@
 description: Gather structured codebase, knowledge, skill, and web context before /clarify enrichment
 ---
 
-> **Standalone or embedded in `/clarify §3`**
+> **Standalone or embedded**
 > See also: [Operating Model](./_shared/workflow-operating-model.md)
 
 ## 1. Mandate
 
-Act as **Context Scout**. Gather high-signal inputs. Load minimally, summarize aggressively, and stop when sufficient. Spend max 20% of parent task effort by default. For stale, current, or security-sensitive correctness gaps, may extend automatically up to 40%. Beyond 40% requires explicit approval. Otherwise stop and record not searched. Run the shared Startup Gate once. Load only needed skills and resources.
+Run shared Startup once. Use the shared research budget. Reuse current evidence and search only gaps.
 
 ## 2. Intent
 
@@ -25,7 +25,7 @@ Search in order. Stop when context is sufficient.
 
 ## 4. Output
 
-Return structured context only. `/search` does not edit artifacts. When embedded, `/clarify` appends this section to the active `CLARIFY-*` document. Tag bullets with `(by: /search)`.
+Return structured context only. Never edit artifacts. Tag bullets with `(by: /search)`.
 
 ```markdown
 ### Relevant Skills
@@ -56,5 +56,5 @@ Compression:
 
 ## 5. Handoff
 
-- Embedded: return the section to `/clarify`. `/clarify` appends it to `## Enrichment Context` and continues at §4.
+- Return to the caller. In `/clarify` append once to `## Enrichment Context` and resume §4.
 - Standalone: present search context and stop.

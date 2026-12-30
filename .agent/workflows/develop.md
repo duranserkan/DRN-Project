@@ -13,7 +13,7 @@ Run the Startup Gate once and load only needed skills.
 | Input | Action |
 |---|---|
 | Explicit canonical `DEVELOP-*` | Use it. |
-| Explicit `CLARIFY-*` | Route through `/answer` Section 5, then rerun. |
+| Explicit `CLARIFY-*` | Check status below. Enter `/answer` at input resolution. Respect handoff gates. |
 | None | Select one active, non-superseded DEVELOP artifact. Ask on multiple and route through CAD on none. |
 | Inline/generic plan | Stop and require current `DEVELOP-*`. |
 
@@ -27,7 +27,7 @@ Never mutate source without a valid DEVELOP handoff.
 | `clarified` | Run `/answer` handoff generation. |
 | `draft-self-reviewed` | Apply the skip gate below. Never implement directly. |
 | `draft`, `clarifying`, missing | Return to `/clarify` and `/answer`. |
-| `implemented` | Resume only on explicit confirmation. |
+| `implemented` | Terminal. Require explicit confirmation for a successor. |
 
 ### CLARIFY Skip Gate
 
@@ -36,6 +36,8 @@ This gate authorizes only `/answer` handoff generation. Require testable criteri
 ### Freshness, Review, Approval
 
 Verify DEVELOP `source`, `source_status`, `source_updated`, and `source_sha256` against the current non-superseded CLARIFY artifact.
+
+Check both approvals, raw source hash, lineage and live inputs before target edits and acceptance. Reconcile prior work on resume. Route drift to its owner. Match final approval to the reviewed outputs and report. Changed results need fresh verification, review, walkthrough and acceptance.
 
 - Missing/newer/mismatched/superseded source: set/report `stale: true` and regenerate through `/answer`.
 - `needs_review: true`: run `/review`. Clear only with no unresolved Critical or Major findings.
@@ -59,7 +61,7 @@ A handoff with `blocked_on_user: true` cannot advance to `implementing`: route a
 
 ## 2. Context And Plan
 
-Read the operating model, skill index, `basic-agentic-development`, and only the handoff sections and skills needed by selected PBIs.
+Use the shared model, `basic-agentic-development`, index [Selection Rules](../skills/overview-skill-index/SKILL.md#selection-rules) and matching guidance. Load handoff sections and skills only for selected PBIs and dependencies.
 
 | Need | Load |
 |---|---|
@@ -70,7 +72,7 @@ Read the operating model, skill index, `basic-agentic-development`, and only the
 | Infrastructure | Repository structure and GitHub Actions |
 | Docs | Documentation skill. Diagram skill only when diagrams need work. |
 
-With no filter, implement the full backlog. Otherwise include dependencies and warn on omissions.
+Default to all PBIs. Include dependencies within authority or stop. Report omissions and stay `implementing` for partial delivery.
 
 For each PBI:
 

@@ -121,10 +121,10 @@ Without slash command support, follow `.agent/workflows/<route>.md` manually wit
 | `/develop` | Implement from clarified requirements using repository conventions. |
 | `/sync` | Detect and reconcile scoped drift between exactly two sibling repositories or projects from their physical common parent. |
 | `/sync-execute` | Resume a `/sync` run for approved changes, acceptance, or final verification. |
-| `/review` | Review staged changes or branch diff via Priority Stack. |
+| `/review` | Read-only review of Git changes, commits, paths, tasks or fixes. |
 | `/commit-polish` | Commit staged changes and polish non-pushed commit messages. |
 | `/test` | Add tests for staged changes or a described task. |
-| `/optimize` | Optimize agent-consumed content: skills, workflows, docs. |
+| `/optimize` | Optimize agent content or a whole commit by hash, including code and tests. |
 | `/search` | Gather structured codebase, docs, skill, and web context before clarification. |
 | `/documentation` | Update module documentation and release notes declared by repository conventions. |
 | `/update` | Sync agent instructions, skill index, workflows, and profile from filesystem; use after porting `.agent` to a new repository. |

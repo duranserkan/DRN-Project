@@ -4,31 +4,14 @@ description: Pursue a user goal through the fastest safe route using DiSCOS, AGE
 
 > **Goal Mode**: finish the user's real objective by the shallowest safe route.
 > Sources: `AGENTS.md`, `.agent/rules/DiSCOS.md`, `./_shared/workflow-operating-model.md`, `.agent/skills/basic-agentic-development/SKILL.md`, and routed workflows.
-> Do not duplicate source-owned rules.
 
 ## 1. Start
 
-Run the shared Startup Gate and Repository Extension Gate once. Load only the selected route workflow and skills. Cache conclusions. Stop discovery when the next decision has enough evidence.
-
-Use the shared Workflow Composition Contract when chaining routes. Routed workflows own their gates. Do not copy their rules here.
+Run shared Startup and Repository Extension gates once. Apply the Workflow Composition Contract. Load selected routes and flags only. Reuse current `/search` evidence. Stop discovery when the next decision is supported.
 
 ## 2. Contract
 
-Use this state mentally for trivial work and visibly for non-trivial or resumable work:
-
-```markdown
-Goal=[full outcome]
-Done=[observable criteria + proof]
-Class=[trivial | standard | significant | critical]
-Route=[direct | /search | /clarify -> /answer -> /develop | /sync | /review | /optimize | /test | /documentation | profile/custom chain]
-Flags=[auto | cad | ro | profile/custom]
-Approval=[none | direct scoped request | workflow-tolerated | explicit required/recorded]
-Assumptions=[accepted | rejected | blocking]
-Delegation=[none | scope + reason | unavailable]
-Decision=[IFR, contradiction, TRIZ resolution or Priority Stack fallback]
-Iteration=[1..n Evidence -> Execution -> Audit cycles]
-State=[files, verification, blockers, budget, CAD artifact paths/status]
-```
+Track outcome, criteria and proof, class, route, flags, approval basis or gap, assumption status, delegation scope and reason, TRIZ decision, iteration, files, checks, blockers, budget and CAD paths/status. Show this for non-trivial or resumable work.
 
 Use the active tracker when present. Create platform goals only when requested. Complete only after audit proof. Mark blocked only under the platform's strict blocker rule.
 
@@ -40,7 +23,7 @@ Apply AGENTS.md, DiSCOS, and the shared operating model at classification, mutat
 |---|---|
 | `trivial` | Act directly when scoped and reversible. |
 | `standard` | Act directly when scoped and reversible. |
-| `significant` | Plan, then proceed only when explicitly requested and approval-tolerable. |
+| `significant` | Plan. Require explicit approval unless the direct request below suffices. |
 | `critical` | Discuss first and require explicit approval. |
 
 Treat unclear risk as `significant`.
@@ -53,7 +36,7 @@ For approval-tolerable work, `/goal` may produce `ApprovalRecord=workflow-tolera
 
 ## 4. Route
 
-Choose the shallowest safe route.
+Honor intent and required owners first. Keep flags local. Never infer `/sync auto`, execution or consent. Match objective, scope and lineage. Ask on ambiguity. Recheck instructions, source, status, approvals and outputs on resume. Continue at the first unmet gate. Reuse valid scoped authority. Security decisions need separate explicit approval.
 
 | Route | Use when |
 |---|---|
@@ -61,15 +44,13 @@ Choose the shallowest safe route.
 | `/search` | Context is missing. Return after evidence. |
 | `/clarify` | Requirements or acceptance are ambiguous. |
 | `/answer` | Answers, assumptions, or approval must update CAD artifacts. |
-| `/develop` | Implementation-heavy work. |
+| `/develop` | Current authorized handoff. Start fresh durable work at `/clarify`. |
 | `/sync` | Two sibling repositories or projects require scoped drift detection and approved reconciliation from their physical common parent. |
 | `/review` | Diffs, docs, workflows, skills, or artifacts need read-only findings. |
-| `/optimize` | Agent content needs correctness-per-token, routing, or quality improvement. |
+| `/optimize` | Optimize a [whole commit by hash](./optimize.md#commit-scope) or improve agent content. |
 | `/test` | Tests only. |
 | `/documentation` | Module docs or release-note drift. |
 | profile/custom | Profile, skill index, task, or convention selects a narrower route. |
-
-Routed workflows own their gates, artifacts, and output format.
 
 ### Flags
 
@@ -79,16 +60,15 @@ Routed workflows own their gates, artifacts, and output format.
 
 - The route is approval-tolerable.
 - The accepting workflow allows the record.
-- `DEVELOP-*` source, status, and staleness checks pass.
-- No unverified assumptions remain.
-- `needs_review=false`.
+- Bind reviewed confirmation, clarification and development separately. Require current status and sources per subject and `needs_review: false` at handoff.
+- No unverified assumptions remain. Respect `/answer` auto limits.
 - The `/goal` Decision records a Priority Stack pass.
 
 Create and preserve `.agent/temp/CLARIFY-*.md` and `.agent/temp/DEVELOP-*.md` unless the route stops before their owners can create them. CAD completion also requires the matching WALKTHROUGH. CAD may compose `/review` and `/optimize` without replacing their gates.
 
 Stop when any routed workflow or custom overlay has a failed or unclear gate, unresolved user input, security-sensitive work, or approval that cannot be satisfied by an accepted shared record. Before completion or stop, resolve current files from `.agent/workflows/` and `.agent/temp/`, then report `CAD proof=[workflow files loaded; overlays used/skipped; CLARIFY path/status; DEVELOP path/status; /review or /optimize proof]`.
 
-`ro`: Run `/search` to choose the smallest defensible scope. Apply profile/custom review or optimize overlays, then run `/review -> /optimize`. Feed review findings into optimization. Apply only after approval records exact scope, candidates, and severity. Re-run `/review` after moderate or significant workflow/skill edits. Final verdict must be pass or warning.
+`ro` uses `/search` then `/review -> /optimize` with matching overlays. Reuse current coverage and findings. Preserve full commit scope for a hash. Require exact scope, candidate and severity approval before apply. Follow [post-review](./optimize.md#4-apply-and-verify). Require a passing verdict.
 
 Prefer direct `/goal` for clear `trivial` or `standard` work, with matching overlays. Use CAD only for durable requirements, backlog, approvals, or handoff. If evidence changes class, route, or overlay, record why and switch.
 
@@ -104,13 +84,7 @@ Loop:
 
 Run one full loop for proven `trivial` or `standard` goals when no routed workflow requires more and another loop would not add evidence or reduce risk. Run up to three loops for `significant`, `critical`, resumable, or ambiguity-heavy goals unless blocked or waiting on required human input. Feed each audit into the next evidence pass. Continue only while another loop improves evidence, ambiguity, or artifact quality.
 
-Track summaries while working:
-
-```markdown
-Iteration 1: Evidence=[...] Execution=[...] Audit=[...]
-Iteration 2: Evidence=[...] Execution=[...] Audit=[...]
-Iteration 3: Evidence=[...] Execution=[...] Audit=[...]
-```
+Split independent questions as needed. Verify disputed findings at source. Never skip required independence. Carry summaries and remaining limits across interruptions and delegation. Respect tighter owner limits. If blocked or exhausted report gaps, evidence and the resume step.
 
 ## 6. Complete
 
