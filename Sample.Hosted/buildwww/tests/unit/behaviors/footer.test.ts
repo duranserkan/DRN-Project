@@ -43,6 +43,7 @@ test('footer keeps rendered preferences, writes each choice, and releases click 
         HTMLInputElement: Input,
         DRN: { App: app, Cookie: { set: writes, get }, Utils: drnUtils, Onmount: registry },
     });
+    vi.resetModules();
     await import('../../../app/ts/behaviors/layout/drn-footer.ts');
     const selector = '[data-js-drn-footer]';
     const { disposable } = registry.mount(selector, footer);

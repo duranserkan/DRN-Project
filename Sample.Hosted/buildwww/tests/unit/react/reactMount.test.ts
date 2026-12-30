@@ -8,20 +8,24 @@ test('a stale island handle cannot update or dispose the replacement shadow root
     const shadowRoot = { render: vi.fn(), unmount: vi.fn() };
     const shadowContainer = {};
     const classes = new Set<string>();
-    const host = {
-        classList: { contains: (name: string) => classes.has(name), add: (name: string) => classes.add(name) },
-        shadowRoot: { querySelector: (selector: string) => (selector === '#drn-portal-root' ? shadowContainer : {}) },
-    } as unknown as HTMLElement;
+    class Host {
+        classList = { contains: (name: string) => classes.has(name), add: (name: string) => classes.add(name) };
+        shadowRoot = { querySelector: (selector: string) => (selector === '#drn-portal-root' ? shadowContainer : {}) };
+        replaceChildren = vi.fn();
+    }
+    const host = new Host() as unknown as HTMLElement;
     const createRoot = (container: unknown) => {
         if (container === host) return lightRoot;
         assert.equal(container, shadowContainer);
         return shadowRoot;
     };
     installBrowserGlobals({
+        HTMLElement: Host,
         window: { DRN: { React: {} } },
         document: islandDocument(),
     });
-    vi.doMock('react-dom/client', () => ({ createRoot }));
+    vi.resetModules();
+    using _client = vi.doMock('react-dom/client', () => ({ createRoot }));
     await import('../../../lib/react/reactBundle.tsx');
     vi.spyOn(console, 'error').mockImplementation(() => {});
     // @ts-expect-error A component name from untyped page markup can be unknown.
@@ -29,6 +33,10 @@ test('a stale island handle cannot update or dispose the replacement shadow root
     assert.equal(lightRoot.render.mock.calls.length, 0);
     const previous = window.DRN.React.mount('HelloReact', host, { title: 'First' }, { useShadow: false });
     assert.ok(classes.has('drn-react-root'));
+    // @ts-expect-error Inherited properties are not component names.
+    assert.equal(window.DRN.React.mount('constructor', host, {}), null);
+    assert.equal(window.DRN.React.mount('HelloReact', {} as HTMLElement, { title: 'Invalid' }), null);
+    assert.deepEqual(previous?.getProps(), { title: 'First' });
     const reused = window.DRN.React.mount('HelloReact', host, { title: 'Updated' }, { useShadow: false });
     assert.deepEqual(previous?.getProps(), { title: 'Updated' });
     assert.deepEqual(reused?.getProps(), previous?.getProps());

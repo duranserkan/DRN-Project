@@ -34,6 +34,10 @@ async function setup(available = false) {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.resetModules();
     await import('../../../app/ts/homeBehaviors.ts');
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+        vi.useRealTimers();
+    });
     return {
         host,
         classes,
@@ -58,12 +62,13 @@ test('home island rejects malformed version data and keeps only recognized field
 });
 
 test('home island reports readiness and counts card clicks per mount', async () => {
-    const { mount, getProps, log } = await setup();
-    mount();
+    const { mount, getProps, log } = await setup(true);
+    const { disposable } = mount();
     const props = getProps();
     props.onReady?.();
     props.onCardClick?.();
     props.onCardClick?.();
+    disposable?.dispose?.();
     assert.deepEqual(
         log.mock.calls.slice(-3).map((call): unknown => call[0]),
         [
@@ -76,12 +81,12 @@ test('home island reports readiness and counts card clicks per mount', async () 
 
 test('home island updates the title and cancels a pending transition on disposal', async () => {
     const { mount, getProps, classes, update, dispose } = await setup(true);
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
-    onTestFinished(() => {
-        vi.useRealTimers();
-    });
     const { disposable } = mount();
     assert.equal(getProps().title, 'Build with Confidence');
+    assert.equal(vi.getTimerCount(), 0);
+    getProps().onReady?.();
+    getProps().onReady?.();
+    assert.equal(vi.getTimerCount(), 1);
     vi.advanceTimersByTime(20);
     assert.equal(classes.has('is-transitioning'), true);
     vi.advanceTimersByTime(5);
@@ -94,4 +99,9 @@ test('home island updates the title and cancels a pending transition on disposal
     vi.advanceTimersByTime(100);
     assert.equal(update.mock.calls.length, 1);
     assert.equal(dispose.mock.calls.length, 1);
+    assert.equal(vi.getTimerCount(), 0);
+    const early = mount();
+    early.disposable?.dispose?.();
+    getProps().onReady?.();
+    assert.equal(vi.getTimerCount(), 0);
 });

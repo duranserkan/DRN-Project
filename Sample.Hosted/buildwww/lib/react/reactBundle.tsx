@@ -8,7 +8,7 @@ import { IslandErrorBoundary } from './IslandErrorBoundary.tsx';
 import { getGlobalPortalContainer } from './portalHost.ts';
 import { PortalContext } from './PortalContext.tsx';
 import { getInlineStyleNonce } from './nonceHelper.ts';
-import { initSharedStyleSheet, ensureDocumentStyles, resolveMountContainer } from './styleManager.ts';
+import { initSharedStyleSheet, resolveMountContainer } from './styleManager.ts';
 
 const rootMap = new WeakMap<HTMLElement, RootData>();
 
@@ -21,11 +21,7 @@ if (!window.DRN?.React) {
     throw new Error("[DRN] Critical Error: 'appPreload.ts' has not been loaded. DRN.React is missing.");
 }
 
-// --- Initialize Shared Stylesheet & Document Styles ---
-const drnSharedSheet = initSharedStyleSheet(bundleStyles);
-if (typeof document !== 'undefined') {
-    ensureDocumentStyles(bundleStyles);
-}
+let drnSharedSheet: CSSStyleSheet | null | undefined;
 
 // --- Mount API ---
 function mount<K extends keyof ReactComponentRegistry>(
@@ -35,18 +31,18 @@ function mount<K extends keyof ReactComponentRegistry>(
     options: ReactMountOptions = {},
 ) {
     // Safety Checks
-    if (!domElement) {
-        console.warn(`DRN.React: DOM element is null for component '${name}'`);
+    if (!domElement || !(domElement instanceof HTMLElement)) {
+        console.warn(`DRN.React: Invalid host for component '${name}'`);
         return null;
     }
 
-    const Component = COMPONENT_REGISTRY[name];
-    if (!Component) {
+    if (!Object.hasOwn(COMPONENT_REGISTRY, name)) {
         console.error(
             `[DRN] Component '${name}' not registered. Available: ${Object.keys(COMPONENT_REGISTRY).join(', ')}`,
         );
         return null;
     }
+    const Component = COMPONENT_REGISTRY[name];
 
     type Props = React.ComponentProps<ReactComponentRegistry[K]>;
     const { useShadow = true } = options;
@@ -60,17 +56,15 @@ function mount<K extends keyof ReactComponentRegistry>(
         record = undefined;
     }
 
-    if (!record) {
-        domElement.innerHTML = '';
-    }
-
-    const mountNode = resolveMountContainer(domElement, useShadow, bundleStyles);
+    if (drnSharedSheet === undefined) drnSharedSheet = initSharedStyleSheet(bundleStyles);
 
     let root: Root;
     if (record) {
         root = record.root;
         record.currentProps = initialProps;
     } else {
+        const mountNode = resolveMountContainer(domElement, useShadow, bundleStyles);
+        domElement.replaceChildren();
         root = createRoot(mountNode);
         record = { root, name, isShadow: useShadow, currentProps: initialProps };
         rootMap.set(domElement, record);
@@ -114,4 +108,10 @@ function mount<K extends keyof ReactComponentRegistry>(
     };
 }
 
-window.DRN.React.mount = mount;
+// A second classic-script evaluation must keep the first installation's root map and handles.
+const installed = Symbol.for('DRN.React.installed');
+if (!Object.hasOwn(window.DRN.React, installed)) {
+    window.DRN.React.mount = mount;
+    Object.defineProperty(window.DRN.React, installed, { value: true });
+    window.DRN.Onmount?.schedulePoll?.();
+}

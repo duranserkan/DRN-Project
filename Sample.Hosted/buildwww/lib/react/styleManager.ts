@@ -87,6 +87,11 @@ export function resolveMountContainer(domElement: HTMLElement, useShadow: boolea
     if (useShadow) {
         return setupShadowDomContainer(domElement, bundleStyles);
     }
+    // A shadow root cannot be detached. Project light children through the former island container.
+    const shadow = domElement.shadowRoot;
+    if (shadow && !shadow.querySelector('slot:not([name]), slot[name=""]')) {
+        shadow.querySelector('#drn-portal-root')?.appendChild(document.createElement('slot'));
+    }
     if (!domElement.classList.contains('drn-react-root')) {
         domElement.classList.add('drn-react-root');
     }

@@ -1,11 +1,9 @@
 import { onTestFinished, test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import type { DrnCookieOptions } from '@/types/drnCookieManager.types';
+import { installBrowserGlobals } from '../browserGlobals.ts';
 
 async function fixture({ protocol = 'https:', cookies = '' } = {}) {
-    const descriptors = new Map(
-        ['window', 'document'].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]),
-    );
     const writes: string[] = [];
     const document = {
         get cookie() {
@@ -15,17 +13,7 @@ async function fixture({ protocol = 'https:', cookies = '' } = {}) {
             writes.push(value);
         },
     };
-    onTestFinished(() => {
-        for (const [name, descriptor] of descriptors) {
-            if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-            else Reflect.deleteProperty(globalThis, name);
-        }
-    });
-    Object.defineProperty(globalThis, 'window', {
-        configurable: true,
-        value: { location: { protocol } },
-    });
-    Object.defineProperty(globalThis, 'document', { configurable: true, value: document });
+    installBrowserGlobals({ window: { location: { protocol } }, document });
     const { DrnCookieManager } = await import('../../../app/ts/drn/drnCookieManager.ts');
     return {
         manager: new DrnCookieManager(),
@@ -91,17 +79,17 @@ test('explicit options override defaults and maxAge takes precedence over days',
 
 test('days produces an expiration date when maxAge is absent', async () => {
     const { manager, writes } = await fixture();
-    const before = Date.now();
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 11, 31, 12, 30, 0, 123) });
+    onTestFinished(() => {
+        vi.useRealTimers();
+    });
     manager.set('theme', 'dark', { days: 2 });
-    const after = Date.now();
     const written = writes[0];
     assert.ok(written);
     const expiry = written.split('; ').find((part) => part.startsWith('expires='));
     assert.ok(expiry);
     const timestamp = Date.parse(expiry.slice('expires='.length));
-    const duration = 2 * 24 * 60 * 60 * 1000;
-    assert.ok(timestamp >= Math.floor((before + duration) / 1000) * 1000);
-    assert.ok(timestamp <= Math.floor((after + duration) / 1000) * 1000);
+    assert.equal(timestamp, Date.UTC(2027, 0, 2, 12, 30));
     assert.ok(!written.includes('Max-Age='));
 });
 

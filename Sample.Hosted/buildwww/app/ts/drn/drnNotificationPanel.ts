@@ -1,4 +1,5 @@
 import type { DrnNotification, NotificationType } from '@/types/drnNotifications.types';
+import { hideOffcanvas } from './drnBootstrap.ts';
 
 interface NotificationGroup {
     id: string;
@@ -360,28 +361,9 @@ function handleClick(event: Event) {
     refresh(true);
 }
 
-function hidePanel(node: HTMLElement, dispose = false) {
-    const instance = window.bootstrap?.Offcanvas.getInstance(node);
-    if (!instance) return;
-    const finish = () => {
-        if (dispose) instance.dispose();
-    };
-    if (node.matches('.show, .showing, .hiding')) {
-        node.addEventListener('hidden.bs.offcanvas', finish, { once: true });
-        // Let Bootstrap finish its own queued callbacks before disposing the instance.
-        if (node.classList.contains('showing'))
-            node.addEventListener('shown.bs.offcanvas', () => instance.hide(), { once: true });
-        else if (!node.classList.contains('hiding')) instance.hide();
-    } else {
-        finish();
-    }
-}
-
 function cleanup(event: DocumentEventMap['htmx:beforeCleanupElement']) {
     const removed = event.detail?.elt;
-    if (!panel || !(removed instanceof Element) || (removed !== panel && !removed.contains(panel))) return;
-    hidePanel(panel, true);
-    panel = null;
+    if (removed === panel) panel = null;
 }
 
 function install() {
@@ -413,7 +395,7 @@ function install() {
     });
     document.addEventListener('htmx:beforeCleanupElement', cleanup);
     document.addEventListener('drn:notification-context-changed', () => {
-        if (panel) hidePanel(panel);
+        if (panel) hideOffcanvas(panel);
         forgetUndo();
         filter = 'all';
         query = '';

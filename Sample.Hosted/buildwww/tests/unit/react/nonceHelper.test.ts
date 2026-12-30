@@ -1,9 +1,10 @@
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
-import { getInlineStyleNonce } from '../../../lib/react/nonceHelper.ts';
 import { installBrowserGlobals } from '../browserGlobals.ts';
 
-test('nonce discovery retries after a miss and retains the first usable DOM nonce', () => {
+test('nonce discovery retries after a miss and retains the first usable DOM nonce', async () => {
+    vi.resetModules();
+    const { getInlineStyleNonce } = await import('../../../lib/react/nonceHelper.ts');
     assert.equal(getInlineStyleNonce(), '');
     const meta = { content: '{', getAttribute: () => null };
     const script = { nonce: '', getAttribute: () => null };

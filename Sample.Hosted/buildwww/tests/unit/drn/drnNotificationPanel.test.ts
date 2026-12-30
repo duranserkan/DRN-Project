@@ -1,6 +1,5 @@
-import { test, vi } from 'vitest';
+import { onTestFinished, test, vi } from 'vitest';
 import assert from 'node:assert/strict';
-import panel from '../../../app/ts/drn/drnNotificationPanel.ts';
 import { installBrowserGlobals } from '../browserGlobals.ts';
 
 class PanelControl extends EventTarget {
@@ -47,7 +46,7 @@ class PanelControl extends EventTarget {
     }
 }
 
-function fixture() {
+async function fixture() {
     const list = new PanelControl();
     const search = new PanelControl();
     const result = new PanelControl();
@@ -123,12 +122,14 @@ function fixture() {
         Object.defineProperty(event, 'target', { value: control });
         document.dispatchEvent(event);
     }
-    return { list, result, undo, clearAll, clearFiltered, live, filter, store, click, open, badge };
+    vi.resetModules();
+    const { default: panel } = await import('../../../app/ts/drn/drnNotificationPanel.ts');
+    return { panel, list, result, undo, clearAll, clearFiltered, live, filter, store, click, open, badge };
 }
 
-test('group details are built on expansion and retain occurrence-specific diagnostic references', () => {
-    const view = fixture();
-    panel.refresh(true);
+test('group details are built on expansion and retain occurrence-specific diagnostic references', async () => {
+    const view = await fixture();
+    view.panel.refresh(true);
     assert.equal(view.result.textContent, '3 notifications in 2 groups. Newest first.');
     const group = view.list.children[0];
     assert.ok(group instanceof PanelControl);
@@ -148,10 +149,14 @@ test('group details are built on expansion and retain occurrence-specific diagno
     assert.deepEqual(references(), ['server-1', 'client-1', 'server-2', 'client-1']);
 });
 
-test('filtered dismissal preserves other severities and undo restores only the subsequent clear', () => {
-    const view = fixture();
-    panel.install();
-    panel.install();
+test('filtered dismissal preserves other severities and undo restores only the subsequent clear', async () => {
+    const view = await fixture();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+        vi.useRealTimers();
+    });
+    view.panel.install();
+    view.panel.install();
     assert.equal(view.store.subscribe.mock.calls.length, 1);
     assert.equal(view.open.attributes.get('aria-label'), 'Notifications, 3 unseen');
     view.click(view.filter);
@@ -173,6 +178,7 @@ test('filtered dismissal preserves other severities and undo restores only the s
     assert.equal(view.badge.hidden, true);
     assert.equal(view.open.attributes.get('aria-label'), 'Notifications');
     assert.equal(view.undo.hidden, false);
+    assert.equal(vi.getTimerCount(), 1);
     const undoButton = new PanelControl();
     undoButton.dataset.notificationUndo = '';
     view.click(undoButton);
@@ -182,6 +188,7 @@ test('filtered dismissal preserves other severities and undo restores only the s
     );
     assert.equal(view.live.textContent, 'Notifications restored.');
     assert.equal(view.undo.hidden, true);
+    assert.equal(vi.getTimerCount(), 0);
     assert.equal(view.badge.hidden, false);
     assert.equal(view.badge.textContent, '1');
 });

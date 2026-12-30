@@ -33,4 +33,11 @@ test('global portals reuse a connected container and recover after a body swap',
     assert.deepEqual(nextShadow.adoptedStyleSheets, [other, shared]);
     assert.equal(nextShadow.querySelector('#drn-portal-styles'), undefined);
     assert.equal(document.body.children.length, 1);
+
+    // A node adopted by another document can still be connected.
+    document.body = islandDocument().body;
+    assert.equal(second.isConnected, true);
+    const current = getGlobalPortalContainer(shared, '.menu {}', '');
+    assert.notEqual(current, second);
+    assert.equal(document.getElementById('drn-global-portals')?.shadowRoot?.querySelector('#portal-root'), current);
 });

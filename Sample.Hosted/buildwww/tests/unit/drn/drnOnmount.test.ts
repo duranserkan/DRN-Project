@@ -1,9 +1,32 @@
-import { test, vi } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import assert from 'node:assert/strict';
-import drnOnmount from '../../../app/ts/drn/drnOnmount.ts';
+import type { MountCallback } from '../../../types/drnOnmount.types.ts';
 import { installBrowserGlobals } from '../browserGlobals.ts';
 
-test('invalid registrations reserve no keys and the default cleanup supports both disposable methods', () => {
+async function registry(readyState: DocumentReadyState) {
+    const classes = new Set<string>();
+    const document = Object.assign(new EventTarget(), {
+        readyState,
+        documentElement: { matches: vi.fn() },
+        body: { classList: { contains: (name: string) => classes.has(name) } },
+    });
+    const registrations: { selector: string; mount: MountCallback; cleanup: MountCallback }[] = [];
+    const scan = vi.fn();
+    function onmount(selector?: string, mount?: MountCallback, cleanup?: MountCallback) {
+        if (selector && mount && cleanup) registrations.push({ selector, mount, cleanup });
+        else scan(selector);
+    }
+    onmount.selectify = (selector: string) => selector;
+    const reportError = vi.fn();
+    installBrowserGlobals({ document, onmount, window: { onmount }, reportError });
+    vi.resetModules();
+    const { default: drnOnmount } = await import('../../../app/ts/drn/drnOnmount.ts');
+    assert.deepEqual(drnOnmount.listRegistrationKeys(), []);
+    return { drnOnmount, classes, document, registrations, scan, reportError };
+}
+
+test('invalid registrations reserve no keys and the default cleanup supports both disposable methods', async () => {
+    const { drnOnmount } = await registry('complete');
     const before = drnOnmount.listRegistrationKeys();
     const callback = vi.fn();
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -20,15 +43,8 @@ test('invalid registrations reserve no keys and the default cleanup supports bot
     assert.equal(destroy.mock.calls.length, 1);
 });
 
-test('initial entries register each key once and share one scan after parsing', () => {
-    const document = Object.assign(new EventTarget(), { readyState: 'loading', body: null });
-    const registrations: unknown[][] = [];
-    const scan = vi.fn();
-    const onmount = (...args: unknown[]) => {
-        if (args.length === 3) registrations.push(args);
-        else scan();
-    };
-    installBrowserGlobals({ document, onmount, window: { onmount } });
+test('initial entries register each key once and share one scan after parsing', async () => {
+    const { drnOnmount, document, registrations, scan } = await registry('loading');
     const selector = '[data-deferred-widget]';
     const first = vi.fn();
     const second = vi.fn();
@@ -40,34 +56,89 @@ test('initial entries register each key once and share one scan after parsing', 
     document.dispatchEvent(new Event('DOMContentLoaded'));
     assert.equal(scan.mock.calls.length, 1);
     assert.deepEqual(
-        registrations.map(([target, callback]) => [target, callback]),
-        [
-            [selector, first],
-            [selector, second],
-        ],
+        registrations.map((item) => item.selector),
+        [selector, selector],
     );
+    for (const item of registrations) item.mount.call({} as Element, { id: 'test', selector });
+    assert.equal(first.mock.calls.length, 1);
+    assert.equal(second.mock.calls.length, 1);
+    expect(first).toHaveBeenCalledBefore(second);
 });
 
-test('duplicate registration waits until after a body swap to scan for mounts', () => {
-    const classes = new Set(['htmx-swapping']);
-    const calls: unknown[][] = [];
-    const onmount = (...args: unknown[]) => calls.push(args);
-    installBrowserGlobals({
-        document: { readyState: 'complete', body: { classList: { contains: (name: string) => classes.has(name) } } },
-        window: { onmount },
-        onmount,
-    });
+test('deferred entries poll their selector and keep distinct selector and key pairs', async () => {
+    const { drnOnmount, registrations, scan } = await registry('interactive');
+    drnOnmount.register('.a_b', vi.fn(), 'c');
+    drnOnmount.register('.a', vi.fn(), 'b_c');
+    drnOnmount.register('.a', vi.fn(), 'b_c');
+    assert.deepEqual(
+        registrations.map((item) => item.selector),
+        ['.a_b', '.a'],
+    );
+    assert.deepEqual(scan.mock.calls, [['.a_b'], ['.a'], ['.a']]);
+});
 
+test('late registration and dependency retries respect the body swap guard', async () => {
+    const { drnOnmount, classes, registrations, scan } = await registry('complete');
+    classes.add('htmx-swapping');
     const selector = '[data-test-widget]';
-    const mount = vi.fn();
+    const mount = vi.fn(() => false as const);
     drnOnmount.register(selector, mount, 'widget');
     drnOnmount.register(selector, mount, 'widget');
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0]?.[0], selector);
-    assert.equal(calls[0]?.[1], mount);
+    assert.equal(registrations.length, 1);
+    const registration = registrations[0];
+    assert.ok(registration);
+    assert.equal(registration.selector, selector);
+    drnOnmount.schedulePoll();
+    await Promise.resolve();
+    assert.equal(scan.mock.calls.length, 0);
 
     classes.delete('htmx-swapping');
     drnOnmount.register(selector, mount, 'widget');
-    assert.equal(calls.length, 2);
-    assert.deepEqual(calls[1], [selector]);
+    assert.deepEqual(scan.mock.calls, [[selector]]);
+    drnOnmount.schedulePoll();
+    await Promise.resolve();
+    assert.deepEqual(scan.mock.calls, [[selector]]);
+    assert.equal(registration.mount.call({} as Element, { id: 'test', selector }), false);
+    assert.equal(mount.mock.calls.length, 1);
+    drnOnmount.schedulePoll();
+    drnOnmount.schedulePoll();
+    drnOnmount.register(selector, mount, 'widget');
+    await Promise.resolve();
+    assert.deepEqual(scan.mock.calls, [[selector], [undefined]]);
+});
+
+test('failed initialization releases partial resources and a custom exit retains its return value', async () => {
+    const { drnOnmount, registrations, reportError } = await registry('complete');
+    const host = {} as Element;
+    const dispose = vi.fn();
+    const destroy = vi.fn();
+    const failure = new Error('failed mount');
+    let attempt = 0;
+    const selector = '.retry';
+    drnOnmount.registerFull(selector, function (options) {
+        assert.equal(this, host);
+        options.disposable = { dispose, destroy };
+        attempt++;
+        if (attempt === 1) throw failure;
+        if (attempt === 2) return false;
+        return undefined;
+    });
+    const entry = registrations[0]!;
+    const options = { id: 'probe', selector };
+    assert.equal(entry.mount.call(host, options), false);
+    assert.equal(entry.mount.call(host, options), false);
+    assert.deepEqual(reportError.mock.calls, [[failure]]);
+    assert.equal(dispose.mock.calls.length, 2);
+    assert.equal(destroy.mock.calls.length, 2);
+    assert.equal(entry.mount.call(host, options), undefined);
+    const cleanupFailure = new Error('failed cleanup');
+    dispose.mockImplementationOnce(() => {
+        throw cleanupFailure;
+    });
+    assert.equal(entry.cleanup.call(host, options), undefined);
+    assert.equal(destroy.mock.calls.length, 3);
+    assert.deepEqual(reportError.mock.calls[1], [cleanupFailure]);
+
+    drnOnmount.registerFull('.custom', vi.fn(), () => false);
+    assert.equal(registrations[1]!.cleanup.call(host, options), false);
 });

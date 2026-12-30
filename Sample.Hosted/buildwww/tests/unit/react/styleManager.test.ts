@@ -1,10 +1,11 @@
 import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
-import { ensureDocumentStyles, initSharedStyleSheet, resolveMountContainer } from '../../../lib/react/styleManager.ts';
 import { installBrowserGlobals } from '../browserGlobals.ts';
 import { islandDocument, IslandNode } from './islandDocument.ts';
 
-test('a rejected shared sheet falls back to nonce-bearing styles once per document and shadow root', () => {
+test('a rejected shared sheet falls back to nonce-bearing styles once per document and shadow root', async () => {
+    vi.resetModules();
+    const { initSharedStyleSheet, resolveMountContainer } = await import('../../../lib/react/styleManager.ts');
     class UnsupportedSheet {
         replaceSync() {
             throw new Error('unsupported');
@@ -40,7 +41,10 @@ test('a rejected shared sheet falls back to nonce-bearing styles once per docume
     assert.equal(window.__webpack_nonce__, 'style-token');
 });
 
-test('adopting the shared sheet twice preserves existing document styles', () => {
+test('adopting the shared sheet twice preserves existing document styles', async () => {
+    vi.resetModules();
+    const { ensureDocumentStyles, initSharedStyleSheet, resolveMountContainer } =
+        await import('../../../lib/react/styleManager.ts');
     class Sheet {
         css = '';
         replaceSync(css: string) {

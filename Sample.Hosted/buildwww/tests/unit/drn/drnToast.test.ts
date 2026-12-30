@@ -1,10 +1,11 @@
 import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
-import toast from '../../../app/ts/drn/drnToast.ts';
-import utils from '../../../app/ts/drn/drnUtils.ts';
 import { installBrowserGlobals } from '../browserGlobals.ts';
 
-test('toast bursts retain history, evict the oldest visible toast and recover at exactly ten seconds', () => {
+test('toast bursts retain history, evict the oldest visible toast and recover at exactly ten seconds', async () => {
+    vi.resetModules();
+    const { default: toast } = await import('../../../app/ts/drn/drnToast.ts');
+    const { default: utils } = await import('../../../app/ts/drn/drnUtils.ts');
     let now = 0;
     vi.spyOn(Date, 'now').mockImplementation(() => now);
     vi.spyOn(utils, 'escapeHtml').mockImplementation((text: string) => text);
