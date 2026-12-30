@@ -89,6 +89,7 @@ public class RequestPipelineSummaryTests
         summary.Middlewares.Should().Equal($"{typeof(Callback).FullName}.{nameof(Callback.Wrap)}");
         summary.MiddlewareDetails.Should().ContainSingle().Which.Stage.Should().Be("Unattributed");
         callback.Formatted.Should().BeFalse();
+        callback.Invoked.Should().BeFalse();
     }
 
     private static void RegisterProbe(WebApplication app, IAppSettings settings) => app.UseMiddleware<ProbeMiddleware>();
@@ -101,7 +102,14 @@ public class RequestPipelineSummaryTests
     private sealed class Callback
     {
         public bool Formatted { get; private set; }
-        public RequestDelegate Wrap(RequestDelegate next) => next;
+        public bool Invoked { get; private set; }
+
+        public RequestDelegate Wrap(RequestDelegate next)
+        {
+            Invoked = true;
+            return next;
+        }
+
         public override string ToString()
         {
             Formatted = true;

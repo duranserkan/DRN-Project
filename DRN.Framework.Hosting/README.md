@@ -678,11 +678,29 @@ DRN owns the default authenticator provider and any custom name selected for it.
 
 All instances need the same transactional Identity database, stable seed and synchronized clocks. No additional schema migration is needed on the current Identity schema. Before enabling traffic, drain all old writers and allow at least 150 seconds plus clock skew after the last old verification. Older builds have no replay history. Do the same after restoring older state. Rolling back to a stateless build removes replay protection.
 
-**Lost authenticator.** Each saved recovery code allows one sign-in. Even with codes remaining, users need their current authenticator to enroll a replacement or generate new codes. Password reset leaves MFA in place. Plan an audited recovery process before deployment. DRN has no built-in lost-factor recovery workflow yet (MFA-03). Passkeys (MFA-05) and provider-specific OIDC integration (MFA-07) remain deferred.
+Saved recovery codes allow one sign-in each. Password reset leaves MFA in place. For a lost authenticator, see [administrator-assisted recovery](#administrator-assisted-recovery).
 
 `IdentityPasswordControllerBase.Forgot` and `Reset` allow anonymous requests. Additional actions follow their own policies. DRN excludes form bodies and Identity request queries from [detailed diagnostics](#request-body-buffering).
 
 `IdentityPasswordRecovery.ResetAsync` returns an invalid-token result for malformed reset codes. A `FormatException` from the store or token provider propagates to the caller.
+
+#### Administrator-assisted recovery
+
+`AddDrnIdentity<TUser>()` registers `AuthenticatorRecovery<TUser>`. To enable it, set `DrnIdentityOptions.AuthenticatorRecoveryRole` to a dedicated administrator role. Use the [protected EF store with roles](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.EntityFramework/README.md#protected-identity-stores-adddrnentityframeworkstores) or an equivalent scoped store implementing `IUserRoleStore<TUser>`, `IIdentityAttemptStore<TUser>` and `IStagedIdentityStore<TUser>`. Without role support, approval returns `Unavailable` before consuming the administrator's code.
+
+Share Data Protection keys across instances and configure `Microsoft.AspNetCore.Identity.UI.Services.IEmailSender`. The built-in SMTP transport supports this interface. A custom generic `IEmailSender<TUser>` alone cannot send these messages.
+
+1. Verify the requester’s identity independently. On an administrator-only page, call `IssueAsync(email, twoFactorCode)`. The administrator needs completed MFA, current role membership and an unused authenticator code. They cannot approve themselves. Only the target’s confirmed mailbox receives the code.
+2. On the password sign-in challenge, call `RedeemAsync(code)`. Both `RedeemAsync` and `ReplaceAsync` reject challenges from external sign-ins. Show the new QR code and manual key once. Keep the returned ticket in the verification form. Use antiforgery-protected POSTs, `[IdentityRequest]` and no-store responses throughout. Keep credentials out of URLs and logs.
+3. Call `ReplaceAsync(ticket, twoFactorCode)` with six digits from the new authenticator. One space or hyphen is optional. If `LockedOut` is true, the challenge has ended. Show the lockout page. Otherwise, retry a rejected proof only if a ticket is returned. Success replaces the key, spends the proof in all formats, invalidates saved codes, rotates the security stamp and ends the challenge. The user must sign in again and generate new recovery codes.
+
+If `ReplaceAsync` returns `Unavailable` with a `Ticket`, the verified replacement rolled back. Render a no-store HTTP 503 response with the returned ticket and a blank code field. The QR code and key appear only once. Without a returned ticket, ask the user to sign in again and request another approval if needed. Never replay a submission automatically.
+
+The old factor stays active until replacement commits. A grant expires after ten minutes, five failed attempts across both steps, a security stamp change or a new approval. An incorrect email code or ticket counts against the grant alone. With a valid ticket, an incorrect replacement authenticator code counts against both the grant and the account's lockout limit. A grant never extends the five-minute browser challenge. If delivery fails, check the audit and issue a new approval. Keep a second administrator available.
+
+Recovery sends a security notice after replacement. Set `NotifyFactorChanges = true` for notices after ordinary enrollment, removal and recovery-code replacement too. These notices use the bounded [mail queue](#queued-email). Monitor address lookup, queue and transport failures. A missed notice cannot undo a committed change. See the [Sample approval page](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/System/RecoverAuthenticator.cshtml.cs) and [challenge handlers](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/LoginWith2Fa.cshtml.cs).
+
+When either feature is enabled, both `AddDrnIdentity` and `AddDrnIdentityApiEndpoints` check for a non-generic email sender at startup. DRN rejects the built-in no-op sender. Factor notices require the configured tenant route value and queue separately for each committed change, even during a resend cooldown.
 
 #### Queued email
 
@@ -720,13 +738,13 @@ If the result page fails to render, both the controller and the Razor form retur
 
 `DRN.Framework.Hosting` ships only developer exception pages and provides no end-user Identity Razor views or stylesheets. Consuming apps own their HTML, CSS framework, branding, and localization.
 
-To send people to a browser form, set `Confirmation.FormPage` in `ConfigurePages`. Derive the [form model](../Sample.Hosted/Pages/User/ConfirmEmail.cshtml.cs) from `ConfirmEmailPageModel<TUser>`. Use the same `ConfirmAccountEmailAsync` policy as your registration controller. On GET, show a [confirmation form](../Sample.Hosted/Pages/User/ConfirmEmail.cshtml) that posts `userId`, `code` and any `changedEmail` as hidden fields to the same page with an antiforgery token. Leaving `FormPage` unset keeps controller links.
+To send people to a browser form, set `Confirmation.FormPage` in `ConfigurePages`. Derive the [form model](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/ConfirmEmail.cshtml.cs) from `ConfirmEmailPageModel<TUser>`. Use the same `ConfirmAccountEmailAsync` policy as your registration controller. On GET, show a [confirmation form](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/ConfirmEmail.cshtml) that posts `userId`, `code` and any `changedEmail` as hidden fields to the same page with an antiforgery token. Leaving `FormPage` unset keeps controller links.
 
 If no result page or redirect applies, the form receives `Confirmed` and `IsAddressChange`. When `Confirmed` has a value, hide the form. For a failed address change, direct users back to their account to request the change again. For a failed registration confirmation, offer another confirmation email.
 
 Set `Confirmation.ResetPasswordPage` to send password setup and recovery links with the built-in sender. Both settings take Razor page names such as `/User/ConfirmEmail` and `/User/ResetPassword` without a deployment prefix. At startup, `DrnProgramBase` requires at least one mapped GET route that allows link generation for each configured form. The directly rendered `ResultPage` needs no outbound link. Leaving the reset page unset keeps code-based delivery.
 
-The reset URL contains a time-limited, protected `ticket` covering the stored email and reset code. Treat the entire link as a credential. Keep it out of logs, caches and referrers. Follow the [Sample reset page](../Sample.Hosted/Pages/User/ResetPassword.cshtml.cs) to read the ticket with `PasswordResetLink.ReadTicket<TUser>`, validate it with `IsValidAsync` on GET and post it as a hidden field with antiforgery protection to a clean URL. On POST, read it again and call `IdentityPasswordRecovery.ResetAsync` with the extracted email and code. Custom senders can use `PasswordResetLink.CreateTicket<TUser>`.
+The reset URL contains a time-limited, protected `ticket` covering the stored email and reset code. Treat the entire link as a credential. Keep it out of logs, caches and referrers. Follow the [Sample reset page](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/ResetPassword.cshtml.cs) to read the ticket with `PasswordResetLink.ReadTicket<TUser>`, validate it with `IsValidAsync` on GET and post it as a hidden field with antiforgery protection to a clean URL. On POST, read it again and call `IdentityPasswordRecovery.ResetAsync` with the extracted email and code. Custom senders can use `PasswordResetLink.CreateTicket<TUser>`.
 
 Apply `[EmailLinkAntiforgery]` only to forms where the emailed credential alone determines which account changes. A browser opening a link from webmail can omit its Strict sign-in cookie on GET and send it on POST. The attribute accepts the anonymous preview's antiforgery token with its matching cookie in that case. It rejects missing tokens and tokens issued to another signed-in user. `ConfirmEmailPageModel<TUser>` already includes this protection. Keep ordinary antiforgery validation on forms that act on the current session.
 
@@ -836,10 +854,12 @@ These `HostingLogEvents` support log filters and alerts. Authorization events (`
 | `MfaAuthorizationExemption` | 7403 | Effective policy or scheme exemption. |
 | `IdentitySignInFailed` | 7404 | Sign-in failure (`failed` + stage, reason, attempt count). |
 | `IdentityAccountLockedOut` | 7405 | Account lockout (`locked_out` / `account_locked_out`). |
-| `IdentityFactorChanged` | 7406 | Authenticator enable, disable, key reset/generation, setup failure, or client forget. |
+| `IdentityFactorChanged` | 7406 | Authenticator enable, disable, replacement, key reset/generation, setup failure, or client forget. |
 | `IdentityRecovery` | 7407 | Recovery-code generation/redemption/failure, password-reset dispatch/completion/failure, registration dispatch failure (`registration_dispatch_failed`) and email confirmation/change failure (`email_confirmation_failed`, `email_change_failed`). |
 | `IdentityRevocation` | 7408 | Rejected credentials (`cookie_rejected`, `bearer_rejected`), bearer refresh rejection, denied account updates (`account_update_denied`), password change, email changes (`email_change_requested`, `email_change_suppressed`, `email_change_dispatch_failed`, `email_changed`), explicit sign-out, or forced sign-out. |
 | `IdentitySignInSucceeded` | 7409 | Completed two-factor or recovery-code sign-in. |
+
+For administrator-assisted recovery, correlate the administrator’s `recovery_administrator_verified` event with the target’s `recovery_issued` event using the request correlation ID. Approval, issuance, delivery failure, cancellation, redemption, rejection and replacement use `IdentityRecovery` at Warning. A `recovery_delivery_canceled` event means the grant was saved but delivery is uncertain. A new approval invalidates the previous code.
 
 Use the event's `UserId` to identify its account. Identity events use `"unknown"` when no unambiguous subject is available and `"unavailable"` when the ID lookup fails. MFA authorization events can use `null`. Exclude all three from account correlation.
 
@@ -917,7 +937,7 @@ Override `OnInvalidCode()` for additional feedback and `OnChallengeEnded()` to c
 
 #### Remaining MFA work
 
-DRN requires [fresh authenticator proof](#fresh-authenticator-proof) for changes to an enrolled factor and recovery code replacement. Hosts must enforce fresh verification for other sensitive operations. Lost-factor recovery, passkeys and provider-specific OIDC integration remain application responsibilities.
+Hosts must verify identity before approving [authenticator recovery](#administrator-assisted-recovery) and enforce fresh verification for other sensitive operations. Passkeys and provider-specific OIDC integration remain application responsibilities.
 
 #### Disabling global MFA
 

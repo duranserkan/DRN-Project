@@ -1,4 +1,5 @@
 @page
+@using Sample.Hosted.Pages.User.Management
 @model Sample.Hosted.Pages.User.Management.EnableAuthenticator
 
 @{
@@ -62,7 +63,7 @@ else
     else if (!string.IsNullOrEmpty(Model.SharedKey))
     {
         <p class="text-body-secondary">Scan this QR code with your authenticator app, then enter the code it displays.</p>
-        <img src="data:image/png;base64,@Model.GenerateQrCodeImageAsBase64()" width="200" height="200"
+        <img src="data:image/png;base64,@EnableAuthenticator.GenerateQrCodeImageAsBase64(Model.AuthenticatorUri)" width="200" height="200"
              class="img-fluid d-block mx-auto mb-3 rounded-3" alt="QR code for authenticator setup"/>
         <details class="mb-3">
             <summary class="small fw-semibold link-primary">Enter the setup key manually</summary>

@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Framework.Utils.Logging;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
@@ -17,6 +19,31 @@ namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 
 public partial class FactorManagementTests
 {
+    [Theory]
+    [DataInline]
+    public async Task Recovery_Approval_Without_Stored_Roles_Should_Leave_The_Administrator_Code_Unused(DrnTestContext context)
+    {
+        var services = await CreateFactorServicesAsync(context, CreateClock(), roleless: true);
+        using var scope = services.CreateScope();
+        var provider = scope.ServiceProvider;
+        var users = provider.GetRequiredService<UserManager<SampleUser>>();
+        users.SupportsUserRole.Should().BeFalse();
+        var (admin, _, key) = await PageTestHelper.CreateMfaUserAsync(users);
+        var controller = await CreateControllerAsync(provider, admin);
+        var identity = (ClaimsIdentity)controller.User.Identity!;
+        identity.AddClaim(new Claim(identity.RoleClaimType, UserRoles.SystemAdmin));
+        controller.User.IsInRole(UserRoles.SystemAdmin).Should().BeTrue();
+
+        var proof = CurrentCode(services, key);
+        var recovery = provider.GetRequiredService<AuthenticatorRecovery<SampleUser>>();
+        (await recovery.IssueAsync("target@example.test", proof)).Should().Be(AuthenticatorRecoveryStatus.Unavailable);
+
+        using var check = services.CreateScope();
+        var persisted = check.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var actor = (await persisted.FindByIdAsync(admin.Id))!;
+        (await persisted.VerifyTwoFactorTokenAsync(actor, persisted.Options.Tokens.AuthenticatorTokenProvider, proof)).Should().BeTrue();
+    }
+
     [Theory]
     [DataInline(false)]
     [DataInline(true)]

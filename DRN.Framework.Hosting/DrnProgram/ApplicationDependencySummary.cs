@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text.Json;
 using DRN.Framework.SharedKernel.Attributes;
 
@@ -52,6 +53,7 @@ public sealed record ApplicationDependencyGroup(string Kind, IReadOnlyList<Appli
 public sealed record ApplicationDependencySummary(bool IsAvailable, IReadOnlyList<ApplicationDependency> Libraries)
 {
     internal const int MaxManifestBytes = 4 * 1024 * 1024;
+    private static readonly SearchValues<char> InvalidPartCharacters = SearchValues.Create("/\\:\0\r\n");
     private static readonly ApplicationDependencySummary Unavailable = new(false, []);
 
     public IReadOnlyList<ApplicationDependencyGroup> LibraryGroups { get; } = ApplicationDependencyGroup.GroupLibraries(Libraries);
@@ -140,9 +142,7 @@ public sealed record ApplicationDependencySummary(bool IsAvailable, IReadOnlyLis
     private static bool AddFrameworks(JsonElement options, string property, List<ApplicationDependency> frameworks)
     {
         if (!options.TryGetProperty(property, out var items)) return true;
-        foreach (var item in items.EnumerateArray())
-            if (!AddFramework(item, frameworks)) return false;
-        return true;
+        return items.EnumerateArray().All(item => AddFramework(item, frameworks));
     }
 
     private static bool AddFramework(JsonElement item, List<ApplicationDependency> frameworks)
@@ -162,5 +162,5 @@ public sealed record ApplicationDependencySummary(bool IsAvailable, IReadOnlyLis
     }
 
     private static bool IsValidPart(string value) =>
-        !string.IsNullOrWhiteSpace(value) && !value.AsSpan().ContainsAny("/\\:\0\r\n");
+        !string.IsNullOrWhiteSpace(value) && !value.AsSpan().ContainsAny(InvalidPartCharacters);
 }

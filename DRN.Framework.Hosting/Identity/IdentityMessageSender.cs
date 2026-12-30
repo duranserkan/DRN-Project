@@ -61,16 +61,12 @@ internal sealed class IdentityMessageSender<TUser>(IEmailSender transport, IOpti
         var text = $"{action}\n\n{instructions}\n\n";
         if (code != null) text += $"{code}\n\n";
         if (url != null) text += $"{url}\n\n";
-        return SendAsync(email, subject, html, text + notice);
+        return transport.SendIdentityMessageAsync(email, subject, html, text + notice);
     }
 
     internal Task NotifyChangeAsync(string email)
     {
         const string notice = "A change to your sign-in email was requested. If this was not you, contact support and secure your account.";
-        return SendAsync(email, "Email change requested", notice, notice);
+        return transport.SendIdentityMessageAsync(email, "Email change requested", notice, notice);
     }
-
-    private Task SendAsync(string email, string subject, string html, string text) => transport is SmtpEmailSender smtp
-        ? smtp.SendMultipartAsync(email, subject, html, text)
-        : transport.SendEmailAsync(email, subject, html);
 }

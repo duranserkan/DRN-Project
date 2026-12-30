@@ -160,6 +160,7 @@ public partial class FactorManagementTests
         var clock = CreateClock();
         var app = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
         {
+            PageTestHelper.AddStubEmailTransport(services);
             services.AddSingleton<TimeProvider>(clock);
             services.PostConfigure<IdentityOptions>(options =>
             {

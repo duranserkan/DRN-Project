@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using DRN.Framework.Hosting.Identity;
+using DRN.Framework.SharedKernel.Attributes;
 using Microsoft.AspNetCore.Identity;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
@@ -13,6 +14,47 @@ public class LoginWith2Fa(SignInManager<SampleUser> signInManager) : LoginWith2F
     protected override string LoginPageName => Get.Page.User.Login;
     protected override string LockoutPageName => Get.Page.User.Lockout;
     protected override string HomePageName => Get.Page.Root.Home;
+
+    [Sensitive] public AuthenticatorRecoveryResult? Replacement { get; private set; }
+
+    public async Task<IActionResult> OnPostRecoverAsync([FromServices] AuthenticatorRecovery<SampleUser> recovery,
+        [FromForm] string? recoveryCode)
+    {
+        // The normal sign-in form has its own required verification code.
+        ModelState.Clear();
+        Replacement = await recovery.RedeemAsync(recoveryCode?.Trim() ?? string.Empty);
+        return RecoveryPage();
+    }
+
+    public async Task<IActionResult> OnPostReplaceAsync([FromServices] AuthenticatorRecovery<SampleUser> recovery,
+        [FromForm] string? recoveryTicket, [FromForm] string? replacementCode)
+    {
+        ModelState.Clear();
+        Replacement = await recovery.ReplaceAsync(recoveryTicket ?? string.Empty, replacementCode ?? string.Empty);
+        if (!Replacement.LockedOut && Replacement.Status != AuthenticatorRecoveryStatus.Replaced) return RecoveryPage();
+
+        OnChallengeEnded();
+        if (Replacement.LockedOut) return RedirectToPage(LockoutPageName);
+
+        TempData[Get.TempDataKeys.StatusMessage] = "Authenticator replaced. Wait for the next code to log in, then generate new recovery codes.";
+        return RedirectToPage(LoginPageName);
+    }
+
+    private IActionResult RecoveryPage()
+    {
+        if (Replacement?.Status == AuthenticatorRecoveryStatus.Unavailable)
+        {
+            Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            ModelState.AddModelError(string.Empty, Replacement.Ticket != null
+                ? "We couldn't save the replacement. Enter a code from your new authenticator to try again."
+                : "We couldn't confirm the replacement. Log in again. If you still need a replacement, ask your administrator for a new email code.");
+        }
+        else if (Replacement?.Status == AuthenticatorRecoveryStatus.Rejected)
+            ModelState.AddModelError(string.Empty, Replacement.Ticket != null
+                ? "Try the next code from your new authenticator."
+                : "Unable to verify the replacement. Check the email code or ask your administrator for a new one.");
+        return Page();
+    }
 
     protected override void OnChallengeEnded() => ResetInvalidCodeAttempts(HttpContext);
 

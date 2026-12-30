@@ -222,6 +222,7 @@ public partial class FactorManagementTests
     {
         var app = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
         {
+            PageTestHelper.AddStubEmailTransport(services);
             services.AddSingleton<TimeProvider>(clock);
             gate?.Register(services);
             if (interruptible)

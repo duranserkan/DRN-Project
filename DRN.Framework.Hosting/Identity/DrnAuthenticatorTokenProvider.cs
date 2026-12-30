@@ -75,16 +75,17 @@ internal sealed class DrnAuthenticatorTokenProvider<TUser>(IUserStore<TUser> sto
         return false;
     }
 
+    internal static string NormalizeCode(string token)
+    {
+        if (token.Length != TotpUtils.DefaultDigits + 1) return token;
+        var separator = token.AsSpan().IndexOfAny(' ', '-');
+        return separator < 0 ? token : token.Remove(separator, 1);
+    }
+
     private async Task<bool> ConsumeAsync(UserManager<TUser> manager, TUser user, string token)
     {
-        // All callers, including direct UserManager verification, accept one optional separator.
         if (string.IsNullOrEmpty(token)) return false;
-        var code = token;
-        if (token.Length == TotpUtils.DefaultDigits + 1)
-        {
-            var separator = token.AsSpan().IndexOfAny(' ', '-');
-            if (separator >= 0) code = token.Remove(separator, 1);
-        }
+        var code = NormalizeCode(token);
         if (!TotpUtils.IsValidCode(code)) return false;
 
         var key = await manager.GetAuthenticatorKeyAsync(user);

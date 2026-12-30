@@ -163,6 +163,7 @@ public class BearerMfaEnforcementTests
     [DataInline]
     public async Task Bearer_Mfa_Flow_Should_Reject_Setup_Token_And_Preserve_Mfa_After_Refresh(DrnTestContext context)
     {
+        PageTestHelper.AddStubEmailTransport(context.ServiceCollection);
         var clock = new MfaTestClock();
         using var client = await clock.CreateClientAsync<SampleProgram>(context);
         var identity = Get.Endpoint.User.Identity;
@@ -290,6 +291,7 @@ public class BearerMfaEnforcementTests
     [DataInline]
     public async Task Optional_Mfa_Should_Allow_Enrollment_With_One_Bearer_And_Revoke_It_After_Enable(DrnTestContext context)
     {
+        PageTestHelper.AddStubEmailTransport(context.ServiceCollection);
         using var client = await CreateOptionalMfaClientAsync(context);
         var identity = Get.Endpoint.User.Identity;
         var loginUrl = identity.LoginController.Login.RoutePattern!;

@@ -17,6 +17,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### New Features
 
+- The protected Identity store with roles supports atomic administrator-assisted authenticator replacement using the existing `user_tokens` table.
 - `AddDrnEntityFrameworkStores<TContext>()` encrypts authenticator keys, hashes recovery codes and supports atomic account and token updates. Register `IAppSecuritySettings` in standalone hosts. Keep `DrnAppFeatures:SeedKey` stable across processes.
 - Use `[SourceKnownPersistence]` to include or exclude entities in convention checks without changing the EF model.
 

@@ -48,7 +48,7 @@ public sealed class IdentityMailReservation : IDisposable
     }
 }
 
-internal readonly record struct IdentityEmailDeliveryWarning(SmtpDeliveryStage? FailedStage, bool IsChangeNotice = false)
+internal readonly record struct IdentityEmailDeliveryWarning(SmtpDeliveryStage? FailedStage, bool IsChangeNotice = false, bool IsFactorNotice = false)
 {
     internal static IdentityEmailDeliveryWarning MissingStoredEmail => new(null);
 
@@ -56,6 +56,8 @@ internal readonly record struct IdentityEmailDeliveryWarning(SmtpDeliveryStage? 
     {
         if (FailedStage is { } stage)
         {
+            if (IsFactorNotice)
+                return $"Two-factor security notice delivery failed during {stage}.";
             if (IsChangeNotice)
                 return $"Email change security notice delivery failed during {stage}.";
 
@@ -192,6 +194,22 @@ public static class IdentityEmailDelivery
 
     public static async Task ValidateAsync<TUser>(IServiceProvider services) where TUser : class
     {
+        await ValidateFactorTransportAsync(services);
+        await ValidateSmtpAsync<TUser>(services);
+    }
+
+    internal static async Task ValidateFactorTransportAsync(IServiceProvider services)
+    {
+        var identity = services.GetRequiredService<IOptions<DrnIdentityOptions>>().Value;
+        if (!identity.NotifyFactorChanges && string.IsNullOrWhiteSpace(identity.AuthenticatorRecoveryRole)) return;
+
+        await using var scope = services.CreateAsyncScope();
+        if (scope.ServiceProvider.GetService<IEmailSender>() is null or NoOpEmailSender)
+            throw ExceptionFor.Configuration("Configure SMTP or register a non-generic IEmailSender for authenticator recovery and factor notices.");
+    }
+
+    internal static async Task ValidateSmtpAsync<TUser>(IServiceProvider services) where TUser : class
+    {
         await using var scope = services.CreateAsyncScope();
         var provider = scope.ServiceProvider;
         var required = RequiresDelivery(provider);
@@ -205,16 +223,22 @@ public static class IdentityEmailDelivery
             smtp.Validate(IdentityStartupCheck.IsDevelopment(provider));
     }
 
+    internal static Task SendIdentityMessageAsync(this IEmailSender transport, string email, string subject, string html, string text) =>
+        transport is SmtpEmailSender smtp
+            ? smtp.SendMultipartAsync(email, subject, html, text)
+            : transport.SendEmailAsync(email, subject, html);
+
     internal static async Task SendAsync(HttpContext context, Func<Task> send)
     {
         try
         {
             await send();
         }
-        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested ||
+        catch (OperationCanceledException ex) when (context.RequestAborted.IsCancellationRequested ||
             context.RequestServices?.GetService<IHostApplicationLifetime>()?.ApplicationStopping.IsCancellationRequested == true)
         {
-            throw;
+            // Keep cancellation semantics without exposing the sender's message or inner exception to request logs.
+            throw new OperationCanceledException(ex.CancellationToken);
         }
         catch (Exception ex) when (ex is not SmtpDeliveryException)
         {
@@ -253,6 +277,7 @@ internal sealed class IdentityConfirmationStartupCheck(
     {
         // Temporary hosts run DRN startup checks without reaching ValidateOnStart.
         _ = deliveryOptions.Value;
+        await IdentityEmailDelivery.ValidateFactorTransportAsync(services);
         if (pageOptions.Value.Confirmation.ResultPage == null)
             return;
 
@@ -271,4 +296,4 @@ internal sealed class IdentityConfirmationStartupCheck(
 }
 
 internal sealed class IdentityEmailStartupCheck<TUser>(IServiceProvider services)
-    : IdentityStartupCheck(() => IdentityEmailDelivery.ValidateAsync<TUser>(services)) where TUser : class;
+    : IdentityStartupCheck(() => IdentityEmailDelivery.ValidateSmtpAsync<TUser>(services)) where TUser : class;

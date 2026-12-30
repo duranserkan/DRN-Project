@@ -1,4 +1,5 @@
 @page
+@using Sample.Hosted.Pages.User.Management
 @model Sample.Hosted.Pages.User.LoginWith2Fa
 
 @{
@@ -7,9 +8,39 @@
     ViewData[Get.ViewDataKeys.IdentityIcon] = "bi-shield-check";
 }
 
+@if (Model.Replacement is { Ticket: { } ticket } replacement)
+{
+    if (replacement.AuthenticatorUri is { } uri)
+    {
+        <p>Scan this QR code with your new authenticator. Keep the old entry until replacement succeeds.</p>
+        <img src="data:image/png;base64,@EnableAuthenticator.GenerateQrCodeImageAsBase64(uri)" width="200" height="200"
+             class="img-fluid d-block mx-auto mb-3" alt="QR code for the replacement authenticator"/>
+        <details class="mb-3">
+            <summary>Enter the setup key manually</summary>
+            <code id="replacement-key">@replacement.SharedKey</code>
+        </details>
+    }
+    <p>Replacing your authenticator signs you out and invalidates all saved recovery codes.</p>
+    <form method="post" asp-page-handler="Replace" hx-boost="false">
+        <div asp-validation-summary="ModelOnly" id="replacement-error" class="text-danger" role="alert"></div>
+        <input type="hidden" name="RecoveryTicket" value="@ticket"/>
+        <input asp-for="Login2FaModel.ReturnUrl" id="replace-return-url" type="hidden"/>
+        <div class="form-floating mb-3">
+            <input id="replacement-code" name="ReplacementCode" class="form-control" placeholder="Code" inputmode="numeric"
+                   autocomplete="one-time-code" pattern="[0-9]{6}|(?=.{7}$)[0-9]*[ \-][0-9]*" maxlength="7" required aria-describedby="replacement-error"/>
+            <label for="replacement-code">New authenticator code</label>
+        </div>
+        <button type="submit" class="@LayoutStyles.IdentityAction">Replace authenticator</button>
+    </form>
+    return;
+}
+
 <p class="text-body-secondary">Enter the six-digit code from your authenticator app or use a saved recovery code.</p>
-<form method="post" hx-boost="false">
-    <div asp-validation-summary="ModelOnly" class="text-danger" role="alert"></div>
+<form method="post" asp-page="@Get.Page.User.LoginWith2Fa" hx-boost="false">
+    @if (Model.Replacement == null)
+    {
+        <div asp-validation-summary="ModelOnly" class="text-danger" role="alert"></div>
+    }
     <input asp-for="Login2FaModel.ReturnUrl" type="hidden"/>
     <div class="form-floating mb-3">
         <input asp-for="Login2FaModel.TwoFactorCode" value="" class="form-control" placeholder="Code" autocomplete="one-time-code"
@@ -29,3 +60,23 @@
     </div>
     <button type="submit" class="@LayoutStyles.IdentityAction">Verify and log in</button>
 </form>
+
+<details class="mt-3" open="@(Model.Replacement != null)">
+    <summary>Replace your authenticator</summary>
+    <p class="small mt-2">If you lost your authenticator, ask an administrator to verify your identity and send a code to your confirmed email address.</p>
+    <form method="post" asp-page-handler="Recover" hx-boost="false">
+        <input asp-for="Login2FaModel.ReturnUrl" id="recover-return-url" type="hidden"/>
+        <div id="recovery-error" class="text-danger" role="alert">
+            @if (Model.Replacement != null)
+            {
+                <div asp-validation-summary="ModelOnly"></div>
+            }
+        </div>
+        <div class="form-floating mb-3">
+            <input id="recovery-code" name="RecoveryCode" class="form-control" placeholder="Email code"
+                   autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="32" required aria-describedby="recovery-error"/>
+            <label for="recovery-code">Email replacement code</label>
+        </div>
+        <button type="submit" class="@LayoutStyles.IdentityAction">Show replacement key</button>
+    </form>
+</details>

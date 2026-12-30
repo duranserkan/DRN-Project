@@ -1,7 +1,9 @@
 using System.Xml.Linq;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.UI.Services;
 using Microsoft.AspNetCore.WebUtilities;
 
 namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
@@ -14,6 +16,7 @@ public class IdentitySmtpDeliveryTests
     {
         const string confirmationUrl = "https://identity.example/verify?userId=fixture&code=confirmation";
         const string resetCode = "fixture-reset-code";
+        const string approvalCode = "0123456789ABCDEF0123456789ABCDEF";
         var cancellationToken = TestContext.Current.CancellationToken;
         var inbox = await context.ContainerContext.Mailpit.StartAsync(cancellationToken: cancellationToken);
         var application = await context.ApplicationContext.CreateApplicationAndBindDependenciesAsync<SampleProgram>();
@@ -34,6 +37,8 @@ public class IdentitySmtpDeliveryTests
             };
             await sender.SendConfirmationLinkAsync(user, email, WebUtility.HtmlEncode(confirmationUrl));
             await sender.SendPasswordResetCodeAsync(user, email, resetCode);
+            await AuthenticatorRecovery<IdentityUser>.SendApprovalAsync(services.GetRequiredService<IEmailSender>(), email, approvalCode);
+            RegistrationEmailQueue.NotifyFactorChange<IdentityUser>(accessor.HttpContext, "42", email, "Authenticator replaced");
         }
         finally
         {
@@ -42,12 +47,21 @@ public class IdentitySmtpDeliveryTests
 
         var timeout = TimeSpan.FromSeconds(10);
         var reset = await inbox.WaitForMessageAsync(message => message.Subject == "Set or reset your password", timeout, cancellationToken);
-        var registration = await inbox.WaitForMessageAsync(message => message.Id != reset.Id, timeout, cancellationToken);
-        foreach (var summary in new[] { registration, reset })
+        var registration = await inbox.WaitForMessageAsync(message => message.Subject == "Confirm your email address for Sample", timeout, cancellationToken);
+        var approval = await inbox.WaitForMessageAsync(message => message.Subject == "Replace your authenticator", timeout, cancellationToken);
+        var notice = await inbox.WaitForMessageAsync(message => message.Subject == "Authenticator replaced", timeout, cancellationToken);
+        foreach (var summary in new[] { registration, reset, approval, notice })
         {
             (summary.From?.Address).Should().Be("noreply@localhost");
             summary.To.Single().Address.Should().Be(email);
         }
+
+        var replacement = await inbox.GetMessageAsync(approval.Id, cancellationToken);
+        replacement.Html.Should().Contain($"<code>{approvalCode}</code>");
+        replacement.Text.Should().Contain(approvalCode).And.Contain("10 minutes");
+        var alert = await inbox.GetMessageAsync(notice.Id, cancellationToken);
+        alert.Html.Should().Contain("contact support immediately");
+        alert.Text.Should().Contain("contact support immediately");
 
         var confirmation = await inbox.GetMessageAsync(registration.Id, cancellationToken);
         var action = XElement.Parse(confirmation.Html).Descendants("a").Single();

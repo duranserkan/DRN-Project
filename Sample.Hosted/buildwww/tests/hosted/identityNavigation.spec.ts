@@ -124,7 +124,9 @@ for (const strict of both ? [true, false] : [policy !== 'false']) {
         // This sign-in consumes a single-use recovery code. Skip only runs with no MFA configuration.
         test.skip(policy === undefined && !email && !password && !recovery, 'Requires a disposable MFA account');
         if (!email || !password || !recovery) throw new Error('Incomplete Sample test credentials');
-        await verifyNavigation(page, new URL('./User/Profile/Details', host).href, strict, email, password, recovery);
+        const profile = new URL('./User/Profile/Details', host).href;
+        await verifyNavigation(page, profile, strict, email, password, recovery);
+        await verifyRecoveryCodeReplacement(page, profile);
     });
 }
 
@@ -143,8 +145,18 @@ async function verifyNavigation(
     const main = page.getByRole('main');
     await enterCredential(main.getByRole('textbox', { name: 'Email address' }), email, origin);
     await enterCredential(main.getByLabel('Password', { exact: true }), password, origin);
+    const remember = main.getByRole('checkbox', { name: 'Remember me', exact: true });
+    await remember.check();
     await main.getByRole('button', { name: 'Log in', exact: true }).click();
-    await main.locator('[name="Login2FaModel.UseRecoveryCode"][type="checkbox"]').check();
+    await main.getByText('Replace your authenticator', { exact: true }).click();
+    await expect(remember).toBeChecked();
+    await enterCredential(main.getByLabel('Email replacement code'), 'invalid', origin);
+    await main.getByRole('button', { name: 'Show replacement key' }).click();
+    await expect(main.getByRole('alert')).toContainText('Unable to verify the replacement');
+    await expect(remember).toBeChecked({ checked: false });
+    const useRecovery = main.getByRole('checkbox', { name: 'Use a recovery code' });
+    await expect(useRecovery).toHaveAccessibleDescription(/Each code works once/);
+    await useRecovery.check();
     const pending = (await page.context().cookies(profile)).filter((cookie) => cookie.httpOnly);
     expect(pending.length).toBeGreaterThan(1);
     expect(pending.every((cookie) => cookie.sameSite === 'Strict')).toBe(true);
@@ -189,4 +201,31 @@ async function verifyNavigation(
     expect(protectedCookies.some((cookie) => posted.has(cookie.name))).toBe(false);
     expect((await page.goto(profile))?.status()).toBe(200);
     await expectAuthenticatedProfile(page, profile);
+}
+
+async function verifyRecoveryCodeReplacement(page: Page, profile: string) {
+    const response = await page.goto(new URL('../Management/EnableAuthenticator', profile).href);
+    expect(response?.status()).toBe(200);
+    expect(response?.headers()['cache-control']).toContain('no-store');
+    const main = page.getByRole('main');
+    await main.getByRole('heading', { name: 'Replace recovery codes', level: 1 }).waitFor();
+    await main.getByText('Enter an unused code from your authenticator app.').waitFor();
+    await main.getByText(/invalidates the old set and logs you out/).waitFor();
+    expect(await main.locator('code, img[alt="QR code for authenticator setup"]').count()).toBe(0);
+
+    const proof = main.getByRole('textbox', { name: 'Verification code' });
+    expect((await proof.inputValue()).length).toBe(0);
+    await expect(proof).toHaveAttribute('autocomplete', 'one-time-code');
+    await expect(proof).toHaveJSProperty('required', true);
+    await expect(main.locator('form')).toHaveJSProperty('method', 'post');
+    await expect(main.locator('form')).toHaveAttribute('hx-boost', 'false');
+
+    // Exercise client validation without spending a code or charging a failed account attempt.
+    await proof.fill('12345');
+    await proof.blur();
+    await expect(proof).toHaveAttribute('aria-invalid', 'true');
+    await expect(proof).toHaveAccessibleDescription(/at least 6/);
+    await proof.fill('123 456');
+    await expect(proof).toHaveAttribute('aria-invalid', 'false');
+    await expect(proof).toHaveAccessibleDescription('');
 }

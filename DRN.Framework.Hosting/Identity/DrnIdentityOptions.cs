@@ -13,6 +13,10 @@ public sealed class DrnIdentityOptions
     /// <summary>Optional callback to customize ASP.NET Core <see cref="IdentityOptions"/> after DRN defaults.</summary>
     public Action<IdentityOptions>? ConfigureIdentity { get; set; }
 
+    /// <summary>Stored role required to approve recovery for another enrolled account. The user store must support roles. Null disables recovery.</summary>
+    [Sensitive(false, Justification = "Configured role name for administrator approval.")]
+    public string? AuthenticatorRecoveryRole { get; set; }
+
     /// <summary>Application cookie defaults applied by AddDrnIdentity after ASP.NET Core Identity registration.</summary>
     [Sensitive]
     public IdentityApplicationCookieOptions ApplicationCookie { get; } = new();
@@ -20,6 +24,9 @@ public sealed class DrnIdentityOptions
     /// <summary>Confirmation email subject and resend queue settings. See <see cref="DrnPageOptions.Confirmation"/> for browser responses.</summary>
     [Sensitive(false, Justification = "Email confirmation configuration options, not user data.")]
     public IdentityConfirmationOptions EmailConfirmation { get; } = new();
+
+    /// <summary>Queue a security notice to the confirmed address after authenticator enrollment, removal or recovery code replacement.</summary>
+    public bool NotifyFactorChanges { get; set; }
 
     /// <summary>ASP.NET Core Identity security-stamp cookie renewal settings.</summary>
     public IdentityRenewalOptions Renewal { get; } = new();

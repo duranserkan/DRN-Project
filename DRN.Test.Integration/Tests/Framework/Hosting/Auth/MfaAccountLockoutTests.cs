@@ -16,6 +16,7 @@ public class MfaAccountLockoutTests
     [DataInline(true)]
     public async Task Repeating_Setup_Password_Must_Not_Replenish_Enrollment_Attempts(DrnTestContext context, bool finish)
     {
+        PageTestHelper.AddStubEmailTransport(context.ServiceCollection);
         var clock = new MfaTestClock();
         using var client = await clock.CreateClientAsync<SampleProgram>(context);
         var app = context.ApplicationContext.GetCreatedApplication<SampleProgram>()!;

@@ -12,6 +12,8 @@ public partial class DrnSignInManager<TUser>
 {
     private const string RecoveryCodeStage = "RecoveryCode";
 
+    private readonly record struct PendingChallenge(TUser User, string? LoginProvider);
+
     private async Task<SignInResult> RunAttemptAsync(TUser user, string stage, Func<Task<SignInResult>> attempt,
         bool authenticator = false, Func<bool>? recoveryCodeRejected = null)
     {
@@ -153,7 +155,7 @@ public partial class DrnSignInManager<TUser>
             }
         }
 
-        var loginProvider = await GetRecoveryProviderAsync(user);
+        var loginProvider = (await GetPendingChallengeAsync(user))?.LoginProvider;
         var attempt = _twoFactorAttempt.Value!;
         List<Claim> additionalClaims = [new Claim(AuthClaimTypes.AuthenticationMethods, MfaClaimValues.Amr)];
         if (!string.IsNullOrEmpty(loginProvider))
@@ -180,15 +182,22 @@ public partial class DrnSignInManager<TUser>
         return lockedOut ? await LockedOut(user) : SignInResult.Failed;
     }
 
-    private async Task<string?> GetRecoveryProviderAsync(TUser user)
+    internal async Task<TUser?> GetPasswordChallengeUserAsync()
+    {
+        var user = await GetTwoFactorAuthenticationUserAsync();
+        // Only a matching challenge without an external provider establishes password sign-in.
+        return user != null && await GetPendingChallengeAsync(user) is { LoginProvider: null } ? user : null;
+    }
+
+    private async Task<PendingChallenge?> GetPendingChallengeAsync(TUser user)
     {
         if (_pendingChallenge is { } challenge)
-            return ReferenceEquals(challenge.User, user) ? challenge.LoginProvider : null;
+            return ReferenceEquals(challenge.User, user) ? challenge : null;
 
         var principal = (await Context.AuthenticateAsync(IdentityConstants.TwoFactorUserIdScheme)).Principal;
         if (principal == null || principal.FindFirstValue(ClaimTypes.Name) != await UserManager.GetUserIdAsync(user))
             return null;
-        return principal.FindFirstValue(ClaimTypes.AuthenticationMethod);
+        return new PendingChallenge(user, principal.FindFirstValue(ClaimTypes.AuthenticationMethod));
     }
 
     // Identity invokes this callback inside verification. Defer the audit to the transaction owner.

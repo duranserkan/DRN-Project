@@ -4,8 +4,10 @@ using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Hosting.Logging;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth.MFA;
+using Flurl;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using static DRN.Framework.Hosting.Identity.IdentityMfaPolicy;
 
@@ -24,6 +26,19 @@ internal static class IdentityAuthenticatorSetup
 {
     internal const string ProvisioningUnavailable = "AuthenticatorProvisioningUnavailable";
     internal static readonly Uri TotpBaseUri = new UriBuilder("otpauth", "totp").Uri;
+
+    internal static async Task<string> GenerateQrCodeUriAsync<TUser>(HttpContext http, UserManager<TUser> users, TUser user, string key)
+        where TUser : class
+    {
+        var label = users.SupportsUserEmail ? await users.GetEmailAsync(user) : null;
+        if (string.IsNullOrEmpty(label)) label = await users.GetUserNameAsync(user) ?? await users.GetUserIdAsync(user);
+        var services = http.RequestServices;
+        var issuer = services.GetService<IAppSettings>()?.ApplicationName ?? services.GetRequiredService<IHostEnvironment>().ApplicationName;
+        return TotpBaseUri.AppendPathSegment($"{issuer}:{label}")
+            .SetQueryParam("secret", key.ToUpperInvariant())
+            .SetQueryParam("issuer", issuer)
+            .SetQueryParam("digits", TotpUtils.DefaultDigits);
+    }
 
     internal static async Task<(IdentityResult Result, string? Key)> GetOrCreateKeyAsync<TUser>(
         HttpContext http, SignInManager<TUser> manager, TUser user, bool issuingBearer = false)

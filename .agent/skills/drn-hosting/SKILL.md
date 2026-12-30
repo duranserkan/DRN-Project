@@ -1,7 +1,7 @@
 ---
 name: drn-hosting
 description: "DRN hosts, MFA, cookies, CSP, API errors, rate limits, Razor endpoints, assets and TagHelpers."
-last-updated: 2026-12-29
+last-updated: 2026-12-30
 difficulty: advanced
 ---
 
@@ -26,9 +26,9 @@ See [installed README/XML docs](../overview-drn-framework/SKILL.md#documentation
 Global MFA covers roles and named policies. Use `[AllowAnonymous]` for public routes and `AuthPolicy.MfaExempt` for authenticated access without MFA.
 
 - `AddDrnIdentity<TUser>()` enforces confirmed email and MFA. Override its 24h cap afterward with `AddDrnIdentityMfaPolicies(maxSessionLifetime)`. Customize `ConfigureIdentity`, `EmailConfirmation`, `Renewal` and `ApplicationCookie.Configure` in `ConfigureIdentityOptions`. Mark unique login/logout pages with `[IdentityLoginPage]`/`[IdentityLogoutPage]`. With `AddDrnIdentityApiEndpoints<TUser>()`, opt into `AddConfirmedEmailAuthentication<TUser>()` and `AddDrnIdentityMfaPolicies()`. Both queue mail and require unique email. Standalone hosts supply `SmtpEmailSettings` or a sender and name confirmation `EmailEndpoint.EndpointName`. Cookie clients call `GetAntiforgeryToken` after sign-in/setup for management POSTs. Keep stamp checks and local revocation.
-- Require unused `TwoFactorCode` for enrolled changes. Use `IIdentityAttemptStore<TUser>` and lockout. Sign-in and factor changes own the transaction. See Hosting README for cutover.
-- **Email**. Use bare `Smtp:FromAddress` (Mailpit `noreply@localhost`). Staging/Production SMTP (enabled or fallback `SmtpEmailSender`) needs a non-local DNS domain and encrypted relay. Non-SMTP skips SMTP config. `[EmailLinkAntiforgery]` only if the link alone selects the account. Resend via `ResendConfirmationEmailPageModel<TUser>`.
-- **`DrnPageOptions.Confirmation`**. All settings are optional. Omit `FormPage` (`ConfirmEmailPageModel<TUser>`) for controller links or `ResetPasswordPage` for reset codes. Each configured form needs a linkable GET route. Set `SuccessRedirectUrl` and `FailureRedirectUrl` only to local URLs. `ResultPage` (`ConfirmationResultModel`) needs `IPageUtils`.
+- Require unused `TwoFactorCode` for enrolled changes. Use `IIdentityAttemptStore<TUser>` and lockout. Sign-in and factor changes own the transaction. See README for cutover. Admin recovery needs stored roles and a password challenge.
+- Use bare `Smtp:FromAddress` (Mailpit `noreply@localhost`). Staging/Production SMTP (including fallback) needs a non-local DNS domain and encrypted relay. Custom senders may skip SMTP. Factor mail needs non-generic `IEmailSender`. `[EmailLinkAntiforgery]` only if the link alone selects the account. Resend via `ResendConfirmationEmailPageModel<TUser>`.
+- `DrnPageOptions.Confirmation` is optional. Omit `FormPage` (`ConfirmEmailPageModel<TUser>`) for controller links or `ResetPasswordPage` for reset codes. Forms need linkable GETs. Keep `SuccessRedirectUrl` and `FailureRedirectUrl` local. `ResultPage` (`ConfirmationResultModel`) needs `IPageUtils`.
 - OIDC (Keycloak) works without Identity. External MFA claims need a validating handler. Set multi-value `MfaClaimConfig` and `TrustedIssuers` in `ConfigureAuthenticationClaims()`. Use `IMfaChallengeHandler` for MFA step-up (`true` owns response, `false` falls back), `[NoReferrer]` (`INoReferrerMetadata`), and `MfaClaimPreservation`. Compose extra `IAuthorizationRequirement` types beside sealed `MfaRequirement`.
 - For [identifier traceability](../../../AGENTS.md#identifier-traceability), reuse `AuthAuditLogging` and verified account evidence.
 - Register an effective default or policy-selected auth scheme (exemptions do not select schemes). Attribute-route management/password controllers (`TUser : class`). Show `SharedKey` only during enrollment. Allow anonymous `Forgot`/`Reset`. Queue recovery with `QueuePasswordResetCode<TUser>` and apply via `IdentityPasswordRecovery.ResetAsync`.

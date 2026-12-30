@@ -2,6 +2,12 @@ using Microsoft.AspNetCore.Identity;
 
 namespace DRN.Framework.Utils.Auth;
 
+internal static class IdentityFactorTokens
+{
+    internal const string Provider = "DRN.Identity";
+    internal const string Recovery = "AuthenticatorRecovery";
+}
+
 /// <summary>
 /// Serializes an Identity decision and its writes against the current account and factor.
 /// Nested verification for the same user joins the decision. Only the outer call commits.
