@@ -1,3 +1,4 @@
+using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Validators;
 using SkiaSharp;
 
@@ -6,6 +7,13 @@ namespace DRN.Test.Unit.Tests.Framework.Utils.Validators;
 public class ImageUploadProcessorTests
 {
     private static readonly ImageUploadLimits Limits = new(100 * 1024, 2048, 16 * 1024 * 1024);
+
+    [Fact]
+    public void Upload_Result_Should_Classify_Image_Bytes_As_Personal()
+    {
+        var property = typeof(ImageUploadResult).GetProperty(nameof(ImageUploadResult.ImageData))!;
+        property.IsDefined(typeof(PersonalAttribute)).Should().BeTrue();
+    }
 
     [Fact]
     public async Task ProcessAsync_Should_Reencode_Jpeg_Without_Trailing_Content_And_Restore_Position()

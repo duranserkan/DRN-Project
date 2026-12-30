@@ -24,5 +24,7 @@ public readonly struct ImageUploadResult
     }
 
     public ImageUploadStatus Status { get; }
+
+    [Personal]
     public byte[] ImageData => _imageData ?? [];
 }

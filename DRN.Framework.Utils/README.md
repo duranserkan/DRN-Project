@@ -1097,7 +1097,7 @@ if (result.Status == ImageUploadStatus.Success)
     await destination.WriteAsync(result.ImageData, cancellationToken);
 ```
 
-Use `ImageUploadProcessor.Process(data, limits, cancellationToken)` for a `ReadOnlySpan<byte>`. The asynchronous overload reads from the current position, restores seekable streams and leaves the input open. Both methods return an empty `ImageData` array on rejection. Check `Status` for the reason.
+Use `ImageUploadProcessor.Process(data, limits, cancellationToken)` for a `ReadOnlySpan<byte>`. The asynchronous overload reads from the current position, restores seekable streams and leaves the input open. Both methods return an empty `ImageData` array on rejection. Check `Status` for the reason. `ImageUploadResult.ImageData` is classified as personal data for diagnostic redaction.
 
 | Status | Reason |
 |---|---|

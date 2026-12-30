@@ -23,7 +23,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 - **Identity rate limit.** `DrnRateLimitOptions.IdentityPermitLimit` defaults to `20` Identity POST requests per client IP per minute per host.
 - **Background work.** `BoundedWorkQueue<T>` processes items in FIFO order. Timed-out work retains its slot until the handler and cancellation callbacks finish.
 - **Service registration.** Use transient attributes for `IDomainService` and `ISourceKnownService<TEntity>` implementations. Scoped or singleton attributes throw `ConfigurationException`.
-- **Image uploads.** [ImageUploadProcessor](README.md#jpeg-and-png-uploads) re-encodes JPEG and still PNG as 8-bit sRGB with limits on input, output, dimensions and decoded pixels. It rejects unexpected PNG expansion, animation and compressed metadata. Handle `ProcessingFailed` separately from invalid content.
+- **Image uploads.** [ImageUploadProcessor](README.md#jpeg-and-png-uploads) re-encodes JPEG and still PNG as 8-bit sRGB with limits on input, output, dimensions and decoded pixels. It rejects unexpected PNG expansion, animation and compressed metadata. Handle `ProcessingFailed` separately from invalid content. `ImageUploadResult.ImageData` carries `[Personal]` for diagnostic redaction.
 - `GetPropertiesOfType<T>` finds properties declared as exactly `T`.
 
 ### Changed
