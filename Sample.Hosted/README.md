@@ -46,7 +46,13 @@ Deploy the same policy to every replica. Changes take effect when the browser re
 
 During enrollment select **Show setup code** to request the QR code, then verify it with your authenticator.
 
-Sample limits each multipart form section to 1,000 KiB. Server and proxy request limits still apply. Profile pictures retain a 100 KiB file limit and a 110 KiB total request limit.
+Sample defaults to 1,000 KiB per multipart form section. Server and proxy request limits still apply.
+
+Profile pictures accept JPEG (`.jpg`, `.jpeg`) and still PNG (`.png`) files. The page allows two multipart sections for the picture and antiforgery token. Each section and the entire request body must fit within 110 KiB. Use a server that enforces the request body limit, such as Kestrel. The 100 KiB file limit applies separately to the upload and the re-encoded image.
+
+The [image processor](../DRN.Framework.Utils/README.md#jpeg-and-png-uploads) limits each side to 2,048 pixels and decoded RGBA data to 16 MiB. It rejects animated PNGs and PNGs with compressed metadata. The service saves the re-encoded image in the original format, preserving PNG transparency. [File upload validation](../DRN.Framework.Hosting/README.md#file-upload-validation) and image errors appear beside the file input. Processing and storage validation failures appear at the form level. Only the owner can retrieve the picture. Private caches must revalidate each use.
+
+`ProfilePicture:MaxConcurrentUploads` defaults to two picture POSTs across all accounts per host instance. Extra requests receive HTTP 429 without queuing. Choose a positive limit that leaves room for native codec buffers, orientation and other host traffic. Keep `DrnAppFeatures:DrnRateLimit:Disabled` false to retain this protection. Scale the total budget across replicas.
 
 Every account needs a confirmed email to sign in, including in Development. Select **Register** in the navigation bar, enter your email and select **Send confirmation email**. In local Development, open **Confirm your email address for Sample** in the [Sample Mailpit inbox](http://127.0.0.1:6825). Registration, setup, resends and email changes link to `/User/ConfirmEmail`. Opening the link previews the request. Select **Confirm email address** to apply it.
 
@@ -224,7 +230,7 @@ Field errors use the exact posted control name, including casing, property prefi
 For an ordinary form handler:
 
 ```csharp
-ModelState.AddModelError($"{nameof(Input)}.{nameof(Input.ProfilePicture)}", "Please upload a valid JPEG image no larger than 100KB.");
+ModelState.AddModelError($"{nameof(Input)}.{nameof(Input.ProfilePicture)}", "Choose a valid JPEG or PNG image.");
 return Page();
 ```
 

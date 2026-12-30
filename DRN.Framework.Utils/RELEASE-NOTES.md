@@ -23,6 +23,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 - **Identity rate limit.** `DrnRateLimitOptions.IdentityPermitLimit` defaults to `20` Identity POST requests per client IP per minute per host.
 - **Background work.** `BoundedWorkQueue<T>` processes items in FIFO order. Timed-out work retains its slot until the handler and cancellation callbacks finish.
 - **Service registration.** Use transient attributes for `IDomainService` and `ISourceKnownService<TEntity>` implementations. Scoped or singleton attributes throw `ConfigurationException`.
+- **Image uploads.** [ImageUploadProcessor](README.md#jpeg-and-png-uploads) re-encodes JPEG and still PNG as 8-bit sRGB with limits on input, output, dimensions and decoded pixels. It rejects unexpected PNG expansion, animation and compressed metadata. Handle `ProcessingFailed` separately from invalid content.
 - `GetPropertiesOfType<T>` finds properties declared as exactly `T`.
 
 ### Changed
@@ -31,9 +32,13 @@ Not every version includes changes, features or bug fixes. This project can incr
 - Default limits rose from 1,000 to 2,500 tokens per minute before authentication and from 100 to 250 afterward.
 - Each scope retains one primary event and up to eight more. `OmittedEventCount` reports excess events. Event contents bypass redaction and byte limits.
 - Added MailKit 5.2.1 and `Microsoft.Extensions.Compliance.Redaction` 11.1.0.
+- Utils consumers now get QRCoder 1.10.0 and its `System.Drawing.Common` dependency transitively. Use `PngByteQRCodeHelper` for [cross-platform QR codes](README.md#qr-code-generation).
+- New transitive dependencies include `SkiaSharp` 4.159.0 and `SkiaSharp.NativeAssets.Linux.NoDependencies` 4.159.0.
 
 ### Bug Fixes
 
+- [Structural JPEG validation](README.md#structural-jpeg-checks) rejects restart markers without scan data and impossibly short Huffman DC scans. A successful decode can still include recovered pixels.
+- [Stream helpers](README.md#serialization--streams) return empty data when a seekable stream starts beyond its end.
 - Startup validation awaits asynchronous scope disposal and checks each service type and key once. Groups containing `Add` or `Replace` reject null collections and null elements with `ConfigurationException` regardless of attribute order. Validation skips superseded collection factories and checks direct service resolution for explicit collections. Wrapped providers and providers without registration metadata can activate a transient twice when the collection includes it. `ServiceTypeAndLifetimeMappings` prefers the current unkeyed attribute when multiple registrations share a service type.
 - With Microsoft DI, startup validation checks both the containers returned by an unkeyed `IEnumerable<>` and any hidden attribute containers, once per instance. Wrapped scopes that return an empty collection and forward Microsoft DI registration metadata also recover hidden containers.
 - Rebuild C# modules with the SharedKernel tooling so direct `AddServicesWithAttributes()` calls scan their own assembly even when the JIT inlines the module method.

@@ -147,6 +147,35 @@ public class JpegValidatorTests
     }
 
     [Fact]
+    public async Task Upload_Should_Reject_An_Incomplete_First_Scan_Even_With_An_End_Marker()
+    {
+        var jpeg = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Data", "100.jpeg"));
+        // This fixture starts with an interleaved DC scan for a 640x640 progressive image.
+        var scan = jpeg.AsSpan().IndexOf(new byte[] { 0xFF, 0xDA, 0, 12, 3 });
+        scan.Should().BePositive();
+        byte[] incomplete = [.. jpeg.AsSpan(0, scan + 14 + 32), 0xFF, 0xD9];
+
+        JpegValidator.IsValid(incomplete).Should().BeFalse();
+        var result = ImageUploadProcessor.Process(incomplete, new ImageUploadLimits(jpeg.Length, 640, 640 * 640 * 4));
+        result.Status.Should().Be(ImageUploadStatus.InvalidImage);
+        result.ImageData.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Structural_Check_Should_Count_Stuffed_Bytes_And_Exclude_Restart_Markers()
+    {
+        // Nine blocks need at least nine bits in a one-component progressive DC scan.
+        byte[] prefix =
+        [
+            0xFF, 0xD8, 0xFF, 0xC2, 0, 11, 8, 0, 8, 0, 72, 1, 1, 0x11, 0,
+            0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 0, 0
+        ];
+
+        JpegValidator.IsValid([.. prefix, 0xFF, 0, 0xFF, 0xD0, 0xFF, 0xD9]).Should().BeFalse();
+        JpegValidator.IsValid([.. prefix, 0xFF, 0, 0x42, 0xFF, 0xD9]).Should().BeTrue();
+    }
+
+    [Fact]
     public void Validate_Should_Reject_Scan_Before_Start_Of_Frame()
     {
         byte[] jpeg = [

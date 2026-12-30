@@ -66,7 +66,8 @@ Prefer [ScopeProblem helpers](../drn-sharedkernel/SKILL.md#choosing-an-exception
 
 ## Rate Limiting, Toasts, And Browser Error Reports
 
-- **Rate limiting**: Derive from `SingletonRateLimitRule`/`ScopedRateLimitRule` returning `null` or `RateLimitRuleResult`. Lower `Order` runs first. `ShortCircuitOnMatch` stops later rules. `[DisableRateLimiting]` bypasses pre-auth quota. `PolicyName` targets policies (`null` global, blank invalid). Defaults: 250/min post-auth, 2,500/min pre-auth IP (`DrnAppFeatures:DrnRateLimit`). Use stable user ID + scheme, immutable partition inputs, and keyed-hash rejection logs. State is process-local. Enforce cross-replica quotas externally.
+- `SingletonRateLimitRule`/`ScopedRateLimitRule` return `null` or `RateLimitRuleResult`. Lowest `Order` first. `ShortCircuitOnMatch` stops later rules. `[DisableRateLimiting]` skips pre-auth quota. `PolicyName` null means global, blank invalid. `DrnAppFeatures:DrnRateLimit` defaults per process to 250/min post-auth, 2,500/min pre-auth IP. Use stable user ID + scheme, immutable keys and keyed-hash rejection logs. Enforce replica-wide quotas externally.
+- `[FileUpload]` checks size and extension. Bound forms and validate content separately.
 - **HTMX toasts**: Call `HttpResponse.SendToast` (`DRN.Framework.Hosting.Extensions`) before response start to emit `showToast` and keep other `HX-Trigger` events.
 - **Browser error reports**: Derive from `ClientErrorControllerBase` with a route prefix (`[Authorize]`, `[ApiController]`, virtual `POST Report`, defaults: 3,600B cap, 5 req/60s per user). Override `CapturePolicy` for metadata.
 

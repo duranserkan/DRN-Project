@@ -27,7 +27,6 @@ public static class JpegValidator
         return result.IsValid;
     }
 
-    //todo: evaluate proper Image library as an alternative
     public static JpegValidationResult Validate(byte[] imageData, long maxLength = DefaultMaxJpegSize)
     {
         ArgumentNullException.ThrowIfNull(imageData);
@@ -65,7 +64,7 @@ public static class JpegValidator
         }
     }
 
-    private static bool TryGetValidImageLength(ReadOnlySpan<byte> imageData, long maxLength, out int imageLength)
+    internal static bool TryGetValidImageLength(ReadOnlySpan<byte> imageData, long maxLength, out int imageLength)
     {
         imageLength = 0;
         if (maxLength < 0 || imageData.Length > maxLength || imageData.Length < 4
@@ -74,7 +73,8 @@ public static class JpegValidator
 
         var index = 2;
         var hasScan = false;
-        byte? frameComponentCount = null;
+        ReadOnlySpan<byte> frame = default;
+        byte frameMarker = 0;
 
         while (TryReadMarker(imageData, ref index, out var marker))
         {
@@ -87,11 +87,31 @@ public static class JpegValidator
                 return true;
             }
 
-            if (!TryReadImageSegment(imageData, ref index, marker, ref frameComponentCount))
+            if (marker == 0x01)
+                continue;
+            if (marker == StartOfImage || IsRestartMarker(marker) || !TryReadSegment(imageData, ref index, out var segment))
                 return false;
 
-            if (marker == StartOfScan)
-                hasScan = true;
+            if (IsStartOfFrame(marker))
+            {
+                if (!HasValidFrameHeader(segment))
+                    return false;
+
+                frame = segment;
+                frameMarker = marker;
+            }
+
+            if (marker != StartOfScan)
+                continue;
+
+            if (frame.IsEmpty || !HasValidScanHeader(segment, frame[5]) || !TrySkipScanData(imageData, ref index, out var entropyBytes))
+                return false;
+
+            var huffmanDcScan = frameMarker is 0xC0 or 0xC1 || (frameMarker == 0xC2 && segment[^3] == 0);
+            if (huffmanDcScan && !HasEnoughDcBits(frame, segment, entropyBytes))
+                return false;
+
+            hasScan = true;
         }
 
         return false;
@@ -100,27 +120,41 @@ public static class JpegValidator
     private static byte[] NormalizeImageData(byte[] imageData, int imageLength)
         => imageLength == imageData.Length ? imageData : imageData[..imageLength];
 
-    private static bool TryReadImageSegment(ReadOnlySpan<byte> imageData, ref int index, byte marker, ref byte? frameComponentCount)
+    // ITU T.81 F.1 and G.1. Every Huffman DC scan needs at least one bit per 8x8 block.
+    // This catches impossibly short scans even when a tolerant decoder fills in missing pixels at EOI.
+    private static bool HasEnoughDcBits(ReadOnlySpan<byte> frame, ReadOnlySpan<byte> scan, int entropyBytes)
     {
-        if (IsStandaloneMarker(marker))
-            return true;
-
-        if (!TryReadSegment(imageData, ref index, out var segment))
-            return false;
-
-        if (IsStartOfFrame(marker))
+        var width = (frame[3] << 8) | frame[4];
+        var height = (frame[1] << 8) | frame[2];
+        var maxX = 0;
+        var maxY = 0;
+        for (var i = 7; i < frame.Length; i += 3)
         {
-            if (!TryReadFrameComponentCount(segment, out var count))
-                return false;
-
-            frameComponentCount = count;
-            return true;
+            maxX = Math.Max(maxX, frame[i] >> 4);
+            maxY = Math.Max(maxY, frame[i] & 15);
         }
 
-        if (marker != StartOfScan)
-            return true;
+        long blocks = 0;
+        for (var i = 0; i < scan[0]; i++)
+        {
+            var component = 6;
+            while (component < frame.Length && frame[component] != scan[1 + i * 2])
+                component += 3;
+            if (component >= frame.Length)
+                return false;
 
-        return frameComponentCount is { } components && HasValidScanHeader(segment, components) && TrySkipScanData(imageData, ref index);
+            var x = frame[component + 1] >> 4;
+            var y = frame[component + 1] & 15;
+            if (x == 0 || y == 0)
+                return false;
+
+            // Ignore padding blocks. This lower bound also applies to non-interleaved scans.
+            var columns = (width * x + 8 * maxX - 1) / (8 * maxX);
+            var rows = (height * y + 8 * maxY - 1) / (8 * maxY);
+            blocks += (long)columns * rows;
+        }
+
+        return blocks <= (long)entropyBytes * 8;
     }
 
     private static bool TryReadMarker(ReadOnlySpan<byte> imageData, ref int index, out byte marker)
@@ -142,11 +176,11 @@ public static class JpegValidator
     private static bool TryReadSegment(ReadOnlySpan<byte> imageData, ref int index, out ReadOnlySpan<byte> segment)
     {
         segment = default;
-        if (index + 2 > imageData.Length)
+        if (imageData.Length - index < 2)
             return false;
 
         var length = (imageData[index] << 8) | imageData[index + 1];
-        if (length < 2 || index + length > imageData.Length)
+        if (length < 2 || length > imageData.Length - index)
             return false;
 
         segment = imageData.Slice(index + 2, length - 2);
@@ -154,14 +188,14 @@ public static class JpegValidator
         return true;
     }
 
-    private static bool TrySkipScanData(ReadOnlySpan<byte> imageData, ref int index)
+    private static bool TrySkipScanData(ReadOnlySpan<byte> imageData, ref int index, out int entropyBytes)
     {
-        var hasEntropyData = false;
+        entropyBytes = 0;
         while (index < imageData.Length)
         {
             if (imageData[index++] != MarkerPrefix)
             {
-                hasEntropyData = true;
+                entropyBytes++;
                 continue;
             }
 
@@ -175,20 +209,18 @@ public static class JpegValidator
             var marker = imageData[index];
             if (marker == StuffedMarker || IsRestartMarker(marker))
             {
-                hasEntropyData = true;
+                if (marker == StuffedMarker)
+                    entropyBytes++;
                 index++;
                 continue;
             }
 
             index = markerStart;
-            return hasEntropyData;
+            return entropyBytes > 0;
         }
 
         return false;
     }
-
-    private static bool IsStandaloneMarker(byte marker)
-        => marker == 0x01 || IsRestartMarker(marker);
 
     private static bool IsRestartMarker(byte marker)
         => marker is >= 0xD0 and <= 0xD7;
@@ -197,16 +229,15 @@ public static class JpegValidator
         => marker is 0xC0 or 0xC1 or 0xC2 or 0xC3 or 0xC5 or 0xC6 or 0xC7
             or 0xC9 or 0xCA or 0xCB or 0xCD or 0xCE or 0xCF;
 
-    private static bool TryReadFrameComponentCount(ReadOnlySpan<byte> segment, out byte componentCount)
+    private static bool HasValidFrameHeader(ReadOnlySpan<byte> segment)
     {
-        componentCount = 0;
         if (segment.Length < 6)
             return false;
 
         var precision = segment[0];
         var height = (segment[1] << 8) | segment[2];
         var width = (segment[3] << 8) | segment[4];
-        componentCount = segment[5];
+        var componentCount = segment[5];
 
         return precision > 0
                && height > 0

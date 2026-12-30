@@ -1,4 +1,5 @@
 @page
+@using Sample.Application.Services.SampleIdentity
 @using Sample.Hosted.TagHelpers
 @model Sample.Hosted.Pages.User.Profile.ProfilePictureModel
 @{
@@ -21,11 +22,13 @@
         <div asp-validation-summary="ModelOnly" class="text-danger" role="alert"></div>
         <div class="mb-3">
             <label asp-for="Input.ProfilePicture" class="form-label small fw-semibold mb-1">New profile picture</label>
-            <input asp-for="Input.ProfilePicture" type="file" accept="image/jpeg" class="form-control" required
-                   asp-validation-also-for="Input.FileName" aria-describedby="picture-note picture-error filename-error"/>
-            <div id="picture-note" class="form-text">Choose a JPEG image (.jpg or .jpeg) up to 100 KiB. Only you can see your picture.</div>
+            <input asp-for="Input.ProfilePicture" type="file" accept="image/jpeg,image/png" class="form-control" required
+                   aria-describedby="picture-note picture-error"/>
+            <div id="picture-note" class="form-text">
+                Choose a JPEG (.jpg or .jpeg) or a still PNG (.png) up to @(ProfilePicturePolicy.MaxFileSize / 1024) KiB
+                and @ProfilePicturePolicy.MaxDimension pixels per side. Only you can see your picture.
+            </div>
             <span asp-validation-for="Input.ProfilePicture" id="picture-error" class="small text-danger" aria-live="polite"></span>
-            <span asp-validation-for="Input.FileName" id="filename-error" class="small text-danger" aria-live="polite"></span>
         </div>
 
         <div class="@LayoutStyles.FormActions">

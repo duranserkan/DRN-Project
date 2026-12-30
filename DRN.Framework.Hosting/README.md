@@ -37,6 +37,7 @@ Under [DRN project conventions](https://github.com/duranserkan/DRN-Project/blob/
   - [Browser security](#browser-security) · [Cookies and consent](#cookies-and-consent) · [Endpoint CSP](#route-specific-security-headers) · [Rate limiting](#rate-limiting)
 - [Source-Known Controllers](#source-known-controllers)
 - [Endpoint Management](#endpoint-management)
+- [File Upload Validation](#file-upload-validation)
 - [Razor TagHelpers](#razor-taghelpers)
 - [Developer Diagnostics](#developer-diagnostics)
 - [Browser Error Reports](#browser-error-reports)
@@ -1438,6 +1439,27 @@ string profileUrl = Url.Endpoint(Get.Endpoint.User.Profile, new { id = userId })
 ```
 
 The legacy `Path(...)` overloads remain literal template formatters. `Path(id, "{userId:guid}")` replaces that exact placeholder, using the GUID's `N` format. These methods do not apply request prefixes, encode values, select among routes or validate constraints. Prefer `Url.Endpoint` for links. Static accessors must not retain generated request URLs, users, authorization results or scoped services.
+
+## File Upload Validation
+
+Apply `[FileUpload]` directly to an `IFormFile` property. Supply the maximum size in bytes and the allowed extensions, including the dots. Use `[Required]` to make the file mandatory.
+
+```csharp
+using System.ComponentModel.DataAnnotations;
+using DRN.Framework.Hosting.Validation;
+using Microsoft.AspNetCore.Http;
+
+public class PictureInput
+{
+    [Required]
+    [FileUpload(100 * 1024, ".jpg", ".jpeg", ".png")]
+    public IFormFile? Picture { get; init; }
+}
+```
+
+The annotation rejects empty and oversized files and checks the final extension without regard to case. Use `asp-validation-for="Picture"` on the same field. The check never opens the stream. Apply request body and multipart section limits before model binding. Limit simultaneous requests for expensive processing. Bound the bytes read and validate the actual content in the upload service before saving.
+
+Use `ErrorMessage` for one message, or set `ErrorMessageResourceType` to a resource class with static string properties. Select an optional shared `ErrorMessageResourceName` and override individual reasons with `EmptyFileResourceName`, `TooLargeResourceName` and `InvalidExtensionResourceName`. Unspecified reasons use the shared message or the built-in English text. Use `{0}` for the field display name. The size and extension overrides also accept `{1}` for the maximum in bytes and the list of extensions respectively.
 
 ## Razor TagHelpers
 

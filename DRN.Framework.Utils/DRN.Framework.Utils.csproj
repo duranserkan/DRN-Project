@@ -59,6 +59,9 @@
         <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="11.0.1" />
         <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
         <PackageReference Include="Microsoft.Extensions.Identity.Stores" Version="11.0.1" />
+        <PackageReference Include="QRCoder" Version="1.10.0" />
+        <PackageReference Include="SkiaSharp" Version="4.159.0" />
+        <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
         <PackageReference Include="System.IO.Hashing" Version="11.0.1" />
         <PackageReference Include="System.Memory.Data" Version="11.0.1" />
     </ItemGroup>

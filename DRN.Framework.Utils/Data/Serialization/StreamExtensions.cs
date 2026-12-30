@@ -24,7 +24,7 @@ public static class StreamExtensions
             var originalPosition = inputStream.Position;
             try
             {
-                var length = inputStream.Length - inputStream.Position;
+                var length = Math.Max(0, inputStream.Length - originalPosition);
                 MaxSizeGuard(length, maxSize);
 
                 if (length == 0) return BinaryData.Empty;

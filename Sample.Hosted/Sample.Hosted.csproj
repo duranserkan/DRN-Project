@@ -23,7 +23,6 @@
 
     <ItemGroup>
         <PackageReference Include="Microsoft.AspNetCore.Authentication.MicrosoftAccount" Version="11.0.1" />
-        <PackageReference Include="QRCoder" Version="1.10.0" />
     </ItemGroup>
 
 </Project>

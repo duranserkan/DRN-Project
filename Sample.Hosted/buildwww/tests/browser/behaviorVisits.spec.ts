@@ -183,6 +183,31 @@ test('boosted revisits dispose detached tooltip instances and restore keyboard d
     }
 });
 
+test('choosing a profile picture clears the field error and keeps the upload hint', async ({ page }) => {
+    const hint =
+        'Choose a JPEG (.jpg or .jpeg) or a still PNG (.png) up to 100 KiB and 2048 pixels per side. Only you can see your picture.';
+    const error = 'Choose a valid JPEG or PNG image.';
+    const form = `<form method="post" hx-boost="false" enctype="multipart/form-data">
+        <label for="Input_ProfilePicture">New profile picture</label>
+        <input id="Input_ProfilePicture" name="Input.ProfilePicture" type="file" accept="image/jpeg,image/png" required
+            data-val="true" data-val-required="Choose a profile picture." class="input-validation-error"
+            aria-invalid="true" aria-describedby="picture-note picture-error">
+        <div id="picture-note">${hint}</div>
+        <span id="picture-error" data-valmsg-for="Input.ProfilePicture" class="field-validation-error" aria-live="polite">${error}</span>
+        </form>`;
+    await openDocument(page, 'picture', form);
+    const picture = page.getByLabel('New profile picture');
+    await expect(picture).toHaveAccessibleDescription(`${hint} ${error}`);
+    await picture.setInputFiles({
+        name: 'portrait.jpeg',
+        mimeType: 'image/jpeg',
+        buffer: readFileSync(new URL('images/100.jpeg', webRoot)),
+    });
+    await expect(page.locator('#picture-error')).toBeEmpty();
+    await expect(picture).toHaveAttribute('aria-invalid', 'false');
+    await expect(picture).toHaveAccessibleDescription(hint);
+});
+
 test('clearing a field error preserves invalidity while a related error remains', async ({ page }) => {
     const form = `<form>
         <input name="Picture" type="file" aria-invalid="true" aria-describedby="hint picture-error filename-error">

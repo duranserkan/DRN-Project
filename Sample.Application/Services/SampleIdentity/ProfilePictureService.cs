@@ -1,5 +1,4 @@
 using DRN.Framework.Utils.DependencyInjection.Attributes;
-using DRN.Framework.Utils.Scope;
 using DRN.Framework.Utils.Validators;
 using Sample.Domain.SampleIdentity.ProfilePictures;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
@@ -8,29 +7,29 @@ namespace Sample.Application.Services.SampleIdentity;
 
 public interface IProfilePictureService
 {
-    Task CreateProfilePictureAsync(SampleUser user, Stream pictureStream, long maxSize);
+    Task<ImageUploadStatus> CreateProfilePictureAsync(SampleUser user, Stream pictureStream,
+        CancellationToken cancellationToken = default);
+}
+
+public static class ProfilePicturePolicy
+{
+    public const int MaxFileSize = 100 * 1024;
+    public const int MaxDimension = 2048;
+    internal static ImageUploadLimits Limits { get; } = new(MaxFileSize, MaxDimension, maxPixelBytes: 16 * 1024 * 1024);
 }
 
 [Transient<IProfilePictureService>]
 public class ProfilePictureService(IProfilePictureRepository repository) : IProfilePictureService
 {
-    private const string InvalidJpegMessage = "Profile picture must be a valid JPEG image.";
-    private const string MaxSizeExceededMessage = "Profile picture exceeds the maximum allowed size.";
-    private const string InvalidMaxSizeMessage = "Profile picture maximum size must be zero or greater.";
-
-    public async Task CreateProfilePictureAsync(SampleUser user, Stream pictureStream, long maxSize)
+    public async Task<ImageUploadStatus> CreateProfilePictureAsync(SampleUser user, Stream pictureStream,
+        CancellationToken cancellationToken = default)
     {
-        var validation = await JpegValidator.ValidateAsync(pictureStream, maxSize);
-        if (!validation.IsValid)
-            ScopeContext.Problem.Validation(validation.ErrorReason switch
-            {
-                JpegValidationErrorReason.MaxLengthExceeded => MaxSizeExceededMessage,
-                JpegValidationErrorReason.InvalidMaxLength => InvalidMaxSizeMessage,
-                _ => InvalidJpegMessage
-            });
+        var result = await ImageUploadProcessor.ProcessAsync(pictureStream, ProfilePicturePolicy.Limits, cancellationToken);
+        if (result.Status != ImageUploadStatus.Success)
+            return result.Status;
 
-        var profilePicture = new ProfilePicture(user, validation.ImageData);
-
-        await repository.UpdateProfilePictureAsync(profilePicture, user);
+        cancellationToken.ThrowIfCancellationRequested();
+        await repository.UpdateProfilePictureAsync(new ProfilePicture(user, result.ImageData), user);
+        return ImageUploadStatus.Success;
     }
 }
