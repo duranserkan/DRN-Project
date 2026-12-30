@@ -47,21 +47,34 @@ export function parseAssetManifest(json: string): AssetManifest {
 }
 
 function collectRequiredOriginals(manifest: AssetManifest, razorEntries: readonly string[]): Set<string> {
+    for (const key of razorEntries) {
+        if (!Object.hasOwn(manifest, key) || !manifest[key]?.isEntry)
+            throw new Error(`Missing Razor entry in Vite manifest: ${key}`);
+    }
     const keepOriginal = new Set<string>();
     for (const [key, entry] of Object.entries(manifest)) {
         if (!entry.isEntry || !razorEntries.includes(key)) keepOriginal.add(entry.file);
-        for (const dependency of [...(entry.imports ?? []), ...(entry.dynamicImports ?? [])]) {
-            const imported = manifest[dependency];
-            if (!imported) throw new Error(`Missing manifest import: ${dependency} from ${key}`);
-            keepOriginal.add(imported.file);
+        for (const dependencies of [entry.imports, entry.dynamicImports]) {
+            if (!dependencies) continue;
+            for (const dependency of dependencies) {
+                const imported = Object.hasOwn(manifest, dependency) ? manifest[dependency] : undefined;
+                if (!imported) throw new Error(`Missing manifest import: ${dependency} from ${key}`);
+                keepOriginal.add(imported.file);
+            }
         }
-        for (const file of [...(entry.assets ?? []), ...(entry.css ?? [])]) keepOriginal.add(file);
+        for (const files of [entry.assets, entry.css]) {
+            if (!files) continue;
+            for (const file of files) keepOriginal.add(file);
+        }
     }
     return keepOriginal;
 }
 
 function outputBytes(output: Rolldown.OutputBundle[string]): Buffer {
-    return Buffer.from(output.type === 'chunk' ? output.code : output.source);
+    const source = output.type === 'chunk' ? output.code : output.source;
+    return typeof source === 'string'
+        ? Buffer.from(source)
+        : Buffer.from(source.buffer, source.byteOffset, source.byteLength);
 }
 
 const compress = promisify(brotliCompress);
@@ -98,8 +111,9 @@ async function cacheAsset(path: string, compressed: Buffer): Promise<void> {
     }
 }
 
-async function compressIfSmaller(file: string, original: Buffer, path: string): Promise<Buffer | undefined> {
+async function compressIfSmaller(file: string, original: Buffer, cacheDir: string, digest: Buffer) {
     if (!/\.(?:js|css|svg|json|txt|xml|wasm|ttf|otf)$/i.test(file)) return undefined;
+    const path = join(cacheDir, digest.toString('hex') + '.br');
     const cached = await readCachedAsset(path, original);
     if (cached) return cached;
     const compressed = await compress(original, {
@@ -123,23 +137,30 @@ export function precompressAssets(razorEntries: readonly string[]): Plugin {
             async handler(_options, bundle) {
                 const manifestAsset = bundle['.vite/manifest.json'];
                 if (manifestAsset?.type !== 'asset') throw new Error('Expected the Vite build manifest');
-                const manifest = parseAssetManifest(Buffer.from(manifestAsset.source).toString('utf8'));
+                const source = manifestAsset.source;
+                const json = typeof source === 'string' ? source : Buffer.from(source).toString();
+                const manifest = parseAssetManifest(json);
                 const keepOriginal = collectRequiredOriginals(manifest, razorEntries);
                 // Literal URLs in HTML, CSS or scripts can also bypass the manifest.
-                const outputs = Object.values(bundle).filter((output) => output.fileName !== '.vite/manifest.json');
-                const bodies = new Map(outputs.map((output) => [output.fileName, outputBytes(output)]));
+                const bodies = new Map<string, Buffer>();
+                for (const output of Object.values(bundle)) {
+                    if (output.fileName !== manifestAsset.fileName) bodies.set(output.fileName, outputBytes(output));
+                }
                 const groups = Map.groupBy(Object.values(manifest), (entry) => entry.file);
+                for (const file of groups.keys()) {
+                    if (bodies.has(file + '.br')) throw new Error(`Brotli sidecar conflicts with output: ${file}.br`);
+                }
                 const assets: ProcessedAsset[] = [];
                 // Workers share one iterator so only a bounded number of Brotli encoders are live.
-                const pending = Array.from(groups).entries();
+                const pending = groups.entries();
                 async function compressNextAssets() {
-                    for (const [index, [file, entries]] of pending) {
+                    for (const [file, entries] of pending) {
                         const original = bodies.get(file);
                         if (!original) throw new Error(`Missing manifest output: ${file}`);
                         const digest = createHash('sha256').update(original).digest();
-                        const path = join(cacheDir, digest.toString('hex') + '.br');
-                        const br = await compressIfSmaller(file, original, path);
-                        assets[index] = { file, entries, hash: digest.toString('base64'), br };
+                        const asset: ProcessedAsset = { file, entries, hash: digest.toString('base64'), br: undefined };
+                        assets.push(asset);
+                        asset.br = await compressIfSmaller(file, original, cacheDir, digest);
                     }
                 }
                 const workerCount = Math.min(maxConcurrentAssets, groups.size);
@@ -155,6 +176,7 @@ export function precompressAssets(razorEntries: readonly string[]): Plugin {
                     for (const entry of entries) {
                         entry.hash = hash;
                         if (brotliOnly) entry.brotliOnly = true;
+                        else delete entry.brotliOnly;
                     }
                 }
                 manifestAsset.source = JSON.stringify(manifest, null, 2) + '\n';
@@ -163,18 +185,24 @@ export function precompressAssets(razorEntries: readonly string[]): Plugin {
     };
 }
 
-// Rolldown plugin: wraps every JS chunk in an IIFE for scope isolation.
-// This avoids minified-name collisions between independently bundled libraries
-// (e.g. Bootstrap vs Syncfusion) without requiring format:'iife' (which
-// doesn't support multiple entry points).
+// Classic scripts need isolated bindings even in builds with separate CSS entries.
 export function iifeWrap(): Plugin {
     return {
         name: 'iife-wrap',
+        enforce: 'post',
         outputOptions(options) {
             // The minifier assumes ESM strictness. Preserve it when the chunk runs as a classic script.
             options.postBanner = '(function(){"use strict";';
             options.postFooter = '})();';
             return options;
+        },
+        generateBundle(_options, bundle) {
+            // Check after Vite removes pure CSS chunks. ES module edges cannot cross an IIFE.
+            for (const output of Object.values(bundle)) {
+                if (output.type !== 'chunk') continue;
+                if (output.imports.length || output.exports.length || output.isDynamicEntry)
+                    throw new Error(`Classic script ${output.fileName} must be self-contained. Use a separate target.`);
+            }
         },
     };
 }

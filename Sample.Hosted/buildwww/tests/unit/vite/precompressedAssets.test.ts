@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { brotliCompress, brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
 import type { BrotliOptions, CompressCallback } from 'node:zlib';
 import { build } from 'vite';
-import type { Rolldown } from 'vite';
+import type { Plugin, Rolldown } from 'vite';
 import { parseAssetManifest, precompressAssets } from '../../../../vite.config.plugin.ts';
 
 const compression = vi.hoisted(() => ({ active: 0, peak: 0 }));
@@ -123,15 +123,16 @@ test('Vite limits cold-cache compression to two assets and emits every sidecar',
     }
 });
 
-async function buildAsset(cacheDir: string) {
-    const sourceKey = 'buildwww/app/ts/drn/drnUtils.ts';
+const sourceKey = 'buildwww/app/ts/drn/drnUtils.ts';
+
+async function buildAsset(cacheDir: string, razorEntries: string[] = [], fixture?: Plugin) {
     const entry = fileURLToPath(new URL('../../../app/ts/drn/drnUtils.ts', import.meta.url));
     const result = await build({
         configFile: false,
         cacheDir,
         publicDir: false,
         logLevel: 'silent',
-        plugins: [precompressAssets([])],
+        plugins: [fixture, precompressAssets(razorEntries)],
         build: { manifest: true, write: false, lib: { entry, formats: ['es'], fileName: () => 'app.js' } },
     });
     const [bundle] = Array.isArray(result) ? result : [result];
@@ -147,11 +148,72 @@ async function buildAsset(cacheDir: string) {
     const manifestEntries = parseAssetManifest(Buffer.from(manifest.source).toString());
     const item = manifestEntries[sourceKey];
     assert.ok(item, `Missing manifest entry: ${sourceKey}`);
-    assert.equal(item.file, original.fileName);
-    assert.equal(item.hash, createHash('sha256').update(decoded).digest('base64'));
-    assert.equal(item.brotliOnly, undefined);
+    const hash = createHash('sha256').update(decoded).digest('base64');
+    for (const alias of Object.values(manifestEntries)) {
+        assert.equal(alias.file, original.fileName);
+        assert.equal(alias.hash, hash);
+        assert.equal(alias.brotliOnly, undefined);
+    }
     return { original: decoded, compressed: Buffer.from(br.source) };
 }
+
+// Exercise aliases and references the single-entry fixture does not normally emit.
+function editManifest(edit: (manifest: ReturnType<typeof parseAssetManifest>) => void): Plugin {
+    return {
+        name: 'fixture-manifest',
+        generateBundle: {
+            order: 'post',
+            handler(_options, bundle) {
+                const asset = bundle['.vite/manifest.json'];
+                assert.ok(asset?.type === 'asset');
+                const manifest = parseAssetManifest(Buffer.from(asset.source).toString());
+                edit(manifest);
+                asset.source = JSON.stringify(manifest);
+            },
+        },
+    };
+}
+
+test('aliases and manifest references keep originals and clear stale Brotli-only flags', async () => {
+    const cache = await temporaryCache();
+    const compress = vi.mocked(brotliCompress).mockClear();
+    for (const reference of ['alias', 'imports', 'dynamicImports', 'assets', 'css'] as const) {
+        const fixture = editManifest((manifest) => {
+            const entry = manifest[sourceKey];
+            assert.ok(entry);
+            entry.brotliOnly = true;
+            if (reference === 'alias') manifest.alias = { ...entry, isEntry: false };
+            else if (reference === 'imports' || reference === 'dynamicImports') entry[reference] = [sourceKey];
+            else entry[reference] = [entry.file];
+        });
+        await buildAsset(cache, [sourceKey], fixture);
+    }
+    assert.equal(compress.mock.calls.length, 1);
+});
+
+test('absent Razor inputs and inherited import names fail before compression', async () => {
+    const cache = await temporaryCache();
+    const compress = vi.mocked(brotliCompress).mockClear();
+    await assert.rejects(buildAsset(cache, ['missing.ts']), /Missing Razor entry/);
+    const fixture = editManifest((manifest) => {
+        const entry = manifest[sourceKey];
+        assert.ok(entry);
+        entry.imports = ['constructor'];
+    });
+    await assert.rejects(buildAsset(cache, [sourceKey], fixture), /Missing manifest import: constructor/);
+    assert.equal(compress.mock.calls.length, 0);
+});
+
+test('a sidecar cannot overwrite another emitted file', async () => {
+    const cache = await temporaryCache();
+    const fixture: Plugin = {
+        name: 'fixture-existing-sidecar',
+        generateBundle() {
+            this.emitFile({ type: 'asset', fileName: 'app.js.br', source: 'another file' });
+        },
+    };
+    await assert.rejects(buildAsset(cache, [sourceKey], fixture), /Brotli sidecar conflicts with output: app.js.br/);
+});
 
 test('Vite reuses maximum-quality Brotli output across builds and repairs invalid entries', async () => {
     const cacheDir = await temporaryCache();

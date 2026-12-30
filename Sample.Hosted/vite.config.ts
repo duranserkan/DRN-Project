@@ -1,178 +1,140 @@
-import { defineConfig, mergeConfig } from 'vite';
-import type { UserConfig } from 'vite';
-import { resolve } from 'node:path'; // Import resolve for path management
-import react from '@vitejs/plugin-react';
-import tailwindcss from '@tailwindcss/vite';
+import { resolve } from 'node:path';
+import { build, defineConfig, type Plugin, type PluginOption, type Rolldown, type UserConfig } from 'vite';
 import { iifeWrap, precompressAssets, stripHtmxEval } from './vite.config.plugin.ts';
 
-const sharedConfig: UserConfig = {
-    // These entries are requested through Razor's manifest-aware tag helpers.
-    plugins: [
-        precompressAssets([
-            'buildwww/app/css/app.css',
-            'buildwww/app/ts/appPreload.ts',
-            'buildwww/app/ts/appPostload.ts',
-            'buildwww/app/ts/layoutBehaviors.ts',
-            'buildwww/app/ts/homeBehaviors.ts',
-            'buildwww/app/ts/testBehaviors.ts',
-            'buildwww/lib/bootstrap/bootstrap.scss',
-            'buildwww/lib/bootstrap/bootstrapBundle.ts',
-            'buildwww/lib/htmx/htmxBundle.ts',
-            'buildwww/lib/react/reactBundle.tsx',
-        ]),
-    ],
-    // Resolve generated asset URLs relative to each bundle under any Request.PathBase.
-    base: './',
-    build: {
-        chunkSizeWarningLimit: 6000,
-        // Ensure the output directory is cleaned before each build
-        emptyOutDir: true,
-        // Generate manifest for asset references in .NET
-        manifest: true,
-        rolldownOptions: {
-            // Control output file naming
-            output: {
-                // Add hashes for cache busting
-                entryFileNames: `[name].[hash:16].js`,
-                chunkFileNames: `[name].[hash:16].js`,
-                assetFileNames: `[name].[hash:16].[ext]`,
-            },
-        },
-    },
-    tsconfig: './tsconfig.json',
-    resolve: { tsconfigPaths: true },
+type BuildTarget = {
+    name: string;
+    directory: string;
+    // Only source paths requested through the manifest-aware Razor tag helpers belong here.
+    razorEntries: Record<string, string>;
 };
 
-// Scope isolation rule:
-// - Use iifeWrap() for classic-script builds with mixed or multiple entries.
-// - Use native format:'iife' only for single-JS-entry builds that can be named.
-const builds: Record<string, UserConfig> = {
-    app: {
-        plugins: [iifeWrap()],
-        build: {
-            // Output directory relative to the project root
-            outDir: 'wwwroot/app',
-            rolldownOptions: {
-                // Define entry points. These are the files Vite will bundle.
-                input: {
-                    // Key is the output name (e.g., app), value is the input file path
-                    app: resolve(import.meta.dirname, 'buildwww/app/css/app.css'),
-                    appPreload: resolve(import.meta.dirname, 'buildwww/app/ts/appPreload.ts'),
-                },
-            },
+const behaviors: BuildTarget[] = ['layout', 'home', 'test'].map((domain) => {
+    const name = `${domain}Behaviors`;
+    return { name, directory: `behaviors/${domain}`, razorEntries: { [name]: `buildwww/app/ts/${name}.ts` } };
+});
+
+const targets: BuildTarget[] = [
+    {
+        name: 'app',
+        directory: 'app',
+        razorEntries: { app: 'buildwww/app/css/app.css', appPreload: 'buildwww/app/ts/appPreload.ts' },
+    },
+    {
+        name: 'appPostload',
+        directory: 'appPostload',
+        razorEntries: { appPostload: 'buildwww/app/ts/appPostload.ts' },
+    },
+    { name: 'htmx', directory: 'lib/htmx', razorEntries: { htmxBundle: 'buildwww/lib/htmx/htmxBundle.ts' } },
+    {
+        name: 'bootstrap',
+        directory: 'lib/bootstrap',
+        razorEntries: {
+            bootstrap: 'buildwww/lib/bootstrap/bootstrap.scss',
+            bootstrapBundle: 'buildwww/lib/bootstrap/bootstrapBundle.ts',
         },
     },
-    appPostload: {
-        plugins: [iifeWrap()],
+    { name: 'react', directory: 'lib/react', razorEntries: { reactBundle: 'buildwww/lib/react/reactBundle.tsx' } },
+    ...behaviors,
+];
+
+function configFor({ name, directory, razorEntries }: BuildTarget, compress: boolean): UserConfig {
+    const input: Record<string, string> = {};
+    for (const [entry, source] of Object.entries(razorEntries)) input[entry] = resolve(import.meta.dirname, source);
+    const output: Rolldown.OutputOptions = {
+        entryFileNames: '[name].[hash:16].js',
+        chunkFileNames: '[name].[hash:16].js',
+        assetFileNames: '[name].[hash:16].[ext]',
+    };
+    const rolldownOptions: Rolldown.RolldownOptions = { input, output };
+    const plugins: PluginOption[] = [];
+    if (compress) plugins.push(precompressAssets(Object.values(razorEntries)));
+    const config: UserConfig = {
+        // Relative generated URLs keep assets below the request's proxy prefix.
+        base: './',
         build: {
-            // Output directory relative to the project root
-            outDir: 'wwwroot/appPostload',
-            rolldownOptions: {
-                // Define entry points. These are the files Vite will bundle.
-                input: {
-                    appPostload: resolve(import.meta.dirname, 'buildwww/app/ts/appPostload.ts'),
-                },
-            },
+            outDir: `wwwroot/${directory}`,
+            emptyOutDir: true,
+            manifest: true,
+            chunkSizeWarningLimit: 6000,
+            rolldownOptions,
         },
-    },
-    layoutBehaviors: {
-        plugins: [iifeWrap()],
-        build: {
-            outDir: 'wwwroot/behaviors/layout',
-            rolldownOptions: {
-                input: {
-                    layoutBehaviors: resolve(import.meta.dirname, 'buildwww/app/ts/layoutBehaviors.ts'),
-                },
-            },
-        },
-    },
-    homeBehaviors: {
-        plugins: [iifeWrap()],
-        build: {
-            outDir: 'wwwroot/behaviors/home',
-            rolldownOptions: {
-                input: {
-                    homeBehaviors: resolve(import.meta.dirname, 'buildwww/app/ts/homeBehaviors.ts'),
-                },
-            },
-        },
-    },
-    testBehaviors: {
-        plugins: [iifeWrap()],
-        build: {
-            outDir: 'wwwroot/behaviors/test',
-            rolldownOptions: {
-                input: {
-                    testBehaviors: resolve(import.meta.dirname, 'buildwww/app/ts/testBehaviors.ts'),
-                },
-            },
-        },
-    },
-    htmx: {
-        plugins: [iifeWrap(), stripHtmxEval()],
-        build: {
-            // Output directory relative to the project root
-            outDir: 'wwwroot/lib/htmx',
-            rolldownOptions: {
-                input: {
-                    htmxBundle: resolve(import.meta.dirname, 'buildwww/lib/htmx/htmxBundle.ts'),
-                },
-            },
-        },
-    },
-    bootstrap: {
-        plugins: [iifeWrap()],
-        build: {
-            outDir: 'wwwroot/lib/bootstrap',
-            rolldownOptions: {
-                preserveEntrySignatures: 'strict',
-                input: {
-                    bootstrap: resolve(import.meta.dirname, 'buildwww/lib/bootstrap/bootstrap.scss'),
-                    bootstrapBundle: resolve(import.meta.dirname, 'buildwww/lib/bootstrap/bootstrapBundle.ts'),
-                },
-            },
-        },
-        css: {
+        plugins,
+        tsconfig: './tsconfig.json',
+        resolve: { tsconfigPaths: true },
+    };
+
+    if (name === 'react') {
+        plugins.push(
+            import('@vitejs/plugin-react').then(({ default: react }) => react()),
+            import('@tailwindcss/vite').then(({ default: tailwindcss }) => tailwindcss()),
+        );
+        output.format = 'iife';
+        output.name = 'DrnReactMicroFrontend';
+        // Classic scripts cannot contain import.meta from React's environment checks.
+        rolldownOptions.transform = { define: { 'import.meta': '{}' } };
+    } else {
+        plugins.push(iifeWrap());
+        if (name === 'htmx') plugins.push(stripHtmxEval());
+    }
+    if (name === 'bootstrap') {
+        rolldownOptions.preserveEntrySignatures = 'strict';
+        config.css = {
             preprocessorOptions: {
                 scss: {
-                    // TODO: revisit when Bootstrap 6 removes legacy Sass APIs
-                    // These are triggered by Bootstrap 5 source, not our custom SCSS
+                    // Bootstrap 5 uses legacy Sass APIs. Revisit with Bootstrap 6.
                     silenceDeprecations: ['import', 'color-functions', 'global-builtin', 'if-function'],
                 },
             },
-        },
-    },
-    react: {
-        plugins: [
-            react(), // Enable JSX support specifically for this bundle
-            tailwindcss(),
-        ],
-        build: {
-            outDir: 'wwwroot/lib/react',
-            rolldownOptions: {
-                input: {
-                    // This outputs reactBundle.[hash].js and reactBundle.[hash].css
-                    reactBundle: resolve(import.meta.dirname, 'buildwww/lib/react/reactBundle.tsx'),
-                },
-                output: {
-                    // React is a single JS entry, so native IIFE output is valid here.
-                    // Mixed-entry builds above use iifeWrap() instead.
-                    format: 'iife',
-                    name: 'DrnReactMicroFrontend',
-                },
-                // IIFE format does not support import.meta; React/ReactDOM internals may
-                // reference it for environment detection. Vite resolves these at build time,
-                // so the residual import.meta in IIFE output is inert. Suppress the warning.
-                transform: {
-                    define: { 'import.meta': '{}' },
-                },
-            },
-        },
-    },
-};
+        };
+    }
+    return config;
+}
 
-// Select build based on environment variable
-const buildType = process.env.BUILD_TYPE || 'app';
+// Reproduce production chunks without compressing or deleting them.
+export function coverageBuilds(): UserConfig[] {
+    return targets.map((target) => configFor(target, false));
+}
 
-// Merge shared config with build-specific config
-export default defineConfig(mergeConfig(sharedConfig, builds[buildType] ?? {}));
+function selectTargets(type: string) {
+    if (type === 'all') return targets;
+    if (type === 'behaviors') return behaviors;
+    return targets.filter((target) => target.name === type);
+}
+
+export function cliConfig(type: string): UserConfig {
+    const [primary, ...remaining] = selectTargets(type);
+    if (!primary) throw new Error(`Unknown Vite BUILD_TYPE: ${type}`);
+    const first = configFor(primary, true);
+    if (!remaining.length) return first;
+
+    // Keep Vite's CLI lock for the group. Each target owns its output and its plugin instances.
+    const group: Plugin = {
+        name: 'build-targets',
+        async buildApp(builder) {
+            const client = builder.environments.client;
+            if (!client || client.config.build.outDir !== first.build?.outDir || client.config.build.watch)
+                throw new Error('Use a single Vite target for output overrides or watch mode');
+            await builder.build(client);
+            const { root, base, cacheDir, logLevel = 'info', mode, build: options } = client.config;
+            const { write, emptyOutDir, target, sourcemap, minify, assetsDir, assetsInlineLimit } = options;
+            const shared = { write, emptyOutDir, target, sourcemap, minify, assetsDir, assetsInlineLimit };
+            for (const entry of remaining) {
+                const config = configFor(entry, true);
+                await build({
+                    ...config,
+                    configFile: false,
+                    root,
+                    base,
+                    cacheDir,
+                    logLevel,
+                    mode,
+                    build: { ...config.build, ...shared },
+                });
+            }
+        },
+    };
+    return { ...first, plugins: [first.plugins, group] };
+}
+
+export default defineConfig(cliConfig(process.env.BUILD_TYPE || 'app'));

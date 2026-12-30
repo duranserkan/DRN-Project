@@ -55,6 +55,11 @@ test('classic scripts have independent bindings and run in strict mode', async (
     assert.equal(globals.increment(), 1);
 });
 
+test('classic scripts reject ESM edges that cannot run inside a function', async () => {
+    for (const source of ['export const value = 1;', 'import "https://example.invalid/shared.js";'])
+        await assert.rejects(buildScript('fixture.js', iifeWrap(), source), /must be self-contained/);
+});
+
 test('the bundled htmx package contains no direct eval', async () => {
     const entry = fileURLToPath(import.meta.resolve('htmx.org'));
     const code = await buildScript(entry, stripHtmxEval());
