@@ -173,7 +173,7 @@ public static class JpegValidator
         return marker != StuffedMarker;
     }
 
-    private static bool TryReadSegment(ReadOnlySpan<byte> imageData, ref int index, out ReadOnlySpan<byte> segment)
+    private static bool TryReadSegment(ReadOnlySpan<byte> imageData, scoped ref int index, out ReadOnlySpan<byte> segment)
     {
         segment = default;
         if (imageData.Length - index < 2)
