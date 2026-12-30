@@ -265,9 +265,15 @@ public partial class AuthenticatorRecoveryTests
         time.Advance(TimeSpan.FromMinutes(elapsedMinutes));
         await BeginChallengeAsync(client, credentials);
         var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, path);
-        var incorrect = (code[0] == '0' ? "1" : "0") + code[1..];
-        for (var i = 0; i < wrongAttempts; i++)
-            ReplacementKey().IsMatch(await RedeemAsync(client, token, incorrect)).Should().BeFalse();
+        if (wrongAttempts > 0)
+        {
+            // A full-length multibyte input must count as one failed attempt.
+            var multibyte = new string('\u20AC', code.Length);
+            ReplacementKey().IsMatch(await RedeemAsync(client, token, multibyte)).Should().BeFalse();
+            var incorrect = string.Concat(code[0] == '0' ? "1" : "0", code.AsSpan(1));
+            for (var i = 1; i < wrongAttempts; i++)
+                ReplacementKey().IsMatch(await RedeemAsync(client, token, incorrect)).Should().BeFalse();
+        }
 
         async Task<string> RedeemWithCompetingChallengeAsync()
         {
@@ -472,8 +478,9 @@ public partial class AuthenticatorRecoveryTests
                 var error = (await issue.Should().ThrowAsync<OperationCanceledException>()).Which;
                 error.CancellationToken.Should().Be(abort.Token);
                 error.InnerException.Should().BeNull();
-                error.ToString().Contains(codes.Single(), StringComparison.Ordinal).Should().BeFalse();
-                error.ToString().Contains(email, StringComparison.Ordinal).Should().BeFalse();
+                var details = error.ToString();
+                details.Contains(codes.Single(), StringComparison.Ordinal).Should().BeFalse();
+                details.Contains(email, StringComparison.Ordinal).Should().BeFalse();
             }
             else
                 (await recovery.IssueAsync(email, proof)).Should().Be(AuthenticatorRecoveryStatus.Unavailable);

@@ -7,7 +7,7 @@ namespace DRN.Framework.Hosting.Identity;
 
 internal readonly record struct FactorAudit(EventId Id, string Outcome, string Reason, LogLevel Level);
 
-internal enum FactorChange { Enroll, Verify, ReplaceRecoveryCodes, Remove, ResetSetup }
+internal enum FactorChange { Enroll, Verify, ReplaceRecoveryCodes, Remove, ResetSetup, VerifyAdministrator }
 internal enum FactorChangeStatus { Rejected, Unavailable, WriteFailed, ReplacementFailed, Applied }
 
 internal sealed class FactorChangeResult(FactorChangeStatus status)
@@ -114,6 +114,8 @@ internal static class IdentityFactorProof
         else if (await VerifyProofAsync(manager, user, proof) is { } failure)
             return failure;
 
+        // Only the management API needs the remaining recovery-code count after verification.
+        if (change == FactorChange.VerifyAdministrator) return new(FactorChangeStatus.Applied);
         return await ApplyChangeAsync(manager.UserManager, user, change, remove);
     }
 

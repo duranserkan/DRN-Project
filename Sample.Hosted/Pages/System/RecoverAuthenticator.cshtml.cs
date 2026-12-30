@@ -10,7 +10,7 @@ namespace Sample.Hosted.Pages.System;
 [Authorize(Roles = UserRoles.SystemAdmin)]
 [IdentityRequest]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public class RecoverAuthenticatorModel(AuthenticatorRecovery<SampleUser> recovery) : PageModel
+public class RecoverAuthenticatorModel : PageModel
 {
     [BindProperty, FromForm, Required, IdentityEmailAddress, StringLength(IdentityApiHelper.MaxEmailLength), Personal]
     public string Email { get; set; } = string.Empty;
@@ -20,7 +20,7 @@ public class RecoverAuthenticatorModel(AuthenticatorRecovery<SampleUser> recover
 
     public bool Sent { get; private set; }
 
-    public async Task<IActionResult> OnPostAsync()
+    public async Task<IActionResult> OnPostAsync([FromServices] AuthenticatorRecovery<SampleUser> recovery)
     {
         if (!ModelState.IsValid) return Page();
         var status = await recovery.IssueAsync(Email, TwoFactorCode);

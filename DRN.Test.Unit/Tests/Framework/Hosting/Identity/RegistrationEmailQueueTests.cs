@@ -30,7 +30,8 @@ public class RegistrationEmailQueueTests
     public async Task Factor_Notices_Should_Require_The_Configured_Tenant_Without_Coalescing_Changes()
     {
         var queue = new RegistrationEmailQueue(Options.Create(new IdentityConfirmationOptions { ResendTenantRouteParameter = "tenant" }));
-        await using var provider = new ServiceCollection().AddSingleton(queue).BuildServiceProvider();
+        var normalizer = Substitute.For<ILookupNormalizer>();
+        await using var provider = new ServiceCollection().AddSingleton(queue).AddSingleton(normalizer).BuildServiceProvider();
         var http = new DefaultHttpContext { RequestServices = provider };
         var log = Substitute.For<IScopedLog>();
         http.Features.Set(log);
@@ -46,6 +47,7 @@ public class RegistrationEmailQueueTests
         Notify();
         Notify();
         queue.Requests.AvailableSlots.Should().Be(capacity - 2);
+        normalizer.DidNotReceive().NormalizeEmail(Arg.Any<string>());
     }
 
     [Fact]

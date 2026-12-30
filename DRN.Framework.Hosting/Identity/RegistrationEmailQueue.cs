@@ -15,7 +15,7 @@ namespace DRN.Framework.Hosting.Identity;
 
 // Traversing Type exposes assembly paths and can exhaust the capture budget before the account ID.
 internal sealed record RegistrationEmailKey([property: IgnoreLog] Type UserType, HostString Host, string? PathBase, string? Tenant,
-    [property: Personal] string NormalizedEmail, bool IsRecovery, [property: IgnoreLog] string? StoreUserId = null)
+    [property: Personal] string? NormalizedEmail, bool IsRecovery, [property: IgnoreLog] string? StoreUserId = null)
 {
     // Custom stores can use an email address as the lookup key.
     public string? ChangeUserId => string.IsNullOrWhiteSpace(StoreUserId) || StoreUserId.Contains('@') ? null : StoreUserId;
@@ -177,18 +177,17 @@ internal sealed class RegistrationEmailQueue
                 return;
             }
             var queue = context.RequestServices.GetRequiredService<RegistrationEmailQueue>();
-            var key = queue.CreateKey(typeof(TUser), context, confirmedEmail, false, userId, null);
-            if (queue.IsMissingTenant(key.Tenant))
+            var origin = context.Request;
+            var tenant = queue._tenantRouteParameter == null ? null : queue.GetTenant(origin);
+            if (queue.IsMissingTenant(tenant))
             {
                 LogAdmission(context, "MissingTenant");
                 return;
             }
-            var notice = new FactorNotice(context.Request, confirmedEmail, key, subject)
-            {
-                Diagnostics = new(GetOriginCorrelationId(context), key.ChangeUserId)
-            };
             // Each committed change needs its own notice, independent of public resend limits.
-            if (!queue.Requests.TryEnqueue(notice)) LogAdmission(context, "FactorNoticeQueueUnavailable", failed: true);
+            var input = new FactorNoticeInput(origin, confirmedEmail, userId, subject, tenant);
+            if (!queue.Requests.TryEnqueue(input, static data => data.Create<TUser>()))
+                LogAdmission(context, "FactorNoticeQueueUnavailable", failed: true);
         }
         catch (Exception)
         {
@@ -392,6 +391,7 @@ internal sealed class RegistrationEmailQueue
 
     private void Release(RegistrationEmailRequest request)
     {
+        if (request is FactorNotice) return;
         lock (_gate) RemovePending(request);
     }
 
@@ -401,6 +401,20 @@ internal sealed class RegistrationEmailQueue
             _pending.Remove(request.Key);
         if (!ReferenceEquals(request.Key, request.DeliveryKey) && ReferenceEquals(_pending.GetValueOrDefault(request.DeliveryKey), request))
             _pending.Remove(request.DeliveryKey);
+    }
+
+    private readonly record struct FactorNoticeInput(HttpRequest Origin, [property: Personal] string Email, string UserId,
+        string Subject, string? Tenant)
+    {
+        internal FactorNotice Create<TUser>() where TUser : class
+        {
+            // Notices never coalesce. Skip the route partition and mailbox normalization.
+            var key = new RegistrationEmailKey(typeof(TUser), Origin.Host, Origin.PathBase.Value, Tenant, null, false, UserId);
+            return new FactorNotice(Origin, Email, key, Subject)
+            {
+                Diagnostics = new(GetOriginCorrelationId(Origin.HttpContext), key.ChangeUserId)
+            };
+        }
     }
 
     private sealed class FactorNotice(HttpRequest origin, string email, RegistrationEmailKey key, string subject)

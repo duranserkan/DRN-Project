@@ -45,6 +45,30 @@ public partial class FactorManagementTests
     }
 
     [Theory]
+    [DataInline]
+    public async Task Recovery_Approval_Should_Recheck_The_Role_Without_Counting_Recovery_Codes(DrnTestContext context)
+    {
+        var services = await CreateServicesAsync(context);
+        using var scope = services.CreateScope();
+        var provider = scope.ServiceProvider;
+        var users = provider.GetRequiredService<UserManager<SampleUser>>();
+        var (actor, _, key) = await PageTestHelper.CreateMfaUserAsync(users);
+        var target = await PageTestHelper.CreateMfaUserAsync(users);
+        var controller = await CreateControllerAsync(provider, actor);
+        var identity = (ClaimsIdentity)controller.User.Identity!;
+        identity.AddClaim(new Claim(identity.RoleClaimType, UserRoles.SystemAdmin));
+        controller.User.IsInRole(UserRoles.SystemAdmin).Should().BeTrue();
+        (await users.IsInRoleAsync(actor, UserRoles.SystemAdmin)).Should().BeFalse();
+        var store = (InterruptibleStore)provider.GetRequiredService<IUserStore<SampleUser>>();
+        store.BeforeCountAsync = () => throw new InvalidOperationException("Approval must not count recovery codes.");
+
+        var proof = CurrentCode(services, key);
+        var recovery = provider.GetRequiredService<AuthenticatorRecovery<SampleUser>>();
+        (await recovery.IssueAsync(target.Credentials.EmailAddress, proof)).Should().Be(AuthenticatorRecoveryStatus.Rejected);
+        await AssertAuthenticatorProofSpentAsync(services, actor.Id, proof);
+    }
+
+    [Theory]
     [DataInline(false)]
     [DataInline(true)]
     public async Task Retrying_Store_Should_Retry_Transaction_Setup_And_Never_Repeat_A_Committed_Decision(
@@ -91,9 +115,14 @@ public partial class FactorManagementTests
         cookies.Any(cookie => cookie.Name.Value == challenge && cookie.Value.Length == 0).Should().Be(!loseAcknowledgement);
         if (loseAcknowledgement) log.EventReason.Should().Be("verification_unavailable");
 
-        using var verify = app.Services.CreateScope();
+        await AssertAuthenticatorProofSpentAsync(app.Services, user.Id, proof);
+    }
+
+    private static async Task AssertAuthenticatorProofSpentAsync(IServiceProvider services, string userId, string proof)
+    {
+        using var verify = services.CreateScope();
         var users = verify.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
-        var account = (await users.FindByIdAsync(user.Id))!;
+        var account = (await users.FindByIdAsync(userId))!;
         account.AccessFailedCount.Should().Be(0);
         (await users.GetAuthenticationTokenAsync(account, AuthenticatorReplay.Provider, AuthenticatorReplay.Name)).Should().NotBeNullOrEmpty();
         (await users.VerifyTwoFactorTokenAsync(account, users.Options.Tokens.AuthenticatorTokenProvider, proof)).Should().BeFalse();

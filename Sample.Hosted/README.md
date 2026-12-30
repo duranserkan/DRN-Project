@@ -88,9 +88,12 @@ Wait for the authenticator to display a new code after enrollment or sign-in. Ea
 2. Log in with your password. At **Two-factor verification**, open **Replace your authenticator** and enter the single-use code sent to your mailbox. Never share it. Scan the new QR code and enter six digits from your new app, optionally separated by one space or hyphen.
 3. Wait for the next code, log in again and choose **Replace recovery codes**. Successful replacement ends existing sessions and invalidates the old key and saved codes.
 
-Finish within ten minutes of approval and five minutes of starting the sign-in challenge. Five failed recovery attempts exhaust the approval. Until replacement succeeds, the old factor stays active. If a failed replacement returns you to sign-in, **Remember me** is cleared. If a wrong authenticator code locks your account, the challenge ends. Wait for the lockout to expire before requesting a new approval.
+Finish within ten minutes of approval and five minutes of starting the challenge. Five failed attempts exhaust the approval. Your old authenticator works until replacement succeeds. The QR code and setup key appear only once.
 
-If the replacement fails to save and the form stays open, retry with a code from the new authenticator. The QR code and setup key appear only once. If the page cannot confirm the outcome, log in again and ask your administrator for a new email code if you still need a replacement.
+- If saving fails with the form open, retry with a code from your new app.
+- If the result is uncertain, log in again. Ask for a new email code if needed.
+- Returning to sign-in after failure clears **Remember me**.
+- Lockout ends the challenge. Wait for it to expire before requesting approval.
 
 Sample sends email notices for authenticator changes and recovery-code replacement. See [delivery and audit requirements](../DRN.Framework.Hosting/README.md#administrator-assisted-recovery).
 

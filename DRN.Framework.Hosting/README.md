@@ -688,19 +688,27 @@ Saved recovery codes allow one sign-in each. Password reset leaves MFA in place.
 
 `AddDrnIdentity<TUser>()` registers `AuthenticatorRecovery<TUser>`. To enable it, set `DrnIdentityOptions.AuthenticatorRecoveryRole` to a dedicated administrator role. Use the [protected EF store with roles](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.EntityFramework/README.md#protected-identity-stores-adddrnentityframeworkstores) or an equivalent scoped store implementing `IUserRoleStore<TUser>`, `IIdentityAttemptStore<TUser>` and `IStagedIdentityStore<TUser>`. Without role support, approval returns `Unavailable` before consuming the administrator's code.
 
-Share Data Protection keys across instances and configure `Microsoft.AspNetCore.Identity.UI.Services.IEmailSender`. The built-in SMTP transport supports this interface. A custom generic `IEmailSender<TUser>` alone cannot send these messages.
+Share Data Protection keys across instances. For recovery or `NotifyFactorChanges`, `AddDrnIdentity` and `AddDrnIdentityApiEndpoints` require `Microsoft.AspNetCore.Identity.UI.Services.IEmailSender` at startup. Built-in SMTP qualifies. The no-op sender and `IEmailSender<TUser>` alone do not.
 
-1. Verify the requester’s identity independently. On an administrator-only page, call `IssueAsync(email, twoFactorCode)`. The administrator needs completed MFA, current role membership and an unused authenticator code. They cannot approve themselves. Only the target’s confirmed mailbox receives the code.
-2. On the password sign-in challenge, call `RedeemAsync(code)`. Both `RedeemAsync` and `ReplaceAsync` reject challenges from external sign-ins. Show the new QR code and manual key once. Keep the returned ticket in the verification form. Use antiforgery-protected POSTs, `[IdentityRequest]` and no-store responses throughout. Keep credentials out of URLs and logs.
-3. Call `ReplaceAsync(ticket, twoFactorCode)` with six digits from the new authenticator. One space or hyphen is optional. If `LockedOut` is true, the challenge has ended. Show the lockout page. Otherwise, retry a rejected proof only if a ticket is returned. Success replaces the key, spends the proof in all formats, invalidates saved codes, rotates the security stamp and ends the challenge. The user must sign in again and generate new recovery codes.
+Use antiforgery-protected POSTs, `[IdentityRequest]` and no-store responses throughout. Keep credentials out of URLs and logs. Never replay submissions automatically.
 
-If `ReplaceAsync` returns `Unavailable` with a `Ticket`, the verified replacement rolled back. Render a no-store HTTP 503 response with the returned ticket and a blank code field. The QR code and key appear only once. Without a returned ticket, ask the user to sign in again and request another approval if needed. Never replay a submission automatically.
+1. Verify the requester's identity independently. Restrict `IssueAsync(email, twoFactorCode)` to a different administrator with completed MFA, current role membership and an unused authenticator code. Only the target's confirmed address receives the email code.
+2. Call `RedeemAsync(code)` during a password challenge. Redemption and replacement reject external sign-ins. Show the QR code and manual key once. Keep the `Ticket` in the form.
+3. Pass six digits from the new app (one optional space or hyphen) to `ReplaceAsync(ticket, twoFactorCode)`.
+
+| Replacement result | Action |
+|---|---|
+| `LockedOut` is true | The challenge ended. Show the lockout page. |
+| `Rejected` without lockout | Retry only with a returned `Ticket`. |
+| `Unavailable` with `Ticket` | Save rolled back. Return HTTP 503 with the ticket and a blank code field. |
+| `Unavailable` without `Ticket` | Sign in again. Request another approval if needed. |
+| `Replaced` | DRN replaces the key, spends the proof in all formats, invalidates saved codes, rotates the security stamp and ends the challenge. Sign in again and generate new recovery codes. |
 
 The old factor stays active until replacement commits. A grant expires after ten minutes, five failed attempts across both steps, a security stamp change or a new approval. An incorrect email code or ticket counts against the grant alone. With a valid ticket, an incorrect replacement authenticator code counts against both the grant and the account's lockout limit. A grant never extends the five-minute browser challenge. If delivery fails, check the audit and issue a new approval. Keep a second administrator available.
 
-Recovery sends a security notice after replacement. Set `NotifyFactorChanges = true` for notices after ordinary enrollment, removal and recovery-code replacement too. These notices use the bounded [mail queue](#queued-email). Monitor address lookup, queue and transport failures. A missed notice cannot undo a committed change. See the [Sample approval page](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/System/RecoverAuthenticator.cshtml.cs) and [challenge handlers](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/LoginWith2Fa.cshtml.cs).
+Recovery queues a security notice after replacement. Set `NotifyFactorChanges = true` for enrollment, removal and recovery-code replacement too. The bounded [mail queue](#queued-email) keeps notices separate even during resend cooldown. Supply any configured tenant route value. Monitor address lookup, queue and delivery failures. Missed notices cannot undo changes.
 
-When either feature is enabled, both `AddDrnIdentity` and `AddDrnIdentityApiEndpoints` check for a non-generic email sender at startup. DRN rejects the built-in no-op sender. Factor notices require the configured tenant route value and queue separately for each committed change, even during a resend cooldown.
+See the [Sample approval page](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/System/RecoverAuthenticator.cshtml.cs) and [challenge handlers](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/LoginWith2Fa.cshtml.cs).
 
 #### Queued email
 

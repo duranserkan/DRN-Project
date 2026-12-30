@@ -34,6 +34,9 @@ public sealed class AuthenticatorRecovery<TUser>(SignInManager<TUser> manager, A
 {
     private const int CredentialLength = 32;
     private const int LifetimeMinutes = 10;
+    private static readonly string ApprovalReminder = $" under Replace your authenticator within {LifetimeMinutes} minutes. Never share this code. " +
+                                                      "If you did not request this, contact your administrator immediately.";
+
     private UserManager<TUser> Users => manager.UserManager;
     private HttpContext Http => manager.Context;
 
@@ -47,7 +50,7 @@ public sealed class AuthenticatorRecovery<TUser>(SignInManager<TUser> manager, A
     {
         public required DateTimeOffset Issued { get; init; }
         [Sensitive] public required string SecurityStamp { get; init; }
-        [Sensitive] public required byte[] CredentialHash { get; set; }
+        [Sensitive] public required byte[] CredentialHash { get; init; }
         [Sensitive] public string? ReplacementKey { get; set; }
         public int AttemptsLeft { get; set; } = 5;
     }
@@ -72,15 +75,17 @@ public sealed class AuthenticatorRecovery<TUser>(SignInManager<TUser> manager, A
                 "verified", "recovery_administrator_verified", LogLevel.Warning, Http);
             auditId = null;
             var target = await Users.FindByEmailAsync(email);
-            auditId = target == null ? null : await Users.GetUserIdAsync(target);
-            if (target == null || auditId == actor.Id)
+            if (target == null) return Audit(null, AuthenticatorRecoveryStatus.Rejected, "recovery_target_denied");
+            auditId = await Users.GetUserIdAsync(target);
+            if (auditId == actor.Id)
                 return Audit(auditId, AuthenticatorRecoveryStatus.Rejected, "recovery_target_denied");
 
             var sender = Http.RequestServices.GetRequiredService<IEmailSender>();
             if (sender is NoOpEmailSender)
                 return Audit(auditId, AuthenticatorRecoveryStatus.Unavailable, "recovery_delivery_unavailable");
             var code = RandomNumberGenerator.GetHexString(CredentialLength);
-            var address = await AttemptStore().ExecuteAttemptAsync(target, () => IssueGrantAsync(target, code), Http.RequestAborted);
+            var recipient = new VerifiedAccount(target, auditId);
+            var address = await AttemptStore().ExecuteAttemptAsync(target, () => IssueGrantAsync(recipient, code), Http.RequestAborted);
             if (address == null)
                 return Audit(auditId, AuthenticatorRecoveryStatus.Rejected, "recovery_target_denied");
 
@@ -106,11 +111,12 @@ public sealed class AuthenticatorRecovery<TUser>(SignInManager<TUser> manager, A
 
     internal static Task SendApprovalAsync(IEmailSender sender, string address, string code)
     {
+        const string subject = "Replace your authenticator";
         const string prefix = "An administrator approved an authenticator replacement. Sign in with your password and enter ";
-        var suffix = $" under Replace your authenticator within {LifetimeMinutes} minutes. Never share this code. " +
-                     "If you did not request this, contact your administrator immediately.";
-        return sender.SendIdentityMessageAsync(address, "Replace your authenticator",
-            $"{prefix}<code>{code}</code>{suffix}", prefix + code + suffix);
+        var html = $"{prefix}<code>{code}</code>{ApprovalReminder}";
+        return sender is SmtpEmailSender smtp
+            ? smtp.SendMultipartAsync(address, subject, html, prefix + code + ApprovalReminder)
+            : sender.SendEmailAsync(address, subject, html);
     }
 
     private async Task<FactorChangeStatus> VerifyAdministratorAsync(TUser actor, string code)
@@ -121,14 +127,15 @@ public sealed class AuthenticatorRecovery<TUser>(SignInManager<TUser> manager, A
             return FactorChangeStatus.Rejected;
         if (!Users.SupportsUserRole) return FactorChangeStatus.Unavailable;
 
-        var proof = await IdentityFactorProof.ApplyAsync(Http, manager, actor, code, FactorChange.Verify);
+        var proof = await IdentityFactorProof.ApplyAsync(Http, manager, actor, code, FactorChange.VerifyAdministrator);
         if (proof.Status != FactorChangeStatus.Applied) return proof.Status;
         // A demotion need not rotate the stamp. Check the stored role after fresh proof.
         return await Users.IsInRoleAsync(actor, role) ? FactorChangeStatus.Applied : FactorChangeStatus.Rejected;
     }
 
-    private async Task<string?> IssueGrantAsync(TUser target, string code)
+    private async Task<string?> IssueGrantAsync(VerifiedAccount recipient, string code)
     {
+        var target = recipient.User;
         var email = await Users.GetEmailAsync(target);
         if (!IdentityApiHelper.IsValidEmail(email) || !await IsEligibleAsync(target)) return null;
 
@@ -136,9 +143,10 @@ public sealed class AuthenticatorRecovery<TUser>(SignInManager<TUser> manager, A
         {
             Issued = clock.GetUtcNow(),
             SecurityStamp = await Users.GetSecurityStampAsync(target),
-            CredentialHash = Hash(code)
+            CredentialHash = new byte[SHA256.HashSizeInBytes]
         };
-        await SaveAsync(target, grant);
+        HashCredential(code, grant.CredentialHash);
+        await SaveAsync(target, grant, CreateProtector(recipient.Id));
         return email;
     }
 
@@ -156,8 +164,8 @@ public sealed class AuthenticatorRecovery<TUser>(SignInManager<TUser> manager, A
         try
         {
             account = await PendingAccountAsync();
-            if (account is { User: var user })
-                result = await AttemptStore().ExecuteAttemptAsync(user, () => VerifyAsync(user, credential, proof), Http.RequestAborted);
+            if (account is { } pending)
+                result = await AttemptStore().ExecuteAttemptAsync(pending.User, () => VerifyAsync(pending, credential, proof), Http.RequestAborted);
             else result = new(AuthenticatorRecoveryStatus.Rejected);
         }
         catch (ReplacementWriteException)
@@ -228,24 +236,32 @@ public sealed class AuthenticatorRecovery<TUser>(SignInManager<TUser> manager, A
         return store;
     }
 
-    private async Task<AuthenticatorRecoveryResult> VerifyAsync(TUser user, string credential, string? proof)
+    private async Task<AuthenticatorRecoveryResult> VerifyAsync(VerifiedAccount account, string credential, string? proof)
     {
+        var user = account.User;
         var now = clock.GetUtcNow();
-        var grant = await ReadGrantAsync(user, now);
-        if (grant == null) return new(AuthenticatorRecoveryStatus.Rejected);
+        if (!await IsEligibleAsync(user)) return new(AuthenticatorRecoveryStatus.Rejected);
+        var value = await Users.GetAuthenticationTokenAsync(user, IdentityFactorTokens.Provider, IdentityFactorTokens.Recovery);
+        if (value == null) return new(AuthenticatorRecoveryStatus.Rejected);
+        var protector = CreateProtector(account.Id);
+        var grant = JsonSerializer.Deserialize<Grant>(protector.Unprotect(value));
+        if (grant == null || grant.AttemptsLeft <= 0 || now < grant.Issued || now >= grant.Issued.AddMinutes(LifetimeMinutes) ||
+            grant.SecurityStamp != await Users.GetSecurityStampAsync(user))
+            return new(AuthenticatorRecoveryStatus.Rejected);
+
         var activating = proof != null;
         if (activating != (grant.ReplacementKey != null))
             return new(AuthenticatorRecoveryStatus.Rejected);
 
-        if (credential is not { Length: CredentialLength } || !CryptographicOperations.FixedTimeEquals(Hash(credential), grant.CredentialHash))
-            return await RejectAsync(user, grant);
+        if (!MatchesCredential(credential, grant.CredentialHash))
+            return await RejectAsync(user, grant, protector);
 
         if (grant.ReplacementKey == null)
         {
             var ticket = RandomNumberGenerator.GetHexString(CredentialLength);
-            grant.CredentialHash = Hash(ticket);
+            HashCredential(ticket, grant.CredentialHash);
             grant.ReplacementKey = Users.GenerateNewAuthenticatorKey();
-            await SaveAsync(user, grant);
+            await SaveAsync(user, grant, protector);
             return new(AuthenticatorRecoveryStatus.Ready)
             {
                 SharedKey = grant.ReplacementKey, Ticket = ticket,
@@ -259,7 +275,7 @@ public sealed class AuthenticatorRecovery<TUser>(SignInManager<TUser> manager, A
         if (marker == null)
         {
             var lockedOut = await IdentityFactorProof.RecordFailureAsync(Users, user);
-            return await RejectAsync(user, grant, credential, lockedOut);
+            return await RejectAsync(user, grant, protector, credential, lockedOut);
         }
         try
         {
@@ -271,17 +287,6 @@ public sealed class AuthenticatorRecovery<TUser>(SignInManager<TUser> manager, A
             throw new ReplacementWriteException(ex);
         }
         return new(AuthenticatorRecoveryStatus.Replaced);
-    }
-
-    private async Task<Grant?> ReadGrantAsync(TUser user, DateTimeOffset now)
-    {
-        if (!await IsEligibleAsync(user)) return null;
-        var value = await Users.GetAuthenticationTokenAsync(user, IdentityFactorTokens.Provider, IdentityFactorTokens.Recovery);
-        if (value == null) return null;
-        var grant = JsonSerializer.Deserialize<Grant>((await ProtectorAsync(user)).Unprotect(value));
-        if (grant == null || grant.AttemptsLeft <= 0 || now < grant.Issued || now >= grant.Issued.AddMinutes(LifetimeMinutes))
-            return null;
-        return grant.SecurityStamp == await Users.GetSecurityStampAsync(user) ? grant : null;
     }
 
     private async Task ActivateAsync(TUser user, string key, string marker)
@@ -299,12 +304,13 @@ public sealed class AuthenticatorRecovery<TUser>(SignInManager<TUser> manager, A
         RequireSuccess(await Users.ResetAccessFailedCountAsync(user));
     }
 
-    private async Task<AuthenticatorRecoveryResult> RejectAsync(TUser user, Grant grant, string? retryTicket = null, bool lockedOut = false)
+    private async Task<AuthenticatorRecoveryResult> RejectAsync(TUser user, Grant grant, IDataProtector protector,
+        string? retryTicket = null, bool lockedOut = false)
     {
         if (--grant.AttemptsLeft == 0)
             RequireSuccess(await Users.RemoveAuthenticationTokenAsync(user, IdentityFactorTokens.Provider, IdentityFactorTokens.Recovery));
         else
-            await SaveAsync(user, grant);
+            await SaveAsync(user, grant, protector);
         return new(AuthenticatorRecoveryStatus.Rejected)
         {
             LockedOut = lockedOut,
@@ -312,16 +318,43 @@ public sealed class AuthenticatorRecovery<TUser>(SignInManager<TUser> manager, A
         };
     }
 
-    private async Task SaveAsync(TUser user, Grant grant)
+    private async Task SaveAsync(TUser user, Grant grant, IDataProtector protector)
     {
-        var value = (await ProtectorAsync(user)).Protect(JsonSerializer.Serialize(grant));
+        var value = protector.Protect(JsonSerializer.Serialize(grant));
         RequireSuccess(await Users.SetAuthenticationTokenAsync(user, IdentityFactorTokens.Provider, IdentityFactorTokens.Recovery, value));
     }
 
-    private async Task<IDataProtector> ProtectorAsync(TUser user) =>
-        protection.CreateProtector("DRN.Identity.AuthenticatorRecovery.v1", typeof(TUser).FullName!, await Users.GetUserIdAsync(user));
+    private IDataProtector CreateProtector(string userId) =>
+        protection.CreateProtector("DRN.Identity.AuthenticatorRecovery.v1", typeof(TUser).FullName!, userId);
 
-    private static byte[] Hash(string credential) => SHA256.HashData(Encoding.UTF8.GetBytes(credential));
+    private static bool MatchesCredential(string credential, ReadOnlySpan<byte> expected)
+    {
+        if (credential is not { Length: CredentialLength }) return false;
+        Span<byte> actual = stackalloc byte[SHA256.HashSizeInBytes];
+        try
+        {
+            HashCredential(credential, actual);
+            return CryptographicOperations.FixedTimeEquals(actual, expected);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(actual);
+        }
+    }
+
+    private static void HashCredential(string credential, Span<byte> destination)
+    {
+        Span<byte> bytes = stackalloc byte[Encoding.UTF8.GetMaxByteCount(CredentialLength)];
+        try
+        {
+            var written = Encoding.UTF8.GetBytes(credential, bytes);
+            SHA256.HashData(bytes[..written], destination);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+        }
+    }
 
     private static void RequireSuccess(IdentityResult result)
     {

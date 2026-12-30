@@ -58,10 +58,9 @@ internal sealed class IdentityMessageSender<TUser>(IEmailSender transport, IOpti
                 <p style="margin:24px 0 0;padding-top:16px;border-top:1px solid #dee2e6;color:#495057;font-size:14px">{notice}</p>
             </div>
             """;
-        var text = $"{action}\n\n{instructions}\n\n";
-        if (code != null) text += $"{code}\n\n";
-        if (url != null) text += $"{url}\n\n";
-        return transport.SendIdentityMessageAsync(email, subject, html, text + notice);
+        if (transport is not SmtpEmailSender smtp) return transport.SendEmailAsync(email, subject, html);
+        var text = $"{action}\n\n{instructions}\n\n{code ?? url}\n\n{notice}";
+        return smtp.SendMultipartAsync(email, subject, html, text);
     }
 
     internal Task NotifyChangeAsync(string email)
