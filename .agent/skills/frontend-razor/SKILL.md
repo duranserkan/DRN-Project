@@ -1,7 +1,7 @@
 ---
 name: frontend-razor
 description: "Configure Razor Pages layouts, HTMX shells, page scripts, sidebar/tab navigation collections, and request-safe route/policy accessors."
-last-updated: 2026-12-30
+last-updated: 2027-01-01
 difficulty: intermediate
 ---
 
@@ -15,7 +15,7 @@ In Bootstrap 5 forms, default to `.form-floating` for supported fields. Put the 
 
 Follow [UI accessibility rules](../basic-code-review/SKILL.md#ui-accessibility) for all controls.
 
-Apply the [frontend synchronization check](../../workflows/load-skills-frontend.md#keep-browser-checks-in-sync). Trace changes to `@page`, routing conventions and PageModel permissions through endpoint metadata, including area and alternate routes. Exercise shared partials and Tag Helpers in a consuming view. Raw Razor text and hand-built HTML cannot verify their output. For ModelState errors, submit the form, check the generated error association, then correct the field and check that the hint survives.
+Apply the [frontend synchronization check](../../workflows/load-skills-frontend.md#keep-browser-checks-in-sync). Use [server integration tests](../test-integration/SKILL.md#server-rendered-pages) for `@page`, PageModel permissions, handlers, ModelState and rendered Tag Helpers. Use the profile's ASP.NET Core test client. Exercise partials in a consuming view. Raw Razor text and hand-built HTML cannot verify their output. In the browser, correct the field and check that its error clears and the accessible hint survives.
 
 ## Shared UI Patterns
 

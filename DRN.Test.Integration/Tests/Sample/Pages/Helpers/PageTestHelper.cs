@@ -62,12 +62,8 @@ internal static partial class PageTestHelper
     internal static XElement ReadConfirmationForm(string html)
     {
         // The standalone Razor shell is HTML. Only the form fragment is XML-compatible.
-        const string endTag = "</form>";
-        var start = html.IndexOf("<form ", StringComparison.Ordinal);
-        var end = html.IndexOf(endTag, StringComparison.Ordinal);
-        start.Should().BeGreaterThanOrEqualTo(0);
-        end.Should().BeGreaterThan(start);
-        return XElement.Parse(html[start..(end + endTag.Length)]);
+        var form = RazorPageForm.ReadForm(html, "name=\"code\"");
+        return XElement.Parse($"<form{form.Attributes}>{form.Body}</form>");
     }
 
     internal static string ReadLink(string html, string label) => WebUtility.HtmlDecode(
@@ -76,11 +72,41 @@ internal static partial class PageTestHelper
     [GeneratedRegex("""<a\b[^>]*\bhref="(?<href>[^"]+)"[^>]*>(?<label>[^<]+)</a>""", RegexOptions.None, 1000)]
     private static partial Regex PageLink();
 
-    [GeneratedRegex("""<form\b(?<attributes>[^>]*)>(?<body>.*?)</form>""", RegexOptions.Singleline, 1000)]
-    private static partial Regex PageForm();
+    // The shared layout also renders live notification outputs with IDs.
+    [GeneratedRegex("""<output class="[^"]*">(?<receipt>[^<]+)</output>""", RegexOptions.None, 1000)]
+    private static partial Regex Receipt();
 
-    internal static Match ReadPageForm(string html, string marker) =>
-        PageForm().Matches(html).Single(match => match.Groups["body"].ValueSpan.Contains(marker, StringComparison.Ordinal));
+    internal static string ReadReceipt(string html) =>
+        WebUtility.HtmlDecode(Receipt().Matches(html).Single().Groups["receipt"].Value);
+
+    [GeneratedRegex("""<h1\b[^>]*>.*?</h1>""", RegexOptions.Singleline, 1000)]
+    private static partial Regex Heading();
+
+    internal static void AssertPageHeading(string html, string expected)
+    {
+        var heading = Heading().Matches(html).Single().Value;
+        (XElement.Parse(heading).Value.Trim() == expected).Should().BeTrue("expected the heading {0}", expected);
+    }
+
+    [GeneratedRegex("""<input\b[^>]*\btype="email"[^>]*>""", RegexOptions.None, 1000)]
+    private static partial Regex EmailInput();
+
+    [GeneratedRegex("""<span\b[^>]*\bid="email-error"[^>]*>""", RegexOptions.None, 1000)]
+    private static partial Regex EmailError();
+
+    internal static RazorPageForm ReadEmailForm(string html, string name, string autocomplete = "email")
+    {
+        var form = RazorPageForm.ReadForm(html, $"name=\"{name}\"");
+        var input = EmailInput().Matches(form.Body).Single().Value;
+        input.Contains($"name=\"{name}\"", StringComparison.Ordinal).Should().BeTrue();
+        input.Contains($"autocomplete=\"{autocomplete}\"", StringComparison.Ordinal).Should().BeTrue();
+        input.Contains("aria-describedby=\"email-error\"", StringComparison.Ordinal).Should().BeTrue();
+        input.Contains("aria-invalid=\"false\"", StringComparison.Ordinal).Should().BeTrue();
+        var error = EmailError().Matches(form.Body).Single().Value;
+        error.Contains($"data-valmsg-for=\"{name}\"", StringComparison.Ordinal).Should().BeTrue();
+        form.Body.Contains("<button type=\"submit\"", StringComparison.Ordinal).Should().BeTrue();
+        return form;
+    }
 
     internal readonly record struct EnrollmentForm(string Action, [property: Sensitive] string AntiforgeryToken)
     {
@@ -94,28 +120,24 @@ internal static partial class PageTestHelper
         html.Contains("Enter the setup key manually", StringComparison.Ordinal).Should().Be(showsSetupCode);
         html.Contains("name=\"QrCodeVerify.Code\"", StringComparison.Ordinal).Should().Be(showsSetupCode);
 
-        var form = ReadPageForm(html, showsSetupCode ? "Verify code" : "Show setup code");
+        var form = RazorPageForm.ReadForm(html, showsSetupCode ? "Verify code" : "Show setup code");
         var handler = showsSetupCode ? "Verify" : "Start";
-        var attributes = XElement.Parse($"<form{form.Groups["attributes"].Value}/>");
+        var attributes = XElement.Parse($"<form{form.Attributes}/>");
         var action = (string?)attributes.Attribute("action");
         string.Equals((string?)attributes.Attribute("method"), "post", StringComparison.OrdinalIgnoreCase).Should().BeTrue();
         string.Equals(action, $"{pagePath}?handler={handler}", StringComparison.Ordinal).Should().BeTrue(
             "the {0} action must preserve the enrollment route and path base", handler);
-        var body = form.Groups["body"].Value;
+        var body = form.Body;
         body.Contains("type=\"submit\"", StringComparison.Ordinal).Should().BeTrue();
         body.Contains("name=\"QrCodeVerify.Code\"", StringComparison.Ordinal).Should().Be(showsSetupCode);
-        return new(action!, ReadAntiforgeryToken(body));
+        return new(action!, RazorPageForm.ReadAntiforgeryToken(body));
     }
 
     internal static async Task<HttpResponseMessage> PostFormAsync(HttpClient client, string path, Dictionary<string, string> fields,
         string? antiforgeryToken = null)
     {
-        var values = new Dictionary<string, string>(fields)
-        {
-            ["__RequestVerificationToken"] = antiforgeryToken ?? await GetAntiforgeryTokenAsync(client, path)
-        };
-        using var form = new FormUrlEncodedContent(values);
-        return await client.PostAsync(path, form, TestContext.Current.CancellationToken);
+        antiforgeryToken ??= await GetAntiforgeryTokenAsync(client, path);
+        return await RazorPageForm.PostAsync(client, path, fields, antiforgeryToken, TestContext.Current.CancellationToken);
     }
 
     public static void AddStubEmailSender(IServiceCollection services, IEmailSender<SampleUser>? sender = null)
@@ -205,36 +227,9 @@ internal static partial class PageTestHelper
         client.DefaultRequestHeaders.Add(HeaderNames.Cookie, $"{cookie.Name}={cookie.Value}");
     }
 
-    public static async Task<string> GetAntiforgeryTokenAsync(HttpClient client, string pagePath)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get, pagePath);
-        if (pagePath.EndsWith(Get.Page.User.Login, StringComparison.Ordinal))
-            request.Headers.Add("Sec-Fetch-Site", "same-origin");
-        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
-        // Confirmation links and form bodies carry credentials.
-        response.IsSuccessStatusCode.Should().BeTrue(
-            "GET {0} must succeed before extracting an antiforgery token, but returned HTTP {1}",
-            response.RequestMessage?.RequestUri?.AbsolutePath, (int)response.StatusCode);
-        return ReadAntiforgeryToken(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-    }
-
-    public static string ReadAntiforgeryToken(string html)
-    {
-        const string tokenName = "__RequestVerificationToken";
-        var nameIndex = html.IndexOf($"name=\"{tokenName}\"", StringComparison.Ordinal);
-        nameIndex.Should().BeGreaterThanOrEqualTo(0);
-
-        const string valuePrefix = "value=\"";
-        var valueIndex = html.IndexOf(valuePrefix, nameIndex, StringComparison.Ordinal);
-        valueIndex.Should().BeGreaterThanOrEqualTo(0);
-        valueIndex += valuePrefix.Length;
-
-        var valueEndIndex = html.IndexOf('"', valueIndex);
-        valueEndIndex.Should().BeGreaterThan(valueIndex);
-
-        var token = html[valueIndex..valueEndIndex];
-        token.Should().NotBeNullOrWhiteSpace();
-
-        return token;
-    }
+    public static Task<string> GetAntiforgeryTokenAsync(HttpClient client, string pagePath) =>
+        RazorPageForm.GetAntiforgeryTokenAsync(client, pagePath,
+            pagePath.EndsWith(Get.Page.User.Login, StringComparison.Ordinal)
+                ? static headers => headers.Add("Sec-Fetch-Site", "same-origin")
+                : null, TestContext.Current.CancellationToken);
 }

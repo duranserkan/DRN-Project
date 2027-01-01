@@ -53,18 +53,26 @@ public class ConfirmationPageTests
             using var missingToken = new FormUrlEncodedContent(new Dictionary<string, string> { ["Email"] = email });
             using var rejected = await client.PostAsync(resendPath, missingToken, cancellationToken);
             rejected.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-            using var invalid = await PageTestHelper.PostFormAsync(client, resendPath, new() { ["Email"] = "invalid-address" });
+            var resend = PageTestHelper.ReadEmailForm(await client.GetStringAsync(resendPath, cancellationToken), "Email");
+            using var invalid = await PageTestHelper.PostFormAsync(client, resendPath, new() { ["Email"] = "invalid-address" },
+                RazorPageForm.ReadAntiforgeryToken(resend.Body));
             invalid.StatusCode.Should().Be(HttpStatusCode.OK);
             (await invalid.Content.ReadAsStringAsync(cancellationToken)).Should().Contain("Enter a valid email address.");
 
+            string? message = null;
             foreach (var address in new[] { confirmed, $"missing-{Guid.NewGuid():N}@example.com", email })
             {
                 using var submitted = await PageTestHelper.PostFormAsync(client, resendPath, new() { ["Email"] = address });
                 submitted.StatusCode.Should().Be(HttpStatusCode.SeeOther);
                 submitted.Headers.Location!.OriginalString.Should().Be(resendPath);
                 using var receipt = await client.GetAsync(resendPath, cancellationToken);
-                (await receipt.Content.ReadAsStringAsync(cancellationToken)).Should().Contain("If this address belongs to an account that still needs confirmation")
-                    .And.NotContain(address);
+                receipt.StatusCode.Should().Be(HttpStatusCode.OK);
+                var html = await receipt.Content.ReadAsStringAsync(cancellationToken);
+                var output = PageTestHelper.ReadReceipt(html);
+                message ??= output;
+                (message == output).Should().BeTrue();
+                output.StartsWith("If this address belongs to an account that still needs confirmation", StringComparison.Ordinal).Should().BeTrue();
+                html.Contains(address, StringComparison.OrdinalIgnoreCase).Should().BeFalse();
             }
         }
         await sender.Received(1).SendConfirmationLinkAsync(Arg.Any<SampleUser>(), email, Arg.Any<string>());
@@ -105,6 +113,60 @@ public class ConfirmationPageTests
         }
         await sender.ReceivedWithAnyArgs(1).SendPasswordResetCodeAsync(default!, default!, default!);
         await sender.DidNotReceiveWithAnyArgs().SendConfirmationLinkAsync(default!, default!, default!);
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task Confirmation_Should_Keep_Credentials_In_Hidden_Fields_And_Offer_The_Correct_Recovery_Link(DrnTestContext context)
+    {
+        var application = await context.ApplicationContext.CreateApplicationAndBindDependenciesAsync<SampleProgram>();
+        using var client = application.CreateClient(new() { AllowAutoRedirect = false });
+        client.DefaultRequestHeaders.Accept.ParseAdd("text/html");
+        var cancellation = TestContext.Current.CancellationToken;
+        var path = Get.Page.User.ConfirmEmail;
+        using var missing = await client.GetAsync(path, cancellation);
+        missing.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        foreach (var change in new[] { false, true })
+        {
+            var fields = new Dictionary<string, string> { ["userId"] = Guid.NewGuid().ToString(), ["code"] = "preview-code" };
+            if (change) fields.Add("changedEmail", "reader@example.com");
+            using var query = new FormUrlEncodedContent(fields);
+            using var preview = await client.GetAsync($"{path}?{await query.ReadAsStringAsync(cancellation)}", cancellation);
+            preview.StatusCode.Should().Be(HttpStatusCode.OK);
+            preview.Headers.CacheControl!.NoStore.Should().BeTrue();
+            preview.Headers.GetValues("Referrer-Policy").Should().Equal("no-referrer");
+            var html = await preview.Content.ReadAsStringAsync(cancellation);
+            html.Contains("<script", StringComparison.OrdinalIgnoreCase).Should().BeFalse();
+            html.Contains("name=\"referrer\" content=\"no-referrer\"", StringComparison.Ordinal).Should().BeTrue();
+            var heading = change ? "Confirm your new email address" : "Confirm your email address";
+            PageTestHelper.AssertPageHeading(html, heading);
+            var form = PageTestHelper.ReadConfirmationForm(html);
+            form.Attribute("method")!.Value.Should().Be("post");
+            (form.Attribute("action")!.Value == path).Should().BeTrue();
+            form.Descendants("button").Single().Value.Trim().Should().Be("Confirm email address");
+            var inputs = form.Descendants("input").ToDictionary(input => input.Attribute("name")!.Value);
+            inputs.ContainsKey("changedEmail").Should().Be(change);
+            var decoded = WebUtility.HtmlDecode(html);
+            foreach (var field in fields)
+            {
+                var input = inputs[field.Key];
+                input.Attribute("type")!.Value.Should().Be("hidden");
+                (input.Attribute("value")!.Value == field.Value).Should().BeTrue();
+                // Any second occurrence would put the credential outside its hidden value.
+                decoded.IndexOf(field.Value, StringComparison.Ordinal).Should().Be(decoded.LastIndexOf(field.Value, StringComparison.Ordinal));
+            }
+
+            using var rejected = await PageTestHelper.PostFormAsync(client, path, fields, RazorPageForm.ReadAntiforgeryToken(html));
+            rejected.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            var result = WebUtility.HtmlDecode(await rejected.Content.ReadAsStringAsync(cancellation));
+            PageTestHelper.AssertPageHeading(result, "This link couldn’t confirm your email");
+            result.Contains("<form", StringComparison.OrdinalIgnoreCase).Should().BeFalse();
+            result.Contains("Resend confirmation email", StringComparison.Ordinal).Should().Be(!change);
+            result.Contains("Return to your account and request the email change again", StringComparison.Ordinal).Should().Be(change);
+            result.Contains("Request another password link", StringComparison.Ordinal).Should().BeFalse();
+            if (!change) PageTestHelper.ReadLink(result, "Resend confirmation email").Should().Be(Get.Page.User.ResendConfirmationEmail);
+        }
     }
 
     [Theory]

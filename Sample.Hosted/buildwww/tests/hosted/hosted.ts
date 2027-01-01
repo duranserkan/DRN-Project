@@ -2,8 +2,8 @@ import { test as base, type Browser, type BrowserContext, type TestInfo } from '
 import { challenge, verifySignIn } from './accounts.ts';
 import { closeTabs, openTab, startCoverage } from './browserCoverage.ts';
 import { account, managed, origin, proof, type Suite } from './control.ts';
-import { missingRenders, renderedPage } from './pageCoverage.ts';
-import { owners } from './pages.ts';
+import { renderedPage, requireRenders } from './pageCoverage.ts';
+import type { Scenario } from './pages';
 
 export { expect } from '@playwright/test';
 
@@ -81,11 +81,9 @@ export const test = base.extend<Options>({
     ],
 });
 
-export function complete(scenario: string) {
+export function complete(scenario: Scenario) {
     if (!managed) return;
     const info = test.info();
-    const observed = renders.get(info);
-    if (!observed || missingRenders(scenario, owners, observed).length)
-        throw new Error('Required Razor response missing');
+    requireRenders(scenario, renders.get(info));
     info.annotations.push({ type: 'rendered', description: scenario });
 }

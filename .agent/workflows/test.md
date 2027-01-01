@@ -32,7 +32,8 @@ Load profile-specific rules before generic test skills:
 | Service wiring without external dependencies | Unit or component |
 | Persistence, repository, ORM, SQL, concurrency | DB integration |
 | Endpoint, controller, auth, middleware, serialization | API integration |
-| UI content, state, rendering, navigation or accessibility | Follow the [frontend synchronization check](load-skills-frontend.md#keep-browser-checks-in-sync). Use unit tests for logic, isolated browsers for controlled interactions and hosted browsers for application UI. |
+| Server-rendered pages, route metadata, forms and responses | [Web host integration](../skills/test-integration/SKILL.md#server-rendered-pages) using the profile's testing helpers |
+| UI state, navigation, accessibility and critical journeys | Follow the [frontend synchronization check](load-skills-frontend.md#keep-browser-checks-in-sync). |
 | Bug fix | Regression test at affected layer |
 | Performance-sensitive path | Benchmark only on explicit request |
 
@@ -40,7 +41,7 @@ Use framework attributes and contexts only when the profile or testing skills de
 
 ## 5. Plan
 
-- Extend existing test classes when possible.
+- Find the existing owner of each outcome across suites. Extend that case or transfer its unique assertions before removing overlap. Journey setup may revisit a page without repeating its server test matrix.
 - For UI regressions, reproduce the relevant viewport, input method and state. Assert the accessible outcome and recovery. Pair scans with direct checks of focus, names and reachable actions where relevant.
 - For exception migrations, search direct and indirect callers, including service resolution. Use the profile's scope setup. Assert the expected type and verify that private diagnostics stay out of public responses.
 - For classification-rule changes, use the profile's maintenance route and shared fixtures. Cover custom matches, preserved built-ins, false positives, invalid files, consumer isolation, and loading/deployment boundaries.

@@ -147,7 +147,7 @@ jobs:
           artifact-ids: ${{ inputs.coverage-id }}
           merge-multiple: true
           path: ${{ env.SOURCE }}/Sample.Hosted
-      - name: Check live Razor selectors and run hosted browser journeys
+      - name: Run required hosted browser journeys
         id: hosted
         env:
           DRN_HOSTED_LCOV: coverage-frontend.info

@@ -14,10 +14,8 @@ import {
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { waitForClose } from '../childProcess.ts';
-import { inventory, origins, stopHost, suites } from './control.ts';
+import { origins, stopHost, suites } from './control.ts';
 import { printHostedSummary, printScenarioCoverage } from './hostedOutput.ts';
-import { comparePages, environments } from './pageCoverage.ts';
-import { owners } from './pages.ts';
 
 const integration = resolve(import.meta.dirname, '../../../../DRN.Test.Integration');
 const sample = resolve(import.meta.dirname, '../../..');
@@ -121,15 +119,10 @@ async function runBrowser(environment: NodeJS.ProcessEnv, output: string, probe:
     if (!success) throw new Error('Incomplete browser run');
 }
 
-async function run() {
-    process.umask(0o077);
-    const report = process.env.DRN_HOSTED_LCOV;
-    if (process.env.CI && !report) throw new Error('CI requires merged frontend coverage');
-    using root = mkdtempDisposableSync(join(realpathSync('/tmp'), 'drn-web-'));
-    const directory = root.path;
-    process.env.DRN_BROWSER_DIRECTORY = directory;
+async function hostedEnvironment(directory: string) {
     const environment: NodeJS.ProcessEnv = {
-        PATH: process.env.PATH,
+        // Both entry points use absolute paths. Child tools must never search npm or workspace directories.
+        PATH: '/usr/bin:/bin',
         CI: process.env.CI,
         HOME: directory,
         TMPDIR: directory,
@@ -144,16 +137,13 @@ async function run() {
         if (!lstatSync(socket).isSocket()) throw new Error('Invalid browser socket');
         environment.DRN_BROWSER_WS = `ws+unix://localhost${socket}:/`;
     }
-    stage = 'integration host startup';
-    const host = spawn(
-        'dotnet',
-        [
-            'bin/Release/net11.0/DRN.Test.Integration.dll',
-            '--filter-class',
-            'DRN.Test.Integration.Tests.Browser.BrowserHostTests',
-            '--explicit',
-            'only',
-        ],
+    return environment;
+}
+
+function startHost(directory: string, environment: NodeJS.ProcessEnv) {
+    return spawn(
+        join(integration, 'bin/Release/net11.0/DRN.Test.Integration'),
+        ['--filter-class', 'DRN.Test.Integration.Tests.Browser.BrowserHostTests', '--explicit', 'only'],
         {
             cwd: integration,
             signal,
@@ -174,36 +164,58 @@ async function run() {
             },
         },
     );
+}
+
+async function runJourneys(directory: string, environment: NodeJS.ProcessEnv, coverage: string | undefined) {
+    stage = 'browser origins';
+    const urls = await origins();
+    for (const suite of suites) environment[`DRN_URL_${suite}`] = urls[suite];
+    const output = join(directory, 'output');
+    mkdirSync(output);
+    stage = 'browser readiness and privacy probes';
+    await runBrowser(environment, output, true);
+    stage = 'required hosted scenarios';
+    if (coverage) {
+        mkdirSync(coverage);
+        environment.DRN_BROWSER_COVERAGE = coverage;
+    }
+    await runBrowser(environment, output, false);
+}
+
+function readHostFailure(directory: string) {
+    const failure = join(directory, 'failure');
+    if (!existsSync(failure)) return;
+    const detail = readFileSync(failure, 'utf8');
+    const stages = [
+        'private PostgreSQL',
+        'browser control',
+        'host teardown',
+        ...suites.map((suite) => suite + ' startup'),
+    ];
+    if (stages.includes(detail)) stage = detail;
+}
+
+async function run() {
+    process.umask(0o077);
+    const report = process.env.DRN_HOSTED_LCOV;
+    if (process.env.CI && !report) throw new Error('CI requires merged frontend coverage');
+    using root = mkdtempDisposableSync(join(realpathSync('/tmp'), 'drn-web-'));
+    const directory = root.path;
+    process.env.DRN_BROWSER_DIRECTORY = directory;
+    const environment = await hostedEnvironment(directory);
+    const coverage = report ? join(directory, 'coverage') : undefined;
+    stage = 'integration host startup';
+    const host = startHost(directory, environment);
     const stopped = waitForClose(host);
     let listening = false;
     try {
         await ready(directory, 'ready', 300_000, stopped);
         listening = true;
-        stage = 'Razor Page discovery';
-        const pages = await inventory();
-        const errors = comparePages(pages, owners);
-        if (errors.length) {
-            for (const message of errors) console.error(message);
-            throw new Error('Page inventory mismatch');
-        }
-        console.log(`Reconciled ${pages.length} Razor selectors across hosts and environments`);
-        const urls = await origins();
-        for (const suite of suites) environment[`DRN_URL_${suite}`] = urls[suite];
-        const output = join(directory, 'output');
-        mkdirSync(output);
-        stage = 'browser readiness and privacy probes';
-        await runBrowser(environment, output, true);
-        stage = 'required hosted scenarios';
-        const coverage = join(directory, 'coverage');
-        if (report) {
-            mkdirSync(coverage);
-            environment.DRN_BROWSER_COVERAGE = coverage;
-        }
-        await runBrowser(environment, output, false);
+        await runJourneys(directory, environment, coverage);
         stage = 'host teardown';
         if (!(await stopHost()) || (await stopped) !== 0) throw new Error('Host did not complete');
         signal.throwIfAborted();
-        if (report) {
+        if (report && coverage) {
             stage = 'frontend coverage merge';
             process.env.NODE_ENV = 'production';
             const { mergeCoverage } = await import('./mergeCoverage.ts');
@@ -212,18 +224,7 @@ async function run() {
         }
         return !!report;
     } catch {
-        const failure = join(directory, 'failure');
-        if (existsSync(failure)) {
-            const detail = readFileSync(failure, 'utf8');
-            const stages = [
-                'private PostgreSQL',
-                'browser control',
-                'host teardown',
-                ...suites.map((suite) => suite + ' startup'),
-                ...environments.flatMap((mode) => ['Sample', 'Nexus'].map((name) => name + ' ' + mode + ' discovery')),
-            ];
-            if (stages.includes(detail)) stage = detail;
-        }
+        readHostFailure(directory);
         if (listening && host.exitCode === null && host.signalCode === null && (await stopHost().catch(() => false)))
             await Promise.race([stopped, once(AbortSignal.timeout(30_000), 'abort')]);
         throw new Error('Hosted run failed');

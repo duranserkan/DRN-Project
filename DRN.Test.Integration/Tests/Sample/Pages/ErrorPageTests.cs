@@ -19,7 +19,7 @@ namespace DRN.Test.Integration.Tests.Sample.Pages;
 
 public class ErrorPageTests
 {
-    private readonly record struct ErrorPageCase(string Path, HttpStatusCode Status, string ExpectedMessage);
+    private readonly record struct ErrorPageCase(string Path, HttpStatusCode Status, string Heading);
 
     private const string SensitiveMessage = "private-error-probe-password";
 
@@ -81,6 +81,7 @@ public class ErrorPageTests
     }
 
     [Theory]
+    [DataInline("Development", "")]
     [DataInline("Staging", "")]
     [DataInline("Staging", "/gateway")]
     [DataInline("Production", "")]
@@ -110,13 +111,13 @@ public class ErrorPageTests
         bootstrap.Path.Should().NotBeNullOrEmpty();
         var stylesheetPath = pathBase + bootstrap.BrowserPath;
 
-        foreach (var (path, status, message) in new ErrorPageCase[]
+        foreach (var (path, status, heading) in new ErrorPageCase[]
                  {
                      new("/BadRequest", HttpStatusCode.BadRequest, "Bad request"),
-                     new("/AccessDenied", HttpStatusCode.Forbidden, "You do not have permission"),
+                     new("/AccessDenied", HttpStatusCode.Forbidden, "Access denied"),
                      new("/NotFound", HttpStatusCode.NotFound, "Page not found"),
                      new("/TooManyRequests", HttpStatusCode.TooManyRequests, "Too many attempts"),
-                     new("/SomethingWentWrong", HttpStatusCode.InternalServerError, "Please try again later")
+                     new("/SomethingWentWrong", HttpStatusCode.InternalServerError, "Something went wrong")
                  })
         {
             using var response = await client.GetAsync(pathBase + path + "?ReturnUrl=https://untrusted.example/&message=" + SensitiveMessage);
@@ -124,8 +125,9 @@ public class ErrorPageTests
             response.Headers.Location.Should().BeNull();
             response.Headers.CacheControl!.NoStore.Should().BeTrue();
             var html = await response.Content.ReadAsStringAsync();
-            html.Should().Contain(message).And.Contain($"href=\"{expectedHomePath}\"")
-                .And.Contain($"href=\"{stylesheetPath}\"")
+            PageTestHelper.AssertPageHeading(html, heading);
+            PageTestHelper.ReadLink(html, "Return home").Should().Be(expectedHomePath);
+            html.Should().Contain($"href=\"{stylesheetPath}\"")
                 .And.Contain("href=\"#error-content\"")
                 .And.Contain("aria-labelledby=\"error-title\"")
                 .And.Contain("id=\"error-title\"")
@@ -133,7 +135,14 @@ public class ErrorPageTests
                 .And.Contain("aria-label=\"Request reference\">error-page-test-reference</code>")
                 .And.NotContain("untrusted.example").And.NotContain(SensitiveMessage)
                 .And.NotContain("class=\"frame\"");
+            if (status == HttpStatusCode.Forbidden) html.Should().Contain("You do not have permission");
+            if (status == HttpStatusCode.TooManyRequests) html.Should().Contain("Wait one minute");
+            if (status == HttpStatusCode.InternalServerError)
+                html.Should().Contain("Please try again later").And.NotContain("Stack Frames");
         }
+
+        // The remaining probes exercise the non-development exception pipeline.
+        if (environment == "Development") return;
 
         using var denied = await client.GetAsync(pathBase + "/?errorProbe=forbid403");
         denied.StatusCode.Should().Be(HttpStatusCode.SeeOther);

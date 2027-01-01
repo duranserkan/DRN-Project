@@ -6,11 +6,12 @@ import { coverageReportPath, coverageSummary } from '../../../../.github/actions
 import { publishSummary } from '../reporters/summary.ts';
 
 type BundleHits = { required: boolean; files: Map<string, Set<number>> };
+type CoverageMap = { sources: readonly (string | null)[]; mappings: string };
 type CoverageChunk = {
     code: string;
     isEntry: boolean;
     modules: Record<string, { renderedLength: number }>;
-    map: { sources: readonly (string | null)[]; mappings: string } | null;
+    map: CoverageMap | null;
 };
 
 function projectSource(directory: string, source: string | null) {
@@ -35,6 +36,13 @@ export function mapHits(directory: string, chunk: CoverageChunk, hits: Uint8Arra
         if (required) throw new Error('Missing source map for a required entry');
         return;
     }
+    const files = mappedLines(directory, code, map, hits);
+    if (files.size) return { required, files };
+    if (required) throw new Error('Missing mapped browser lines for a required entry');
+    return undefined;
+}
+
+function mappedLines(directory: string, code: string, map: CoverageMap, hits: Uint8Array) {
     const paths = map.sources.map((source) => projectSource(directory, source));
     const files = new Map<string, Set<number>>();
     let offset = 0;
@@ -52,9 +60,7 @@ export function mapHits(directory: string, chunk: CoverageChunk, hits: Uint8Arra
         if (next < 0) break;
         offset = next + 1;
     }
-    if (files.size) return { required, files };
-    if (required) throw new Error('Missing mapped browser lines for a required entry');
-    return undefined;
+    return files;
 }
 
 // Vitest owns the executable lines and source filters. Union browser hits without
@@ -93,6 +99,15 @@ export function mergeLineHits(lcov: string, bundles: readonly BundleHits[], filt
     return merged.join('\n');
 }
 
+function* coverageChunks(result: Awaited<ReturnType<typeof import('vite').build>>) {
+    for (const bundle of Array.isArray(result) ? result : [result]) {
+        if (!('output' in bundle)) throw new Error('Unexpected watch build');
+        for (const chunk of bundle.output) {
+            if (chunk.type === 'chunk') yield chunk;
+        }
+    }
+}
+
 export async function mergeCoverage(directory: string, report: string, filtered: boolean, signal: AbortSignal) {
     signal.throwIfAborted();
     const { build } = await import('vite');
@@ -113,16 +128,12 @@ export async function mergeCoverage(directory: string, report: string, filtered:
             build: { ...config.build, write: false, emptyOutDir: false, sourcemap: 'hidden' },
         });
         signal.throwIfAborted();
-        for (const bundle of Array.isArray(result) ? result : [result]) {
-            if (!('output' in bundle)) throw new Error('Unexpected watch build');
-            for (const chunk of bundle.output) {
-                if (chunk.type !== 'chunk') continue;
-                const digest = hash('sha256', chunk.code);
-                const hits = measured.has(digest) ? readFileSync(join(directory, digest)) : undefined;
-                const mapped = mapHits(outDir, chunk, hits);
-                if (mapped) bundles.push(mapped);
-                pending.delete(digest);
-            }
+        for (const chunk of coverageChunks(result)) {
+            const digest = hash('sha256', chunk.code);
+            const hits = measured.has(digest) ? readFileSync(join(directory, digest)) : undefined;
+            const mapped = mapHits(outDir, chunk, hits);
+            if (mapped) bundles.push(mapped);
+            pending.delete(digest);
         }
     }
     if (pending.size) throw new Error('Hosted bundles differ from coverage builds');

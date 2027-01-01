@@ -1,3 +1,4 @@
+using System.Text.Encodings.Web;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Identity;
 using Sample.Domain.SampleIdentity.Users;
@@ -18,16 +19,19 @@ public class ProfilePageTests
         var account = await PageTestHelper.CreateMfaUserAsync(users);
         await PageTestHelper.SignInWithRecoveryCodeAsync(client, users, account);
 
+        var details = await client.GetStringAsync(Get.Page.User.Profile.Details, cancellationToken);
+        details.Contains($">{HtmlEncoder.Default.Encode(account.Credentials.EmailAddress)}</dd>", StringComparison.Ordinal).Should().BeTrue();
+
         var path = Get.Page.User.Profile.Edit;
         var html = await client.GetStringAsync(path, cancellationToken);
-        var form = PageTestHelper.ReadPageForm(html, "name=\"Input.SlimUI\"");
-        var attributes = form.Groups["attributes"].Value;
+        var form = RazorPageForm.ReadForm(html, "name=\"Input.SlimUI\"");
+        var attributes = form.Attributes;
         attributes.Contains("method=\"post\"", StringComparison.OrdinalIgnoreCase).Should().BeTrue();
         if (attributes.Contains("action=", StringComparison.OrdinalIgnoreCase))
             attributes.Contains($"action=\"{path}\"", StringComparison.Ordinal).Should().BeTrue();
-        var body = form.Groups["body"].Value;
+        var body = form.Body;
         body.Contains("name=\"Input.PhoneNumber\"", StringComparison.Ordinal).Should().BeTrue();
-        var token = PageTestHelper.ReadAntiforgeryToken(body);
+        var token = RazorPageForm.ReadAntiforgeryToken(body);
         const string phone = "+12025550101";
         var fields = new Dictionary<string, string> { ["Input.PhoneNumber"] = phone };
         using var incomplete = await PageTestHelper.PostFormAsync(client, path + "?Input.SlimUI=true", fields, token);

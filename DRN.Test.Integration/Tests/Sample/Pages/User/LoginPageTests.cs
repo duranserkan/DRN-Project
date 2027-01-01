@@ -45,7 +45,12 @@ public partial class LoginPageTests
 
         if (sendFetchMetadata) client.DefaultRequestHeaders.Add("Sec-Fetch-Site", "same-origin");
         var form = await client.GetStringAsync(link, cancellation);
-        var token = PageTestHelper.ReadAntiforgeryToken(PageTestHelper.ReadPageForm(form, "name=\"Input.Password\"").Groups["body"].Value);
+        PageTestHelper.AssertPageHeading(form, "Log in");
+        form.Contains("href=\"" + prefix + Get.Page.User.ResetPassword, StringComparison.Ordinal).Should().BeFalse();
+        var loginForm = PageTestHelper.ReadEmailForm(form, "Input.Email", "username");
+        var password = PasswordInput().Matches(loginForm.Body).Single().Value;
+        password.Contains("name=\"Input.Password\"", StringComparison.Ordinal).Should().BeTrue();
+        var token = RazorPageForm.ReadAntiforgeryToken(loginForm.Body);
         using var rejected = await PageTestHelper.PostFormAsync(client, login, [], "invalid");
         rejected.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
@@ -104,7 +109,7 @@ public partial class LoginPageTests
         using var request = new HttpRequestMessage(HttpMethod.Get, Get.Page.User.Login);
         request.Headers.Add("Sec-Fetch-Site", "same-origin");
         using var first = await client.SendAsync(request, cancellation);
-        var token = PageTestHelper.ReadAntiforgeryToken(await first.Content.ReadAsStringAsync(cancellation));
+        var token = RazorPageForm.ReadAntiforgeryToken(await first.Content.ReadAsStringAsync(cancellation));
         var antiforgery = application.Services.GetRequiredService<IOptions<Microsoft.AspNetCore.Antiforgery.AntiforgeryOptions>>().Value;
         var csrf = Headers(first).Single(cookie => cookie.Name.Value == antiforgery.Cookie.Name);
         (csrf.HttpOnly && csrf.Secure && csrf.SameSite == SameSiteMode.Strict).Should().BeTrue();
@@ -227,7 +232,10 @@ public partial class LoginPageTests
 
         async Task RegisterAsync(HttpClient browser)
         {
-            using var registered = await PageTestHelper.PostFormAsync(browser, Get.Page.User.Register, new() { ["Input.Email"] = email });
+            var path = Get.Page.User.Register;
+            var form = PageTestHelper.ReadEmailForm(await browser.GetStringAsync(path, cancellationToken), "Input.Email");
+            using var registered = await PageTestHelper.PostFormAsync(browser, path, new() { ["Input.Email"] = email },
+                RazorPageForm.ReadAntiforgeryToken(form.Body));
             registered.StatusCode.Should().Be(HttpStatusCode.SeeOther);
             registered.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Login);
             var receipt = await browser.GetStringAsync(registered.Headers.Location, cancellationToken);
@@ -242,10 +250,15 @@ public partial class LoginPageTests
         var app = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
             services.PostConfigure<IdentityOptions>(options => options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(7))));
         await context.ContainerContext.BindExternalDependenciesAsync();
-        using var client = app.CreateClient();
+        using var client = app.CreateClient(new() { AllowAutoRedirect = false });
         using var response = await client.GetAsync(Get.Page.User.Lockout, TestContext.Current.CancellationToken);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Should().Contain("7 minutes");
+        var html = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        PageTestHelper.AssertPageHeading(html, "Account temporarily locked");
+        html.Should().Contain("<title>Account temporarily locked</title>")
+            .And.Contain("the account stays locked for").And.Contain("7 minutes");
+        html.Contains("<script", StringComparison.OrdinalIgnoreCase).Should().BeFalse();
+        PageTestHelper.ReadLink(html, "Back to login").Should().Be(Get.Page.User.Login);
     }
 
     [Theory]
@@ -261,7 +274,18 @@ public partial class LoginPageTests
         var account = await PageTestHelper.CreateMfaUserAsync(users);
         var recoveryCode = await PageTestHelper.SignInWithRecoveryCodeAsync(client, users, account);
         var enrollment = Get.Page.User.Management.EnableAuthenticator;
-        var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, enrollment);
+        using var preview = await client.GetAsync(enrollment, cancellationToken);
+        preview.StatusCode.Should().Be(HttpStatusCode.OK);
+        preview.Headers.CacheControl!.NoStore.Should().BeTrue();
+        var page = await preview.Content.ReadAsStringAsync(cancellationToken);
+        page.Contains("Enter an unused code from your authenticator app.", StringComparison.Ordinal).Should().BeTrue();
+        page.Contains("invalidates the old set and logs you out", StringComparison.Ordinal).Should().BeTrue();
+        page.Contains("<code", StringComparison.OrdinalIgnoreCase).Should().BeFalse();
+        page.Contains("QR code for authenticator setup", StringComparison.Ordinal).Should().BeFalse();
+        var form = RazorPageForm.ReadForm(page, "name=\"QrCodeVerify.Code\"");
+        form.Attributes.Contains("method=\"post\"", StringComparison.OrdinalIgnoreCase).Should().BeTrue();
+        form.Attributes.Contains("hx-boost=\"false\"", StringComparison.Ordinal).Should().BeTrue();
+        var token = RazorPageForm.ReadAntiforgeryToken(form.Body);
         var verify = enrollment + "?handler=Verify";
         using var denied = await PageTestHelper.PostFormAsync(client, verify, new() { ["QrCodeVerify.Code"] = recoveryCode }, token);
         denied.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -285,6 +309,9 @@ public partial class LoginPageTests
         entries.Count.Should().Be(await persisted.CountRecoveryCodesAsync(stored));
         entries.Select(entry => entry.Groups["code"].Value).Distinct().Count().Should().Be(entries.Count);
     }
+
+    [GeneratedRegex("""<input\b[^>]*\btype="password"[^>]*>""", RegexOptions.None, 1000)]
+    private static partial Regex PasswordInput();
 
     [GeneratedRegex("""<li>\s*<code\b[^>]*>(?<code>[^<\s]+)</code>\s*</li>""", RegexOptions.None, 1000)]
     private static partial Regex RecoveryCodeEntry();

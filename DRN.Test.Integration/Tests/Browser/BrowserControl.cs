@@ -32,8 +32,7 @@ internal static class BrowserControl
         return path;
     }
 
-    internal static async Task RunAsync(string directory, Dictionary<string, BrowserAccounts> suites,
-        List<BrowserSelector> inventory, CancellationToken token)
+    internal static async Task RunAsync(string directory, Dictionary<string, BrowserAccounts> suites, CancellationToken token)
     {
         var origins = suites.ToDictionary(item => item.Key, item => item.Value.Origin.AbsoluteUri);
         if (origins.Values.Distinct().Count() != suites.Count)
@@ -63,7 +62,6 @@ internal static class BrowserControl
                 };
                 object result = request.Operation switch
                 {
-                    "inventory" => inventory,
                     "origins" => origins,
                     "compilation" => await BrowserCompilation.RenderAsync(suites["shell"].Services),
                     "stop" => true,

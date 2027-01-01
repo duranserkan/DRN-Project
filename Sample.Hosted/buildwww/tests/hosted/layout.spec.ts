@@ -4,16 +4,16 @@ import { expectNoHorizontalOverflow, phoneViewport, skipToContent } from './page
 test.use({ viewport: phoneViewport });
 
 const layouts = [
-    { path: './Faq', status: 200, skip: 'Skip to main content', target: 'heading' },
-    { path: './User/Login', status: 200, skip: 'Skip to main content', target: 'heading' },
-    { path: './User/ResetPassword?ticket=invalid', status: 200, skip: 'Skip to message', target: 'heading' },
-    { path: './NotFound', status: 404, skip: 'Skip to message', target: 'main' },
+    { path: './Faq', skip: 'Skip to main content', target: 'heading' },
+    { path: './User/Login', skip: 'Skip to main content', target: 'heading' },
+    { path: './User/ResetPassword?ticket=invalid', skip: 'Skip to message', target: 'heading' },
+    { path: './NotFound', skip: 'Skip to message', target: 'main' },
+    { path: './TooManyRequests', skip: 'Skip to message', target: 'main' },
 ];
 
-for (const { path, status, skip, target } of layouts) {
+for (const { path, skip, target } of layouts) {
     test(`${path.split('?')[0]} has a visible keyboard shortcut to the main content on a phone`, async ({ page }) => {
-        const response = await page.goto(path);
-        expect(response?.status()).toBe(status);
+        await page.goto(path);
         const main = page.getByRole('main');
         const heading = main.getByRole('heading', { level: 1 });
         await expect(heading).toHaveCount(1);
@@ -22,6 +22,19 @@ for (const { path, status, skip, target } of layouts) {
         await expectNoHorizontalOverflow(main);
     });
 }
+
+test('the FAQ keyboard disclosure leads to the reset form', async ({ page }) => {
+    await page.goto('./Faq');
+    const disclosure = page.getByText('How do I reset my password?', { exact: true });
+    await disclosure.focus();
+    await page.keyboard.press('Enter');
+    const link = page.getByRole('link', { name: 'Request a reset link', exact: true });
+    await expect(link).toBeVisible();
+    await page.keyboard.press('Tab');
+    await expect(link).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { level: 1, name: 'Forgot password?' })).toBeFocused();
+});
 
 test('the mobile menu opens from the keyboard and leads to the login form', async ({ page }) => {
     await page.goto('./Faq');

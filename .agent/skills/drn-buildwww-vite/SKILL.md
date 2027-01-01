@@ -1,7 +1,7 @@
 ---
 name: drn-buildwww-vite
 description: "DRN Vite runtime and domain builds, TypeScript config, type ownership, and frontend tests."
-last-updated: 2026-12-30
+last-updated: 2027-01-01
 difficulty: intermediate
 ---
 
@@ -95,6 +95,7 @@ DRN Hosting TagHelpers resolve source paths through `.vite/manifest.json`, emitt
 
 ## Frontend Test Organization
 
+- Leave Razor response and policy checks to [DRN testing](../drn-testing/SKILL.md#dtt-principles-and-test-selection). Use hosted Playwright for critical journeys and browser effects. For account switches, warm and verify the browser cache before switching cookies in the same context. A forced network request only tests server access.
 - Apply [UI checks](../basic-code-review/SKILL.md#ui-accessibility) and [keep browser checks in sync](../../workflows/load-skills-frontend.md#keep-browser-checks-in-sync). Use Vitest for pure decisions. Keep Vite fixtures small for controlled inputs such as malformed islands, competing responses and teardown races.
 - Load application UI through the host with its built assets. Avoid importing partials with `?raw`, substituting server values or copying application shells. Check the real mount, disposal and focus behavior on repeat visits. Wait for visible outcomes or request completion. Avoid sleeps and selectors tied to utility classes.
 - Place product tests in `buildwww/tests/unit/<module>/*.test.ts`. Keep infrastructure tests beside their runner, reporter, coverage collector or fixture. Exercise new production `.tsx` modules in Vitest so source lines appear in LCOV coverage.

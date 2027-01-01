@@ -1,30 +1,6 @@
 import { test, expect, complete } from './hosted.ts';
 import { compilation } from './control.ts';
 import { visit } from './pageChecks.ts';
-import { owners } from './pages.ts';
-
-test('exception templates reject direct requests before authorization', async ({ page }) => {
-    const response = await page.goto('./');
-    expect(response?.status()).toBe(200);
-    const templates = owners.filter((item) => item.host === 'Sample' && item.exclusion);
-    expect(new Set(templates.map((owner) => owner.page)).size).toBe(2);
-    for (const owner of templates) {
-        const blocked = await page.evaluate(
-            async (path) => {
-                try {
-                    await fetch(path, { redirect: 'manual' });
-                    return false;
-                } catch (error) {
-                    return error instanceof TypeError;
-                }
-            },
-            './' + owner.area + owner.page,
-        );
-        expect(blocked).toBe(true);
-    }
-    expect((await page.reload())?.status()).toBe(200);
-    complete('diagnostic-denial');
-});
 
 test('Enter and Space toggle one frame once and preserve the other frame', async ({ page }) => {
     // Source frames need initialized diagnostics. Serve the transient Razor result only inside this page.
@@ -89,9 +65,8 @@ test.describe('authorized development preview', () => {
         expect(withheld).toBe(true);
         await checkNativeDisclosure();
 
-        const response = await visit(page, path, 'Unhandled Exception');
+        await visit(page, path, 'Unhandled Exception');
         await page.waitForURL(path);
-        expect(await response.headerValue('cache-control')).toContain('no-store');
         const stack = page.getByRole('button', { name: 'Stack Frames' });
         const logs = page.getByRole('button', { name: 'Logs', exact: true });
         const logPanel = page.locator('#logpage');

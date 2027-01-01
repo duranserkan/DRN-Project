@@ -1,7 +1,7 @@
 ---
 name: test-integration
 description: Use when writing or reviewing integration tests for API pipelines, endpoints, auth, outbound HTTP, databases, repositories, migrations, or concurrency.
-last-updated: 2026-12-20
+last-updated: 2027-01-01
 difficulty: intermediate
 ---
 
@@ -29,6 +29,12 @@ difficulty: intermediate
 - Exercise the real request pipeline through the local test-host abstraction (such as `WebApplicationFactory<TProgram>` in ASP.NET Core).
 - Assert exact status codes, response shapes, and relevant headers. A 2xx status alone does not prove the contract.
 - Prefer the repository's authenticated-client helper over hand-crafting cookies, claims, or tokens in each test.
+
+### Server-rendered pages
+
+Use the application's real request pipeline. Keep cookies, disable automatic redirects and submit the rendered form's antiforgery token. Verify the selected form, handler, hidden fields, validation messages, response headers and persisted effects here. Scope assertions to the relevant element so shared navigation cannot satisfy them. Keep credentials, raw responses and token URLs out of failures.
+
+Check route and access metadata separately from successful renders. Exercise handler-only results through their producers. Keep browser-specific effects and critical journeys in the [frontend suite](../../workflows/load-skills-frontend.md#keep-browser-checks-in-sync).
 
 ### Outbound HTTP Dependencies
 

@@ -252,7 +252,7 @@ public class SmtpEmailDeliveryTests
         transport.SendEmailAsync(address, "Replace your authenticator", Arg.Any<string>()).Returns(call =>
             Task.FromException(new OperationCanceledException(call.ArgAt<string>(2), new InvalidOperationException(address), canceled)));
         Func<Task> sendApproval = () => IdentityEmailDelivery.SendAsync(httpContext,
-            () => AuthenticatorRecovery<IdentityUser>.SendApprovalAsync(transport, address, code));
+            () => AuthenticatorRecoveryApproval.SendAsync(transport, address, code));
 
         var failure = (await sendApproval.Should().ThrowAsync<OperationCanceledException>()).Which;
         failure.CancellationToken.Should().Be(canceled);

@@ -423,7 +423,7 @@ test('the bell stays visible and counts only unseen failures without a page bann
     const entries = await page.evaluate(() => window.DRN.Notifications.list());
     expect(entries).toHaveLength(1);
     expect(entries[0]).toMatchObject({ seen: false, status: 400, requestId: 'request-one' });
-    expect(clientReports.length).toBe(0);
+    expect(clientReports).toHaveLength(0);
 
     const panel = await openNotifications(page, 1);
     await expect(badge).toBeHidden();
@@ -444,7 +444,7 @@ test('the bell stays visible and counts only unseen failures without a page bann
     await operation.click();
     await expect(notificationButton(page, 1)).toBeVisible();
     expect(await page.evaluate(() => window.DRN.Notifications.list())).toHaveLength(2);
-    expect(clientReports.length).toBe(0);
+    expect(clientReports).toHaveLength(0);
 });
 
 test('keyboard Undo restores only the entries left after clearing a filtered result', async ({ page }) => {

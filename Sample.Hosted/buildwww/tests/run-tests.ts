@@ -36,9 +36,8 @@ const collectCoverage = values.coverage || (values.hosted && process.env.CI === 
 const report = collectCoverage ? coverageReportPath(values.report ?? 'coverage-frontend.info') : undefined;
 // Keep the intermediate LCOV private until both suites succeed. The hosted runner
 // accepts report paths only inside the frontend package.
-using output = report
-    ? mkdtempDisposableSync(join(values.hosted ? process.cwd() : tmpdir(), '.sample-unit-coverage-'))
-    : undefined;
+const coverageRoot = values.hosted ? process.cwd() : tmpdir();
+using output = report ? mkdtempDisposableSync(join(coverageRoot, '.sample-unit-coverage-')) : undefined;
 const coverage: CoverageOptions = { enabled: output !== undefined };
 if (output) {
     coverage.reportsDirectory = output.path;

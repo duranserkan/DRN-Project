@@ -57,6 +57,10 @@ export default class HostedReporter implements Reporter {
             const name = /^[a-zA-Z]+\.(spec|probe)\.ts$/.test(file) ? file : 'hosted';
             console.error(`Hosted ${result.status} at ${name}:${test.location.line}`);
         }
+        this.recordAnnotations(result, completed);
+    }
+
+    private recordAnnotations(result: TestResult, completed: boolean) {
         for (const annotation of result.annotations) {
             if (annotation.type === 'probe' && annotation.description && result.status === 'failed')
                 this.probes.add(annotation.description);

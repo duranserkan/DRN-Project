@@ -27,11 +27,11 @@ export async function enterCredential(field: Locator, value: string, origin: str
     );
 }
 
-export async function submitPassword(page: Page, origin: string, user: Account, status = 303) {
+async function submitPassword(page: Page, origin: string, user: Account) {
     const main = page.getByRole('main');
     await enterCredential(main.getByRole('textbox', { name: 'Email address' }), user.email, origin);
     await enterCredential(main.getByLabel('Password', { exact: true }), user.password, origin);
-    await submit(page, 'Log in', status);
+    await submit(page, 'Log in');
 }
 
 export async function challenge(page: Page, origin: string, user: Account) {
@@ -68,8 +68,7 @@ export async function openEmailLink(page: Page, application: URL, path: string, 
     const destination = new URL(path, application);
     const url = URL.parse(link);
     if (
-        !url ||
-        url.origin !== application.origin ||
+        url?.origin !== application.origin ||
         url.pathname !== destination.pathname ||
         url.username ||
         url.password ||
@@ -90,10 +89,10 @@ export async function openEmailLink(page: Page, application: URL, path: string, 
         ),
     ]);
     expect(response.status()).toBe(200);
-    expect(response.headers()['cache-control']).toContain('no-store');
     await page.waitForURL((current) => current.href === url.href);
-    expect(await page.locator('script').count()).toBe(0);
+    // Keep the credential entry guard on the live document, including any injected scripts.
     await page.locator('meta[name="referrer"][content="no-referrer"]').waitFor({ state: 'attached' });
+    expect(await page.locator('script').count()).toBe(0);
 }
 
 export async function savePassword(page: Page, origin: string, password: string, confirm = password) {
@@ -103,7 +102,7 @@ export async function savePassword(page: Page, origin: string, password: string,
     const confirmation = main.getByLabel('Confirm new password', { exact: true });
     await enterCredential(confirmation, confirm, origin);
     const mismatch = password !== confirm;
-    await submit(page, 'Save password', mismatch ? 200 : 303);
+    await submit(page, 'Save password');
     if (mismatch) {
         await expect(confirmation).toHaveAttribute('aria-invalid', 'true');
         await expect(confirmation).toHaveAccessibleDescription('The passwords do not match.');
@@ -127,7 +126,7 @@ export async function enroll(page: Page, application: URL, user: Account, suite:
     const main = page.getByRole('main');
     await openEmailLink(page, application, './User/ConfirmEmail', await proof('confirm', suite, slot));
     await main.getByRole('heading', { name: 'Confirm your email address' }).waitFor();
-    await submit(page, 'Confirm email address', 200);
+    await submit(page, 'Confirm email address');
     await page.waitForURL('./User/ConfirmEmail');
     await main.getByRole('heading', { name: 'Email confirmed' }).waitFor();
     await main.getByRole('link', { name: 'Request another password link' }).waitFor();
@@ -139,14 +138,13 @@ export async function enroll(page: Page, application: URL, user: Account, suite:
     await page.waitForURL('./User/Management/EnableAuthenticator');
     await main.getByRole('heading', { name: 'Set up authenticator' }).waitFor();
     expect(await main.locator('code, img').count()).toBe(0);
-    const start = await submit(page, 'Show setup code', 200);
-    expect(start.headers()['cache-control']).toContain('no-store');
+    await submit(page, 'Show setup code');
     const qr = main.getByRole('img', { name: 'QR code for authenticator setup' });
     await qr.evaluate((image: HTMLImageElement) => image.decode());
     const key = await readAuthenticatorKey(main);
     const code = await proof('totp', suite, slot, key);
     await enterCredential(main.getByLabel('Verification code', { exact: true }), code, origin);
-    await submit(page, 'Verify code', 200);
+    await submit(page, 'Verify code');
     await main.getByRole('heading', { name: 'Recovery codes' }).waitFor();
     expect((await main.locator('li code').count()) > 0).toBe(true);
 

@@ -40,7 +40,7 @@ public class LoginWith2Fa(SignInManager<SampleUser> signInManager) : LoginWith2F
         return RedirectToPage(LoginPageName);
     }
 
-    private IActionResult RecoveryPage()
+    private PageResult RecoveryPage()
     {
         if (Replacement?.Status == AuthenticatorRecoveryStatus.Unavailable)
         {

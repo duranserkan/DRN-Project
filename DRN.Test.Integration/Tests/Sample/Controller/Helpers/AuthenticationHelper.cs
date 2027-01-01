@@ -148,7 +148,7 @@ public abstract class AuthenticationHelper
             ["Input.Ticket"] = ticket,
             ["Input.NewPassword"] = credentials.Password,
             ["Input.ConfirmPassword"] = credentials.Password
-        }, PageTestHelper.ReadAntiforgeryToken(html));
+        }, RazorPageForm.ReadAntiforgeryToken(html));
         saved.StatusCode.Should().BeOneOf(HttpStatusCode.SeeOther, HttpStatusCode.OK);
     }
 

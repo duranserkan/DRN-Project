@@ -47,6 +47,14 @@ export async function closeTabs(context: Pick<BrowserContext, 'pages'>) {
     if (closed.some((result) => result.status === 'rejected')) throw new Error('Hosted tab teardown failed');
 }
 
+function mergeScriptHits(totals: Map<string, Buffer>, file: string, hits: Buffer) {
+    const previous = totals.get(file) ?? (existsSync(file) ? readFileSync(file) : undefined);
+    if (previous) {
+        for (let i = 0; i < hits.length; i++) if (previous[i]) hits[i] = 1;
+    }
+    totals.set(file, hits);
+}
+
 async function stopCoverage(page: Page) {
     if (!directory || !recording.delete(page)) return;
     // Only persist hit bits for byte-identical manifest assets. Never serialize browser entries.
@@ -60,11 +68,7 @@ async function stopCoverage(page: Page) {
             source.length,
             functions.flatMap((fn) => fn.ranges),
         );
-        const previous = totals.get(file) ?? (existsSync(file) ? readFileSync(file) : undefined);
-        if (previous) {
-            for (let i = 0; i < hits.length; i++) if (previous[i]) hits[i] = 1;
-        }
-        totals.set(file, hits);
+        mergeScriptHits(totals, file, hits);
     }
     // The managed suite uses one worker. Flush synchronously before another tab can merge.
     for (const [file, hits] of totals) writeFileSync(file, hits);

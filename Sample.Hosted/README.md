@@ -492,10 +492,11 @@ Changes confined to one area's modules need only that area's output and manifest
 
 ## Frontend tests
 
-Choose a test by the behavior it needs to observe. Paths below are relative to [buildwww/tests](buildwww/tests/).
+Give each outcome one test owner. A browser journey can use a form without repeating the server's validation matrix. Frontend paths below are relative to [buildwww/tests](buildwww/tests/).
 
 | Contract | Where to add the test |
 |---|---|
+| Razor responses, forms, authorization, redirects and persisted state | [xUnit page tests](../DRN.Test.Integration/Tests/Sample/Pages/) through the ASP.NET Core test host. Use [RazorPageForm](../DRN.Framework.Testing/README.md#razorpageform) for rendered forms and [PageTestHelper](../DRN.Test.Integration/Tests/Sample/Pages/Helpers/PageTestHelper.cs) for Sample identity setup. |
 | Module decisions and lifecycle | `unit/<module>/*.test.ts`, such as [cookie expiry](buildwww/tests/unit/drn/drnCookieManager.test.ts). Use a fresh store or document per case. |
 | Runner, reporter or coverage rules | Put Vitest checks beside the owner, such as [runner selection](buildwww/tests/run-tests.test.ts), [summaries](buildwww/tests/reporters/summary.test.ts) or [render evidence](buildwww/tests/hosted/pageCoverage.test.ts). |
 | Controlled browser conditions | `browser/*.spec.ts`. Use [classic scripts](buildwww/tests/browser/classicScripts.ts) for repeated execution and nonce checks, or the [Vite fixture](buildwww/tests/browser/fixture.ts) for competing HTMX responses. |
@@ -551,25 +552,25 @@ Playwright browser fixtures load the compiled Bootstrap theme from `wwwroot` and
 
 ### Required hosted browser checks
 
-The [hosted suite](buildwww/tests/hosted/) loads the application's own Razor Pages, layouts, Tag Helpers and built assets. Public checks verify status, destination and a distinctive heading. Dedicated journeys exercise sign-in, email and MFA recovery, setup and administration, saved profile changes, private image replacement and rejection, HTMX swaps, React revisits, notifications, sidebars, responsive navigation and keyboard focus. Axe checks include the expanded notification dialog and the profile form after a validation error.
+The [hosted suite](buildwww/tests/hosted/) loads Sample in Development with its own Razor Pages and built assets. It covers critical account journeys, HTMX swaps, React revisits, notifications, sidebars, responsive navigation and keyboard focus. Axe checks include the expanded notification dialog and the profile form after a validation error.
 
-When changing a route, access rule, shared component or visible content, follow its consumers to these tests. Update the assertions and [page owners](buildwww/tests/hosted/pages.ts) together. A new page needs an owner, an expected access rule and a positive rendered assertion. Use the hosted `page` fixture and call `complete(scenario)` after the assertions. Each selector needs same-origin HTML from a main-frame navigation or boosted request. Protected pages require a successful render. Public error pages declare their expected error status. Managed runs reject focused tests even outside CI.
+Update [RazorPageRouteTests](../DRN.Test.Integration/Tests/Framework/Hosting/RazorPageRouteTests.cs) for new pages, aliases or access changes. Ordinary xUnit integration runs compare live selectors in Sample and Nexus across Development, Staging and Production. Cover the handler through a real request with redirects disabled. For example, [picture tests](../DRN.Test.Integration/Tests/Sample/Controller/User/ProfilePictureControllerTests.cs) verify upload limits, stored bytes and cache headers. [Playwright](buildwww/tests/hosted/profile.spec.ts) checks error clearing, image decoding and a switch between accounts with a warm browser cache.
 
-The [integration host](../DRN.Test.Integration/Tests/Browser/BrowserInventory.cs) reads active Razor endpoints in Sample and Nexus for Development, Staging and Production. [Guard tests](buildwww/tests/hosted/pageCoverage.test.ts) cover new routes, removed or renamed owners, aliases, access changes, invalid exclusions and missing execution evidence. Browser journeys run against Development Sample. Existing backend tests cover environment-specific policy differences. A new host or environment-only selector needs a corresponding runnable check before the guard can pass.
+For a required browser journey, declare the [expected requests](buildwww/tests/hosted/pages.ts), use the hosted `page` fixture and call `complete(scenario)` after the interaction succeeds. Each required request must return same-origin HTML with status 200 in a main-frame navigation or boosted request. [Guard tests](buildwww/tests/hosted/pageCoverage.test.ts) check render evidence. Managed runs reject focused tests even outside CI.
 
 Three views require special handling. ConfirmationResult rejects a direct request with 404 and renders through the confirmation POST. The guard also checks its configured result page. The two shared Developer templates require populated error models. Middleware aborts direct requests. The authorized development preview renders the runtime view. A transient response from the framework renderer provides deterministic compilation frames. These views still require positive browser checks.
 
 To run the full hosted suite alone, use `npm run test:browser:full` from `Sample.Hosted/` with audited dependencies and the built web root. Use the repository SDK and Node versions on a disposable Linux or macOS machine without deployment mounts or production data. Docker must be available on the default local socket because the runner uses a private home directory.
 
-The standalone command installs the matching Chromium headless shell. `test:all` reuses the fixture installation. Both commands build `DRN.Test.Integration` and its dependencies in Release with locked dependencies. This includes Sample.Hosted for browser journeys and Nexus for route discovery.
+The standalone command installs the matching Chromium headless shell. `test:all` reuses the fixture installation. Both commands build `DRN.Test.Integration` and its dependencies in Release with locked dependencies.
 
-[The hosted runner](buildwww/tests/hosted/runHosted.ts) invokes `dotnet` solely to start the explicit browser host. Frontend commands skip the .NET unit, analyzer and ordinary integration suites. The managed suite accepts no external account or application URL.
+[The hosted runner](buildwww/tests/hosted/runHosted.ts) launches the Release integration executable and Node by absolute path. Both children use `/usr/bin:/bin` for system tools. Set `DOTNET_ROOT` if the .NET runtime is installed outside its standard location. Frontend commands skip the .NET unit, analyzer and ordinary integration suites. The managed suite accepts no external account or application URL.
 
-The runner waits for private loopback hosts, verifies the inventory and checks deliberate failures with dummy data before signing in. It provisions temporary PostgreSQL databases and Mailpit inboxes. Mutating journeys use distinct disposable accounts. Read-only shell checks reuse sign-in cookies in memory and open fresh browser contexts. CI uses the pinned browser image with external networking disabled and forwards only the verified application ports. Local runs use installed Chromium. A skip, missing proof, unexpected browser artifact or failed teardown fails the managed run.
+The runner waits for four private Sample hosts and checks deliberate failures with dummy data before signing in. It provisions temporary PostgreSQL databases and Mailpit inboxes. Mutating journeys use distinct disposable accounts. Read-only shell checks reuse sign-in cookies in memory and open fresh browser contexts. CI uses the pinned browser image with external networking disabled and forwards only the verified application ports. Local runs use installed Chromium. A skip, missing proof, unexpected browser artifact or failed teardown fails the managed run.
 
 Local and CI runs show the source location, test title and duration as each hosted test passes. Playwright collects titles before running fixtures. Treat titles as public, including parameterized values. Never include credentials, account data or tokens. Titles containing email addresses, URLs or query strings fall back to the source location and duration. Failures show the status and source location. There are no hosted trace uploads.
 
-The full run reports the percentage of required browser scenarios with passing evidence. The selector count includes routes discovered across hosts and environments. These checks run independently of [frontend line coverage](#frontend-tests).
+The full run reports the percentage of required browser scenarios with passing evidence independently of [frontend line coverage](#frontend-tests).
 
 ### Manual checks on an existing host
 

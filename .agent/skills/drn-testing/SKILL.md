@@ -1,7 +1,7 @@
 ---
 name: drn-testing
 description: "Choose DRN test types under Duran's Testing Technique (DTT), data attributes, contexts, fixtures, and MTP entry points."
-last-updated: 2026-12-26
+last-updated: 2027-01-01
 difficulty: intermediate
 ---
 
@@ -25,7 +25,8 @@ Duran's Testing Technique (DTT) favors honest feedback with the least necessary 
 | Attribute DI registration or isolated service wiring | Unit | `DrnTestContextUnit` validates wiring without Docker |
 | Roslyn analyzer or generator rule | Analyzer (when present) | Dedicated compiler regression tests |
 | Repository, EF mapping, query, transaction, concurrency | Integration DB | Real PostgreSQL is the useful signal |
-| Controller, endpoint, auth, middleware, serialization | API integration | Full request pipeline via `ApplicationContext` |
+| Controller, endpoint, auth, middleware, serialization | API integration | Full pipeline via `ApplicationContext` |
+| [Razor Pages](../test-integration/SKILL.md#server-rendered-pages) | xUnit integration | Use `ApplicationContext` and `RazorPageForm` for form selection, antiforgery and POSTs |
 | External HTTP client behavior | Integration/API | Use `FlurlHttpTest` against outbound URL patterns |
 | Throughput, allocation, latency, load | Performance | BenchmarkDotNet or K6 only with explicit request |
 

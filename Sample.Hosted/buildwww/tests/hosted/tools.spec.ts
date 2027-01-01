@@ -47,23 +47,6 @@ test('the signed-in home page exposes the account navigation and tools', async (
     complete('home');
 });
 
-test('an unknown browser path returns the application 404 page after MFA', async ({ page }) => {
-    const response = await page.goto('./missing-browser-page');
-    expect(response?.status()).toBe(404);
-    expect(response?.request().redirectedFrom()).toBeNull();
-    await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
-});
-
-test('an ordinary MFA user can reach HTMX but cannot open developer diagnostics', async ({ page }) => {
-    await openHome(page);
-    await page.getByRole('button', { name: 'Test pages' }).click();
-    await expect(page.getByRole('link', { name: 'HTMX', exact: true })).toBeVisible();
-    await expect(page.getByRole('link', { name: /Developer view/, includeHidden: true })).toHaveCount(0);
-    const response = await page.goto('./Test/DeveloperView');
-    expect(response?.status()).toBe(403);
-    expect(await page.locator('#stackpage, #startuppage').count()).toBe(0);
-});
-
 async function post(page: Page, button: string, handler: string) {
     const [response] = await Promise.all([
         page.waitForResponse(`./Test/Htmx?handler=${handler}`),
@@ -141,6 +124,7 @@ test('repeated test-page visits execute the bundle but attach only one disposabl
     const site = page.getByRole('navigation', { name: 'Site', exact: true });
     for (let visitNumber = 1; visitNumber <= 4; visitNumber++) {
         await site.getByRole('button', { name: 'Test pages' }).click();
+        await expect(site.getByRole('link', { name: /Developer view/, includeHidden: true })).toHaveCount(0);
         await followBoostedLink(page, site.getByRole('link', { name: 'HTMX', exact: true }));
         await expect(page.getByRole('heading', { name: 'HTMX Test Cases', level: 1 })).toBeFocused();
         await expect.poll(() => page.evaluate(() => window.behaviorRegistrations)).toBe(visitNumber);

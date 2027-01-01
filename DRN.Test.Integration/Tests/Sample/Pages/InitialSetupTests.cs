@@ -287,6 +287,7 @@ public class InitialSetupTests
         (await TicketHasAdminRoleAsync(laterSignIn, app.Services, useCookies)).Should().BeFalse();
         (await roles.RoleExistsAsync(UserRoles.SystemAdmin)).Should().BeFalse();
         using var closed = await client.GetAsync(Get.Page.System.Setup);
+        closed.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         closed.Headers.Location!.OriginalString.Should().Be(Get.Page.Root.Home);
     }
 

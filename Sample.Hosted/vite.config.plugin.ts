@@ -46,6 +46,20 @@ export function parseAssetManifest(json: string): AssetManifest {
     return manifest;
 }
 
+function keepImportedFiles(
+    manifest: AssetManifest,
+    key: string,
+    imports: string[] | undefined,
+    originals: Set<string>,
+) {
+    if (!imports) return;
+    for (const dependency of imports) {
+        const imported = Object.hasOwn(manifest, dependency) ? manifest[dependency] : undefined;
+        if (!imported) throw new Error(`Missing manifest import: ${dependency} from ${key}`);
+        originals.add(imported.file);
+    }
+}
+
 function collectRequiredOriginals(manifest: AssetManifest, razorEntries: readonly string[]): Set<string> {
     for (const key of razorEntries) {
         if (!Object.hasOwn(manifest, key) || !manifest[key]?.isEntry)
@@ -54,18 +68,10 @@ function collectRequiredOriginals(manifest: AssetManifest, razorEntries: readonl
     const keepOriginal = new Set<string>();
     for (const [key, entry] of Object.entries(manifest)) {
         if (!entry.isEntry || !razorEntries.includes(key)) keepOriginal.add(entry.file);
-        for (const dependencies of [entry.imports, entry.dynamicImports]) {
-            if (!dependencies) continue;
-            for (const dependency of dependencies) {
-                const imported = Object.hasOwn(manifest, dependency) ? manifest[dependency] : undefined;
-                if (!imported) throw new Error(`Missing manifest import: ${dependency} from ${key}`);
-                keepOriginal.add(imported.file);
-            }
-        }
-        for (const files of [entry.assets, entry.css]) {
-            if (!files) continue;
-            for (const file of files) keepOriginal.add(file);
-        }
+        keepImportedFiles(manifest, key, entry.imports, keepOriginal);
+        keepImportedFiles(manifest, key, entry.dynamicImports, keepOriginal);
+        for (const file of entry.assets ?? []) keepOriginal.add(file);
+        for (const file of entry.css ?? []) keepOriginal.add(file);
     }
     return keepOriginal;
 }
@@ -124,6 +130,37 @@ async function compressIfSmaller(file: string, original: Buffer, cacheDir: strin
     return compressed;
 }
 
+async function compressAssets(manifest: AssetManifest, bodies: Map<string, Buffer>, cacheDir: string) {
+    const groups = Map.groupBy(Object.values(manifest), (entry) => entry.file);
+    for (const file of groups.keys()) {
+        if (bodies.has(file + '.br')) throw new Error(`Brotli sidecar conflicts with output: ${file}.br`);
+    }
+    const assets: ProcessedAsset[] = [];
+    // Workers share one iterator so only a bounded number of Brotli encoders are live.
+    const pending = groups.entries();
+    async function compressNextAssets() {
+        for (const [file, entries] of pending) {
+            const original = bodies.get(file);
+            if (!original) throw new Error(`Missing manifest output: ${file}`);
+            const digest = createHash('sha256').update(original).digest();
+            const asset: ProcessedAsset = { file, entries, hash: digest.toString('base64'), br: undefined };
+            assets.push(asset);
+            asset.br = await compressIfSmaller(file, original, cacheDir, digest);
+        }
+    }
+    const workerCount = Math.min(maxConcurrentAssets, groups.size);
+    await Promise.all(Array.from({ length: workerCount }, compressNextAssets));
+    return assets;
+}
+
+function updateManifestEntries(entries: AssetEntry[], hash: string, brotliOnly: boolean) {
+    for (const entry of entries) {
+        entry.hash = hash;
+        if (brotliOnly) entry.brotliOnly = true;
+        else delete entry.brotliOnly;
+    }
+}
+
 export function precompressAssets(razorEntries: readonly string[]): Plugin {
     let cacheDir: string;
     return {
@@ -146,25 +183,7 @@ export function precompressAssets(razorEntries: readonly string[]): Plugin {
                 for (const output of Object.values(bundle)) {
                     if (output.fileName !== manifestAsset.fileName) bodies.set(output.fileName, outputBytes(output));
                 }
-                const groups = Map.groupBy(Object.values(manifest), (entry) => entry.file);
-                for (const file of groups.keys()) {
-                    if (bodies.has(file + '.br')) throw new Error(`Brotli sidecar conflicts with output: ${file}.br`);
-                }
-                const assets: ProcessedAsset[] = [];
-                // Workers share one iterator so only a bounded number of Brotli encoders are live.
-                const pending = groups.entries();
-                async function compressNextAssets() {
-                    for (const [file, entries] of pending) {
-                        const original = bodies.get(file);
-                        if (!original) throw new Error(`Missing manifest output: ${file}`);
-                        const digest = createHash('sha256').update(original).digest();
-                        const asset: ProcessedAsset = { file, entries, hash: digest.toString('base64'), br: undefined };
-                        assets.push(asset);
-                        asset.br = await compressIfSmaller(file, original, cacheDir, digest);
-                    }
-                }
-                const workerCount = Math.min(maxConcurrentAssets, groups.size);
-                await Promise.all(Array.from({ length: workerCount }, compressNextAssets));
+                const assets = await compressAssets(manifest, bodies, cacheDir);
                 // Keep manifest and bundle mutations in input order regardless of completion order.
                 for (const { file, entries, hash, br } of assets) {
                     if (br) this.emitFile({ type: 'asset', fileName: file + '.br', source: br });
@@ -173,11 +192,7 @@ export function precompressAssets(razorEntries: readonly string[]): Plugin {
                         !keepOriginal.has(file) &&
                         !bodies.values().some((body) => body.includes(basename(file)));
                     if (brotliOnly) delete bundle[file];
-                    for (const entry of entries) {
-                        entry.hash = hash;
-                        if (brotliOnly) entry.brotliOnly = true;
-                        else delete entry.brotliOnly;
-                    }
+                    updateManifestEntries(entries, hash, brotliOnly);
                 }
                 manifestAsset.source = JSON.stringify(manifest, null, 2) + '\n';
             },

@@ -10,11 +10,11 @@ Select only the sections that match the repository and task. Use the profile's f
 
 ## Keep browser checks in sync
 
-For changes to content, routes, access, templates, components, styles or behavior, follow each changed contract to its rendered consumers. Identify the owning browser cases before editing. Include shared shells, narrow screens, keyboard use, error recovery and partial navigation where affected.
+Trace changed contracts to their rendered consumers. Before editing, identify one test owner for each failure. Check existing server, unit, fixture and hosted cases. Extend the owner and remove duplicates after transferring unique assertions.
 
 - Change the relevant assertions with the UI, or point to existing assertions that still prove the outcome. Check names, descriptions, focus and destinations after interaction. Avoid freezing unrelated wording or generated IDs.
-- Exercise application markup through its renderer. Use the running application for request state, authorization, validation and server responses. Keep a synthetic fixture only for a controlled condition or generic behavior. State why it needs isolation. Preserve its unique assertions when moving coverage.
-- Reconcile added, renamed or removed pages and selectors with the framework's route inventory and executable browser checks. Include areas and environment-specific access. Require a reason and alternate evidence for each exclusion. A redirect or denied request alone cannot establish a successful protected render.
+- Use [server integration tests](../skills/test-integration/SKILL.md#server-rendered-pages) for routes, authorization, forms and response contracts. Reconcile selectors, areas, aliases and environment differences against live endpoints. Document alternate render paths for blocked or handler-only pages.
+- Use unit tests for pure decisions, isolated browser fixtures for controlled conditions and hosted browsers for interactions and critical journeys. Cover affected shared shells, keyboard, touch, reflow, focus, history, partial swaps and recovery. Keep only the server observations needed to establish the journey. A redirect or denial cannot prove a successful protected render.
 - Distinguish a smoke check from a completed journey. Verify required tests were selected and passed. If execution is restricted, report the missing evidence. Keep credentials, personal data and sensitive failure output out of diagnostics.
 
 ## Capability check

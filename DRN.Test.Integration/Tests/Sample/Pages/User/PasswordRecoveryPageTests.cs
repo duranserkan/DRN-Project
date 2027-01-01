@@ -50,7 +50,7 @@ public class PasswordRecoveryPageTests
         string receipt;
         try
         {
-            using var forgot = await SubmitRecoveryFormAsync(client, forgotPath, new() { ["Email"] = credentials.EmailAddress })
+            using var forgot = await SubmitRecoveryFormAsync(client, forgotPath, credentials.EmailAddress)
                 .WaitAsync(TimeSpan.FromSeconds(10));
             forgot.StatusCode.Should().Be(HttpStatusCode.SeeOther);
             forgot.Headers.Location!.OriginalString.Should().Be(forgotPath);
@@ -74,7 +74,8 @@ public class PasswordRecoveryPageTests
         html.Contains("name=\"Input.ResetCode\"", StringComparison.Ordinal).Should().BeFalse();
         html.Contains("aria-describedby=\"password-requirements password-error\"", StringComparison.Ordinal).Should().BeTrue();
         html.Contains("<script", StringComparison.OrdinalIgnoreCase).Should().BeFalse();
-        var token = PageTestHelper.ReadAntiforgeryToken(html);
+        html.Contains("name=\"referrer\" content=\"no-referrer\"", StringComparison.Ordinal).Should().BeTrue();
+        var token = RazorPageForm.ReadAntiforgeryToken(html);
         var newPassword = CredentialsProvider.GenerateCredentials().Password;
         var fields = new Dictionary<string, string>
         {
@@ -114,7 +115,18 @@ public class PasswordRecoveryPageTests
         using var replay = await SubmitResetAsync();
         replay.StatusCode.Should().Be(HttpStatusCode.OK);
         (await replay.Content.ReadAsStringAsync()).Should().Contain("Request a new password link").And.NotContain("<form");
-        (await client.GetStringAsync(resetLink)).Should().Contain("Request a new password link").And.NotContain("<form");
+        foreach (var link in new[] { resetLink, resetPath + "?ticket=invalid" })
+        {
+            using var rejected = await client.GetAsync(link, TestContext.Current.CancellationToken);
+            rejected.StatusCode.Should().Be(HttpStatusCode.OK);
+            var page = await rejected.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+            PageTestHelper.AssertPageHeading(page, "Request a new link");
+            page.Contains("<form", StringComparison.OrdinalIgnoreCase).Should().BeFalse();
+            page.Contains("<input", StringComparison.OrdinalIgnoreCase).Should().BeFalse();
+            page.Contains("<script", StringComparison.OrdinalIgnoreCase).Should().BeFalse();
+            page.Contains("name=\"referrer\" content=\"no-referrer\"", StringComparison.Ordinal).Should().BeTrue();
+            PageTestHelper.ReadLink(page, "Request a new password link").Should().Be(forgotPath);
+        }
 
         var loginToken = await PageTestHelper.GetAntiforgeryTokenAsync(client, loginPath);
         using var oldLogin = await PostPasswordAsync(credentials.Password);
@@ -132,7 +144,7 @@ public class PasswordRecoveryPageTests
         using var signedIn = await PageTestHelper.PostFormAsync(client, challenge, new()
         {
             ["Login2FaModel.TwoFactorCode"] = TotpUtils.GenerateTotpCode(authenticatorKey)
-        }, PageTestHelper.ReadAntiforgeryToken(challengePage));
+        }, RazorPageForm.ReadAntiforgeryToken(challengePage));
         signedIn.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         signedIn.Headers.Location!.OriginalString.Should().Be(pathBase + Get.Page.Root.Home);
         using var profile = await client.GetAsync(pathBase + Get.Page.User.Profile.Details);
@@ -240,14 +252,19 @@ public class PasswordRecoveryPageTests
                 using var malformed = await client.PostAsync(path, missingBoundary, cancellationToken);
                 malformed.StatusCode.Should().Be(HttpStatusCode.BadRequest);
             }
+            string? message = null;
             foreach (var address in new[] { pending, unknown, confirmed.ToUpperInvariant() })
             {
-                using var forgot = await SubmitRecoveryFormAsync(client, Get.Page.User.ForgotPassword, new() { ["Email"] = address });
+                using var forgot = await SubmitRecoveryFormAsync(client, Get.Page.User.ForgotPassword, address);
                 forgot.StatusCode.Should().Be(HttpStatusCode.SeeOther);
                 forgot.Headers.Location!.OriginalString.Should().Be(Get.Page.User.ForgotPassword);
                 var receipt = await client.GetStringAsync(forgot.Headers.Location, cancellationToken);
-                receipt.Should().Contain("If your account has a confirmed email address, check your inbox for a password reset link.")
-                    .And.NotContain(address);
+                var output = PageTestHelper.ReadReceipt(receipt);
+                message ??= output;
+                (message == output).Should().BeTrue();
+                const string expected = "If your account has a confirmed email address, check your inbox for a password reset link.";
+                output.StartsWith(expected, StringComparison.Ordinal).Should().BeTrue();
+                receipt.Contains(address, StringComparison.OrdinalIgnoreCase).Should().BeFalse();
                 PageTestHelper.ReadLink(receipt, "Resend confirmation email").Should().Be(Get.Page.User.ResendConfirmationEmail);
             }
         }
@@ -275,13 +292,12 @@ public class PasswordRecoveryPageTests
             .And.NotContain("private-ticket").And.NotContain($"href=\"{path}\"");
     }
 
-    private static async Task<HttpResponseMessage> SubmitRecoveryFormAsync(HttpClient client, string path, Dictionary<string, string> fields)
+    private static async Task<HttpResponseMessage> SubmitRecoveryFormAsync(HttpClient client, string path, string email)
     {
-        var html = await client.GetStringAsync(path);
-        html.Should().Contain($"action=\"{path}\"");
-        foreach (var name in fields.Keys)
-            html.Should().Contain($"name=\"{name}\"");
-        return await PageTestHelper.PostFormAsync(client, path, fields, PageTestHelper.ReadAntiforgeryToken(html));
+        var html = await client.GetStringAsync(path, TestContext.Current.CancellationToken);
+        var form = PageTestHelper.ReadEmailForm(html, "Email");
+        form.Attributes.Contains($"action=\"{path}\"", StringComparison.Ordinal).Should().BeTrue();
+        return await PageTestHelper.PostFormAsync(client, path, new() { ["Email"] = email }, RazorPageForm.ReadAntiforgeryToken(form.Body));
     }
 
     [Theory]

@@ -37,8 +37,8 @@ internal sealed class BrowserAccounts
         var inbox = await context.ContainerContext.Mailpit.StartAsync(cancellationToken: token);
         var admin = suite == "admin" ? CredentialsProvider.GenerateCredentials() : null;
         var clock = new MfaTestClock();
-        var host = await BrowserApplication.StartAsync<SampleProgram>(context, connectionString,
-            Environments.Development, inbox, clock, token, admin?.EmailAddress);
+        var host = await RazorApplication.StartAsync<SampleProgram>(context, Environments.Development, token,
+            connectionString, inbox, clock, admin?.EmailAddress);
 
         var suiteAccounts = new BrowserAccounts(suite, host.Services, host.ClientOptions.BaseAddress, inbox, clock);
         if (admin != null)
@@ -75,7 +75,7 @@ internal sealed class BrowserAccounts
         {
             "shell" => slot is "reader" or "navigation" or "developer",
             "profile" => slot is "picture" or "edit" or "other",
-            "identity" => slot is "signup" or "unconfirmed" or "recovery" or "unknown",
+            "identity" => slot is "signup" or "unconfirmed" or "recovery",
             "admin" => slot == "target",
             _ => false
         };
@@ -83,7 +83,7 @@ internal sealed class BrowserAccounts
 
         var credentials = CredentialsProvider.GenerateCredentials();
         var email = credentials.EmailAddress;
-        if (slot is "signup" or "unknown") return new Account(email, credentials.Password, "");
+        if (slot == "signup") return new Account(email, credentials.Password, "");
 
         using var scope = Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();

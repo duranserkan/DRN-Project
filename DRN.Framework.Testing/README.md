@@ -44,6 +44,7 @@ SharedKernel checks test models for unclassified data. Use `[Sensitive]` for sec
 - [JSON Utilities](#json-utilities)
 - [FlurlHttpTest Integration](#flurlhttptest-integration)
 - [Providers](#providers)
+  - [RazorPageForm](#razorpageform)
 - [Example Test Project](#example-test-project-csproj-file)
   - [Test settings](#test-settings)
 - [Test Snippet](#test-snippet)
@@ -971,6 +972,26 @@ For context-assisted lookup, the test-local directory is derived from the test t
 | 3 | Current working directory's `Settings/` | Current working directory's `Data/` |
 
 Copy fixture files to output as shown in the [project example](#example-test-project-csproj-file). These are selected-directory lookups, not a recursive search through parent folders.
+
+### RazorPageForm
+
+Use `DRN.Framework.Testing.Providers.RazorPageForm` with a cookie-aware test client and automatic redirects disabled. Use the same client for the GET and POST so the antiforgery cookie stays with its token.
+
+```csharp
+using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>(
+    clientOptions: new() { AllowAutoRedirect = false, BaseAddress = new Uri("https://localhost") });
+var cancellation = TestContext.Current.CancellationToken;
+var html = await client.GetStringAsync("/Profile/Edit", cancellation);
+var form = RazorPageForm.ReadForm(html, "name=\"Input.DisplayName\"");
+var token = RazorPageForm.ReadAntiforgeryToken(form.Body);
+var fields = new Dictionary<string, string> { ["Input.DisplayName"] = "Example" };
+using var response = await RazorPageForm.PostAsync(client, "/Profile/Edit?handler=Save", fields, token, cancellation);
+response.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+```
+
+`ReadForm` requires one form with the exact marker in its body. `Attributes` and `Body` contain raw markup. Keep them, tokens and credential-bearing URLs out of diagnostics. These helpers target standard server-rendered Razor markup. Use browser tests for JavaScript, focus and live DOM changes.
+
+Omit the token from `PostAsync` to GET the same path and use its first hidden `__RequestVerificationToken`. Supply a token explicitly for a different handler, a specific form or a rejection test. The helper replaces any token field in the URL-encoded submission and leaves the input collection untouched. Both requests must use the client's origin. For multipart requests, call `GetAntiforgeryTokenAsync` separately and include the token in your own content. Its optional `configureHeaders` callback applies to that GET only.
 
 ### IdentityManagerSubstitutes
 
