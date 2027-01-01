@@ -1,35 +1,7 @@
 import { complete, expect, test } from './hosted.ts';
-import { changeNotificationOwner, openHome, openHtmx, notificationButton, openNotifications } from './fixturePage.ts';
+import { openHtmx, notificationButton, openNotifications } from './fixturePage.ts';
 
 test.use({ session: 'user' });
-
-test('switching accounts clears the previous account’s unread count and pending Undo', async ({ page }) => {
-    await openHome(page);
-    await page.evaluate(() => DRN.Notifications.publish({ message: 'Account A feedback' }));
-    const panel = await openNotifications(page, 1);
-    await expect(panel).toContainText('Account A feedback');
-    await panel.getByRole('button', { name: 'Clear all' }).click();
-    const undo = panel.getByRole('button', { name: 'Undo' });
-    await expect(undo).toBeVisible();
-    await panel.getByRole('button', { name: 'Close notifications' }).click();
-    await expect(panel).toBeHidden();
-    await page.evaluate(() => DRN.Notifications.publish({ message: 'New account A feedback' }));
-    const count = page.locator('[data-notification-count]');
-    await expect(notificationButton(page, 1)).toBeVisible();
-    await expect(count).toBeVisible();
-    await expect(count).toHaveText('1');
-    const undoRegion = page.locator('[data-notification-undo-region]');
-    await expect(undoRegion).toHaveJSProperty('hidden', false);
-    await changeNotificationOwner(page);
-    await expect(undoRegion).toHaveJSProperty('hidden', true);
-    await expect(notificationButton(page)).toBeVisible();
-    await expect(count).toBeHidden();
-    await openNotifications(page, 0);
-    await expect(undo).toBeHidden();
-    await expect(panel).toContainText('No notifications.');
-    await expect(panel.getByRole('list', { name: 'Notification history' })).toBeEmpty();
-    complete('feedback-account-switch');
-});
 
 test('current account response feedback remains visible and is retained once', async ({ page }) => {
     await openHtmx(page);

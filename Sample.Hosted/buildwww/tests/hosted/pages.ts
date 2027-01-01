@@ -22,7 +22,7 @@ export const requiredRenders = {
     'boosted-heading': ['GET /User/Login'],
     'boosted-history': ['GET /Privacy', 'GET /Terms'],
     'home-revisits': ['GET /'],
-    'feedback-account-switch': ['GET /Home'],
+    'feedback-account-switch': ['GET /Home', 'GET /User/Profile/Details'],
     'feedback-retention': ['GET /Test/Htmx'],
     notifications: ['GET /Home'],
     sidebar: ['GET /Home'],

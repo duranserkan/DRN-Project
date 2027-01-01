@@ -3,7 +3,14 @@ import AxeBuilder from '@axe-core/playwright';
 import assert from 'node:assert/strict';
 import { test, expect, complete } from './hosted.ts';
 import { openTab } from './browserCoverage.ts';
-import { openHome, openHtmx, reloadShell, notificationButton, openNotifications } from './fixturePage.ts';
+import {
+    clientReport,
+    openHome,
+    openHtmx,
+    reloadWithHistory,
+    notificationButton,
+    openNotifications,
+} from './fixturePage.ts';
 
 declare global {
     interface Window {
@@ -18,17 +25,6 @@ test.beforeEach(({ page }) => openHome(page));
 
 const diagnosticLabels = ['Message:', 'Source:', 'Line:', 'column:', 'Page:', 'Stack:'];
 
-function clientReport(request: Request | undefined) {
-    assert.ok(request, 'Expected a client error report');
-    const payload: unknown = request.postDataJSON();
-    assert.ok(payload && typeof payload === 'object');
-    assert.ok('message' in payload && typeof payload.message === 'string');
-    assert.ok('clientErrorId' in payload && typeof payload.clientErrorId === 'string');
-    const { message, clientErrorId } = payload;
-    expect(clientErrorId).toMatch(/^[a-f0-9]{32}$/);
-    return { message, clientErrorId };
-}
-
 async function captureClientReports(page: Page) {
     const reports: Request[] = [];
     await page.route('**/Api/Diagnostics/ClientError/Report', (route) => {
@@ -36,22 +32,6 @@ async function captureClientReports(page: Page) {
         return route.fulfill({ status: 200, body: '' });
     });
     return reports;
-}
-
-async function reloadWithHistory(page: Page) {
-    // The badge updates synchronously, but navigating can cancel a pending Web Lock write.
-    const entries = await page.evaluate(() => DRN.Notifications.list().filter((entry) => entry.persist));
-    await expect
-        .poll(() =>
-            page.evaluate(() => {
-                const app = document.querySelector<HTMLElement>('[data-notification-context]')!.dataset.notificationApp;
-                const saved: unknown = JSON.parse(localStorage.getItem(`drn.notifications.v1:${app}`) ?? 'null');
-                return saved && typeof saved === 'object' && 'entries' in saved ? saved.entries : undefined;
-            }),
-        )
-        .toEqual(entries);
-    await reloadShell(page);
-    expect(await page.evaluate(() => DRN.Notifications.list())).toEqual(entries);
 }
 
 test('a browser action failure shares its copyable reference with the backend report', async ({ page, context }) => {
@@ -178,6 +158,16 @@ test('toast bursts retain history without queuing excess presentation and recove
     await expect(page.locator('.toast-body')).toHaveText(['Failure 2', 'Failure 3', 'Failure 4']);
     await page.evaluate(() => window.DRN.Toast.error('Later failure'));
     await expect(page.locator('.toast-body')).toHaveText(['Failure 3', 'Failure 4', 'Later failure']);
+    const messages = Array.from({ length: 20 }, (_, index) => `Failure ${19 - index}`);
+    expect(await page.evaluate(() => DRN.Notifications.list().map((entry) => entry.message))).toEqual([
+        'Later failure',
+        ...messages,
+    ]);
+    const bell = notificationButton(page, 21);
+    await expect(bell).toBeVisible();
+    await reloadWithHistory(page);
+    await expect(bell).toBeVisible();
+    await expect(page.locator('.toast')).toHaveCount(0);
 });
 
 test('closed notification panels defer list rendering while badges stay current', async ({ page }) => {
@@ -322,22 +312,15 @@ test('toasts retain notification metadata and deduplicate history by source iden
     await expect(notificationButton(page)).toBeVisible();
 });
 
-for (const removal of ['timeout', 'close button', 'HTMX cleanup', 'overflow']) {
+for (const removal of ['timeout', 'close button', 'HTMX cleanup']) {
     test(`toast ${removal} preserves history and its persisted copy`, async ({ page }) => {
         if (removal === 'timeout') await page.clock.install();
         const entries = await page.evaluate((removal) => {
-            const messages = removal === 'overflow' ? ['First', 'Second', 'Third', 'Fourth'] : ['Export completed'];
-            for (const message of messages)
-                window.DRN.Toast.show({ message, duration: removal === 'timeout' ? 1000 : 30_000 });
+            window.DRN.Toast.show({ message: 'Export completed', duration: removal === 'timeout' ? 1000 : 30_000 });
             return window.DRN.Notifications.list();
         }, removal);
-        expect(entries).toHaveLength(removal === 'overflow' ? 4 : 1);
-        if (removal === 'overflow') {
-            expect(entries.map((entry) => entry.message).sort()).toEqual(['First', 'Fourth', 'Second', 'Third']);
-            await expect(page.locator('.toast-body')).toHaveText(['Second', 'Third', 'Fourth']);
-        } else {
-            await expect(page.locator('.toast')).toBeVisible();
-        }
+        expect(entries).toHaveLength(1);
+        await expect(page.locator('.toast')).toBeVisible();
 
         if (removal === 'timeout') {
             await page.clock.fastForward(1000);
@@ -353,7 +336,7 @@ for (const removal of ['timeout', 'close button', 'HTMX cleanup', 'overflow']) {
             );
         }
 
-        await expect(page.locator('.toast')).toHaveCount(removal === 'overflow' ? 3 : 0);
+        await expect(page.locator('.toast')).toHaveCount(0);
         expect(await page.evaluate(() => window.DRN.Notifications.list())).toEqual(entries);
         const bell = notificationButton(page, entries.length);
         await expect(bell).toBeVisible();
@@ -478,6 +461,37 @@ test('keyboard Undo restores only the entries left after clearing a filtered res
     await expect(history).toContainText('Export complete');
     await expect(history).not.toContainText('Export failed');
     await expect(notificationButton(page)).toBeVisible();
+});
+
+test('dismissing a group on the second page removes only its occurrences across reloads', async ({ page }) => {
+    const messages = Array.from({ length: 50 }, (_, index) => `Report ${index}`);
+    await page.evaluate((messages) => {
+        for (const requestId of ['first', 'second']) DRN.Notifications.publish({ message: 'Save failed', requestId });
+        for (const message of messages) DRN.Notifications.publish({ message });
+    }, messages);
+    const panel = await openNotifications(page, 52);
+    const history = panel.getByRole('list', { name: 'Notification history' });
+    const groups = history.getByRole('listitem');
+    const more = panel.getByRole('button', { name: 'Load more', exact: true });
+    const search = panel.getByRole('searchbox', { name: 'Search notifications' });
+    await expect(groups).toHaveCount(50);
+    await expect(history).not.toContainText('Save failed');
+    await more.press('Enter');
+    await expect(more).toBeHidden();
+    await expect(search).toBeFocused();
+    await expect(groups).toHaveCount(51);
+    const failures = groups.filter({ hasText: 'Save failed' });
+    await expect(failures).toContainText('2 occurrences');
+    await failures.getByRole('button', { name: 'Dismiss group' }).press('Enter');
+    await expect(search).toBeFocused();
+    await expect(groups).toHaveCount(50);
+    await expect(failures).toHaveCount(0);
+    const remaining = await page.evaluate(() => DRN.Notifications.list().map((entry) => entry.message));
+    expect(remaining).toEqual(messages.toReversed());
+    await reloadWithHistory(page);
+    await openNotifications(page, 0);
+    await expect(groups).toHaveCount(50);
+    await expect(failures).toHaveCount(0);
 });
 
 test('keyboard pagination keeps focus on the first new occurrence, including the final page', async ({ page }) => {

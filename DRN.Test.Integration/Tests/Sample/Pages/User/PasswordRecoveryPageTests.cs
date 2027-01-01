@@ -301,19 +301,22 @@ public class PasswordRecoveryPageTests
     }
 
     [Theory]
-    [DataInline("/User/ResetPassword")]
-    [DataInline("/User/Login")]
-    [DataInline("/User/Register")]
-    [DataInline("/User/ConfirmEmail")]
-    [DataInline("/User/ForgotPassword")]
-    [DataInline("/System/Setup")]
-    [DataInline("/User/ResendConfirmationEmail")]
-    public async Task Credential_Pages_Should_Mark_The_Routed_Endpoint_As_An_Identity_Request(DrnTestContext context, string viewPath)
+    [DataInline]
+    public async Task Credential_Pages_Should_Mark_The_Routed_Endpoint_As_An_Identity_Request(DrnTestContext context)
     {
         var application = await context.ApplicationContext.CreateApplicationAndBindDependenciesAsync<SampleProgram>();
         var accessor = application.Services.GetRequiredService<IEndpointAccessor>();
-        var route = accessor.Endpoints.OfType<RouteEndpoint>().First(endpoint =>
-            endpoint.Metadata.GetMetadata<PageActionDescriptor>()?.ViewEnginePath == viewPath);
-        route.Metadata.GetMetadata<IdentityRequestAttribute>().Should().NotBeNull();
+        string[] paths =
+        [
+            "/User/ResetPassword", "/User/Login", "/User/Register", "/User/ConfirmEmail",
+            "/User/ForgotPassword", "/System/Setup", "/User/ResendConfirmationEmail"
+        ];
+        foreach (var path in paths)
+        {
+            var route = accessor.Endpoints.OfType<RouteEndpoint>().FirstOrDefault(endpoint =>
+                endpoint.Metadata.GetMetadata<PageActionDescriptor>()?.ViewEnginePath == path);
+            route.Should().NotBeNull("the credential page {0} must be routed", path);
+            route!.Metadata.GetMetadata<IdentityRequestAttribute>().Should().NotBeNull("{0} handles credentials", path);
+        }
     }
 }

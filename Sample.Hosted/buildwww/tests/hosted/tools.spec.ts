@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { test, expect, complete } from './hosted.ts';
-import { openHome, openHtmx, openNotifications, notificationButton } from './fixturePage.ts';
+import { clientReport, openHome, openHtmx, openNotifications, notificationButton } from './fixturePage.ts';
 import { expectNoHorizontalOverflow, followBoostedLink, phoneViewport, skipToContent } from './pageChecks.ts';
 
 test.use({ session: 'user' });
@@ -18,7 +18,11 @@ test('the signed-in home page exposes the account navigation and tools', async (
     await expect(mainMenu.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(mainMenu.getByRole('button', { name: 'Dashboard' })).toBeDisabled();
     await expect(page.getByRole('complementary', { name: 'Tools' })).toBeVisible();
-    await expect(notificationButton(page)).toBeVisible();
+    const bell = notificationButton(page);
+    await expect(bell).toBeVisible();
+    await expect(bell).toHaveCSS('display', 'flex');
+    await expect(bell).not.toHaveAttribute('class', /@/);
+    await expect(bell).toHaveAttribute('aria-controls', 'offCanvasSidebarActionCanvasNotifications');
     await expect(page.locator('[data-notification-context]')).toHaveCount(1);
     const assets = await page.evaluate(() => {
         const scripts = Array.from(document.head.querySelectorAll<HTMLScriptElement>('script[src]'));
@@ -47,14 +51,30 @@ test('the signed-in home page exposes the account navigation and tools', async (
     complete('home');
 });
 
-async function post(page: Page, button: string, handler: string) {
+async function htmx(
+    page: Page,
+    button: string,
+    method: string,
+    handler: string | null,
+    status: number,
+    target?: string,
+    csrf = true,
+) {
+    const endpoint = page.url();
     const [response] = await Promise.all([
-        page.waitForResponse(`./Test/Htmx?handler=${handler}`),
+        page.waitForResponse((item) => item.url().split('?')[0] === endpoint),
         page.getByRole('button', { name: button, exact: true }).click(),
     ]);
-    expect(response.request().method()).toBe('POST');
-    expect(await response.request().headerValue('hx-request')).toBe('true');
-    return response.status();
+    const request = response.request();
+    expect(request.method()).toBe(method);
+    const query = new URL(request.url()).searchParams;
+    expect(query.get('handler')).toBe(handler);
+    expect(query.has('__RequestVerificationToken')).toBe(false);
+    expect(await request.headerValue('hx-request')).toBe('true');
+    if (target) expect(await request.headerValue('hx-target')).toBe(target);
+    expect(Boolean(await request.headerValue('RequestVerificationToken'))).toBe(csrf);
+    expect(response.status()).toBe(status);
+    return response;
 }
 
 test('HTMX runs the authorized handler and swaps only a verified partial', async ({ page }) => {
@@ -69,37 +89,95 @@ test('HTMX runs the authorized handler and swaps only a verified partial', async
 
     const result = page.locator('#auto-post-result').getByRole('alert');
     const sibling = page.locator('#disabled-post-result');
-    expect(await post(page, 'Test POST with auto CSRF token', 'Auto')).toBe(200);
+    await htmx(page, 'Test POST with auto CSRF token', 'POST', 'Auto', 200, 'auto-post-result');
     await expect(result).toContainText('Success (Automatic Razor Pages Validation)');
     await expect(result).toContainText('Test message for Post method with Auto CSRF token');
     await expect(sibling).toBeEmpty();
-    expect(await post(page, 'Test POST with disabled CSRF token', 'Auto')).toBe(400);
+    await htmx(page, 'Test POST with disabled CSRF token', 'POST', 'Auto', 400, 'disabled-post-result', false);
+    await expect(notificationButton(page, 1)).toBeVisible();
     await expect(sibling).toBeEmpty();
     await expect(result).toContainText('Request successful');
-    await expect(notificationButton(page, 1)).toBeVisible();
     await result.getByRole('button', { name: 'Dismiss result' }).click();
     await expect(result).toHaveCount(0);
     await expect(authorized).toHaveText(/^#btnJqueryTest works: Handler 1 /);
     complete('htmx');
 });
 
+test('HTMX validates the explicit GET but sends an ordinary GET without a token', async ({ page }) => {
+    await openHtmx(page);
+    await htmx(page, 'Test GET with explicit CSRF token', 'GET', 'ExplicitValidation', 200, 'explicit-get-result');
+    const result = page.locator('#explicit-get-result').getByRole('alert');
+    await expect(result).toContainText('Success (Explicit Validation)');
+    await expect(result).toContainText('Test message for Get method with explicit CSRF token');
+    await htmx(page, 'Test GET without CSRF token', 'GET', 'NoCsrfGet', 200, 'no-csrf-get-result', false);
+    await expect(page.locator('#no-csrf-get-result').getByRole('alert')).toContainText('Not Required (GET Request)');
+});
+
+test('HTMX submits edited values but only swaps the verified form result', async ({ page }) => {
+    await openHtmx(page);
+    await page.getByLabel('Message with token').fill('Edited message');
+    await htmx(page, 'Submit POST Form', 'POST', 'Auto', 200, 'post-form-result');
+    const result = page.locator('#post-form-result').getByRole('alert');
+    await expect(result).toContainText('Success (Automatic Razor Pages Validation)');
+    await expect(result).toContainText('Edited message');
+
+    const blocked = page.locator('#disabled-form-result');
+    await expect(blocked).toBeEmpty();
+    await page.getByLabel('Message without token').fill('Rejected message');
+    const rejected = await htmx(page, 'Submit Form (No CSRF)', 'POST', 'Auto', 400, 'disabled-form-result', false);
+    const submitted = new URLSearchParams(rejected.request().postData() ?? '');
+    expect(submitted.get('message')).toBe('Rejected message');
+    expect(submitted.has('__RequestVerificationToken')).toBe(false);
+    await expect(notificationButton(page, 1)).toBeVisible();
+    await expect(blocked).toBeEmpty();
+    await expect(result).toContainText('Edited message');
+});
+
+for (const verb of ['Put', 'Patch', 'Delete']) {
+    const method = verb.toUpperCase();
+    test(`HTMX submits and swaps the verified ${method} result`, async ({ page }) => {
+        await openHtmx(page);
+        const target = `${verb.toLowerCase()}-result`;
+        await htmx(page, `Send ${method} Request`, method, null, 200, target);
+        const result = page.locator(`#${target}`).getByRole('alert');
+        await expect(result).toContainText(`Success (${method} with Automatic Validation)`);
+        await expect(result).toContainText(`Test message for ${verb} method with Auto CSRF token`);
+    });
+}
+
 test('server failures and browser errors have distinct notification references', async ({ page }) => {
     await openHtmx(page);
+    const reportUrl = new URL('../Api/Diagnostics/ClientError/Report', page.url()).href;
     let reports = 0;
     page.on('request', (request) => {
-        if (new URL(request.url()).pathname.endsWith('/Api/Diagnostics/ClientError/Report')) reports++;
+        if (request.url() === reportUrl) reports++;
     });
-    expect(await post(page, 'Trigger server exception', 'UnhandledException')).toBe(500);
+    const server = await htmx(page, 'Trigger server exception', 'POST', 'UnhandledException', 500);
+    const problem: unknown = await server.json();
+    if (!problem || typeof problem !== 'object' || !('requestId' in problem) || typeof problem.requestId !== 'string')
+        throw new Error('Missing server request reference');
+    expect(problem.requestId.trim()).not.toBe('');
     await expect(page.locator('.toast')).toHaveCount(1);
     await expect(notificationButton(page, 1)).toBeVisible();
     expect(reports).toBe(0);
-    await page.getByRole('button', { name: 'Trigger browser exception' }).click();
-    await expect.poll(() => reports).toBe(1);
+    const [report] = await Promise.all([
+        page.waitForResponse(reportUrl),
+        page.getByRole('button', { name: 'Trigger browser exception' }).click(),
+    ]);
+    expect(report.request().method()).toBe('POST');
+    expect(report.status()).toBe(200);
+    const { clientErrorId } = clientReport(report.request());
+    expect(clientErrorId).not.toBe(problem.requestId);
     const panel = await openNotifications(page, 2);
-    await expect(panel.getByRole('list', { name: 'Notification history' }).getByRole('listitem')).toHaveCount(2);
+    const groups = panel.getByRole('list', { name: 'Notification history' }).getByRole('listitem');
+    await expect(groups).toHaveCount(2);
     for (const summary of await panel.locator('summary').all()) await summary.press('Enter');
     await expect(panel.getByText(/^Request reference: .+/)).toHaveCount(1);
     await expect(panel.getByText(/^Client error reference: .+/)).toHaveCount(1);
+    const serverGroup = groups.filter({ hasText: 'Server exception test' });
+    const browserGroup = groups.filter({ hasText: 'Page error' });
+    await expect(serverGroup.getByText(`Request reference: ${problem.requestId}`, { exact: true })).toBeVisible();
+    await expect(browserGroup.getByText(`Client error reference: ${clientErrorId}`, { exact: true })).toBeVisible();
     expect(reports).toBe(1);
 });
 
@@ -128,9 +206,9 @@ test('repeated test-page visits execute the bundle but attach only one disposabl
         await followBoostedLink(page, site.getByRole('link', { name: 'HTMX', exact: true }));
         await expect(page.getByRole('heading', { name: 'HTMX Test Cases', level: 1 })).toBeFocused();
         await expect.poll(() => page.evaluate(() => window.behaviorRegistrations)).toBe(visitNumber);
-        const snapshot = await page.evaluate(() => DRN.Onmount.listRegistrationKeys().splice(0));
-        expect(snapshot).toContain('[data-js-unhandled-browser-exception]_');
-        expect(await page.evaluate(() => DRN.Onmount.listRegistrationKeys())).toEqual(snapshot);
+        expect(await page.evaluate(() => DRN.Onmount.listRegistrationKeys())).toContain(
+            '[data-js-unhandled-browser-exception]_',
+        );
         await expect(page.locator('[data-notification-open]')).toHaveCount(1);
         await expect(page.locator('#offCanvasSidebarActionCanvasNotifications')).toHaveCount(1);
         const accepted = page.locator('#divJsTestOutput1');

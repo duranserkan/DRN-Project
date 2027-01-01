@@ -2,7 +2,9 @@ import { readFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import { signIn, signOut } from './accounts.ts';
+import { openTab } from './browserCoverage.ts';
 import { account } from './control.ts';
+import { notificationButton, openHome, openNotifications, reloadWithHistory } from './fixturePage.ts';
 import { complete, expect, test } from './hosted.ts';
 import { followBoostedLink, submit, visit } from './pageChecks.ts';
 
@@ -11,11 +13,26 @@ test.use({ suite: 'profile' });
 const details = './User/Profile/Details';
 const picture = './User/Profile/Picture';
 
+async function profileLink(page: Page) {
+    const banner = page.getByRole('banner');
+    await banner.locator('#navbarDropdown').press('Enter');
+    return banner.getByRole('link', { name: 'My profile' });
+}
+
 test('profile edits survive a reload and keyboard navigation reaches logout', async ({ page, baseURL }) => {
     const user = await account('profile', 'edit');
     await signIn(page, new URL('./', baseURL).href, user);
-    await visit(page, details, 'Profile details');
+    await followBoostedLink(page, await profileLink(page), details);
     const main = page.getByRole('main');
+    await expect(main.getByRole('heading', { name: 'Profile details', level: 1 })).toBeFocused();
+    const navigation = page.getByRole('navigation', { name: 'Main navigation' });
+    const home = navigation.getByRole('link', { name: 'Home', exact: true });
+    const dashboard = navigation.getByRole('button', { name: 'Dashboard', exact: true });
+    const homeLabel = home.getByText('Home', { exact: true }).filter({ visible: true });
+    const dashboardLabel = dashboard.getByText('Dashboard', { exact: true }).filter({ visible: true });
+    await expect(homeLabel).toHaveCSS('clip', 'auto');
+    await expect(dashboardLabel).toHaveCSS('clip', 'auto');
+    const expandedWidth = await navigation.evaluate((nav) => nav.clientWidth);
     const sections = page.getByRole('navigation', { name: 'Section pages' });
     await expect(sections.getByRole('link', { name: 'Details' })).toHaveAttribute('aria-current', 'page');
     await main.getByText('Disabled', { exact: true }).waitFor();
@@ -35,10 +52,37 @@ test('profile edits survive a reload and keyboard navigation reaches logout', as
     await slim.check();
     await submit(page, 'Save changes');
     await page.waitForURL(details);
-    await main.getByText('Your profile has been updated', { exact: true }).waitFor();
+    const message = 'Your profile has been updated';
+    const alert = main.getByRole('alert').filter({ hasText: message });
+    await expect(alert.getByText(message, { exact: true })).toBeVisible();
     await main.getByText('Enabled', { exact: true }).waitFor();
-    await page.reload();
+    await expect(notificationButton(page, 1)).toBeVisible();
+    await expect(page.locator('.toast')).toHaveCount(0);
+    await alert.getByRole('button', { name: 'Close' }).click();
+    await expect(alert).toHaveCount(0);
+    await expect(page.locator('.toast')).toHaveCount(0);
+    await reloadWithHistory(page);
     await main.getByText('Enabled', { exact: true }).waitFor();
+    await expect(alert).toHaveCount(0);
+    await expect(page.locator('.toast')).toHaveCount(0);
+    const panel = await openNotifications(page, 1);
+    await expect(panel.getByRole('button', { name: 'All (1)', exact: true })).toBeVisible();
+    await expect(panel.getByRole('list', { name: 'Notification history' })).toContainText(message);
+    await panel.getByRole('button', { name: 'Close notifications' }).click();
+    await expect(panel).toBeHidden();
+
+    expect(await navigation.evaluate((nav) => nav.clientWidth)).toBeLessThan(expandedWidth);
+    await expect(homeLabel).toHaveCSS('clip', /^rect/);
+    await expect(dashboardLabel).toHaveCSS('clip', /^rect/);
+    await expect(dashboard).toBeDisabled();
+    const tooltip = navigation.getByRole('tooltip');
+    await home.focus();
+    await expect(tooltip).toHaveText('Home');
+    await page.keyboard.press('Tab');
+    await expect(tooltip).toHaveText('Dashboard');
+    await page.keyboard.press('Escape');
+    await expect(tooltip).toBeHidden();
+    await expect(navigation.getByRole('listitem').filter({ hasText: 'Dashboard' })).toBeFocused();
     await visit(page, './User/Profile/Edit', 'Edit profile');
     await expect(slim).toBeChecked();
     await main.getByRole('link', { name: 'Cancel' }).click();
@@ -98,10 +142,73 @@ async function uploadPicture(page: Page) {
     await submit(page, 'Upload picture');
     await page.waitForURL(picture);
     await page.getByRole('main').getByText('Your profile picture has been updated', { exact: true }).waitFor();
-    await page.reload();
+    await reloadWithHistory(page);
 }
 
-test('picture errors clear on selection and saved JPEG and PNG images stay private', async ({ page, baseURL }) => {
+async function switchAccounts(page: Page, app: string) {
+    const other = await account('profile', 'other');
+    const secondTab = await openTab(page.context());
+    await page.clock.install();
+    await openHome(page);
+    const panel = await openNotifications(page, 2);
+    await expect(panel).toContainText('Your profile picture has been updated');
+    await panel.getByRole('button', { name: 'Clear all' }).click();
+    const undo = panel.getByRole('button', { name: 'Undo' });
+    await expect(undo).toBeVisible();
+    await panel.getByRole('button', { name: 'Close notifications' }).click();
+    await expect(panel).toBeHidden();
+    // Keep Undo pending throughout sign-out, even on a slow host.
+    await page.clock.pauseAt(Date.now() + 1000);
+    await page.evaluate(() => DRN.Notifications.publish({ message: 'New account A feedback' }));
+    const count = page.locator('[data-notification-count]');
+    await expect(notificationButton(page, 1)).toBeVisible();
+    await expect(count).toBeVisible();
+    await expect(count).toHaveText('1');
+    const undoRegion = page.locator('[data-notification-undo-region]');
+    await expect(undoRegion).toHaveJSProperty('hidden', false);
+    await signOut(secondTab);
+    await expect(undoRegion).toHaveJSProperty('hidden', true);
+    await page.clock.resume();
+    await signIn(secondTab, app, other);
+
+    const warning = page.getByRole('main').getByRole('alert');
+    await expect(warning).toContainText('Your account changed in another tab');
+    await page.evaluate(() => DRN.Toast.error('Stale feedback'));
+    await expect(page.locator('.toast')).toHaveCount(0);
+    await expect(notificationButton(page)).toBeVisible();
+    await expect(count).toBeHidden();
+    expect(await page.evaluate(() => DRN.Notifications.list())).toEqual([]);
+
+    const destination = new URL(details, app).href;
+    let profileRequests = 0;
+    page.on('request', (request) => {
+        if (request.url() === destination) profileRequests++;
+    });
+    const link = await profileLink(page);
+    await link.click();
+    await expect(page).toHaveURL('./Home');
+    const [reload] = await Promise.all([
+        page.waitForResponse('./Home'),
+        warning.getByRole('button', { name: 'Reload page' }).click(),
+    ]);
+    expect(reload.status()).toBe(200);
+    expect(profileRequests).toBe(0);
+    await expect(warning).toHaveCount(0);
+    const current = page.locator('#navbarDropdown');
+    expect(await current.evaluate((button, email) => button.textContent?.trim() === email, other.email)).toBe(true);
+    await openNotifications(page, 0);
+    await expect(undo).toBeHidden();
+    await expect(panel).toContainText('No notifications.');
+    await expect(panel.getByRole('list', { name: 'Notification history' })).toBeEmpty();
+    await panel.getByRole('button', { name: 'Close notifications' }).click();
+    await expect(panel).toBeHidden();
+    await followBoostedLink(page, await profileLink(page), details);
+    await expect(page.getByRole('heading', { name: 'Profile details', level: 1 })).toBeFocused();
+    expect(profileRequests).toBe(1);
+    complete('feedback-account-switch');
+}
+
+test('picture validation and account isolation across tabs protect images and feedback', async ({ page, baseURL }) => {
     const app = new URL('./', baseURL).href;
     await signIn(page, app, await account('profile', 'picture'));
     await visit(page, picture, 'Profile picture');
@@ -138,8 +245,7 @@ test('picture errors clear on selection and saved JPEG and PNG images stay priva
         return response.ok && (await response.blob()).size > 0;
     }, saved);
     expect(cached).toBe(true);
-    await signOut(page);
-    await signIn(page, app, await account('profile', 'other'));
+    await switchAccounts(page, app);
     const denied = await page.evaluate(async (url) => (await fetch(url, { redirect: 'error' })).status, saved);
     expect(denied).toBe(404);
     complete('picture');

@@ -219,6 +219,7 @@ public class DeveloperToolsAuthorizationTests
             html[menuStart..menuEnd].Contains("dropdown-divider").Should().Be(previewAllowed);
         }
 
+        var deniedTool = false;
         foreach (var (path, allowed) in toolPaths)
         {
             using var response = await client.GetAsync(pathBase + path);
@@ -258,9 +259,13 @@ public class DeveloperToolsAuthorizationTests
             }
             if (allowed) continue;
 
+            deniedTool = true;
             response.Headers.Location.Should().BeNull();
             (await response.Content.ReadAsStringAsync()).Should().NotContain("Developer diagnostics preview.")
                 .And.NotContain("class=\"frame\"").And.NotContain("stackpage").And.NotContain("startuppage");
+        }
+        if (deniedTool)
+        {
             using var accessDenied = await client.GetAsync(pathBase + Get.Page.Root.AccessDenied);
             accessDenied.StatusCode.Should().Be(HttpStatusCode.Forbidden);
             accessDenied.Headers.Location.Should().BeNull();

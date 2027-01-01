@@ -137,14 +137,20 @@ public class RegistrationTests
 
     [Theory]
     [DataInline]
-    public async Task Unavailable_Mail_Should_Preserve_Forms_And_Prevent_Registration(DrnTestContext context)
+    public async Task Full_Mail_Queue_Should_Preserve_Forms_And_Allow_Registration_On_Retry(DrnTestContext context)
     {
+        var admin = CredentialsProvider.GenerateCredentials().EmailAddress;
+        var email = CredentialsProvider.GenerateCredentials().EmailAddress;
+        context.AddToConfiguration("Identity:InitialSystemAdminEmail", admin);
+        var sender = Substitute.For<IEmailSender<SampleUser>>();
+        var delivery = PageTestHelper.CaptureConfirmationLink(sender, email);
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
-            PageTestHelper.AddStubEmailSender(services)));
-        await context.ContainerContext.BindExternalDependenciesAsync();
+            PageTestHelper.AddStubEmailSender(services, sender)));
+        await InitialSetupDatabase.PrepareAsync(context, application, grantsAdmin: false);
         using var client = application.CreateClient(new() { AllowAutoRedirect = false });
         var held = new List<IdentityMailReservation>();
         var cancellationToken = TestContext.Current.CancellationToken;
+        string retryToken;
         try
         {
             // Hold admissions from independent callers without submitting any mail.
@@ -159,25 +165,49 @@ public class RegistrationTests
                 reservation.Suppressed.Should().BeFalse();
             }
 
-            var email = CredentialsProvider.GenerateCredentials().EmailAddress;
-            foreach (var path in new[] { Get.Page.User.ResendConfirmationEmail, Get.Page.User.ForgotPassword, Get.Page.User.Register })
-            {
-                var field = path == Get.Page.User.Register ? "Input.Email" : "Email";
-                using var response = await PageTestHelper.PostFormAsync(client, path, new() { [field] = email });
-                response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
-                (await response.Content.ReadAsStringAsync(cancellationToken)).Should().Contain("Email is temporarily unavailable").And.Contain("<form");
-            }
+            // Full-queue rejections precede caller admission, so this caller can still retry.
+            await AssertUnavailableAsync(Get.Page.System.Setup, admin);
+            await AssertUnavailableAsync(Get.Page.System.Setup, email);
+            await AssertUnavailableAsync(Get.Page.User.ResendConfirmationEmail, email);
+            await AssertUnavailableAsync(Get.Page.User.ForgotPassword, email);
+            retryToken = await AssertUnavailableAsync(Get.Page.User.Register, email, "Input.Email");
 
             using var api = await client.PostAsJsonAsync(Get.Endpoint.User.Identity.RegisterController.Register.RoutePattern,
                 new RegisterEmailRequest { Email = email }, cancellationToken);
             api.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
             using var scope = application.Services.CreateScope();
             var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
-            (await users.FindByEmailAsync(email)).Should().BeNull();
+            (await users.FindByEmailAsync(admin) == null).Should().BeTrue();
+            (await users.FindByEmailAsync(email) == null).Should().BeTrue();
+            sender.ReceivedCalls().Any().Should().BeFalse();
         }
         finally
         {
             foreach (var reservation in held) reservation.Dispose();
+        }
+
+        using var retry = await PageTestHelper.PostFormAsync(client, Get.Page.User.Register, new() { ["Input.Email"] = email }, retryToken);
+        retry.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        retry.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Login);
+        await delivery.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+        await IdentityMailWorker.StopAndDrainAsync(application.Services, cancellationToken);
+        sender.ReceivedCalls().Count().Should().Be(1);
+        using var verify = application.Services.CreateScope();
+        var persisted = verify.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        (await persisted.Users.CountAsync(user => user.Email == email, cancellationToken)).Should().Be(1);
+
+        async Task<string> AssertUnavailableAsync(string path, string address, string field = "Email")
+        {
+            using var response = await PageTestHelper.PostFormAsync(client, path, new() { [field] = address });
+            response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, "{0} must fail before account lookup", path);
+            var form = PageTestHelper.ReadEmailForm(await response.Content.ReadAsStringAsync(cancellationToken), field);
+            form.Attributes.Contains("method=\"post\"", StringComparison.OrdinalIgnoreCase).Should().BeTrue();
+            if (form.Attributes.Contains("action=", StringComparison.OrdinalIgnoreCase))
+                form.Attributes.Contains($"action=\"{path}\"", StringComparison.Ordinal).Should().BeTrue();
+            form.Body.Contains("Email is temporarily unavailable. Please try again in a few minutes.", StringComparison.Ordinal)
+                .Should().BeTrue("{0} must show the same retry guidance for every address", path);
+            form.Body.Contains($"value=\"{address}\"", StringComparison.Ordinal).Should().BeTrue();
+            return RazorPageForm.ReadAntiforgeryToken(form.Body);
         }
     }
 }

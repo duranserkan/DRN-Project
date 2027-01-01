@@ -263,12 +263,13 @@ public partial class LoginPageTests
 
     [Theory]
     [DataInline]
-    public async Task Recovery_Page_Should_Display_Codes_Only_After_Valid_Proof(DrnTestContext context)
+    public async Task Recovery_Page_Should_Display_Single_Use_Codes_Only_After_Valid_Proof(DrnTestContext context)
     {
         PageTestHelper.AddStubEmailTransport(context.ServiceCollection);
         var cancellationToken = TestContext.Current.CancellationToken;
         var application = await context.ApplicationContext.CreateApplicationAndBindDependenciesAsync<SampleProgram>();
-        using var client = application.CreateClient(new() { AllowAutoRedirect = false, BaseAddress = new Uri("https://localhost") });
+        HttpClient NewSession() => application.CreateClient(new() { AllowAutoRedirect = false, BaseAddress = new Uri("https://localhost") });
+        using var client = NewSession();
         using var scope = application.Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
         var account = await PageTestHelper.CreateMfaUserAsync(users);
@@ -308,6 +309,23 @@ public partial class LoginPageTests
         Assert.NotNull(stored);
         entries.Count.Should().Be(await persisted.CountRecoveryCodesAsync(stored));
         entries.Select(entry => entry.Groups["code"].Value).Distinct().Count().Should().Be(entries.Count);
+
+        var displayed = entries[0].Groups["code"].Value;
+        var info = Get.Endpoint.User.Identity.ManagementController.GetInfo.RoutePattern!;
+        using var first = NewSession();
+        using var accepted = await PageTestHelper.SubmitRecoveryCodeAsync(first, account, displayed);
+        accepted.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        using var access = await first.GetAsync(info, cancellationToken);
+        access.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var second = NewSession();
+        using var replay = await PageTestHelper.SubmitRecoveryCodeAsync(second, account, displayed);
+        replay.StatusCode.Should().Be(HttpStatusCode.OK);
+        var rejection = await replay.Content.ReadAsStringAsync(cancellationToken);
+        rejection.Contains("Invalid recovery code.", StringComparison.Ordinal).Should().BeTrue();
+        rejection.Contains(displayed, StringComparison.Ordinal).Should().BeFalse();
+        using var restricted = await second.GetAsync(info, cancellationToken);
+        restricted.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     [GeneratedRegex("""<input\b[^>]*\btype="password"[^>]*>""", RegexOptions.None, 1000)]

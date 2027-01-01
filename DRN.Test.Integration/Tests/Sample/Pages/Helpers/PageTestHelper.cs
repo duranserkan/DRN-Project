@@ -50,13 +50,20 @@ internal static partial class PageTestHelper
         using (preview)
         {
             var form = ReadConfirmationForm(await preview.Content.ReadAsStringAsync(cancellationToken));
-            var action = form.Attribute("action")!.Value;
-            action.Should().NotContain("?");
-            var fields = form.Descendants("input").ToDictionary(input => input.Attribute("name")!.Value, input => input.Attribute("value")!.Value);
-            using var post = new HttpRequestMessage(HttpMethod.Post, action) { Content = new FormUrlEncodedContent(fields) };
-            if (browser) post.Headers.Accept.ParseAdd("text/html");
-            return await client.SendAsync(post, cancellationToken);
+            return await SubmitConfirmationFormAsync(client, form, browser);
         }
+    }
+
+    internal static async Task<HttpResponseMessage> SubmitConfirmationFormAsync(HttpClient client, XElement form, bool browser)
+    {
+        string.Equals((string?)form.Attribute("method"), "post", StringComparison.OrdinalIgnoreCase).Should().BeTrue();
+        var action = form.Attribute("action")!.Value;
+        action.Contains('?').Should().BeFalse();
+        var fields = form.Descendants("input").ToDictionary(input => input.Attribute("name")!.Value, input => input.Attribute("value")!.Value);
+        string.IsNullOrWhiteSpace(fields["__RequestVerificationToken"]).Should().BeFalse();
+        using var post = new HttpRequestMessage(HttpMethod.Post, action) { Content = new FormUrlEncodedContent(fields) };
+        if (browser) post.Headers.Accept.ParseAdd("text/html");
+        return await client.SendAsync(post, TestContext.Current.CancellationToken);
     }
 
     internal static XElement ReadConfirmationForm(string html)
@@ -169,9 +176,10 @@ internal static partial class PageTestHelper
         return delivered.Task;
     }
 
-    internal static async Task<SampleUser> CreateConfirmedUserAsync(UserManager<SampleUser> manager, string email, string password)
+    internal static async Task<TUser> CreateConfirmedUserAsync<TUser>(UserManager<TUser> manager, string email, string password)
+        where TUser : IdentityUser, new()
     {
-        var user = new SampleUser
+        var user = new TUser
         {
             UserName = email, Email = email, EmailConfirmed = true, PhoneNumberConfirmed = true
         };
@@ -190,30 +198,41 @@ internal static partial class PageTestHelper
     {
         credentials ??= CredentialsProvider.GenerateCredentials();
         var user = await CreateConfirmedUserAsync(manager, credentials.EmailAddress, credentials.Password);
+        return new(user, credentials, await EnableMfaAsync(manager, user));
+    }
+
+    internal static async Task<string> EnableMfaAsync<TUser>(UserManager<TUser> manager, TUser user) where TUser : class
+    {
         (await manager.ResetAuthenticatorKeyAsync(user)).Succeeded.Should().BeTrue();
         (await manager.SetTwoFactorEnabledAsync(user, true)).Succeeded.Should().BeTrue();
         var key = await manager.GetAuthenticatorKeyAsync(user);
-        key.Should().NotBeNullOrWhiteSpace();
-
-        return new(user, credentials, key!);
+        string.IsNullOrWhiteSpace(key).Should().BeFalse();
+        return key!;
     }
 
     internal static async Task<string> SignInWithRecoveryCodeAsync(HttpClient client, UserManager<SampleUser> users, MfaUser account)
     {
         var recoveryCode = (await users.GenerateNewTwoFactorRecoveryCodesAsync(account.User, 1))!.Single();
+        using var challenge = await SubmitRecoveryCodeAsync(client, account, recoveryCode);
+        challenge.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        return recoveryCode;
+    }
+
+    internal static async Task<HttpResponseMessage> SubmitRecoveryCodeAsync(HttpClient client, MfaUser account, string recoveryCode)
+    {
         using var login = await PostFormAsync(client, Get.Page.User.Login, new()
         {
             ["Input.Email"] = account.Credentials.EmailAddress,
             ["Input.Password"] = account.Credentials.Password
         });
         login.StatusCode.Should().Be(HttpStatusCode.SeeOther);
-        using var challenge = await PostFormAsync(client, login.Headers.Location!.OriginalString, new()
+        var challenge = login.Headers.Location!.OriginalString;
+        challenge.Should().StartWith(Get.Page.User.LoginWith2Fa + "?");
+        return await PostFormAsync(client, challenge, new()
         {
             ["Login2FaModel.UseRecoveryCode"] = "true",
             ["Login2FaModel.TwoFactorCode"] = recoveryCode
         });
-        challenge.StatusCode.Should().Be(HttpStatusCode.SeeOther);
-        return recoveryCode;
     }
 
     public static async Task AddRememberedClientCookieAsync(HttpClient client, IServiceProvider services, SampleUser user)

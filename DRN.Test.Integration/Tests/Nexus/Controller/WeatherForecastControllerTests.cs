@@ -8,22 +8,15 @@ public class WeatherForecastControllerTests
 {
     [Theory]
     [DataInline]
-    public async Task PrivateAction_Should_Not_Allow_Unauthorized(DrnTestContext context)
+    public async Task PrivateAction_Should_Require_Authentication(DrnTestContext context)
     {
-        var client = await context.ApplicationContext.CreateClientAsync<NexusProgram>();
-        var status = await client.GetAsync(Get.Endpoint.Sample.WeatherForecast.Private.RoutePattern);
+        using var client = await context.ApplicationContext.CreateClientAsync<NexusProgram>();
+        var path = Get.Endpoint.Sample.WeatherForecast.Private.RoutePattern;
+        using var anonymous = await client.GetAsync(path);
+        anonymous.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
-        status.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-    }
-
-    [Theory]
-    [DataInline]
-    public async Task PrivateAction_Should_Return_Status(DrnTestContext context)
-    {
-        var client = await context.ApplicationContext.CreateClientAsync<NexusProgram>();
-        var user = await AuthenticationHelper<NexusProgram>.AuthenticateClientAsync(client);
-
-        var authorized = await client.GetStringAsync(Get.Endpoint.Sample.WeatherForecast.Private.RoutePattern);
+        await AuthenticationHelper<NexusProgram>.AuthenticateClientAsync(client);
+        var authorized = await client.GetStringAsync(path);
         authorized.Should().Be("authorized");
     }
 }

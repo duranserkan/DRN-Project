@@ -79,9 +79,21 @@ public class TagControllerTests
             fetched.Should().BeEquivalentTo(response);
         }
 
-        using var deleted = await client.DeleteAsync(endpoints.DeleteAsync.Path(createdTags[0].Id));
+        var application = context.ApplicationContext.GetCreatedApplication<SampleProgram>()!;
+        using var browser = application.CreateClient(new() { AllowAutoRedirect = false });
+        await AuthenticationHelper.SignInWithSampleCookieAsync(browser, application.Services);
+        var readPath = endpoints.GetAsync.Path(createdTags[0].Id);
+        var deletePath = endpoints.DeleteAsync.Path(createdTags[0].Id);
+        using var cookieRead = await browser.GetAsync(readPath);
+        cookieRead.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        using var cookieDelete = await browser.DeleteAsync(deletePath);
+        cookieDelete.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        var preserved = await client.GetFromJsonAsync<TagResponse>(readPath);
+        preserved.Should().BeEquivalentTo(createdTags[0]);
+
+        using var deleted = await client.DeleteAsync(deletePath);
         deleted.StatusCode.Should().Be(HttpStatusCode.NoContent);
-        using var missing = await client.GetAsync(endpoints.GetAsync.Path(createdTags[0].Id));
+        using var missing = await client.GetAsync(readPath);
         missing.StatusCode.Should().Be(HttpStatusCode.NotFound);
 
         var optionsUrl = endpoints.PaginateWithOptionsAsync.Path()
