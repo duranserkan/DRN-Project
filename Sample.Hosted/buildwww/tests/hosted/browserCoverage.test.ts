@@ -5,7 +5,7 @@ import { hash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import type { UserConfig } from 'vite';
+import type { InlineConfig } from 'vite';
 import { test, vi } from 'vitest';
 import { closeTabs, scriptHits } from './browserCoverage.ts';
 import { mapHits, mergeCoverage, mergeLineHits } from './mergeCoverage.ts';
@@ -42,7 +42,7 @@ test.each([false, true])('coverage publication after the final build (aborted=%s
     using directory = mkdtempDisposableSync(join(process.cwd(), '.coverage-test-'));
     const { coverage, report, summary, unit, chunk } = recordedEntry(directory.path);
     const controller = new AbortController();
-    build.mockImplementationOnce((config: UserConfig) => {
+    build.mockImplementationOnce((config: InlineConfig) => {
         assert.equal(config.configFile, false);
         assert.equal(config.build?.sourcemap, 'hidden');
         assert.equal(config.build?.write, false);
