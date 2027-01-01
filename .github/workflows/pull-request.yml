@@ -66,17 +66,8 @@ jobs:
 
       # Test the candidate only after the trusted base actions have finished.
       - name: Check proposed dependency and publication policies offline
-        working-directory: src/.github/actions
         shell: bash
-        run: |
-          jq -L scan-nuget-vulnerabilities --run-tests scan-nuget-vulnerabilities/report.test
-          jq -L ci-settings --run-tests ci-settings/contract.test
-          jq -L restore-frontend-assets --run-tests restore-frontend-assets/receipts.test
-          jq -L publish-release --run-tests publish-release/frontend.test
-          bash ci-settings/resolve.sh "$GITHUB_WORKSPACE/src" "$GITHUB_SHA" >/dev/null
-          pwsh -NoProfile -NonInteractive -File nuget-dependency-policy/RestorePolicy.Tests.ps1
-          bash docker-promote/release-policy.tests.sh
-          pwsh -NoProfile -NonInteractive -File publish-release/NuGetPolicy.Tests.ps1
+        run: bash src/.github/actions/policy.tests.sh "$GITHUB_WORKSPACE/src" "$GITHUB_SHA"
 
   codeql:
     needs: inventory

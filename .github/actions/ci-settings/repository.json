@@ -1,7 +1,12 @@
 {
+  "solution": "DRN.slnx",
   "apps": {
-    "sample": { "project": "Sample.Hosted" },
-    "nexus": { "project": "DRN.Nexus.Hosted" }
+    "sample": { "project": "Sample.Hosted/Sample.Hosted.csproj" },
+    "nexus": { "project": "DRN.Nexus.Hosted/DRN.Nexus.Hosted.csproj" }
   },
-  "suites": ["unit", "analyzer", "integration"]
+  "suites": [
+    { "name": "unit", "project": "DRN.Test.Unit/DRN.Test.Unit.csproj" },
+    { "name": "analyzer", "project": "DRN.Test.Analyzer/DRN.Test.Analyzer.csproj" },
+    { "name": "integration", "project": "DRN.Test.Integration/DRN.Test.Integration.csproj" }
+  ]
 }

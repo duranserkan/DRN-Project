@@ -14,7 +14,7 @@ inputs:
 runs:
   using: "composite"
   steps:
-    - uses: ./.github/actions/dotnet-test
+    - uses: ./.github/actions/dotnet-test-all
       with:
         working-directory: ${{ inputs.working-directory }}
         suites: ${{ inputs.suites }}

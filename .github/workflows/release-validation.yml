@@ -116,14 +116,16 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - id: web
-        uses: $/.github/actions/restore-frontend-assets
+      - id: settings
+        uses: $/.github/actions/ci-settings
+      - uses: $/.github/actions/restore-frontend-assets
         with:
+          expected: ${{ steps.settings.outputs.frontends }}
           frontends: ${{ needs.frontend.outputs.frontends }}
       - name: Run CodeQL scan
         uses: $/.github/actions/codeql-scan
         with:
-          solution-file: ${{ steps.web.outputs.solution }}
+          solution-file: ${{ steps.settings.outputs.solution }}
           source-root: .
           checkout-path: ${{ github.workspace }}
           version: ${{ needs.verify-release-tag.outputs.version }}

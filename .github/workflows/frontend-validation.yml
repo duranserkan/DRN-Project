@@ -35,20 +35,17 @@ jobs:
     permissions: {}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    env:
+      EXPECTED: ${{ inputs.frontends }}
     outputs:
-      frontends: ${{ steps.collect.outputs.frontends }}
+      frontends: ${{ inputs.frontends == '[]' && '[]' || steps.collect.outputs.frontends }}
     steps:
       - name: Require every configured app to complete
         env:
-          EXPECTED: ${{ inputs.frontends }}
           RESULT: ${{ needs.apps.result }}
         run: |
-          if [[ "$EXPECTED" == '[]' ]]; then
-            [[ "$RESULT" == skipped ]]
-          else
-            [[ "$RESULT" == success ]]
-            jq -e 'type == "array" and length > 0' <<< "$EXPECTED" >/dev/null
-          fi
+          jq -se 'length == 1 and (.[0] | type == "array" and
+            if length == 0 then env.RESULT == "skipped" else env.RESULT == "success" end)' <<< "$EXPECTED" >/dev/null
       - name: Download this attempt's verified app records
         if: inputs.frontends != '[]'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -56,26 +53,19 @@ jobs:
           pattern: frontend-receipt_${{ github.run_attempt }}_*
           digest-mismatch: error
           path: ${{ runner.temp }}/frontend-receipts
-      - id: collect
+      - name: Match verified receipts to the required frontends
+        id: collect
+        if: inputs.frontends != '[]'
+        working-directory: ${{ runner.temp }}/frontend-receipts
         shell: bash
-        env:
-          EXPECTED: ${{ inputs.frontends }}
         run: |
           set -euo pipefail
-          if [[ "$EXPECTED" == '[]' ]]; then
-            echo 'frontends=[]' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           # A single download extracts directly into the destination.
-          stems="$(jq -er '.[].artifact' <<< "$EXPECTED")"
-          mapfile -t artifacts <<< "$stems"
-          files=()
-          for artifact in "${artifacts[@]}"; do
-            path="$RUNNER_TEMP/frontend-receipts"
-            if (( ${#artifacts[@]} > 1 )); then path+="/frontend-receipt_${GITHUB_RUN_ATTEMPT}_$artifact"; fi
-            file="$path/receipt.json"
-            [[ -f "$file" && "$(realpath -e -- "$file")" == "$file" ]]
-            files+=("$file")
+          paths="$(jq -er 'if length == 1 then "receipt.json" else
+            .[] | "frontend-receipt_\(env.GITHUB_RUN_ATTEMPT)_\(.artifact)/receipt.json" end' <<< "$EXPECTED")"
+          mapfile -t files <<< "$paths"
+          for file in "${files[@]}"; do
+            [[ -f "$file" && "$(realpath -e -- "$file")" == "$PWD/$file" ]]
           done
           result="$(jq -cse --argjson apps "$EXPECTED" '
             def id: type == "string" and test("^[1-9][0-9]*\\z");

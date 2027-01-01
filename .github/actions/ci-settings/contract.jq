@@ -7,35 +7,28 @@ def relative: type == "string" and length <= 240 and
   test("\\A[a-zA-Z0-9][a-zA-Z0-9._-]*(/[a-zA-Z0-9][a-zA-Z0-9._-]*)*\\z");
 def project: relative and endswith(".csproj");
 def distinct: length == (unique | length);
-def directory: if endswith(".csproj") then split("/")[:-1] | join("/") else . end;
+def directory: split("/")[:-1] | join("/");
 
-def suite($solution):
-  if type == "string" then
-    check(name; "Invalid suite name") as $name |
-    ($solution | rtrimstr(".slnx")) + ".Test." + (.[:1] | ascii_upcase) + .[1:] |
-    {name: $name, project: (. + "/" + . + ".csproj")}
-  else . end |
-  check(only(["name","project"]) and (.name | name) and (.project | project); "Invalid backend suite");
+def valid_suites:
+  type == "array" and length > 0 and length <= 32 and
+  all(.[]; only(["name","project"]) and (.name | name) and (.project | project)) and
+  .[0].name == "unit" and (map(.name) | distinct) and (map(.project) | distinct);
 
 def valid_apps:
   type == "object" and length <= 32 and
   (to_entries | all(.[]; (.key | name) and
-    (.value | only(["project","frontend","artifact","browserHost"]) and (.project | relative))));
+    (.value | only(["project","frontend","artifact","browserHost"]) and
+      (.project | project and contains("/")))));
 
 def app($files; $host):
   .key as $name | .value |
-  (.project | directory | check(relative; "Expected an app directory")) as $dir |
-  (if .project | project then .project else
-    [$files | keys[] | select(endswith(".csproj") and directory == $dir)] |
-    check(length == 1; "Specify a single app project file") | .[0]
-  end) as $file |
-  check($file | project; "Invalid app project file") |
+  (.project | directory) as $dir |
+  {name: $name, project: $dir, file: .project} as $app |
   if .frontend == false or ((has("frontend") | not) and ($files | has($dir + "/package.json") | not)) then
     check(only(["project","frontend"]); "Frontend settings require a package") |
-    {name: $name, project: $dir, file: $file}
+    $app
   else
-    {frontend: $dir, artifact: ($name + "-frontend"), browserHost: $host} + . +
-    {name: $name, project: $dir, file: $file}
+    {frontend: $dir, artifact: ($name + "-frontend"), browserHost: $host} + . + $app
   end;
 
 def valid_frontends:
@@ -53,41 +46,22 @@ def independent_apps:
 def required_paths:
   .solution, .projects[], .suites[].project, (.frontends[] | (.frontend + "/package.json"), .browserHost);
 
-# A PR may introduce a package in a trusted auto-discovery directory. It cannot
-# remove an existing requirement or choose any project, suite or branch.
+# Only new package manifests beside declared app projects may extend the trusted inventory.
 def with_new_packages($files; $candidate):
   reduce (.apps[] | select(has("frontend") | not) | (.project | directory) + "/package.json") as $path
     ($files; if has($path) or ($candidate | has($path) | not) then . else .[$path] = $candidate[$path] end);
 
 def resolve_settings($trusted; $candidate):
-  check(only(["solution","stable","preview","suites","apps"]) and (.apps | valid_apps) or
-    only(["solution","stable","preview","suites","frontend","artifact","browserHost"]) and
-    has("frontend") and has("artifact") and has("browserHost"); "Invalid CI inventory keys") |
-  {stable:"master", preview:"develop"} + . |
-  check((.stable | relative) and (.preview | relative) and .stable != .preview; "Invalid release branches") |
-  if has("solution") then . else
-    .solution = ([$trusted | keys[] | select(endswith(".slnx") and (contains("/") | not))] |
-      check(length == 1; "Specify one root solution") | .[0])
-  end |
+  check(only(["solution","suites","apps"]); "Invalid CI inventory keys") |
   check(.solution | relative and endswith(".slnx") and (contains("/") | not); "Invalid root solution") |
-  .solution as $solution |
-  check(.suites | type == "array" and length > 0 and length <= 32; "Expected backend suites") |
-  .suites |= map(suite($solution)) |
-  check(.suites | .[0].name == "unit" and (map(.name) | distinct) and (map(.project) | distinct);
-    "Expected unique suites with unit first") |
-  (if has("apps") then with_new_packages($trusted; $candidate) else $trusted end) as $files |
-  if has("apps") then
-    ([.suites[] | select(.name == "integration") | .project][0]) as $host |
-    (.apps | to_entries | sort_by(.key) | map(app($files; $host))) as $apps |
-    check($apps | independent_apps; "App directories or web roots conflict") |
-    .projects = ($apps | map(.file)) |
-    .frontends = ($apps | map(select(has("frontend")) | del(.file))) |
-    del(.apps)
-  else
-    # Legacy single-package inventories did not require a colocated server project.
-    .projects = [] |
-    .frontends = [{name:(.artifact | rtrimstr("-frontend")), project:.frontend, frontend, artifact, browserHost}] |
-    del(.frontend,.artifact,.browserHost)
-  end |
+  check(.suites | valid_suites; "Expected unique suite names and project paths with unit first") |
+  check(.apps | valid_apps; "Expected named apps with explicit project files") |
+  with_new_packages($trusted; $candidate) as $files |
+  ([.suites[] | select(.name == "integration") | .project][0]) as $host |
+  (.apps | to_entries | sort_by(.key) | map(app($files; $host))) as $apps |
+  check($apps | independent_apps; "App directories or web roots conflict") |
+  .projects = ($apps | map(.file)) |
+  .frontends = ($apps | map(select(has("frontend")) | del(.file))) |
+  del(.apps) |
   check(.frontends | valid_frontends; "Invalid or conflicting frontend settings") |
   check(all(required_paths; $files[.] | regular_file); "Required CI file missing or linked");

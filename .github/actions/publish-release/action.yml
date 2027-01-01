@@ -47,8 +47,11 @@ runs:
       uses: $/.github/actions/verify-release-tag-head
       with:
         source-branch: ${{ inputs.source-branch }}
+    - id: settings
+      uses: $/.github/actions/ci-settings
     - uses: $/.github/actions/restore-frontend-assets
       with:
+        expected: ${{ steps.settings.outputs.frontends }}
         frontends: ${{ inputs.frontends }}
         allow-previous-attempt: "true"
     - name: Require the validated package artifact ID and NuGet SBOM path

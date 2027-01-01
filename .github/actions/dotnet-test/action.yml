@@ -1,5 +1,5 @@
 name: Dotnet Test
-description: "Run every required backend suite sequentially in Release mode without rebuilding."
+description: "Run one validated backend suite in Release mode without rebuilding."
 inputs:
   working-directory:
     description: "Repository directory containing the test projects."
@@ -12,32 +12,34 @@ inputs:
   coverage:
     description: "Collect one XML coverage report per suite for analysis."
     default: "false"
-  suites:
-    description: "Ordered suite inventory validated before the build."
+  suite:
+    description: "Backend suite name used for the coverage report."
+    required: true
+  project:
+    description: "Project path from the inventory validated before the build."
     required: true
 runs:
   using: "composite"
   steps:
-    - name: Run required suites in order
+    - name: Run ${{ inputs.suite }} tests
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
         TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
         TEST_VERBOSITY: ${{ inputs.verbosity }}
-        SUITES: ${{ inputs.suites }}
+        SUITE: ${{ inputs.suite }}
+        PROJECT: ${{ inputs.project }}
         COVERAGE: ${{ inputs.coverage }}
       run: |
         set -euo pipefail
         [[ "$COVERAGE" == true || "$COVERAGE" == false ]]
         [[ "$TEST_VERBOSITY" =~ ^(quiet|minimal|normal|detailed|diagnostic)$ ]]
-        inventory="$(jq -er '.[] | [.name, .project] | @tsv' <<< "$SUITES")"
-        while IFS=$'\t' read -r suite project; do
-          echo "Running $suite"
-          args=(dotnet run --project "$project" --no-build --verbosity "$TEST_VERBOSITY" --configuration Release -- --report-gh)
-          if [[ "$COVERAGE" == true ]]; then
-            # The collector takes one command string. The inventory permits only simple path segments.
-            dotnet tool run dotnet-coverage collect "${args[*]}" -f xml -o "coverage-$suite.xml" </dev/null
-          else
-            "${args[@]}" </dev/null
-          fi
-        done <<< "$inventory"
+        # The coverage collector takes one command string. Only accept simple path segments.
+        [[ "$SUITE" =~ ^[a-z][a-z0-9-]{0,62}$ && "$PROJECT" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*\.csproj$ ]]
+        [[ -f "$PROJECT" && "$(realpath -e -- "$PROJECT")" == "$PWD/$PROJECT" ]]
+        args=(dotnet run --project "$PROJECT" --no-build --verbosity "$TEST_VERBOSITY" --configuration Release -- --report-gh)
+        if [[ "$COVERAGE" == true ]]; then
+          dotnet tool run dotnet-coverage collect "${args[*]}" -f xml -o "coverage-$SUITE.xml" </dev/null
+        else
+          "${args[@]}" </dev/null
+        fi

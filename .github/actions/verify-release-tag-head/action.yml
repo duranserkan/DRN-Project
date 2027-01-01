@@ -18,12 +18,11 @@ runs:
         set -euo pipefail
 
         tag='^refs/tags/release/v[0-9]+\.[0-9]+\.[0-9]+'
-        policy="$GITHUB_WORKSPACE/.github/actions/ci-settings"
-        channel="$(bash "$policy/resolve.sh" "$GITHUB_WORKSPACE" HEAD |
-          jq -er --arg branch "$SOURCE_BRANCH" '
-            if .stable == $branch then "stable" elif .preview == $branch then "preview"
-            else error("Unknown release branch") end')"
-        if [[ "$channel" == stable ]]; then tag+='$'; else tag+='-preview[0-9]{3}$'; fi
+        case "$SOURCE_BRANCH" in
+          master) tag+='$' ;;
+          develop) tag+='-preview[0-9]{3}$' ;;
+          *) echo "::error::Unknown release branch"; exit 1 ;;
+        esac
         if [[ "$GITHUB_EVENT_NAME" != push || ! "$GITHUB_REF" =~ $tag ]]; then
           echo "::error::Expected a release tag push for this branch"
           exit 1

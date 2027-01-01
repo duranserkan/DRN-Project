@@ -8,7 +8,7 @@ Paths in the first two columns are relative to `.github/` unless stated otherwis
 
 | Shared operations | Repository-owned files and settings | Required agreement |
 | --- | --- | --- |
-| `workflows/frontend-*.yml`, `attest-frontends.yml`, `dependency-validation.yml`, `actions/ci-settings/{action.yml,resolve.sh,contract.*}` | `workflows/ci-inventory.yml`, `actions/ci-settings/repository.json`, `CODEOWNERS`, `dependabot.yml`, `dependency-policy.json` | Root solution, hosted apps, disposable hosts, ordered suites starting with unit, unique artifact names and protected branches. Keep the browser image digest aligned with every frontend lockfile. |
+| `workflows/frontend-*.yml`, `attest-frontends.yml`, `dependency-validation.yml`, `actions/policy.tests.sh`, `actions/ci-settings/{action.yml,resolve.sh,contract.*}` | `workflows/ci-inventory.yml`, `actions/ci-settings/repository.json`, `actions/dotnet-test-all/`, `CODEOWNERS`, `dependabot.yml`, `dependency-policy.json` | Root solution, hosted apps, disposable hosts, ordered suites starting with unit, unique artifact names and protected branches. Keep the browser image digest aligned with every frontend lockfile. |
 | `actions/frontend-validation`, `npm-dependency-policy`, `restore-frontend-assets`, SDK, build, test, CodeQL, Sonar and vulnerability actions | `workflows/pull-request.yml`, branch callers, analysis settings, host adapters and coverage paths | Retain secretless PRs, the separate browser container, both Playwright suites, all backend reports, same-attempt web assets and merged coverage, and the aggregate gates. |
 | `actions/nuget-dependency-policy` checks, `nuget-pack`, `nuget-push`, `nuget-sbom` and `publish-release/*.ps1` with their tests | `actions/nuget-dependency-policy/restore.json`, `nuget-pack-all/` including `release.json` and `Consumers.config`, `nuget-push-all/`, root `NuGet.Config` | Match the source and audit policy, package pairs, project names, ordered slots, direct and transitive consumers, supplier and SPDX namespace. |
 | Per-image staging, metadata, attestation, promotion and `actions/docker-promote/release-policy.*` | `actions/docker-*-all/`, including `docker-stage-scan-all/registry.json`, and `publish-release/action.yml` | Keep selector names consistent across the explicit two-image sequence and signed recovery inventory. Change every step and test together for a different count. Keep Hub cleanup exclusive to Hub. |
@@ -20,29 +20,34 @@ For a new port, first install the approved actions, policy and inventory on each
 
 ## Repository conventions
 
-Declare the hosted apps and required backend suites in [repository.json](../.github/actions/ci-settings/repository.json). For example, this configuration supports two hosts and a shared integration project.
+Keep shared paths in [repository.json](../.github/actions/ci-settings/repository.json). Declare one root solution, the project file for each hosted app and every required suite in execution order. This example uses two hosts and a shared integration project.
 
 ```json
 {
+  "solution": "Example.slnx",
   "apps": {
-    "admin": { "project": "Admin.Hosted" },
-    "portal": { "project": "Portal.Hosted" }
+    "admin": { "project": "Admin.Hosted/Admin.Hosted.csproj" },
+    "portal": { "project": "Portal.Hosted/Portal.Hosted.csproj" }
   },
-  "suites": ["unit", "integration"]
+  "suites": [
+    { "name": "unit", "project": "tests/Unit.csproj" },
+    { "name": "analyzer", "project": "tests/Analyzer.csproj" },
+    { "name": "integration", "project": "tests/Integration.csproj" }
+  ]
 }
 ```
 
+Keep fixed sequences in repository-owned `*-all` actions. [dotnet-test-all](../.github/actions/dotnet-test-all/action.yml) runs the same named steps for validation and coverage. When adding, removing or reordering suites, update the inventory, the order check and the corresponding steps together. Keep unit first. The [offline checks](../.github/actions/policy.tests.sh) compare the proposed calls and project bindings with the inventory before merge.
+
 | Setting | Convention | Override |
 | --- | --- | --- |
-| `solution` | One root `.slnx` file | Name the file when multiple solutions exist. |
-| `stable`, `preview` | `master`, `develop` | Set other names explicitly. Align workflow triggers, release callers, branch protection and Dependabot separately. |
-| `suites` | With `Example.slnx`, `"unit"` resolves to `Example.Test.Unit/Example.Test.Unit.csproj`. | Use `{"name":"unit","project":"tests/Unit.csproj"}`. Keep unit first and list every required suite in execution order. |
-| App `project` | Directory with one immediate `.csproj` | Specify the project file when ambiguous. |
-| App `frontend` | A package at `project/package.json` enables the frontend. | Set a separate package directory or `false` to disable discovery. The client builds its own `wwwroot` for the host project's `wwwroot`. |
+| App `frontend` | A `package.json` beside the app's `.csproj` enables the frontend. | Set a separate package directory or `false` to disable discovery. The client builds its own `wwwroot` for the host project's `wwwroot`. |
 | App `browserHost` | The `integration` suite project | Supply a disposable host `.csproj` if different or if the suite is absent. |
 | App `artifact` | App key followed by `-frontend` | Supply a unique lowercase artifact stem. |
 
-Use `"apps": {}` for a backend-only solution. The earlier single-frontend format with top-level `frontend`, `browserHost` and `artifact` remains supported. Use one format per repository. The Docker image inventory and publication order remain explicit and independent of frontend discovery.
+Use `"apps": {}` for a backend-only solution. Keep Docker targets and publication order independent of frontend activation.
+
+When migrating older settings, expand directory and suite shortcuts to explicit project files. Move top-level frontend settings under the appropriate app. Remove `stable` and `preview` from the inventory. The [release guard](../.github/actions/verify-release-tag-head/action.yml) accepts stable tags on `master` and preview tags on `develop`. For other branches, update that allowlist, workflow triggers, release callers, branch protection and Dependabot together.
 
 On a PR, adding a package to an already declared automatic host enables its checks. Removing a required package fails validation. For a new host, land its project and reviewed declaration before adding its frontend. The PR checks proposed settings separately against committed files.
 

@@ -1,6 +1,9 @@
 name: Restore built web roots
 description: Restore the complete bundle tested for every frontend in this run.
 inputs:
+  expected:
+    description: Frontends required by the trusted settings for this checkout.
+    required: true
   frontends:
     description: Ordered frontend receipts with tested bundle and coverage IDs.
     required: true
@@ -11,25 +14,14 @@ outputs:
   frontends:
     description: Verified receipts in inventory order.
     value: ${{ steps.receipts.outputs.frontends }}
-  solution:
-    description: Solution for this checkout.
-    value: ${{ steps.settings.outputs.solution }}
-  suites:
-    description: Ordered backend suites for the registered reports.
-    value: ${{ steps.settings.outputs.suites }}
-  reports:
-    description: Backend coverage reports to register.
-    value: ${{ steps.settings.outputs.reports }}
 runs:
   using: composite
   steps:
-    - id: settings
-      uses: ./.github/actions/ci-settings
     - name: Verify the complete frontend inventory and artifact identities
       id: receipts
       shell: bash
       env:
-        EXPECTED: ${{ steps.settings.outputs.frontends }}
+        EXPECTED: ${{ inputs.expected }}
         FRONTENDS: ${{ inputs.frontends }}
         ALLOW_PREVIOUS: ${{ inputs.allow-previous-attempt }}
       run: |
@@ -46,20 +38,18 @@ runs:
           exit 1
         }
         echo "frontends=$receipts" >> "$GITHUB_OUTPUT"
-        if [[ "$receipts" != '[]' ]]; then
-          directory="$(mktemp -d "$RUNNER_TEMP/frontend-assets.XXXXXXXX")"
-          echo "directory=$directory" >> "$GITHUB_OUTPUT"
-          jq -r '"ids=\(map(.assetsId) | join(","))"' <<< "$receipts" >> "$GITHUB_OUTPUT"
-        fi
+        [[ "$receipts" != '[]' ]] || exit 0
+        directory="$(mktemp -d "$RUNNER_TEMP/frontend-assets.XXXXXXXX")"
+        echo "directory=$directory" >> "$GITHUB_OUTPUT"
     - name: Download built frontend assets
-      if: steps.receipts.outputs.ids != ''
+      if: steps.receipts.outputs.directory != ''
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
-        artifact-ids: ${{ steps.receipts.outputs.ids }}
+        artifact-ids: ${{ join(fromJSON(steps.receipts.outputs.frontends).*.assetsId, ',') }}
         digest-mismatch: error
         path: ${{ steps.receipts.outputs.directory }}/incoming
     - name: Replace each hosted project's web root with its tested bundle
-      if: steps.receipts.outputs.ids != ''
+      if: steps.receipts.outputs.directory != ''
       shell: bash
       env:
         DIRECTORY: ${{ steps.receipts.outputs.directory }}

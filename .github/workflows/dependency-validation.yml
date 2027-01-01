@@ -25,17 +25,8 @@ jobs:
       # PRs exercise the proposed policies in the secretless backend job.
       - name: Check dependency and publication policies offline
         if: github.event_name != 'pull_request'
-        working-directory: .github/actions
         shell: bash
-        run: |
-          jq -L scan-nuget-vulnerabilities --run-tests scan-nuget-vulnerabilities/report.test
-          jq -L ci-settings --run-tests ci-settings/contract.test
-          jq -L restore-frontend-assets --run-tests restore-frontend-assets/receipts.test
-          jq -L publish-release --run-tests publish-release/frontend.test
-          bash ci-settings/resolve.sh "$GITHUB_WORKSPACE" HEAD >/dev/null
-          pwsh -NoProfile -NonInteractive -File nuget-dependency-policy/RestorePolicy.Tests.ps1
-          bash docker-promote/release-policy.tests.sh
-          pwsh -NoProfile -NonInteractive -File publish-release/NuGetPolicy.Tests.ps1
+        run: bash .github/actions/policy.tests.sh "$GITHUB_WORKSPACE" HEAD
 
       - name: Select revisions for GitHub Dependency Review
         id: comparison

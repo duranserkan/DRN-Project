@@ -61,6 +61,7 @@
     <File Path=".github\dependency-policy.json" />
   </Folder>
   <Folder Name="/Items/.github/workflows/">
+    <File Path=".github\workflows\ci-inventory.yml" />
     <File Path=".github\workflows\dependency-validation.yml" />
     <File Path=".github\workflows\develop.yml" />
     <File Path=".github\workflows\frontend-artifact.yml" />
@@ -71,7 +72,16 @@
     <File Path=".github\workflows\release-preview.yml" />
     <File Path=".github\workflows\release-validation.yml" />
   </Folder>
-  <Folder Name="/Items/.github/actions/" />
+  <Folder Name="/Items/.github/actions/">
+    <File Path=".github\actions\policy.tests.sh" />
+  </Folder>
+  <Folder Name="/Items/.github/actions/ci-settings/">
+    <File Path=".github\actions\ci-settings\action.yml" />
+    <File Path=".github\actions\ci-settings\contract.jq" />
+    <File Path=".github\actions\ci-settings\contract.test" />
+    <File Path=".github\actions\ci-settings\repository.json" />
+    <File Path=".github\actions\ci-settings\resolve.sh" />
+  </Folder>
   <Folder Name="/Items/.github/actions/codeql-scan/">
     <File Path=".github\actions\codeql-scan\action.yml" />
   </Folder>
@@ -107,6 +117,9 @@
   </Folder>
   <Folder Name="/Items/.github/actions/dotnet-test/">
     <File Path=".github\actions\dotnet-test\action.yml" />
+  </Folder>
+  <Folder Name="/Items/.github/actions/dotnet-test-all/">
+    <File Path=".github\actions\dotnet-test-all\action.yml" />
   </Folder>
   <Folder Name="/Items/.github/actions/dotnet-test-coverage/">
     <File Path=".github\actions\dotnet-test-coverage\action.yml" />
