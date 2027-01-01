@@ -981,11 +981,12 @@ Use `DRN.Framework.Testing.Providers.RazorPageForm` with a cookie-aware test cli
 using var client = await context.ApplicationContext.CreateClientAsync<SampleProgram>(
     clientOptions: new() { AllowAutoRedirect = false, BaseAddress = new Uri("https://localhost") });
 var cancellation = TestContext.Current.CancellationToken;
-var html = await client.GetStringAsync("/Profile/Edit", cancellation);
-var form = RazorPageForm.ReadForm(html, "name=\"Input.DisplayName\"");
+const string path = "/User/ForgotPassword";
+var html = await client.GetStringAsync(path, cancellation);
+var form = RazorPageForm.ReadForm(html, "name=\"Email\"");
 var token = RazorPageForm.ReadAntiforgeryToken(form.Body);
-var fields = new Dictionary<string, string> { ["Input.DisplayName"] = "Example" };
-using var response = await RazorPageForm.PostAsync(client, "/Profile/Edit?handler=Save", fields, token, cancellation);
+var fields = new Dictionary<string, string> { ["Email"] = "reader@example.test" };
+using var response = await RazorPageForm.PostAsync(client, path, fields, token, cancellation);
 response.StatusCode.Should().Be(HttpStatusCode.SeeOther);
 ```
 

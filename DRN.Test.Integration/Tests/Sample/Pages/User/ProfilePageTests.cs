@@ -1,11 +1,12 @@
 using System.Text.Encodings.Web;
+using System.Text.RegularExpressions;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Identity;
 using Sample.Domain.SampleIdentity.Users;
 
 namespace DRN.Test.Integration.Tests.Sample.Pages.User;
 
-public class ProfilePageTests
+public partial class ProfilePageTests
 {
     [Theory]
     [DataInline]
@@ -20,7 +21,8 @@ public class ProfilePageTests
         await PageTestHelper.SignInWithRecoveryCodeAsync(client, users, account);
 
         var details = await client.GetStringAsync(Get.Page.User.Profile.Details, cancellationToken);
-        details.Contains($">{HtmlEncoder.Default.Encode(account.Credentials.EmailAddress)}</dd>", StringComparison.Ordinal).Should().BeTrue();
+        var email = EmailRow().Matches(details).Single().Groups["email"];
+        email.ValueSpan.SequenceEqual(HtmlEncoder.Default.Encode(account.Credentials.EmailAddress)).Should().BeTrue();
 
         var path = Get.Page.User.Profile.Edit;
         var html = await client.GetStringAsync(path, cancellationToken);
@@ -56,4 +58,7 @@ public class ProfilePageTests
         stored.PhoneNumberConfirmed.Should().BeFalse();
         (await reader.GetClaimsAsync(stored)).Should().ContainSingle(claim => claim.Type == UserClaims.SlimUI && claim.Value == bool.TrueString);
     }
+
+    [GeneratedRegex("""<dt\b[^>]*>Email address</dt>\s*<dd\b[^>]*>(?<email>[^<]+)</dd>""", RegexOptions.None, 1000)]
+    private static partial Regex EmailRow();
 }

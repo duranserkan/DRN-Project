@@ -96,7 +96,8 @@ public sealed partial class RazorPageForm
     }
 
     // Consume comments before looking for tags so examples inside them cannot supply a form or token.
-    [GeneratedRegex("""<!--.*?-->|<form(?<attributes>(?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?)>(?<body>.*?)</form\s*>""", Options, 1000)]
+    // The atomic group prevents backtracking into a comment and treating its </form> as the closing tag.
+    [GeneratedRegex("""<!--.*?-->|<form(?<attributes>(?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?)>(?<body>(?><!--.*?-->|[^<]+|<)*?)</form\s*>""", Options, 1000)]
     private static partial Regex FormPattern();
 
     [GeneratedRegex("""<!--.*?-->|<input\s(?<attributes>(?:[^>"']|"[^"]*"|'[^']*')*)>""", Options, 1000)]

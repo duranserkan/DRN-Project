@@ -13,6 +13,7 @@ public class RazorPageFormTests
             <form method="post" data-label="x > y">
                 <button>Save</button>
                 <!-- <input type="hidden" name="__RequestVerificationToken" value="stale"> -->
+                <!-- </form> -->
                 <input data-name="__RequestVerificationToken" type="hidden" value="ignore">
                 <INPUT VALUE='one&amp;two' name = '__RequestVerificationToken' TYPE='hidden'>
             </form>
