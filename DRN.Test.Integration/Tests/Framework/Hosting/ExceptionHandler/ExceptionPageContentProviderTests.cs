@@ -103,13 +103,13 @@ public class ExceptionPageContentProviderTests
         else
             html.Should().Contain("The startup report is unavailable for this host.");
     }
+}
 
-    private sealed class TestCompilationException : Exception, ICompilationException
-    {
-        private static readonly string[] SourceFiles = ["first.cshtml", "second.cshtml"];
+internal sealed class TestCompilationException : Exception, ICompilationException
+{
+    private static readonly string[] SourceFiles = ["first.cshtml", "second.cshtml"];
 
-        public IEnumerable<CompilationFailure> CompilationFailures => SourceFiles
-            .Select(file => new CompilationFailure(file, string.Join(Environment.NewLine, "before", "line 2", "line 3", "after"),
-                "generated source", [new DiagnosticMessage("error", "error", file, 2, 0, 3, 1)]));
-    }
+    public IEnumerable<CompilationFailure> CompilationFailures => SourceFiles
+        .Select(file => new CompilationFailure(file, string.Join(Environment.NewLine, "before", "line 2", "line 3", "after"),
+            "generated source", [new DiagnosticMessage("error", "error", file, 2, 0, 3, 1)]));
 }

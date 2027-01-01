@@ -2,7 +2,7 @@ import { appendFileSync } from 'node:fs';
 import { stripVTControlCharacters } from 'node:util';
 import { readCoverageSummary } from '../../../../.github/actions/frontend-validation/coverage.mts';
 
-function publishSummary(markdown: string) {
+export function publishSummary(markdown: string) {
     const output = `\n${markdown}\n`;
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, output);
     return output;
@@ -10,14 +10,14 @@ function publishSummary(markdown: string) {
 
 export type Failure = { name: string; message: string; duration?: number | undefined };
 
-export function printCoverageReport(report?: string, requiredSources: readonly string[] = []) {
+export function printCoverageReport(report?: string, requiredSources: readonly string[] = [], failureMessage?: string) {
     if (!report) return true;
     try {
         const markdown = readCoverageSummary(report, requiredSources);
         console.log(process.env.FRONTEND_ACTION_SUMMARIZES_COVERAGE === 'true' ? markdown : publishSummary(markdown));
         return true;
     } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = failureMessage ?? (error instanceof Error ? error.message : String(error));
         console.log(publishSummary(`### ❌ Frontend coverage failed\n\n<pre>${escapeHtml(message)}</pre>`));
         return false;
     }

@@ -1,5 +1,4 @@
 using System.Text.Encodings.Web;
-using System.Text.Json;
 using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.TagHelpers;
 using DRN.Framework.Hosting.Utils.Vite;
@@ -34,12 +33,15 @@ public class ViteTagHelperTests
         {
             var output = CreateOutput("link");
             output.Attributes.Add("rel", rel);
+            output.Attributes.Add("integrity", "sha256-stale");
+            output.Attributes.Add("INTEGRITY", "sha256-duplicate");
             var helper = new ViteLinkTagHelper(manifest) { Href = source, ViewContext = viewContext };
 
             helper.Process(CreateContext(), output);
             ResolveApplicationUrls(viewContext, output);
 
             output.Attributes["href"].Value.Should().Be(expected);
+            output.Attributes.Count(attribute => attribute.Name.Equals("integrity", StringComparison.OrdinalIgnoreCase)).Should().Be(1);
             output.Attributes["integrity"].Value.Should().Be(item.Integrity);
             output.Attributes["rel"].Value.Should().Be(rel);
             output.Attributes.Count(attribute => attribute.Name == "href").Should().Be(1);
@@ -60,11 +62,14 @@ public class ViteTagHelperTests
         var viewContext = CreateViewContext(pathBase);
         var helper = new ViteScriptTagHelper(manifest) { Src = source, ViewContext = viewContext };
         var output = CreateOutput("script");
+        output.Attributes.Add("integrity", "sha256-stale");
+        output.Attributes.Add("INTEGRITY", "sha256-duplicate");
 
         helper.Process(CreateContext(), output);
         ResolveApplicationUrls(viewContext, output);
 
         output.Attributes["src"].Value.Should().Be(expected);
+        output.Attributes.Count(attribute => attribute.Name.Equals("integrity", StringComparison.OrdinalIgnoreCase)).Should().Be(1);
         output.Attributes["integrity"].Value.Should().Be(item.Integrity);
         output.Attributes.Count(attribute => attribute.Name == "src").Should().Be(1);
 
@@ -265,10 +270,7 @@ public class ViteTagHelperTests
     }
 
     private static ViteManifestItem CreateItem(string file, string source, bool hasBrotli, string outputDir = "/app/") =>
-        JsonSerializer.Deserialize<ViteManifestItem>(JsonSerializer.Serialize(new
-        {
-            File = file, Src = source, OutputDir = outputDir, Hash = "dGVzdA=="
-        }))!.WithOutputDirectory(outputDir, hasBrotli);
+        new(file, source, outputDir, "1NVXzfSuJNRNtBDa7nGdcQMIPCr0f7f4i5zoLNzdJ/c=", brotliOnly: false, hasBrotli);
 
     private static ViewContext CreateViewContext(string pathBase)
     {

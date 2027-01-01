@@ -1,7 +1,7 @@
 ---
 name: drn-buildwww-libraries
 description: "DRN browser behaviors, DrnOnmount, Problem Details consumer, diagnostics privacy, notifications, htmx, and Bootstrap."
-last-updated: 2026-12-28
+last-updated: 2026-12-30
 difficulty: intermediate
 ---
 
@@ -17,10 +17,10 @@ Use the [RSJS](https://github.com/rstacruz/rsjs) pattern: declarative HTML hooks
 
 - `DRN.Onmount.register(selector, callback, idempotencyKey)` uses default cleanup. `registerFull(selector, callback, unregisterCallback, idempotencyKey)` uses custom cleanup. Both deduplicate by selector and optional key. Inspect registrations via `DRN.Onmount.listRegistrationKeys()`.
 - Mount callbacks receive `options` with `this` bound to the matched DOM element. Return `false` to retry on a later poll when a dependency (such as React) is not ready yet.
-- Store owned resources on `options.disposable` (or a composite disposable). Default unregister calls `dispose()` and `destroy()` when present. Custom unregister must clear timers and listeners before calling `DRN.Onmount.unregister.call(this, options)`.
+- Assign `options.disposable` as soon as a mount acquires resources so failed attempts can release them. Default unregister calls `dispose()` and `destroy()` when present. Custom unregister must clear timers and listeners before calling `DRN.Onmount.unregister.call(this, options)`.
 - Keep mutable state per mounted element. Preserve the body-swap guard so callbacks never create portals while HTMX removes old body children.
 - Idempotency prevents duplicate registration, not script downloads. Existing registrations persist until a full page reload.
-- Registrations made during parsing share one readiness listener. Later registrations poll their selector outside body swaps. Postload polls all registrations on `htmx:load` for cleanup and retries.
+- Registrations made during parsing share one readiness listener. Later registrations poll their selector outside body swaps. Postload coalesces synchronous HTMX cleanup, swap and load events into one poll. Check empty, deletion and text-only swaps too. Dependencies can call `DRN.Onmount.schedulePoll()` to retry failed mounts when ready.
 
 ### Behavior Modules
 
@@ -81,6 +81,8 @@ The full shell loads `appPreload`, early `DRN.App` config, htmx, Bootstrap, `app
 ## Bootstrap Customization
 
 `buildwww/lib/bootstrap/bootstrap.scss` owns variable overrides, component imports, and Bootstrap Icons. `bootstrapBundle.ts` exposes selected plugins under `window.bootstrap`. Follow [package imports](../drn-buildwww-packages/SKILL.md#package-imports) for new imports.
+
+Dispose retained Bootstrap instances on element exit, including instances created by the data API. Let active transitions finish first. Verify the previously opened control releases its instance after boosted navigation.
 
 ## Related Skills
 

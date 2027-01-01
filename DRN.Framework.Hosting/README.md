@@ -37,6 +37,7 @@ Under [DRN project conventions](https://github.com/duranserkan/DRN-Project/blob/
   - [Browser security](#browser-security) · [Cookies and consent](#cookies-and-consent) · [Endpoint CSP](#route-specific-security-headers) · [Rate limiting](#rate-limiting)
 - [Source-Known Controllers](#source-known-controllers)
 - [Endpoint Management](#endpoint-management)
+- [File Upload Validation](#file-upload-validation)
 - [Razor TagHelpers](#razor-taghelpers)
 - [Developer Diagnostics](#developer-diagnostics)
 - [Browser Error Reports](#browser-error-reports)
@@ -678,11 +679,37 @@ DRN owns the default authenticator provider and any custom name selected for it.
 
 All instances need the same transactional Identity database, stable seed and synchronized clocks. No additional schema migration is needed on the current Identity schema. Before enabling traffic, drain all old writers and allow at least 150 seconds plus clock skew after the last old verification. Older builds have no replay history. Do the same after restoring older state. Rolling back to a stateless build removes replay protection.
 
-**Lost authenticator.** Each saved recovery code allows one sign-in. Even with codes remaining, users need their current authenticator to enroll a replacement or generate new codes. Password reset leaves MFA in place. Plan an audited recovery process before deployment. DRN has no built-in lost-factor recovery workflow yet (MFA-03). Passkeys (MFA-05) and provider-specific OIDC integration (MFA-07) remain deferred.
+Saved recovery codes allow one sign-in each. Password reset leaves MFA in place. For a lost authenticator, see [administrator-assisted recovery](#administrator-assisted-recovery).
 
 `IdentityPasswordControllerBase.Forgot` and `Reset` allow anonymous requests. Additional actions follow their own policies. DRN excludes form bodies and Identity request queries from [detailed diagnostics](#request-body-buffering).
 
 `IdentityPasswordRecovery.ResetAsync` returns an invalid-token result for malformed reset codes. A `FormatException` from the store or token provider propagates to the caller.
+
+#### Administrator-assisted recovery
+
+`AddDrnIdentity<TUser>()` registers `AuthenticatorRecovery<TUser>`. To enable it, set `DrnIdentityOptions.AuthenticatorRecoveryRole` to a dedicated administrator role. Use the [protected EF store with roles](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.EntityFramework/README.md#protected-identity-stores-adddrnentityframeworkstores) or an equivalent scoped store implementing `IUserRoleStore<TUser>`, `IIdentityAttemptStore<TUser>` and `IStagedIdentityStore<TUser>`. Without role support, approval returns `Unavailable` before consuming the administrator's code.
+
+Share Data Protection keys across instances. For recovery or `NotifyFactorChanges`, `AddDrnIdentity` and `AddDrnIdentityApiEndpoints` require `Microsoft.AspNetCore.Identity.UI.Services.IEmailSender` at startup. Built-in SMTP qualifies. The no-op sender and `IEmailSender<TUser>` alone do not.
+
+Use antiforgery-protected POSTs, `[IdentityRequest]` and no-store responses throughout. Keep credentials out of URLs and logs. Never replay submissions automatically.
+
+1. Verify the requester's identity independently. Restrict `IssueAsync(email, twoFactorCode)` to a different administrator with completed MFA, current role membership and an unused authenticator code. Only the target's confirmed address receives the email code.
+2. Call `RedeemAsync(code)` during a password challenge. Redemption and replacement reject external sign-ins. Show the QR code and manual key once. Keep the `Ticket` in the form.
+3. Pass six digits from the new app (one optional space or hyphen) to `ReplaceAsync(ticket, twoFactorCode)`.
+
+| Replacement result | Action |
+|---|---|
+| `LockedOut` is true | The challenge ended. Show the lockout page. |
+| `Rejected` without lockout | Retry only with a returned `Ticket`. |
+| `Unavailable` with `Ticket` | Save rolled back. Return HTTP 503 with the ticket and a blank code field. |
+| `Unavailable` without `Ticket` | Sign in again. Request another approval if needed. |
+| `Replaced` | DRN replaces the key, spends the proof in all formats, invalidates saved codes, rotates the security stamp and ends the challenge. Sign in again and generate new recovery codes. |
+
+The old factor stays active until replacement commits. A grant expires after ten minutes, five failed attempts across both steps, a security stamp change or a new approval. An incorrect email code or ticket counts against the grant alone. With a valid ticket, an incorrect replacement authenticator code counts against both the grant and the account's lockout limit. A grant never extends the five-minute browser challenge. If delivery fails, check the audit and issue a new approval. Keep a second administrator available.
+
+Recovery queues a security notice after replacement. Set `NotifyFactorChanges = true` for enrollment, removal and recovery-code replacement too. The bounded [mail queue](#queued-email) keeps notices separate even during resend cooldown. Supply any configured tenant route value. Monitor address lookup, queue and delivery failures. Missed notices cannot undo changes.
+
+See the [Sample approval page](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/System/RecoverAuthenticator.cshtml.cs) and [challenge handlers](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/LoginWith2Fa.cshtml.cs).
 
 #### Queued email
 
@@ -720,13 +747,13 @@ If the result page fails to render, both the controller and the Razor form retur
 
 `DRN.Framework.Hosting` ships only developer exception pages and provides no end-user Identity Razor views or stylesheets. Consuming apps own their HTML, CSS framework, branding, and localization.
 
-To send people to a browser form, set `Confirmation.FormPage` in `ConfigurePages`. Derive the [form model](../Sample.Hosted/Pages/User/ConfirmEmail.cshtml.cs) from `ConfirmEmailPageModel<TUser>`. Use the same `ConfirmAccountEmailAsync` policy as your registration controller. On GET, show a [confirmation form](../Sample.Hosted/Pages/User/ConfirmEmail.cshtml) that posts `userId`, `code` and any `changedEmail` as hidden fields to the same page with an antiforgery token. Leaving `FormPage` unset keeps controller links.
+To send people to a browser form, set `Confirmation.FormPage` in `ConfigurePages`. Derive the [form model](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/ConfirmEmail.cshtml.cs) from `ConfirmEmailPageModel<TUser>`. Use the same `ConfirmAccountEmailAsync` policy as your registration controller. On GET, show a [confirmation form](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/ConfirmEmail.cshtml) that posts `userId`, `code` and any `changedEmail` as hidden fields to the same page with an antiforgery token. Leaving `FormPage` unset keeps controller links.
 
 If no result page or redirect applies, the form receives `Confirmed` and `IsAddressChange`. When `Confirmed` has a value, hide the form. For a failed address change, direct users back to their account to request the change again. For a failed registration confirmation, offer another confirmation email.
 
 Set `Confirmation.ResetPasswordPage` to send password setup and recovery links with the built-in sender. Both settings take Razor page names such as `/User/ConfirmEmail` and `/User/ResetPassword` without a deployment prefix. At startup, `DrnProgramBase` requires at least one mapped GET route that allows link generation for each configured form. The directly rendered `ResultPage` needs no outbound link. Leaving the reset page unset keeps code-based delivery.
 
-The reset URL contains a time-limited, protected `ticket` covering the stored email and reset code. Treat the entire link as a credential. Keep it out of logs, caches and referrers. Follow the [Sample reset page](../Sample.Hosted/Pages/User/ResetPassword.cshtml.cs) to read the ticket with `PasswordResetLink.ReadTicket<TUser>`, validate it with `IsValidAsync` on GET and post it as a hidden field with antiforgery protection to a clean URL. On POST, read it again and call `IdentityPasswordRecovery.ResetAsync` with the extracted email and code. Custom senders can use `PasswordResetLink.CreateTicket<TUser>`.
+The reset URL contains a time-limited, protected `ticket` covering the stored email and reset code. Treat the entire link as a credential. Keep it out of logs, caches and referrers. Follow the [Sample reset page](https://github.com/duranserkan/DRN-Project/blob/master/Sample.Hosted/Pages/User/ResetPassword.cshtml.cs) to read the ticket with `PasswordResetLink.ReadTicket<TUser>`, validate it with `IsValidAsync` on GET and post it as a hidden field with antiforgery protection to a clean URL. On POST, read it again and call `IdentityPasswordRecovery.ResetAsync` with the extracted email and code. Custom senders can use `PasswordResetLink.CreateTicket<TUser>`.
 
 Apply `[EmailLinkAntiforgery]` only to forms where the emailed credential alone determines which account changes. A browser opening a link from webmail can omit its Strict sign-in cookie on GET and send it on POST. The attribute accepts the anonymous preview's antiforgery token with its matching cookie in that case. It rejects missing tokens and tokens issued to another signed-in user. `ConfirmEmailPageModel<TUser>` already includes this protection. Keep ordinary antiforgery validation on forms that act on the current session.
 
@@ -836,10 +863,12 @@ These `HostingLogEvents` support log filters and alerts. Authorization events (`
 | `MfaAuthorizationExemption` | 7403 | Effective policy or scheme exemption. |
 | `IdentitySignInFailed` | 7404 | Sign-in failure (`failed` + stage, reason, attempt count). |
 | `IdentityAccountLockedOut` | 7405 | Account lockout (`locked_out` / `account_locked_out`). |
-| `IdentityFactorChanged` | 7406 | Authenticator enable, disable, key reset/generation, setup failure, or client forget. |
+| `IdentityFactorChanged` | 7406 | Authenticator enable, disable, replacement, key reset/generation, setup failure, or client forget. |
 | `IdentityRecovery` | 7407 | Recovery-code generation/redemption/failure, password-reset dispatch/completion/failure, registration dispatch failure (`registration_dispatch_failed`) and email confirmation/change failure (`email_confirmation_failed`, `email_change_failed`). |
 | `IdentityRevocation` | 7408 | Rejected credentials (`cookie_rejected`, `bearer_rejected`), bearer refresh rejection, denied account updates (`account_update_denied`), password change, email changes (`email_change_requested`, `email_change_suppressed`, `email_change_dispatch_failed`, `email_changed`), explicit sign-out, or forced sign-out. |
 | `IdentitySignInSucceeded` | 7409 | Completed two-factor or recovery-code sign-in. |
+
+For administrator-assisted recovery, correlate the administrator’s `recovery_administrator_verified` event with the target’s `recovery_issued` event using the request correlation ID. Approval, issuance, delivery failure, cancellation, redemption, rejection and replacement use `IdentityRecovery` at Warning. A `recovery_delivery_canceled` event means the grant was saved but delivery is uncertain. A new approval invalidates the previous code.
 
 Use the event's `UserId` to identify its account. Identity events use `"unknown"` when no unambiguous subject is available and `"unavailable"` when the ID lookup fails. MFA authorization events can use `null`. Exclude all three from account correlation.
 
@@ -917,7 +946,7 @@ Override `OnInvalidCode()` for additional feedback and `OnChallengeEnded()` to c
 
 #### Remaining MFA work
 
-DRN requires [fresh authenticator proof](#fresh-authenticator-proof) for changes to an enrolled factor and recovery code replacement. Hosts must enforce fresh verification for other sensitive operations. Lost-factor recovery, passkeys and provider-specific OIDC integration remain application responsibilities.
+Hosts must verify identity before approving [authenticator recovery](#administrator-assisted-recovery) and enforce fresh verification for other sensitive operations. Passkeys and provider-specific OIDC integration remain application responsibilities.
 
 #### Disabling global MFA
 
@@ -1411,6 +1440,27 @@ string profileUrl = Url.Endpoint(Get.Endpoint.User.Profile, new { id = userId })
 
 The legacy `Path(...)` overloads remain literal template formatters. `Path(id, "{userId:guid}")` replaces that exact placeholder, using the GUID's `N` format. These methods do not apply request prefixes, encode values, select among routes or validate constraints. Prefer `Url.Endpoint` for links. Static accessors must not retain generated request URLs, users, authorization results or scoped services.
 
+## File Upload Validation
+
+Apply `[FileUpload]` directly to an `IFormFile` property. Supply the maximum size in bytes and the allowed extensions, including the dots. Use `[Required]` to make the file mandatory.
+
+```csharp
+using System.ComponentModel.DataAnnotations;
+using DRN.Framework.Hosting.Validation;
+using Microsoft.AspNetCore.Http;
+
+public class PictureInput
+{
+    [Required]
+    [FileUpload(100 * 1024, ".jpg", ".jpeg", ".png")]
+    public IFormFile? Picture { get; init; }
+}
+```
+
+The annotation rejects empty and oversized files and checks the final extension without regard to case. Use `asp-validation-for="Picture"` on the same field. The check never opens the stream. Apply request body and multipart section limits before model binding. Limit simultaneous requests for expensive processing. Bound the bytes read and validate the actual content in the upload service before saving.
+
+Use `ErrorMessage` for one message, or set `ErrorMessageResourceType` to a resource class with static string properties. Select an optional shared `ErrorMessageResourceName` and override individual reasons with `EmptyFileResourceName`, `TooLargeResourceName` and `InvalidExtensionResourceName`. Unspecified reasons use the shared message or the built-in English text. Use `{0}` for the field display name. The size and extension overrides also accept `{1}` for the maximum in bytes and the list of extensions respectively.
+
 ## Razor TagHelpers
 
 Activate the framework TagHelpers in `Pages/_ViewImports.cshtml`:
@@ -1448,6 +1498,8 @@ Under `/gateway`, both `/images/logo.svg` and `~/images/logo.svg` render as `/ga
 
 Vite script and link helpers and `ViteManifest.GetManifestItem` accept `buildwww/` and `node_modules/` entries with an optional `/` or `~/` prefix. For example, `/buildwww/app/ts/appPreload.ts`, `~/buildwww/app/ts/appPreload.ts` and `buildwww/app/ts/appPreload.ts` use the same manifest entry. The rendered URL includes the request's deployment prefix once. Icon links (`rel="icon"`) starting with `/` or `~/` always refer to static files.
 
+For resolved entries, the helpers replace any existing `integrity` attribute with the manifest digest. Use the exact casing of the manifest key.
+
 `CsrfTokenTagHelper` supplies tokens; it does not enable server-side validation for controller or minimal endpoints. Preserve Razor Pages' antiforgery conventions and configure appropriate validation for cookie-authenticated state-changing endpoints.
 
 Set `disable-nonce="true"` to suppress nonce injection on an element. This does not change the Content Security Policy (CSP), so the browser can still block the element. Active-link helpers accept `active-class` to customize their CSS classes and `mark-when-active="false"` to disable class marking. A matching link still receives `aria-current="page"` when class marking is disabled.
@@ -1479,7 +1531,9 @@ For a Brotli-only entry, set `brotliOnly` to `true` and deploy `<file>.br`. All 
 
 During loading, `ViteManifest` rejects manifests outside the resolved root and assets outside their output directory or missing from disk with `ConfigurationException`. Deploy manifests, originals, and sidecars as regular files. Their paths below the web root must be free of symbolic links and reparse points. Normal startup loads manifests during pipeline configuration. Temporary hosts and `SkipValidation` skip that eager check.
 
-Missing manifests or unmatched entry names do not by themselves fail startup. An unresolved Vite script or stylesheet entry is omitted and replaced with an HTML comment in every environment, including Production. Verify that each referenced entry exists after the frontend build.
+Use unique JSON properties and unique source keys across all manifests after removing optional Vite source prefixes. Aliases for the same output must agree on `hash` and `brotliOnly`. Each output reserves its `.br` URL. Use relative file paths with forward slashes and no empty or dot segments, URL escapes, queries or fragments. The host checks hash format at load time. Verify decoded asset bytes against the manifest during deployment.
+
+Missing manifests or unmatched entry names do not by themselves fail startup. An unresolved Vite script or stylesheet entry is omitted and replaced with an HTML comment in every environment, including Production. Verify that each referenced entry exists after the frontend build. With deferred validation, a failed load can retry on the next lookup after repair. A successful load, including an empty result, stays cached until restart.
 
 Disable the publish item injection when an application owns this behavior itself:
 
@@ -1843,7 +1897,9 @@ Paths match exactly and case-insensitively, excluding query strings, deployment 
 
 Deploy the files declared by each Vite manifest. Use `ViteManifestItem.BrowserPath` for the deployed URL and `Path` for the logical original path. Script, stylesheet and preload TagHelpers link directly to the Brotli file when present at manifest load, or to the original otherwise. Direct Brotli URLs require a Brotli-capable browser. The URL includes the request path base, and subresource integrity uses the build-time hash of the decoded bytes. ASP.NET Core static files serve the compressed bytes with `Content-Encoding: br` and the original media type.
 
-Original and Brotli assets have separate URLs and can be cached independently.
+Original and Brotli assets have separate URLs. Each URL serves a fixed representation regardless of `Accept-Encoding`. Restart the application after deploying a new manifest. During a rolling deployment, keep previous hashed URLs available through the previous release or a CDN. If serving old Brotli files from the new host, keep their manifest mappings under distinct keys too.
+
+Preserve the exact case of asset URLs. Vite sidecar lookup is case-sensitive. The default response cache is case-insensitive, so a request with altered casing can hit a cached response even when a cold request would fail. Hosts that distinguish paths by case can set `UseCaseSensitivePaths = true` in `ConfigureResponseCachingOptions`. This affects the whole response cache.
 
 ## Local Development Infrastructure
 

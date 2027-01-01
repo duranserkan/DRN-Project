@@ -17,6 +17,8 @@ Invariants:
 
 ## 2. Resolve Input And Artifact
 
+Resume the open round on replies. Use a distinct successor for loops. Never self-link. Require canonical local artifact paths. Request sanitized or shorter input if unsafe or too large.
+
 1. Resolve loop input before deriving the slug:
    - One existing `CLARIFY-*` path: continue that lineage, set `previous_artifact`, and treat remaining text as new raw input.
    - Multiple paths: ask which lineage to continue.
@@ -25,16 +27,14 @@ Invariants:
 2. Record raw input verbatim under `## Raw Input`. For loops also record `Previous artifact:`.
 3. Create `.agent/temp/CLARIFY-[task-slug].md` unless the user specifies a path. For loop collisions, append `-iteration-[N]`.
 4. If the target exists and no loop-safe suffix applies, ask to overwrite or rename. Edit in place only on explicit request and after review gates.
-5. Set `status: draft`. Set `clarifying` when question round 1 starts.
+5. Start at `draft`. Enter `clarifying` for analysis even with zero questions.
 6. For lineage, set `iteration`, `previous_artifact`, `previous_status`, `previous_updated`, and `previous_sha256`.
 7. When supplied or unambiguously discovered, set `previous_develop_artifact`, `previous_develop_sha256`, `previous_walkthrough_artifact`, and `previous_commit`. Apply shared lineage evidence rules.
 8. When waiting on the user, preserve current `status` and set `blocked_on_user: true`.
 
 ## 3. Research And Risk
 
-Research before questions. Spend at most 20% of task time by default. Stale, current, or security-sensitive correctness gaps may extend research to 40%. Beyond 40% requires explicit approval. Otherwise stop research and record not searched.
-
-- Prefer `/search`. Fall back to scoped file search, the skill index, required skills, and required external references.
+- Before questions reuse current research. Fill gaps via `/search` or scoped sources and required skills within the shared budget.
 - Append evidence to `## Enrichment Context` under `Codebase Findings`, `Knowledge Items`, `Relevant Skills`, `External References`, and `Initial Observations`.
 - In `Initial Observations`, capture scope, Security/Privacy triggers, compliance/data/performance/design implications, lifecycle/approval implications, specialist-lens triggers, and assumptions. Cite evidence or tag `[ASSUMPTION - unverified]`.
 
@@ -62,7 +62,7 @@ Before each question round, run the shared [Expert Lens Pass](./_shared/workflow
 
 - Always include Security/Privacy. Add product, business, domain, UX, infrastructure, data, compliance, performance, or verification lenses only when evidence supports them.
 - List selected lenses once per round with concise rationale.
-- Ask for referenced files/URLs, state assumptions, and request validation.
+- Integrate supplied decisions first. Ask only for material gaps, missing references and assumption validation.
 - Give rationale only when value, security, correctness, usability, compliance, performance, or implementation risk is not obvious.
 - Label expert-lens questions only. Preserve priority order.
 
@@ -76,6 +76,8 @@ For each answer round:
 Limit to 3 rounds. If gaps remain, keep `status: clarifying`, set `blocked_on_user: true`, tag unknowns `[ASSUMPTION - unverified]`, and do not produce `draft-self-reviewed`.
 
 `ApprovalRecord=workflow-tolerated` may satisfy completeness confirmation only when an allowed producer such as `/goal cad` supplies it, the route is approval-tolerable, and no gaps remain.
+
+Require lenses and confirmation before promotion even without questions. Bind tolerated confirmation to the reviewed Section 6 candidate. Keep accepted tags only in a Risk Register under Assumptions with source and mitigation.
 
 ## 5. Decompose Deliverables
 

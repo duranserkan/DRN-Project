@@ -32,7 +32,7 @@ Load profile-specific rules before generic test skills:
 | Service wiring without external dependencies | Unit or component |
 | Persistence, repository, ORM, SQL, concurrency | DB integration |
 | Endpoint, controller, auth, middleware, serialization | API integration |
-| UI state, rendering, navigation or accessibility | [Frontend loader](load-skills-frontend.md). Unit for logic, browser fixture for interactions, hosted coverage for real layouts and navigation |
+| UI content, state, rendering, navigation or accessibility | Follow the [frontend synchronization check](load-skills-frontend.md#keep-browser-checks-in-sync). Use unit tests for logic, isolated browsers for controlled interactions and hosted browsers for application UI. |
 | Bug fix | Regression test at affected layer |
 | Performance-sensitive path | Benchmark only on explicit request |
 

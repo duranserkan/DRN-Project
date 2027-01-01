@@ -1,13 +1,12 @@
-import { onTestFinished, test } from 'vitest';
+import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
-import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { installBrowserGlobals } from '../browserGlobals.ts';
 
 test('React islands skip mounting without a host, render props, and reset errors when the key changes', async () => {
-    Object.defineProperty(globalThis, 'window', { configurable: true, value: { DRN: { React: {} } } });
-    onTestFinished(() => {
-        Reflect.deleteProperty(globalThis, 'window');
-    });
+    vi.resetModules();
+    const { createElement } = await import('react');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    installBrowserGlobals({ window: { DRN: { React: {} } } });
     await import('../../../lib/react/reactBundle.tsx');
     assert.equal(window.DRN.React.mount('HelloReact', null, { title: 'Sample' }), null);
 

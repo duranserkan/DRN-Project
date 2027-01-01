@@ -7,7 +7,7 @@ namespace DRN.Framework.Hosting.Identity;
 
 internal readonly record struct FactorAudit(EventId Id, string Outcome, string Reason, LogLevel Level);
 
-internal enum FactorChange { Enroll, Verify, ReplaceRecoveryCodes, Remove, ResetSetup }
+internal enum FactorChange { Enroll, Verify, ReplaceRecoveryCodes, Remove, ResetSetup, VerifyAdministrator }
 internal enum FactorChangeStatus { Rejected, Unavailable, WriteFailed, ReplacementFailed, Applied }
 
 internal sealed class FactorChangeResult(FactorChangeStatus status)
@@ -72,6 +72,8 @@ internal static class IdentityFactorProof
             return await RejectAsync(FactorChangeStatus.Unavailable);
         }
 
+        if (result.Status == FactorChangeStatus.Applied)
+            await NotifyChangeAsync(http, users, user, change, result);
         foreach (var audit in result.Audits)
             await manager.LogIdentityEventAsync(user, audit.Id, audit.Outcome, audit.Reason, audit.Level, http);
         return result.Status == FactorChangeStatus.Applied ? result : await RejectAsync(result.Status);
@@ -89,6 +91,19 @@ internal static class IdentityFactorProof
         }
     }
 
+    private static Task NotifyChangeAsync<TUser>(HttpContext http, UserManager<TUser> users, TUser user, FactorChange change,
+        FactorChangeResult result) where TUser : class
+    {
+        var subject = change switch
+        {
+            FactorChange.Enroll => "Authenticator enabled",
+            FactorChange.Remove => "Authenticator removed",
+            FactorChange.ReplaceRecoveryCodes when result.RecoveryCodes is { Length: > 0 } => "Recovery codes replaced",
+            _ => null
+        };
+        return subject == null ? Task.CompletedTask : RegistrationEmailQueue.NotifyFactorChangeAsync(http, users, user, subject);
+    }
+
     private static async Task<FactorChangeResult> VerifyAndApplyAsync<TUser>(SignInManager<TUser> manager, TUser user,
         string proof, FactorChange change, Func<UserManager<TUser>, TUser, Task<IdentityResult>>? remove) where TUser : class
     {
@@ -99,6 +114,8 @@ internal static class IdentityFactorProof
         else if (await VerifyProofAsync(manager, user, proof) is { } failure)
             return failure;
 
+        // Only the management API needs the remaining recovery-code count after verification.
+        if (change == FactorChange.VerifyAdministrator) return new(FactorChangeStatus.Applied);
         return await ApplyChangeAsync(manager.UserManager, user, change, remove);
     }
 
@@ -121,9 +138,7 @@ internal static class IdentityFactorProof
 
         if (!await users.VerifyTwoFactorTokenAsync(user, users.Options.Tokens.AuthenticatorTokenProvider, proof))
         {
-            if (!(await users.AccessFailedAsync(user)).Succeeded)
-                throw new InvalidOperationException("Unable to record the failed authenticator attempt.");
-            if (await users.IsLockedOutAsync(user))
+            if (await RecordFailureAsync(users, user))
                 return new(FactorChangeStatus.Rejected)
                 {
                     Audits = [new(HostingLogEvents.IdentityAccountLockedOut, "locked_out", "account_locked_out", LogLevel.Warning)]
@@ -134,6 +149,13 @@ internal static class IdentityFactorProof
         if (!(await users.ResetAccessFailedCountAsync(user)).Succeeded)
             throw new InvalidOperationException("Unable to reset failed authenticator attempts.");
         return null;
+    }
+
+    internal static async Task<bool> RecordFailureAsync<TUser>(UserManager<TUser> users, TUser user) where TUser : class
+    {
+        if (!(await users.AccessFailedAsync(user)).Succeeded)
+            throw new InvalidOperationException("Unable to record the failed authenticator attempt.");
+        return await users.IsLockedOutAsync(user);
     }
 
     private static async Task<FactorChangeResult> ApplyChangeAsync<TUser>(UserManager<TUser> users, TUser user,

@@ -1,7 +1,9 @@
-import { expect, test, type Page, type Request } from '@playwright/test';
+import type { Page, Request } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import assert from 'node:assert/strict';
-import { loadFixture, notificationButton, openNotifications } from './fixturePage.ts';
+import { test, expect, complete } from './hosted.ts';
+import { openTab } from './browserCoverage.ts';
+import { openHome, openHtmx, reloadShell, notificationButton, openNotifications } from './fixturePage.ts';
 
 declare global {
     interface Window {
@@ -11,7 +13,8 @@ declare global {
     }
 }
 
-test.beforeEach(({ page }) => loadFixture(page));
+test.use({ session: 'user' });
+test.beforeEach(({ page }) => openHome(page));
 
 const diagnosticLabels = ['Message:', 'Source:', 'Line:', 'column:', 'Page:', 'Stack:'];
 
@@ -41,17 +44,18 @@ async function reloadWithHistory(page: Page) {
     await expect
         .poll(() =>
             page.evaluate(() => {
-                const saved: unknown = JSON.parse(localStorage.getItem('drn.notifications.v1:/') ?? 'null');
+                const app = document.querySelector<HTMLElement>('[data-notification-context]')!.dataset.notificationApp;
+                const saved: unknown = JSON.parse(localStorage.getItem(`drn.notifications.v1:${app}`) ?? 'null');
                 return saved && typeof saved === 'object' && 'entries' in saved ? saved.entries : undefined;
             }),
         )
         .toEqual(entries);
-    await loadFixture(page, 'reload');
+    await reloadShell(page);
     expect(await page.evaluate(() => DRN.Notifications.list())).toEqual(entries);
 }
 
 test('a browser action failure shares its copyable reference with the backend report', async ({ page, context }) => {
-    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
     const reports = await captureClientReports(page);
     const entry = await page.evaluate(() =>
         window.DRN.ErrorHandler.reportActionError(new Error('Private implementation detail'), {
@@ -76,7 +80,11 @@ test('a browser action failure shares its copyable reference with the backend re
     await expect(panel.locator('pre strong')).toHaveText(diagnosticLabels);
     await panel.getByRole('button', { name: 'Copy reference', exact: true }).click();
     await expect(page.locator('#drn-notification-polite')).toContainText('Error reference copied.');
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(entry.clientErrorId);
+    const copied = await page.evaluate(
+        async (id) => (await navigator.clipboard.readText()) === id,
+        entry.clientErrorId,
+    );
+    expect(copied).toBe(true);
     await details.getByText('Hide details', { exact: true }).click();
     await expect(details).toHaveJSProperty('open', false);
     await expect(panel.locator('pre')).toBeHidden();
@@ -198,11 +206,8 @@ for (const hosted of [true, false]) {
     test(`notification panel stays above overlapping toasts, content host: ${hosted}`, async ({ page }) => {
         await page.setViewportSize({ width: 480, height: 800 });
         await page.evaluate((hosted) => {
-            if (hosted) {
-                const main = document.getElementById('drn-main-content')!;
-                main.setAttribute('data-toast-host', '');
-                main.style.position = 'relative';
-            }
+            const host = document.querySelector('[data-toast-host]')!;
+            if (!hosted) host.removeAttribute('data-toast-host');
             window.DRN.Toast.show({ type: 'error', message: 'Please try again.', duration: 30000 });
             bootstrap.Offcanvas.getOrCreateInstance(
                 document.getElementById('offCanvasSidebarActionCanvasNotifications')!,
@@ -211,6 +216,7 @@ for (const hosted of [true, false]) {
         const panel = page.getByRole('dialog', { name: 'Notifications', exact: true });
         await expect(panel).toBeVisible();
         await expect(panel).toHaveClass(/\bshow\b/);
+        await expect(page.locator('[data-toast-host] .toast')).toHaveCount(hosted ? 1 : 0);
         await expect
             .poll(() =>
                 page.evaluate(() => {
@@ -241,8 +247,8 @@ for (const hosted of [true, false]) {
 }
 
 test('competing tabs retain publications and dismissals queued behind a real Web Lock', async ({ page, context }) => {
-    const other = await context.newPage();
-    await loadFixture(other);
+    const other = await openTab(context);
+    await openHome(other);
     const old = await page.evaluate(() => window.DRN.Notifications.publish({ message: 'Dismiss this entry' }));
     await expect.poll(() => other.evaluate(() => window.DRN.Notifications.list().length)).toBe(1);
 
@@ -250,8 +256,9 @@ test('competing tabs retain publications and dismissals queued behind a real Web
     await page.evaluate(
         () =>
             new Promise<void>((resolve) => {
+                const app = document.querySelector<HTMLElement>('[data-notification-context]')!.dataset.notificationApp;
                 window.notificationLock = navigator.locks.request(
-                    'drn.notifications.v1:/',
+                    `drn.notifications.v1:${app}`,
                     () =>
                         new Promise<void>((release) => {
                             window.releaseNotificationLock = release;
@@ -285,7 +292,6 @@ test('competing tabs retain publications and dismissals queued behind a real Web
             .toEqual(expected);
     }
     await reloadWithHistory(page);
-    await other.close();
 });
 
 test('toasts retain notification metadata and deduplicate history by source identity', async ({ page }) => {
@@ -386,6 +392,7 @@ test('explicit history dismissal neither closes the toast nor gets undone by clo
 });
 
 test('the bell stays visible and counts only unseen failures without a page banner', async ({ page }) => {
+    await openHtmx(page);
     const clientReports = await captureClientReports(page);
     const message =
         'Please try again. If the problem continues, contact support and share the error details from Notifications.';
@@ -393,19 +400,22 @@ test('the bell stays visible and counts only unseen failures without a page bann
     const badge = page.locator('[data-notification-count]');
     await expect(bell).toBeVisible();
     await expect(badge).toBeHidden();
-    await page.route('**/operations/pending', (route) =>
+    const operation = page.getByRole('button', { name: 'Test POST with auto CSRF token', exact: true });
+    await operation.click();
+    const result = page.locator('#auto-post-result').getByRole('alert');
+    await expect(result).toContainText('Request successful');
+    await page.route('./Test/Htmx?handler=Auto', (route) =>
         route.fulfill({
             status: 400,
             contentType: 'application/problem+json',
             body: JSON.stringify({ title: 'Bad Request', requestId: 'request-one' }),
         }),
     );
-    const operation = page.getByRole('button', { name: 'Start delayed operation' });
     await operation.click();
     await expect(page.locator('.toast-body')).toHaveText(message);
     await expect(page.locator('#drn-problem-summary')).toBeHidden();
     await expect(page.locator('[data-drn-problem-summary]')).toHaveCount(0);
-    await expect(page.locator('#operation-result')).toHaveText('Original result');
+    await expect(result).toContainText('Request successful');
     await expect(operation).toBeFocused();
     await expect(badge).toHaveText('1');
     await expect(notificationButton(page, 1)).toHaveClass(/text-bg-warning/);
@@ -413,7 +423,7 @@ test('the bell stays visible and counts only unseen failures without a page bann
     const entries = await page.evaluate(() => window.DRN.Notifications.list());
     expect(entries).toHaveLength(1);
     expect(entries[0]).toMatchObject({ seen: false, status: 400, requestId: 'request-one' });
-    expect(clientReports).toHaveLength(0);
+    expect(clientReports.length).toBe(0);
 
     const panel = await openNotifications(page, 1);
     await expect(badge).toBeHidden();
@@ -434,7 +444,7 @@ test('the bell stays visible and counts only unseen failures without a page bann
     await operation.click();
     await expect(notificationButton(page, 1)).toBeVisible();
     expect(await page.evaluate(() => window.DRN.Notifications.list())).toHaveLength(2);
-    expect(clientReports).toHaveLength(0);
+    expect(clientReports.length).toBe(0);
 });
 
 test('keyboard Undo restores only the entries left after clearing a filtered result', async ({ page }) => {
@@ -502,7 +512,7 @@ test('keyboard pagination keeps focus on the first new occurrence, including the
     await expect(rows).toHaveCount(50);
     await expect(panel.locator('summary').filter({ hasText: 'Hide details' })).toBeFocused();
     const scan = await new AxeBuilder({ page }).include('#offCanvasSidebarActionCanvasNotifications').analyze();
-    expect(scan.violations).toEqual([]);
+    expect(scan.violations.map(({ id }) => id)).toEqual([]);
 
     const more = panel.getByRole('button', { name: 'Load more occurrences', exact: true });
     for (const firstNew of [50, 100]) {
@@ -513,4 +523,5 @@ test('keyboard pagination keeps focus on the first new occurrence, including the
         await expect(rows.nth(firstNew)).toContainText(`Request reference: reference-${firstNew}`);
     }
     await expect(more).toHaveCount(0);
+    complete('notifications');
 });

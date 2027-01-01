@@ -25,7 +25,7 @@ Start with the [console example](#quickstart-beginner) or [register an applicati
 | Register services and bind settings | `AddServicesWithAttributes()`, `[Config]`, `IAppSettings` |
 | Trace an operation or cancel related work | `IScopedLog`, `ScopeContext`, [scoped cancellation](#scoped-cancellation) |
 | Work with entity IDs | [Validation](#parse--validation), creation-date filters and [pagination](#pagination) |
-| Process data | [Encoding, hashing, encryption, JSON, JPEG validation and paths](#data-utilities), [bit packing](#bit-packing) |
+| Process data | [Encoding, hashing, encryption, JSON and paths](#data-utilities), [bit packing](#bit-packing), [JPEG and PNG uploads](#jpeg-and-png-uploads) |
 | Call another service | [HTTP factories](#http-client-factories-iexternalrequest-iinternalrequest), [response conversion](#response-conversion-and-failures) and [stream ownership](#streaming-ownership) |
 | Evaluate authentication claims | [Claim mappings](#claim-configuration-and-identity-boundaries) and [MFA assurance](#mfa-completion-and-assurance) |
 
@@ -40,6 +40,7 @@ Start with the [console example](#quickstart-beginner) or [register an applicati
 - [HTTP Client Factories (IExternalRequest, IInternalRequest)](#http-client-factories-iexternalrequest-iinternalrequest)
 - [Scope & Ambient Context (ScopeContext)](#scope--ambient-context-scopecontext)
 - [TOTP Generation and Verification](#totp-generation-and-verification)
+- [QR Code Generation](#qr-code-generation)
 - [Data Utilities](#data-utilities)
 - [Pagination](#pagination)
 - [Bit Packing](#bit-packing)
@@ -868,6 +869,20 @@ Verification is stateless: callers must enforce atomic per-account replay protec
 
 Use DRN Identity for interactive verification. It uses the Identity two-step drift allowance and consumes a valid code once across all operations. A custom `IIdentityAttemptStore<TUser>` must serialize attempts for the same account, refresh account and factor data, reject changed credentials and commit before returning success. Invoke the verification callback at most once. Roll back and propagate callback exceptions, including failures after a save. Sign-in and factor changes own the transaction. Nested token verification for that user joins it. Reserve the `DRN.Identity` / `AuthenticatorSteps` token for spent steps. Preserve it when re-encrypting the same secret and remove it atomically when rotating the secret. Keep account lockout enabled. Both DRN protected EF stores implement this contract.
 
+## QR Code Generation
+
+Projects that reference `DRN.Framework.Utils` can use [QRCoder](https://www.nuget.org/packages/QRCoder/1.10.0) without a separate package reference. Use `PngByteQRCodeHelper` for cross-platform PNG output.
+
+```csharp
+using QRCoder;
+
+byte[] png = PngByteQRCodeHelper.GetQRCode("https://example.com/", QRCodeGenerator.ECCLevel.Q, 20);
+```
+
+QRCoder's Windows-only `QRCode` and `ArtQRCode` renderers depend on `System.Drawing.Common`. NuGet restores that package transitively even when you use the PNG byte renderer.
+
+For authenticator setup, generate the QR code locally. Both the provisioning URI and the image contain the shared secret. Keep them out of logs and caches.
+
 ## Data Utilities
 
 ### App Data Roots (`IAppData`)
@@ -984,7 +999,7 @@ var query = model.Serialize(SerializationMethod.QueryString);
 var bytes = await requestStream.ToBinaryDataAsync(maxSize: 1024 * 1024);
 ```
 
-The stream helpers default to a 10 MiB limit and throw `ValidationException` when it is exceeded. Seekable streams are read from the current position and restored afterward. Non-seekable streams are consumed. The helpers leave the input stream open and accept cancellation. See [StreamExtensions.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Data/Serialization/StreamExtensions.cs).
+The stream helpers default to a 10 MiB limit and throw `ValidationException` when it is exceeded. Seekable streams are read from the current position and restored afterward. A position at or beyond the end returns empty data. Non-seekable streams are consumed. The helpers leave the input stream open and accept cancellation. See [StreamExtensions.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Data/Serialization/StreamExtensions.cs).
 
 `Serialize(SystemTextJson)` uses `JsonSerializer.Serialize(model)` with its default options. `Deserialize<T>` supports JSON only; query-string deserialization is not provided.
 
@@ -1063,26 +1078,48 @@ Use the same `NumberBuildDirection` and residue-bit settings for packing and par
 
 Reusable validators live under `DRN.Framework.Utils.Validators`.
 
+### JPEG and PNG uploads
+
+Use `ImageUploadProcessor` for untrusted JPEG and still PNG uploads. Save only the bytes returned on success. It requests 8-bit sRGB pixels, applies the orientation reported by the codec and writes a fresh image in the original format. PNG keeps transparency. JPEG uses quality 90 and can lose detail. The processor discards uploaded metadata. The encoder may add standard color information.
+
+Reuse one `ImageUploadLimits` instance per policy. This example writes a successful upload to an empty destination stream.
+
 ```csharp
-using DRN.Framework.Utils.Scope;
 using DRN.Framework.Utils.Validators;
 
-var validation = await JpegValidator.ValidateAsync(requestStream, maxLength: 1024 * 1024);
-if (!validation.IsValid)
-{
-    var message = validation.ErrorReason switch
-    {
-        JpegValidationErrorReason.MaxLengthExceeded => "Profile picture exceeds the maximum allowed size.",
-        JpegValidationErrorReason.InvalidMaxLength => "Profile picture maximum size must be zero or greater.",
-        _ => "Profile picture must be a valid JPEG image."
-    };
-    ScopeContext.Problem.Validation(message);
-}
+var limits = new ImageUploadLimits(
+    maxFileSize: 1024 * 1024,
+    maxDimension: 2048,
+    maxPixelBytes: 16 * 1024 * 1024);
 
-var imageBytes = validation.ImageData;
+ImageUploadResult result = await ImageUploadProcessor.ProcessAsync(requestStream, limits, cancellationToken);
+if (result.Status == ImageUploadStatus.Success)
+    await destination.WriteAsync(result.ImageData, cancellationToken);
 ```
 
-`JpegValidator` performs structural JPEG checks for markers, segment bounds, frame metadata, scan metadata, scan data presence, and optional maximum byte length. `JpegValidationResult.ErrorReason` distinguishes `MaxLengthExceeded`, `InvalidMaxLength`, and `InvalidJpeg` failures. Use `ValidateAsync` when validating an upload stream and keeping the validated bytes for persistence.
+Use `ImageUploadProcessor.Process(data, limits, cancellationToken)` for a `ReadOnlySpan<byte>`. The asynchronous overload reads from the current position, restores seekable streams and leaves the input open. Both methods return an empty `ImageData` array on rejection. Check `Status` for the reason. `ImageUploadResult.ImageData` is classified as personal data for diagnostic redaction.
+
+| Status | Reason |
+|---|---|
+| `TooLarge` | Input exceeds `maxFileSize` or the re-encoded image exceeds `maxOutputBytes`, which defaults to `maxFileSize`. |
+| `DimensionsExceeded` | A side exceeds `maxDimension` or the decoded pixels exceed `maxPixelBytes`. |
+| `UnsupportedPng` | The PNG uses animation or unsupported metadata such as compressed ICC profiles (`iCCP`), `zTXt` or compressed `iTXt`. |
+| `InvalidImage` | Unknown format, invalid or unsupported image data, unexpected PNG expansion or unsuccessful full-frame decoding due to input errors. |
+| `ProcessingFailed` | Bitmap allocation, internal decoding or encoding failed. Report a service error and keep the previous image. |
+
+JPEG requires an end marker. Bytes after that marker are discarded. The codec must report success for the full frame, but it can recover damaged JPEG scans without reporting an error. Do not rely on this API to detect every corruption or apply PNG `eXIf` orientation.
+
+PNG uploads must contain one complete compressed image stream with exactly the expected scanlines. The processor rejects extra compressed bytes, trailing data after `IEND` and invalid chunk checksums. PNG source pixels must also fit `maxPixelBytes`, so some 16-bit images need a larger budget than their RGBA output. Row filter bytes are counted separately.
+
+Allow four bytes per pixel for the decoded bitmap. At 2048 by 2048 this is 16 MiB. Orientation can require a second bitmap. Decoder workspace, input and encoding buffers consume additional memory. Limit simultaneous uploads in the host and bound multipart requests before binding. Cancellation is cooperative and cannot interrupt an active native decode. Stream errors and missing native libraries can still throw.
+
+`ImageUploadProcessor.GetContentType(data)` checks only the signature. Use it on previously validated bytes to get `image/jpeg`, `image/png` or `null` for an unknown signature.
+
+Utils brings in `SkiaSharp` and `SkiaSharp.NativeAssets.Linux.NoDependencies` transitively, including for consumers that never process uploads. Publishing for a specific runtime can reduce the native files shipped. Verify that the published application includes the matching native library for each target architecture.
+
+### Structural JPEG checks
+
+`JpegValidator` checks markers, segment bounds, frame and scan headers, scan data presence and optional maximum byte length. It rejects Huffman DC scans with fewer bits than the minimum block count. `JpegValidationResult.ErrorReason` distinguishes `MaxLengthExceeded`, `InvalidMaxLength` and `InvalidJpeg` failures.
 
 The default limit is 10 MiB. `Validate` and `ValidateAsync` return bytes only through the validated end-of-image marker, excluding trailing data. Span-based `IsValid` also requires any trailing bytes to be permitted padding. Structural validation does not decode image pixels. See [JpegValidator.cs](https://github.com/duranserkan/DRN-Project/blob/master/DRN.Framework.Utils/Validators/JpegValidator.cs).
 

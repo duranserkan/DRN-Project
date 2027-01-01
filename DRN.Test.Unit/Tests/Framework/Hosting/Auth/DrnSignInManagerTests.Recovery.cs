@@ -235,8 +235,30 @@ public partial class DrnSignInManagerTests
         await fixture.Authentication.DidNotReceiveWithAnyArgs().SignInAsync(default!, default, default!, default);
     }
 
-    [Fact]
-    public async Task Same_Request_External_Recovery_Should_Use_The_Challenging_Provider_And_Ignore_An_Incoming_Cookie()
+    [Theory]
+    [DataInlineUnit(false)]
+    [DataInlineUnit(true)]
+    public async Task Password_Challenge_Should_Reject_Missing_Or_Mismatched_Cookie_Evidence(bool differentAccount)
+    {
+        using var fixture = new SignInFixture(AuthenticationClaimConfig.Default);
+        var scheme = IdentityConstants.TwoFactorUserIdScheme;
+        AuthenticateResult Ticket(string id)
+        {
+            var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, id)], scheme);
+            return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), scheme));
+        }
+
+        // Identity resolves the pending user first. The provider check still needs the same account's ticket.
+        fixture.Authentication.AuthenticateAsync(fixture.Http, scheme)
+            .Returns(Ticket(fixture.User.Id), differentAccount ? Ticket("other-user") : AuthenticateResult.NoResult());
+
+        (await fixture.Manager.GetPasswordChallengeUserAsync()).Should().BeNull();
+    }
+
+    [Theory]
+    [DataInlineUnit(true)]
+    [DataInlineUnit(false)]
+    public async Task Same_Request_External_Recovery_Should_Use_The_Challenging_Provider_And_Ignore_An_Incoming_Cookie(bool staleExternal)
     {
         using var fixture = new SignInFixture(AuthenticationClaimConfig.Default, enablePasswordTwoFactor: true);
         fixture.Schemes.GetSchemeAsync(IdentityConstants.ExternalScheme).Returns(new AuthenticationScheme(
@@ -244,16 +266,11 @@ public partial class DrnSignInManagerTests
         var store = (IUserLoginStore<IdentityUser>)fixture.Http.RequestServices.GetRequiredService<IUserStore<IdentityUser>>();
         store.FindByLoginAsync("CurrentProvider", "account", Arg.Any<CancellationToken>()).Returns(fixture.User);
         var scheme = IdentityConstants.TwoFactorUserIdScheme;
-        var stale = new ClaimsPrincipal(new ClaimsIdentity(
-        [
-            new Claim(ClaimTypes.Name, fixture.User.Id),
-            new Claim(ClaimTypes.AuthenticationMethod, "PreviousProvider")
-        ], scheme));
-        fixture.Authentication.AuthenticateAsync(fixture.Http, scheme)
-            .Returns(AuthenticateResult.Success(new AuthenticationTicket(stale, scheme)));
+        fixture.SetPendingTwoFactorUser(staleExternal ? "PreviousProvider" : null);
 
         var challenge = await fixture.Manager.ExternalLoginSignInAsync("CurrentProvider", "account", isPersistent: false);
         challenge.RequiresTwoFactor.Should().BeTrue();
+        (await fixture.Manager.GetPasswordChallengeUserAsync()).Should().BeNull();
         var result = await fixture.Manager.TwoFactorRecoveryCodeSignInAsync("valid-recovery");
 
         result.Succeeded.Should().BeTrue();
@@ -295,6 +312,7 @@ public partial class DrnSignInManagerTests
 
         var passwordResult = await fixture.Manager.PasswordSignInAsync(fixture.User, "Password!1", isPersistent: false, lockoutOnFailure: true);
         passwordResult.RequiresTwoFactor.Should().BeTrue();
+        (await fixture.Manager.GetPasswordChallengeUserAsync()).Should().BeSameAs(fixture.User);
 
         var recoveryResult = await fixture.Manager.TwoFactorRecoveryCodeSignInAsync("valid-recovery");
         recoveryResult.Succeeded.Should().BeTrue();

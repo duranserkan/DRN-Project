@@ -6,6 +6,7 @@ using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Concurrency;
 using DRN.Framework.Utils.Logging;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.UI.Services;
 using Microsoft.AspNetCore.Localization;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Options;
@@ -14,7 +15,7 @@ namespace DRN.Framework.Hosting.Identity;
 
 // Traversing Type exposes assembly paths and can exhaust the capture budget before the account ID.
 internal sealed record RegistrationEmailKey([property: IgnoreLog] Type UserType, HostString Host, string? PathBase, string? Tenant,
-    [property: Personal] string NormalizedEmail, bool IsRecovery, [property: IgnoreLog] string? StoreUserId = null)
+    [property: Personal] string? NormalizedEmail, bool IsRecovery, [property: IgnoreLog] string? StoreUserId = null)
 {
     // Custom stores can use an email address as the lookup key.
     public string? ChangeUserId => string.IsNullOrWhiteSpace(StoreUserId) || StoreUserId.Contains('@') ? null : StoreUserId;
@@ -146,6 +147,53 @@ internal sealed class RegistrationEmailQueue
 
     private void RecordCallerAdmission(string caller) =>
         _callerAdmissions[caller] = _callerAdmissions.GetValueOrDefault(caller) + 1;
+
+    internal static async Task NotifyFactorChangeAsync<TUser>(HttpContext context, UserManager<TUser> users, TUser user, string subject,
+        string? recoveryUserId = null) where TUser : class
+    {
+        try
+        {
+            // Administrator-assisted recovery always notifies the verified account.
+            if (recoveryUserId == null && context.RequestServices.GetService<IOptions<DrnIdentityOptions>>()?.Value.NotifyFactorChanges != true)
+                return;
+            if (!users.SupportsUserEmail || !await users.IsEmailConfirmedAsync(user)) return;
+            NotifyFactorChange<TUser>(context, recoveryUserId ?? await users.GetUserIdAsync(user), await users.GetEmailAsync(user), subject);
+        }
+        catch (Exception)
+        {
+            // A notice failure cannot undo a committed change. Store errors can contain private data.
+            LogAdmission(context, "FactorNoticeLookupFailed", failed: true);
+        }
+    }
+
+    internal static void NotifyFactorChange<TUser>(HttpContext context, string userId, string? confirmedEmail, string subject)
+        where TUser : class
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(userId) || !IdentityApiHelper.IsValidEmail(confirmedEmail) || subject.Any(char.IsControl))
+            {
+                LogAdmission(context, "InvalidFactorNotice", failed: true);
+                return;
+            }
+            var queue = context.RequestServices.GetRequiredService<RegistrationEmailQueue>();
+            var origin = context.Request;
+            var tenant = queue._tenantRouteParameter == null ? null : queue.GetTenant(origin);
+            if (queue.IsMissingTenant(tenant))
+            {
+                LogAdmission(context, "MissingTenant");
+                return;
+            }
+            // Each committed change needs its own notice, independent of public resend limits.
+            var input = new FactorNoticeInput(origin, confirmedEmail, userId, subject, tenant);
+            if (!queue.Requests.TryEnqueue(input, static data => data.Create<TUser>()))
+                LogAdmission(context, "FactorNoticeQueueUnavailable", failed: true);
+        }
+        catch (Exception)
+        {
+            LogAdmission(context, "FactorNoticeQueueFailed", failed: true);
+        }
+    }
 
     internal bool TryQueueInitialPasswordCode<TUser>(HttpContext context, string email) where TUser : class
     {
@@ -288,12 +336,14 @@ internal sealed class RegistrationEmailQueue
     private string? ResolveSuppression(HttpContext context, string? tenant, IdentityMailReservation? reservation, bool initialPassword, out string? caller)
     {
         caller = null;
-        if (_tenantRouteParameter != null && string.IsNullOrWhiteSpace(tenant)) return "MissingTenant";
+        if (IsMissingTenant(tenant)) return "MissingTenant";
         if (reservation != null) return reservation.Suppression;
         // Registration already charged the caller. Only a verified first confirmation triggers this follow-up.
         if (initialPassword) return null;
         return CheckCallerAdmission(context, out caller);
     }
+
+    private bool IsMissingTenant(string? tenant) => _tenantRouteParameter != null && string.IsNullOrWhiteSpace(tenant);
 
     private string? GetTenant(HttpRequest request) => _tenantRouteParameter == null
         ? GetRoutePartition(request.RouteValues)
@@ -341,6 +391,7 @@ internal sealed class RegistrationEmailQueue
 
     private void Release(RegistrationEmailRequest request)
     {
+        if (request is FactorNotice) return;
         lock (_gate) RemovePending(request);
     }
 
@@ -350,6 +401,42 @@ internal sealed class RegistrationEmailQueue
             _pending.Remove(request.Key);
         if (!ReferenceEquals(request.Key, request.DeliveryKey) && ReferenceEquals(_pending.GetValueOrDefault(request.DeliveryKey), request))
             _pending.Remove(request.DeliveryKey);
+    }
+
+    private readonly record struct FactorNoticeInput(HttpRequest Origin, [property: Personal] string Email, string UserId,
+        string Subject, string? Tenant)
+    {
+        internal FactorNotice Create<TUser>() where TUser : class
+        {
+            // Notices never coalesce. Skip the route partition and mailbox normalization.
+            var key = new RegistrationEmailKey(typeof(TUser), Origin.Host, Origin.PathBase.Value, Tenant, null, false, UserId);
+            return new FactorNotice(Origin, Email, key, Subject)
+            {
+                Diagnostics = new(GetOriginCorrelationId(Origin.HttpContext), key.ChangeUserId)
+            };
+        }
+    }
+
+    private sealed class FactorNotice(HttpRequest origin, string email, RegistrationEmailKey key, string subject)
+        : RegistrationEmailRequest(origin, email, key)
+    {
+        internal override async Task<IdentityEmailDeliveryWarning?> DeliverAsync(HttpContext context)
+        {
+            const string body = "The two-factor settings for your account changed. If you did not make this change, contact support immediately.";
+            var transport = context.RequestServices.GetRequiredService<IEmailSender>();
+            context.RequestAborted.ThrowIfCancellationRequested();
+            if (transport is NoOpEmailSender)
+                return new IdentityEmailDeliveryWarning(SmtpDeliveryStage.Send, IsFactorNotice: true);
+            try
+            {
+                await IdentityEmailDelivery.SendAsync(context, () => transport.SendIdentityMessageAsync(Email, subject, body, body));
+                return null;
+            }
+            catch (SmtpDeliveryException ex)
+            {
+                return ex.GetDeliveryWarning(context.Features.Get<IScopedLog>()) with { IsFactorNotice = true };
+            }
+        }
     }
 
     private sealed class Request<TUser>(RegistrationEmailQueue owner, HttpRequest origin, string email, ApiEndpoint? endpoint, RegistrationEmailKey key)

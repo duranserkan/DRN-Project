@@ -74,6 +74,10 @@
                             <li>
                                 <a class="dropdown-item" asp-page="@Get.Page.User.Management.EnableAuthenticator">Replace recovery codes</a>
                             </li>
+                            @if (Get.Role.System.Admin)
+                            {
+                                <li><a class="dropdown-item" asp-page="@Get.Page.System.RecoverAuthenticator" hx-boost="false">Approve authenticator replacement</a></li>
+                            }
                             <li>
                                 <hr class="dropdown-divider">
                             </li>

@@ -1,7 +1,7 @@
 ---
 name: drn-buildwww-react
 description: "DRN React mounted islands: Shadow DOM, Tailwind scoping, typed component registry, mount API, portals, and Razor integration."
-last-updated: 2026-12-04
+last-updated: 2026-12-30
 difficulty: advanced
 ---
 
@@ -39,7 +39,7 @@ Resolve built output paths from Vite's `.vite/manifest.json`, never copied hashe
 - **Aggregation**: `reactBundle.tsx` imports `reactBundle.css?inline` for stylesheet injection. Use Tailwind `@reference` so `@apply` resolves tokens without emitting global CSS rules. Avoid adding a second emitted stylesheet unless required by contract.
 - **Scoping**: Scope document-visible selectors (including resets) under `.drn-react-root`, because light-DOM islands adopt the shared stylesheet into the document. Reserve `:host` for Shadow DOM. Avoid global `:root` and document-wide `*` resets. Ensure component styles work inside both island roots and the shared portal Shadow DOM.
 - **Shadow DOM injection**: Reuse existing style and nonce helpers. Fallback `<style>` elements must carry the response CSP nonce. Never replace another component's adopted stylesheets.
-- **Timers**: Clear every interval and pending timeout on unmount, and keep fallback durations when CSS custom properties drive animation timing.
+- **Timers**: Read styles and start timers once from a readiness callback after React commits the island. Guard late callbacks after disposal. Clear every interval and pending timeout on unmount and keep fallback durations for CSS custom properties.
 
 ## Component Registry And Mount API
 
@@ -48,7 +48,7 @@ Resolve built output paths from Vite's `.vite/manifest.json`, never copied hashe
   - `update(partialProps)`: merges props and rerenders.
   - `getProps()`: returns a shallow copy or `null` after disposal.
   - `dispose()`: unmounts the island cleanly.
-- Repeated mounting on the same element must not duplicate roots. Changing the component or shadow mode replaces the prior island, and old handles cannot mutate or dispose a replacement root.
+- Repeated mounting and script execution must preserve live roots. Changing the component or shadow mode replaces the prior island, and old handles cannot mutate or dispose a replacement root. Check visibility when switching to light DOM on a host with an existing shadow root.
 - Each island renders inside `StrictMode`, isolating render failures locally so prop updates can recover.
 
 ### Global Portal Host

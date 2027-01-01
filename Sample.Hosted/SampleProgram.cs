@@ -3,6 +3,7 @@ using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Logging;
 using DRN.Framework.Utils.Settings;
+using Sample.Domain.SampleIdentity.Users;
 
 namespace Sample.Hosted;
 
@@ -36,5 +37,7 @@ public class SampleProgram : DrnProgramBase<SampleProgram>, IDrnProgram
         // Strict is the default. Set Lax here to include completed sign-ins on external links.
         options.ApplicationCookie.Configure = static cookie => cookie.Cookie.SameSite = SameSiteMode.Strict;
         options.EmailConfirmation.Subject = "Confirm your email address for Sample";
+        options.NotifyFactorChanges = true;
+        options.AuthenticatorRecoveryRole = UserRoles.SystemAdmin;
     }
 }

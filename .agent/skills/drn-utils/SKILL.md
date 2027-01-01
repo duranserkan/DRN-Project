@@ -1,13 +1,13 @@
 ---
 name: drn-utils
 description: "DRN utilities for DI, configuration, scoped diagnostics, HTTP, Source-Known IDs, cancellation, and MFA."
-last-updated: 2026-12-27
+last-updated: 2026-12-30
 difficulty: intermediate
 ---
 
 # DRN.Framework.Utils
 
-Use the installed `DRN.Framework.Utils` README and XML documentation for full API signatures and examples. [Locate the package](../overview-drn-framework/SKILL.md#documentation-and-source-references)
+See [installed README and XML docs](../overview-drn-framework/SKILL.md#documentation-and-source-references) for signatures and examples.
 
 For DI and classification Roslyn diagnostics (`DRNDEPENDENCYINJECTION*`, `DRNCLASSIFICATION*`), see [DRN Roslyn](../drn-roslyn/SKILL.md).
 
@@ -64,7 +64,8 @@ Set `NexusAppSettings:AppId` (0 to 127) and `AppInstanceId` (0 to 63) explicitly
 - `IsRecent` and `IsPhishingResistant` require a subject and evidence on the same identity from an explicitly trusted issuer. The default `auth_time` measures authentication age. For recent MFA, use a verified MFA timestamp. Map phishing resistance to a distinct assurance claim. [Hosting MFA](../drn-hosting/SKILL.md#security-features)
 - `IIdentityMfaSecretProtector` encrypts authenticator keys and authenticates recovery codes per user. Keep `DrnAppFeatures:SeedKey` stable across instances. For independent rotation register the configured `DrnAppFeatures`, distribute `MfaProtectionKeys` before selecting `ActiveMfaKeyId` and retain keys needed by existing credentials and backups. See “MFA secret protection” in the Utils README.
 - `TotpUtils` defaults to 6 digits, 30-second steps and 1 step of drift. It is stateless. Interactive DRN Identity uses 2 steps of drift and `IIdentityAttemptStore<TUser>` for atomic single use and account limits. Use a controlled clock and distinct codes in tests.
-- Use stream hashing for large inputs, bounded stream reads (10 MB default), strict RFC 4648 `Base32Encoding`, `JpegValidator`, `Type.GetPropertiesOfType<T>`, and `Aes256` (safe for concurrent portable operations on .NET 11).
+- Hash large streams. Use bounded reads (10 MiB default), strict RFC 4648 `Base32Encoding`, `Type.GetPropertiesOfType<T>` and portable, thread-safe `Aes256` on .NET 11.
+- Save `ImageUploadProcessor` output only on success. Limit concurrency separately. `JpegValidator` checks structure only.
 - `RecurringAction` runs synchronous callbacks. Use `RecurringActionAsync` for async work with token-aware callbacks. `Stop()` requests cancellation without waiting, while async restart and disposal wait for active work.
 - Use `BoundedWorkQueue<T>` for on-demand background work with a limit on queued and active items. The Utils README covers deadlines, consumer shutdown, and draining.
 - Follow [runtime access](../basic-agentic-development/SKILL.md#runtime-access), including `[UnsafeAccessorType]` for inaccessible types.

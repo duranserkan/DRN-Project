@@ -237,7 +237,8 @@ internal static class DrnProtectedUserStoreHelper
     }
 
     private static bool IsFactor<TKey>(IdentityUserToken<TKey> token) where TKey : IEquatable<TKey> =>
-        token is { LoginProvider: InternalLoginProvider, Name: "AuthenticatorKey" or RecoveryCodesTokenName } || IsReplayMarker(token);
+        token is { LoginProvider: InternalLoginProvider, Name: "AuthenticatorKey" or RecoveryCodesTokenName }
+            or { LoginProvider: IdentityFactorTokens.Provider, Name: IdentityFactorTokens.Recovery } || IsReplayMarker(token);
 
     private static bool IsReplayMarker<TKey>(IdentityUserToken<TKey> token) where TKey : IEquatable<TKey> =>
         token is { LoginProvider: AuthenticatorReplay.Provider, Name: AuthenticatorReplay.Name };

@@ -44,8 +44,8 @@ public static class AppBuilderExtensions
         var details = startup == null ? InspectMiddleware(app) : startup.FinishMiddleware();
         var middleware = new List<string>(details?.Count ?? 0);
         if (details != null)
-            for (var i = 0; i < details.Count; i++)
-                middleware.Add(details[i].Name);
+            foreach (var t in details)
+                middleware.Add(t.Name);
 
         // Preserve mutable lists for on-demand callers. Only the shared startup snapshot is read-only.
         var filterNames = filters ?? [];

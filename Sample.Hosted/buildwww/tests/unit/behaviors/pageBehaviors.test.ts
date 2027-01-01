@@ -27,6 +27,7 @@ test('layout skips incomplete consent forms and registers a disposable tooltip',
         DRN: { Onmount: registry },
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.resetModules();
     await import('../../../app/ts/layoutBehaviors.ts');
     const footer = '[data-js-drn-footer]';
     assert.equal(registry.mount(footer, host).disposable, undefined);
@@ -43,6 +44,7 @@ test('layout skips incomplete consent forms and registers a disposable tooltip',
 test('the exception demo throws on click and removes the same listener on disposal', async () => {
     const registry = behaviorRegistry();
     installBrowserGlobals({ DRN: { Onmount: registry } });
+    vi.resetModules();
     await import('../../../app/ts/testBehaviors.ts');
     const listeners = new Set<() => void>();
     const button = {

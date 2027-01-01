@@ -43,21 +43,36 @@ class DrnValidationService extends ValidationService {
             formInputs: Record<string, string[]>;
             formEvents: Record<string, { remove(): void }>;
             inputEvents: Record<string, { remove(): void }>;
-            messageFor: Record<string, unknown>;
+            messageFor: Record<string, Record<string, Element[]>>;
             validators: Record<string, unknown>;
             summary: Record<string, unknown>;
             elementByUID: Record<string, unknown>;
         };
         const removalRoot = root ?? indexes.options?.root ?? document.body;
-        const elementUIDs = Array.isArray(indexes.elementUIDs) ? indexes.elementUIDs : [];
-        const removedUIDs = new Set(
-            elementUIDs
-                .filter((entry) => entry?.node === removalRoot || removalRoot?.contains?.(entry?.node))
-                .map((entry) => entry.uid),
-        );
-
         super.remove(removalRoot);
 
+        // A detached field fragment has lost its containing form. Message spans have no UID of their own.
+        if (
+            (removalRoot instanceof Element && removalRoot.hasAttribute('data-valmsg-for')) ||
+            removalRoot.querySelector('[data-valmsg-for]')
+        ) {
+            for (const fields of Object.values(indexes.messageFor)) {
+                for (const [field, spans] of Object.entries(fields)) {
+                    for (let index = spans.length - 1; index >= 0; index--) {
+                        if (removalRoot.contains(spans[index]!)) spans.splice(index, 1);
+                    }
+                    if (!spans.length) delete fields[field];
+                }
+            }
+        }
+
+        // removeInput can assign a UID even to an input that was never scanned.
+        const elementUIDs = indexes.elementUIDs;
+        if (!elementUIDs.length) return;
+        const removedUIDs = new Set<string>();
+        for (const entry of elementUIDs) {
+            if (removalRoot.contains(entry.node)) removedUIDs.add(entry.uid);
+        }
         if (removedUIDs.size === 0) return;
 
         // Remove detached input UIDs from forms that remain outside the swapped subtree.

@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Utils.Auth.MFA;
 using DRN.Framework.Utils.Logging;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
@@ -17,6 +19,55 @@ namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
 
 public partial class FactorManagementTests
 {
+    [Theory]
+    [DataInline]
+    public async Task Recovery_Approval_Without_Stored_Roles_Should_Leave_The_Administrator_Code_Unused(DrnTestContext context)
+    {
+        var services = await CreateFactorServicesAsync(context, CreateClock(), roleless: true);
+        using var scope = services.CreateScope();
+        var provider = scope.ServiceProvider;
+        var users = provider.GetRequiredService<UserManager<SampleUser>>();
+        users.SupportsUserRole.Should().BeFalse();
+        var (admin, _, key) = await PageTestHelper.CreateMfaUserAsync(users);
+        var controller = await CreateControllerAsync(provider, admin);
+        var identity = (ClaimsIdentity)controller.User.Identity!;
+        identity.AddClaim(new Claim(identity.RoleClaimType, UserRoles.SystemAdmin));
+        controller.User.IsInRole(UserRoles.SystemAdmin).Should().BeTrue();
+
+        var proof = CurrentCode(services, key);
+        var recovery = provider.GetRequiredService<AuthenticatorRecovery<SampleUser>>();
+        (await recovery.IssueAsync("target@example.test", proof)).Should().Be(AuthenticatorRecoveryStatus.Unavailable);
+
+        using var check = services.CreateScope();
+        var persisted = check.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var actor = (await persisted.FindByIdAsync(admin.Id))!;
+        (await persisted.VerifyTwoFactorTokenAsync(actor, persisted.Options.Tokens.AuthenticatorTokenProvider, proof)).Should().BeTrue();
+    }
+
+    [Theory]
+    [DataInline]
+    public async Task Recovery_Approval_Should_Recheck_The_Role_Without_Counting_Recovery_Codes(DrnTestContext context)
+    {
+        var services = await CreateServicesAsync(context);
+        using var scope = services.CreateScope();
+        var provider = scope.ServiceProvider;
+        var users = provider.GetRequiredService<UserManager<SampleUser>>();
+        var (actor, _, key) = await PageTestHelper.CreateMfaUserAsync(users);
+        var target = await PageTestHelper.CreateMfaUserAsync(users);
+        var controller = await CreateControllerAsync(provider, actor);
+        var identity = (ClaimsIdentity)controller.User.Identity!;
+        identity.AddClaim(new Claim(identity.RoleClaimType, UserRoles.SystemAdmin));
+        controller.User.IsInRole(UserRoles.SystemAdmin).Should().BeTrue();
+        (await users.IsInRoleAsync(actor, UserRoles.SystemAdmin)).Should().BeFalse();
+        var store = (InterruptibleStore)provider.GetRequiredService<IUserStore<SampleUser>>();
+        store.BeforeCountAsync = () => throw new InvalidOperationException("Approval must not count recovery codes.");
+
+        var proof = CurrentCode(services, key);
+        var recovery = provider.GetRequiredService<AuthenticatorRecovery<SampleUser>>();
+        (await recovery.IssueAsync(target.Credentials.EmailAddress, proof)).Should().Be(AuthenticatorRecoveryStatus.Rejected);
+        await AssertAuthenticatorProofSpentAsync(services, actor.Id, proof);
+    }
+
     [Theory]
     [DataInline(false)]
     [DataInline(true)]
@@ -64,9 +115,14 @@ public partial class FactorManagementTests
         cookies.Any(cookie => cookie.Name.Value == challenge && cookie.Value.Length == 0).Should().Be(!loseAcknowledgement);
         if (loseAcknowledgement) log.EventReason.Should().Be("verification_unavailable");
 
-        using var verify = app.Services.CreateScope();
+        await AssertAuthenticatorProofSpentAsync(app.Services, user.Id, proof);
+    }
+
+    private static async Task AssertAuthenticatorProofSpentAsync(IServiceProvider services, string userId, string proof)
+    {
+        using var verify = services.CreateScope();
         var users = verify.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
-        var account = (await users.FindByIdAsync(user.Id))!;
+        var account = (await users.FindByIdAsync(userId))!;
         account.AccessFailedCount.Should().Be(0);
         (await users.GetAuthenticationTokenAsync(account, AuthenticatorReplay.Provider, AuthenticatorReplay.Name)).Should().NotBeNullOrEmpty();
         (await users.VerifyTwoFactorTokenAsync(account, users.Options.Tokens.AuthenticatorTokenProvider, proof)).Should().BeFalse();

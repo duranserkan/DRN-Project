@@ -1,13 +1,12 @@
-using System.Data.Common;
 using DRN.Framework.EntityFramework.Context.Identity;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Auth.MFA;
+using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Sample.Domain.SampleIdentity.Users;
 using Sample.Infra.Databases.SampleIdentity;
 
@@ -160,6 +159,7 @@ public partial class FactorManagementTests
         var clock = CreateClock();
         var app = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
         {
+            PageTestHelper.AddStubEmailTransport(services);
             services.AddSingleton<TimeProvider>(clock);
             services.PostConfigure<IdentityOptions>(options =>
             {
@@ -206,45 +206,5 @@ public partial class FactorManagementTests
         clock.Advance(TimeSpan.FromSeconds(9));
         (await management.TwoFactorAuth(request)).Should().BeOfType<Ok<TwoFactorResponse>>();
         (await persisted.RedeemTwoFactorRecoveryCodeAsync(locked, saved)).Succeeded.Should().BeFalse();
-    }
-
-    private sealed class AttemptGate : DbTransactionInterceptor
-    {
-        private readonly TaskCompletionSource _committing = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private readonly TaskCompletionSource _competing = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private int _armed;
-
-        internal void Register(IServiceCollection services) =>
-            services.ConfigureDbContext<SampleIdentityContext>(options => options.AddInterceptors(this, new LockObserver(this)));
-
-        internal async Task<T[]> CompeteAsync<T>(Func<Task<T>> first, Func<Task<T>> second)
-        {
-            Interlocked.Exchange(ref _armed, 1);
-            var pending = first();
-            await _committing.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-            var results = await Task.WhenAll(pending, second()).WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
-            _competing.Task.IsCompletedSuccessfully.Should().BeTrue();
-            return results;
-        }
-
-        public override async ValueTask<InterceptionResult> TransactionCommittingAsync(DbTransaction transaction,
-            TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
-        {
-            if (Interlocked.Exchange(ref _armed, 0) == 0) return result;
-            _committing.SetResult();
-            await _competing.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
-            return result;
-        }
-
-        private sealed class LockObserver(AttemptGate gate) : DbCommandInterceptor
-        {
-            public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
-                CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
-            {
-                if (gate._committing.Task.IsCompleted && command.CommandText.Contains("FOR NO KEY UPDATE", StringComparison.Ordinal))
-                    gate._competing.TrySetResult();
-                return new(result);
-            }
-        }
     }
 }

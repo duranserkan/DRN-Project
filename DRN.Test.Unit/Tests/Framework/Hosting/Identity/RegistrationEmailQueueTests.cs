@@ -26,6 +26,99 @@ public class RegistrationEmailQueueTests
     private static readonly string[] DistinctPrefixes = ["/Gateway", "/gateway"];
     private static readonly string[] CoalescedPrefix = ["/Gateway"];
 
+    [Fact]
+    public async Task Factor_Notices_Should_Require_The_Configured_Tenant_Without_Coalescing_Changes()
+    {
+        var queue = new RegistrationEmailQueue(Options.Create(new IdentityConfirmationOptions { ResendTenantRouteParameter = "tenant" }));
+        var normalizer = Substitute.For<ILookupNormalizer>();
+        await using var provider = new ServiceCollection().AddSingleton(queue).AddSingleton(normalizer).BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = provider };
+        var log = Substitute.For<IScopedLog>();
+        http.Features.Set(log);
+        var capacity = queue.Requests.AvailableSlots;
+        void Notify() => RegistrationEmailQueue.NotifyFactorChange<IdentityUser>(http, "42", "owner@example.test", "Authenticator enabled");
+
+        Notify();
+        http.Request.RouteValues["tenant"] = " ";
+        Notify();
+        log.Received(2).Add("IdentityMailSuppressionReason", "MissingTenant");
+        queue.Requests.AvailableSlots.Should().Be(capacity);
+        http.Request.RouteValues["tenant"] = "one";
+        Notify();
+        Notify();
+        queue.Requests.AvailableSlots.Should().Be(capacity - 2);
+        normalizer.DidNotReceive().NormalizeEmail(Arg.Any<string>());
+    }
+
+    [Fact]
+    public async Task Recovery_Notices_Should_Ignore_Ordinary_Opt_In_And_Contain_Address_Lookup_Failures()
+    {
+        const string email = "owner@example.test";
+        var user = new IdentityUser { Id = "account-42", Email = email };
+        using var users = CreateSetupUsers(user);
+        users.SupportsUserEmail.Returns(true);
+        users.GetEmailAsync(user).Returns(Task.FromException<string?>(new InvalidOperationException(email)), Task.FromResult<string?>(email));
+        var services = new ServiceCollection();
+        IdentityEmailDelivery.RegisterResendQueue(services);
+        await using var provider = services.BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = provider };
+        var log = Substitute.For<IScopedLog>();
+        http.Features.Set(log);
+        var requests = provider.GetRequiredService<RegistrationEmailQueue>().Requests;
+        var capacity = requests.AvailableSlots;
+        Task NotifyAsync() => RegistrationEmailQueue.NotifyFactorChangeAsync(http, users, user, "Authenticator replaced", recoveryUserId: user.Id);
+
+        await NotifyAsync();
+        log.Received(1).Add("IdentityMailFailure", "FactorNoticeLookupFailed");
+        requests.AvailableSlots.Should().Be(capacity);
+        await NotifyAsync();
+        requests.AvailableSlots.Should().Be(capacity - 1);
+        await users.DidNotReceive().GetUserIdAsync(user);
+    }
+
+    [Fact]
+    public async Task Factor_Notices_Should_Require_Confirmation_And_Keep_The_Origin_On_Transport_Failure()
+    {
+        const string email = "owner@example.test";
+        const string subject = "Authenticator enabled";
+        var user = new IdentityUser { Id = "account-42", Email = email };
+        using var users = CreateSetupUsers(user);
+        users.SupportsUserEmail.Returns(true);
+        users.GetUserIdAsync(user).Returns(user.Id);
+        users.IsEmailConfirmedAsync(user).Returns(false, true);
+        using var settings = SettingsProvider.Development();
+        var services = new ServiceCollection();
+        IdentityEmailDelivery.RegisterResendQueue(services);
+        services.Configure<DrnIdentityOptions>(options => options.NotifyFactorChanges = true);
+        services.AddScoped<IScopedLog>(_ => new ScopedLog(settings));
+        var logger = new RecordingLogger<RegistrationEmailWorker>(LogLevel.Warning);
+        AddWorkerLogger(services, logger);
+        var transport = Substitute.For<IEmailSender>();
+        transport.SendEmailAsync(email, subject, Arg.Any<string>()).Returns(_ => Task.FromException(new InvalidOperationException(email)));
+        services.AddSingleton(transport);
+        await using var provider = services.BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = provider };
+        var origin = new ScopedLog(settings);
+        http.Features.Set<IScopedLog>(origin);
+        var requests = provider.GetRequiredService<RegistrationEmailQueue>().Requests;
+        var capacity = requests.AvailableSlots;
+        await RegistrationEmailQueue.NotifyFactorChangeAsync(http, users, user, subject);
+        requests.AvailableSlots.Should().Be(capacity);
+        await RegistrationEmailQueue.NotifyFactorChangeAsync(http, users, user, subject);
+        requests.AvailableSlots.Should().Be(capacity - 1);
+        http.RequestAborted = new CancellationToken(canceled: true);
+        await IdentityUnitTestSupport.RunMailWorkerAsync(provider);
+        RegistrationEmailQueue.NotifyFactorChange<IdentityUser>(http, user.Id, email, subject);
+        origin.GetLogs()["IdentityMailFailure"].Should().Be("FactorNoticeQueueUnavailable");
+
+        await transport.Received(1).SendEmailAsync(email, subject, Arg.Any<string>());
+        var message = logger.Messages.Should().ContainSingle().Which;
+        message.Should().Contain("Two-factor security notice delivery failed during Send.").And.NotContain(email);
+        var fields = JsonSerializer.Deserialize<JsonElement>(message);
+        fields.GetProperty("ChangeUserId").GetString().Should().Be(user.Id);
+        fields.GetProperty("OriginCorrelationId").GetString().Should().Be(origin.CorrelationId);
+    }
+
     [Theory]
     [DataInlineUnit("account-42")]
     [DataInlineUnit("184297")]

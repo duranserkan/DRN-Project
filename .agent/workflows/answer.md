@@ -19,9 +19,11 @@ Apply the shared CAD roles as Technical Product Owner. Use ROI, TRIZ, and Priori
 
 Apply shared supersession rules before processing. Read the artifact fully, including raw input, enrichment, lineage, Q&A, and implementation evidence. Record its exact path as DEVELOP `source`.
 
+For interrupted edits resume the owning review before selection. Process new input before Section 5. Return changed clarified requirements to `/clarify`. Invalidate obsolete approvals and treat dependents as stale.
+
 ### Mutation And Approval Gate
 
-For each logical CLARIFY mutation:
+For unchanged content verify review and bind missing approval under step 4. Lifecycle fields follow transition gates. For each batch of CLARIFY content edits:
 
 1. Validate explicit authorization or a complete current workflow-tolerated envelope for the artifact, scope, and risk. Apply [CAD scoped authorization](./_shared/status-lifecycle.md#cad-scoped-authorization) to existing user permission.
 2. Before editing, invalidate the envelope. Set `needs_review: true` and `approval_required: true`. Record reason/time and preserve the superseded record outside the subject. Set `blocked_on_user: true` only when a user decision is needed.
@@ -34,7 +36,7 @@ An unchanged `clarified` artifact with a current envelope may proceed directly t
 
 ## 3. Enrich And Decide
 
-Research only gaps, conflicts, or stale evidence. Default budget is 20%. Stale/current/security-sensitive correctness gaps may reach 40%. Beyond that, obtain approval or record `not searched`.
+Use the shared research budget only for gaps, conflicts or stale evidence.
 
 Append sourced findings to the matching `## Enrichment Context` subsection. Refresh scope, Security/Privacy, compliance, performance, prior deviations, lifecycle implications, and assumptions.
 
@@ -70,6 +72,8 @@ On pass, set `status: clarified`, `clarified: <ISO 8601>`, and `blocked_on_user:
 
 Transform the clarified artifact into a collision-safe `.agent/temp/DEVELOP-<name>.md`:
 
+- Reuse a current matching handoff unchanged. Ask on ambiguity. Choose free handoff and walkthrough pairs for creation.
+- Review the full candidate at the chosen path before publishing `ready-to-develop`. Reuse that review below only after verifying the persisted match.
 - Create the canonical path when absent.
 - For the same CLARIFY lineage, update only `ready-to-develop`. Set `needs_review: true` and invalidate approval first.
 - Preserve another lineage or any handoff at/after `implementing`. Use the first free `-iteration-N` suffix.

@@ -4,7 +4,7 @@ namespace DRN.Framework.Utils.Auth.MFA;
 
 internal static class AuthenticatorReplay
 {
-    internal const string Provider = "DRN.Identity";
+    internal const string Provider = IdentityFactorTokens.Provider;
     internal const string Name = "AuthenticatorSteps";
     private const int Drift = 2;
     private const int Width = 2 * Drift + 1;

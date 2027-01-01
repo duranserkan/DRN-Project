@@ -5,11 +5,9 @@ using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Hosting.RateLimiting;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Auth.MFA;
-using Flurl;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -114,25 +112,10 @@ public abstract class EnableAuthenticatorPageModel<TUser>(SignInManager<TUser> s
         if (!result.Succeeded || unformattedKey == null)
             return StatusCode(StatusCodes.Status503ServiceUnavailable);
 
-        var accountLabel = userManager.SupportsUserEmail ? await userManager.GetEmailAsync(user) : null;
-        if (string.IsNullOrEmpty(accountLabel))
-            accountLabel = await userManager.GetUserNameAsync(user) ?? await userManager.GetUserIdAsync(user);
-
         SharedKey = FormatKey(unformattedKey.ToLowerInvariant());
-        AuthenticatorUri = GenerateQrCodeUri(accountLabel, unformattedKey.ToUpperInvariant());
+        AuthenticatorUri = await IdentityAuthenticatorSetup.GenerateQrCodeUriAsync(HttpContext, userManager, user, unformattedKey);
 
         return Page();
-    }
-
-    private string GenerateQrCodeUri(string accountLabel, string secret)
-    {
-        var services = HttpContext.RequestServices;
-        var issuer = services.GetService<IAppSettings>()?.ApplicationName ?? services.GetRequiredService<IHostEnvironment>().ApplicationName;
-        return IdentityAuthenticatorSetup.TotpBaseUri
-            .AppendPathSegment($"{issuer}:{accountLabel}")
-            .SetQueryParam("secret", secret)
-            .SetQueryParam("issuer", issuer)
-            .SetQueryParam("digits", TotpUtils.DefaultDigits);
     }
 
     private static string FormatKey(string unformattedKey)

@@ -125,7 +125,11 @@ internal static partial class PageTestHelper
             FromAddress = "noreply@example.test", Host = "smtp.example.test", Port = 587
         });
         services.AddSingleton(sender ?? Substitute.For<IEmailSender<SampleUser>>());
+        AddStubEmailTransport(services);
     }
+
+    internal static void AddStubEmailTransport(IServiceCollection services) =>
+        services.AddSingleton(Substitute.For<Microsoft.AspNetCore.Identity.UI.Services.IEmailSender>());
 
     internal static Task<string> CaptureConfirmationLink(IEmailSender<SampleUser> sender, string email)
     {

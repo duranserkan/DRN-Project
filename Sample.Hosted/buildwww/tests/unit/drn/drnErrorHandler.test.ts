@@ -1,7 +1,8 @@
 import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
-import { installBrowserGlobals } from './unit/browserGlobals.ts';
-import { createNotificationStore } from '../app/ts/drn/drnNotifications.ts';
+import { installBrowserGlobals } from '../browserGlobals.ts';
+import { createNotificationStore } from '../../../app/ts/drn/drnNotifications.ts';
+import { memoryStorage } from './storage.ts';
 
 function parseReport(json: string) {
     const report: unknown = JSON.parse(json);
@@ -96,7 +97,7 @@ async function fixture() {
     });
     // The module owns the report window and deduplication cache for one page lifetime.
     vi.resetModules();
-    const { default: handler } = await import('../app/ts/drn/drnErrorHandler.ts');
+    const { default: handler } = await import('../../../app/ts/drn/drnErrorHandler.ts');
     handler.install();
     const nextWindow = () => {
         timestamp += 60001;
@@ -380,12 +381,7 @@ test('action and global diagnostics redact URL secrets and report truncation', a
 test('persisted diagnostic history reloads with URL secrets removed', async () => {
     const { handler, window, listeners } = await fixture();
     window.location.href = 'https://sample.test/action?token=url-probe#access_token=fragment-probe';
-    const cache = new Map<string, string>();
-    const storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = {
-        getItem: (key) => cache.get(key) ?? null,
-        setItem: (key, value) => cache.set(key, value),
-        removeItem: (key) => cache.delete(key),
-    };
+    const { cache, storage } = memoryStorage();
     const settings = { locks: null, storage: () => storage };
     const store = createNotificationStore(settings);
     store.configure({ app: '/app/', owner: 'account-a' });

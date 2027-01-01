@@ -252,6 +252,7 @@ public partial class LoginPageTests
     [DataInline]
     public async Task Recovery_Page_Should_Display_Codes_Only_After_Valid_Proof(DrnTestContext context)
     {
+        PageTestHelper.AddStubEmailTransport(context.ServiceCollection);
         var cancellationToken = TestContext.Current.CancellationToken;
         var application = await context.ApplicationContext.CreateApplicationAndBindDependenciesAsync<SampleProgram>();
         using var client = application.CreateClient(new() { AllowAutoRedirect = false, BaseAddress = new Uri("https://localhost") });

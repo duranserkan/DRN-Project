@@ -1,5 +1,8 @@
 using System.ComponentModel.DataAnnotations;
+using DRN.Framework.Hosting.Validation;
+using DRN.Framework.Utils.Validators;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Sample.Application.Services.SampleIdentity;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 using ValidationException = DRN.Framework.SharedKernel.ValidationException;
@@ -8,15 +11,18 @@ namespace Sample.Hosted.Pages.User.Profile;
 
 [Authorize]
 [RequestSizeLimit(RequestSizeLimit)]
+// Limit buffering before model binding to the file and antiforgery token.
+[RequestFormLimits(ValueCountLimit = 2, MultipartBodyLengthLimit = RequestSizeLimit)]
+[ProfilePictureFormDeadline]
 public class ProfilePictureModel(
     IProfilePictureService service,
     UserManager<SampleUser> userManager,
     SignInManager<SampleUser> signInManager) : PageModel
 {
-    private const long MaxFileSize = 100 * 1024; // 100KB size limit
-    private const long RequestSizeLimit = MaxFileSize + 10 * 1024;
+    private const long RequestSizeLimit = ProfilePicturePolicy.MaxFileSize + 10 * 1024;
 
-    [BindProperty] public ProfilePictureInput Input { get; set; } = new();
+    [BindProperty(Name = nameof(Input))]
+    public ProfilePictureInput Input { get; set; } = new();
 
     public void OnGet()
     {
@@ -25,26 +31,44 @@ public class ProfilePictureModel(
 
     public async Task<IActionResult> OnPostAsync()
     {
-        if (!ModelState.IsValid || Input.ProfilePicture == null) 
+        if (!ModelState.IsValid || Input.ProfilePicture == null)
             return Page();
-        if (Input.ProfilePicture.Length > MaxFileSize)
-        {
-            ModelState.AddModelError($"{nameof(Input)}.{nameof(Input.ProfilePicture)}", "The uploaded file is too large. Maximum allowed size is 100KB.");
-            return Page();
-        }
 
         var user = await userManager.GetUserAsync(User);
         if (user == null)
             ScopeContext.Problem.NotFound("User not found");
 
-        await using var stream = Input.ProfilePicture.OpenReadStream();
+        ImageUploadStatus status;
         try
         {
-            await service.CreateProfilePictureAsync(user, stream, MaxFileSize);
+            await using var stream = Input.ProfilePicture.OpenReadStream();
+            status = await service.CreateProfilePictureAsync(user, stream, HttpContext.RequestAborted);
         }
         catch (ValidationException)
         {
-            ModelState.AddModelError($"{nameof(Input)}.{nameof(Input.ProfilePicture)}", "Please upload a valid JPEG image no larger than 100KB.");
+            ModelState.AddModelError(string.Empty, "We couldn't save your profile picture. Please try again.");
+            return Page();
+        }
+
+        if (status == ImageUploadStatus.ProcessingFailed)
+        {
+            ScopeContext.Log?.AddWarning("Profile picture processing failed.");
+            ModelState.AddModelError(string.Empty, "We couldn't process your profile picture. Please try again.");
+            return Page();
+        }
+
+        if (status != ImageUploadStatus.Success)
+        {
+            var message = status switch
+            {
+                ImageUploadStatus.TooLarge =>
+                    $"Choose a smaller picture. The saved image must fit within {ProfilePicturePolicy.MaxFileSize / 1024} KiB.",
+                ImageUploadStatus.DimensionsExceeded =>
+                    $"Resize to at most {ProfilePicturePolicy.MaxDimension} pixels per side. For a large PNG, try 8 bits per channel.",
+                ImageUploadStatus.UnsupportedPng => "Export a still PNG without metadata or choose a JPEG.",
+                _ => "Choose a valid JPEG or PNG image."
+            };
+            ModelState.AddModelError($"{nameof(Input)}.{nameof(Input.ProfilePicture)}", message);
             return Page();
         }
 
@@ -57,13 +81,42 @@ public class ProfilePictureModel(
     }
 }
 
+[AttributeUsage(AttributeTargets.Class)]
+internal sealed class ProfilePictureFormDeadlineAttribute : Attribute, IAsyncAuthorizationFilter, IOrderedFilter
+{
+    // Apply the size and form limits (900) before the first read. Antiforgery (1000) reuses the parsed form.
+    public int Order => 950;
+
+    public async Task OnAuthorizationAsync(AuthorizationFilterContext context)
+    {
+        var request = context.HttpContext.Request;
+        if (!HttpMethods.IsPost(request.Method) || !request.HasFormContentType)
+            return;
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(context.HttpContext.RequestAborted);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        try
+        {
+            await request.ReadFormAsync(deadline.Token);
+        }
+        catch (Exception exception) when (deadline.IsCancellationRequested &&
+                                          exception is OperationCanceledException or IOException)
+        {
+            // FormFeature normally aborts the connection on cancellation.
+            context.Result = new StatusCodeResult(StatusCodes.Status408RequestTimeout);
+        }
+        catch (Exception exception) when (exception is InvalidDataException or IOException)
+        {
+            context.Result = new BadRequestResult();
+        }
+    }
+}
+
 public class ProfilePictureInput
 {
-    [Required]
+    [Required(ErrorMessage = "Choose a profile picture.")]
+    [FileUpload(ProfilePicturePolicy.MaxFileSize, ".jpg", ".jpeg", ".png")]
     [Display(Name = "Profile Picture")]
     [DataType(DataType.Upload)]
     public IFormFile? ProfilePicture { get; init; }
-
-    [FileExtensions(Extensions = "jpg, jpeg", ErrorMessage = "Please upload a valid image file (jpg or jpeg).")]
-    public string? FileName => ProfilePicture?.FileName;
 }

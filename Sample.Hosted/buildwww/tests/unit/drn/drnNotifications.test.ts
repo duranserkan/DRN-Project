@@ -1,7 +1,9 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { createNotificationStore } from '../app/ts/drn/drnNotifications.ts';
-import { filterNotifications, groupNotifications } from '../app/ts/drn/drnNotificationPanel.ts';
+import { createNotificationStore } from '../../../app/ts/drn/drnNotifications.ts';
+import { filterNotifications, groupNotifications } from '../../../app/ts/drn/drnNotificationPanel.ts';
+import { installBrowserGlobals } from '../browserGlobals.ts';
+import { blockLocalStorage, memoryStorage } from './storage.ts';
 
 type StoreOptions = NonNullable<Parameters<typeof createNotificationStore>[0]>;
 
@@ -17,14 +19,9 @@ function fixture(
         locks?: { request(name: string, callback: () => void): Promise<void> } | null;
     } = {},
 ) {
-    const cache = new Map<string, string>();
+    const { cache, storage } = memoryStorage();
     let timestamp = 100_000_000;
     let sequence = 0;
-    const storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = {
-        getItem: (key) => cache.get(key) ?? null,
-        setItem: (key, value) => cache.set(key, value),
-        removeItem: (key) => cache.delete(key),
-    };
     const settings = {
         storage: () => storage,
         now: () => timestamp,
@@ -135,38 +132,31 @@ test('client error references survive storage and are searchable without using r
 });
 
 test('default IDs preserve publishing, persistence and individual dismissal without randomUUID', () => {
-    const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
     let sequence = 0;
-    Object.defineProperty(globalThis, 'crypto', {
-        configurable: true,
-        value: {
+    installBrowserGlobals({
+        crypto: {
             getRandomValues(bytes: Uint8Array) {
                 bytes.fill(++sequence);
                 return bytes;
             },
         },
     });
-    try {
-        const { store, settings, advance } = fixture({ newId: undefined });
-        const first = store.publish({ type: 'error', message: 'Save failed' });
-        assert.ok(first);
-        advance(1);
-        const second = store.publish({ type: 'success', message: 'Save completed' });
-        assert.ok(second);
-        assert.equal(typeof first.id, 'string');
-        assert.ok(first.id.length > 0 && first.id.length <= 100);
-        assert.notEqual(first.id, second.id);
-        assert.deepEqual(store.list(), [second, first]);
+    const { store, settings, advance } = fixture({ newId: undefined });
+    const first = store.publish({ type: 'error', message: 'Save failed' });
+    assert.ok(first);
+    advance(1);
+    const second = store.publish({ type: 'success', message: 'Save completed' });
+    assert.ok(second);
+    assert.equal(typeof first.id, 'string');
+    assert.ok(first.id.length > 0 && first.id.length <= 100);
+    assert.notEqual(first.id, second.id);
+    assert.deepEqual(store.list(), [second, first]);
 
-        const restored = createNotificationStore(settings);
-        restored.configure({ app: '/app/', owner: 'account-a' });
-        assert.deepEqual(restored.list(), [second, first]);
-        assert.deepEqual(restored.dismiss([first.id]), [first]);
-        assert.deepEqual(restored.list(), [second]);
-    } finally {
-        if (originalCrypto) Object.defineProperty(globalThis, 'crypto', originalCrypto);
-        else Reflect.deleteProperty(globalThis, 'crypto');
-    }
+    const restored = createNotificationStore(settings);
+    restored.configure({ app: '/app/', owner: 'account-a' });
+    assert.deepEqual(restored.list(), [second, first]);
+    assert.deepEqual(restored.dismiss([first.id]), [first]);
+    assert.deepEqual(restored.list(), [second]);
 });
 
 // Hold every exclusive callback until both simulated tabs have made their local mutations.
@@ -480,36 +470,21 @@ test('a failed shared write preserves both saved history and local feedback', as
 });
 
 test('without Web Locks the default store uses tab-local storage only', () => {
-    const originalSession = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
-    const originalLocal = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
     const { storage, cache, settings } = fixture();
-    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: storage });
-    Object.defineProperty(globalThis, 'localStorage', {
-        configurable: true,
-        get() {
-            return assert.fail('Unlocked shared storage must not be used');
-        },
-    });
-    try {
-        const store = createNotificationStore({ now: settings.now, newId: settings.newId, locks: null });
-        store.configure({ app: '/app/', owner: 'account-a' });
-        const entry = store.publish({ message: 'Tab-local fallback' });
-        assert.ok(entry);
-        assert.deepEqual(savedEntries(cache.get('drn.notifications.v1:/app/')), [entry]);
-    } finally {
-        if (originalSession) Object.defineProperty(globalThis, 'sessionStorage', originalSession);
-        else Reflect.deleteProperty(globalThis, 'sessionStorage');
-        if (originalLocal) Object.defineProperty(globalThis, 'localStorage', originalLocal);
-        else Reflect.deleteProperty(globalThis, 'localStorage');
-    }
+    installBrowserGlobals({ sessionStorage: storage });
+    const blocked = blockLocalStorage();
+    const store = createNotificationStore({ now: settings.now, newId: settings.newId, locks: null });
+    store.configure({ app: '/app/', owner: 'account-a' });
+    const entry = store.publish({ message: 'Tab-local fallback' });
+    assert.ok(entry);
+    assert.deepEqual(savedEntries(cache.get('drn.notifications.v1:/app/')), [entry]);
+    assert.equal(blocked.mock.calls.length, 0, 'Unlocked shared storage must not be used');
 });
 
 test('default IDs retain native randomUUID when it is available', () => {
-    const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
     const id = '8cdb9d4f-7a85-4399-988f-15ae79bc3ed8';
-    Object.defineProperty(globalThis, 'crypto', {
-        configurable: true,
-        value: {
+    installBrowserGlobals({
+        crypto: {
             randomUUID() {
                 assert.equal(this, globalThis.crypto);
                 return id;
@@ -519,16 +494,11 @@ test('default IDs retain native randomUUID when it is available', () => {
             },
         },
     });
-    try {
-        const { store } = fixture({ newId: undefined });
-        const entry = store.publish({ message: 'Ready' });
-        assert.ok(entry);
-        assert.equal(entry.id, id);
-        assert.deepEqual(store.list(), [entry]);
-    } finally {
-        if (originalCrypto) Object.defineProperty(globalThis, 'crypto', originalCrypto);
-        else Reflect.deleteProperty(globalThis, 'crypto');
-    }
+    const { store } = fixture({ newId: undefined });
+    const entry = store.publish({ message: 'Ready' });
+    assert.ok(entry);
+    assert.equal(entry.id, id);
+    assert.deepEqual(store.list(), [entry]);
 });
 
 test('reload and undo preserve seen history, exclude memory-only entries and isolate account/application boundaries', () => {

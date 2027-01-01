@@ -51,18 +51,17 @@ public class MfaExemptionOptions
 /// Phase 1:
 /// - ADDRESSED MFA-04 renewal: preserve original account-bound auth_time in cookies and bearer refresh.
 /// - ADDRESSED MFA-06 result-handler auditing: correlated challenge, forbid and effective exemption events.
-/// - MFA-01: Fresh authenticator proof and single-use verification implemented. Runtime acceptance pending.
+/// - MFA-01: IdentityPageLockoutTests covers rollback, replay and lockout across Sample browser and API clients.
+///   Run the backend and hosted browser checks before release. Verify Nexus after its Identity sync.
 /// Phase 2:
 /// - ADDRESSED MFA-02: revocation contract documented with controlled-clock coverage in MfaRevocationTests.
+/// - ADDRESSED MFA-03: AuthenticatorRecovery requires administrator proof, a limited single-use grant
+///   and a verified replacement. Saved recovery codes remain sign-in only.
 /// - ADDRESSED MFA-04 assurance: opt-in MfaPrincipal.IsRecent/IsPhishingResistant; existing Mfa policy unchanged.
 /// - MFA-06: HostingLogEvents (7404-7408) and ScopeEvent helpers support identity audits.
 ///   Sign-in, lockout, factor, recovery and revocation operations emit audits only where they call the hooks.
 ///   IdentityScopedLoggerProvider captures manager event metadata separately.
 /// Remaining work:
-/// - TODO(MFA-01): Verify replay, lockout, persistence failures and client behavior across both hosts before release.
-/// - TODO(MFA-03): Add audited administrative recovery with attempt limits and single-use credentials.
-///   Prioritize replacing a lost authenticator. Saved codes grant sign-in only.
-///   Send out-of-band notifications for factor changes.
 /// - TODO(MFA-05): Passkey enrollment/authentication, verified user verification and downgrade-resistant recovery (hook into HostingLogEvents).
 /// - TODO(MFA-07): Provider-specific trusted OIDC mappings, evidence issuance and interoperability tests.
 /// </remarks>

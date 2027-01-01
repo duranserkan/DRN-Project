@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text.Json;
 using DRN.Framework.SharedKernel.Attributes;
 
@@ -52,6 +53,7 @@ public sealed record ApplicationDependencyGroup(string Kind, IReadOnlyList<Appli
 public sealed record ApplicationDependencySummary(bool IsAvailable, IReadOnlyList<ApplicationDependency> Libraries)
 {
     internal const int MaxManifestBytes = 4 * 1024 * 1024;
+    private static readonly SearchValues<char> InvalidPartCharacters = SearchValues.Create("/\\:\0\r\n");
     private static readonly ApplicationDependencySummary Unavailable = new(false, []);
 
     public IReadOnlyList<ApplicationDependencyGroup> LibraryGroups { get; } = ApplicationDependencyGroup.GroupLibraries(Libraries);
@@ -162,5 +164,5 @@ public sealed record ApplicationDependencySummary(bool IsAvailable, IReadOnlyLis
     }
 
     private static bool IsValidPart(string value) =>
-        !string.IsNullOrWhiteSpace(value) && !value.AsSpan().ContainsAny("/\\:\0\r\n");
+        !string.IsNullOrWhiteSpace(value) && !value.AsSpan().ContainsAny(InvalidPartCharacters);
 }

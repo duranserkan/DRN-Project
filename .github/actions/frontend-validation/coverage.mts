@@ -26,7 +26,7 @@ export function coverageReportPath(report: string) {
     return target;
 }
 
-export function coverageSummary(lcov: string, requiredSources: readonly string[] = []) {
+export function coverageSummary(lcov: string, requiredSources: readonly string[] = [], title = 'Frontend unit coverage') {
     const files = new Map<string, Map<string, boolean>>();
     let source = '';
     for (const line of lcov.split(/\r?\n/)) {
@@ -58,7 +58,7 @@ export function coverageSummary(lcov: string, requiredSources: readonly string[]
         extensions.set(ext, counts);
     }
     return [
-        '### Frontend unit coverage',
+        `### ${title}`,
         '',
         '| Scope | Covered lines | Total lines | Coverage |',
         '| --- | ---: | ---: | ---: |',

@@ -1,15 +1,9 @@
-let globalPortalContainer: HTMLElement | null = null;
-
 export function getGlobalPortalContainer(
     sharedSheet: CSSStyleSheet | null,
     fallbackStyles: string,
     nonce: string,
 ): HTMLElement {
-    // Re-verify that container is still connected to the active DOM (HTMX body swap guard)
-    if (globalPortalContainer?.isConnected) {
-        return globalPortalContainer;
-    }
-
+    // Let the document own the host so a body swap can release the entire previous shadow tree.
     let host = document.getElementById('drn-global-portals');
     if (!host?.isConnected) {
         host = document.createElement('div');
@@ -46,6 +40,5 @@ export function getGlobalPortalContainer(
         shadow.appendChild(container);
     }
 
-    globalPortalContainer = container;
-    return globalPortalContainer;
+    return container;
 }

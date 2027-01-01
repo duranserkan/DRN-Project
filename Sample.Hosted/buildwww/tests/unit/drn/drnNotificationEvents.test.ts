@@ -1,8 +1,10 @@
-import { onTestFinished, test, vi } from 'vitest';
+import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
-import { importStatusMessages, installNotificationEvents } from '../app/ts/drn/drnNotificationEvents.ts';
-import { createNotificationStore } from '../app/ts/drn/drnNotifications.ts';
-import problem from '../app/ts/drn/drnProblem.ts';
+import { importStatusMessages, installNotificationEvents } from '../../../app/ts/drn/drnNotificationEvents.ts';
+import { createNotificationStore } from '../../../app/ts/drn/drnNotifications.ts';
+import problem from '../../../app/ts/drn/drnProblem.ts';
+import { installBrowserGlobals } from '../browserGlobals.ts';
+import { memoryStorage } from './storage.ts';
 
 function statusElement(id: string, message: string, persist = true) {
     return {
@@ -71,20 +73,13 @@ function fixture({
         Problem: { ...problem, show: vi.fn<typeof problem.show>(), clear: vi.fn(), clearAll: vi.fn() },
         Toast: { show: vi.fn<IDRN['Toast']['show']>(), cleanup: vi.fn() },
     };
-    for (const [name, value] of Object.entries({
+    installBrowserGlobals({
         document,
         window,
         DRN,
         BroadcastChannel: Channel,
         location: new URL('https://sample.test/app/'),
-    })) {
-        const original = Object.getOwnPropertyDescriptor(globalThis, name);
-        Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
-        onTestFinished(() => {
-            if (original) Object.defineProperty(globalThis, name, original);
-            else Reflect.deleteProperty(globalThis, name);
-        });
-    }
+    });
     function emit(name: string, detail: unknown = {}) {
         const event = new CustomEvent(name, { cancelable: true, detail });
         document.dispatchEvent(event);
@@ -364,15 +359,11 @@ test('request context retains the operation path without sensitive query paramet
 });
 
 test('status import survives stored history and does not resurrect dismissed messages or merge later actions', () => {
-    const cache = new Map<string, string>();
+    const { storage } = memoryStorage();
     let sequence = 0;
     const options = {
         locks: null,
-        storage: () => ({
-            getItem: (key: string) => cache.get(key) ?? null,
-            setItem: (key: string, value: string) => cache.set(key, value),
-            removeItem: (key: string) => cache.delete(key),
-        }),
+        storage: () => storage,
         now: () => 100_000_000,
         newId: () => `status-${++sequence}`,
     };

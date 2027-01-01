@@ -24,6 +24,7 @@ public static class DrnIdentityRegistration
             services.Configure(configure);
 
         IdentityEmailDelivery.RegisterFallback<TUser>(services);
+        services.TryAddScoped<AuthenticatorRecovery<TUser>>();
         var identity = services.AddDrnIdentityApiEndpoints<TUser, TSignInManager>(DrnIdentityDefaults.ApplyDefaults);
         services.AddOptions<IdentityOptions>()
             .Validate(options => options.Stores.SchemaVersion >= IdentitySchemaVersions.Version3,

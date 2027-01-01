@@ -1,12 +1,15 @@
+using System.ComponentModel.DataAnnotations;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Identity.Services;
 using DRN.Framework.Utils.Auth;
 using DRN.Framework.Utils.Scope;
+using DRN.Framework.Utils.Validators;
 using static DRN.Framework.Testing.Providers.IdentityManagerSubstitutes;
 using static DRN.Test.Unit.Tests.Sample.Identity.SampleIdentityTestSupport;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Sample.Application.Services.SampleIdentity;
 using Sample.Domain.SampleIdentity.Users;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
@@ -41,53 +44,91 @@ public class RazorValidationTests
         await edit.Should().ThrowExactlyAsync<NotFoundException>().WithMessage("User not found");
         await upload.Should().ThrowExactlyAsync<NotFoundException>().WithMessage("User not found");
         ScopeContext.Problem.Detail.Should().Be("Profile unavailable.");
-        await pictures.DidNotReceive().CreateProfilePictureAsync(Arg.Any<SampleUser>(), Arg.Any<Stream>(), Arg.Any<long>());
+        await pictures.DidNotReceive().CreateProfilePictureAsync(Arg.Any<SampleUser>(), Arg.Any<Stream>(), Arg.Any<CancellationToken>());
     }
 
-    [Fact]
-    public async Task Oversized_Picture_Should_Report_The_Bound_Field_Without_Saving()
+    [Theory]
+    [DataInlineUnit(null, 0, false)]
+    [DataInlineUnit("", 1, false)]
+    [DataInlineUnit("portrait", 1, false)]
+    [DataInlineUnit("portrait.jpg.exe", 1, false)]
+    [DataInlineUnit("portrait.gif", 1, false)]
+    [DataInlineUnit("portrait.png", 1, true)]
+    [DataInlineUnit("portrait.jpg", 0, false)]
+    [DataInlineUnit("portrait.jpg", 1, true)]
+    [DataInlineUnit("portrait.JPEG", 100 * 1024, true)]
+    [DataInlineUnit("portrait.JPEG", 100 * 1024 + 1, false)]
+    public async Task Profile_Picture_Annotations_Should_Validate_The_File_Field_Without_Reading_Content(
+        string? fileName, int length, bool expectedValid)
     {
-        var service = Substitute.For<IProfilePictureService>();
-        var upload = Substitute.For<IFormFile>();
-        upload.Length.Returns(100 * 1024 + 1);
-        var page = new ProfilePictureModel(service, null!, null!)
+        IFormFile? upload = null;
+        if (fileName != null)
         {
-            Input = new ProfilePictureInput { ProfilePicture = upload },
-            PageContext = new PageContext { HttpContext = new DefaultHttpContext() }
-        };
+            upload = Substitute.For<IFormFile>();
+            upload.FileName.Returns(fileName);
+            upload.Length.Returns(length);
+        }
 
-        (await page.OnPostAsync()).Should().BeOfType<PageResult>();
+        var input = new ProfilePictureInput { ProfilePicture = upload };
+        List<ValidationResult> errors = [];
+        var valid = Validator.TryValidateObject(input, new ValidationContext(input), errors, validateAllProperties: true);
 
-        page.ModelState.Keys.Should().Equal("Input.ProfilePicture");
-        page.ModelState["Input.ProfilePicture"]!.Errors.Should().ContainSingle()
-            .Which.ErrorMessage.Should().Be("The uploaded file is too large. Maximum allowed size is 100KB.");
-        await service.DidNotReceive().CreateProfilePictureAsync(Arg.Any<SampleUser>(), Arg.Any<Stream>(), Arg.Any<long>());
+        valid.Should().Be(expectedValid);
+        if (expectedValid)
+            errors.Should().BeEmpty();
+        else
+            errors.Should().ContainSingle().Which.MemberNames.Should().Equal(nameof(ProfilePictureInput.ProfilePicture));
+
+        if (upload == null) return;
+        upload.DidNotReceive().OpenReadStream();
+        upload.DidNotReceive().CopyTo(Arg.Any<Stream>());
+        await upload.DidNotReceive().CopyToAsync(Arg.Any<Stream>(), Arg.Any<CancellationToken>());
     }
 
-    [Fact]
-    public async Task Rejected_Picture_Should_Show_Safe_Field_Guidance_Without_Refreshing_SignIn()
+    [Theory]
+    [DataInlineUnit(ImageUploadStatus.Success, null)]
+    [DataInlineUnit(ImageUploadStatus.InvalidImage, "Choose a valid JPEG or PNG image.")]
+    [DataInlineUnit(ImageUploadStatus.TooLarge, "Choose a smaller picture. The saved image must fit within 100 KiB.")]
+    [DataInlineUnit(ImageUploadStatus.DimensionsExceeded, "Resize to at most 2048 pixels per side. For a large PNG, try 8 bits per channel.")]
+    [DataInlineUnit(ImageUploadStatus.UnsupportedPng, "Export a still PNG without metadata or choose a JPEG.")]
+    [DataInlineUnit(ImageUploadStatus.ProcessingFailed, "We couldn't process your profile picture. Please try again.")]
+    [DataInlineUnit(null, "We couldn't save your profile picture. Please try again.")]
+    public async Task Profile_Picture_Should_Report_Upload_Errors_And_Refresh_SignIn_Only_After_Saving(
+        ImageUploadStatus? status, string? expectedError)
     {
         using var users = CreateUserManager<SampleUser>();
         var signIn = CreateSignInManager(users);
         var user = new SampleUser { Id = "user" };
         users.GetUserAsync(Arg.Any<ClaimsPrincipal>()).Returns(user);
+        var http = new DefaultHttpContext { RequestAborted = TestContext.Current.CancellationToken };
         var service = Substitute.For<IProfilePictureService>();
-        service.CreateProfilePictureAsync(user, Arg.Any<Stream>(), 100 * 1024)
-            .Returns(Task.FromException(ExceptionFor.Validation("private-storage-diagnostic")));
+        service.CreateProfilePictureAsync(user, Arg.Any<Stream>(), http.RequestAborted)
+            .Returns(status.HasValue
+                ? Task.FromResult(status.Value)
+                : Task.FromException<ImageUploadStatus>(ExceptionFor.Validation("private-storage-diagnostic")));
         using var content = new MemoryStream([0x01]);
         var page = new ProfilePictureModel(service, users, signIn)
         {
-            Input = new ProfilePictureInput { ProfilePicture = new FormFile(content, 0, content.Length, "Input.ProfilePicture", "image.jpg") },
-            PageContext = new PageContext { HttpContext = new DefaultHttpContext() }
+            Input = new ProfilePictureInput { ProfilePicture = new FormFile(content, 0, content.Length, "Input.ProfilePicture", "image.png") },
+            PageContext = new PageContext { HttpContext = http },
+            TempData = new TempDataDictionary(http, Substitute.For<ITempDataProvider>())
         };
 
-        (await page.OnPostAsync()).Should().BeOfType<PageResult>();
+        var response = await page.OnPostAsync();
+        await service.Received(1).CreateProfilePictureAsync(user, Arg.Any<Stream>(), http.RequestAborted);
+        if (status == ImageUploadStatus.Success)
+        {
+            response.Should().BeOfType<RedirectToPageResult>().Which.PageName.Should().Be(Get.Page.User.Profile.Picture);
+            page.TempData[Get.TempDataKeys.StatusMessage].Should().Be("Your profile picture has been updated");
+            await signIn.Received(1).RefreshSignInAsync(user);
+            return;
+        }
 
-        page.ModelState.Keys.Should().Equal("Input.ProfilePicture");
-        page.ModelState["Input.ProfilePicture"]!.Errors.Should().ContainSingle()
-            .Which.ErrorMessage.Should().Be("Please upload a valid JPEG image no larger than 100KB.")
-            .And.NotContain("private-storage-diagnostic");
-        await service.Received(1).CreateProfilePictureAsync(user, Arg.Any<Stream>(), 100 * 1024);
+        response.Should().BeOfType<PageResult>();
+        var errorKey = status is null or ImageUploadStatus.ProcessingFailed ? string.Empty : "Input.ProfilePicture";
+        page.ModelState.Keys.Should().Equal(errorKey);
+        page.ModelState[errorKey]!.Errors.Should().ContainSingle()
+            .Which.ErrorMessage.Should().Be(expectedError).And.NotContain("private-storage-diagnostic");
         await signIn.DidNotReceive().RefreshSignInAsync(Arg.Any<SampleUser>());
     }
 

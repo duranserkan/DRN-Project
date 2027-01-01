@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { installActionbarEvents } from '../../../app/ts/drn/drnActionbar.ts';
 import drnStorageManager from '../../../app/ts/drn/drnStorageManager.ts';
 import { installBrowserGlobals } from '../browserGlobals.ts';
+import { memoryStorage } from './storage.ts';
 
 function actionbar() {
     const marker = { dataset: { notificationApp: '/', notificationOwner: 'alice' } };
@@ -22,11 +23,7 @@ function actionbar() {
         querySelectorAll: () => [control],
     });
     const window = Object.assign(new EventTarget(), { DRN: { Storage: drnStorageManager } });
-    const saved = new Map<string, string>();
-    const storage = {
-        getItem: (key: string) => saved.get(key) ?? null,
-        setItem: (k: string, v: string) => saved.set(k, v),
-    };
+    const { cache: saved, storage } = memoryStorage();
     installBrowserGlobals({ document, window, localStorage: storage });
     installActionbarEvents();
     return {

@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.ObjectModel;
 using System.Text.Json;
 
 namespace DRN.Framework.Hosting.DrnProgram;
@@ -13,6 +14,8 @@ internal static class FrontendDependencies
     private const string LettersAndDigits = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     private static readonly SearchValues<char> NameCharacters = SearchValues.Create(LettersAndDigits + "-._~");
     private static readonly SearchValues<char> VersionCharacters = SearchValues.Create(LettersAndDigits + ".-+");
+    private static readonly SearchValues<char> RangeCharacters = SearchValues.Create("0123456789.xX*^~<>= |-");
+    private static readonly SearchValues<char> VersionCoreCharacters = SearchValues.Create("0123456789.");
 
     internal static IReadOnlyList<ApplicationDependencyGroup>? Read(string applicationName, string contentRoot)
     {
@@ -55,30 +58,38 @@ internal static class FrontendDependencies
     {
         var hasLocked = project.TryGetProperty(property, out var locked);
         if (!manifest.TryGetProperty(property, out var dependencies)) return !hasLocked;
-        var hasOverrides = property == "dependencies" && direct.Count > 0;
-        if (!hasOverrides && (!hasLocked || !JsonElement.DeepEquals(dependencies, locked))) return false;
+        if (property == "dependencies" && direct.Count > 0)
+            return ReadDependenciesWithOptionalOverrides(dependencies, locked, direct);
+        if (!hasLocked || !JsonElement.DeepEquals(dependencies, locked)) return false;
 
+        foreach (var item in dependencies.EnumerateObject())
+            if (!AddDeclaration(item.Name, item.Value, kind, direct)) return false;
+        return true;
+    }
+
+    private static bool ReadDependenciesWithOptionalOverrides(JsonElement dependencies, JsonElement locked,
+        Dictionary<string, ApplicationDependency> direct)
+    {
+        var hasLocked = locked.ValueKind != JsonValueKind.Undefined;
         var matched = 0;
         foreach (var item in dependencies.EnumerateObject())
         {
             var name = item.Name;
-            if (hasOverrides)
+            // npm can omit the regular declaration when an optional dependency overrides it.
+            var overridden = direct.ContainsKey(name);
+            if (hasLocked && locked.TryGetProperty(name, out var pin))
             {
-                // npm can omit the regular declaration when an optional dependency overrides it.
-                var overridden = direct.ContainsKey(name);
-                if (hasLocked && locked.TryGetProperty(name, out var pin))
-                {
-                    matched++;
-                    if (!overridden && !JsonElement.DeepEquals(item.Value, pin)) return false;
-                }
-                else if (!overridden) return false;
-                if (overridden) continue;
+                matched++;
+                if (!overridden && !JsonElement.DeepEquals(item.Value, pin)) return false;
             }
-            if (item.Value.GetString() is not { } version ||
-                !direct.TryAdd(name, new ApplicationDependency(name, version, kind))) return false;
+            else if (!overridden) return false;
+            if (!overridden && !AddDeclaration(name, item.Value, Direct, direct)) return false;
         }
-        return !hasOverrides || !hasLocked || matched == locked.GetPropertyCount();
+        return !hasLocked || matched == locked.GetPropertyCount();
     }
+
+    private static bool AddDeclaration(string name, JsonElement value, string kind, Dictionary<string, ApplicationDependency> direct) =>
+        value.GetString() is { } version && direct.TryAdd(name, new ApplicationDependency(name, version, kind));
 
     private sealed class OverrideRequests
     {
@@ -91,7 +102,7 @@ internal static class FrontendDependencies
         Dictionary<string, ApplicationDependency> direct)
     {
         var requests = new Dictionary<string, OverrideRequests>(StringComparer.Ordinal);
-        CollectRules(rules, direct, requests, false);
+        CollectRules(rules, direct.GetAlternateLookup<ReadOnlySpan<char>>(), requests, false);
         if (requests.Count == 0) return null;
 
         // Hoisting hides ancestry. Keep requests by package name rather than guessing which parent owns a location.
@@ -115,7 +126,7 @@ internal static class FrontendDependencies
         return result;
     }
 
-    private static void CollectRules(JsonElement rules, Dictionary<string, ApplicationDependency> direct,
+    private static void CollectRules(JsonElement rules, Dictionary<string, ApplicationDependency>.AlternateLookup<ReadOnlySpan<char>> direct,
         Dictionary<string, OverrideRequests> requests, bool nested)
     {
         foreach (var rule in rules.EnumerateObject())
@@ -132,17 +143,23 @@ internal static class FrontendDependencies
                 if (!value.TryGetProperty(".", out var self)) continue;
                 value = self;
             }
-            if (!requests.TryGetValue(name, out var request))
-            {
-                request = new OverrideRequests();
-                requests.Add(name, request);
-            }
-            request.Conditional |= nested || qualifier > 0;
-            if (value.GetString() is not { } spec) continue;
-            if (spec.StartsWith('$') && direct.TryGetValue(spec[1..], out var reference))
-                spec = reference.Version;
-            if (IsSafeRequest(spec)) request.Targets.Add(spec);
+            AddOverrideTarget(name, value, nested || qualifier > 0, direct, requests);
         }
+    }
+
+    private static void AddOverrideTarget(string name, JsonElement value, bool conditional,
+        Dictionary<string, ApplicationDependency>.AlternateLookup<ReadOnlySpan<char>> direct, Dictionary<string, OverrideRequests> requests)
+    {
+        if (!requests.TryGetValue(name, out var request))
+        {
+            request = new OverrideRequests();
+            requests.Add(name, request);
+        }
+        request.Conditional |= conditional;
+        if (value.GetString() is not { } spec) return;
+        if (spec.StartsWith('$') && direct.TryGetValue(spec.AsSpan(1), out var reference))
+            spec = reference.Version;
+        if (IsSafeRequest(spec)) request.Targets.Add(spec);
     }
 
     private static void CollectRequests(JsonElement package, string property, Dictionary<string, OverrideRequests> requests)
@@ -155,47 +172,38 @@ internal static class FrontendDependencies
     }
 
     private static bool IsSafeRequest(string spec) => IsVersion(spec) ||
-        spec.Length is > 0 and <= 256 && !spec.AsSpan().ContainsAnyExcept("0123456789.xX*^~<>= |-");
+        spec.Length is > 0 and <= 256 && !spec.AsSpan().ContainsAnyExcept(RangeCharacters);
 
     private static bool IsExactPin(string spec)
     {
         if (!IsVersion(spec)) return false;
         var suffix = spec.AsSpan().IndexOfAny('-', '+');
         var core = suffix < 0 ? spec.AsSpan() : spec.AsSpan(0, suffix);
-        return core.Count('.') == 2 && !core.ContainsAnyExcept("0123456789.");
+        return core.Count('.') == 2 && !core.ContainsAnyExcept(VersionCoreCharacters);
     }
 
-    private static IReadOnlyList<ApplicationDependencyGroup>? ReadPackages(JsonElement packages,
+    private static ReadOnlyCollection<ApplicationDependencyGroup>? ReadPackages(JsonElement packages,
         Dictionary<string, ApplicationDependency> direct, Dictionary<string, ApplicationDependencyOverride>? overrides)
     {
         List<ApplicationDependency> application = [];
         List<ApplicationDependency> development = [];
         List<ApplicationDependency> transitive = [];
         List<ApplicationDependency> tools = [];
+        var directByName = direct.GetAlternateLookup<ReadOnlySpan<char>>();
         foreach (var entry in packages.EnumerateObject())
         {
             if (entry.NameEquals("")) continue;
-            var path = entry.Name;
-            if (!path.StartsWith(Modules, StringComparison.Ordinal)) return null;
-            var modulesStart = path.LastIndexOf("/node_modules/", StringComparison.Ordinal) + 1;
-            var name = path[(modulesStart + Modules.Length)..];
-            if (!IsPackageName(name) || !entry.Value.TryGetProperty("version", out var resolved))
-                return null;
-            var rule = overrides?.GetValueOrDefault(name);
-            if (rule is { IsConditional: false, Target: { } pin } && IsExactPin(pin) && !resolved.ValueEquals(pin))
-                return null;
-
-            if (modulesStart == 0 && direct.Remove(name, out var declaration))
+            if (ReadPackage(entry, directByName, overrides) is not { } package) return null;
+            var group = package.Kind switch
             {
-                if (!IsVersion(declaration.Version) || !resolved.ValueEquals(declaration.Version)) return null;
-                (declaration.Kind == Direct ? application : development).Add(declaration with { Override = rule });
-                continue;
-            }
-
-            if (resolved.GetString() is not { } version || !IsVersion(version)) return null;
-            var dev = entry.Value.TryGetProperty("dev", out var flag) && flag.GetBoolean();
-            (dev ? tools : transitive).Add(new ApplicationDependency(name, version, dev ? TransitiveDevelopment : Transitive)
-                { Override = rule });
+                Direct => application,
+                Development => development,
+                Transitive => transitive,
+                TransitiveDevelopment => tools,
+                _ => null
+            };
+            if (group == null) return null;
+            group.Add(package);
         }
         if (direct.Count != 0) return null;
 
@@ -205,6 +213,33 @@ internal static class FrontendDependencies
         AddGroup(groups, transitive);
         AddGroup(groups, tools);
         return groups.AsReadOnly();
+    }
+
+    private static ApplicationDependency? ReadPackage(JsonProperty entry,
+        Dictionary<string, ApplicationDependency>.AlternateLookup<ReadOnlySpan<char>> direct,
+        Dictionary<string, ApplicationDependencyOverride>? overrides)
+    {
+        var path = entry.Name;
+        if (!path.StartsWith(Modules, StringComparison.Ordinal)) return null;
+        var modulesStart = path.LastIndexOf("/node_modules/", StringComparison.Ordinal) + 1;
+        var nameSpan = path.AsSpan(modulesStart + Modules.Length);
+        if (!IsPackageName(nameSpan) || !entry.Value.TryGetProperty("version", out var resolved)) return null;
+        ApplicationDependency declaration = default;
+        var isDirect = modulesStart == 0 && direct.Remove(nameSpan, out _, out declaration);
+        var name = isDirect ? declaration.Name : nameSpan.ToString();
+        var rule = overrides?.GetValueOrDefault(name);
+        if (rule is { IsConditional: false, Target: { } pin } && IsExactPin(pin) && !resolved.ValueEquals(pin))
+            return null;
+
+        if (isDirect)
+        {
+            if (!IsVersion(declaration.Version) || !resolved.ValueEquals(declaration.Version)) return null;
+            return declaration with { Override = rule };
+        }
+
+        if (resolved.GetString() is not { } version || !IsVersion(version)) return null;
+        var dev = entry.Value.TryGetProperty("dev", out var flag) && flag.GetBoolean();
+        return new ApplicationDependency(name, version, dev ? TransitiveDevelopment : Transitive) { Override = rule };
     }
 
     private static bool IsPackageName(ReadOnlySpan<char> name)

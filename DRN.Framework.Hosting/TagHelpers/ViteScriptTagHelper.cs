@@ -41,6 +41,6 @@ public class ViteScriptTagHelper(IViteManifest viteManifest) : TagHelper
 
         var path = ViewContext.HttpContext.Request.ApplicationUrl(manifestItem.BrowserPath);
         output.Attributes.Insert(0, new TagHelperAttribute(SrcAttributeName, path));
-        output.Attributes.Add(IntegrityAttributeName, manifestItem.Integrity);
+        output.Attributes.SetAttribute(IntegrityAttributeName, manifestItem.Integrity);
     }
 }

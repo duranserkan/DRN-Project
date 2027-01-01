@@ -1,7 +1,17 @@
-import { expect, test, type Page } from '@playwright/test';
-import { loadFixture, notificationButton, openNotifications } from './fixturePage.ts';
+import type { Page } from '@playwright/test';
+import { test, expect, complete } from './hosted.ts';
+import { openTab } from './browserCoverage.ts';
+import {
+    changeNotificationOwner,
+    openHome,
+    reloadShell,
+    notificationButton,
+    openNotifications,
+} from './fixturePage.ts';
+import { followBoostedLink, phoneViewport } from './pageChecks.ts';
 
-test.beforeEach(({ page }) => loadFixture(page));
+test.use({ session: 'user' });
+test.beforeEach(({ page }) => openHome(page));
 
 function statusButton(page: Page) {
     return page.getByRole('button', { name: 'Development environment', exact: true });
@@ -34,7 +44,8 @@ test('sidebar labels remain hoverable and Escape dismisses without moving the po
 test('long status labels fit and scroll mid-toolbar after resizing', async ({ page }) => {
     const list = page.getByRole('list', { name: 'Development status' });
     const label = 'Prototyping enabled. ' + 'PrototypeModel'.repeat(200);
-    await list.locator('li').evaluate((item, label) => {
+    const environment = list.getByRole('listitem').filter({ has: statusButton(page) });
+    await environment.evaluate((item, label) => {
         const replacement = item.cloneNode(true) as HTMLElement;
         replacement.dataset.bsTitle = label;
         replacement.querySelector('button')!.setAttribute('aria-label', label);
@@ -78,7 +89,7 @@ test('status labels use one hoverable tooltip without a native title', async ({ 
     await expect.poll(() => text.evaluate((node) => node.scrollHeight - node.clientHeight)).toBe(0);
     await details.hover();
     await expect(details).toBeVisible();
-    await page.getByLabel('Unsubmitted draft').hover();
+    await page.getByRole('heading', { name: 'Examples', exact: true }).hover();
     await expect(details).toBeHidden();
     await status.hover();
     await expect(details).toBeVisible();
@@ -90,8 +101,14 @@ test('status labels open on keyboard focus and dismiss without losing focus', as
     const status = statusButton(page);
     const details = page.getByRole('list', { name: 'Development status' }).getByRole('tooltip');
     await expect(details).toBeHidden();
-    await page.getByRole('button', { name: 'Support', exact: true }).focus();
-    await page.keyboard.press('Tab');
+    const actions = page.getByRole('navigation', { name: 'Sidebar actions' });
+    await actions.getByRole('button', { name: 'Support', exact: true }).focus();
+    const tools = page.getByRole('complementary', { name: 'Tools' });
+    const limit = await tools.getByRole('button').count();
+    for (let i = 0; i < limit; i++) {
+        await page.keyboard.press('Tab');
+        if (await status.evaluate((button) => button === document.activeElement)) break;
+    }
     await expect(status).toBeFocused();
     await expect(status).not.toHaveCSS('box-shadow', 'none');
     await expect(details).toHaveText('Development environment');
@@ -108,26 +125,74 @@ test('status labels open on keyboard focus and dismiss without losing focus', as
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Tab');
     await expect(details).toHaveText('Development environment');
-    await page.getByLabel('Unsubmitted draft').click();
+    await page.getByRole('heading', { name: 'Examples', exact: true }).click();
     await expect(details).toBeHidden();
 });
 
-test('the raw notification trigger uses the action button layout', async ({ page }) => {
+test('the rendered notification trigger uses the action button layout', async ({ page }) => {
     const bell = notificationButton(page);
     await expect(bell).toHaveCSS('display', 'flex');
     await expect(bell).not.toHaveAttribute('class', /@/);
     await expect(bell).toHaveAttribute('aria-controls', 'offCanvasSidebarActionCanvasNotifications');
 });
 
+test('sidebar action panels link to the permitted destinations and return focus', async ({ page }) => {
+    const actions = page.getByRole('navigation', { name: 'Sidebar actions' });
+    await expect(actions.getByRole('button')).toHaveCount(7);
+    for (const name of ['Documentation', 'Download', 'Upload', 'Service Status', 'Support']) {
+        const button = actions.getByRole('button', { name, exact: true });
+        await button.press('Enter');
+        const title = name === 'Support' ? 'Support 1 unread support response' : name;
+        const panel = page.getByRole('dialog', { name: title, exact: true });
+        await expect(panel).toHaveClass(/\bshow\b/);
+        await expect(panel).toHaveId((await button.getAttribute('aria-controls'))!);
+        if (name === 'Documentation') {
+            await expect(panel.getByRole('link', { name: 'Edit your profile' })).toHaveAttribute(
+                'href',
+                /\/User\/Profile\/Edit$/,
+            );
+            await expect(panel.getByRole('link', { name: 'replace recovery codes' })).toHaveAttribute(
+                'href',
+                /\/User\/Management\/EnableAuthenticator$/,
+            );
+            await expect(panel.getByRole('link', { name: /Open Swagger/ })).toHaveAttribute('target', '_blank');
+        } else if (name === 'Download' || name === 'Upload') {
+            const label = name === 'Download' ? 'View profile picture' : 'Change profile picture';
+            const link = panel.getByRole('link', { name: label });
+            await expect(link).toHaveAttribute('href', /\/User\/Profile\/Picture$/);
+            await expect(link).toHaveAttribute('hx-boost', 'false');
+        } else {
+            const heading = name === 'Support' ? 'Get help with an error' : 'Check service availability';
+            await expect(panel.getByRole('heading', { name: heading })).toBeVisible();
+        }
+        await page.keyboard.press('Escape');
+        await expect(panel).toBeHidden();
+        await expect(button).toBeFocused();
+    }
+});
+
+test('boosted navigation releases the previously opened action panel', async ({ page }) => {
+    await page.getByRole('button', { name: 'Documentation', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Documentation', exact: true });
+    await expect(dialog).toHaveClass(/\bshow\b/);
+    await using previous = await dialog.elementHandle();
+    expect(await previous.evaluate((node) => !!bootstrap.Offcanvas.getInstance(node))).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await followBoostedLink(page, page.getByRole('contentinfo').getByRole('link', { name: 'Privacy', exact: true }));
+    await expect.poll(() => previous.evaluate((node) => bootstrap.Offcanvas.getInstance(node) === null)).toBe(true);
+    await expect(page.getByRole('heading', { name: 'Privacy', level: 1 })).toBeFocused();
+});
+
 test.describe('touch status controls', () => {
-    test.use({ hasTouch: true, viewport: { width: 320, height: 480 } });
+    test.use({ hasTouch: true, viewport: phoneViewport });
 
     test('activation without prior hover or focus opens the status label', async ({ page }) => {
         const status = statusButton(page);
         await status.evaluate((button) => (button as HTMLElement).click());
         await expect(status).toBeFocused();
         await expect(page.getByRole('tooltip')).toHaveText('Development environment');
-        await page.getByLabel('Unsubmitted draft').tap();
+        await page.getByRole('heading', { name: 'Examples', exact: true }).tap();
         await expect(page.getByRole('tooltip')).toHaveCount(0);
     });
 
@@ -137,7 +202,7 @@ test.describe('touch status controls', () => {
         await status.tap();
         await expect(details).toHaveText('Development environment');
         await expect(details).toBeInViewport({ ratio: 1 });
-        await page.getByLabel('Unsubmitted draft').tap();
+        await page.getByRole('heading', { name: 'Examples', exact: true }).tap();
         await expect(details).toBeHidden();
     });
 });
@@ -156,13 +221,14 @@ test('opening an action panel clears only its highlight and preserves its count'
     await expect(panel).toHaveId((await messages.getAttribute('aria-controls'))!);
     await expect(notifications).toHaveClass(/text-bg-warning/);
     await expect(messages.locator('[data-actionbar-count]')).toHaveText('9+');
-    await expect(page.locator('#messages-badge')).toHaveClass(/text-bg-danger/);
+    const badge = await messages.getAttribute('aria-describedby');
+    await expect(messages.locator(`[id="${badge}"]`)).toHaveClass(/text-bg-danger/);
     await expect(messages).toHaveAccessibleDescription('9+ unread messages');
     await panel.getByRole('button', { name: 'Close Messages', exact: true }).click();
     await expect(panel).toBeHidden();
     await expect(messages).toBeFocused();
     await expect(messages).not.toHaveClass(/text-bg-warning/);
-    await loadFixture(page, 'reload');
+    await reloadShell(page);
     await expect(messages).not.toHaveClass(/text-bg-warning/);
     await expect(messages.locator('[data-actionbar-count]')).toHaveText('9+');
 
@@ -176,16 +242,14 @@ test('opening an action panel clears only its highlight and preserves its count'
     await page.keyboard.press('Escape');
     await expect(panel).toBeHidden();
     await expect(messages).toBeFocused();
-    await page.locator('[data-notification-context]').evaluate((marker) => {
-        marker.dataset.notificationOwner = 'account-b';
-        document.dispatchEvent(new Event('htmx:load'));
-    });
+    await changeNotificationOwner(page);
     await expect(messages).toHaveClass(/text-bg-warning/);
+    complete('sidebar');
 });
 
 test('overlapping acknowledgments of different panels preserve both updates', async ({ page, context }) => {
-    const other = await context.newPage();
-    await loadFixture(other);
+    const other = await openTab(context);
+    await openHome(other);
 
     // Both handlers read the same snapshot, reproducing the lost-update interleaving deterministically.
     for (const tab of [page, other]) {
@@ -213,20 +277,22 @@ test('overlapping acknowledgments of different panels preserve both updates', as
     for (const tab of [page, other]) {
         await tab.evaluate(() => document.dispatchEvent(new Event('htmx:load')));
         await expectPanelsAcknowledged(tab);
-        await loadFixture(tab, 'reload');
+        await reloadShell(tab);
         await expectPanelsAcknowledged(tab);
     }
-    await other.close();
 });
 
 test('legacy attendance survives migration and failed writes remain acknowledged locally', async ({ page }) => {
-    await page.evaluate(() =>
+    await page.getByRole('button', { name: 'Messages', exact: true }).evaluate((control) => {
+        const marker = document.querySelector<HTMLElement>('[data-notification-context]')!;
+        const { notificationApp, notificationOwner } = marker.dataset;
+        const target = control.getAttribute('data-bs-target');
         localStorage.setItem(
-            'drn.actionbar.v2:["/","account-a"]',
-            JSON.stringify({ owner: 'account-a', entries: [['#messages-panel', '9+']] }),
-        ),
-    );
-    await loadFixture(page, 'reload');
+            `drn.actionbar.v2:${JSON.stringify([notificationApp, notificationOwner])}`,
+            JSON.stringify({ owner: notificationOwner, entries: [[target, '9+']] }),
+        );
+    });
+    await reloadShell(page);
     await expect(page.getByRole('button', { name: 'Messages', exact: true })).not.toHaveClass(/text-bg-warning/);
     await page.evaluate(() => {
         // oxlint-disable-next-line typescript/unbound-method -- The wrapper forwards its receiver with .call().
@@ -240,7 +306,7 @@ test('legacy attendance survives migration and failed writes remain acknowledged
     await acknowledgePanel(page, 'Support');
     await page.evaluate(() => document.dispatchEvent(new Event('htmx:load')));
     await expectPanelsAcknowledged(page);
-    await loadFixture(page, 'reload');
+    await reloadShell(page);
     await expect(page.getByRole('button', { name: 'Support', exact: true })).toHaveClass(/text-bg-warning/);
     await expect(page.getByRole('button', { name: 'Messages', exact: true })).not.toHaveClass(/text-bg-warning/);
 });
@@ -250,8 +316,8 @@ test('new and existing tabs share actionbar attendance and unseen notifications'
     await page.getByRole('button', { name: 'Close Messages', exact: true }).click();
     await page.evaluate(() => window.DRN.Notifications.publish({ message: 'Shared report ready' }));
 
-    const other = await context.newPage();
-    await loadFixture(other);
+    const other = await openTab(context);
+    await openHome(other);
     await expect(other.getByRole('button', { name: 'Messages', exact: true })).not.toHaveClass(/text-bg-warning/);
     await expect(other.getByRole('button', { name: 'Messages', exact: true })).toHaveAccessibleDescription(
         '9+ unread messages',
@@ -277,5 +343,4 @@ test('new and existing tabs share actionbar attendance and unseen notifications'
     await expect(other.getByRole('button', { name: 'Messages', exact: true })).toHaveClass(/text-bg-warning/);
     await acknowledgePanel(page, 'Messages');
     await expect(other.getByRole('button', { name: 'Messages', exact: true })).not.toHaveClass(/text-bg-warning/);
-    await other.close();
 });

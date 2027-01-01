@@ -45,9 +45,11 @@ test('filtered coverage respects source globs and excludes unselected unit tests
     const report = join(directory.path, 'report.info');
     const component = 'buildwww/lib/react/components/HelloReact.tsx';
     const testFile = 'buildwww/tests/unit/react/reactIslands.test.ts';
+    const globals = 'buildwww/tests/unit/browserGlobals.ts';
     const selectedFile = join(directory.path, testFile);
     mkdirSync(dirname(selectedFile), { recursive: true });
     copyFileSync(testFile, selectedFile);
+    copyFileSync(globals, join(directory.path, globals));
     cpSync('buildwww/lib/react', join(directory.path, 'buildwww/lib/react'), { recursive: true });
     copyFileSync('tsconfig.json', join(directory.path, 'tsconfig.json'));
     copyFileSync('tsconfig.tests.json', join(directory.path, 'tsconfig.tests.json'));

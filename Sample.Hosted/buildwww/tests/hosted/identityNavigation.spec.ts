@@ -1,37 +1,10 @@
-import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
+import type { Page, Request } from '@playwright/test';
+import { enterCredential } from './accounts.ts';
+import { account, managed } from './control.ts';
+import { complete, expect, test } from './hosted.ts';
 
 // Network traces include the ticket even when assertions only inspect cookie names.
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
-
-// Playwright also takes an accessibility snapshot at context teardown, independently of tracing.
-test.afterEach(async ({ page }) => {
-    await page.close();
-});
-
-async function enterCredential(field: Locator, value: string, origin: string) {
-    await field.waitFor({ state: 'visible' });
-    if (new URL(field.page().url()).origin !== origin) throw new Error('Unexpected sign-in origin');
-
-    // fill() and keyboard actions include their arguments in Playwright's call log or step titles.
-    await field.evaluate(
-        (input, secret) => {
-            if (
-                !(input instanceof HTMLInputElement) ||
-                input.disabled ||
-                input.readOnly ||
-                !window.isSecureContext ||
-                location.origin !== secret.origin ||
-                input.form?.method !== 'post' ||
-                new URL(input.form.action).origin !== secret.origin
-            )
-                throw new Error('Expected an editable credential field in a secure, same-origin POST form');
-            input.value = secret.value;
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-            input.dispatchEvent(new Event('change', { bubbles: true }));
-        },
-        { value, origin },
-    );
-}
 
 const external = 'https://outside.invalid/';
 
@@ -48,6 +21,7 @@ async function externalPage(page: Page, profile: string) {
         }),
     );
     await page.goto(external);
+    await page.unroute(external);
     return login.href;
 }
 
@@ -57,9 +31,10 @@ async function cookieNames(request: Request) {
 }
 
 async function followExternalLink(page: Page, name: string, destination: string) {
-    const response = page.waitForResponse((item) => item.url() === destination && item.request().isNavigationRequest());
-    await page.getByRole('link', { name, exact: true }).click();
-    const entry = await response;
+    const [entry] = await Promise.all([
+        page.waitForResponse((item) => item.url() === destination && item.request().isNavigationRequest()),
+        page.getByRole('link', { name, exact: true }).click(),
+    ]);
     expect(entry.request().method()).toBe('GET');
     expect(await entry.request().headerValue('sec-fetch-site')).toBe('cross-site');
     return entry;
@@ -97,7 +72,7 @@ test('an anonymous external visitor must sign in to open a profile', async ({ pa
     await expect(main.locator('[name="Input.ReturnUrl"]')).toHaveValue(new URL(profile).pathname);
 });
 
-const policy = process.env.SAMPLE_EXPECT_STRICT;
+const policy = managed ? 'true' : process.env.SAMPLE_EXPECT_STRICT;
 const both = policy === 'both';
 if (policy !== undefined && !both && policy !== 'true' && policy !== 'false')
     throw new Error('SAMPLE_EXPECT_STRICT must be true, false or both');
@@ -118,13 +93,20 @@ for (const strict of both ? [true, false] : [policy !== 'false']) {
         const secondary = both && !strict;
         const host = secondary ? process.env.SAMPLE_LAX_HOSTED_URL : baseURL;
         const prefix = secondary ? 'SAMPLE_LAX_TEST_' : 'SAMPLE_TEST_';
-        const email = process.env[`${prefix}EMAIL`];
-        const password = process.env[`${prefix}PASSWORD`];
-        const recovery = process.env[`${prefix}RECOVERY_CODE`];
+        const { email, password, recoveryCode } = managed
+            ? await account('shell', 'navigation')
+            : {
+                  email: process.env[`${prefix}EMAIL`],
+                  password: process.env[`${prefix}PASSWORD`],
+                  recoveryCode: process.env[`${prefix}RECOVERY_CODE`],
+              };
         // This sign-in consumes a single-use recovery code. Skip only runs with no MFA configuration.
-        test.skip(policy === undefined && !email && !password && !recovery, 'Requires a disposable MFA account');
-        if (!email || !password || !recovery) throw new Error('Incomplete Sample test credentials');
-        await verifyNavigation(page, new URL('./User/Profile/Details', host).href, strict, email, password, recovery);
+        test.skip(policy === undefined && !email && !password && !recoveryCode, 'Requires a disposable MFA account');
+        if (!email || !password || !recoveryCode) throw new Error('Incomplete Sample test credentials');
+        const profile = new URL('./User/Profile/Details', host).href;
+        await verifyNavigation(page, profile, strict, email, password, recoveryCode);
+        await verifyRecoveryCodeReplacement(page, profile);
+        if (managed) complete('strict-navigation');
     });
 }
 
@@ -143,8 +125,18 @@ async function verifyNavigation(
     const main = page.getByRole('main');
     await enterCredential(main.getByRole('textbox', { name: 'Email address' }), email, origin);
     await enterCredential(main.getByLabel('Password', { exact: true }), password, origin);
+    const remember = main.getByRole('checkbox', { name: 'Remember me', exact: true });
+    await remember.check();
     await main.getByRole('button', { name: 'Log in', exact: true }).click();
-    await main.locator('[name="Login2FaModel.UseRecoveryCode"][type="checkbox"]').check();
+    await main.getByText('Replace your authenticator', { exact: true }).click();
+    await expect(remember).toBeChecked();
+    await enterCredential(main.getByLabel('Email replacement code'), 'invalid', origin);
+    await main.getByRole('button', { name: 'Show replacement key' }).click();
+    await expect(main.getByRole('alert')).toContainText('Unable to verify the replacement');
+    await expect(remember).toBeChecked({ checked: false });
+    const useRecovery = main.getByRole('checkbox', { name: 'Use a recovery code' });
+    await expect(useRecovery).toHaveAccessibleDescription(/Each code works once/);
+    await useRecovery.check();
     const pending = (await page.context().cookies(profile)).filter((cookie) => cookie.httpOnly);
     expect(pending.length).toBeGreaterThan(1);
     expect(pending.every((cookie) => cookie.sameSite === 'Strict')).toBe(true);
@@ -158,7 +150,7 @@ async function verifyNavigation(
     expect(restricted.length + tickets.length).toBe(protectedCookies.length);
     expect(tickets.length > 0).toBe(!strict);
 
-    await page.goto(external);
+    await externalPage(page, profile);
     const navigations: string[] = [];
     page.on('request', (request) => {
         if (request.isNavigationRequest() || request.url().includes('/User/Login')) navigations.push(request.url());
@@ -176,17 +168,43 @@ async function verifyNavigation(
     await expectAuthenticatedProfile(page, profile);
     if (!strict) expect(navigations).toEqual([profile]);
 
-    await page.goto(external);
+    await externalPage(page, profile);
     const logout = new URL('../Logout', profile).href;
-    const rejected = page.waitForResponse(
-        (response) => response.request().method() === 'POST' && response.url() === logout,
-    );
-    await page.getByRole('button', { name: 'Log out' }).click();
-    const post = await rejected;
+    const [post] = await Promise.all([
+        page.waitForResponse((response) => response.request().method() === 'POST' && response.url() === logout),
+        page.getByRole('button', { name: 'Log out' }).click(),
+    ]);
     expect(await post.request().headerValue('sec-fetch-site')).toBe('cross-site');
     expect(post.status()).toBe(400);
     const posted = await cookieNames(post.request());
     expect(protectedCookies.some((cookie) => posted.has(cookie.name))).toBe(false);
     expect((await page.goto(profile))?.status()).toBe(200);
     await expectAuthenticatedProfile(page, profile);
+}
+
+async function verifyRecoveryCodeReplacement(page: Page, profile: string) {
+    const response = await page.goto(new URL('../Management/EnableAuthenticator', profile).href);
+    expect(response?.status()).toBe(200);
+    expect(response?.headers()['cache-control']).toContain('no-store');
+    const main = page.getByRole('main');
+    await main.getByRole('heading', { name: 'Replace recovery codes', level: 1 }).waitFor();
+    await main.getByText('Enter an unused code from your authenticator app.').waitFor();
+    await main.getByText(/invalidates the old set and logs you out/).waitFor();
+    expect(await main.locator('code, img[alt="QR code for authenticator setup"]').count()).toBe(0);
+
+    const proof = main.getByRole('textbox', { name: 'Verification code' });
+    expect((await proof.inputValue()).length).toBe(0);
+    await expect(proof).toHaveAttribute('autocomplete', 'one-time-code');
+    await expect(proof).toHaveJSProperty('required', true);
+    await expect(main.locator('form')).toHaveJSProperty('method', 'post');
+    await expect(main.locator('form')).toHaveAttribute('hx-boost', 'false');
+
+    // Exercise client validation without spending a code or charging a failed account attempt.
+    await proof.fill('12345');
+    await proof.blur();
+    await expect(proof).toHaveAttribute('aria-invalid', 'true');
+    await expect(proof).toHaveAccessibleDescription(/at least 6/);
+    await proof.fill('123 456');
+    await expect(proof).toHaveAttribute('aria-invalid', 'false');
+    await expect(proof).toHaveAccessibleDescription('');
 }

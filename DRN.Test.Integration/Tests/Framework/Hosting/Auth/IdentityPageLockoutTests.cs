@@ -1,8 +1,13 @@
+using System.Net.Http.Json;
 using DRN.Framework.Utils.Auth.MFA;
+using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
+using Sample.Infra.Databases.SampleIdentity;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace DRN.Test.Integration.Tests.Framework.Hosting.Auth;
@@ -11,8 +16,68 @@ public class IdentityPageLockoutTests
 {
     [Theory]
     [DataInline]
+    public async Task Failed_Challenge_Save_Should_Allow_Retry_And_Api_Replays_Should_Lock_The_Browser_Session(DrnTestContext context)
+    {
+        var clock = new MfaTestClock();
+        var fault = new ReplaySaveFailure { Armed = true };
+        var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder => builder.ConfigureServices(services =>
+        {
+            clock.Register(services);
+            services.ConfigureDbContext<SampleIdentityContext>(options => options.AddInterceptors(fault));
+        }));
+        await context.ContainerContext.BindExternalDependenciesAsync();
+        application.Server.PreserveExecutionContext = true;
+        using var browser = application.CreateClient(new() { AllowAutoRedirect = false });
+        using var seed = application.Services.CreateScope();
+        var users = seed.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var (user, credentials, key) = await PageTestHelper.CreateMfaUserAsync(users);
+        (await users.AccessFailedAsync(user)).Succeeded.Should().BeTrue();
+        var email = credentials.EmailAddress;
+        using var login = await PageTestHelper.PostFormAsync(browser, Get.Page.User.Login, new()
+        {
+            ["Input.Email"] = email, ["Input.Password"] = credentials.Password
+        });
+        login.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        var challenge = login.Headers.Location!.OriginalString;
+        var token = await PageTestHelper.GetAntiforgeryTokenAsync(browser, challenge);
+        var code = clock.Next(key);
+        var fields = new Dictionary<string, string> { ["Login2FaModel.TwoFactorCode"] = code };
+        using var failed = await PageTestHelper.PostFormAsync(browser, challenge, fields, token);
+        failed.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        fault.Interrupted.Should().BeTrue();
+        (await ReadFailureCountAsync(application.Services, email)).Should().Be(1);
+        var info = Get.Endpoint.User.Identity.ManagementController.GetInfo.RoutePattern!;
+        using var partial = await browser.GetAsync(info, TestContext.Current.CancellationToken);
+        partial.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        using var retry = await PageTestHelper.PostFormAsync(browser, challenge, fields, token);
+        retry.StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        (await ReadFailureCountAsync(application.Services, email)).Should().Be(0);
+        using var signedIn = await browser.GetAsync(info, TestContext.Current.CancellationToken);
+        signedIn.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var api = application.CreateClient(new() { HandleCookies = false });
+        var replay = new LoginRequest { Email = email, Password = credentials.Password, TwoFactorCode = code.Insert(3, "-") };
+        var threshold = users.Options.Lockout.MaxFailedAccessAttempts;
+        for (var attempt = 1; attempt <= threshold; attempt++)
+        {
+            using var denied = await api.PostAsJsonAsync(Get.Endpoint.User.Identity.LoginController.Login.RoutePattern!, replay);
+            denied.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            using var check = application.Services.CreateScope();
+            var manager = check.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+            var account = (await manager.FindByIdAsync(user.Id))!;
+            account.AccessFailedCount.Should().Be(attempt == threshold ? 0 : attempt);
+            (await manager.IsLockedOutAsync(account)).Should().Be(attempt == threshold);
+        }
+        using var revoked = await browser.GetAsync(info, TestContext.Current.CancellationToken);
+        revoked.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Theory]
+    [DataInline]
     public async Task Recovery_Code_Replacement_Should_End_The_Local_Session_When_SignOut_Is_Forwarded(DrnTestContext context)
     {
+        PageTestHelper.AddStubEmailTransport(context.ServiceCollection);
         var application = context.ApplicationContext.CreateApplication<SampleProgram>(builder =>
             builder.ConfigureServices(services => services.ConfigureApplicationCookie(cookie =>
                 cookie.ForwardSignOut = IdentityConstants.ExternalScheme)));

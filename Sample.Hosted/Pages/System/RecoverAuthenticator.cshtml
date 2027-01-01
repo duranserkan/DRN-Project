@@ -1,0 +1,31 @@
+@page
+@model Sample.Hosted.Pages.System.RecoverAuthenticatorModel
+@{
+    Layout = "_IdentityLayout";
+    ViewData[Get.ViewDataKeys.Title] = "Approve authenticator replacement";
+    ViewData[Get.ViewDataKeys.IdentityIcon] = "bi-shield-lock";
+}
+
+@if (Model.Sent)
+{
+    <p role="status">We sent a single-use code to the account’s confirmed email address. The user has 10 minutes to finish replacement.</p>
+    <p class="mb-0">Ask them to log in with their password and select <strong>Replace your authenticator</strong>. Never ask for their code.</p>
+    return;
+}
+
+<p>Verify the user’s identity independently before approving recovery. You cannot approve your own request.</p>
+<form method="post" hx-boost="false">
+    <div asp-validation-summary="ModelOnly" class="text-danger" role="alert"></div>
+    <div class="form-floating mb-3">
+        <input asp-for="Email" type="email" class="form-control" placeholder="name@example.com" autocomplete="off" required aria-describedby="email-error"/>
+        <label asp-for="Email">User’s confirmed email address</label>
+        <span asp-validation-for="Email" id="email-error" class="small text-danger" aria-live="polite"></span>
+    </div>
+    <div class="form-floating mb-3">
+        <input asp-for="TwoFactorCode" value="" class="form-control" placeholder="Code" inputmode="numeric"
+               autocomplete="one-time-code" required aria-describedby="code-error"/>
+        <label asp-for="TwoFactorCode">Your fresh authenticator code</label>
+        <span asp-validation-for="TwoFactorCode" id="code-error" class="small text-danger" aria-live="polite"></span>
+    </div>
+    <button type="submit" class="@LayoutStyles.IdentityAction">Approve and send code</button>
+</form>

@@ -1,7 +1,7 @@
 ---
 name: drn-hosting
 description: "DRN hosts, MFA, cookies, CSP, API errors, rate limits, Razor endpoints, assets and TagHelpers."
-last-updated: 2026-12-29
+last-updated: 2026-12-30
 difficulty: advanced
 ---
 
@@ -26,9 +26,10 @@ See [installed README/XML docs](../overview-drn-framework/SKILL.md#documentation
 Global MFA covers roles and named policies. Use `[AllowAnonymous]` for public routes and `AuthPolicy.MfaExempt` for authenticated access without MFA.
 
 - `AddDrnIdentity<TUser>()` enforces confirmed email and MFA. Override its 24h cap afterward with `AddDrnIdentityMfaPolicies(maxSessionLifetime)`. Customize `ConfigureIdentity`, `EmailConfirmation`, `Renewal` and `ApplicationCookie.Configure` in `ConfigureIdentityOptions`. Mark unique login/logout pages with `[IdentityLoginPage]`/`[IdentityLogoutPage]`. With `AddDrnIdentityApiEndpoints<TUser>()`, opt into `AddConfirmedEmailAuthentication<TUser>()` and `AddDrnIdentityMfaPolicies()`. Both queue mail and require unique email. Standalone hosts supply `SmtpEmailSettings` or a sender and name confirmation `EmailEndpoint.EndpointName`. Cookie clients call `GetAntiforgeryToken` after sign-in/setup for management POSTs. Keep stamp checks and local revocation.
-- Require unused `TwoFactorCode` for enrolled changes. Use `IIdentityAttemptStore<TUser>` and lockout. Sign-in and factor changes own the transaction. See Hosting README for cutover.
-- **Email**. Use bare `Smtp:FromAddress` (Mailpit `noreply@localhost`). Staging/Production SMTP (enabled or fallback `SmtpEmailSender`) needs a non-local DNS domain and encrypted relay. Non-SMTP skips SMTP config. `[EmailLinkAntiforgery]` only if the link alone selects the account. Resend via `ResendConfirmationEmailPageModel<TUser>`.
-- **`DrnPageOptions.Confirmation`**. All settings are optional. Omit `FormPage` (`ConfirmEmailPageModel<TUser>`) for controller links or `ResetPasswordPage` for reset codes. Each configured form needs a linkable GET route. Set `SuccessRedirectUrl` and `FailureRedirectUrl` only to local URLs. `ResultPage` (`ConfirmationResultModel`) needs `IPageUtils`.
+- Sign-in and factor changes own the `IIdentityAttemptStore<TUser>` transaction. Keep lockout. Enrolled changes need unused `TwoFactorCode`. See README for cutover.
+- Admin recovery needs stored roles, a fresh admin code and a password challenge.
+- Use bare `Smtp:FromAddress` (Mailpit `noreply@localhost`). Outside Development, even fallback SMTP needs TLS and a non-local DNS domain. Custom senders may skip SMTP. Factor mail needs non-generic `IEmailSender`. `[EmailLinkAntiforgery]` only if the link alone selects the account. Resend via `ResendConfirmationEmailPageModel<TUser>`.
+- `DrnPageOptions.Confirmation` is optional. Omit `FormPage` (`ConfirmEmailPageModel<TUser>`) for controller links or `ResetPasswordPage` for reset codes. Forms need linkable GETs. Keep `SuccessRedirectUrl` and `FailureRedirectUrl` local. `ResultPage` (`ConfirmationResultModel`) needs `IPageUtils`.
 - OIDC (Keycloak) works without Identity. External MFA claims need a validating handler. Set multi-value `MfaClaimConfig` and `TrustedIssuers` in `ConfigureAuthenticationClaims()`. Use `IMfaChallengeHandler` for MFA step-up (`true` owns response, `false` falls back), `[NoReferrer]` (`INoReferrerMetadata`), and `MfaClaimPreservation`. Compose extra `IAuthorizationRequirement` types beside sealed `MfaRequirement`.
 - For [identifier traceability](../../../AGENTS.md#identifier-traceability), reuse `AuthAuditLogging` and verified account evidence.
 - Register an effective default or policy-selected auth scheme (exemptions do not select schemes). Attribute-route management/password controllers (`TUser : class`). Show `SharedKey` only during enrollment. Allow anonymous `Forgot`/`Reset`. Queue recovery with `QueuePasswordResetCode<TUser>` and apply via `IdentityPasswordRecovery.ResetAsync`.
@@ -65,7 +66,8 @@ Prefer [ScopeProblem helpers](../drn-sharedkernel/SKILL.md#choosing-an-exception
 
 ## Rate Limiting, Toasts, And Browser Error Reports
 
-- **Rate limiting**: Derive from `SingletonRateLimitRule`/`ScopedRateLimitRule` returning `null` or `RateLimitRuleResult`. Lower `Order` runs first. `ShortCircuitOnMatch` stops later rules. `[DisableRateLimiting]` bypasses pre-auth quota. `PolicyName` targets policies (`null` global, blank invalid). Defaults: 250/min post-auth, 2,500/min pre-auth IP (`DrnAppFeatures:DrnRateLimit`). Use stable user ID + scheme, immutable partition inputs, and keyed-hash rejection logs. State is process-local. Enforce cross-replica quotas externally.
+- `SingletonRateLimitRule`/`ScopedRateLimitRule` return `null` or `RateLimitRuleResult`. Lowest `Order` first. `ShortCircuitOnMatch` stops later rules. `[DisableRateLimiting]` skips pre-auth quota. `PolicyName` null means global, blank invalid. `DrnAppFeatures:DrnRateLimit` defaults per process to 250/min post-auth, 2,500/min pre-auth IP. Use stable user ID + scheme, immutable keys and keyed-hash rejection logs. Enforce replica-wide quotas externally.
+- `[FileUpload]` checks size and extension. Bound forms and validate content separately.
 - **HTMX toasts**: Call `HttpResponse.SendToast` (`DRN.Framework.Hosting.Extensions`) before response start to emit `showToast` and keep other `HX-Trigger` events.
 - **Browser error reports**: Derive from `ClientErrorControllerBase` with a route prefix (`[Authorize]`, `[ApiController]`, virtual `POST Report`, defaults: 3,600B cap, 5 req/60s per user). Override `CapturePolicy` for metadata.
 
@@ -79,7 +81,7 @@ Activate in `_ViewImports.cshtml`:
 ```
 
 - `authorized-only`/`anonymous-only` check `ScopeContext.Authenticated` (not MFA). `policy-only="PolicyName"` checks authorization with optional `policy-resource` and fails on invalid names. Visibility never replaces endpoint authorization.
-- **Vite manifests and headers**: Publish `.vite/manifest.json` (`DrnHostingViteManifestPublishItemsEnabled`, default `true`) with 44-char Base64 SHA-256 uncompressed `hash` (`brotliOnly` needs `.br` only, others need originals, symlinks under web root rejected). Use `DrnStaticFileHeaderOptions` (`Set`, `Remove`, `Override`, `IfMissing`) for exact-path headers. `/robots.txt` defaults to `Cache-Control: no-cache`.
+- Publish `.vite/manifest.json` (`DrnHostingViteManifestPublishItemsEnabled` defaults on) with unique keys, symlink-free paths and Base64 SHA-256 `hash` of original bytes. Deploy originals unless `brotliOnly` requires `.br`. Reserve sidecar URLs. Use `DrnStaticFileHeaderOptions` (`Set`, `Remove`, `Override`, `IfMissing`) for exact paths. `/robots.txt` defaults to `Cache-Control: no-cache`.
 
 ## Related Skills
 

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './hosted.ts';
 import { expectNoHorizontalOverflow, phoneViewport, skipToContent } from './pageChecks.ts';
 
 test.use({ viewport: phoneViewport });
@@ -11,7 +11,7 @@ const layouts = [
 ];
 
 for (const { path, status, skip, target } of layouts) {
-    test(`${path} has a visible keyboard shortcut to the main content on a phone`, async ({ page }) => {
+    test(`${path.split('?')[0]} has a visible keyboard shortcut to the main content on a phone`, async ({ page }) => {
         const response = await page.goto(path);
         expect(response?.status()).toBe(status);
         const main = page.getByRole('main');
@@ -45,13 +45,15 @@ test('the mobile menu opens from the keyboard and leads to the login form', asyn
     const navigation = page.getByRole('navigation', { name: 'Site', exact: true });
     const login = navigation.getByRole('link', { name: 'Log in', exact: true });
     await expect(login).toBeInViewport({ ratio: 1 });
+    await using oldMenu = await navigation.elementHandle();
+    expect(await oldMenu.evaluate((node) => !!bootstrap.Collapse.getInstance(node))).toBe(true);
     await page.keyboard.press('Tab');
     await expect(login).toBeFocused();
-    const response = page.waitForResponse('./User/Login');
-    await page.keyboard.press('Enter');
-    expect((await response).request().headers()['hx-boosted']).toBe('true');
+    const [response] = await Promise.all([page.waitForResponse('./User/Login'), page.keyboard.press('Enter')]);
+    expect(response.request().headers()['hx-boosted']).toBe('true');
     await expect(page).toHaveURL('./User/Login');
     await expect(page.getByRole('heading', { level: 1, name: 'Log in' })).toBeFocused();
+    await expect.poll(() => oldMenu.evaluate((node) => bootstrap.Collapse.getInstance(node) === null)).toBe(true);
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await page.keyboard.press('Tab');
     await expect(page.getByRole('textbox', { name: 'Email address' })).toBeFocused();

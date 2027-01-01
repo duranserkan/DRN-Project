@@ -1,53 +1,74 @@
-import type { IDrnOnmount } from '@/types/drnOnmount.types';
+import type { IDrnOnmount, MountCallback } from '@/types/drnOnmount.types';
 
-const registrationKeys = new Set<string>();
+const registrationKeys = new Map<string, string>();
+let pollPending = false;
+let retryNeeded = false;
 
-/**
- * Provides helper functions for registering components with the onmount library.
- * Assumes `onmount` global is available when register functions are *called*.
- */
-const drnOnmount: IDrnOnmount & { _isHtmxSwapping(): boolean } = {
+// HTMX inserts new body children before removing old ones, including newly appended portals.
+function swappingBody() {
+    return document.body?.classList.contains('htmx-swapping');
+}
+
+function poll() {
+    pollPending = false;
+    if (swappingBody()) return;
+    retryNeeded = false;
+    window.onmount();
+}
+
+function registerBehavior(selector: string, mount: MountCallback, unmount: MountCallback) {
+    // A failed callback must not interrupt cleanup and initialization of unrelated elements.
+    const cleanup: MountCallback = function (options) {
+        try {
+            return unmount.call(this, options);
+        } catch (error) {
+            globalThis.reportError(error);
+            return undefined;
+        }
+    };
+
+    onmount(
+        selector,
+        function (options) {
+            try {
+                if (mount.call(this, options) !== false) return undefined;
+            } catch (error) {
+                globalThis.reportError(error);
+            }
+            retryNeeded = true;
+            if (options.disposable) cleanup.call(this, options);
+            return false;
+        },
+        cleanup,
+    );
+}
+
+const drnOnmount: IDrnOnmount = {
     listRegistrationKeys() {
-        return [...registrationKeys];
+        return [...registrationKeys.values()];
     },
 
-    /**
-     * Returns true when document.body is mid-htmx swap.
-     *
-     * htmx's swapInnerHTML inserts new content before old children, then removes
-     * all old children — including any elements appended to document.body by
-     * component initializers (e.g. Syncfusion popups). Detecting this state lets
-     * us skip premature onmount() trigger calls; the existing htmx:load handler
-     * in appPostload.ts will call onmount() after the swap completes.
-     */
-    _isHtmxSwapping() {
-        return document.body?.classList.contains('htmx-swapping') ?? false;
+    schedulePoll(event) {
+        // HTMX drives all registrations. A newly available dependency only matters after a failed mount.
+        if (pollPending || (!event && (!retryNeeded || document.readyState === 'loading'))) return;
+        pollPending = true;
+        queueMicrotask(poll);
     },
-    /** Calls the disposable’s cleanup methods when the element is unmounted. */
+
     unregister: function (options = {}) {
         if (!this) return;
-
-        if (options.disposable && typeof options.disposable.dispose === 'function') {
-            options.disposable.dispose();
+        try {
+            if (typeof options.disposable?.dispose === 'function') options.disposable.dispose();
+        } finally {
+            if (typeof options.disposable?.destroy === 'function') options.disposable.destroy();
         }
-        if (options.disposable && typeof options.disposable.destroy === 'function') {
-            options.disposable.destroy();
-        }
-
-        // Event handler cleanup:
-        // - Component-level cleanup is handled by dispose()/destroy() above
-        // - For vanilla JS listeners, use AbortController or register cleanup in options.disposable
     },
 
-    /** Uses the default disposable cleanup on unmount. */
-    register: function (selector, registerCallback, idempotencyKey = '') {
-        // Delegate to registerFull with default unregister
-        this.registerFull(selector, registerCallback, this.unregister, idempotencyKey); // Use drnOnmount reference
+    register(selector, registerCallback, idempotencyKey) {
+        this.registerFull(selector, registerCallback, this.unregister, idempotencyKey);
     },
 
-    /** Register once. Only polling needs a ready DOM. */
-    registerFull: (selector, registerCallback, unregisterCallback, idempotencyKey = '') => {
-        // Basic input validation
+    registerFull(selector, registerCallback, unregisterCallback, idempotencyKey = '') {
         if (typeof selector !== 'string' || selector.trim() === '') {
             console.error('drnOnmount.registerFull: Invalid selector provided:', selector);
             return;
@@ -57,27 +78,35 @@ const drnOnmount: IDrnOnmount & { _isHtmxSwapping(): boolean } = {
             console.error('drnOnmount.registerFull: Registration callback must be a function.');
             return;
         }
-        if (unregisterCallback !== undefined && typeof unregisterCallback !== 'function') {
-            unregisterCallback = drnOnmount.unregister; // Use default if invalid
-        }
         if (typeof idempotencyKey !== 'string') {
             console.error('drnOnmount.registerFull: Idempotency key must be a string.');
             return;
         }
 
-        const selectorKey = selector + '_' + idempotencyKey;
-
-        if (!registrationKeys.has(selectorKey)) {
-            onmount(selector, registerCallback, unregisterCallback);
-            registrationKeys.add(selectorKey);
+        // The public labels are ambiguous when either value contains underscores.
+        const identity = JSON.stringify([selector, idempotencyKey]);
+        if (!registrationKeys.has(identity)) {
+            try {
+                // Validate CSS once before onmount stores a selector that would fail every future poll.
+                const normalized = onmount.selectify?.(selector) ?? selector;
+                // onmount indexes selectors on a plain object.
+                if (Object.hasOwn(Object.prototype, normalized)) {
+                    console.error('drnOnmount.registerFull: Reserved selector:', selector);
+                    return;
+                }
+                document.documentElement.matches(normalized);
+            } catch {
+                console.error('drnOnmount.registerFull: Invalid selector provided:', selector);
+                return;
+            }
+            const cleanup = typeof unregisterCallback === 'function' ? unregisterCallback : drnOnmount.unregister;
+            registerBehavior(selector, registerCallback, cleanup);
+            registrationKeys.set(identity, selector + '_' + idempotencyKey);
         }
 
-        // The browser deduplicates the same listener across all initial entries.
-        if (document.readyState === 'loading')
-            document.addEventListener('DOMContentLoaded', window.onmount, { once: true });
-        else if (!drnOnmount._isHtmxSwapping()) onmount(selector);
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', poll, { once: true });
+        else if (!pollPending && !swappingBody()) onmount(selector);
     },
 };
 
-// Export the onmount object if needed by other modules
 export default drnOnmount;

@@ -39,7 +39,7 @@ public partial class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHt
     private readonly AsyncLocal<TUser?> _partialPasswordCheck = new();
     private readonly AsyncLocal<PendingTwoFactorSignIn?> _twoFactorAttempt = new();
     private readonly AsyncLocal<HttpContext?> _revocationContext = new();
-    private (TUser User, string? LoginProvider)? _pendingChallenge;
+    private PendingChallenge? _pendingChallenge;
 
     private bool IsMfaEnforced => MfaAuthorization.IsMfaEnforced(
         Context.RequestServices.GetRequiredService<IOptions<AuthorizationOptions>>().Value);
@@ -149,7 +149,7 @@ public partial class DrnSignInManager<TUser>(UserManager<TUser> userManager, IHt
         try
         {
             var result = await base.SignInOrTwoFactorAsync(user, isPersistent, loginProvider, bypassTwoFactor);
-            _pendingChallenge = result.RequiresTwoFactor ? (user, loginProvider) : null;
+            _pendingChallenge = result.RequiresTwoFactor ? new PendingChallenge(user, loginProvider) : null;
             return result;
         }
         finally

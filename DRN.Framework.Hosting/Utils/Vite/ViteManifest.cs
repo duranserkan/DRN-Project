@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.IO.Enumeration;
 using System.Text.Json;
 using DRN.Framework.Hosting.Utils.Vite.Models;
 using DRN.Framework.SharedKernel;
@@ -23,84 +24,78 @@ public class ViteManifest(IWebHostEnvironment environment) : IViteManifest
     private const string ViteBuildOutputPrefix = "buildwww/";
     private const string NodeModulesPrefix = "node_modules/";
 
-    private FrozenDictionary<string, ViteManifestItem>? _manifestCache;
+    private static readonly JsonSerializerOptions ManifestOptions = new(JsonSerializerDefaults.Web)
+    {
+        AllowDuplicateProperties = false,
+        MaxDepth = 32
+    };
+
+    private volatile FrozenDictionary<string, ViteManifestItem>? _manifestCache;
     private readonly Lock _lock = new();
 
     public string ManifestRootPath => ResolveManifestRootPath();
 
-    public ViteManifestItem? GetManifestItem(string entryName)
-    {
-        entryName = GetSourceEntryName(entryName) ?? entryName;
-        ViteManifestItem? entry;
-        var cache = _manifestCache;
-        if (cache != null)
-            return cache.TryGetValue(entryName, out entry) ? entry : null;
-
-        EnsureManifest();
-        cache = Volatile.Read(ref _manifestCache);
-
-        return cache != null && cache.TryGetValue(entryName, out entry) ? entry : null;
-    }
+    public ViteManifestItem? GetManifestItem(string entryName) =>
+        GetManifest().TryGetValue(GetSourceEntryName(entryName) ?? entryName, out var item) ? item : null;
 
     /// <summary>
     /// Returns all parsed Vite manifest items across all discovered .vite/manifest.json files.
     /// Triggers lazy initialization if the manifest has not been loaded yet.
     /// </summary>
-    public IReadOnlyCollection<ViteManifestItem> GetAllManifestItems()
-    {
-        var cache = _manifestCache;
-        if (cache != null) return cache.Values;
+    public IReadOnlyCollection<ViteManifestItem> GetAllManifestItems() => GetManifest().Values;
 
-        EnsureManifest();
-        cache = Volatile.Read(ref _manifestCache);
-
-        return cache != null ? cache.Values : Array.Empty<ViteManifestItem>();
-    }
-
-    public static bool IsViteOrigin(string path) => GetSourceEntryName(path) != null;
+    public static bool IsViteOrigin(string path) => SourceEntryStart(path) >= 0;
 
     internal static string? GetSourceEntryName(string path)
     {
-        if (path.StartsWith("~/", StringComparison.Ordinal))
-            path = path[2..];
-        else if (path.StartsWith('/'))
-            path = path[1..];
-
-        var isSource = path.StartsWith(ViteBuildOutputPrefix, StringComparison.OrdinalIgnoreCase) ||
-                       path.StartsWith(NodeModulesPrefix, StringComparison.OrdinalIgnoreCase);
-        return isSource ? path : null;
+        var start = SourceEntryStart(path);
+        return start < 0 ? null : path[start..];
     }
 
-    private void EnsureManifest()
+    private static int SourceEntryStart(string path)
     {
-        if (Volatile.Read(ref _manifestCache) != null)
-            return;
+        var start = 0;
+        if (path.StartsWith("~/", StringComparison.Ordinal))
+            start = 2;
+        else if (path.StartsWith('/'))
+            start = 1;
 
+        var candidate = path.AsSpan(start);
+        var isSource = candidate.StartsWith(ViteBuildOutputPrefix, StringComparison.OrdinalIgnoreCase) ||
+                       candidate.StartsWith(NodeModulesPrefix, StringComparison.OrdinalIgnoreCase);
+        return isSource ? start : -1;
+    }
+
+    private FrozenDictionary<string, ViteManifestItem> GetManifest()
+    {
+        if (_manifestCache is { } cache)
+            return cache;
         lock (_lock)
-        {
-            if (Volatile.Read(ref _manifestCache) != null)
-                return;
+            return _manifestCache ??= LoadManifest();
+    }
 
-            var cache = new Dictionary<string, ViteManifestItem>();
-            var manifestRoot = ManifestRootPath;
-            var manifestFiles = GetManifestFiles(manifestRoot);
+    private FrozenDictionary<string, ViteManifestItem> LoadManifest()
+    {
+        var cache = new Dictionary<string, ViteManifestItem>(StringComparer.Ordinal);
+        var outputs = new Dictionary<string, ViteManifestItem>(StringComparer.Ordinal);
+        var manifestRoot = ManifestRootPath;
 
-            foreach (var manifestFile in manifestFiles)
-                try
-                {
-                    AddManifestFile(cache, manifestRoot, manifestFile);
-                }
-                catch (ConfigurationException)
-                {
-                    throw;
-                }
-                catch (Exception e)
-                {
-                    throw ExceptionFor.Configuration($"Failed to parse Vite manifest at {manifestFile}", e);
-                }
+        foreach (var manifestFile in GetManifestFiles(manifestRoot))
+            try
+            {
+                AddManifestFile(cache, outputs, manifestRoot, manifestFile);
+            }
+            catch (Exception e) when (e is not ConfigurationException)
+            {
+                throw ExceptionFor.Configuration($"Failed to parse Vite manifest at {manifestFile}", e);
+            }
 
-            Volatile.Write(ref _manifestCache, cache.ToFrozenDictionary());
-        }
+        // The static file provider always reserves each logical output's .br URL.
+        foreach (var item in outputs.Values)
+            if (outputs.ContainsKey(item.SidecarPath))
+                throw ExceptionFor.Configuration($"Vite output '{item.SidecarPath}' also names the Brotli sidecar of '{item.Path}'.");
+
+        return cache.ToFrozenDictionary(StringComparer.Ordinal);
     }
 
     private string ResolveManifestRootPath()
@@ -112,7 +107,7 @@ public class ViteManifest(IWebHostEnvironment environment) : IViteManifest
         return manifestRoot.NormalizeDirectoryPath();
     }
 
-    private static string[] GetManifestFiles(string manifestRoot)
+    private static IEnumerable<string> GetManifestFiles(string manifestRoot)
     {
         if (!Directory.Exists(manifestRoot))
             return [];
@@ -124,36 +119,51 @@ public class ViteManifest(IWebHostEnvironment environment) : IViteManifest
             IgnoreInaccessible = true
         };
 
-        return Directory.GetDirectories(manifestRoot, ViteManifestDirectoryName, options)
-            .Select(manifestDir => Path.Combine(manifestDir, "manifest.json"))
-            .Where(File.Exists)
-            .ToArray();
+        // Keep hidden .vite directories visible without following linked directory trees.
+        return new FileSystemEnumerable<string>(manifestRoot, static (ref FileSystemEntry entry) =>
+        {
+            if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw ExceptionFor.Configuration($"Vite manifest directory cannot be a symbolic link or reparse point: {entry.ToFullPath()}");
+            return Path.Combine(entry.ToFullPath(), "manifest.json");
+        }, options)
+        {
+            ShouldRecursePredicate = static (ref FileSystemEntry entry) => (entry.Attributes & FileAttributes.ReparsePoint) == 0,
+            ShouldIncludePredicate = static (ref FileSystemEntry entry) =>
+                entry.FileName.Equals(ViteManifestDirectoryName, PathExtensions.PathComparison) &&
+                (entry.IsDirectory || (entry.Attributes & FileAttributes.ReparsePoint) != 0)
+        };
     }
 
-    private static void AddManifestFile(Dictionary<string, ViteManifestItem> cache, string manifestRoot, string manifestFile)
+    private static void AddManifestFile(Dictionary<string, ViteManifestItem> cache, Dictionary<string, ViteManifestItem> outputs,
+        string manifestRoot, string manifestFile)
     {
         var canonicalManifestFile = manifestRoot.GetPathWithinDirectory(manifestFile);
+        if (!File.Exists(canonicalManifestFile))
+            return;
 
         using var stream = File.OpenRead(canonicalManifestFile);
-        var manifest = JsonSerializer.Deserialize<Dictionary<string, ViteManifestItem>>(stream);
-
-        if (manifest == null)
-            return;
+        var manifest = JsonSerializer.Deserialize<Dictionary<string, ManifestEntry>>(stream, ManifestOptions)
+                       ?? throw ExceptionFor.Configuration($"Expected a JSON object in Vite manifest at {manifestFile}");
 
         var manifestDir = Path.GetDirectoryName(canonicalManifestFile)!;
         var scriptDir = Path.GetDirectoryName(manifestDir)!;
-        var relativeDir = Path.GetRelativePath(manifestRoot, scriptDir)
-            .Replace(Path.DirectorySeparatorChar, '/')
-            .Replace(Path.AltDirectorySeparatorChar, '/')
-            .Trim('/');
-        var outputDir = string.IsNullOrWhiteSpace(relativeDir) || relativeDir == "." ? "/" : $"/{relativeDir}/";
+        var relativeDir = Path.GetRelativePath(manifestRoot, scriptDir).Replace(Path.DirectorySeparatorChar, '/');
+        if (relativeDir != "." && !IsRelativeAssetPath(relativeDir))
+            throw ExceptionFor.Configuration($"Invalid Vite output directory for manifest at {manifestFile}");
+        var outputDir = relativeDir == "." ? "/" : $"/{relativeDir}/";
 
         Span<byte> digest = stackalloc byte[32];
         foreach (var (key, value) in manifest)
         {
+            if (string.IsNullOrWhiteSpace(key))
+                throw ExceptionFor.Configuration($"Empty entry name in Vite manifest at {manifestFile}");
+            if (!IsRelativeAssetPath(value.File))
+                throw ExceptionFor.Configuration($"Vite manifest at {manifestFile} references an invalid file or a file outside its output directory: {value.File}");
+
             var originalPath = ResolveAssetPath(value.File);
-            var sidecarPath = ResolveAssetPath(value.File + ".br");
-            var deployedFile = value.BrotliOnly ? value.File + ".br" : value.File;
+            var sidecarFile = value.File + ".br";
+            var sidecarPath = ResolveAssetPath(sidecarFile);
+            var deployedFile = value.BrotliOnly ? sidecarFile : value.File;
             var deployedPath = value.BrotliOnly ? sidecarPath : originalPath;
 
             if (!File.Exists(deployedPath))
@@ -162,7 +172,17 @@ public class ViteManifest(IWebHostEnvironment environment) : IViteManifest
             if (value.Hash is not { Length: 44 } || !Convert.TryFromBase64String(value.Hash, digest, out var written) || written != digest.Length)
                 throw ExceptionFor.Configuration($"Vite manifest at {manifestFile} requires a base64 SHA-256 hash for {value.File}. Configure the frontend build to hash the uncompressed bytes and regenerate the manifest.");
 
-            cache[key] = value.WithOutputDirectory(outputDir, value.BrotliOnly || File.Exists(sidecarPath));
+            var item = new ViteManifestItem(value.File, value.Src ?? key, outputDir, value.Hash, value.BrotliOnly,
+                value.BrotliOnly || File.Exists(sidecarPath));
+            var entryName = GetSourceEntryName(key) ?? key;
+            if (!cache.TryAdd(entryName, item))
+                throw ExceptionFor.Configuration($"Duplicate Vite entry '{key}' in manifest at {manifestFile}. Already mapped to '{cache[entryName].Path}'.");
+            if (!outputs.TryAdd(item.Path, item))
+            {
+                var existing = outputs[item.Path];
+                if (item.Hash != existing.Hash || item.BrotliOnly != existing.BrotliOnly)
+                    throw ExceptionFor.Configuration($"Conflicting Vite entries for '{item.Path}' in manifest at {manifestFile}");
+            }
         }
 
         string ResolveAssetPath(string file)
@@ -177,4 +197,22 @@ public class ViteManifest(IWebHostEnvironment environment) : IViteManifest
             }
         }
     }
+
+    private static bool IsRelativeAssetPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || Path.IsPathRooted(path) || path.EndsWith(' '))
+            return false;
+
+        foreach (var c in path)
+            if (char.IsControl(c) || c is '\\' or '?' or '#' or '%')
+                return false;
+
+        foreach (var range in path.AsSpan().Split('/'))
+            if (path.AsSpan()[range] is "" or "." or "..")
+                return false;
+
+        return true;
+    }
+
+    private readonly record struct ManifestEntry(string File, string? Src, string Hash, bool BrotliOnly);
 }

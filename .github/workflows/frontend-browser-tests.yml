@@ -6,6 +6,13 @@ on:
       artifact-id:
         type: string
         required: true
+      coverage-id:
+        type: string
+        required: true
+    outputs:
+      coverage-id:
+        description: "Merged Vitest and hosted LCOV for Sonar."
+        value: ${{ jobs.hosted.outputs.coverage-id }}
 
 jobs:
   browser:
@@ -13,22 +20,25 @@ jobs:
       contents: read
     runs-on: ubuntu-26.04
     timeout-minutes: 15
-    env:
+    env: &browser-environment
       SOURCE: ${{ github.event_name == 'pull_request' && 'src' || '.' }}
       PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.66.1-resolute@sha256:07fc423d482c7c7f6d901f2f0ed3b1c8d091210f10d413a4ea03d8d3a24ec8d7
     steps:
-      - name: Checkout CI code
+      - &checkout-ci
+        name: Checkout CI code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
-      - name: Checkout PR source
+      - &checkout-source
+        name: Checkout PR source
         if: github.event_name == 'pull_request'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: src
           persist-credentials: false
-      - name: Check Playwright image against package-lock.json
+      - &check-image
+        name: Check Playwright image against package-lock.json
         working-directory: ${{ env.SOURCE }}/Sample.Hosted
         run: |
           if ! version="$(jq -er '.packages["node_modules/@playwright/test"].version' package-lock.json)" ||
@@ -41,21 +51,25 @@ jobs:
             echo "::error::Locked @playwright/test $version requires $expected_tag. Update PLAYWRIGHT_IMAGE (currently ${PLAYWRIGHT_IMAGE%@*}) and its verified digest."
             exit 1
           fi
-      - name: Install audited frontend dependencies
+      - &audit-dependencies
+        name: Install audited frontend dependencies
         uses: ./.github/actions/frontend-validation
         with:
           repository-directory: ${{ env.SOURCE }}
           working-directory: ${{ env.SOURCE }}/Sample.Hosted
-      - name: Set aside checked-in assets
+      - &move-assets
+        name: Set aside checked-in assets
         working-directory: ${{ env.SOURCE }}/Sample.Hosted
         run: mv wwwroot "$RUNNER_TEMP/checkout-wwwroot"
-      - name: Download built frontend assets
+      - &download-assets
+        name: Download built frontend assets
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ inputs.artifact-id }}
           merge-multiple: true
           path: ${{ env.SOURCE }}/Sample.Hosted/wwwroot
-      - name: Pull pinned Playwright image from Microsoft
+      - &pull-image
+        name: Pull pinned Playwright image from Microsoft
         run: docker pull "$PLAYWRIGHT_IMAGE"
       - name: Prepare fixture output
         run: mkdir -- "$RUNNER_TEMP/playwright-output"
@@ -99,3 +113,90 @@ jobs:
           path: ${{ runner.temp }}/playwright-traces
           if-no-files-found: ignore
           retention-days: 7
+
+  hosted:
+    permissions:
+      contents: read
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    env: *browser-environment
+    outputs:
+      complete: ${{ steps.hosted.outputs.complete }}
+      coverage-id: ${{ steps.coverage.outputs.artifact-id }}
+    steps:
+      - *checkout-ci
+      - *checkout-source
+      - *check-image
+      - *audit-dependencies
+      - *move-assets
+      - *download-assets
+      - *pull-image
+      - name: Set up trusted SDK
+        uses: ./.github/actions/setup-sdk-and-tools
+        with:
+          working-directory: ${{ env.SOURCE }}
+      - name: Build the disposable host with the tested web root
+        uses: ./.github/actions/dotnet-build
+        with:
+          working-directory: ${{ env.SOURCE }}
+          solution-file: DRN.slnx
+          build-project: DRN.Test.Integration/DRN.Test.Integration.csproj
+      - name: Download Vitest coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ inputs.coverage-id }}
+          merge-multiple: true
+          path: ${{ env.SOURCE }}/Sample.Hosted
+      - name: Check live Razor selectors and run hosted browser journeys
+        id: hosted
+        env:
+          DRN_HOSTED_LCOV: coverage-frontend.info
+        working-directory: ${{ env.SOURCE }}/Sample.Hosted
+        shell: bash
+        run: |
+          set -euo pipefail
+          transport="$(mktemp -d)"
+          node_root="$(dirname "$(dirname "$(command -v node)")")"
+          # The container cannot reach the network or the host's account socket.
+          # Playwright forwards only the four verified Kestrel ports over this private socket.
+          browser="$(docker run --detach --interactive --rm --pull=never --init --network none --log-driver none \
+            --user "$(id -u):$(id -g)" --cap-drop=ALL --security-opt=no-new-privileges --shm-size=1g \
+            --read-only --tmpfs /tmp:mode=1777 --env HOME=/tmp --workdir /client \
+            --volume "$node_root:/opt/ci-node:ro" --volume "$PWD/node_modules:/client/node_modules:ro" \
+            --volume "$PWD/buildwww/tests/hosted/browserServer.ts:/client/browserServer.ts:ro" \
+            --volume "$transport:/transport" "$PLAYWRIGHT_IMAGE" /opt/ci-node/bin/node browserServer.ts)"
+          trap 'docker stop --timeout 5 "$browser" >/dev/null || true' EXIT
+          export DRN_BROWSER_TRANSPORT="$transport"
+          summary="$(mktemp)"
+          node buildwww/tests/hosted/runHosted.ts | tee "$summary"
+          grep -Fx 'Hosted JavaScript coverage merged' "$summary" >/dev/null
+          grep -Fx 'Hosted Razor coverage complete' "$summary" >/dev/null
+          docker stop --timeout 5 "$browser" >/dev/null
+          trap - EXIT
+          echo 'complete=true' >> "$GITHUB_OUTPUT"
+      - name: Publish merged frontend coverage
+        id: coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sample-frontend-coverage
+          path: ${{ env.SOURCE }}/Sample.Hosted/coverage-frontend.info
+          if-no-files-found: error
+          overwrite: true
+
+  required:
+    if: always()
+    needs: [browser, hosted]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Require both Playwright suites
+        env:
+          FIXTURES: ${{ needs.browser.result }}
+          HOSTED: ${{ needs.hosted.result }}
+          COMPLETE: ${{ needs.hosted.outputs.complete }}
+        run: |
+          [[ "$FIXTURES" == success && "$HOSTED" == success && "$COMPLETE" == true ]] || {
+            echo "::error::Both the isolated suite and the full hosted Razor coverage check must complete."
+            exit 1
+          }

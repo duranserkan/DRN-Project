@@ -27,12 +27,13 @@ jobs:
     uses: ./.github/workflows/frontend-artifact.yml
 
   playwright:
-    needs: frontend-assets
+    needs: [frontend-assets, frontend]
     permissions:
       contents: read
     uses: ./.github/workflows/frontend-browser-tests.yml
     with:
       artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
+      coverage-id: ${{ needs.frontend.outputs.coverage-id }}
 
   frontend:
     permissions:

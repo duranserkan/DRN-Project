@@ -1,4 +1,7 @@
-using DRN.Framework.Utils.Scope;
+using System.Buffers.Binary;
+using System.IO.Hashing;
+using DRN.Framework.Utils.Validators;
+using QRCoder;
 using Sample.Application.Services.SampleIdentity;
 using Sample.Domain.SampleIdentity.ProfilePictures;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
@@ -10,85 +13,67 @@ public class ProfilePictureServiceTests
     [Theory]
     [DataInlineUnit(false)]
     [DataInlineUnit(true)]
-    public async Task CreateProfilePictureAsync_Should_Store_Normalized_Jpeg(bool trailingData)
+    public async Task CreateProfilePictureAsync_Should_Save_Only_The_Processed_Image_For_The_Owner(bool png)
     {
         var repository = Substitute.For<IProfilePictureRepository>();
-        repository.UpdateProfilePictureAsync(Arg.Any<ProfilePicture>(), Arg.Any<SampleUser>()).Returns(Task.CompletedTask);
         var service = new ProfilePictureService(repository);
         var user = new SampleUser { Id = Guid.NewGuid().ToString("N") };
-        var jpeg = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Data", "100.jpeg"));
-        var payload = trailingData
-            ? jpeg.Concat(new byte[] { 0x00, 0x00, 0x4D, 0x45, 0x54, 0x41 }).ToArray()
-            : jpeg;
-        using var stream = new MemoryStream(payload);
+        byte[] bytes;
+        if (png)
+        {
+            var image = PngByteQRCodeHelper.GetQRCode("profile", QRCodeGenerator.ECCLevel.Q, 2, true);
+            // Insert a valid tEXt chunk immediately before IEND.
+            var text = "tEXtComment\0private"u8;
+            Span<byte> crc = stackalloc byte[4];
+            BinaryPrimitives.WriteUInt32BigEndian(crc, Crc32.HashToUInt32(text));
+            bytes = [.. image.AsSpan(..^12), 0, 0, 0, (byte)(text.Length - 4), .. text, .. crc, .. image.AsSpan(^12..)];
+        }
+        else
+        {
+            var image = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Data", "100.jpeg"));
+            bytes = [0xFF, 0xD8, 0xFF, 0xFE, 0, 9, .. "private"u8, .. image.AsSpan(2)];
+        }
+        using var stream = new MemoryStream(bytes);
+        ProfilePicture? saved = null;
+        repository.UpdateProfilePictureAsync(Arg.Do<ProfilePicture>(picture => saved = picture), user).Returns(Task.CompletedTask);
 
-        await service.CreateProfilePictureAsync(user, stream, payload.Length);
+        var status = await service.CreateProfilePictureAsync(user, stream);
 
-        await repository.Received(1).UpdateProfilePictureAsync(
-            Arg.Is<ProfilePicture>(picture => picture!.UserId == user.Id && picture.ImageData.SequenceEqual(jpeg)),
-            user);
+        status.Should().Be(ImageUploadStatus.Success);
+        await repository.Received(1).UpdateProfilePictureAsync(Arg.Any<ProfilePicture>(), user);
+        Assert.NotNull(saved);
+        saved.UserId.Should().Be(user.Id);
+        saved.ImageData.Length.Should().BeInRange(1, ProfilePicturePolicy.MaxFileSize);
+        saved.ImageData.AsSpan().IndexOf("private"u8).Should().Be(-1);
+        ImageUploadProcessor.GetContentType(saved.ImageData).Should().Be(png ? "image/png" : "image/jpeg");
     }
 
     [Theory]
-    [DataMemberUnit(nameof(InvalidJpegPayloads))]
-    public async Task CreateProfilePictureAsync_Should_Reject_Invalid_Jpeg_Payload(DrnTestContextUnit context, byte[] payload)
+    [DataInlineUnit(0, ImageUploadStatus.InvalidImage)]
+    [DataInlineUnit(100 * 1024, ImageUploadStatus.InvalidImage)]
+    [DataInlineUnit(100 * 1024 + 1, ImageUploadStatus.TooLarge)]
+    public async Task CreateProfilePictureAsync_Should_Never_Save_Rejected_Content(int length, ImageUploadStatus expected)
     {
-        ScopeContext.InitializeForTest(context);
         var repository = Substitute.For<IProfilePictureRepository>();
-        repository.UpdateProfilePictureAsync(Arg.Any<ProfilePicture>(), Arg.Any<SampleUser>()).Returns(Task.CompletedTask);
         var service = new ProfilePictureService(repository);
-        var user = new SampleUser { Id = Guid.NewGuid().ToString("N") };
-        using var stream = new MemoryStream(payload);
+        using var stream = new MemoryStream(new byte[length]);
 
-        var upload = async () => await service.CreateProfilePictureAsync(user, stream, payload.Length);
+        var status = await service.CreateProfilePictureAsync(new SampleUser(), stream);
 
-        await upload.Should().ThrowExactlyAsync<ValidationException>()
-            .WithMessage("Profile picture must be a valid JPEG image.");
-        ScopeContext.Problem.Detail.Should().BeNull();
+        status.Should().Be(expected);
         await repository.DidNotReceive().UpdateProfilePictureAsync(Arg.Any<ProfilePicture>(), Arg.Any<SampleUser>());
     }
 
-    [Theory]
-    [DataInlineUnit]
-    public async Task CreateProfilePictureAsync_Should_Reject_Payload_Over_MaxSize(DrnTestContextUnit context)
+    [Fact]
+    public async Task CreateProfilePictureAsync_Should_Honor_Cancellation_Before_Reading_Or_Saving()
     {
-        ScopeContext.InitializeForTest(context);
         var repository = Substitute.For<IProfilePictureRepository>();
-        repository.UpdateProfilePictureAsync(Arg.Any<ProfilePicture>(), Arg.Any<SampleUser>()).Returns(Task.CompletedTask);
         var service = new ProfilePictureService(repository);
-        var user = new SampleUser { Id = Guid.NewGuid().ToString("N") };
-        var jpeg = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Data", "100.jpeg"));
-        using var stream = new MemoryStream(jpeg);
+        using var stream = new MemoryStream();
 
-        var upload = async () => await service.CreateProfilePictureAsync(user, stream, jpeg.Length - 1);
+        var upload = () => service.CreateProfilePictureAsync(new SampleUser(), stream, new CancellationToken(true));
 
-        await upload.Should().ThrowExactlyAsync<ValidationException>()
-            .WithMessage("Profile picture exceeds the maximum allowed size.");
+        await upload.Should().ThrowAsync<OperationCanceledException>();
         await repository.DidNotReceive().UpdateProfilePictureAsync(Arg.Any<ProfilePicture>(), Arg.Any<SampleUser>());
-    }
-
-    [Theory]
-    [DataInlineUnit]
-    public async Task CreateProfilePictureAsync_Should_Reject_Invalid_MaxSize(DrnTestContextUnit context)
-    {
-        ScopeContext.InitializeForTest(context);
-        var repository = Substitute.For<IProfilePictureRepository>();
-        repository.UpdateProfilePictureAsync(Arg.Any<ProfilePicture>(), Arg.Any<SampleUser>()).Returns(Task.CompletedTask);
-        var service = new ProfilePictureService(repository);
-        var user = new SampleUser { Id = Guid.NewGuid().ToString("N") };
-        using var stream = new MemoryStream([]);
-
-        var upload = async () => await service.CreateProfilePictureAsync(user, stream, -1);
-
-        await upload.Should().ThrowExactlyAsync<ValidationException>()
-            .WithMessage("Profile picture maximum size must be zero or greater.");
-        await repository.DidNotReceive().UpdateProfilePictureAsync(Arg.Any<ProfilePicture>(), Arg.Any<SampleUser>());
-    }
-
-    public static IEnumerable<object[]> InvalidJpegPayloads()
-    {
-        yield return [new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x00 }];
-        yield return [new byte[] { 0xFF, 0xD8, 0xFF }];
-        yield return [new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0xFF, 0xD9 }];
     }
 }

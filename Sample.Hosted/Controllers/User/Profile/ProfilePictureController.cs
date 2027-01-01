@@ -1,4 +1,5 @@
-using DRN.Framework.Utils.Time;
+using System.Net.Mime;
+using DRN.Framework.Utils.Validators;
 using Sample.Domain.SampleIdentity.ProfilePictures;
 
 namespace Sample.Hosted.Controllers.User.Profile;
@@ -8,27 +9,34 @@ namespace Sample.Hosted.Controllers.User.Profile;
 [Authorize]
 public class ProfilePictureController(IProfilePictureRepository ppRepository, IWebHostEnvironment hostingEnvironment) : ControllerBase
 {
-    private const string JpegContentType = "image/jpeg";
-    
     [HttpGet("{userId:required}")]
-    [Produces(JpegContentType)] // Adjust MIME type if needed
-    [ProducesResponseType(typeof(FileStreamResult), StatusCodes.Status200OK)]
+    [Produces(MediaTypeNames.Image.Jpeg, MediaTypeNames.Image.Png)]
+    [ProducesResponseType(typeof(FileResult), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Get(string userId)
     {
         if (ScopeContext.UserId is not { Length: > 0 } accountId || userId != accountId)
             return NotFound();
 
-        var ppData = await ppRepository.GetProfilePictureAsync(userId);
-        Stream stream = ppData != null
-            ? new MemoryStream(ppData.ImageData)
-            : System.IO.File.OpenRead(Path.Combine(hostingEnvironment.WebRootPath, "images", "mountain.jpg")); //from Lorem Picsum
-        
-        // Set caching headers
-        Response.Headers.CacheControl = "private, max-age=31536000"; // Cache for 1 year
-        Response.Headers.AppendCommaSeparatedValues("Vary", "Cookie", "Authorization");
-        Response.Headers.Expires = DateTimeProvider.UtcNow.AddYears(1).ToString("R");
+        var picture = await ppRepository.GetProfilePictureAsync(userId);
+        FileResult image;
+        if (picture == null)
+        {
+            var path = Path.Combine(hostingEnvironment.WebRootPath, "images", "mountain.jpg");
+            image = File(System.IO.File.OpenRead(path), MediaTypeNames.Image.Jpeg);
+        }
+        else
+        {
+            var contentType = ImageUploadProcessor.GetContentType(picture.ImageData);
+            if (contentType == null)
+                return NotFound();
 
-        return new FileStreamResult(stream, JpegContentType);
+            image = File(picture.ImageData, contentType);
+        }
+
+        Response.Headers.CacheControl = "private, max-age=2592000, must-revalidate";
+        Response.Headers.AppendCommaSeparatedValues("Vary", "Cookie", "Authorization");
+
+        return image;
     }
 }

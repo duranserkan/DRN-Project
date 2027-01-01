@@ -2,15 +2,15 @@
 <html lang="en">
     <head>
         <meta charset="utf-8" />
-        <title>Notification regression fixture</title>
+        <title>HTMX response fixture</title>
         <script type="module" src="/fixture.ts"></script>
     </head>
     <body>
-        <main id="drn-main-content" tabindex="-1" class="container py-3" data-js-sidebar-tooltips="true">
+        <main class="container py-3">
+            <!-- Change the owner while an unrelated request is in flight. -->
             <div id="account-context">
                 <div data-notification-context data-notification-app="/" data-notification-owner="account-a"></div>
             </div>
-            <div id="drn-problem-summary" class="d-none" hidden></div>
             <label for="draft">Unsubmitted draft</label>
             <input id="draft" value="Draft to preserve" />
             <button type="button" hx-get="/operations/pending" hx-target="#operation-result">
@@ -19,6 +19,7 @@
             <button type="button" hx-get="/operations/account" hx-target="#account-context">Change account</button>
             <div id="operation-result">Original result</div>
 
+            <!-- Independent forms keep one operation's errors visible while the other recovers. -->
             <form id="profile" aria-label="Profile" hx-post="/operations/profile" hx-target="#profile-result">
                 <label for="name">Display name</label>
                 <input
@@ -41,135 +42,6 @@
                 <button type="submit">Save preferences</button>
             </form>
             <div id="preferences-result"></div>
-            <aside aria-label="Sidebar actions">
-                <ul class="nav nav-pills flex-nowrap p-1 mt-1">
-                    <li class="nav-item" id="notification-trigger"></li>
-                    <li class="nav-item" data-js-actionbar-item>
-                        <div data-bs-title="Messages" data-bs-toggle="tooltip" data-bs-placement="left">
-                            <button
-                                type="button"
-                                class="btn btn-light nav-link d-flex align-items-center justify-content-center p-2 w-100 border-top rounded-0"
-                                aria-label="Messages"
-                                aria-describedby="messages-badge"
-                                data-bs-toggle="offcanvas"
-                                data-bs-target="#messages-panel"
-                                aria-controls="messages-panel"
-                            >
-                                <span class="position-relative">
-                                    <i class="bi bi-envelope fs-5" aria-hidden="true"></i>
-                                    <span
-                                        id="messages-badge"
-                                        class="position-absolute top-0 start-100 translate-middle badge rounded-pill text-bg-danger"
-                                    >
-                                        <span data-actionbar-count>9+</span>
-                                        <span class="visually-hidden">unread messages</span>
-                                    </span>
-                                </span>
-                            </button>
-                        </div>
-                    </li>
-                    <li class="nav-item" data-js-actionbar-item>
-                        <div data-bs-title="Support" data-bs-toggle="tooltip" data-bs-placement="left">
-                            <button
-                                type="button"
-                                class="btn btn-light nav-link d-flex align-items-center justify-content-center p-2 w-100 border-top rounded-0"
-                                aria-label="Support"
-                                aria-describedby="support-badge"
-                                data-bs-toggle="offcanvas"
-                                data-bs-target="#support-panel"
-                                aria-controls="support-panel"
-                            >
-                                <span class="position-relative">
-                                    <i class="bi bi-headset fs-5" aria-hidden="true"></i>
-                                    <span
-                                        id="support-badge"
-                                        class="position-absolute top-0 start-100 translate-middle badge rounded-pill text-bg-danger"
-                                    >
-                                        <span data-actionbar-count>1</span>
-                                        <span class="visually-hidden">unread support response</span>
-                                    </span>
-                                </span>
-                            </button>
-                        </div>
-                    </li>
-                </ul>
-            </aside>
-            <aside class="position-fixed bottom-0 end-0 d-flex flex-md-column overflow-auto mw-100" aria-label="Tools">
-                <div id="status-badges" class="flex-shrink-0"></div>
-            </aside>
         </main>
-        <output id="drn-notification-polite" class="visually-hidden" aria-live="polite" aria-atomic="true"></output>
-        <div
-            id="drn-notification-assertive"
-            class="visually-hidden"
-            role="alert"
-            aria-live="assertive"
-            aria-atomic="true"
-        ></div>
-        <!-- The shell's server-owned account marker is supplied above. Controls come from the real partials. -->
-        <div
-            id="offCanvasSidebarActionCanvasNotifications"
-            class="offcanvas offcanvas-end"
-            tabindex="-1"
-            data-bs-scroll="true"
-            aria-labelledby="drn-notifications-title"
-            hx-boost="false"
-        >
-            <div class="offcanvas-header">
-                <h2 id="drn-notifications-title" class="offcanvas-title h5">Notifications</h2>
-                <button
-                    type="button"
-                    class="btn-close"
-                    data-bs-dismiss="offcanvas"
-                    aria-label="Close notifications"
-                ></button>
-            </div>
-            <div class="offcanvas-body" id="notification-content"></div>
-        </div>
-        <div
-            id="messages-panel"
-            class="offcanvas offcanvas-end"
-            data-bs-scroll="true"
-            tabindex="-1"
-            aria-labelledby="messages-title"
-        >
-            <div class="offcanvas-header">
-                <h2 id="messages-title" class="offcanvas-title h5 fw-semibold d-flex align-items-center gap-3">
-                    <i class="bi bi-envelope" aria-hidden="true"></i>
-                    Messages
-                    <span class="badge rounded-pill text-bg-danger">
-                        <span>9+</span>
-                        <span class="visually-hidden">unread messages</span>
-                    </span>
-                </h2>
-                <button
-                    type="button"
-                    class="btn-close"
-                    data-bs-dismiss="offcanvas"
-                    aria-label="Close Messages"
-                ></button>
-            </div>
-            <div class="offcanvas-body">Unread messages</div>
-        </div>
-        <div
-            id="support-panel"
-            class="offcanvas offcanvas-end"
-            data-bs-scroll="true"
-            tabindex="-1"
-            aria-labelledby="support-title"
-        >
-            <div class="offcanvas-header">
-                <h2 id="support-title" class="offcanvas-title h5 fw-semibold d-flex align-items-center gap-3">
-                    <i class="bi bi-headset" aria-hidden="true"></i>
-                    Support
-                    <span class="badge rounded-pill text-bg-danger">
-                        <span>1</span>
-                        <span class="visually-hidden">unread support response</span>
-                    </span>
-                </h2>
-                <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close Support"></button>
-            </div>
-            <div class="offcanvas-body">Unread support responses</div>
-        </div>
     </body>
 </html>

@@ -5,7 +5,8 @@ import { mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { FullConfig, Suite } from '@playwright/test/reporter';
+import type { FullConfig, Suite, TestCase, TestResult } from '@playwright/test/reporter';
+import HostedReporter from '../hosted/hostedReporter.ts';
 import PlaywrightSummary from './playwright.ts';
 import VitestSummary from './vitest.ts';
 import { testSummary } from './summary.ts';
@@ -60,6 +61,36 @@ test('Playwright --list discovers tests without reading coverage or publishing a
     assert.match(output, /home\.spec\.ts/);
     assert.doesNotMatch(output, /Test Run Summary|Frontend coverage failed/);
     assert.equal(readFileSync(jobSummary, 'utf8'), '');
+});
+
+test.each(['omitted', 'valid', 'missing', 'empty'])('manual hosted runs handle %s LCOV privately', async (input) => {
+    using directory = mkdtempDisposableSync(join(process.cwd(), '.frontend-reporter-'));
+    const report = join(directory.path, 'private@example.test.info');
+    const jobSummary = join(directory.path, 'summary.md');
+    if (input === 'valid') writeFileSync(report, 'SF:app.ts\nDA:1,1\nend_of_record\n');
+    if (input === 'empty') writeFileSync(report, '');
+    vi.stubEnv('PLAYWRIGHT_LCOV_REPORT', input === 'omitted' ? undefined : report);
+    vi.stubEnv('GITHUB_STEP_SUMMARY', jobSummary);
+    vi.stubEnv('FRONTEND_ACTION_SUMMARIZES_COVERAGE', undefined);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const reporter = new HostedReporter();
+    const testCase = {
+        id: 'home',
+        title: 'Home',
+        location: { file: 'home.spec.ts', line: 1, column: 1 },
+        expectedStatus: 'passed',
+    } as TestCase;
+    const passed: Partial<TestResult> = { status: 'passed', retry: 0, duration: 10, annotations: [] };
+    reporter.onBegin({ workers: 1 } as FullConfig, { allTests: () => [testCase] } as Suite);
+    reporter.onTestEnd(testCase, passed as TestResult);
+    const outcome = await reporter.onEnd({ status: 'passed', startTime: new Date(), duration: 10 });
+    const failed = input === 'missing' || input === 'empty';
+    assert.deepEqual(outcome, failed ? { status: 'failed' } : undefined);
+    const summary = readFileSync(jobSummary, 'utf8');
+    assert.equal(summary.includes('All frontend sources | 1 | 1 | 100.0%'), input === 'valid');
+    assert.equal(summary.includes('Frontend coverage failed'), failed);
+    assert.doesNotMatch(summary, /private@example|ENOENT/);
+    assert.doesNotMatch(log.mock.calls.flat().join('\n'), /private@example|ENOENT/);
 });
 
 test('Vitest reports aggregate counts and escapes failure details in the GitHub summary', () => {

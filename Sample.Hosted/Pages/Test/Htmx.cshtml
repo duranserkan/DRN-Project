@@ -272,43 +272,35 @@
 @section Scripts {
     <script src="buildwww/app/ts/testBehaviors.ts"></script>
     <script>
-        console.log("Htmx scripts loaded pre");
-
-        DRN.Onmount.register('#divJsTestOutput1', function () {
-            document.querySelector("#divJsTestOutput1").textContent = 'ready to test';
-        });
-        DRN.Onmount.register('#divJsTestOutput2', function () {
-            document.querySelector("#divJsTestOutput2").textContent = 'ready to test';
+        DRN.Onmount.register('#divJsTestOutput1, #divJsTestOutput2', function () {
+            this.textContent = 'ready to test';
         });
 
         DRN.Onmount.register('#btnJqueryTest', function (options) {
-            console.log("#btnJqueryTest on click handler 1 registered with " + options.id)
-
-            this.addEventListener("click", function () {
+            const run = () => {
                 document.querySelector("#divJsTestOutput1").textContent = "#btnJqueryTest works: Handler 1 " + options.id;
-            });
-        }, "handler1")
+            };
+            this.addEventListener("click", run);
+            options.disposable = { dispose: () => this.removeEventListener("click", run) };
+        }, "handler1");
 
         DRN.Onmount.register('#btnJqueryTestClean', function (options) {
-            console.log("#btnJqueryTestClean on click handler registered with " + options.id)
-
-
-            this.addEventListener("click", function () {
+            const clear = () => {
                 document.querySelector("#divJsTestOutput1").textContent = "";
                 document.querySelector("#divJsTestOutput2").textContent = "";
-            });
-        })
-
-        console.log("Htmx scripts loaded post");
+            };
+            this.addEventListener("click", clear);
+            options.disposable = { dispose: () => this.removeEventListener("click", clear) };
+        });
     </script>
 
     <script disable-nonce>
         DRN.Onmount.register('#btnJqueryTest', function (options) {
-            console.log("#btnJqueryTest on click handler 2 registered with " + options.id)
-
-            this.addEventListener("click", function () {
+            const run = () => {
                 document.querySelector("#divJsTestOutput2").textContent = "#btnJqueryTest works: Handler 2 with " + options.id;
-            });
+            };
+            this.addEventListener("click", run);
+            options.disposable = { dispose: () => this.removeEventListener("click", run) };
         }, "handler2");
     </script>
 }

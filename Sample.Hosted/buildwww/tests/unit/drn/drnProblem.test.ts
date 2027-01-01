@@ -1,6 +1,7 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import problem from '../app/ts/drn/drnProblem.ts';
+import problem from '../../../app/ts/drn/drnProblem.ts';
+import { installBrowserGlobals } from '../browserGlobals.ts';
 
 test('public fields and validation survive parsing while HTTP status wins', () => {
     const result = problem.parse(
@@ -76,14 +77,11 @@ test('field keys cannot mutate prototypes and unknown types remain usable identi
 });
 
 test('a problem records once and its fallback toast opts out of recording', () => {
-    const originalWindow = globalThis.window;
-    const originalDocument = globalThis.document;
-    const originalElement = globalThis.Element;
     let notification!: Parameters<IDRN['Notifications']['publish']>[0];
     let toast!: Parameters<IDRN['Toast']['show']>[0];
-    Object.defineProperty(globalThis, 'Element', { configurable: true, writable: true, value: class {} });
-    Object.assign(globalThis, { document: { getElementById: () => null } });
-    Object.assign(globalThis, {
+    installBrowserGlobals({
+        Element: class {},
+        document: { getElementById: () => null },
         window: {
             DRN: {
                 Notifications: {
@@ -100,43 +98,34 @@ test('a problem records once and its fallback toast opts out of recording', () =
             },
         },
     });
-    try {
-        const result = problem.parse(
-            '{"title":"<img src=x onerror=alert(1)>","requestId":"reference"}',
-            'application/problem+json',
-            400,
-        );
-        problem.show(result);
-        assert.equal(notification.title, '<img src=x onerror=alert(1)>');
-        assert.equal(notification.requestId, 'reference');
-        assert.equal(toast.record, false);
-        assert.equal(toast.message, notification.title);
-        const badRequest = problem.parse(
-            '{"title":"Bad Request","requestId":"bad-request-1"}',
-            'application/problem+json',
-            400,
-        );
-        problem.show(badRequest);
-        assert.equal(
-            notification.title,
-            'Please try again. If the problem continues, contact support and share the error details from Notifications.',
-        );
-        assert.equal(notification.status, 400);
-        assert.equal(notification.requestId, 'bad-request-1');
-        assert.equal(toast.message, notification.title);
-        assert.equal(toast.record, false);
+    const result = problem.parse(
+        '{"title":"<img src=x onerror=alert(1)>","requestId":"reference"}',
+        'application/problem+json',
+        400,
+    );
+    problem.show(result);
+    assert.equal(notification.title, '<img src=x onerror=alert(1)>');
+    assert.equal(notification.requestId, 'reference');
+    assert.equal(toast.record, false);
+    assert.equal(toast.message, notification.title);
+    const badRequest = problem.parse(
+        '{"title":"Bad Request","requestId":"bad-request-1"}',
+        'application/problem+json',
+        400,
+    );
+    problem.show(badRequest);
+    assert.equal(
+        notification.title,
+        'Please try again. If the problem continues, contact support and share the error details from Notifications.',
+    );
+    assert.equal(notification.status, 400);
+    assert.equal(notification.requestId, 'bad-request-1');
+    assert.equal(toast.message, notification.title);
+    assert.equal(toast.record, false);
 
-        badRequest.detail = 'Refresh the page and try again.';
-        problem.show(badRequest);
-        assert.equal(toast.message, badRequest.detail);
-    } finally {
-        if (originalWindow === undefined) Reflect.deleteProperty(globalThis, 'window');
-        else globalThis.window = originalWindow;
-        if (originalDocument === undefined) Reflect.deleteProperty(globalThis, 'document');
-        else globalThis.document = originalDocument;
-        if (originalElement === undefined) Reflect.deleteProperty(globalThis, 'Element');
-        else globalThis.Element = originalElement;
-    }
+    badRequest.detail = 'Refresh the page and try again.';
+    problem.show(badRequest);
+    assert.equal(toast.message, badRequest.detail);
 });
 
 test('XHR and Fetch share parsing and Fetch leaves the original body readable', async () => {

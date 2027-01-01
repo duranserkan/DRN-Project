@@ -1,3 +1,4 @@
+using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.SharedKernel.Enums;
@@ -10,6 +11,44 @@ namespace DRN.Test.Unit.Tests.Framework.Hosting.Identity;
 
 public class SmtpEmailDeliveryTests
 {
+    [Theory]
+    [DataInlineUnit(false, false, false, false, true)]
+    [DataInlineUnit(false, false, true, false, false)]
+    [DataInlineUnit(false, false, true, true, true)]
+    [DataInlineUnit(true, false, false, false, true)]
+    [DataInlineUnit(true, true, false, false, false)]
+    [DataInlineUnit(true, false, true, false, false)]
+    [DataInlineUnit(true, true, true, true, true)]
+    public async Task Identity_Startup_Should_Require_A_Non_Generic_Sender_For_Factor_Mail(
+        bool fullRegistration, bool recovery, bool notices, bool customTransport, bool valid)
+    {
+        var services = new ServiceCollection();
+        var environment = Substitute.For<IHostEnvironment>();
+        environment.EnvironmentName.Returns(Environments.Development);
+        services.AddSingleton(environment);
+        if (fullRegistration)
+            services.AddDrnIdentity<IdentityUser>();
+        else
+            services.AddDrnIdentityApiEndpoints<IdentityUser>();
+        services.Configure<DrnIdentityOptions>(options =>
+        {
+            options.AuthenticatorRecoveryRole = recovery ? "admin" : null;
+            options.NotifyFactorChanges = notices;
+        });
+        services.AddSingleton(Substitute.For<IEmailSender<IdentityUser>>());
+        if (customTransport) services.AddScoped(_ => Substitute.For<IEmailSender>());
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        Func<Task> validate = async () =>
+        {
+            foreach (var check in provider.GetServices<IDrnStartupCheck>())
+                await check.ValidateAsync(TestContext.Current.CancellationToken);
+        };
+        if (valid)
+            await validate.Should().NotThrowAsync();
+        else
+            await validate.Should().ThrowAsync<ConfigurationException>().WithMessage("*SMTP*");
+    }
+
     [Theory]
     [DataInlineUnit(AppEnvironment.Development, "noreply@localhost", "localhost", 1025, SecureSocketOptions.None, true)]
     [DataInlineUnit(AppEnvironment.Development, "noreply@localhost", "127.0.0.1", 1025, SecureSocketOptions.None, true)]
@@ -205,6 +244,20 @@ public class SmtpEmailDeliveryTests
             () => cancelRequest ? sender.SendEmailAsync("recipient@example.org", "Confirmation", "link")
                 : Task.FromCanceled(lifetime.ApplicationStopping));
         await send.Should().ThrowAsync<OperationCanceledException>();
+
+        const string address = "owner@example.test";
+        const string code = "fixture-approval-code";
+        var canceled = cancelRequest ? httpContext.RequestAborted : lifetime.ApplicationStopping;
+        var transport = Substitute.For<IEmailSender>();
+        transport.SendEmailAsync(address, "Replace your authenticator", Arg.Any<string>()).Returns(call =>
+            Task.FromException(new OperationCanceledException(call.ArgAt<string>(2), new InvalidOperationException(address), canceled)));
+        Func<Task> sendApproval = () => IdentityEmailDelivery.SendAsync(httpContext,
+            () => AuthenticatorRecovery<IdentityUser>.SendApprovalAsync(transport, address, code));
+
+        var failure = (await sendApproval.Should().ThrowAsync<OperationCanceledException>()).Which;
+        failure.CancellationToken.Should().Be(canceled);
+        failure.InnerException.Should().BeNull();
+        failure.ToString().Should().NotContain(code).And.NotContain(address);
     }
 
     [Fact]
