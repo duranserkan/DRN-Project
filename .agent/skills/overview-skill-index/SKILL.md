@@ -31,6 +31,7 @@ difficulty: basic
 | Review architecture | `overview-ddd-architecture` when DDD applies |
 | Modify CI/CD | `overview-github-actions` -> `basic-security-checklist` |
 | Add unit tests | repository testing profile -> `test-unit` |
+| Review or consolidate test coverage | repository testing profile -> [consolidation](../test-unit/SKILL.md#consolidation) and [complex flows](../test-integration/SKILL.md#complex-application-flows) |
 | Add API or DB integration tests | repository testing profile -> `test-integration` |
 | Run benchmarks or load tests | `test-performance` |
 | UI consistency, UX, accessibility or frontend tests | [UI checks](../basic-code-review/SKILL.md#ui-accessibility) and [frontend loader](../../workflows/load-skills-frontend.md) |

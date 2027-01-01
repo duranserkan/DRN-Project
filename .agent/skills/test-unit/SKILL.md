@@ -32,9 +32,9 @@ Prefer integration tests when persistence, SQL, interceptors, middleware, auth, 
 
 Before adding a case, compare preconditions, action, observable result and failure mode across suites. Ask which regression would escape if the case disappeared. Shared setup alone does not make tests duplicates.
 
-- Extend the existing test that can prove the outcome. Combine steps toward one user goal with clear checkpoints. Split independent failures when an earlier failure would hide later results.
+- Extend the simplest existing test that can expose the regression. Combine steps toward one user goal with clear checkpoints. Split independent cases when an early failure would hide later results.
 - Use named data rows for the same steps and assertions with different inputs. Keep distinct boundary values, permissions, recovery paths and [decision pairs](#composed-decisions). Avoid branching test bodies.
-- A hosted browser or app integration test may absorb a frontend unit or fixture case when it exercises the same behavior more clearly with less maintenance. Keep controlled races and rare branches where they are reproducible. Preserve [hosted proof for complex flows](../test-integration/SKILL.md#complex-application-flows).
+- Fold a frontend unit or fixture case into a browser or integration test when it exercises the same behavior more clearly with less maintenance. Keep controlled races and rare branches where they are reproducible. Preserve [hosted proof for complex flows](../test-integration/SKILL.md#complex-application-flows).
 - Before removing overlap, trace every unique assertion to its surviving test. Check test selection, required scenarios and coverage gates. For example, a server denial and a browser refusing to reuse cached private content catch different regressions.
 
 ## Composed Decisions

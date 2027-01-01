@@ -89,7 +89,7 @@ Apply the [tradeoff guidance](../basic-agentic-development/SKILL.md#evaluating-t
 | Bug fix | Regression test for the original failure |
 | Documentation-only change | Link/path validation, drift scan, or targeted review |
 
-Check [consolidation](../test-unit/SKILL.md#consolidation) for duplicates and lost cases. Report forbidden builds and tests as `not run per repo rule`.
+Flag [duplicate or lost cases](../test-unit/SKILL.md#consolidation). Respect execution gates. Report forbidden builds and tests as `not run per repo rule`.
 
 Trace inputs through constructors, implicit conversions and setters before evaluating assertions. Verify dependency constraints against source or version-matched docs. Use valid setup for downstream tests. Assert rejection at the rejecting boundary. Never bypass validation to create impossible states. Distinguish valid fixtures from verified behavior.
 

@@ -33,7 +33,7 @@ Cover each new or changed complex web flow through the real hosted application. 
 
 Set up prerequisites directly where helpful. Exercise the transition under test through the app. Use the delivered link or displayed code, and switch accounts through real sessions. Generating a replacement token or editing a DOM marker skips the behavior being tested. After rejection, check state and follow the supported recovery path.
 
-[Consolidate across suites](../test-unit/SKILL.md#consolidation). Give each outcome one owner. Add both hosted tests only when they catch different regressions.
+[Consolidate across suites](../test-unit/SKILL.md#consolidation). Cover each distinct journey once. Keep input variations in focused tests unless they change the hosted behavior. Use both hosted layers only when they catch different regressions.
 
 Unit tests, isolated browser fixtures, mocked application responses and direct handler calls can cover individual cases. They cannot establish that the flow works. A page load or redirect alone is also insufficient.
 

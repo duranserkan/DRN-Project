@@ -96,7 +96,7 @@ DRN Hosting TagHelpers resolve source paths through `.vite/manifest.json`, emitt
 ## Frontend Test Organization
 
 - For [complex flows](../test-integration/SKILL.md#complex-application-flows), use hosted Playwright for critical UI journeys and browser effects. Use [DRN integration tests](../drn-testing/SKILL.md#dtt-principles-and-test-selection) for Razor responses, policies and flows fully proven by hosted requests and server state.
-- [Consolidate](../test-unit/SKILL.md#consolidation) across Vitest, isolated Playwright and hosted tests. Browser line coverage cannot replace Vitest branch coverage or required scenario checks.
+- [Consolidate](../test-unit/SKILL.md#consolidation) across Vitest, isolated Playwright and hosted tests. Only Vitest supplies function and branch counts. Keep required browser scenarios and exercise client behavior in a browser when it depends on the rendered app.
 - Follow the [hosted suite's coverage rules](../../repository-profile.md#frontend-test-scope). Declare required requests. Mark a scenario complete only after performing the action and asserting its visible result. For example, correct a rejected edit, save it and verify the change after reload.
 - For account switches, warm and verify the browser cache before switching cookies in the same context. A forced network request only tests server access.
 - Apply [UI checks](../basic-code-review/SKILL.md#ui-accessibility) and [keep browser checks in sync](../../workflows/load-skills-frontend.md#keep-browser-checks-in-sync). Use Vitest for pure decisions. Keep Vite fixtures small for controlled inputs such as malformed islands, competing responses and teardown races.
