@@ -16,18 +16,27 @@
 /.github/workflows/** @duranserkan
 /.github/actions/** @duranserkan
 
+# CodeRabbit configuration and explicitly mapped guidelines.
+/.coderabbit.yaml @duranserkan
+/.agent/rules/DiSCOS.md @duranserkan
+/.agent/repository-profile.md @duranserkan
+/.agent/skills/drn-roslyn/references/authoring.md @duranserkan
+/.agent/skills/drn-testing/SKILL.md @duranserkan
+/.agent/skills/drn-buildwww-vite/SKILL.md @duranserkan
+/.agent/skills/overview-github-actions/SKILL.md @duranserkan
+
+# CodeRabbit can also follow local guideline links from AGENTS.md.
+/AGENTS.md @duranserkan
+/.agent/skills/basic-code-review/SKILL.md @duranserkan
+/.agent/workflows/load-skills-frontend.md @duranserkan
+
 # Dependency declarations, toolchain manifests, and container configurations are a supply-chain control plane.
 # Branch rulesets must require code-owner review for these patterns.
 *.csproj @duranserkan
-*.fsproj @duranserkan
-*.vbproj @duranserkan
-*.proj @duranserkan
 *.props @duranserkan
 *.targets @duranserkan
-*.rsp @duranserkan
 *.slnx @duranserkan
 packages.lock.json @duranserkan
-packages.config @duranserkan
 package.json @duranserkan
 package-lock.json @duranserkan
 /Sample.Hosted/vite.config.ts @duranserkan
@@ -37,9 +46,6 @@ NuGet.Config @duranserkan
 /global.json @duranserkan
 /.config/dotnet-tools.json @duranserkan
 .node-version @duranserkan
-.nvmrc @duranserkan
-.tool-versions @duranserkan
 Dockerfile @duranserkan
-**/Dockerfile @duranserkan
+/.dockerignore @duranserkan
 docker-compose*.yml @duranserkan
-docker-compose*.yaml @duranserkan

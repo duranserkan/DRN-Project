@@ -72,6 +72,10 @@ dotnet build DRN.slnx
 
 ### Dependency lock files
 
+CI installs the exact SDK in [global.json](global.json) in an isolated directory. Local development retains the compatible SDK roll-forward policy.
+
+For a Node upgrade, first merge a reviewed `.github/actions/frontend-validation/next-node-version` file containing the single newer version into each protected PR base. Then update `.node-version`, the Sample Node engine and the root lockfile engine together. Remove the approval file with the upgrade once all target bases have it. PR checks select only the current or preapproved base version.
+
 Commit `packages.lock.json` and `package-lock.json` whenever dependencies change. Supporting IDEs (e.g., Rider) update NuGet lock files automatically on restore.
 
 To refresh NuGet lock files from the CLI:
@@ -123,7 +127,7 @@ Tests use **Testcontainers** — Docker must be running for integration tests.
 | **Entities** | Apply a domain attribute with a byte-backed enum to each eligible Source-Known entity |
 | **DTOs** | Derive from `Dto`; live in `*.Contract` projects |
 | **Testing** | DTT — unit and analyzer tests before integration; `[Fact]` for no-data tests, data attributes request context only when needed |
-| **Git** | GitFlow-inspired: `develop` → `master` → tag `v*.*.*` |
+| **Git** | Tag the current `master` commit as `release/vX.Y.Z` for stable releases or the current `develop` commit as `release/vX.Y.Z-previewNNN` for previews. Use three preview digits and no leading zeros in X, Y or Z. |
 
 ### Testing Attribute Examples
 

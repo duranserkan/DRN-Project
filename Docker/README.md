@@ -107,6 +107,10 @@ The root, Infra, and standalone PostgreSQL stacks fix `PGDATA` to `/data/postgre
 
 ## Verify Published Container Images
 
+Stable images use an exact `X.Y.Z` tag and a moving `X.Y` alias. Previews use only `X.Y.Z-previewNNN`. Each stable release line has one queued publisher. It checks both repositories, publishes both exact versions and advances aliases only from verified older versions. An existing exact tag must resolve to the scanned digest. A partial promotion can leave the repositories at different versions. Follow [release recovery](../docs/verify-published-nuget-packages.md#recover-a-partial-publication) before retrying.
+
+For each public Docker Hub repository, restrict writers to the publisher. In [Tag mutability settings](https://docs.docker.com/docker-hub/repos/manage/hub-images/immutable-tags/), make exact versions immutable with `^[0-9]+\.[0-9]+\.[0-9]+(-preview[0-9]{3})?$`. Leave the moving and staging tags mutable. Confirm this separately in Docker Hub. Registry enforcement protects against writes outside the workflow. The publisher needs public registry reads and a verifiable OCI version annotation on an existing alias and its exact version.
+
 Stable and preview releases publish provenance for each multi-platform image index and a separate SPDX 2.3 SBOM attestation for each `linux/amd64` and `linux/arm64` manifest. Separate platform bindings prevent one architecture's inventory from representing another. Replace `RELEASE_VERSION`, inspect the image, then replace `PLATFORM_MANIFEST_HEX_DIGEST` with the hexadecimal part of the corresponding platform digest (for preview images, replace `release.yml` with `release-preview.yml`):
 
 ```bash

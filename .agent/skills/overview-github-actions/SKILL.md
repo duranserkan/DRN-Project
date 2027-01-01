@@ -1,7 +1,7 @@
 ---
 name: overview-github-actions
 description: Use when reviewing or modifying GitHub Actions workflows, composite actions, CI gates, release pipelines, Docker publishing, package publishing, or security scanning.
-last-updated: 2026-11-17
+last-updated: 2027-01-01
 difficulty: intermediate
 ---
 
@@ -29,7 +29,10 @@ difficulty: intermediate
 - Pin third-party actions to full immutable Git commit SHAs with version comments. Verify tag-to-commit alignment from the official upstream repository. Dereference annotated tags. Container bases require verified registry content digests.
 - Protect `.github/workflows/**`, `.github/actions/**`, and `CODEOWNERS` with code-owner review.
 - Gate publishing credentials behind build/test/security-scan success.
-- When a quality gate covers multiple languages, collect coverage in the owning jobs. Pass reports as artifacts when they cross jobs and submit one analysis after all required reports are available.
+- Keep browser processes on separate runners from credential-bearing analysis. Collect coverage in the owning jobs. Submit one analysis after all required suites and reports pass validation.
+- Check when the scanner opens each report. Register paths before the build if required and defer report preparation only when the scanner supports it. Keep the scanner session on one runner.
+- Prefer job dependencies for artifact handoffs. If only a late step depends on a concurrent job, bound the wait and verify the producer's success, commit, run, attempt and immutable artifact ID before import. Reject missing IDs and digest mismatches. Check partial reruns in both directions so a new producer cannot reuse an earlier consumer's success.
+- Reserve time for downstream gates from the actual job start. Bound each request, retry and sleep by the remaining budget and reject late responses even on success.
 - Upload scanner results when supported. A custom SARIF verifier must fail on missing, empty, malformed, or unparsable results. If platform code-scanning merge protection replaces it, require that protection in branch rulesets.
 - Feed global project guidelines to review tools through their guideline-file mechanism instead of duplicating portable rules into long path instructions.
 
@@ -50,6 +53,9 @@ Composite actions are part of the CI control plane. Review their contracts:
 - Tag filters, version extraction guards, and package/image metadata rules agree on the same stable and preview tag shapes.
 - Check branch ancestry with exact refs and `git merge-base --is-ancestor`. Branch lists and substring matches are insufficient.
 - Build artifacts used for packaging are the same artifacts that were scanned or tested.
+- Recheck live refs before publication. Bind the original run, commit, artifact IDs, hashes and scanned digests in a signed inventory before the first package push or Docker release tag promotion. On recovery verify that inventory, retain staged content until promotion succeeds and submit only verified missing files. A duplicate response alone cannot establish identity.
+- Check package and symbol roles before the first upload. For replaceable files, restrict writers and recheck immediately before submission. If validation is asynchronous, bound the wait for registry readback and require all files to match the signed inventory before dependent promotion.
+- Serialize writers to the same moving alias. Reject conflicting version tags and unverified or backward alias changes. Verify promoted digests and document the registry protections needed against other writers.
 - If a registry mutates published artifacts, preserve the attested build bytes for consumer verification. For a documented reversible signing mutation, verify the registry signature first. Modify only a copy and require its reconstructed digest to match the attestation. A content-equivalent repack does not prove byte equality.
 - Parallelize only when generated-file boundaries are explicit. If package build output, frontend assets, or Docker context files cross job boundaries, add artifact upload/download or keep dependent steps in one job.
 - Docker images are built with SBOM/provenance when supported.

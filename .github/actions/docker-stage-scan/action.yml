@@ -16,6 +16,9 @@ inputs:
   version:
     description: "Release version extracted from the release tag."
     required: true
+  original-digest:
+    description: "On recovery verify and scan this exact attested index without rebuilding."
+    default: ""
   platforms:
     description: "Comma-separated Docker platforms to stage and scan."
     required: false
@@ -23,7 +26,7 @@ inputs:
 outputs:
   image-digest:
     description: "The staged Docker image digest that passed Docker Scout scans."
-    value: ${{ steps.container-build-digest.outputs.digest }}
+    value: ${{ steps.validate-image-digest.outputs.digest }}
   linux-amd64-image-digest:
     description: "The staged linux/amd64 image manifest digest."
     value: ${{ steps.validate-image-digest.outputs.linux-amd64-image-digest }}
@@ -48,6 +51,7 @@ runs:
         image-repository-name: ${{ inputs.image-repository-name }}
         version: ${{ inputs.version }}
     - name: Build and stage Docker image
+      if: inputs.original-digest == ''
       id: container-build-digest
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
       env:
@@ -72,7 +76,8 @@ runs:
       shell: bash
       env:
         DOCKER_REGISTRY: ${{ inputs.registry }}
-        IMAGE_DIGEST: ${{ steps.container-build-digest.outputs.digest }}
+        IMAGE_DIGEST: ${{ inputs.original-digest || steps.container-build-digest.outputs.digest }}
+        RECOVERY: ${{ inputs.original-digest != '' }}
         IMAGE_REPOSITORY_NAME: ${{ inputs.image-repository-name }}
         IMAGE_REPOSITORY_PREFIX: ${{ inputs.image-repository-prefix }}
         RELEASE_VERSION: ${{ inputs.version }}
@@ -85,6 +90,9 @@ runs:
         fi
 
         staged_image="${DOCKER_REGISTRY}/${IMAGE_REPOSITORY_PREFIX}/${IMAGE_REPOSITORY_NAME}:staged-${RELEASE_VERSION}-run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        if [[ "$RECOVERY" == true ]]; then
+          staged_image="${DOCKER_REGISTRY}/${IMAGE_REPOSITORY_PREFIX}/${IMAGE_REPOSITORY_NAME}@${IMAGE_DIGEST}"
+        fi
         manifest_json=""
         resolved_digest=""
         for attempt in 1 2 3; do
@@ -122,15 +130,16 @@ runs:
             '
         )"
 
+        echo "digest=$IMAGE_DIGEST" >> "$GITHUB_OUTPUT"
         echo "linux-amd64-image-digest=$linux_amd64_digest" >> "$GITHUB_OUTPUT"
         echo "linux-arm64-image-digest=$linux_arm64_digest" >> "$GITHUB_OUTPUT"
     - name: Extract Docker image SPDX SBOM
       id: extract-sbom
-      if: ${{ steps.container-build-digest.outcome == 'success' && steps.validate-image-digest.outcome == 'success' }}
+      if: steps.validate-image-digest.outcome == 'success'
       shell: bash
       env:
         DOCKER_REGISTRY: ${{ inputs.registry }}
-        IMAGE_DIGEST: ${{ steps.container-build-digest.outputs.digest }}
+        IMAGE_DIGEST: ${{ steps.validate-image-digest.outputs.digest }}
         IMAGE_REPOSITORY_NAME: ${{ inputs.image-repository-name }}
         IMAGE_REPOSITORY_PREFIX: ${{ inputs.image-repository-prefix }}
       run: |
@@ -167,11 +176,11 @@ runs:
         echo "linux-arm64-sbom-path=$linux_arm64_sbom_file" >> "$GITHUB_OUTPUT"
     - name: Docker Scout (linux/amd64)
       id: docker-scout-amd64
-      if: ${{ steps.container-build-digest.outcome == 'success' && steps.validate-image-digest.outcome == 'success' }}
+      if: steps.validate-image-digest.outcome == 'success'
       uses: ./artifacts/docker-scout-action
       with:
         command: cves
-        image: registry://${{ inputs.registry }}/${{ inputs.image-repository-prefix }}/${{ inputs.image-repository-name }}@${{ steps.container-build-digest.outputs.digest }}
+        image: registry://${{ inputs.registry }}/${{ inputs.image-repository-prefix }}/${{ inputs.image-repository-name }}@${{ steps.validate-image-digest.outputs.digest }}
         platform: linux/amd64
         sarif-file: sarif.${{ inputs.image-repository-name }}.linux-amd64.output.json
         summary: true
@@ -180,11 +189,11 @@ runs:
         ignore-base: false
     - name: Docker Scout (linux/arm64)
       id: docker-scout-arm64
-      if: ${{ always() && steps.container-build-digest.outcome == 'success' && steps.validate-image-digest.outcome == 'success' }}
+      if: ${{ always() && steps.validate-image-digest.outcome == 'success' }}
       uses: ./artifacts/docker-scout-action
       with:
         command: cves
-        image: registry://${{ inputs.registry }}/${{ inputs.image-repository-prefix }}/${{ inputs.image-repository-name }}@${{ steps.container-build-digest.outputs.digest }}
+        image: registry://${{ inputs.registry }}/${{ inputs.image-repository-prefix }}/${{ inputs.image-repository-name }}@${{ steps.validate-image-digest.outputs.digest }}
         platform: linux/arm64
         sarif-file: sarif.${{ inputs.image-repository-name }}.linux-arm64.output.json
         summary: true

@@ -1,0 +1,72 @@
+# Clean projects can omit frameworks or package lists.
+include "report"; clean_report
+[{"version":1,"parameters":"--vulnerable --include-transitive","sources":["https://api.nuget.org/v3/index.json"],"projects":[{"path":"a.csproj"},{"path":"b.csproj","frameworks":null},{"path":"c.csproj","frameworks":[]},{"path":"d.csproj","frameworks":[{"framework":"net11.0"}]}]}]
+true
+
+include "report"; clean_report
+[{"version":1,"parameters":"--no-restore --include-transitive --vulnerable","projects":[{"path":"a.csproj","frameworks":[{"framework":"net11.0","topLevelPackages":[{"id":"A","resolvedVersion":"1.0.0"}],"transitivePackages":[{"id":"B","resolvedVersion":"1.0.0","vulnerabilities":[]}]}]}]}]
+true
+
+# A package inventory and a direct-only audit both lack the required scan evidence.
+include "report"; clean_report
+[{"version":1,"parameters":"--include-transitive","projects":[{"path":"a.csproj","frameworks":[{"framework":"net11.0","topLevelPackages":[{"id":"A","resolvedVersion":"1.0.0"}]}]}]}]
+false
+
+include "report"; clean_report
+[{"version":1,"parameters":"--vulnerable","projects":[{"path":"a.csproj"}]}]
+false
+
+include "report"; clean_report
+[{"version":1,"projects":[{"path":"a.csproj"}]}]
+false
+
+include "report"; clean_report
+[{"version":1,"parameters":["--vulnerable","--include-transitive"],"projects":[{"path":"a.csproj"}]}]
+false
+
+include "report"; clean_report
+[{"version":1,"parameters":"--vulnerable=false --include-transitive","projects":[{"path":"a.csproj"}]}]
+false
+
+include "report"; clean_report
+[{"version":1,"parameters":"--outdated --vulnerable --include-transitive","projects":[{"path":"a.csproj"}]}]
+false
+
+# If the report lists sources, it must identify at least one usable source.
+include "report"; clean_report
+[{"version":1,"parameters":"--vulnerable --include-transitive","sources":[],"projects":[{"path":"a.csproj"}]}]
+false
+
+include "report"; clean_report
+[{"version":1,"parameters":"--vulnerable --include-transitive","sources":[" "],"projects":[{"path":"a.csproj"}]}]
+false
+
+# A second report must never override the first result.
+include "report"; clean_report
+[{"version":1,"parameters":"--vulnerable --include-transitive","projects":[{"path":"a.csproj"}]},{"version":1,"parameters":"--vulnerable --include-transitive","projects":[{"path":"b.csproj"}]}]
+false
+
+include "report"; clean_report
+[{"version":1,"parameters":"--vulnerable --include-transitive","projects":[]}]
+false
+
+include "report"; clean_report
+[{"version":1,"parameters":"--vulnerable --include-transitive","projects":[{"path":" "}]}]
+false
+
+include "report"; clean_report
+[{"version":1,"parameters":"--vulnerable --include-transitive","projects":[{"path":"a.csproj","frameworks":[{"framework":"net11.0","topLevelPackages":[{}]}]}]}]
+false
+
+include "report"; clean_report
+[{"version":1,"parameters":"--vulnerable --include-transitive","projects":[{"path":"a.csproj","frameworks":[{"framework":"net11.0","transitivePackages":[{"id":"B","resolvedVersion":"1.0.0","vulnerabilities":{}}]}]}]}]
+false
+
+# Any reported severity blocks either dependency scope.
+include "report"; clean_report
+[{"version":1,"parameters":"--vulnerable --include-transitive","projects":[{"path":"a.csproj","frameworks":[{"framework":"net11.0","topLevelPackages":[{"id":"A","resolvedVersion":"1.0.0","vulnerabilities":[{"severity":"Low"}]}]}]}]}]
+false
+
+include "report"; clean_report
+[{"version":1,"parameters":"--vulnerable --include-transitive","projects":[{"path":"a.csproj","frameworks":[{"framework":"net11.0","transitivePackages":[{"id":"B","resolvedVersion":"1.0.0","vulnerabilities":[{"severity":"High"}]}]}]}]}]
+false

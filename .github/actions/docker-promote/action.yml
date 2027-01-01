@@ -1,11 +1,14 @@
 name: Docker Promote
-description: "Promote tags for an already staged and scanned Docker image digest."
+description: "Check or publish one version or stable alias for a scanned Docker Hub image index."
 inputs:
+  operation:
+    description: "preflight, exact or alias. The caller checks both repositories before writes."
+    required: true
   registry:
-    description: "Docker registry host used for image names (e.g., docker.io, ghcr.io, registry.example.com)."
+    description: "Docker Hub registry host (docker.io)."
     required: true
   image-repository-prefix:
-    description: "Docker image repository namespace/path without the registry host (e.g., duranserkan, my-org/platform)."
+    description: "Docker Hub namespace containing the public release images."
     required: true
   image-repository-name:
     description: "The name of the Docker repository target (e.g., drn-project-nexus)."
@@ -19,58 +22,81 @@ inputs:
 runs:
   using: "composite"
   steps:
-    - name: Validate Docker image digest
+    - name: Require an immutable release version and a nondecreasing stable alias
       shell: bash
       env:
-        IMAGE_DIGEST: ${{ inputs.image-digest }}
-      run: |
-        set -euo pipefail
-
-        if [[ ! "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-          echo "Expected image-digest to be a sha256 digest, got: $IMAGE_DIGEST"
-          exit 1
-        fi
-    - name: Extract Docker metadata for promotion tags
-      id: metadata
-      uses: $/.github/actions/docker-release-metadata
-      with:
-        registry: ${{ inputs.registry }}
-        image-repository-prefix: ${{ inputs.image-repository-prefix }}
-        image-repository-name: ${{ inputs.image-repository-name }}
-        version: ${{ inputs.version }}
-    # Promotes the exact staged OCI image manifest/index by digest using 'buildx imagetools create'.
-    # Re-tagging by digest avoids rebuilding or re-compressing layers, preserving attached SLSA
-    # provenance and SBOM attestations across all promoted tags (e.g. vX.Y.Z, latest).
-    - name: Promote Docker image tags
-      id: container-push
-      shell: bash
-      env:
+        OPERATION: ${{ inputs.operation }}
+        RELEASE_VERSION: ${{ inputs.version }}
         IMAGE_DIGEST: ${{ inputs.image-digest }}
         DOCKER_REGISTRY: ${{ inputs.registry }}
         IMAGE_REPOSITORY_PREFIX: ${{ inputs.image-repository-prefix }}
         IMAGE_REPOSITORY_NAME: ${{ inputs.image-repository-name }}
-        PROMOTION_TAGS: ${{ steps.metadata.outputs.tags }}
       run: |
         set -euo pipefail
+        source "$GITHUB_ACTION_PATH/release-policy.sh"
 
-        source_image="${DOCKER_REGISTRY}/${IMAGE_REPOSITORY_PREFIX}/${IMAGE_REPOSITORY_NAME}@${IMAGE_DIGEST}"
-        while IFS= read -r tag; do
-          [[ -n "$tag" ]] || continue
-          docker buildx imagetools create --tag "$tag" "$source_image"
-          promoted_digest=""
-          for attempt in 1 2 3; do
-            if promoted_digest="$(
-              docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' |
-                jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))'
-            )" && [[ "$promoted_digest" == "$IMAGE_DIGEST" ]]; then
-              break
-            fi
-            if [[ "$attempt" -lt 3 ]]; then
-              sleep 2
-            fi
-          done
-          if [[ "$promoted_digest" != "$IMAGE_DIGEST" ]]; then
-            echo "Promoted Docker tag resolved to $promoted_digest instead of expected digest $IMAGE_DIGEST: $tag"
-            exit 1
+        fail() { echo "::error::$1" >&2; exit 1; }
+        valid_release_target || fail "Expected a matching tag push, permitted Docker Hub repository, operation and scanned digest"
+
+        repository="$IMAGE_REPOSITORY_PREFIX/$IMAGE_REPOSITORY_NAME"
+        image="$DOCKER_REGISTRY/$repository"
+        # Use a pull-only token for the public repository. Only Buildx needs the publisher login.
+        request=(--disable --silent --show-error --connect-timeout 10 --max-time 30 --retry 2 --retry-max-time 60)
+        token="$(curl "${request[@]}" --fail "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$repository:pull" |
+          jq -ser 'select(length == 1) | .[0].token | strings | select(test("^[A-Za-z0-9._~+/=-]+\\z"))')"
+        echo "::add-mask::$token"
+        manifest="$(mktemp)"
+        trap 'rm -f -- "$manifest"' EXIT
+
+        read_index() {
+          local ref="$1" status
+          : > "$manifest"
+          status="$(printf 'Authorization: Bearer %s\n' "$token" | curl "${request[@]}" --header @- \
+            --header 'Accept: application/vnd.oci.image.index.v1+json' --output "$manifest" --write-out '%{http_code}' \
+            "https://registry-1.docker.io/v2/$repository/manifests/$ref")"
+          current_version="$(release_index_version "$status" < "$manifest")" ||
+            fail "Cannot verify the OCI index version for $image $ref (HTTP $status)"
+          if [[ "$current_version" == absent ]]; then
+            current_digest=''
+          else
+            current_digest="sha256:$(sha256sum "$manifest" | cut -d' ' -f1)"
           fi
-        done <<< "$PROMOTION_TAGS"
+        }
+
+        if [[ "$OPERATION" == preflight ]]; then
+          read_index "$IMAGE_DIGEST"
+          [[ "$current_digest" == "$IMAGE_DIGEST" && "$current_version" == "$RELEASE_VERSION" ]] ||
+            fail "Scanned index unavailable or mislabeled for $image@$IMAGE_DIGEST"
+        fi
+
+        target="$RELEASE_VERSION"
+        read_index "$target"
+        valid_exact_tag "$current_digest" "$current_version" ||
+          fail "Cannot $OPERATION $image:$target. Expected $IMAGE_DIGEST, found ${current_digest:-absent} ($current_version)"
+
+        if [[ "$OPERATION" != exact && "$RELEASE_VERSION" != *-* ]]; then
+          target="${RELEASE_VERSION%.*}"
+          read_index "$target"
+          if [[ -n "$current_digest" && "$current_digest" != "$IMAGE_DIGEST" ]]; then
+            can_advance_alias "$current_version" "$RELEASE_VERSION" ||
+              fail "Refusing to move $image:$target from $current_version ($current_digest) to $RELEASE_VERSION"
+            # An alias must still match its own immutable full version.
+            previous_digest="$current_digest"
+            read_index "$current_version"
+            [[ "$current_digest" == "$previous_digest" ]] || fail "Cannot verify existing alias $image:$target"
+          fi
+        fi
+
+        echo "$OPERATION $image:$target current=${current_digest:-absent} scanned=$IMAGE_DIGEST"
+        if [[ "$OPERATION" == preflight || "$current_digest" == "$IMAGE_DIGEST" ]]; then exit 0; fi
+
+        tag="$image:$target"
+        docker buildx imagetools create --tag "$tag" "$image@$IMAGE_DIGEST"
+        for attempt in 1 2 3; do
+          if promoted="$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | jq -er '.digest')" &&
+             [[ "$promoted" == "$IMAGE_DIGEST" ]]; then
+            exit 0
+          fi
+          if [[ "$attempt" -lt 3 ]]; then sleep 2; fi
+        done
+        fail "Promoted $tag resolved to $promoted instead of $IMAGE_DIGEST"

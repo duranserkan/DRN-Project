@@ -16,6 +16,12 @@ inputs:
   version:
     description: "Release version extracted from the release tag."
     required: true
+  original-sample:
+    description: "Attested Sample index to rescan on recovery."
+    default: ""
+  original-nexus:
+    description: "Attested Nexus index to rescan on recovery."
+    default: ""
   platforms:
     description: "Comma-separated Docker platforms to stage and scan."
     required: false
@@ -96,6 +102,7 @@ runs:
         registry: ${{ inputs.registry }}
         image-repository-prefix: ${{ inputs.image-repository-prefix }}
         image-repository-name: drn-project-sample
+        original-digest: ${{ inputs.original-sample }}
         version: ${{ inputs.version }}
         platforms: ${{ inputs.platforms }}
     - name: Stage and scan Nexus Docker image
@@ -106,5 +113,6 @@ runs:
         registry: ${{ inputs.registry }}
         image-repository-prefix: ${{ inputs.image-repository-prefix }}
         image-repository-name: drn-project-nexus
+        original-digest: ${{ inputs.original-nexus }}
         version: ${{ inputs.version }}
         platforms: ${{ inputs.platforms }}

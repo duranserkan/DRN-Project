@@ -4,8 +4,8 @@ inputs:
   version:
     description: "Package version extracted from the release tag."
     required: true
-  package-source-url:
-    description: "NuGet package source URL used for package push."
+  pending:
+    description: "Ordered JSON array of files missing from NuGet.org after reconciliation."
     required: true
   nuget-user:
     description: "NuGet account username used for OIDC Trusted Publishing."
@@ -19,38 +19,9 @@ runs:
       with:
         user: ${{ inputs.nuget-user }}
 
-    - name: Push SharedKernel
+    - name: Publish reconciled packages and symbols
       uses: $/.github/actions/nuget-push
       with:
-        project-name: DRN.Framework.SharedKernel
         version: ${{ inputs.version }}
-        package-source-url: ${{ inputs.package-source-url }}
-        nuget-api-key: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
-    - name: Push Utils
-      uses: $/.github/actions/nuget-push
-      with:
-        project-name: DRN.Framework.Utils
-        version: ${{ inputs.version }}
-        package-source-url: ${{ inputs.package-source-url }}
-        nuget-api-key: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
-    - name: Push EntityFramework
-      uses: $/.github/actions/nuget-push
-      with:
-        project-name: DRN.Framework.EntityFramework
-        version: ${{ inputs.version }}
-        package-source-url: ${{ inputs.package-source-url }}
-        nuget-api-key: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
-    - name: Push Hosting
-      uses: $/.github/actions/nuget-push
-      with:
-        project-name: DRN.Framework.Hosting
-        version: ${{ inputs.version }}
-        package-source-url: ${{ inputs.package-source-url }}
-        nuget-api-key: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
-    - name: Push Testing
-      uses: $/.github/actions/nuget-push
-      with:
-        project-name: DRN.Framework.Testing
-        version: ${{ inputs.version }}
-        package-source-url: ${{ inputs.package-source-url }}
+        pending: ${{ inputs.pending }}
         nuget-api-key: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}

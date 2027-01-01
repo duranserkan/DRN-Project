@@ -25,7 +25,7 @@ inputs:
     required: false
     default: "**/wwwroot/**,**/bin/**,**/obj/**"
   frontend-lcov:
-    description: "Optional comma-separated frontend LCOV file paths relative to the analysis directory."
+    description: "Absolute path for the normalized frontend LCOV report supplied before end."
     required: false
   sonar-typescript-tsconfig-paths:
     description: "Comma-separated TSConfig paths or patterns relative to working-directory. Empty uses Sonar discovery."
@@ -50,6 +50,11 @@ inputs:
 runs:
   using: "composite"
   steps:
+    - name: Set up Eclipse Temurin JDK 27
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        java-version: "27"
+        distribution: "temurin"
     - name: Set up Sonar tools
       uses: $/.github/actions/sonar-tools
       with:
@@ -84,46 +89,13 @@ runs:
           "/d:sonar.host.url=$env:SONAR_HOST_URL",
           "/d:sonar.scanner.skipJreProvisioning=true",
           "/d:sonar.sourceEncoding=UTF-8",
-          "/d:sonar.issue.ignore.multicriteria=e1",
-          "/d:sonar.issue.ignore.multicriteria.e1.ruleKey=docker:S8431",
-          "/d:sonar.issue.ignore.multicriteria.e1.resourceKey=**/Dockerfile*",
           "/d:sonar.qualitygate.wait=true",
           "/d:sonar.qualitygate.timeout=600"
         )
 
         if ($env:FRONTEND_LCOV) {
-          $reports = $env:FRONTEND_LCOV.Split(',', [StringSplitOptions]::TrimEntries)
-          # The JS/TS sensor resolves relative report paths from each .NET module.
-          $sourceRecordPrefix = 'SF:'
-          $resolvedReports = foreach ($report in $reports) {
-            if (!$report) { throw "Empty path in frontend-lcov" }
-            # LCOV artifacts travel between runners. Resolve their repository-relative
-            # source records here, where the scanner indexes the .NET modules.
-            $sourceRoot = (Get-Location).ProviderPath
-            $localReport = Join-Path $env:RUNNER_TEMP ("frontend-" + [guid]::NewGuid() + ".info")
-            $hasSource = $false
-            $hasLineCoverage = $false
-            $normalized = foreach ($line in [IO.File]::ReadLines((Resolve-Path -LiteralPath $report).ProviderPath)) {
-              if ($line.StartsWith($sourceRecordPrefix)) {
-                $source = $line.Substring($sourceRecordPrefix.Length)
-                if ([IO.Path]::IsPathRooted($source)) { throw "Expected repository-relative LCOV source: $source" }
-                $absolute = [IO.Path]::GetFullPath($source, $sourceRoot)
-                if (!$absolute.StartsWith($sourceRoot + [IO.Path]::DirectorySeparatorChar) -or
-                    !(Test-Path -LiteralPath $absolute -PathType Leaf)) { throw "Unresolved LCOV source: $source" }
-                $hasSource = $true
-                "$sourceRecordPrefix$absolute"
-              } else {
-                if ($line -ceq 'end_of_record') { $hasSource = $false }
-                if ($hasSource -and $line -cmatch '^DA:[1-9][0-9]*,[0-9]+(,.*)?$') { $hasLineCoverage = $true }
-                $line
-              }
-            }
-            if (!$hasLineCoverage) { throw "Expected frontend line coverage in $report" }
-            [IO.File]::WriteAllLines($localReport, [string[]]$normalized)
-            Write-Host "Using $report from $sourceRoot for Sonar JS/TS coverage"
-            $localReport
-          }
-          $scannerArgs += "/d:sonar.javascript.lcov.reportPaths=$($resolvedReports -join ',')"
+          # Register once. The JS/TS sensor opens this file during the end step.
+          $scannerArgs += "/d:sonar.javascript.lcov.reportPaths=$env:FRONTEND_LCOV"
         }
 
         if (-not [string]::IsNullOrWhiteSpace($env:SONAR_EXCLUSIONS)) {

@@ -42,38 +42,30 @@ jobs:
     with:
       artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
       coverage-id: ${{ needs.frontend.outputs.coverage-id }}
+      coverage-attempt: ${{ needs.frontend.outputs.coverage-attempt }}
 
   sonar:
-    needs: [frontend-assets, playwright]
+    needs: [frontend-assets, frontend]
     permissions:
+      actions: read
       contents: read
     runs-on: ubuntu-26.04
     timeout-minutes: 60
+    outputs:
+      coverage-id: ${{ steps.scan.outputs.coverage-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: $/.github/actions/restore-frontend-assets
-        with:
-          artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
-      - name: Download merged frontend coverage
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.playwright.outputs.coverage-id }}
-          merge-multiple: true
-          path: Sample.Hosted
-      - name: Install frontend types for Sonar analysis
-        uses: $/.github/actions/frontend-validation
-        with:
-          working-directory: Sample.Hosted
       - name: Analyze frontend and backend coverage
+        id: scan
         uses: $/.github/actions/dotnet-sonar-scan
         with:
+          artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
+          coverage-attempt: ${{ needs.frontend.outputs.coverage-attempt }}
           solution-file: DRN.slnx
           sonar-token: ${{ secrets.SONAR_TOKEN }}
-          sonar-typescript-tsconfig-paths: Sample.Hosted/tsconfig.json
-          frontend-lcov: Sample.Hosted/coverage-frontend.info
 
   codeql:
     permissions:
@@ -116,3 +108,8 @@ jobs:
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
           jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS" > /dev/null
+          jq -e '.playwright.outputs["coverage-id"] as $id |
+            ($id | test("^[1-9][0-9]*$")) and $id == .sonar.outputs["coverage-id"]' <<< "$JOBS" > /dev/null || {
+            echo "::error::Sonar and Playwright coverage differ. Re-run all jobs together."
+            exit 1
+          }

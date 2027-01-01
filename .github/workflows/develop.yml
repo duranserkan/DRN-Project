@@ -34,6 +34,7 @@ jobs:
     with:
       artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
       coverage-id: ${{ needs.frontend.outputs.coverage-id }}
+      coverage-attempt: ${{ needs.frontend.outputs.coverage-attempt }}
 
   frontend:
     permissions:

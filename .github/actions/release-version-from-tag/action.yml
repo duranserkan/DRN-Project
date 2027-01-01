@@ -4,6 +4,9 @@ outputs:
   version:
     description: "Release version extracted from the release tag."
     value: ${{ steps.version.outputs.version }}
+  release-line:
+    description: "Canonical major.minor line shared by stable Docker aliases."
+    value: ${{ steps.version.outputs.release-line }}
   previous-commit:
     description: "Previous published release commit, or the all-zero SHA when there is no earlier eligible tag."
     value: ${{ steps.version.outputs.previous-commit }}
@@ -24,13 +27,15 @@ runs:
           exit 1
         fi
 
-        tag_pattern='^release/v([0-9]+\.[0-9]+\.[0-9]+(-preview[0-9]{3})?)$'
+        part='(0|[1-9][0-9]*)'
+        tag_pattern="^release/v(${part}\\.${part}\\.${part}(-preview[0-9]{3})?)$"
         if [[ ! "$GITHUB_REF_NAME" =~ $tag_pattern ]]; then
           echo "Invalid release tag: $GITHUB_REF_NAME"
           exit 1
         fi
 
         echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+        echo "release-line=${BASH_REMATCH[2]}.${BASH_REMATCH[3]}" >> "$GITHUB_OUTPUT"
 
         # Stable releases compare to stable tags. Previews can also use an earlier preview of the same version.
         tags="$(git -c versionsort.suffix=-preview tag --merged HEAD --sort=-version:refname --list 'release/v*')"

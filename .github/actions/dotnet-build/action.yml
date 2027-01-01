@@ -42,6 +42,12 @@ runs:
           -- . ':(exclude).github/actions/dotnet-build/action.yml'; then
           echo 'Repository-controlled NuGet restore overrides are not allowed.' >&2
           exit 1
+        else
+          status=$?
+          if [[ "$status" != 1 ]]; then
+            echo "::error::Cannot check NuGet restore overrides (git grep exited $status)"
+            exit "$status"
+          fi
         fi
 
     - name: Restore dependencies
