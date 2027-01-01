@@ -8,7 +8,7 @@ Paths in the first two columns are relative to `.github/` unless stated otherwis
 
 | Shared operations | Repository-owned files and settings | Required agreement |
 | --- | --- | --- |
-| `workflows/frontend-artifact.yml`, `frontend-browser-tests.yml`, `dependency-validation.yml`, `actions/ci-settings/{action.yml,contract.*}` | `workflows/ci-inventory.yml`, `actions/ci-settings/repository.json`, `CODEOWNERS`, `dependabot.yml`, `dependency-policy.json` | Root solution, package directory, disposable host project, ordered suites starting with unit, artifact stem and protected branch names. Keep the browser image digest aligned with the lockfile. |
+| `workflows/frontend-*.yml`, `attest-frontends.yml`, `dependency-validation.yml`, `actions/ci-settings/{action.yml,resolve.sh,contract.*}` | `workflows/ci-inventory.yml`, `actions/ci-settings/repository.json`, `CODEOWNERS`, `dependabot.yml`, `dependency-policy.json` | Root solution, hosted apps, disposable hosts, ordered suites starting with unit, unique artifact names and protected branches. Keep the browser image digest aligned with every frontend lockfile. |
 | `actions/frontend-validation`, `npm-dependency-policy`, `restore-frontend-assets`, SDK, build, test, CodeQL, Sonar and vulnerability actions | `workflows/pull-request.yml`, branch callers, analysis settings, host adapters and coverage paths | Retain secretless PRs, the separate browser container, both Playwright suites, all backend reports, same-attempt web assets and merged coverage, and the aggregate gates. |
 | `actions/nuget-dependency-policy` checks, `nuget-pack`, `nuget-push`, `nuget-sbom` and `publish-release/*.ps1` with their tests | `actions/nuget-dependency-policy/restore.json`, `nuget-pack-all/` including `release.json` and `Consumers.config`, `nuget-push-all/`, root `NuGet.Config` | Match the source and audit policy, package pairs, project names, ordered slots, direct and transitive consumers, supplier and SPDX namespace. |
 | Per-image staging, metadata, attestation, promotion and `actions/docker-promote/release-policy.*` | `actions/docker-*-all/`, including `docker-stage-scan-all/registry.json`, and `publish-release/action.yml` | Keep selector names consistent across the explicit two-image sequence and signed recovery inventory. Change every step and test together for a different count. Keep Hub cleanup exclusive to Hub. |
@@ -16,7 +16,37 @@ Paths in the first two columns are relative to `.github/` unless stated otherwis
 
 For a new port, first install the approved actions, policy and inventory on each protected base. Remove the one-time public base transition in `ci-inventory.yml` and use the validated action outputs directly. The transition covers only the reviewed public commit before this action existed. Require `pr-gatekeeper` and code scanning results on both branches.
 
-[The PR workflow](../.github/workflows/pull-request.yml) calls the inventory, frontend artifact, browser and dependency workflows with `./.github/workflows/`. GitHub resolves [these workflow definitions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_iduses) at the caller commit. Review changes to those definitions as part of the PR. The jobs check out trusted policy files and workspace actions (`./.github/actions/`) at the event's base SHA. Jobs that test candidate source check it out separately under `src`. Never substitute candidate policy for missing base files.
+[The PR workflow](../.github/workflows/pull-request.yml) calls inventory, frontend validation and dependency workflows with `./.github/workflows/`. Frontend validation calls the app, artifact and browser workflows in turn. GitHub resolves [these workflow definitions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_iduses) at the caller commit. Review changes to those definitions as part of the PR. The jobs check out trusted policy files and workspace actions (`./.github/actions/`) at the event's base SHA. Jobs that test candidate source check it out separately under `src`. Never substitute candidate policy for missing base files.
+
+## Repository conventions
+
+Declare the hosted apps and required backend suites in [repository.json](../.github/actions/ci-settings/repository.json). For example, this configuration supports two hosts and a shared integration project.
+
+```json
+{
+  "apps": {
+    "admin": { "project": "Admin.Hosted" },
+    "portal": { "project": "Portal.Hosted" }
+  },
+  "suites": ["unit", "integration"]
+}
+```
+
+| Setting | Convention | Override |
+| --- | --- | --- |
+| `solution` | One root `.slnx` file | Name the file when multiple solutions exist. |
+| `stable`, `preview` | `master`, `develop` | Set other names explicitly. Align workflow triggers, release callers, branch protection and Dependabot separately. |
+| `suites` | With `Example.slnx`, `"unit"` resolves to `Example.Test.Unit/Example.Test.Unit.csproj`. | Use `{"name":"unit","project":"tests/Unit.csproj"}`. Keep unit first and list every required suite in execution order. |
+| App `project` | Directory with one immediate `.csproj` | Specify the project file when ambiguous. |
+| App `frontend` | A package at `project/package.json` enables the frontend. | Set a separate package directory or `false` to disable discovery. The client builds its own `wwwroot` for the host project's `wwwroot`. |
+| App `browserHost` | The `integration` suite project | Supply a disposable host `.csproj` if different or if the suite is absent. |
+| App `artifact` | App key followed by `-frontend` | Supply a unique lowercase artifact stem. |
+
+Use `"apps": {}` for a backend-only solution. The earlier single-frontend format with top-level `frontend`, `browserHost` and `artifact` remains supported. Use one format per repository. The Docker image inventory and publication order remain explicit and independent of frontend discovery.
+
+On a PR, adding a package to an already declared automatic host enables its checks. Removing a required package fails validation. For a new host, land its project and reviewed declaration before adding its frontend. The PR checks proposed settings separately against committed files.
+
+Each frontend gets its own Vite build, Vitest report and two Playwright suites. The gate matches one record per app to the current attempt. Sonar imports every merged report in one analysis alongside backend coverage. Release validation restores each tested archive by ID before packaging. The [attestation workflow](../.github/workflows/attest-frontends.yml) checks each archive and signs its SPDX association before publication. Keep the [recovery inventory](verify-published-nuget-packages.md#recover-a-partial-publication) for the full set.
 
 The application supplies its own SDK projects, solution, tool manifest, lockfiles, build properties, Dockerfiles, web root, Vite and test configuration. Preserve `.node-version`, `.npmrc`, `package.json`, `package-lock.json`, `tsconfig.json`, the coverage helper import and its tests. This npm policy accepts public dependencies only. Block other topologies until there is a reviewed equivalent. Adapt local `buildwww/tests/hosted/` launchers, host filters, routes, transport, LCOV root normalization and privacy probes. The browser workflow expects `browserServer.ts`, `runHosted.ts`, `HOSTED_BROWSER_TRANSPORT`, `HOSTED_LCOV`, a successful exit and both completion lines. See the [host contract](../Sample.Hosted/README.md#required-hosted-browser-checks).
 

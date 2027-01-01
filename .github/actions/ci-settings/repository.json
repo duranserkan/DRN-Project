@@ -1,13 +1,7 @@
 {
-  "solution": "DRN.slnx",
-  "frontend": "Sample.Hosted",
-  "artifact": "sample-frontend",
-  "browserHost": "DRN.Test.Integration/DRN.Test.Integration.csproj",
-  "suites": [
-    { "name": "unit", "project": "DRN.Test.Unit/DRN.Test.Unit.csproj" },
-    { "name": "analyzer", "project": "DRN.Test.Analyzer/DRN.Test.Analyzer.csproj" },
-    { "name": "integration", "project": "DRN.Test.Integration/DRN.Test.Integration.csproj" }
-  ],
-  "stable": "master",
-  "preview": "develop"
+  "apps": {
+    "sample": { "project": "Sample.Hosted" },
+    "nexus": { "project": "DRN.Nexus.Hosted" }
+  },
+  "suites": ["unit", "analyzer", "integration"]
 }

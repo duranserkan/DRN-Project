@@ -26,39 +26,14 @@ jobs:
       contents: read
     uses: ./.github/workflows/ci-inventory.yml
 
-  frontend-assets:
-    needs: inventory
-    permissions:
-      contents: read
-    uses: ./.github/workflows/frontend-artifact.yml
-    with:
-      frontend: ${{ needs.inventory.outputs.frontend }}
-      artifact: ${{ needs.inventory.outputs.artifact }}
-
-  playwright:
-    needs: [inventory, frontend-assets, frontend]
-    permissions:
-      contents: read
-    uses: ./.github/workflows/frontend-browser-tests.yml
-    with:
-      frontend: ${{ needs.inventory.outputs.frontend }}
-      artifact: ${{ needs.inventory.outputs.artifact }}
-      solution: ${{ needs.inventory.outputs.solution }}
-      browser-host: ${{ needs.inventory.outputs.browser-host }}
-      artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
-      artifact-attempt: ${{ needs.frontend-assets.outputs.artifact-attempt }}
-      coverage-id: ${{ needs.frontend.outputs.coverage-id }}
-      coverage-attempt: ${{ needs.frontend.outputs.coverage-attempt }}
-
   frontend:
     needs: inventory
     permissions:
       contents: read
-    uses: ./.github/workflows/frontend-artifact.yml
+    uses: ./.github/workflows/frontend-validation.yml
     with:
-      unit-coverage: true
-      frontend: ${{ needs.inventory.outputs.frontend }}
-      artifact: ${{ needs.inventory.outputs.artifact }}
+      solution: ${{ needs.inventory.outputs.solution }}
+      frontends: ${{ needs.inventory.outputs.frontends }}
 
   backend:
     needs: inventory
@@ -96,17 +71,9 @@ jobs:
         run: |
           jq -L scan-nuget-vulnerabilities --run-tests scan-nuget-vulnerabilities/report.test
           jq -L ci-settings --run-tests ci-settings/contract.test
-          # Check the proposed inventory against committed files, excluding links and build output.
-          root="$GITHUB_WORKSPACE/src"
-          paths="$(git -C "$root" show "$GITHUB_SHA:.github/actions/ci-settings/repository.json" |
-            jq -L ci-settings -ser 'include "contract"; select(length == 1) | .[0] | select(valid_settings) | required_paths')"
-          while IFS= read -r path; do
-            mode="$(git -C "$root" --literal-pathspecs ls-tree --format='%(objectmode)' "$GITHUB_SHA" -- "$path")"
-            [[ "$mode" == 100644 || "$mode" == 100755 ]] || {
-              echo "::error::A proposed CI project or manifest is missing or linked"
-              exit 1
-            }
-          done <<< "$paths"
+          jq -L restore-frontend-assets --run-tests restore-frontend-assets/receipts.test
+          jq -L publish-release --run-tests publish-release/frontend.test
+          bash ci-settings/resolve.sh "$GITHUB_WORKSPACE/src" "$GITHUB_SHA" >/dev/null
           pwsh -NoProfile -NonInteractive -File nuget-dependency-policy/RestorePolicy.Tests.ps1
           bash docker-promote/release-policy.tests.sh
           pwsh -NoProfile -NonInteractive -File publish-release/NuGetPolicy.Tests.ps1
@@ -167,7 +134,7 @@ jobs:
     if: ${{ always() }}
     # Repository rulesets/branch protection must require this aggregate status
     # check for PRs targeting develop and master: pr-gatekeeper (GitHub Actions).
-    needs: [inventory, frontend-assets, playwright, frontend, backend, codeql, dependency-review]
+    needs: [inventory, frontend, backend, codeql, dependency-review]
     steps:
       - name: Verify required jobs completed successfully
         env:
@@ -175,6 +142,5 @@ jobs:
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
           jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS" > /dev/null
-          jq -e '."frontend-assets".outputs["artifact-attempt"] == .frontend.outputs["coverage-attempt"] and
-            .frontend.outputs["coverage-attempt"] == .playwright.outputs["coverage-attempt"] and
-            (.playwright.outputs["coverage-attempt"] | test("^[1-9][0-9]*\\z"))' <<< "$JOBS" >/dev/null
+          jq -e '(.frontend.outputs.frontends | fromjson) as $apps |
+            ($apps | map(.name)) == (.inventory.outputs.frontends | fromjson | map(.name))' <<< "$JOBS" >/dev/null

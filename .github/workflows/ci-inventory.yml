@@ -5,12 +5,8 @@ on:
     outputs:
       solution:
         value: ${{ jobs.settings.outputs.solution }}
-      frontend:
-        value: ${{ jobs.settings.outputs.frontend }}
-      artifact:
-        value: ${{ jobs.settings.outputs.artifact }}
-      browser-host:
-        value: ${{ jobs.settings.outputs.browser-host }}
+      frontends:
+        value: ${{ jobs.settings.outputs.frontends }}
 
 jobs:
   settings:
@@ -20,13 +16,18 @@ jobs:
     timeout-minutes: 5
     outputs:
       solution: ${{ steps.current.outputs.solution || steps.initial.outputs.solution }}
-      frontend: ${{ steps.current.outputs.frontend || steps.initial.outputs.frontend }}
-      artifact: ${{ steps.current.outputs.artifact || steps.initial.outputs.artifact }}
-      browser-host: ${{ steps.current.outputs.browser-host || steps.initial.outputs.browser-host }}
+      frontends: ${{ steps.current.outputs.frontends || steps.legacy.outputs.frontends }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          sparse-checkout: ${{ github.event_name == 'pull_request' && '.github/actions' || '' }}
+          persist-credentials: false
+      - name: Check proposed paths against the trusted inventory
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
           persist-credentials: false
       # Only this reviewed public base predates ci-settings. Remove this step on adoption.
       - id: initial
@@ -38,3 +39,17 @@ jobs:
       - id: current
         if: steps.initial.outcome == 'skipped'
         uses: ./.github/actions/ci-settings
+        with:
+          source: ${{ github.event_name == 'pull_request' && 'src' || '.' }}
+      # A protected base may still expose the single-frontend action contract.
+      - id: legacy
+        if: github.event_name == 'pull_request' && steps.current.outputs.frontends == ''
+        env:
+          FRONTEND: ${{ steps.current.outputs.frontend || steps.initial.outputs.frontend }}
+          ARTIFACT: ${{ steps.current.outputs.artifact || steps.initial.outputs.artifact }}
+          HOST: ${{ steps.current.outputs.browser-host || steps.initial.outputs.browser-host }}
+        run: |
+          [[ -n "$FRONTEND" && -n "$ARTIFACT" && -n "$HOST" ]]
+          jq -nr '[{name:(env.ARTIFACT | rtrimstr("-frontend")), project:env.FRONTEND,
+            frontend:env.FRONTEND, artifact:env.ARTIFACT, browserHost:env.HOST}] |
+            "frontends=\(tojson)"' >> "$GITHUB_OUTPUT"

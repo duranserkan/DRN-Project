@@ -23,8 +23,22 @@ jobs:
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
-  publish:
+  attest-frontends:
     needs: validate
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    uses: ./.github/workflows/attest-frontends.yml
+    with:
+      source-branch: develop
+      release-environment: preview
+      frontends: ${{ needs.validate.outputs.frontends }}
+
+  publish:
+    needs: [validate, attest-frontends]
     environment: preview
     permissions:
       actions: read
@@ -47,9 +61,7 @@ jobs:
         with:
           source-branch: develop
           version: ${{ needs.validate.outputs.version }}
-          assets-id: ${{ needs.validate.outputs.assets-id }}
-          assets-digest: ${{ needs.validate.outputs.assets-digest }}
-          frontend-sbom-id: ${{ needs.validate.outputs.frontend-sbom-id }}
+          frontends: ${{ needs.validate.outputs.frontends }}
           packages-id: ${{ needs.validate.outputs.packages-id }}
           sbom-path: ${{ needs.validate.outputs.sbom-path }}
           docker-username: ${{ secrets.DOCKER_USERNAME }}

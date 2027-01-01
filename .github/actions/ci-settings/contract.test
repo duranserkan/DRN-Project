@@ -1,32 +1,51 @@
-# The operations accept a different tree and suite inventory without adding defaults.
-include "contract"; valid_settings
+# Conventions support a backend-only inventory.
+include "contract"; resolve_settings({"App.slnx":"100644","App.Test.Unit/App.Test.Unit.csproj":"100644"}; {})
+{"apps":{},"suites":["unit"]}
+{"solution":"App.slnx","stable":"master","preview":"develop","projects":[],"suites":[{"name":"unit","project":"App.Test.Unit/App.Test.Unit.csproj"}],"frontends":[]}
+
+# A new package can activate a trusted app. Missing candidate files cannot lower the base requirements.
+include "contract"; .base as $base | .candidate as $candidate | del(.base,.candidate) | resolve_settings($base; $candidate) | .frontends
+{"base":{"App.slnx":"100644","Unit.csproj":"100644","Host.csproj":"100644","Web/Web.csproj":"100644","Web/package.json":"100644","Api/Api.csproj":"100644"},"candidate":{"Api/package.json":"100644","Untrusted/package.json":"100644","Other.slnx":"100644"},"apps":{"web":{"project":"Web"},"api":{"project":"Api"}},"suites":[{"name":"unit","project":"Unit.csproj"},{"name":"integration","project":"Host.csproj"}]}
+[{"name":"api","project":"Api","frontend":"Api","artifact":"api-frontend","browserHost":"Host.csproj"},{"name":"web","project":"Web","frontend":"Web","artifact":"web-frontend","browserHost":"Host.csproj"}]
+
+# Overrides disambiguate multiple solutions and projects. Opted-out apps retain the project requirement.
+include "contract"; .files as $files | del(.files) | resolve_settings($files; {}) | [.stable,.preview,.frontends,[required_paths]]
+{"files":{"App.slnx":"100644","Other.slnx":"100644","Unit.csproj":"100644","Host.csproj":"100644","Web/Web.csproj":"100644","Web/Other.csproj":"100644","Client/package.json":"100644","Api/Api.csproj":"100644","Api/package.json":"100644"},"solution":"App.slnx","stable":"main","preview":"next","apps":{"web":{"project":"Web/Web.csproj","frontend":"Client","artifact":"site","browserHost":"Host.csproj"},"api":{"project":"Api","frontend":false}},"suites":[{"name":"unit","project":"Unit.csproj"}]}
+["main","next",[{"name":"web","project":"Web","frontend":"Client","artifact":"site","browserHost":"Host.csproj"}],["App.slnx","Api/Api.csproj","Web/Web.csproj","Unit.csproj","Client/package.json","Host.csproj"]]
+
+# The original single-package schema keeps its exact names and paths.
+include "contract"; resolve_settings({"ExampleApp.slnx":"100644","src/Web/package.json":"100644","tests/Unit.csproj":"100644","tests/Web/Web.csproj":"100644"}; {}) | .frontends
 {"solution":"ExampleApp.slnx","frontend":"src/Web","artifact":"web","browserHost":"tests/Web/Web.csproj","suites":[{"name":"unit","project":"tests/Unit.csproj"},{"name":"browser","project":"tests/Web/Web.csproj"}],"stable":"main","preview":"next"}
-true
+[{"name":"web","project":"src/Web","frontend":"src/Web","artifact":"web","browserHost":"tests/Web/Web.csproj"}]
 
-include "contract"; [required_paths]
-{"solution":"App.slnx","frontend":"src/Web","browserHost":"Host.csproj","suites":[{"name":"unit","project":"Unit.csproj"},{"name":"api","project":"Api.csproj"}]}
-["App.slnx","src/Web/package.json","Host.csproj","Unit.csproj","Api.csproj"]
+include "contract"; try resolve_settings({"App.slnx":"100644","Other.slnx":"100644"}; {}) catch .
+{"apps":{},"suites":["unit"]}
+"Specify one root solution"
 
-include "contract"; valid_settings
-{}
-false
+include "contract"; try resolve_settings({"App.slnx":"100644","Web/Web.csproj":"100644","Web/Other.csproj":"100644"}; {}) catch .
+{"apps":{"web":{"project":"Web"}},"suites":["unit"]}
+"Specify a single app project file"
 
-include "contract"; valid_settings
-{"solution":"App.slnx","frontend":"Web","artifact":"bad\nweb","browserHost":"Web.csproj","suites":[{"name":"unit","project":"Unit.csproj"}],"stable":"main","preview":"next"}
-false
+include "contract"; try resolve_settings({"App.slnx":"100644","Unit.csproj":"100644","Host.csproj":"100644","Web/Web.csproj":"100644"}; {"Web/package.json":"120000"}) catch .
+{"apps":{"web":{"project":"Web","browserHost":"Host.csproj"}},"suites":[{"name":"unit","project":"Unit.csproj"}]}
+"Required CI file missing or linked"
 
-include "contract"; valid_settings
-{"solution":"App.slnx","frontend":"../Web","artifact":"web","browserHost":"Web.csproj","suites":[{"name":"unit","project":"Unit.csproj"}],"stable":"main","preview":"next"}
-false
+include "contract"; try resolve_settings({"App.slnx":"100644","Unit.csproj":"100644","Host.csproj":"100644","Web/Web.csproj":"100644"}; {"Other/package.json":"100644"}) catch .
+{"apps":{"web":{"project":"Web","frontend":"Other","browserHost":"Host.csproj"}},"suites":[{"name":"unit","project":"Unit.csproj"}]}
+"Required CI file missing or linked"
 
-include "contract"; valid_settings
-{"solution":"App.slnx","frontend":"Web","artifact":"web","browserHost":"Web.csproj","suites":[],"stable":"main","preview":"next"}
-false
+include "contract"; map(try (resolve_settings({"App.slnx":"100644","App.Test.Unit/App.Test.Unit.csproj":"100644","-option.csproj":"100644"}; {}) | true) catch false)
+[{},{"apps":{},"suites":[]},{"apps":{},"suites":["other.unit"]},{"apps":{},"suites":["unit","unit"]},{"apps":{},"suites":[{"name":"unit","project":"-option.csproj"}]},{"apps":{},"suites":["unit"],"stable":"develop"}]
+[false,false,false,false,false,false]
 
-include "contract"; valid_settings
-{"solution":"App.slnx","frontend":"Web","artifact":"web","browserHost":"Web.csproj","suites":[{"name":"unit","project":"Unit.csproj"},{"name":"unit","project":"Other.csproj"}],"stable":"main","preview":"next"}
-false
+include "contract"; map(try (valid_frontends) catch false)
+[[{"frontend":"Web","browserHost":"Host.csproj","artifact":"bad\nweb"}],[{"frontend":"../Web","browserHost":"Host.csproj","artifact":"web"}],[{"frontend":"A","browserHost":"Host.csproj","artifact":"web"},{"frontend":"B","browserHost":"Host.csproj","artifact":"web-unit"}],[{"frontend":"A","browserHost":"Host.csproj","artifact":"one"},{"frontend":"A","browserHost":"Host.csproj","artifact":"two"}]]
+[false,false,false,false]
 
-include "contract"; valid_settings
-{"solution":"App.slnx","frontend":"Web","artifact":"web","browserHost":"Web.csproj","suites":[{"name":"unit","project":"-option.csproj"}],"stable":"main","preview":"next"}
-false
+include "contract"; map(independent_apps)
+[[{"name":"a","project":"A"},{"name":"b","project":"A"}],[{"name":"a","project":"A"},{"name":"b","project":"A/wwwroot/B"}],[{"name":"a","project":"A"},{"name":"b","project":"B","frontend":"A"}]]
+[false,false,false]
+
+include "contract"; map(valid_apps)
+[null,[],{"web":null},{"web":true},{"web":"Web"},{"web":{"project":"../Web"}},{"web":{"project":"Web","typo":true}},{},{"web":{"project":"Web"}}]
+[false,false,false,false,false,false,false,true,true]

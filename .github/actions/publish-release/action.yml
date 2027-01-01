@@ -7,14 +7,8 @@ inputs:
   version:
     description: Validated release tag version.
     required: true
-  assets-id:
-    description: Built web root artifact ID.
-    required: true
-  assets-digest:
-    description: SHA-256 of the validated web root archive.
-    required: true
-  frontend-sbom-id:
-    description: Artifact ID of the SPDX inventory from the same frontend build.
+  frontends:
+    description: Ordered list of validated frontend builds and their attested artifact identities.
     required: true
   packages-id:
     description: Artifact ID containing the original packages and their SBOM.
@@ -53,46 +47,34 @@ runs:
       uses: $/.github/actions/verify-release-tag-head
       with:
         source-branch: ${{ inputs.source-branch }}
-    - id: web
-      uses: $/.github/actions/restore-frontend-assets
+    - uses: $/.github/actions/restore-frontend-assets
       with:
-        artifact-id: ${{ inputs.assets-id }}
-    - name: Require the validated artifact IDs, frontend digest and NuGet SBOM path
+        frontends: ${{ inputs.frontends }}
+        allow-previous-attempt: "true"
+    - name: Require the validated package artifact ID and NuGet SBOM path
       shell: bash
       working-directory: ${{ github.workspace }}
       env:
-        FRONTEND_SBOM_ID: ${{ inputs.frontend-sbom-id }}
-        ASSETS_DIGEST: ${{ inputs.assets-digest }}
         PACKAGES_ID: ${{ inputs.packages-id }}
         SBOM_PATH: ${{ inputs.sbom-path }}
       run: |
         set -euo pipefail
-        [[ "$FRONTEND_SBOM_ID" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Missing frontend SBOM artifact ID"; exit 1; }
-        [[ "$ASSETS_DIGEST" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid frontend archive digest"; exit 1; }
         [[ "$PACKAGES_ID" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Missing package artifact ID"; exit 1; }
         if [[ "$SBOM_PATH" != "artifacts/packages/_manifest/spdx_2.2/manifest.spdx.json" ]]; then
           echo "::error::Expected the SPDX 2.2 manifest path from the NuGet package build"
           exit 1
         fi
-    - name: Download the frontend SBOM by artifact ID
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-      with:
-        artifact-ids: ${{ inputs.frontend-sbom-id }}
-        digest-mismatch: error
-        merge-multiple: true
-        path: ${{ runner.temp }}/frontend-sbom
-    - name: Verify the frontend SBOM and record its artifact
+    - name: Require all attested web roots and SBOMs to remain available
+      if: inputs.frontends != '[]'
       shell: bash
       env:
-        SBOM_ID: ${{ inputs.frontend-sbom-id }}
-        ARTIFACT: ${{ steps.web.outputs.artifact }}
+        GH_TOKEN: ${{ github.token }}
+        FRONTENDS: ${{ inputs.frontends }}
       run: |
         set -euo pipefail
-        sbom="$RUNNER_TEMP/frontend-sbom/$ARTIFACT.spdx.json"
-        [[ -s "$sbom" && -f "$sbom" && "$(realpath -e -- "$sbom")" == "$sbom" ]]
-        jq -se 'length == 1 and (.[0] | .spdxVersion == "SPDX-2.3" and
-          .SPDXID == "SPDXRef-DOCUMENT" and (.packages | type == "array" and length > 1))' "$sbom" > /dev/null
-        printf 'Frontend SBOM verified (artifact %s)\n' "$SBOM_ID" >> "$GITHUB_STEP_SUMMARY"
+        timeout 60s gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" |
+          jq -L "$GITHUB_ACTION_PATH" -se 'include "frontend";
+            [.[].artifacts[]] | verified_frontends(env.FRONTENDS | fromjson; env.GITHUB_RUN_ID; env.GITHUB_SHA)' >/dev/null
     - name: Download pre-publish packages and SBOM
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
@@ -147,8 +129,7 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
         PACKAGES_ID: ${{ inputs.packages-id }}
-        ASSETS_ID: ${{ inputs.assets-id }}
-        FRONTEND_SBOM_ID: ${{ inputs.frontend-sbom-id }}
+        FRONTENDS: ${{ inputs.frontends }}
       run: |
         set -euo pipefail
         manifest="$RUNNER_TEMP/original-release/release-identity.json"
@@ -156,8 +137,8 @@ runs:
         gh attestation verify "$manifest" -R "$GITHUB_REPOSITORY" --signer-workflow "${GITHUB_WORKFLOW_REF%@*}" \
           --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"
         jq -se 'length == 1 and (.[0] | .run == env.GITHUB_RUN_ID and .commit == env.GITHUB_SHA and
-          .ref == env.GITHUB_REF and .packagesId == env.PACKAGES_ID and .assetsId == env.ASSETS_ID and
-          .frontendSbomId == env.FRONTEND_SBOM_ID and (.stagingAttempt | test("^[1-9][0-9]*\\z")) and
+          .ref == env.GITHUB_REF and .packagesId == env.PACKAGES_ID and
+          .frontends == (env.FRONTENDS | fromjson) and (.stagingAttempt | test("^[1-9][0-9]*\\z")) and
           ((.stagingAttempt | tonumber) < (env.GITHUB_RUN_ATTEMPT | tonumber)) and
           (.imagePolicyHash | test("^[0-9a-f]{64}\\z")) and
           ([.sample, .nexus] | all(test("^sha256:[0-9a-f]{64}\\z"))))' "$manifest" >/dev/null || {
@@ -203,9 +184,7 @@ runs:
     - name: Bind the validated release to its original artifacts and scanned image indexes
       shell: bash
       env:
-        ASSETS_ID: ${{ inputs.assets-id }}
-        ASSETS_DIGEST: ${{ inputs.assets-digest }}
-        FRONTEND_SBOM_ID: ${{ inputs.frontend-sbom-id }}
+        FRONTENDS: ${{ inputs.frontends }}
         PACKAGES_ID: ${{ inputs.packages-id }}
         IMAGE_POLICY_HASH: ${{ steps.docker-images.outputs.target-hash }}
         IMAGE_PROVIDER: ${{ steps.docker-images.outputs.provider }}
@@ -219,7 +198,7 @@ runs:
         [[ "$IMAGE_POLICY_HASH" =~ ^[0-9a-f]{64}$ ]]
         jq -S '{
           run: env.GITHUB_RUN_ID, stagingAttempt: env.STAGING_ATTEMPT, commit: env.GITHUB_SHA, ref: env.GITHUB_REF,
-          assetsId: env.ASSETS_ID, assetsDigest: env.ASSETS_DIGEST, frontendSbomId: env.FRONTEND_SBOM_ID,
+          frontends: (env.FRONTENDS | fromjson),
           packagesId: env.PACKAGES_ID, files: ., imagePolicyHash: env.IMAGE_POLICY_HASH, sample: env.SAMPLE, nexus: env.NEXUS
         }' "$RUNNER_TEMP/package-hashes.json" > artifacts/release-identity.json
         if [[ "$RECOVERY" == true ]]; then
@@ -236,12 +215,6 @@ runs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
         fi
-    - name: Attest the frontend SBOM against the tested web root archive
-      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-      with:
-        subject-name: ${{ steps.web.outputs.artifact }}-assets.zip
-        subject-digest: sha256:${{ inputs.assets-digest }}
-        sbom-path: ${{ runner.temp }}/frontend-sbom/${{ steps.web.outputs.artifact }}.spdx.json
     - name: Attest NuGet package provenance and release identity
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
       with:

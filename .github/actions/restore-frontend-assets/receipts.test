@@ -1,0 +1,15 @@
+include "receipts"; valid_receipts([]; true)
+[]
+true
+
+include "receipts"; valid_receipts([{"name":"one"}]; false)
+[]
+false
+
+include "receipts"; [valid_receipts([{"name":"one"}]; false), valid_receipts([{"name":"one"}]; true), valid_receipts([]; false)]
+[{"name":"one","assetsId":"1","assetsDigest":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","coverageId":"2","sbomId":"","attempt":"1"}]
+[true,false,false]
+
+include "receipts"; def valid: valid_receipts([{"name":"one"},{"name":"two"}]; true); [valid, (reverse | valid), (.[1].assetsId = "2" | valid), (.[1].attempt = "1" | valid), (.[0].sbomId = "" | valid), (.[0].assetsDigest = "invalid" | valid), (.[1].coverageId = "0" | valid), (.[0].frontend = "extra" | valid)]
+[{"name":"one","assetsId":"1","assetsDigest":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","coverageId":"2","sbomId":"3","attempt":"2"},{"name":"two","assetsId":"4","assetsDigest":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","coverageId":"5","sbomId":"6","attempt":"2"}]
+[true,false,false,false,false,false,false,false]

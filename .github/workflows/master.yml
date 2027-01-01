@@ -27,49 +27,23 @@ jobs:
       contents: read
     uses: ./.github/workflows/dependency-validation.yml
 
-  frontend-assets:
-    needs: inventory
-    permissions:
-      contents: read
-    uses: ./.github/workflows/frontend-artifact.yml
-    with:
-      frontend: ${{ needs.inventory.outputs.frontend }}
-      artifact: ${{ needs.inventory.outputs.artifact }}
-
   frontend:
     needs: inventory
     permissions:
       contents: read
-    uses: ./.github/workflows/frontend-artifact.yml
+    uses: ./.github/workflows/frontend-validation.yml
     with:
-      unit-coverage: true
-      frontend: ${{ needs.inventory.outputs.frontend }}
-      artifact: ${{ needs.inventory.outputs.artifact }}
-
-  playwright:
-    needs: [inventory, frontend-assets, frontend]
-    permissions:
-      contents: read
-    uses: ./.github/workflows/frontend-browser-tests.yml
-    with:
-      frontend: ${{ needs.inventory.outputs.frontend }}
-      artifact: ${{ needs.inventory.outputs.artifact }}
       solution: ${{ needs.inventory.outputs.solution }}
-      browser-host: ${{ needs.inventory.outputs.browser-host }}
-      artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
-      artifact-attempt: ${{ needs.frontend-assets.outputs.artifact-attempt }}
-      coverage-id: ${{ needs.frontend.outputs.coverage-id }}
-      coverage-attempt: ${{ needs.frontend.outputs.coverage-attempt }}
+      frontends: ${{ needs.inventory.outputs.frontends }}
 
   sonar:
-    needs: [frontend-assets, playwright]
+    needs: frontend
     permissions:
       contents: read
     runs-on: ${{ vars.CI_ANALYSIS_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 60
     outputs:
-      coverage-id: ${{ steps.scan.outputs.coverage-id }}
-      coverage-attempt: ${{ github.run_attempt }}
+      frontends: ${{ steps.scan.outputs.frontends }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,9 +53,7 @@ jobs:
         id: scan
         uses: $/.github/actions/dotnet-sonar-scan
         with:
-          artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
-          coverage-id: ${{ needs.playwright.outputs.coverage-id }}
-          coverage-attempt: ${{ needs.playwright.outputs.coverage-attempt }}
+          frontends: ${{ needs.frontend.outputs.frontends }}
           sonar-project-key: duranserkan_DRN-Project
           sonar-organization: duranserkan
           sonar-host-url: https://sonarcloud.io
@@ -119,7 +91,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     if: ${{ always() }}
-    needs: [inventory, frontend-assets, frontend, playwright, sonar, codeql, dependency-review]
+    needs: [inventory, frontend, sonar, codeql, dependency-review]
     steps:
       - name: Verify required jobs completed successfully
         env:
@@ -127,13 +99,6 @@ jobs:
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
           jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS" > /dev/null
-          jq -e '.playwright.outputs["coverage-id"] as $id |
-            .playwright.outputs["coverage-attempt"] as $attempt |
-            ($id | test("^[1-9][0-9]*\\z")) and $id == .sonar.outputs["coverage-id"] and
-            ($attempt | test("^[1-9][0-9]*\\z")) and
-            $attempt == .frontend.outputs["coverage-attempt"] and
-            $attempt == ."frontend-assets".outputs["artifact-attempt"] and
-            $attempt == .sonar.outputs["coverage-attempt"]' <<< "$JOBS" > /dev/null || {
-            echo "::error::Vitest, Playwright and Sonar coverage must match. Re-run all jobs together."
-            exit 1
-          }
+          jq -e '(.frontend.outputs.frontends | fromjson) as $apps |
+            ($apps | map(.name)) == (.inventory.outputs.frontends | fromjson | map(.name)) and
+            .frontend.outputs.frontends == .sonar.outputs.frontends' <<< "$JOBS" >/dev/null

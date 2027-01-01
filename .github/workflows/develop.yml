@@ -26,39 +26,14 @@ jobs:
       contents: read
     uses: ./.github/workflows/dependency-validation.yml
 
-  frontend-assets:
-    needs: inventory
-    permissions:
-      contents: read
-    uses: ./.github/workflows/frontend-artifact.yml
-    with:
-      frontend: ${{ needs.inventory.outputs.frontend }}
-      artifact: ${{ needs.inventory.outputs.artifact }}
-
-  playwright:
-    needs: [inventory, frontend-assets, frontend]
-    permissions:
-      contents: read
-    uses: ./.github/workflows/frontend-browser-tests.yml
-    with:
-      frontend: ${{ needs.inventory.outputs.frontend }}
-      artifact: ${{ needs.inventory.outputs.artifact }}
-      solution: ${{ needs.inventory.outputs.solution }}
-      browser-host: ${{ needs.inventory.outputs.browser-host }}
-      artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
-      artifact-attempt: ${{ needs.frontend-assets.outputs.artifact-attempt }}
-      coverage-id: ${{ needs.frontend.outputs.coverage-id }}
-      coverage-attempt: ${{ needs.frontend.outputs.coverage-attempt }}
-
   frontend:
     needs: inventory
     permissions:
       contents: read
-    uses: ./.github/workflows/frontend-artifact.yml
+    uses: ./.github/workflows/frontend-validation.yml
     with:
-      unit-coverage: true
-      frontend: ${{ needs.inventory.outputs.frontend }}
-      artifact: ${{ needs.inventory.outputs.artifact }}
+      solution: ${{ needs.inventory.outputs.solution }}
+      frontends: ${{ needs.inventory.outputs.frontends }}
 
   backend:
     needs: inventory
@@ -82,7 +57,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     if: ${{ always() }}
-    needs: [inventory, frontend-assets, playwright, frontend, backend, dependency-review]
+    needs: [inventory, frontend, backend, dependency-review]
     steps:
       - name: Verify required jobs completed successfully
         env:
@@ -90,6 +65,5 @@ jobs:
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
           jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS" > /dev/null
-          jq -e '."frontend-assets".outputs["artifact-attempt"] == .frontend.outputs["coverage-attempt"] and
-            .frontend.outputs["coverage-attempt"] == .playwright.outputs["coverage-attempt"] and
-            (.playwright.outputs["coverage-attempt"] | test("^[1-9][0-9]*\\z"))' <<< "$JOBS" >/dev/null
+          jq -e '(.frontend.outputs.frontends | fromjson) as $apps |
+            ($apps | map(.name)) == (.inventory.outputs.frontends | fromjson | map(.name))' <<< "$JOBS" >/dev/null

@@ -1,0 +1,102 @@
+name: Attest validated frontend archives
+
+on:
+  workflow_call:
+    inputs:
+      source-branch:
+        type: string
+        required: true
+      release-environment:
+        type: string
+        required: true
+      frontends:
+        type: string
+        required: true
+
+jobs:
+  attest:
+    if: inputs.frontends != '[]'
+    name: Attest ${{ matrix.app.name }}
+    environment: ${{ inputs.release-environment }}
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(inputs.frontends) }}
+    runs-on: ${{ vars.CI_PUBLISH_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the archive digest and SBOM identity from this tag run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP: ${{ toJSON(matrix.app) }}
+          ASSETS_ID: ${{ matrix.app.assetsId }}
+          SBOM_ID: ${{ matrix.app.sbomId }}
+        run: |
+          set -euo pipefail
+          [[ "$ASSETS_ID" =~ ^[1-9][0-9]*$ && "$SBOM_ID" =~ ^[1-9][0-9]*$ ]]
+          # A full rerun creates different archive IDs. Recovery reuses the original attestations.
+          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+            timeout 30s gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=release-identity" |
+              jq -e '.total_count == 0 and .artifacts == []' >/dev/null || {
+                echo "::error::Cannot establish a fresh release. Retry only the original publish job after signing."
+                exit 1
+              }
+          fi
+          {
+            timeout 30s gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ASSETS_ID"
+            timeout 30s gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$SBOM_ID"
+          } | jq -L .github/actions/publish-release -se 'include "frontend";
+            verified_frontends([env.APP | fromjson]; env.GITHUB_RUN_ID; env.GITHUB_SHA)' >/dev/null
+      - name: Download the frontend SBOM by artifact ID
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ matrix.app.sbomId }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: ${{ runner.temp }}/frontend-sbom
+      - name: Verify the frontend SBOM and record its artifact
+        shell: bash
+        env:
+          SBOM_ID: ${{ matrix.app.sbomId }}
+          ARTIFACT: ${{ matrix.app.artifact }}
+        run: |
+          set -euo pipefail
+          sbom="$RUNNER_TEMP/frontend-sbom/$ARTIFACT.spdx.json"
+          [[ -s "$sbom" && -f "$sbom" && "$(realpath -e -- "$sbom")" == "$sbom" ]]
+          jq -se 'length == 1 and (.[0] | .spdxVersion == "SPDX-2.3" and
+            .SPDXID == "SPDXRef-DOCUMENT" and (.packages | type == "array" and length > 1))' "$sbom" >/dev/null
+          printf 'Frontend SBOM verified (artifact %s)\n' "$SBOM_ID" >> "$GITHUB_STEP_SUMMARY"
+      - uses: $/.github/actions/verify-release-tag-head
+        with:
+          source-branch: ${{ inputs.source-branch }}
+      - name: Attest the frontend SBOM against the tested web root archive
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ matrix.app.artifact }}-assets.zip
+          subject-digest: sha256:${{ matrix.app.assetsDigest }}
+          sbom-path: ${{ runner.temp }}/frontend-sbom/${{ matrix.app.artifact }}.spdx.json
+
+  gate:
+    if: always()
+    needs: attest
+    permissions: {}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Allow a skipped matrix only when no frontend is configured
+        env:
+          FRONTENDS: ${{ inputs.frontends }}
+          RESULT: ${{ needs.attest.result }}
+        run: |
+          jq -se 'length == 1 and (.[0] | type == "array" and
+            if length == 0 then env.RESULT == "skipped" else env.RESULT == "success" end)' <<< "$FRONTENDS" >/dev/null
