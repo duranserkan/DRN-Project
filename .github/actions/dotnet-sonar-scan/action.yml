@@ -1,10 +1,15 @@
 name: Dotnet Sonar Scan
-description: "Set up .NET, run SonarCloud analysis, build, and collect test coverage."
+description: "Analyze the Release build with backend and hosted frontend coverage."
 inputs:
-  working-directory:
-    description: "Repository directory containing the solution file."
-    required: false
-    default: "."
+  artifact-id:
+    description: "ID of the built web root used by Playwright."
+    required: true
+  coverage-id:
+    description: "Merged LCOV artifact ID from the required Playwright check."
+    required: true
+  coverage-attempt:
+    description: "Run attempt that produced the merged LCOV report."
+    required: true
   solution-file:
     description: "Solution file to build during SonarCloud analysis."
     required: true
@@ -31,13 +36,6 @@ inputs:
     description: "Source-analysis exclusions; defaults to generated wwwroot, bin, and obj output to avoid scanning build artifacts as source."
     required: false
     default: "**/wwwroot/**,**/bin/**,**/obj/**"
-  frontend-lcov:
-    description: "Optional comma-separated frontend LCOV file paths relative to the analysis directory."
-    required: false
-  sonar-typescript-tsconfig-paths:
-    description: "Comma-separated TSConfig paths or patterns relative to working-directory. Empty uses Sonar discovery."
-    required: false
-    default: ""
   sonar-secrets-excluded-file-suffixes:
     description: "Binary suffixes excluded from Secrets decoding so valid image and font assets are not parsed as UTF-8 text."
     required: false
@@ -50,25 +48,50 @@ inputs:
     description: "Optional SonarCloud target branch for non-main branch analysis."
     required: false
     default: ""
+outputs:
+  coverage-id:
+    description: "Merged coverage artifact used by this analysis."
+    value: ${{ steps.reports.outputs.coverage-id }}
 runs:
   using: "composite"
   steps:
+    - name: Require merged Playwright coverage from this attempt
+      id: reports
+      shell: bash
+      env:
+        COVERAGE_ID: ${{ inputs.coverage-id }}
+        COVERAGE_ATTEMPT: ${{ inputs.coverage-attempt }}
+      run: |
+        [[ "$COVERAGE_ID" =~ ^[1-9][0-9]*$ && "$COVERAGE_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]] || {
+          echo "::error::Missing current merged coverage. Re-run all jobs together."
+          exit 1
+        }
+        directory="$(mktemp -d "$RUNNER_TEMP/sonar-lcov.XXXXXXXX")"
+        echo "coverage-id=$COVERAGE_ID" >> "$GITHUB_OUTPUT"
+        echo "directory=$directory" >> "$GITHUB_OUTPUT"
+
+    - uses: $/.github/actions/restore-frontend-assets
+      with:
+        artifact-id: ${{ inputs.artifact-id }}
+
+    - name: Install frontend types for Sonar analysis
+      uses: $/.github/actions/frontend-validation
+      with:
+        working-directory: Sample.Hosted
+
     - name: Setup SDK
       uses: $/.github/actions/setup-sdk-and-tools
-      with:
-        working-directory: ${{ inputs.working-directory }}
 
     - name: Sonar Scan Begin
       uses: $/.github/actions/sonar-begin
       with:
-        working-directory: ${{ inputs.working-directory }}
         sonar-token: ${{ inputs.sonar-token }}
         sonar-project-key: ${{ inputs.sonar-project-key }}
         sonar-host-url: ${{ inputs.sonar-host-url }}
         sonar-organization: ${{ inputs.sonar-organization }}
         sonar-exclusions: ${{ inputs.sonar-exclusions }}
-        frontend-lcov: ${{ inputs.frontend-lcov }}
-        sonar-typescript-tsconfig-paths: ${{ inputs.sonar-typescript-tsconfig-paths }}
+        frontend-lcov: ${{ steps.reports.outputs.directory }}/normalized.info
+        sonar-typescript-tsconfig-paths: Sample.Hosted/tsconfig.json
         sonar-secrets-excluded-file-suffixes: ${{ inputs.sonar-secrets-excluded-file-suffixes }}
         version: ${{ inputs.version }}
         sonar-branch-name: ${{ inputs.sonar-branch-name }}
@@ -77,17 +100,61 @@ runs:
     - name: Build
       uses: $/.github/actions/dotnet-build
       with:
-        working-directory: ${{ inputs.working-directory }}
         solution-file: ${{ inputs.solution-file }}
         version: ${{ inputs.version }}
 
     - name: Test with Coverage
       uses: $/.github/actions/dotnet-test-coverage
+
+    - name: Download verified merged frontend coverage
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
-        working-directory: ${{ inputs.working-directory }}
+        artifact-ids: ${{ steps.reports.outputs.coverage-id }}
+        merge-multiple: true
+        path: ${{ steps.reports.outputs.directory }}/incoming
+        digest-mismatch: error
+
+    - name: Validate and normalize frontend coverage for the scanner
+      shell: pwsh
+      env:
+        REPORT_DIRECTORY: ${{ steps.reports.outputs.directory }}
+      run: |
+        $report = Join-Path $env:REPORT_DIRECTORY 'incoming/coverage-frontend.info'
+        if (!(Test-Path -LiteralPath $report -PathType Leaf) -or (Get-Item -LiteralPath $report).LinkType) {
+          throw "Expected a regular merged LCOV report"
+        }
+        # Resolve repository-relative records on the runner where Sonar indexes the modules.
+        $sourceRoot = (Get-Location).ProviderPath
+        $hasSource = $false
+        $hasLineCoverage = $false
+        $normalized = foreach ($line in [IO.File]::ReadLines($report)) {
+          if ($line.StartsWith('SF:')) {
+            if ($hasSource) { throw "Unterminated LCOV record" }
+            $source = $line.Substring(3)
+            if ([IO.Path]::IsPathRooted($source)) { throw "Expected repository-relative LCOV source: $source" }
+            $absolute = [IO.Path]::GetFullPath($source, $sourceRoot)
+            if (!$absolute.StartsWith($sourceRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::Ordinal) -or
+                !(Test-Path -LiteralPath $absolute -PathType Leaf) -or (realpath -e -- $absolute) -cne $absolute) {
+              throw "Unresolved LCOV source: $source"
+            }
+            $hasSource = $true
+            "SF:$absolute"
+          } else {
+            if ($line -ceq 'end_of_record') { $hasSource = $false }
+            if ($line.StartsWith('DA:')) {
+              if (!$hasSource -or $line -cnotmatch '^DA:[1-9][0-9]*,[0-9]+(,.*)?$') {
+                throw "Invalid LCOV line coverage record"
+              }
+              $hasLineCoverage = $true
+            }
+            $line
+          }
+        }
+        if ($hasSource) { throw "Unterminated LCOV record" }
+        if (!$hasLineCoverage) { throw "Expected frontend line coverage in $report" }
+        [IO.File]::WriteAllLines((Join-Path $env:REPORT_DIRECTORY 'normalized.info'), [string[]]$normalized)
 
     - name: Sonar Scan End
       uses: $/.github/actions/sonar-end
       with:
-        working-directory: ${{ inputs.working-directory }}
         sonar-token: ${{ inputs.sonar-token }}

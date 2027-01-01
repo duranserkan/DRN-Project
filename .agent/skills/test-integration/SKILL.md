@@ -1,7 +1,7 @@
 ---
 name: test-integration
-description: Use when writing or reviewing integration tests for API pipelines, endpoints, auth, outbound HTTP, databases, repositories, migrations, or concurrency.
-last-updated: 2026-12-20
+description: Use when choosing hosted coverage for complex application flows or testing APIs, auth, outbound HTTP, databases, repositories, migrations and concurrency.
+last-updated: 2027-01-01
 difficulty: intermediate
 ---
 
@@ -22,6 +22,21 @@ difficulty: intermediate
 - Request containers or full hosts only when needed.
 - Run integration tests only after unit tests pass and with explicit execution permission.
 
+## Complex application flows
+
+Cover each new or changed complex web flow through the real hosted application. A flow is complex when its outcome depends on steps working together across requests, screens or changes in session or persisted state. Examples include account recovery, switching accounts and editing a profile that must survive a reload.
+
+| What proves the outcome? | Required coverage |
+|---|---|
+| Browser interaction, client state or a critical UI journey | Use Playwright or the repository's browser runner against the hosted app with its built assets. Perform the user action and assert the visible result, including focus, history or cache behavior where relevant. |
+| HTTP responses and server state fully establish the outcome | Start the app through its test host. Send the linked requests through the real pipeline, carry forward cookies and returned values, and verify the final response or persisted effect. |
+
+Set up prerequisites directly where helpful. Exercise the transition under test through the app. Use the delivered link or displayed code, and switch accounts through real sessions. Generating a replacement token or editing a DOM marker skips the behavior being tested. After rejection, check state and follow the supported recovery path.
+
+[Consolidate across suites](../test-unit/SKILL.md#consolidation). Cover each distinct journey once. Keep input variations in focused tests unless they change the hosted behavior. Use both hosted layers only when they catch different regressions.
+
+Unit tests, isolated browser fixtures, mocked application responses and direct handler calls can cover individual cases. They cannot establish that the flow works. A page load or redirect alone is also insufficient.
+
 ## API Integration Testing
 
 ### Test Client And Pipeline
@@ -29,6 +44,12 @@ difficulty: intermediate
 - Exercise the real request pipeline through the local test-host abstraction (such as `WebApplicationFactory<TProgram>` in ASP.NET Core).
 - Assert exact status codes, response shapes, and relevant headers. A 2xx status alone does not prove the contract.
 - Prefer the repository's authenticated-client helper over hand-crafting cookies, claims, or tokens in each test.
+
+### Server-rendered pages
+
+Use the application's real request pipeline. Keep cookies, disable automatic redirects and submit the rendered form's antiforgery token. Verify the selected form, handler, hidden fields, validation messages, response headers and persisted effects here. Scope assertions to the relevant element so shared navigation cannot satisfy them. Keep credentials, raw responses and token URLs out of failures.
+
+Check route and access metadata separately from successful renders. Exercise handler-only results through their producers. Apply the [hosted coverage rules](#complex-application-flows) and [frontend checks](../../workflows/load-skills-frontend.md#keep-browser-checks-in-sync).
 
 ### Outbound HTTP Dependencies
 

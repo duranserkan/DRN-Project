@@ -51,6 +51,9 @@ test('initial entries register each key once and share one scan after parsing', 
     drnOnmount.register(selector, first, 'first');
     drnOnmount.register(selector, first, 'first');
     drnOnmount.register(selector, second, 'second');
+    const keys = drnOnmount.listRegistrationKeys().splice(0);
+    assert.deepEqual(keys, [`${selector}_first`, `${selector}_second`]);
+    assert.deepEqual(drnOnmount.listRegistrationKeys(), keys);
     assert.equal(scan.mock.calls.length, 0);
     document.dispatchEvent(new Event('DOMContentLoaded'));
     document.dispatchEvent(new Event('DOMContentLoaded'));

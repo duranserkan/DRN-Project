@@ -380,7 +380,7 @@ public partial class AuthenticatorRecoveryTests
             using var rejected = await PageTestHelper.PostFormAsync(client, path + "?handler=Replace", new()
             {
                 ["RecoveryTicket"] = ticket, ["ReplacementCode"] = "123--456"
-            }, PageTestHelper.ReadAntiforgeryToken(html));
+            }, RazorPageForm.ReadAntiforgeryToken(html));
             rejected.StatusCode.Should().Be(HttpStatusCode.SeeOther);
             rejected.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Lockout);
             var options = application.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>();
@@ -404,18 +404,18 @@ public partial class AuthenticatorRecoveryTests
         var notice = CaptureEmail(transport, credentials.EmailAddress, "Authenticator replaced");
         Task<HttpResponseMessage> ReplaceAsync(string page)
         {
-            var form = PageTestHelper.ReadPageForm(page, "name=\"RecoveryTicket\"");
+            var form = RazorPageForm.ReadForm(page, "name=\"RecoveryTicket\"");
             var action = path + "?handler=Replace";
-            var attributes = form.Groups["attributes"].Value;
+            var attributes = form.Attributes;
             attributes.Contains($"action=\"{action}\"", StringComparison.Ordinal).Should().BeTrue();
             attributes.Contains("method=\"post\"", StringComparison.OrdinalIgnoreCase).Should().BeTrue();
-            var body = form.Groups["body"].Value;
+            var body = form.Body;
             body.Contains("name=\"ReplacementCode\"", StringComparison.Ordinal).Should().BeTrue();
             return PageTestHelper.PostFormAsync(client, action, new()
             {
                 ["RecoveryTicket"] = RecoveryTicket().Matches(body).Single().Groups["ticket"].Value,
                 ["ReplacementCode"] = proof.Insert(3, separator)
-            }, PageTestHelper.ReadAntiforgeryToken(body));
+            }, RazorPageForm.ReadAntiforgeryToken(body));
         }
         if (fault != null)
         {
@@ -602,7 +602,11 @@ public partial class AuthenticatorRecoveryTests
         MfaTestClock clock, PageTestHelper.MfaUser administrator)
     {
         var path = Get.Page.System.RecoverAuthenticator;
-        var token = await PageTestHelper.GetAntiforgeryTokenAsync(admin, path);
+        using var approval = await admin.GetAsync(path, TestContext.Current.CancellationToken);
+        approval.StatusCode.Should().Be(HttpStatusCode.OK);
+        approval.Headers.CacheControl!.NoStore.Should().BeTrue();
+        var page = await approval.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var token = RazorPageForm.ReadAntiforgeryToken(RazorPageForm.ReadForm(page, "name=\"TwoFactorCode\"").Body);
         var delivered = CaptureEmail(transport, email, "Replace your authenticator");
         var self = await SubmitAsync(administrator.Credentials.EmailAddress, clock.Next(administrator.AuthenticatorKey));
         self.Contains("try again with a fresh authenticator code", StringComparison.Ordinal).Should().BeTrue();

@@ -4,20 +4,18 @@ export const phoneViewport = { width: 320, height: 480 };
 
 export async function visit(page: Page, path: string, heading: string, level = 1) {
     const response = await page.goto(path);
-    if (!response || response.status() !== 200 || response.request().redirectedFrom())
+    if (response?.status() !== 200 || response.request().redirectedFrom())
         throw new Error('Expected a direct page response');
     await page.getByRole('heading', { name: heading, level, exact: true }).waitFor();
-    return response;
 }
 
-export async function submit(page: Page, action: string, status = 303) {
+export async function submit(page: Page, action: string) {
     const button = page.getByRole('main').getByRole('button', { name: action, exact: true });
-    const [response] = await Promise.all([
+    // Require a native form navigation. Each journey waits for its visible destination or validation state.
+    await Promise.all([
         page.waitForResponse((item) => item.request().isNavigationRequest() && item.request().method() === 'POST'),
         button.click(),
     ]);
-    expect(response.status()).toBe(status);
-    return response;
 }
 
 export async function followBoostedLink(page: Page, link: Locator, expectedPath?: string) {

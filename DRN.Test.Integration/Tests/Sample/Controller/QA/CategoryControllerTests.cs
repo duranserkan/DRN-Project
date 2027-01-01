@@ -9,6 +9,7 @@ using Flurl;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Sample.Application.Services.QA;
 using Sample.Contract.QA.Category;
 using Sample.Domain.QA.Category;
@@ -75,16 +76,26 @@ public class CategoryControllerTests
         }
         using var unauthorized = await client.GetAsync(collectionPath);
         unauthorized.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-        await AuthenticationHelper<SampleProgram>.AuthenticateClientAsync(client);
 
         var createPath = pathBase + "/" + Get.Endpoint.QA.Category.PostAsync.Path().TrimStart('/');
+        var request = new CategoryPostRequest { Name = $"Category {Guid.NewGuid():N}" };
+        using var browser = application.CreateClient(new() { AllowAutoRedirect = false });
+        await AuthenticationHelper.SignInWithSampleCookieAsync(browser, application.Services, pathBase);
+        using var cookieRead = await browser.GetAsync(collectionPath);
+        cookieRead.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        using var cookieWrite = await browser.PostAsJsonAsync(createPath, request);
+        cookieWrite.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        using var scope = application.Services.CreateScope();
+        var database = scope.ServiceProvider.GetRequiredService<QAContext>();
+        (await database.Categories.AnyAsync(category => category.Name == request.Name)).Should().BeFalse();
+
+        await AuthenticationHelper<SampleProgram>.AuthenticateClientAsync(client);
         using var unknownFieldContent = new StringContent("""{"name":"Rejected category","isApproved":true}""",
             System.Text.Encoding.UTF8, "application/json");
         using var rejectedUnknown = await client.PostAsync(createPath, unknownFieldContent);
         rejectedUnknown.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
-        using var created = await client.PostAsJsonAsync(createPath,
-            new CategoryPostRequest { Name = "Contract category" });
+        using var created = await client.PostAsJsonAsync(createPath, request);
         var createdRaw = await created.Content.ReadAsStringAsync();
         created.StatusCode.Should().Be(HttpStatusCode.Created, "response body: {0}", createdRaw);
         using (var createdDoc = JsonDocument.Parse(createdRaw))
@@ -102,7 +113,6 @@ public class CategoryControllerTests
         using var disabledDelete = await client.DeleteAsync(location);
         disabledDelete.StatusCode.Should().Be(HttpStatusCode.MethodNotAllowed);
 
-        using var scope = application.Services.CreateScope();
         var entityIds = scope.ServiceProvider.GetRequiredService<ISourceKnownEntityIdUtils>();
         var categoryId = entityIds.Parse(expected.Id);
         var wrongTypeId = entityIds.Generate<TagEntity>(categoryId.Source.Id).EntityId;
@@ -123,7 +133,6 @@ public class CategoryControllerTests
         }
 
         // Leave more than a full page after the first bounded request to exercise the cursor ceiling too.
-        var database = scope.ServiceProvider.GetRequiredService<QAContext>();
         database.Categories.AddRange(Enumerable.Range(0, 201).Select(i => new CategoryEntity($"Pagination category {i}")));
         await database.SaveChangesAsync();
 

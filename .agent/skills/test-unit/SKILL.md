@@ -1,7 +1,7 @@
 ---
 name: test-unit
-description: Use when adding or reviewing fast isolated tests for pure logic, deterministic branches, service wiring, validation, or regression coverage without external infrastructure.
-last-updated: 2026-11-13
+description: Use for isolated tests of logic, branches, wiring and validation, or when consolidating coverage across unit, integration and browser suites.
+last-updated: 2027-01-01
 difficulty: basic
 ---
 
@@ -30,7 +30,12 @@ Prefer integration tests when persistence, SQL, interceptors, middleware, auth, 
 
 ## Consolidation
 
-Parameterize identical bodies with multiple rows. Extend an existing test class when it already owns the component. Keep separate tests when setup, behavior, or assertion shape differs enough that a combined flow becomes harder to read.
+Before adding a case, compare preconditions, action, observable result and failure mode across suites. Ask which regression would escape if the case disappeared. Shared setup alone does not make tests duplicates.
+
+- Extend the simplest existing test that can expose the regression. Combine steps toward one user goal with clear checkpoints. Split independent cases when an early failure would hide later results.
+- Use named data rows for the same steps and assertions with different inputs. Keep distinct boundary values, permissions, recovery paths and [decision pairs](#composed-decisions). Avoid branching test bodies.
+- Fold a frontend unit or fixture case into a browser or integration test when it exercises the same behavior more clearly with less maintenance. Keep controlled races and rare branches where they are reproducible. Preserve [hosted proof for complex flows](../test-integration/SKILL.md#complex-application-flows).
+- Before removing overlap, trace every unique assertion to its surviving test. Check test selection, required scenarios and coverage gates. For example, a server denial and a browser refusing to reuse cached private content catch different regressions.
 
 ## Composed Decisions
 

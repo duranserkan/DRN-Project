@@ -13,6 +13,56 @@
 
 import { ValidationService, type ValidatableElement } from 'aspnet-client-validation';
 
+// aspnet-client-validation 0.11.1 keeps these runtime indexes private in its declarations.
+type ValidationIndexes = {
+    options?: { root?: ParentNode };
+    elementUIDs: { node: Node; uid: string }[];
+    formInputs: Record<string, string[]>;
+    formEvents: Record<string, { remove(): void }>;
+    inputEvents: Record<string, { remove(): void }>;
+    messageFor: Record<string, Record<string, Element[]>>;
+    validators: Record<string, unknown>;
+    summary: Record<string, unknown>;
+    elementByUID: Record<string, unknown>;
+};
+
+function containsValidationMessage(root: ParentNode) {
+    const selector = '[data-valmsg-for]';
+    const isMessage =
+        root instanceof Element &&
+        (root instanceof HTMLElement ? Object.hasOwn(root.dataset, 'valmsgFor') : root.matches(selector));
+    return isMessage || root.querySelector(selector) !== null;
+}
+
+// A detached field fragment has lost its containing form. Message spans have no UID of their own.
+function removeMessages(root: ParentNode, messageFor: ValidationIndexes['messageFor']) {
+    for (const fields of Object.values(messageFor)) {
+        for (const [field, spans] of Object.entries(fields)) {
+            for (let index = spans.length - 1; index >= 0; index--) {
+                if (root.contains(spans[index]!)) spans.splice(index, 1);
+            }
+            if (!spans.length) delete fields[field];
+        }
+    }
+}
+
+function removeFormInputs(indexes: ValidationIndexes, removedUIDs: Set<string>) {
+    // Remove detached input UIDs from forms that remain outside the swapped subtree.
+    for (const [formUID, inputUIDs] of Object.entries(indexes.formInputs || {})) {
+        const remainingInputUIDs = inputUIDs.filter((uid) => !removedUIDs.has(uid));
+        if (remainingInputUIDs.length > 0) {
+            indexes.formInputs[formUID] = remainingInputUIDs;
+            continue;
+        }
+
+        indexes.formEvents?.[formUID]?.remove?.();
+        delete indexes.formEvents?.[formUID];
+        delete indexes.formInputs[formUID];
+        delete indexes.messageFor?.[formUID];
+        removedUIDs.add(formUID);
+    }
+}
+
 class DrnValidationService extends ValidationService {
     // Keep Razor's boolean validation state in sync without replacing other ARIA values.
     override highlight(input: ValidatableElement, errorClass: string, validClass: string) {
@@ -36,35 +86,11 @@ class DrnValidationService extends ValidationService {
 
     // aspnet-client-validation 0.11.1 removes listeners but retains detached DOM nodes in its UID indexes.
     override remove(root?: ParentNode) {
-        // aspnet-client-validation keeps these runtime indexes private in its declarations.
-        const indexes = this as unknown as {
-            options?: { root?: ParentNode };
-            elementUIDs: { node: Node; uid: string }[];
-            formInputs: Record<string, string[]>;
-            formEvents: Record<string, { remove(): void }>;
-            inputEvents: Record<string, { remove(): void }>;
-            messageFor: Record<string, Record<string, Element[]>>;
-            validators: Record<string, unknown>;
-            summary: Record<string, unknown>;
-            elementByUID: Record<string, unknown>;
-        };
+        const indexes = this as unknown as ValidationIndexes;
         const removalRoot = root ?? indexes.options?.root ?? document.body;
         super.remove(removalRoot);
 
-        // A detached field fragment has lost its containing form. Message spans have no UID of their own.
-        if (
-            (removalRoot instanceof Element && removalRoot.hasAttribute('data-valmsg-for')) ||
-            removalRoot.querySelector('[data-valmsg-for]')
-        ) {
-            for (const fields of Object.values(indexes.messageFor)) {
-                for (const [field, spans] of Object.entries(fields)) {
-                    for (let index = spans.length - 1; index >= 0; index--) {
-                        if (removalRoot.contains(spans[index]!)) spans.splice(index, 1);
-                    }
-                    if (!spans.length) delete fields[field];
-                }
-            }
-        }
+        if (containsValidationMessage(removalRoot)) removeMessages(removalRoot, indexes.messageFor);
 
         // removeInput can assign a UID even to an input that was never scanned.
         const elementUIDs = indexes.elementUIDs;
@@ -75,20 +101,7 @@ class DrnValidationService extends ValidationService {
         }
         if (removedUIDs.size === 0) return;
 
-        // Remove detached input UIDs from forms that remain outside the swapped subtree.
-        for (const [formUID, inputUIDs] of Object.entries(indexes.formInputs || {})) {
-            const remainingInputUIDs = inputUIDs.filter((uid) => !removedUIDs.has(uid));
-            if (remainingInputUIDs.length > 0) {
-                indexes.formInputs[formUID] = remainingInputUIDs;
-                continue;
-            }
-
-            indexes.formEvents?.[formUID]?.remove?.();
-            delete indexes.formEvents?.[formUID];
-            delete indexes.formInputs[formUID];
-            delete indexes.messageFor?.[formUID];
-            removedUIDs.add(formUID);
-        }
+        removeFormInputs(indexes, removedUIDs);
 
         for (const uid of removedUIDs) {
             indexes.formEvents?.[uid]?.remove?.();

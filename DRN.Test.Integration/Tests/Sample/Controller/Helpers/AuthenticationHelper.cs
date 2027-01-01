@@ -5,11 +5,14 @@ using DRN.Framework.Testing.Contexts.Mailpit;
 using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Identity.Controllers;
 using DRN.Framework.SharedKernel.Attributes;
+using DRN.Framework.Utils.Auth.MFA;
 using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.Authentication.BearerToken;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.WebUtilities;
+using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace DRN.Test.Integration.Tests.Sample.Controller.Helpers;
 
@@ -34,6 +37,22 @@ public abstract class AuthenticationHelper<TProgram> : AuthenticationHelper wher
 
 public abstract class AuthenticationHelper
 {
+    internal static async Task SignInWithSampleCookieAsync(HttpClient client, IServiceProvider services, string pathBase = "")
+    {
+        using var scope = services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SampleUser>>();
+        var (_, credentials, key) = await PageTestHelper.CreateMfaUserAsync(users);
+        var identity = Get.Endpoint.User.Identity;
+        var loginPath = pathBase + "/" + identity.LoginController.Login.Path().TrimStart('/');
+        using var login = await client.PostAsJsonAsync(loginPath + "?useCookies=true", new LoginRequest
+        {
+            Email = credentials.EmailAddress, Password = credentials.Password, TwoFactorCode = TotpUtils.GenerateTotpCode(key)
+        });
+        login.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var info = await client.GetAsync(pathBase + "/" + identity.ManagementController.GetInfo.Path().TrimStart('/'));
+        info.StatusCode.Should().Be(HttpStatusCode.OK, "the MFA cookie must work on a protected Identity endpoint");
+    }
+
     public static async Task<AuthenticatedUserModel> AuthenticateClientAsync(HttpClient client,
         TestUserCredentials credentials,
         AuthenticationEndpoints endpoints)
@@ -148,7 +167,7 @@ public abstract class AuthenticationHelper
             ["Input.Ticket"] = ticket,
             ["Input.NewPassword"] = credentials.Password,
             ["Input.ConfirmPassword"] = credentials.Password
-        }, PageTestHelper.ReadAntiforgeryToken(html));
+        }, RazorPageForm.ReadAntiforgeryToken(html));
         saved.StatusCode.Should().BeOneOf(HttpStatusCode.SeeOther, HttpStatusCode.OK);
     }
 

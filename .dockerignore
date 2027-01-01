@@ -87,3 +87,4 @@ paper/
 **/*.coverage
 **/*.coveragexml
 trivy-results.sarif
+sarif.*.linux-*.output.json

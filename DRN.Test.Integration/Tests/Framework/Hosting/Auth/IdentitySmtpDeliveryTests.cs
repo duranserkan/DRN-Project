@@ -37,7 +37,7 @@ public class IdentitySmtpDeliveryTests
             };
             await sender.SendConfirmationLinkAsync(user, email, WebUtility.HtmlEncode(confirmationUrl));
             await sender.SendPasswordResetCodeAsync(user, email, resetCode);
-            await AuthenticatorRecovery<IdentityUser>.SendApprovalAsync(services.GetRequiredService<IEmailSender>(), email, approvalCode);
+            await AuthenticatorRecoveryApproval.SendAsync(services.GetRequiredService<IEmailSender>(), email, approvalCode);
             RegistrationEmailQueue.NotifyFactorChange<IdentityUser>(accessor.HttpContext, "42", email, "Authenticator replaced");
         }
         finally

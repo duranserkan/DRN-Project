@@ -15,9 +15,11 @@ internal static class PngUploadGuard
             return ImageUploadStatus.InvalidImage;
 
         var result = ValidateHeader(header, limits, out var remaining);
-        if (result != ImageUploadStatus.Success)
-            return result;
+        return result == ImageUploadStatus.Success ? ValidateChunks(chunks, remaining, cancellationToken) : result;
+    }
 
+    private static ImageUploadStatus ValidateChunks(ReadOnlySpan<byte> chunks, long remaining, CancellationToken cancellationToken)
+    {
         // All consecutive IDAT payloads form one zlib stream. Skia can accept excess data after the last row.
         using var decoder = new ZLibDecoder();
         Span<byte> scratch = stackalloc byte[4096];
@@ -29,29 +31,10 @@ internal static class PngUploadGuard
             cancellationToken.ThrowIfCancellationRequested();
             if (type.SequenceEqual("IDAT"u8))
             {
-                if (ended)
+                if (ended || !TryInflate(data, decoder, scratch, ref status, ref remaining, cancellationToken))
                     return ImageUploadStatus.InvalidImage;
 
                 started = true;
-                while (!data.IsEmpty || status == OperationStatus.DestinationTooSmall)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (status == OperationStatus.Done)
-                        return ImageUploadStatus.InvalidImage;
-
-                    var output = remaining < scratch.Length ? scratch[..((int)remaining + 1)] : scratch;
-                    status = decoder.Decompress(data, output, out var consumed, out var written);
-                    if (status == OperationStatus.InvalidData || written > remaining)
-                        return ImageUploadStatus.InvalidImage;
-
-                    var stalled = consumed == 0 && written == 0;
-                    if (stalled && (!data.IsEmpty || status == OperationStatus.DestinationTooSmall))
-                        return ImageUploadStatus.InvalidImage;
-
-                    remaining -= written;
-                    data = data[consumed..];
-                }
-
                 continue;
             }
 
@@ -61,25 +44,66 @@ internal static class PngUploadGuard
                     ? ImageUploadStatus.Success
                     : ImageUploadStatus.InvalidImage;
 
-            if (type.SequenceEqual("IHDR"u8))
-                return ImageUploadStatus.InvalidImage;
-
-            if (type.SequenceEqual("acTL"u8) || type.SequenceEqual("fcTL"u8) || type.SequenceEqual("fdAT"u8) ||
-                type.SequenceEqual("iCCP"u8) || type.SequenceEqual("zTXt"u8) || type.SequenceEqual("gdAT"u8))
-                return ImageUploadStatus.UnsupportedPng;
-
-            if (type.SequenceEqual("iTXt"u8))
-            {
-                var keywordEnd = data.IndexOf((byte)0);
-                if (keywordEnd is < 1 or > 79 || keywordEnd + 1 >= data.Length)
-                    return ImageUploadStatus.InvalidImage;
-                if (data[keywordEnd + 1] != 0)
-                    return ImageUploadStatus.UnsupportedPng;
-            }
+            var result = ValidateOtherChunk(type, data);
+            if (result != ImageUploadStatus.Success)
+                return result;
         }
 
         return ImageUploadStatus.InvalidImage;
     }
+
+    private static bool TryInflate(ReadOnlySpan<byte> data, ZLibDecoder decoder, Span<byte> scratch,
+        ref OperationStatus status, ref long remaining, CancellationToken cancellationToken)
+    {
+        while (!data.IsEmpty || status == OperationStatus.DestinationTooSmall)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (status == OperationStatus.Done)
+                return false;
+
+            var output = remaining < scratch.Length ? scratch[..((int)remaining + 1)] : scratch;
+            status = decoder.Decompress(data, output, out var consumed, out var written);
+            if (status == OperationStatus.InvalidData || written > remaining)
+                return false;
+
+            var stalled = consumed == 0 && written == 0;
+            if (stalled && (!data.IsEmpty || status == OperationStatus.DestinationTooSmall))
+                return false;
+
+            remaining -= written;
+            data = data[consumed..];
+        }
+
+        return true;
+    }
+
+    private static ImageUploadStatus ValidateOtherChunk(ReadOnlySpan<byte> type, ReadOnlySpan<byte> data)
+    {
+        if (type.SequenceEqual("IHDR"u8))
+            return ImageUploadStatus.InvalidImage;
+
+        if (type.SequenceEqual("acTL"u8) || type.SequenceEqual("fcTL"u8) || type.SequenceEqual("fdAT"u8) ||
+            type.SequenceEqual("iCCP"u8) || type.SequenceEqual("zTXt"u8) || type.SequenceEqual("gdAT"u8))
+            return ImageUploadStatus.UnsupportedPng;
+
+        if (!type.SequenceEqual("iTXt"u8))
+            return ImageUploadStatus.Success;
+
+        var keywordEnd = data.IndexOf((byte)0);
+        if (keywordEnd is < 1 or > 79 || keywordEnd + 1 >= data.Length)
+            return ImageUploadStatus.InvalidImage;
+        return data[keywordEnd + 1] == 0 ? ImageUploadStatus.Success : ImageUploadStatus.UnsupportedPng;
+    }
+
+    private static int BitsPerPixel(byte colorType, byte depth) => colorType switch
+    {
+        0 when depth is 1 or 2 or 4 or 8 or 16 => depth,
+        2 when depth is 8 or 16 => depth * 3,
+        3 when depth is 1 or 2 or 4 or 8 => depth,
+        4 when depth is 8 or 16 => depth * 2,
+        6 when depth is 8 or 16 => depth * 4,
+        _ => 0
+    };
 
     private static ImageUploadStatus ValidateHeader(ReadOnlySpan<byte> header, ImageUploadLimits limits, out long filteredBytes)
     {
@@ -91,16 +115,7 @@ internal static class PngUploadGuard
         if (!limits.AllowsDimensions(width, height))
             return ImageUploadStatus.DimensionsExceeded;
 
-        var depth = header[8];
-        var bitsPerPixel = header[9] switch
-        {
-            0 when depth is 1 or 2 or 4 or 8 or 16 => depth,
-            2 when depth is 8 or 16 => depth * 3,
-            3 when depth is 1 or 2 or 4 or 8 => depth,
-            4 when depth is 8 or 16 => depth * 2,
-            6 when depth is 8 or 16 => depth * 4,
-            _ => 0
-        };
+        var bitsPerPixel = BitsPerPixel(header[9], header[8]);
         if (bitsPerPixel == 0 || header[10] != 0 || header[11] != 0 || header[12] > 1)
             return ImageUploadStatus.InvalidImage;
 

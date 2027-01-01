@@ -28,14 +28,28 @@ public sealed class AuthenticatorRecoveryResult
     public bool LockedOut { get; internal init; }
 }
 
+internal static class AuthenticatorRecoveryApproval
+{
+    internal const int LifetimeMinutes = 10;
+    private const string Subject = "Replace your authenticator";
+    private static readonly string Reminder = $" under {Subject} within {LifetimeMinutes} minutes. Never share this code. " +
+                                              "If you did not request this, contact your administrator immediately.";
+
+    internal static Task SendAsync(IEmailSender sender, string address, string code)
+    {
+        const string prefix = "An administrator approved an authenticator replacement. Sign in with your password and enter ";
+        var html = $"{prefix}<code>{code}</code>{Reminder}";
+        return sender is SmtpEmailSender smtp
+            ? smtp.SendMultipartAsync(address, Subject, html, prefix + code + Reminder)
+            : sender.SendEmailAsync(address, Subject, html);
+    }
+}
+
 /// <summary>Administrator-approved authenticator replacement during a pending password sign-in.</summary>
 public sealed class AuthenticatorRecovery<TUser>(SignInManager<TUser> manager, AuthenticationClaimConfig claims,
     IOptions<DrnIdentityOptions> options, IDataProtectionProvider protection, TimeProvider clock) where TUser : class
 {
     private const int CredentialLength = 32;
-    private const int LifetimeMinutes = 10;
-    private static readonly string ApprovalReminder = $" under Replace your authenticator within {LifetimeMinutes} minutes. Never share this code. " +
-                                                      "If you did not request this, contact your administrator immediately.";
 
     private UserManager<TUser> Users => manager.UserManager;
     private HttpContext Http => manager.Context;
@@ -92,7 +106,7 @@ public sealed class AuthenticatorRecovery<TUser>(SignInManager<TUser> manager, A
             Audit(auditId, AuthenticatorRecoveryStatus.Issued, "recovery_issued");
             try
             {
-                await IdentityEmailDelivery.SendAsync(Http, () => SendApprovalAsync(sender, address, code));
+                await IdentityEmailDelivery.SendAsync(Http, () => AuthenticatorRecoveryApproval.SendAsync(sender, address, code));
             }
             catch (OperationCanceledException)
             {
@@ -107,16 +121,6 @@ public sealed class AuthenticatorRecovery<TUser>(SignInManager<TUser> manager, A
                 ex is SmtpDeliveryException ? "recovery_delivery_failed" : "recovery_issuance_unavailable",
                 userIdUnavailable: auditId == null);
         }
-    }
-
-    internal static Task SendApprovalAsync(IEmailSender sender, string address, string code)
-    {
-        const string subject = "Replace your authenticator";
-        const string prefix = "An administrator approved an authenticator replacement. Sign in with your password and enter ";
-        var html = $"{prefix}<code>{code}</code>{ApprovalReminder}";
-        return sender is SmtpEmailSender smtp
-            ? smtp.SendMultipartAsync(address, subject, html, prefix + code + ApprovalReminder)
-            : sender.SendEmailAsync(address, subject, html);
     }
 
     private async Task<FactorChangeStatus> VerifyAdministratorAsync(TUser actor, string code)
@@ -245,7 +249,8 @@ public sealed class AuthenticatorRecovery<TUser>(SignInManager<TUser> manager, A
         if (value == null) return new(AuthenticatorRecoveryStatus.Rejected);
         var protector = CreateProtector(account.Id);
         var grant = JsonSerializer.Deserialize<Grant>(protector.Unprotect(value));
-        if (grant == null || grant.AttemptsLeft <= 0 || now < grant.Issued || now >= grant.Issued.AddMinutes(LifetimeMinutes) ||
+        if (grant == null || grant.AttemptsLeft <= 0 || now < grant.Issued ||
+            now >= grant.Issued.AddMinutes(AuthenticatorRecoveryApproval.LifetimeMinutes) ||
             grant.SecurityStamp != await Users.GetSecurityStampAsync(user))
             return new(AuthenticatorRecoveryStatus.Rejected);
 

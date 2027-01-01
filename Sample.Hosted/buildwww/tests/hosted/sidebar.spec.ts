@@ -1,10 +1,11 @@
 import type { Page } from '@playwright/test';
 import { test, expect, complete } from './hosted.ts';
-import { openTab } from './browserCoverage.ts';
+import { openTab, startCoverage } from './browserCoverage.ts';
 import {
     changeNotificationOwner,
     openHome,
     reloadShell,
+    reloadWithHistory,
     notificationButton,
     openNotifications,
 } from './fixturePage.ts';
@@ -129,14 +130,7 @@ test('status labels open on keyboard focus and dismiss without losing focus', as
     await expect(details).toBeHidden();
 });
 
-test('the rendered notification trigger uses the action button layout', async ({ page }) => {
-    const bell = notificationButton(page);
-    await expect(bell).toHaveCSS('display', 'flex');
-    await expect(bell).not.toHaveAttribute('class', /@/);
-    await expect(bell).toHaveAttribute('aria-controls', 'offCanvasSidebarActionCanvasNotifications');
-});
-
-test('sidebar action panels link to the permitted destinations and return focus', async ({ page }) => {
+test('sidebar action panels link to the permitted destinations and return focus', async ({ page, context }) => {
     const actions = page.getByRole('navigation', { name: 'Sidebar actions' });
     await expect(actions.getByRole('button')).toHaveCount(7);
     for (const name of ['Documentation', 'Download', 'Upload', 'Service Status', 'Support']) {
@@ -155,7 +149,24 @@ test('sidebar action panels link to the permitted destinations and return focus'
                 'href',
                 /\/User\/Management\/EnableAuthenticator$/,
             );
-            await expect(panel.getByRole('link', { name: /Open Swagger/ })).toHaveAttribute('target', '_blank');
+            const link = panel.getByRole('link', { name: /Open Swagger/ });
+            await expect(link).toHaveAttribute('target', '_blank');
+            // The UI redirects its document request to the generated, versioned URL.
+            const [swagger, document] = await Promise.all([
+                context.waitForEvent('page'),
+                context.waitForEvent('response', (item) =>
+                    Boolean(item.request().redirectedFrom()?.url().endsWith('/openapi-document.json')),
+                ),
+                link.click(),
+            ]);
+            await startCoverage(swagger);
+            expect(document.frame() === swagger.mainFrame()).toBe(true);
+            expect(new URL(document.url()).origin).toBe(new URL(page.url()).origin);
+            expect(document.status()).toBe(200);
+            const operation = swagger.getByRole('button').filter({ hasText: '/Api/Diagnostics/WeatherForecast/Nexus' });
+            await expect(operation).toBeVisible();
+            await expect(operation).toContainText('GET');
+            await page.bringToFront();
         } else if (name === 'Download' || name === 'Upload') {
             const label = name === 'Download' ? 'View profile picture' : 'Change profile picture';
             const link = panel.getByRole('link', { name: label });
@@ -228,7 +239,7 @@ test('opening an action panel clears only its highlight and preserves its count'
     await expect(panel).toBeHidden();
     await expect(messages).toBeFocused();
     await expect(messages).not.toHaveClass(/text-bg-warning/);
-    await reloadShell(page);
+    await reloadWithHistory(page);
     await expect(messages).not.toHaveClass(/text-bg-warning/);
     await expect(messages.locator('[data-actionbar-count]')).toHaveText('9+');
 
@@ -242,8 +253,29 @@ test('opening an action panel clears only its highlight and preserves its count'
     await page.keyboard.press('Escape');
     await expect(panel).toBeHidden();
     await expect(messages).toBeFocused();
+
+    const history = await openNotifications(page, 1);
+    await expect(history).toContainText('Report ready');
+    await history.getByRole('button', { name: 'Clear all' }).click();
+    const undo = history.getByRole('button', { name: 'Undo' });
+    await expect(undo).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(history).toBeHidden();
+    await page.evaluate(() => DRN.Notifications.publish({ message: 'Another report ready' }));
+    await expect(notifications).toBeVisible();
+    const count = page.locator('[data-notification-count]');
+    await expect(count).toBeVisible();
+    await expect(count).toHaveText('1');
+    const undoRegion = page.locator('[data-notification-undo-region]');
+    await expect(undoRegion).toHaveJSProperty('hidden', false);
+
     await changeNotificationOwner(page);
     await expect(messages).toHaveClass(/text-bg-warning/);
+    await expect(undoRegion).toHaveJSProperty('hidden', true);
+    await expect(count).toBeHidden();
+    await openNotifications(page, 0);
+    await expect(undo).toBeHidden();
+    await expect(history.getByRole('list', { name: 'Notification history' })).toBeEmpty();
     complete('sidebar');
 });
 

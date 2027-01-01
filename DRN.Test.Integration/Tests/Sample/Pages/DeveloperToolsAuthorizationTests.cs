@@ -20,6 +20,22 @@ public class DeveloperToolsAuthorizationTests
 {
     private const string HostPreviewGrant = "HostPreviewAccess";
 
+    private static async Task AssertDirectTemplatesAbortedAsync(HttpClient client, IExceptionPageAccessor templates, string pathBase)
+    {
+        var token = TestContext.Current.CancellationToken;
+        foreach (var page in new[] { templates.RuntimeExceptionPage, templates.CompilationExceptionPage })
+        {
+            var path = pathBase + "/" + page.PrimaryRelativePath.TrimStart('/');
+            var request = async () =>
+            {
+                using var response = await client.GetAsync(path, HttpCompletionOption.ResponseHeadersRead, token);
+            };
+            // TestServer surfaces HttpContext.Abort as cancellation before any headers arrive.
+            await request.Should().ThrowAsync<OperationCanceledException>();
+            token.ThrowIfCancellationRequested();
+        }
+    }
+
     [Theory]
     [DataInline("Development", "", null, true, true)]
     [DataInline("Development", "/gateway", UserRoles.SystemAdmin, true, true)]
@@ -95,6 +111,8 @@ public class DeveloperToolsAuthorizationTests
         (report != null).Should().Be(environment == "Development");
         var cookieAccepted = previewScheme != IdentityConstants.BearerScheme;
         var previewAllowed = cookieAccepted && environment == "Development" && grant is UserRoles.SystemAdmin or UserClaims.TestPagesAccess;
+        if (grant == null)
+            await AssertDirectTemplatesAbortedAsync(client, application.Services.GetRequiredService<IExceptionPageAccessor>(), pathBase);
         if (environment != "Development" && grant == null)
             await AssertDiagnosticsDeniedAsync(client, pathBase, HttpStatusCode.NotFound,
                 Get.Endpoint.Sample.Private.Anonymous, Get.Endpoint.Sample.Private.ValidateScope);
@@ -201,6 +219,7 @@ public class DeveloperToolsAuthorizationTests
             html[menuStart..menuEnd].Contains("dropdown-divider").Should().Be(previewAllowed);
         }
 
+        var deniedTool = false;
         foreach (var (path, allowed) in toolPaths)
         {
             using var response = await client.GetAsync(pathBase + path);
@@ -240,9 +259,13 @@ public class DeveloperToolsAuthorizationTests
             }
             if (allowed) continue;
 
+            deniedTool = true;
             response.Headers.Location.Should().BeNull();
             (await response.Content.ReadAsStringAsync()).Should().NotContain("Developer diagnostics preview.")
-                .And.NotContain("class=\"frame\"").And.NotContain("startuppage");
+                .And.NotContain("class=\"frame\"").And.NotContain("stackpage").And.NotContain("startuppage");
+        }
+        if (deniedTool)
+        {
             using var accessDenied = await client.GetAsync(pathBase + Get.Page.Root.AccessDenied);
             accessDenied.StatusCode.Should().Be(HttpStatusCode.Forbidden);
             accessDenied.Headers.Location.Should().BeNull();

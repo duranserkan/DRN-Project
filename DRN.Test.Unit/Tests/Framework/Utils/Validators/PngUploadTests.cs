@@ -169,7 +169,7 @@ public class PngUploadTests
         yield return ["a short row", Png(Compress(new byte[4])), InvalidImage];
         yield return ["an extra inflated byte", Png(Compress(new byte[6])), InvalidImage];
         yield return ["an invalid row filter", Png(Compress([5, 0, 0, 0, 0])), InvalidImage];
-        yield return ["a truncated zlib trailer", Png(row[..^1]), InvalidImage];
+        yield return ["a truncated zlib trailer", Png(row.AsSpan(..^1)), InvalidImage];
         yield return ["data after the zlib stream", Png([.. row, 0]), InvalidImage];
 
         var badChecksum = row.ToArray();

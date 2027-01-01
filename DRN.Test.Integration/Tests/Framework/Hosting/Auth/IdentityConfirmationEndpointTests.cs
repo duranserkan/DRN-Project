@@ -48,7 +48,7 @@ public class IdentityConfirmationEndpointTests
         preview.StatusCode.Should().Be(HttpStatusCode.OK);
         preview.Headers.CacheControl!.NoStore.Should().BeTrue();
         preview.Headers.GetValues("Referrer-Policy").Should().Equal("no-referrer");
-        var anonymousToken = PageTestHelper.ReadAntiforgeryToken(await preview.Content.ReadAsStringAsync(cancellationToken));
+        var anonymousToken = RazorPageForm.ReadAntiforgeryToken(await preview.Content.ReadAsStringAsync(cancellationToken));
         var (_, other, otherKey) = await PageTestHelper.CreateMfaUserAsync(users);
         await LoginAsync(client, other, clock.Next(otherKey));
         var otherToken = await PageTestHelper.GetAntiforgeryTokenAsync(client, link);

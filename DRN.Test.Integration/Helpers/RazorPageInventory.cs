@@ -1,4 +1,3 @@
-using DRN.Framework.Hosting;
 using DRN.Framework.Hosting.Auth.Policies;
 using DRN.Framework.Hosting.Endpoints;
 using Microsoft.AspNetCore.Authorization;
@@ -7,27 +6,21 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Options;
 
-namespace DRN.Test.Integration.Tests.Browser;
+namespace DRN.Test.Integration.Helpers;
 
-internal sealed record BrowserSelector(
-    string Host, string Environment, string Area, string Page, string RelativePath, string Pattern, string Access,
-    bool DirectBlocked, bool LinkSuppressed, int Order, string Methods);
+internal sealed record RazorSelector(
+    string Area, string Page, string RelativePath, string Pattern, string Access,
+    bool DirectBlocked = false, bool LinkSuppressed = false, int Order = 0, string Methods = "");
 
-internal static class BrowserInventory
+internal static class RazorPageInventory
 {
-    internal static BrowserSelector[] Discover(IServiceProvider services, string host, string environment)
+    internal static RazorSelector[] Discover(IServiceProvider services)
     {
         var accessor = services.GetRequiredService<IEndpointAccessor>();
-        var routes = services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().ToArray();
+        var routes = services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>();
         var options = services.GetRequiredService<IOptions<AuthorizationOptions>>().Value;
-        if (host == "Sample" && services.GetRequiredService<IOptions<DrnPageOptions>>().Value.Confirmation.ResultPage !=
-            Get.Page.User.ConfirmationResult)
-            throw new InvalidOperationException("The confirmation POST no longer renders the expected Razor Page.");
-        if (host == "Nexus" && !routes.Any(route => route.RoutePattern.RawText?.TrimStart('/') == "Api/Status" &&
-                route.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods.Contains("GET") == true))
-            throw new InvalidOperationException("Nexus endpoint discovery did not initialize.");
 
-        List<BrowserSelector> selectors = [];
+        List<RazorSelector> selectors = [];
         foreach (var route in routes)
         {
             var metadata = route.Metadata;
@@ -41,14 +34,12 @@ internal static class BrowserInventory
                 !mapped.EndpointByRoutePatterns.ContainsKey(route.RoutePattern.RawText!))
                 throw new InvalidOperationException("Active page missing from the host accessor.");
 
-            selectors.Add(new BrowserSelector(host, environment, page.AreaName ?? string.Empty, page.ViewEnginePath,
+            selectors.Add(new RazorSelector(page.AreaName ?? string.Empty, page.ViewEnginePath,
                 page.RelativePath, pattern, Access(metadata, options), ExceptionPageAccessor.IsExceptionPage('/' + pattern),
                 metadata.GetMetadata<ISuppressLinkGenerationMetadata>()?.SuppressLinkGeneration == true,
                 route.Order, string.Join(',', metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods ?? [])));
         }
 
-        if (host == "Sample" && !selectors.Any(page => page is { Page: "/HomeAnonymous", Pattern: "" }))
-            throw new InvalidOperationException("Sample endpoint discovery did not initialize.");
         return selectors.ToArray();
     }
 

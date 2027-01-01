@@ -404,23 +404,15 @@ test('queued dismissal removes a duplicate source with another shared ID and sup
     );
 });
 
-test('failed lock requests keep local feedback without writing shared storage', async () => {
-    const locks = { request: () => Promise.reject(new Error('Locks unavailable')) };
-    const { store, cache } = fixture({ locks });
-    const entry = store.publish({ message: 'Local feedback' });
-    assert.ok(entry);
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(cache.size, 0);
-    store.sync();
-    assert.deepEqual(store.list(), [entry]);
-});
-
-test('synchronously throwing lock requests keep local feedback without writing shared storage', async () => {
-    const locks = {
+test.each([
+    { failure: 'asynchronous rejection', request: () => Promise.reject(new Error('Locks unavailable')) },
+    {
+        failure: 'synchronous throw',
         request() {
             throw new Error('Locks unavailable');
         },
-    };
+    },
+])('Web Lock $failure keeps local feedback without writing shared storage', async (locks) => {
     const { store, cache } = fixture({ locks });
     const entry = store.publish({ message: 'Local feedback' });
     assert.ok(entry);

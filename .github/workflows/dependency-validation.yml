@@ -22,6 +22,16 @@ jobs:
           sparse-checkout: .github
           persist-credentials: false
 
+      # PRs exercise the proposed policies in the secretless backend job.
+      - name: Check dependency and publication policies offline
+        if: github.event_name != 'pull_request'
+        working-directory: .github/actions
+        shell: bash
+        run: |
+          jq -L scan-nuget-vulnerabilities --run-tests scan-nuget-vulnerabilities/report.test
+          bash docker-promote/release-policy.tests.sh
+          pwsh -NoProfile -NonInteractive -File publish-release/NuGetPolicy.Tests.ps1
+
       - name: Select revisions for GitHub Dependency Review
         id: comparison
         shell: bash
@@ -65,8 +75,12 @@ jobs:
                    ($base + $extra | output("development"; $development))
               else error("Invalid license allowlist") end' >> "$GITHUB_OUTPUT"
 
+      - name: Label trusted runtime review
+        if: &trusted-review steps.trusted.outcome == 'success'
+        run: echo '## Runtime dependencies · Trusted policy' >> "$GITHUB_STEP_SUMMARY"
+
       - name: Review runtime vulnerabilities and trusted licenses
-        if: steps.trusted.outcome == 'success'
+        if: *trusted-review
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           base-ref: ${{ steps.comparison.outputs.base }}
@@ -76,8 +90,12 @@ jobs:
           fail-on-severity: high
           show-openssf-scorecard: true
 
+      - name: Label trusted development and unknown review
+        if: *trusted-review
+        run: echo '## Development and unknown dependencies · Trusted policy' >> "$GITHUB_STEP_SUMMARY"
+
       - name: Review development and unknown vulnerabilities and trusted licenses
-        if: steps.trusted.outcome == 'success'
+        if: *trusted-review
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           base-ref: ${{ steps.comparison.outputs.base }}
@@ -106,8 +124,12 @@ jobs:
         shell: bash
         run: *read-allowlist
 
+      - name: Label proposed runtime license review
+        if: &proposed-runtime steps.proposed.outcome == 'success' && steps.proposed.outputs.runtime_changed == 'true'
+        run: echo '## Runtime dependencies · Proposed policy (licenses only)' >> "$GITHUB_STEP_SUMMARY"
+
       - name: Check runtime licenses against the proposed policy
-        if: steps.proposed.outcome == 'success' && steps.proposed.outputs.runtime_changed == 'true'
+        if: *proposed-runtime
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           base-ref: ${{ steps.comparison.outputs.base }}
@@ -117,8 +139,12 @@ jobs:
           vulnerability-check: false
           show-openssf-scorecard: false
 
+      - name: Label proposed development and unknown license review
+        if: &proposed-development steps.proposed.outcome == 'success' && steps.proposed.outputs.development_changed == 'true'
+        run: echo '## Development and unknown dependencies · Proposed policy (licenses only)' >> "$GITHUB_STEP_SUMMARY"
+
       - name: Check development and unknown licenses against the proposed policy
-        if: steps.proposed.outcome == 'success' && steps.proposed.outputs.development_changed == 'true'
+        if: *proposed-development
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           base-ref: ${{ steps.comparison.outputs.base }}

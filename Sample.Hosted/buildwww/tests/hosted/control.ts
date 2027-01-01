@@ -1,12 +1,11 @@
 import { createConnection } from 'node:net';
 import { join } from 'node:path';
-import type { PageSelector } from './pageCoverage';
 
 export const suites = ['shell', 'identity', 'admin', 'profile'] as const;
 export type Suite = (typeof suites)[number];
 export type Account = { email: string; password: string; recoveryCode: string };
 type Proof = 'confirm' | 'reset' | 'replacement' | 'totp';
-type Operation = Proof | 'account' | 'compilation' | 'origins' | 'inventory' | 'stop';
+type Operation = Proof | 'account' | 'compilation' | 'origins' | 'stop';
 
 export const managed = !!process.env.DRN_BROWSER_DIRECTORY;
 
@@ -40,7 +39,6 @@ export const account = (suite: Suite, slot: string) => request<Account>('account
 export const proof = (operation: Proof, suite: Suite, slot: string, value = '') =>
     request<string>(operation, suite, slot, value);
 export const compilation = () => request<string>('compilation');
-export const inventory = () => request<PageSelector[]>('inventory');
 export const origins = () => request<Record<Suite, string>>('origins');
 export const stopHost = () => request<boolean>('stop');
 

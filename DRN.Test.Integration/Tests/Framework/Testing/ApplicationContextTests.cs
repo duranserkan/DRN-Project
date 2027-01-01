@@ -37,14 +37,27 @@ public class ApplicationContextTests
         nexusInfo.Should().NotBeNullOrWhiteSpace();
 
         using var sample = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
-        await AuthenticationHelper<SampleProgram>.AuthenticateClientAsync(sample);
+        var sampleUser = await AuthenticationHelper<SampleProgram>.AuthenticateClientAsync(sample);
         using var sampleResponse = await sample.GetAsync(sampleInfo);
         sampleResponse.StatusCode.Should().Be(HttpStatusCode.OK);
 
         using var nexus = await context.ApplicationContext.CreateClientAsync<NexusProgram>();
-        await AuthenticationHelper<NexusProgram>.AuthenticateClientAsync(nexus);
+        var nexusUser = await AuthenticationHelper<NexusProgram>.AuthenticateClientAsync(nexus);
         using var nexusResponse = await nexus.GetAsync(nexusInfo);
         nexusResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        await AssertIsolatedAsync(sample, sampleInfo!, nexusUser);
+        await AssertIsolatedAsync(nexus, nexusInfo!, sampleUser);
+
+        static async Task AssertIsolatedAsync(HttpClient host, string path, AuthenticatedUserModel other)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.Authorization = new("Bearer", other.Token);
+            using var foreign = await host.SendAsync(request);
+            foreign.StatusCode.Should().Be(HttpStatusCode.Unauthorized, "{0} must reject the other host's bearer", path);
+            using var original = await host.GetAsync(path);
+            original.StatusCode.Should().Be(HttpStatusCode.OK, "{0} must still accept its own bearer", path);
+        }
     }
 
     [Theory]

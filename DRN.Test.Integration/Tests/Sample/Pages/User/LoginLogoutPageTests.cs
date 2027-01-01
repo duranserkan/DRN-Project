@@ -26,8 +26,12 @@ public class LoginLogoutPageTests
         // HomeAnonymous declares @page "/", so its page name is not its request URL.
         using var anonymousHome = await client.GetAsync(Get.Page.Root.Root);
         anonymousHome.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await anonymousHome.Content.ReadAsStringAsync()).Should()
+        var home = await anonymousHome.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        PageTestHelper.AssertPageHeading(home, "Welcome to DRN Framework");
+        home.Should()
             .Contain($"href=\"{Get.Page.User.Login}\"")
+            .And.Contain("href=\"https://github.com/duranserkan/DRN-Project\"")
+            .And.Contain("href=\"https://github.com/duranserkan/DRN-Project/blob/master/LICENSE\"")
             .And.NotContain($"href=\"{Get.Page.User.Logout}\"");
 
         using var anonymousProfile = await client.GetAsync(Get.Page.User.Profile.Details);
@@ -37,26 +41,20 @@ public class LoginLogoutPageTests
         QueryHelpers.ParseQuery(new Uri(client.BaseAddress!, loginLocation).Query)["ReturnUrl"].ToString()
             .Should().Be(Get.Page.User.Profile.Details);
 
-        var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Login);
-        using var loginForm = new FormUrlEncodedContent(new Dictionary<string, string>
+        using var loginResponse = await PageTestHelper.PostFormAsync(client, Get.Page.User.Login, new()
         {
             ["Input.Email"] = credentials.EmailAddress,
             ["Input.Password"] = credentials.Password,
-            ["Input.ReturnUrl"] = Get.Page.User.Profile.Details,
-            ["__RequestVerificationToken"] = token
+            ["Input.ReturnUrl"] = Get.Page.User.Profile.Details
         });
-        using var loginResponse = await client.PostAsync(Get.Page.User.Login, loginForm);
         loginResponse.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         var challengePath = loginResponse.Headers.Location!.OriginalString;
         challengePath.Should().StartWith(Get.Page.User.LoginWith2Fa + "?");
 
-        token = await PageTestHelper.GetAntiforgeryTokenAsync(client, challengePath);
-        using var challengeForm = new FormUrlEncodedContent(new Dictionary<string, string>
+        using var challengeResponse = await PageTestHelper.PostFormAsync(client, challengePath, new()
         {
-            ["Login2FaModel.TwoFactorCode"] = TotpUtils.GenerateTotpCode(key),
-            ["__RequestVerificationToken"] = token
+            ["Login2FaModel.TwoFactorCode"] = TotpUtils.GenerateTotpCode(key)
         });
-        using var challengeResponse = await client.PostAsync(challengePath, challengeForm);
         challengeResponse.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         challengeResponse.Headers.Location!.OriginalString.Should().Be(Get.Page.User.Profile.Details);
 
@@ -68,6 +66,7 @@ public class LoginLogoutPageTests
             .And.Contain("aria-controls=\"account-menu\"", Exactly.Once())
             .And.Contain("aria-controls=\"navbarNav\"", Exactly.Once())
             .And.Contain($"href=\"{Get.Page.User.Logout}\"")
+            .And.NotContain($"href=\"{Get.Page.System.RecoverAuthenticator}\"")
             .And.NotContain($"href=\"{Get.Page.User.Login}\"");
         AssertActionPanel(html, "Messages", "9+", "unread messages");
         AssertActionPanel(html, "Support", "1", "unread support response");
@@ -83,12 +82,7 @@ public class LoginLogoutPageTests
             "viewing the logout confirmation and posting without an antiforgery token must preserve the session");
 
         // The authenticated principal needs a fresh token after completing MFA.
-        token = await PageTestHelper.GetAntiforgeryTokenAsync(client, Get.Page.User.Logout);
-        using var logoutForm = new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["__RequestVerificationToken"] = token
-        });
-        using var logoutResponse = await client.PostAsync(Get.Page.User.Logout, logoutForm);
+        using var logoutResponse = await PageTestHelper.PostFormAsync(client, Get.Page.User.Logout, []);
         logoutResponse.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         logoutResponse.Headers.Location!.OriginalString.Should().Be(Get.Page.Root.Root);
 

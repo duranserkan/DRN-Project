@@ -62,9 +62,7 @@ internal static class FrontendDependencies
             return ReadDependenciesWithOptionalOverrides(dependencies, locked, direct);
         if (!hasLocked || !JsonElement.DeepEquals(dependencies, locked)) return false;
 
-        foreach (var item in dependencies.EnumerateObject())
-            if (!AddDeclaration(item.Name, item.Value, kind, direct)) return false;
-        return true;
+        return dependencies.EnumerateObject().All(item => AddDeclaration(item.Name, item.Value, kind, direct));
     }
 
     private static bool ReadDependenciesWithOptionalOverrides(JsonElement dependencies, JsonElement locked,

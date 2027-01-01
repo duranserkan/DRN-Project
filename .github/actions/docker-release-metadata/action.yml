@@ -1,5 +1,5 @@
 name: Docker Release Metadata
-description: "Derive Docker release tags and labels from the validated release version."
+description: "Generate image labels and index annotations for the validated release version."
 inputs:
   registry:
     description: "Docker registry host used for image names (e.g., docker.io, ghcr.io, registry.example.com)."
@@ -13,10 +13,10 @@ inputs:
   version:
     description: "Release version extracted from the release tag."
     required: true
+  validate-only:
+    description: "On recovery validate the image context without generating build labels or annotations."
+    default: "false"
 outputs:
-  tags:
-    description: "Docker release tags derived from the release version."
-    value: ${{ steps.meta.outputs.tags }}
   labels:
     description: "Docker image labels derived from the release version and GitHub context."
     value: ${{ steps.meta.outputs.labels }}
@@ -27,7 +27,6 @@ runs:
   using: "composite"
   steps:
     - name: Validate Docker release metadata context
-      id: validate
       shell: bash
       env:
         DOCKER_REGISTRY: ${{ inputs.registry }}
@@ -62,12 +61,13 @@ runs:
           exit 1
         fi
 
-        if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-preview[0-9]{3})?$ ]]; then
+        if [[ ! "$RELEASE_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-preview[0-9]{3})?$ ]]; then
           echo "Expected release version, got: $RELEASE_VERSION"
           exit 1
         fi
 
     - name: Extract Docker release metadata
+      if: inputs.validate-only != 'true'
       id: meta
       uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
       env:
@@ -76,6 +76,5 @@ runs:
         images: ${{ inputs.registry }}/${{ inputs.image-repository-prefix }}/${{ inputs.image-repository-name }}
         flavor: |
           latest=false
-        tags: |
-          type=semver,pattern={{version}},value=${{ inputs.version }}
-          type=semver,pattern={{major}}.{{minor}},value=${{ inputs.version }},enable=${{ !contains(inputs.version, '-') }}
+        # Only docker-promote selects registry tags. This sets the OCI version.
+        tags: type=raw,value=${{ inputs.version }}

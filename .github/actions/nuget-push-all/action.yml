@@ -1,11 +1,11 @@
-name: Nuget Push All
-description: "Pushes all staged DRN.Framework NuGet packages using OIDC Trusted Publishing."
+name: NuGet Push All
+description: "Publish only missing packages and symbols using OIDC Trusted Publishing."
 inputs:
   version:
     description: "Package version extracted from the release tag."
     required: true
-  package-source-url:
-    description: "NuGet package source URL used for package push."
+  pending:
+    description: "Ordered JSON array of files missing from NuGet.org after reconciliation."
     required: true
   nuget-user:
     description: "NuGet account username used for OIDC Trusted Publishing."
@@ -13,44 +13,64 @@ inputs:
 runs:
   using: "composite"
   steps:
+    - name: Verify the complete inventory and group missing files by module
+      id: plan
+      shell: pwsh
+      env:
+        RELEASE_VERSION: ${{ inputs.version }}
+        PENDING: ${{ inputs.pending }}
+      run: |
+        . "$env:GITHUB_WORKSPACE/.github/actions/publish-release/Reconcile-NuGet.ps1"
+        Get-NuGetUploadPlan $env:PENDING >> $env:GITHUB_OUTPUT
+
     - name: NuGet login (OIDC trusted publishing)
       id: nuget-login
       uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
       with:
         user: ${{ inputs.nuget-user }}
 
+    # Keep dependency order. Recovery can require just one file from a pair.
     - name: Push SharedKernel
+      if: steps.plan.outputs.SharedKernel
       uses: $/.github/actions/nuget-push
       with:
-        project-name: DRN.Framework.SharedKernel
+        module: SharedKernel
         version: ${{ inputs.version }}
-        package-source-url: ${{ inputs.package-source-url }}
+        pending: ${{ steps.plan.outputs.SharedKernel }}
         nuget-api-key: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+
     - name: Push Utils
+      if: steps.plan.outputs.Utils
       uses: $/.github/actions/nuget-push
       with:
-        project-name: DRN.Framework.Utils
+        module: Utils
         version: ${{ inputs.version }}
-        package-source-url: ${{ inputs.package-source-url }}
+        pending: ${{ steps.plan.outputs.Utils }}
         nuget-api-key: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+
     - name: Push EntityFramework
+      if: steps.plan.outputs.EntityFramework
       uses: $/.github/actions/nuget-push
       with:
-        project-name: DRN.Framework.EntityFramework
+        module: EntityFramework
         version: ${{ inputs.version }}
-        package-source-url: ${{ inputs.package-source-url }}
+        pending: ${{ steps.plan.outputs.EntityFramework }}
         nuget-api-key: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+
     - name: Push Hosting
+      if: steps.plan.outputs.Hosting
       uses: $/.github/actions/nuget-push
       with:
-        project-name: DRN.Framework.Hosting
+        module: Hosting
         version: ${{ inputs.version }}
-        package-source-url: ${{ inputs.package-source-url }}
+        pending: ${{ steps.plan.outputs.Hosting }}
         nuget-api-key: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+
     - name: Push Testing
+      if: steps.plan.outputs.Testing
       uses: $/.github/actions/nuget-push
       with:
-        project-name: DRN.Framework.Testing
+        module: Testing
         version: ${{ inputs.version }}
-        package-source-url: ${{ inputs.package-source-url }}
+        pending: ${{ steps.plan.outputs.Testing }}
         nuget-api-key: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}

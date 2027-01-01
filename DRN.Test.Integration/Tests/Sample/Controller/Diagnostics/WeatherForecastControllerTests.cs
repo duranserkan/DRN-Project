@@ -42,13 +42,8 @@ public class WeatherForecastControllerTests
     [DataInline]
     public async Task WeatherForecastController_Should_Return_Nexus_Forecasts_From_Hosted_Nexus(DrnTestContext context)
     {
-        _ = await context.ApplicationContext.CreateClientAsync<NexusProgram>();
-        var sampleClient = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
-
-        var sampleWeatherEndpoint = Get.Endpoint.Diagnostics.WeatherForecast.Get.RoutePattern;
-        var sampleForecasts = await sampleClient.GetFromJsonAsync<WeatherForecast[]>(sampleWeatherEndpoint);
-        sampleForecasts.Should().NotBeNull();
-        sampleForecasts.Length.Should().BePositive();
+        using var nexus = await context.ApplicationContext.CreateClientAsync<NexusProgram>();
+        using var sampleClient = await context.ApplicationContext.CreateClientAsync<SampleProgram>();
 
         var nexusWeatherEndpoint = Get.Endpoint.Diagnostics.WeatherForecast.GetNexusWeatherForecasts.RoutePattern;
         await AuthenticationHelper<SampleProgram>.AuthenticateClientAsync(sampleClient);

@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Security.Cryptography;
+using System.Text.Json;
 using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.Hosting.Utils.Vite;
@@ -7,7 +8,6 @@ using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Testing.Contexts.Mailpit;
 using DRN.Framework.Testing.Contexts.Postgres;
 using DRN.Nexus.Hosted;
-using DRN.Test.Integration.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.Hosting;
@@ -18,22 +18,20 @@ using Microsoft.Extensions.Configuration.Memory;
 using Sample.Hosted.Settings;
 using Sample.Infra.Databases.DrnDataProtection;
 
-namespace DRN.Test.Integration.Tests.Browser;
+namespace DRN.Test.Integration.Helpers;
 
-internal static class BrowserApplication
+internal static class RazorApplication
 {
     private const string Address = "http://127.0.0.1:0";
 
     internal static async Task<WebApplicationFactory<TProgram>> StartAsync<TProgram>(DrnTestContext context,
-        string connectionString, string environment, MailpitInbox? inbox, MfaTestClock? clock, CancellationToken token,
-        string? initialAdmin = null)
+        string environment, CancellationToken token, string? connectionString = null, MailpitInbox? inbox = null,
+        MfaTestClock? clock = null, string? initialAdmin = null)
         where TProgram : DrnProgramBase<TProgram>, IDrnProgram, new()
     {
         var nexus = typeof(TProgram) == typeof(NexusProgram);
         var appId = nexus ? 126 : 0;
-        var repository = Environment.GetEnvironmentVariable("DRN_BROWSER_REPOSITORY")
-                         ?? throw new InvalidOperationException("Missing browser repository path.");
-        var root = Path.GetFullPath(typeof(TProgram).Assembly.GetName().Name!, repository);
+        var root = ContentRoot(typeof(TProgram).Assembly, inbox != null);
         Configure(context, root, environment, appId);
         // Reapply the private transport after the site's settings so a deployment default cannot win.
         if (inbox != null)
@@ -62,7 +60,7 @@ internal static class BrowserApplication
         if (settings.Environment.ToString() != environment || settings.NexusAppSettings.AppId != appId ||
             settings.NexusAppSettings.AppInstanceId != 0 || settings.DevelopmentSettings.LaunchExternalDependencies ||
             settings.DevelopmentSettings.SkipValidation || settings.Features.RateLimit.Disabled)
-            throw new InvalidOperationException("Unexpected browser host configuration.");
+            throw new InvalidOperationException("Unexpected Razor host configuration.");
 
         if (inbox != null)
         {
@@ -70,6 +68,22 @@ internal static class BrowserApplication
             await InitialSetupDatabase.AssertUnclaimedAsync(app.Services);
         }
         return app;
+    }
+
+    private static string ContentRoot(Assembly assembly, bool browser)
+    {
+        if (browser)
+        {
+            var repository = Environment.GetEnvironmentVariable("DRN_BROWSER_REPOSITORY")
+                             ?? throw new InvalidOperationException("Missing browser repository path.");
+            return Path.GetFullPath(assembly.GetName().Name!, repository);
+        }
+
+        // Use the same build-provided content roots as WebApplicationFactory before binding the database.
+        using var manifest = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "MvcTestingAppManifest.json"));
+        using var roots = JsonDocument.Parse(manifest);
+        return roots.RootElement.GetProperty(assembly.FullName!).GetString()
+               ?? throw new InvalidOperationException("Missing Razor host content root.");
     }
 
     private static void Configure(DrnTestContext context, string root, string environment, int appId)

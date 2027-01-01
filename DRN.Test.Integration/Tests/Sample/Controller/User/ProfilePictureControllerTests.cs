@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 using DRN.Framework.Utils.Validators;
 using DRN.Test.Integration.Tests.Sample.Controller.Helpers;
 using DRN.Test.Integration.Tests.Sample.Pages.Helpers;
@@ -12,8 +13,11 @@ using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
 namespace DRN.Test.Integration.Tests.Sample.Controller.User;
 
-public class ProfilePictureControllerTests
+public partial class ProfilePictureControllerTests
 {
+    [GeneratedRegex("""<img\b[^>]*\balt="Current profile picture"[^>]*>""", RegexOptions.None, 1000)]
+    private static partial Regex CurrentPicture();
+
     [Theory]
     [DataInline]
     public async Task Profile_Picture_Should_Return_Image_With_User_Id_And_Reject_No_User_Id_Route(DrnTestContext context)
@@ -61,12 +65,20 @@ public class ProfilePictureControllerTests
         var account = await PageTestHelper.CreateMfaUserAsync(users);
         await PageTestHelper.SignInWithRecoveryCodeAsync(client, users, account);
         var path = Get.Page.User.Profile.Picture;
+        var form = RazorPageForm.ReadForm(await client.GetStringAsync(path, cancellationToken), "name=\"Input.ProfilePicture\"");
+        form.Attributes.Contains("method=\"post\"", StringComparison.OrdinalIgnoreCase).Should().BeTrue();
+        form.Attributes.Contains("enctype=\"multipart/form-data\"", StringComparison.OrdinalIgnoreCase).Should().BeTrue();
+        form.Attributes.Contains("hx-boost=\"false\"", StringComparison.Ordinal).Should().BeTrue();
+        form.Body.Contains("accept=\"image/jpeg,image/png\"", StringComparison.Ordinal).Should().BeTrue();
+        var token = RazorPageForm.ReadAntiforgeryToken(form.Body);
 
         var jpeg = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Data", "100.jpeg"), cancellationToken);
         // A JPEG comment survives marker checks and trimming at EOI, but must not reach storage.
         byte[] commented = [0xFF, 0xD8, 0xFF, 0xFE, 0, 9, .. "private"u8, .. jpeg.AsSpan(2)];
         var original = await SaveAndReadAsync("portrait.jpg", commented, "image/jpeg");
+        original.Version.Should().Be(1);
         original.ImageData.AsSpan().IndexOf("private"u8).Should().Be(-1);
+        var originalSource = $"src=\"{PictureRoute(original)}\"";
 
         await AssertFieldErrorAsync(null, [], "Choose a profile picture.");
         await AssertFieldErrorAsync("portrait.png", [], "Choose a non-empty file.");
@@ -83,9 +95,11 @@ public class ProfilePictureControllerTests
         var replacement = await SaveAndReadAsync("portrait.png", png, "image/png");
         replacement.Version.Should().Be((byte)(original.Version + 1));
 
+        string PictureRoute(ProfilePicture picture) =>
+            $"{Get.Endpoint.User.Profile.ProfilePicture.ControllerRoute}/{account.User.Id}?v={picture.Version}";
+
         async Task<HttpResponseMessage> UploadAsync(string? fileName, byte[] bytes, bool extraSection = false)
         {
-            var token = await PageTestHelper.GetAntiforgeryTokenAsync(client, path);
             using var body = new MultipartFormDataContent
             {
                 { new StringContent(token), "__RequestVerificationToken" }
@@ -102,11 +116,11 @@ public class ProfilePictureControllerTests
             using var rejected = await UploadAsync(fileName, bytes);
             rejected.StatusCode.Should().Be(HttpStatusCode.OK);
             var html = await rejected.Content.ReadAsStringAsync(cancellationToken);
-            var form = PageTestHelper.ReadPageForm(html, "name=\"Input.ProfilePicture\"").Groups["body"].Value;
-            form.Contains("accept=\"image/jpeg,image/png\"", StringComparison.Ordinal).Should().BeTrue();
-            form.Contains("aria-invalid=\"true\"", StringComparison.Ordinal).Should().BeTrue();
-            form.Contains("aria-describedby=\"picture-note picture-error\"", StringComparison.Ordinal).Should().BeTrue();
-            form.Contains(expected, StringComparison.Ordinal).Should().BeTrue();
+            CurrentPicture().Matches(html).Single().Value.Contains(originalSource, StringComparison.Ordinal).Should().BeTrue();
+            var rejectedForm = RazorPageForm.ReadForm(html, "name=\"Input.ProfilePicture\"").Body;
+            rejectedForm.Contains("aria-invalid=\"true\"", StringComparison.Ordinal).Should().BeTrue();
+            rejectedForm.Contains("aria-describedby=\"picture-note picture-error\"", StringComparison.Ordinal).Should().BeTrue();
+            rejectedForm.Contains(expected, StringComparison.Ordinal).Should().BeTrue();
         }
 
         async Task<ProfilePicture> ReadPictureAsync()
@@ -126,7 +140,11 @@ public class ProfilePictureControllerTests
 
             var picture = await ReadPictureAsync();
             picture.ImageData.Should().NotEqual(bytes);
-            var route = $"{Get.Endpoint.User.Profile.ProfilePicture.ControllerRoute}/{account.User.Id}";
+            var route = PictureRoute(picture);
+            var html = await client.GetStringAsync(path, cancellationToken);
+            // Saving refreshes the sign-in cookie. Use the form from the redirected page for subsequent submissions.
+            token = RazorPageForm.ReadAntiforgeryToken(RazorPageForm.ReadForm(html, "name=\"Input.ProfilePicture\"").Body);
+            CurrentPicture().Matches(html).Single().Value.Contains($"src=\"{route}\"", StringComparison.Ordinal).Should().BeTrue();
             using var response = await client.GetAsync(route, cancellationToken);
             AssertPrivateImage(response, contentType);
             (await response.Content.ReadAsByteArrayAsync(cancellationToken)).Should().Equal(picture.ImageData);

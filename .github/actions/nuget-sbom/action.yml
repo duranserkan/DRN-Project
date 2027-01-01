@@ -26,7 +26,8 @@ runs:
         set -euo pipefail
 
         dotnet tool restore --configfile "$GITHUB_WORKSPACE/NuGet.Config"
-        dotnet tool run sbom-tool generate \
+        # The pinned SBOM tool targets .NET 8. Only the CI SDK's runtime is installed here.
+        dotnet tool run sbom-tool --allow-roll-forward generate \
           -b "$PACKAGES_DIR" \
           -bc . \
           -pn DRN.Framework \

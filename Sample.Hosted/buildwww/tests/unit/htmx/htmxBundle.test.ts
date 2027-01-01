@@ -141,6 +141,7 @@ test('validation waits for the body and releases removed form indexes without dr
     document.dispatchEvent(new Event('DOMContentLoaded'));
     assert.deepEqual(bootstrapCalls, [{ root: document.body, watch: true }]);
     const detached = new Element();
+    const detachedMessage = new Element();
     const kept = new Element();
     const removedField = vi.fn();
     const removedForm = vi.fn();
@@ -153,7 +154,7 @@ test('validation waits for the body and releases removed form indexes without dr
         formInputs: { mixed: ['old', 'kept'], empty: ['old'] },
         formEvents: { empty: { remove: removedForm }, mixed: { remove: retainedHandler } },
         inputEvents: { old: { remove: removedField }, kept: { remove: retainedHandler } },
-        messageFor: { empty: {}, mixed: {} },
+        messageFor: { empty: {}, mixed: { Name: [detachedMessage] } },
         elementByUID: { old: detached, kept, empty: {} },
         validators: { old: {}, kept: {} },
         summary: { empty: {} },
@@ -161,7 +162,10 @@ test('validation waits for the body and releases removed form indexes without dr
     const service = window.DRN.Validation;
     assert.ok(service);
     Object.assign(service, indexes);
-    const root = { contains: (node: Element) => node === detached, querySelector: () => null } as unknown as ParentNode;
+    const root = {
+        contains: (node: Element) => node === detached || node === detachedMessage,
+        querySelector: () => detachedMessage,
+    } as unknown as ParentNode;
     service.remove(root);
     assert.deepEqual(removeCalls, [root]);
     assert.deepEqual(Reflect.get(service, 'elementUIDs'), [{ node: kept, uid: 'kept' }]);
@@ -178,16 +182,20 @@ test('validation waits for the body and releases removed form indexes without dr
 test('replacing only a validation message releases its old span and preserves siblings', async () => {
     const { removeCalls } = await loadBundle();
     assert.deepEqual(removeCalls, []);
-    const detached = new Element();
+    installBrowserGlobals({ HTMLElement: Element });
+    const detached = Object.assign(new Element(), {
+        dataset: { valmsgFor: '' },
+        contains(node: Element) {
+            return node === this;
+        },
+        querySelector: () => null,
+    });
     const kept = new Element();
     const messageFor = { form: { Name: [detached, kept], City: [kept], Removed: [detached] } };
     const service = window.DRN.Validation;
     assert.ok(service);
     Object.assign(service, { elementUIDs: [], messageFor });
-    service.remove({
-        contains: (node: Element) => node === detached,
-        querySelector: () => detached,
-    } as unknown as ParentNode);
+    service.remove(detached as unknown as ParentNode);
     assert.deepEqual(messageFor, { form: { Name: [kept], City: [kept] } });
     assert.equal(messageFor.form.Name[0], kept);
 });

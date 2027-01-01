@@ -50,25 +50,25 @@ public static class ImageUploadProcessor
         if (data.Length > limits.MaxFileSize)
             return new ImageUploadResult(ImageUploadStatus.TooLarge);
 
-        SKEncodedImageFormat format;
         switch (GetContentType(data))
         {
             case MediaTypeNames.Image.Jpeg:
                 if (!JpegValidator.TryGetValidImageLength(data, limits.MaxFileSize, out var length))
                     return new ImageUploadResult(ImageUploadStatus.InvalidImage);
-                data = data[..length];
-                format = SKEncodedImageFormat.Jpeg;
-                break;
+                return Reencode(data[..length], SKEncodedImageFormat.Jpeg, limits, cancellationToken);
             case MediaTypeNames.Image.Png:
                 var status = PngUploadGuard.Validate(data, limits, cancellationToken);
                 if (status != ImageUploadStatus.Success)
                     return new ImageUploadResult(status);
-                format = SKEncodedImageFormat.Png;
-                break;
+                return Reencode(data, SKEncodedImageFormat.Png, limits, cancellationToken);
             default:
                 return new ImageUploadResult(ImageUploadStatus.InvalidImage);
         }
+    }
 
+    private static ImageUploadResult Reencode(ReadOnlySpan<byte> data, SKEncodedImageFormat format,
+        ImageUploadLimits limits, CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         using var colorSpace = SKColorSpace.CreateSrgb();
         using var bitmap = new SKBitmap();

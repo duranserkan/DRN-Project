@@ -1,7 +1,7 @@
 ---
 name: overview-skill-index
 description: Choose task skills, map work to skill families, find related skills, and update routing after skills change.
-last-updated: 2026-12-20
+last-updated: 2027-01-01
 difficulty: basic
 ---
 
@@ -31,10 +31,12 @@ difficulty: basic
 | Review architecture | `overview-ddd-architecture` when DDD applies |
 | Modify CI/CD | `overview-github-actions` -> `basic-security-checklist` |
 | Add unit tests | repository testing profile -> `test-unit` |
+| Review or consolidate test coverage | repository testing profile -> [consolidation](../test-unit/SKILL.md#consolidation) and [complex flows](../test-integration/SKILL.md#complex-application-flows) |
 | Add API or DB integration tests | repository testing profile -> `test-integration` |
 | Run benchmarks or load tests | `test-performance` |
 | UI consistency, UX, accessibility or frontend tests | [UI checks](../basic-code-review/SKILL.md#ui-accessibility) and [frontend loader](../../workflows/load-skills-frontend.md) |
 | Add Razor UI, layouts, navigation, or accessors | `frontend-razor` |
+| Test Razor Pages | repository testing profile -> `test-integration`, `frontend-razor` and [frontend loader](../../workflows/load-skills-frontend.md) for browser effects |
 | Add DRN buildwww package | repository frontend profile -> `drn-buildwww-packages` when DRN `buildwww` applies |
 | Modify DRN Vite, TypeScript, or buildwww tests | `drn-buildwww-vite` when DRN `buildwww` applies |
 | Add DRN React mounted island | `drn-buildwww-libraries` -> `drn-buildwww-react` when DRN `buildwww` applies |

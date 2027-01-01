@@ -24,6 +24,9 @@ jobs:
 
   publish:
     needs: validate
+    concurrency:
+      group: docker-stable-${{ needs.validate.outputs.release-line }}
+      queue: max
     environment: production
     permissions:
       actions: read

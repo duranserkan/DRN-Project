@@ -12,11 +12,12 @@ if (unsafeOutput || debugging || process.env.PW_TEST_REPORTER)
     throw new Error('Disable debugging, recording and custom reporters for hosted tests');
 process.env.PLAYWRIGHT_NO_COPY_PROMPT = '1';
 
-const manual = ['home', 'layout', 'identity', 'identityNavigation', 'publicPages', 'publicVisits'];
+const manual = ['home', 'layout', 'identity', 'identityNavigation', 'publicVisits'];
+const journeys = managed ? '**/*.spec.ts' : manual.map((name) => `**/${name}.spec.ts`);
 
 export default defineConfig({
     testDir: '.',
-    testMatch: probe ? '**/privacy.probe.ts' : managed ? '**/*.spec.ts' : manual.map((name) => `**/${name}.spec.ts`),
+    testMatch: probe ? '**/privacy.probe.ts' : journeys,
     forbidOnly: managed || !!process.env.CI,
     workers: 1,
     retries: 0,

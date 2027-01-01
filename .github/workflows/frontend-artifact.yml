@@ -11,6 +11,9 @@ on:
       coverage-id:
         description: "Vitest LCOV for the hosted coverage merge."
         value: ${{ jobs.validate.outputs.coverage-id }}
+      coverage-attempt:
+        description: "Run attempt that produced the Vitest report."
+        value: ${{ jobs.validate.outputs.coverage-attempt }}
       artifact-id:
         description: "Artifact containing the complete built Sample web root."
         value: ${{ jobs.validate.outputs.artifact-id }}
@@ -26,6 +29,7 @@ jobs:
     name: ${{ inputs.unit-coverage && 'Vitest' || 'Vite bundle' }}
     outputs:
       coverage-id: ${{ steps.units.outputs.artifact-id }}
+      coverage-attempt: ${{ inputs.unit-coverage && github.run_attempt || '' }}
       artifact-id: ${{ steps.assets.outputs.artifact-id }}
       artifact-digest: ${{ steps.assets.outputs.artifact-digest }}
       sbom-id: ${{ steps.sbom.outputs.artifact-id }}
@@ -60,14 +64,37 @@ jobs:
         if: inputs.unit-coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sample-frontend-unit-coverage
+          name: sample-frontend-unit-coverage-attempt-${{ github.run_attempt }}
           path: ${{ env.SOURCE }}/Sample.Hosted/${{ env.COVERAGE_REPORT }}
           if-no-files-found: error
-          overwrite: true
       - name: Build Vite assets
         if: ${{ !inputs.unit-coverage }}
         working-directory: ${{ env.SOURCE }}/Sample.Hosted
-        run: npm run build
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Vite only cleans active targets. Retired manifests must not survive as fresh output.
+          root="$GITHUB_WORKSPACE"
+          if [[ "$SOURCE" == src ]]; then root="$root/src"; fi
+          [[ -d wwwroot && "$(realpath -e wwwroot)" == "$root/Sample.Hosted/wwwroot" ]] ||
+            { echo "::error::Expected a regular Sample web root inside the checkout"; exit 1; }
+          find -P wwwroot -path '*/.vite/manifest.json' \( -type f -o -type l \) -delete
+          npm run build
+      - name: Report changes to committed Vite manifests
+        if: ${{ !inputs.unit-coverage }}
+        working-directory: ${{ env.SOURCE }}/Sample.Hosted
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Manifests include the original SHA-256 even for Brotli-only assets.
+          manifests=':(glob)wwwroot/**/.vite/manifest.json'
+          changes="$(git diff --no-ext-diff --no-textconv --no-renames --name-status HEAD -- "$manifests")"
+          additions="$(git ls-files --others -- "$manifests")"
+          if [[ -n "$changes" || -n "$additions" ]]; then
+            echo "::warning::Generated Vite manifests differ from the checkout. Review the changed assets before committing."
+            [[ -z "$changes" ]] || printf '%s\n' "$changes"
+            [[ -z "$additions" ]] || sed 's/^/A  /' <<< "$additions"
+          fi
       - name: Generate the release frontend SPDX inventory
         if: github.ref_type == 'tag' && !inputs.unit-coverage
         working-directory: Sample.Hosted
@@ -110,3 +137,6 @@ jobs:
           path: ${{ env.SOURCE }}/Sample.Hosted/wwwroot
           include-hidden-files: true
           if-no-files-found: error
+      - name: Explain recovery after a failed frontend job
+        if: failure()
+        run: echo 'Choose **Re-run all jobs** after a Vite or Vitest failure. Hosted coverage requires Vitest from the same attempt.' >> "$GITHUB_STEP_SUMMARY"

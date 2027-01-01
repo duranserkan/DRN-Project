@@ -1,10 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
-using DRN.Framework.Hosting.DrnProgram;
 using DRN.Framework.Testing.Contexts.Postgres;
-using DRN.Nexus.Hosted;
 using DRN.Test.Integration.Helpers;
-using Microsoft.Extensions.Hosting;
 using Npgsql;
 using Testcontainers.PostgreSql;
 
@@ -33,55 +30,33 @@ public class BrowserHostTests
                 throw new InvalidOperationException();
             connection.Host = "127.0.0.1";
 
-            var inventory = new List<BrowserSelector>();
-            foreach (var configuration in new[] { Environments.Development, Environments.Staging, Environments.Production })
-            {
-                await DiscoverAsync<NexusProgram>("Nexus", configuration);
-                if (configuration != Environments.Development)
-                    await DiscoverAsync<SampleProgram>("Sample", configuration);
-            }
-
             // Each suite has an independent quota, clock, database and inbox. The parent owns only the server.
             using var shell = NewContext();
             using var identity = NewContext();
             using var profile = NewContext();
             using var admin = NewContext();
             var suites = new Dictionary<string, BrowserAccounts>(StringComparer.Ordinal);
-            BrowserSelector[]? development = null;
+            HashSet<RazorSelector>? development = null;
             await StartSuiteAsync(shell, "shell");
             await StartSuiteAsync(identity, "identity");
             await StartSuiteAsync(profile, "profile");
             await StartSuiteAsync(admin, "admin");
 
             stage = "browser control";
-            await BrowserControl.RunAsync(directory, suites, inventory, token);
+            await BrowserControl.RunAsync(directory, suites, token);
             stage = "host teardown";
             return;
 
             DrnTestContext NewContext() => new(context.MethodContext.TestMethod, triggerStartUp: false);
-
-            async Task DiscoverAsync<TProgram>(string host, string configuration)
-                where TProgram : DrnProgramBase<TProgram>, IDrnProgram, new()
-            {
-                stage = $"{host} {configuration} discovery";
-                using var discovery = NewContext();
-                var application = await BrowserApplication.StartAsync<TProgram>(discovery, connection.ConnectionString,
-                    configuration, null, null, token);
-                inventory.AddRange(BrowserInventory.Discover(application.Services, host, configuration));
-            }
 
             async Task StartSuiteAsync(DrnTestContext suiteContext, string suite)
             {
                 stage = $"{suite} startup";
                 var accounts = await BrowserAccounts.StartAsync(suiteContext, connection.ConnectionString, suite, token);
                 suites.Add(suite, accounts);
-                var selectors = BrowserInventory.Discover(accounts.Services, "Sample", Environments.Development);
-                if (development == null)
-                {
-                    development = selectors;
-                    inventory.AddRange(selectors);
-                }
-                else if (development.Length != selectors.Length || !development.ToHashSet().SetEquals(selectors))
+                var selectors = RazorPageInventory.Discover(accounts.Services);
+                development ??= selectors.ToHashSet();
+                if (selectors.Length == 0 || development.Count != selectors.Length || !development.SetEquals(selectors))
                     throw new InvalidOperationException("Development hosts disagree on the available Razor Pages.");
             }
         }

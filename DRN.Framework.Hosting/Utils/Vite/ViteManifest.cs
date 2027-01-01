@@ -76,9 +76,12 @@ public class ViteManifest(IWebHostEnvironment environment) : IViteManifest
 
     private FrozenDictionary<string, ViteManifestItem> LoadManifest()
     {
+        var manifestRoot = ManifestRootPath;
+        if (!Directory.Exists(manifestRoot))
+            return FrozenDictionary<string, ViteManifestItem>.Empty;
+
         var cache = new Dictionary<string, ViteManifestItem>(StringComparer.Ordinal);
         var outputs = new Dictionary<string, ViteManifestItem>(StringComparer.Ordinal);
-        var manifestRoot = ManifestRootPath;
 
         foreach (var manifestFile in GetManifestFiles(manifestRoot))
             try
@@ -91,9 +94,9 @@ public class ViteManifest(IWebHostEnvironment environment) : IViteManifest
             }
 
         // The static file provider always reserves each logical output's .br URL.
-        foreach (var item in outputs.Values)
-            if (outputs.ContainsKey(item.SidecarPath))
-                throw ExceptionFor.Configuration($"Vite output '{item.SidecarPath}' also names the Brotli sidecar of '{item.Path}'.");
+        var conflict = outputs.Values.FirstOrDefault(item => outputs.ContainsKey(item.SidecarPath));
+        if (conflict != null)
+            throw ExceptionFor.Configuration($"Vite output '{conflict.SidecarPath}' also names the Brotli sidecar of '{conflict.Path}'.");
 
         return cache.ToFrozenDictionary(StringComparer.Ordinal);
     }
@@ -107,11 +110,8 @@ public class ViteManifest(IWebHostEnvironment environment) : IViteManifest
         return manifestRoot.NormalizeDirectoryPath();
     }
 
-    private static IEnumerable<string> GetManifestFiles(string manifestRoot)
+    private static FileSystemEnumerable<string> GetManifestFiles(string manifestRoot)
     {
-        if (!Directory.Exists(manifestRoot))
-            return [];
-
         var options = new EnumerationOptions
         {
             RecurseSubdirectories = true,
@@ -152,28 +152,9 @@ public class ViteManifest(IWebHostEnvironment environment) : IViteManifest
             throw ExceptionFor.Configuration($"Invalid Vite output directory for manifest at {manifestFile}");
         var outputDir = relativeDir == "." ? "/" : $"/{relativeDir}/";
 
-        Span<byte> digest = stackalloc byte[32];
         foreach (var (key, value) in manifest)
         {
-            if (string.IsNullOrWhiteSpace(key))
-                throw ExceptionFor.Configuration($"Empty entry name in Vite manifest at {manifestFile}");
-            if (!IsRelativeAssetPath(value.File))
-                throw ExceptionFor.Configuration($"Vite manifest at {manifestFile} references an invalid file or a file outside its output directory: {value.File}");
-
-            var originalPath = ResolveAssetPath(value.File);
-            var sidecarFile = value.File + ".br";
-            var sidecarPath = ResolveAssetPath(sidecarFile);
-            var deployedFile = value.BrotliOnly ? sidecarFile : value.File;
-            var deployedPath = value.BrotliOnly ? sidecarPath : originalPath;
-
-            if (!File.Exists(deployedPath))
-                throw ExceptionFor.Configuration($"Vite manifest at {manifestFile} references missing file: {deployedFile} (resolved path: {deployedPath})");
-
-            if (value.Hash is not { Length: 44 } || !Convert.TryFromBase64String(value.Hash, digest, out var written) || written != digest.Length)
-                throw ExceptionFor.Configuration($"Vite manifest at {manifestFile} requires a base64 SHA-256 hash for {value.File}. Configure the frontend build to hash the uncompressed bytes and regenerate the manifest.");
-
-            var item = new ViteManifestItem(value.File, value.Src ?? key, outputDir, value.Hash, value.BrotliOnly,
-                value.BrotliOnly || File.Exists(sidecarPath));
+            var item = ResolveManifestItem(key, value, manifestFile, scriptDir, outputDir);
             var entryName = GetSourceEntryName(key) ?? key;
             if (!cache.TryAdd(entryName, item))
                 throw ExceptionFor.Configuration($"Duplicate Vite entry '{key}' in manifest at {manifestFile}. Already mapped to '{cache[entryName].Path}'.");
@@ -184,6 +165,30 @@ public class ViteManifest(IWebHostEnvironment environment) : IViteManifest
                     throw ExceptionFor.Configuration($"Conflicting Vite entries for '{item.Path}' in manifest at {manifestFile}");
             }
         }
+    }
+
+    private static ViteManifestItem ResolveManifestItem(string key, ManifestEntry value, string manifestFile, string scriptDir, string outputDir)
+    {
+        if (string.IsNullOrWhiteSpace(key))
+            throw ExceptionFor.Configuration($"Empty entry name in Vite manifest at {manifestFile}");
+        if (!IsRelativeAssetPath(value.File))
+            throw ExceptionFor.Configuration($"Vite manifest at {manifestFile} references an invalid file or a file outside its output directory: {value.File}");
+
+        var originalPath = ResolveAssetPath(value.File);
+        var sidecarFile = value.File + ".br";
+        var sidecarPath = ResolveAssetPath(sidecarFile);
+        var deployedFile = value.BrotliOnly ? sidecarFile : value.File;
+        var deployedPath = value.BrotliOnly ? sidecarPath : originalPath;
+
+        if (!File.Exists(deployedPath))
+            throw ExceptionFor.Configuration($"Vite manifest at {manifestFile} references missing file: {deployedFile} (resolved path: {deployedPath})");
+
+        Span<byte> digest = stackalloc byte[32];
+        if (value.Hash is not { Length: 44 } || !Convert.TryFromBase64String(value.Hash, digest, out var written) || written != digest.Length)
+            throw ExceptionFor.Configuration($"Vite manifest at {manifestFile} requires a base64 SHA-256 hash for {value.File}. Configure the frontend build to hash the uncompressed bytes and regenerate the manifest.");
+
+        return new ViteManifestItem(value.File, value.Src ?? key, outputDir, value.Hash, value.BrotliOnly,
+            value.BrotliOnly || File.Exists(sidecarPath));
 
         string ResolveAssetPath(string file)
         {
@@ -203,9 +208,8 @@ public class ViteManifest(IWebHostEnvironment environment) : IViteManifest
         if (string.IsNullOrWhiteSpace(path) || Path.IsPathRooted(path) || path.EndsWith(' '))
             return false;
 
-        foreach (var c in path)
-            if (char.IsControl(c) || c is '\\' or '?' or '#' or '%')
-                return false;
+        if (path.Any(static c => char.IsControl(c) || c is '\\' or '?' or '#' or '%'))
+            return false;
 
         foreach (var range in path.AsSpan().Split('/'))
             if (path.AsSpan()[range] is "" or "." or "..")
