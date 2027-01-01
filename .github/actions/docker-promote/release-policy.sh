@@ -1,6 +1,8 @@
 # Shared by the Docker release action and its offline policy tests.
 release_version_pattern='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-preview[0-9]{3})?$'
 
+fail() { echo "::error::$1" >&2; exit 1; }
+
 valid_release_target() {
   [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == "refs/tags/release/v$RELEASE_VERSION" &&
      "$RELEASE_VERSION" =~ $release_version_pattern &&
@@ -41,4 +43,40 @@ can_advance_alias() {
      "$current" != "$candidate" ]] || return 1
   # Version sort compares arbitrarily long decimal components without integer overflow.
   printf '%s\n' "$current" "$candidate" | LC_ALL=C sort -V -C
+}
+
+release_image() {
+  local OPERATION="$1" IMAGE_REPOSITORY_NAME="$2" IMAGE_DIGEST="$3"
+  valid_release_target || fail "Expected a matching tag push, permitted Docker Hub repository, operation and scanned digest"
+  local repository="$IMAGE_REPOSITORY_PREFIX/$IMAGE_REPOSITORY_NAME" target="$RELEASE_VERSION"
+  # read_index sets both values from a single registry response.
+  local current_digest current_version previous_digest
+  open_repository "$repository"
+  if [[ "$OPERATION" == preflight ]]; then
+    read_index "$repository" "$IMAGE_DIGEST"
+    [[ "$current_digest" == "$IMAGE_DIGEST" && "$current_version" == "$RELEASE_VERSION" ]] ||
+      fail "Scanned index unavailable or mislabeled for $repository@$IMAGE_DIGEST"
+  fi
+
+  read_index "$repository" "$target"
+  valid_exact_tag "$current_digest" "$current_version" ||
+    fail "Cannot $OPERATION $repository:$target. Expected $IMAGE_DIGEST, found ${current_digest:-absent} ($current_version)"
+
+  if [[ "$OPERATION" != exact && "$RELEASE_VERSION" != *-* ]]; then
+    target="${RELEASE_VERSION%.*}"
+    read_index "$repository" "$target"
+    if [[ -n "$current_digest" && "$current_digest" != "$IMAGE_DIGEST" ]]; then
+      can_advance_alias "$current_version" "$RELEASE_VERSION" ||
+        fail "Refusing to move $repository:$target from $current_version ($current_digest) to $RELEASE_VERSION"
+      # An alias must still match its own immutable full version.
+      previous_digest="$current_digest"
+      read_index "$repository" "$current_version"
+      [[ "$current_digest" == "$previous_digest" ]] || fail "Cannot verify existing alias $repository:$target"
+    fi
+  fi
+
+  echo "$OPERATION $repository:$target current=${current_digest:-absent} scanned=$IMAGE_DIGEST"
+  if [[ "$OPERATION" != preflight && "$current_digest" != "$IMAGE_DIGEST" ]]; then
+    write_tag "$repository" "$target" "$IMAGE_DIGEST"
+  fi
 }

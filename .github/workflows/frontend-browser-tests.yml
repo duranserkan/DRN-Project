@@ -15,7 +15,10 @@ on:
     outputs:
       coverage-id:
         description: "Merged Vitest and hosted LCOV for Sonar."
-        value: ${{ jobs.hosted.outputs.coverage-id }}
+        value: ${{ jobs.required.outputs.coverage-id }}
+      coverage-attempt:
+        description: "Run attempt that produced the merged LCOV report."
+        value: ${{ jobs.required.outputs.coverage-attempt }}
 
 jobs:
   browser:
@@ -208,9 +211,12 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 2
     permissions: {}
+    outputs:
+      coverage-id: ${{ steps.verified.outputs.coverage-id }}
+      coverage-attempt: ${{ steps.verified.outputs.coverage-attempt }}
     steps:
-      # PlaywrightGate.ps1 matches this job and step exactly in the current attempt's jobs API.
-      - name: Require both Playwright suites (LCOV ${{ needs.hosted.outputs.coverage-id }})
+      - name: Require both Playwright suites
+        id: verified
         env:
           FIXTURES: ${{ needs.browser.result }}
           HOSTED: ${{ needs.hosted.result }}
@@ -226,3 +232,5 @@ jobs:
             echo "::error::Missing current merged coverage. Re-run all jobs together."
             exit 1
           }
+          echo "coverage-id=$COVERAGE_ID" >> "$GITHUB_OUTPUT"
+          echo "coverage-attempt=$COVERAGE_ATTEMPT" >> "$GITHUB_OUTPUT"

@@ -158,7 +158,9 @@ runs:
         RELEASE_VERSION: ${{ inputs.version }}
         RECOVERY: ${{ steps.inventory.outputs.id != 'new' }}
       run: |
-        & "$env:GITHUB_ACTION_PATH/Reconcile-NuGet.ps1" -Mode Preflight
+        . "$env:GITHUB_ACTION_PATH/Reconcile-NuGet.ps1"
+        $pending = Get-NuGetPreflight ($env:RECOVERY -eq 'true')
+        "pending=$pending" >> $env:GITHUB_OUTPUT
     - name: Stage or recover and rescan Docker images
       id: docker-images
       uses: $/.github/actions/docker-stage-scan-all
@@ -204,6 +206,14 @@ runs:
             echo "::error::Release inputs changed. Refusing to replace a published artifact."
             exit 1
           }
+        else
+          # The artifact upload can fail after attestation. This copy is for verified manual cleanup only.
+          {
+            echo '### Staging evidence for manual cleanup'
+            echo '```json'
+            cat artifacts/release-identity.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
         fi
     - name: Attest the frontend SBOM against the tested web root archive
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -265,7 +275,10 @@ runs:
         RELEASE_VERSION: ${{ inputs.version }}
       run: |
         # Bound the entire readback, including downloads and signature verification.
-        if ! timeout --signal=KILL 15m pwsh -NoLogo -NoProfile -NonInteractive -File "$GITHUB_ACTION_PATH/Reconcile-NuGet.ps1" -Mode Confirm; then
+        if ! timeout --signal=KILL 15m pwsh -NoLogo -NoProfile -NonInteractive -Command '
+          . "$env:GITHUB_ACTION_PATH/Reconcile-NuGet.ps1"
+          Wait-PackagePublication (Get-VerifiedPackageHashes)
+        '; then
           echo "::error::NuGet publication is unconfirmed. Preserve staging tags and retry only publish after checking the original run."
           exit 1
         fi

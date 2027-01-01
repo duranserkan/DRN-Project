@@ -129,7 +129,7 @@ reviews:
         Check for lost coverage, skipped tests, timing races and false passes. Prefer Vitest for decisions, isolated Playwright
         for controlled browser cases and hosted Playwright for journeys. Keep server contracts in integration tests.
 
-    - path: "{**/*.{csproj,props,targets,slnx},**/package*.json,**/.npmrc,NuGet.Config,global.json,.config/dotnet-tools.json,.node-version,.editorconfig}"
+    - path: "{**/*.{csproj,props,targets,slnx,rsp},**/package*.json,**/.npmrc,NuGet.Config,global.json,.config/dotnet-tools.json,.node-version,.editorconfig}"
       instructions: |
         Check exact pins, transitive changes, registry provenance, hashes, scripts, licenses and locked restore.
         Flag weakened audits or warnings. Distinguish unverified hashes from mismatches. Skip mechanical churn.
@@ -140,15 +140,12 @@ reviews:
         Verify third-party action version comments against full commit SHAs. Run PR code only under
         pull_request with trusted base.sha controls at root, PR code in src, no secrets or persisted credentials.
         Trace failed, skipped or cancelled jobs to gates.
-        Check redundant builds and restores against trust boundaries. Bound retries and polling within job
-        and quality gate budgets. Allow concurrent Sonar and Playwright on separate runners. Check CodeQL
-        and SonarCloud gates where required. Verify merged Vitest and hosted coverage before submission.
-        Check producer success, SHA, run, attempt, artifact ID and digest even on partial reruns.
-        Require stable and preview tags at protected branch HEAD through publication. Reuse validated NuGet
-        and frontend artifacts by ID. Bind provenance and SBOMs to correct artifacts and platform digests.
-        Promote only scanned digests, isolate preview tags and clean staged tags.
+        Check redundant builds against trust boundaries. Preserve CodeQL and SonarCloud gates. Require both
+        Playwright suites and verified same-attempt Vitest and hosted coverage before Sonar submission.
+        Check partial reruns, stable and preview tags at protected HEAD, validated NuGet and frontend
+        artifact IDs, platform SBOMs, scanned digests, immutable promotion and signed recovery.
 
-    - path: "{**/Dockerfile,Docker/**,docker-compose*.yml,**/.sample-env,.dockerignore,**/Dockerfile.dockerignore}"
+    - path: "{**/Dockerfile,Docker/**,**/{docker-compose*,compose,compose.override}.{yml,yaml},**/.sample-env,.dockerignore,**/Dockerfile.dockerignore}"
       instructions: |
         Verify external image digest pins and SDK, runtime, distro and architecture alignment. Check non-root
         execution, exposed ports, privileged mounts, build context and secret leakage. Distinguish local builds
@@ -172,7 +169,8 @@ knowledge_base:
     enabled: true
     filePatterns:
       - "AGENTS.md"
-      - ".agent/rules/DiSCOS.md"
+      - files: ".agent/rules/DiSCOS.md"
+        applyTo: "**"
       - files: ".agent/repository-profile.md"
         applyTo: "**/*.cs, **/*.csproj, **/appsettings*.json, **/RELEASE-NOTES.md, .agent/**"
       - files: ".agent/skills/drn-roslyn/references/authoring.md"
@@ -182,7 +180,7 @@ knowledge_base:
       - files: ".agent/skills/drn-buildwww-vite/SKILL.md"
         applyTo: "Sample.Hosted/buildwww/**, Sample.Hosted/*config*.ts, Sample.Hosted/tsconfig*.json, Sample.Hosted/package.json"
       - files: ".agent/skills/overview-github-actions/SKILL.md"
-        applyTo: ".github/**, **/Dockerfile, **/docker-compose*.yml"
+        applyTo: ".github/**, **/Dockerfile, **/docker-compose*.yml, **/docker-compose*.yaml, **/compose*.yml, **/compose*.yaml"
   learnings:
     scope: local
   issues:

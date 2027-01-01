@@ -31,12 +31,19 @@ difficulty: intermediate
 - Gate publishing credentials behind build/test/security-scan success.
 - Keep browser processes on separate runners from credential-bearing analysis. Collect coverage in the owning jobs. Submit one analysis after all required suites and reports pass validation.
 - Check when the scanner opens each report. Register paths before the build if required and defer report preparation only when the scanner supports it. Keep the scanner session on one runner.
-- Prefer job dependencies for artifact handoffs. If only a late step depends on a concurrent job, bound the wait and verify the producer's success, commit, run, attempt and immutable artifact ID before import. Reject missing IDs and digest mismatches. Check partial reruns in both directions so a new producer cannot reuse an earlier consumer's success.
-- Reserve time for downstream gates from the actual job start. Bound each request, retry and sleep by the remaining budget and reject late responses even on success.
+- Use job dependencies and validated outputs for artifact handoffs. Verify producer success, commit, run, attempt, immutable ID and digest. Reject missing IDs and stale results on producer or consumer reruns. Require measured benefit before adding custom coordination.
+- Bound external waits, requests and retries within the job budget. Reserve time for downstream gates and reject late results.
 - Upload scanner results when supported. A custom SARIF verifier must fail on missing, empty, malformed, or unparsable results. If platform code-scanning merge protection replaces it, require that protection in branch rulesets.
 - Feed global project guidelines to review tools through their guideline-file mechanism instead of duplicating portable rules into long path instructions.
 
 ## Composite Actions
+
+For repeated operations on a fixed set of targets, pair a single-target action with a `*-all` action. Keep the same name stem for both.
+
+- The individual action validates one target and performs one operation. Reject files or digests outside that target's contract. Check existing state before writing and verify the result.
+- The `*-all` action declares each instance as a named `uses` step with explicit inputs. Keep shared setup, authentication, ordering and checks across targets here. Pass credentials only to the instances that need them.
+- Make release order visible. Check every image before the first write and publish every immutable version before advancing any stable alias. For packages, validate the complete inventory before dispatch and pass each instance only its pending files in dependency order.
+- Exercise the individual operation and the declared sequence. Cover a conflict on a later target, preview isolation and recovery after a partial write.
 
 Composite actions are part of the CI control plane. Review their contracts:
 
@@ -53,7 +60,7 @@ Composite actions are part of the CI control plane. Review their contracts:
 - Tag filters, version extraction guards, and package/image metadata rules agree on the same stable and preview tag shapes.
 - Check branch ancestry with exact refs and `git merge-base --is-ancestor`. Branch lists and substring matches are insufficient.
 - Build artifacts used for packaging are the same artifacts that were scanned or tested.
-- Recheck live refs before publication. Bind the original run, commit, artifact IDs, hashes and scanned digests in a signed inventory before the first package push or Docker release tag promotion. On recovery verify that inventory, retain staged content until promotion succeeds and submit only verified missing files. A duplicate response alone cannot establish identity.
+- Recheck live refs before package pushes and tag promotion. Sign an inventory of the original run, commit, artifact IDs, hashes and scanned digests before publication. Verify it on retry. Retain staged content through promotion and submit only verified missing files. Duplicate responses cannot establish identity.
 - Check package and symbol roles before the first upload. For replaceable files, restrict writers and recheck immediately before submission. If validation is asynchronous, bound the wait for registry readback and require all files to match the signed inventory before dependent promotion.
 - Serialize writers to the same moving alias. Reject conflicting version tags and unverified or backward alias changes. Verify promoted digests and document the registry protections needed against other writers.
 - If a registry mutates published artifacts, preserve the attested build bytes for consumer verification. For a documented reversible signing mutation, verify the registry signature first. Modify only a copy and require its reconstructed digest to match the attestation. A content-equivalent repack does not prove byte equality.

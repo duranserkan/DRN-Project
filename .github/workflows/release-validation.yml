@@ -88,14 +88,14 @@ jobs:
       coverage-attempt: ${{ needs.frontend.outputs.coverage-attempt }}
 
   sonar:
-    needs: [verify-release-tag, frontend-assets, frontend]
+    needs: [verify-release-tag, frontend-assets, playwright]
     permissions:
-      actions: read
       contents: read
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     outputs:
       coverage-id: ${{ steps.scan.outputs.coverage-id }}
+      coverage-attempt: ${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -106,7 +106,8 @@ jobs:
         uses: $/.github/actions/dotnet-sonar-scan
         with:
           artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
-          coverage-attempt: ${{ needs.frontend.outputs.coverage-attempt }}
+          coverage-id: ${{ needs.playwright.outputs.coverage-id }}
+          coverage-attempt: ${{ needs.playwright.outputs.coverage-attempt }}
           solution-file: DRN.slnx
           version: ${{ needs.verify-release-tag.outputs.version }}
           sonar-token: ${{ secrets.SONAR_TOKEN }}
@@ -167,8 +168,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: $/.github/actions/setup-sdk-and-tools
-      - name: Check Docker publication and alias policy offline
-        run: bash .github/actions/docker-promote/release-policy.tests.sh
       - name: Require the CodeQL package artifact
         env:
           PACKAGES_ID: ${{ needs.codeql-pack.outputs.packages-id }}
@@ -178,14 +177,13 @@ jobs:
           artifact-ids: ${{ needs.codeql-pack.outputs.packages-id }}
           merge-multiple: true
           path: ${{ runner.temp }}/release-feed
-      - name: Check package archives, registry reads and recovery policy offline
+      - name: Check package archives and publication against an offline registry
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ needs.verify-release-tag.outputs.version }}
         run: |
           & ./.github/actions/publish-release/NuGetArchive.Tests.ps1
           & ./.github/actions/publish-release/NuGetRegistry.Tests.ps1
-          & ./.github/actions/publish-release/NuGetPolicy.Tests.ps1
       - name: Compile direct and transitive Hosting package consumers
         shell: bash
         env:
@@ -223,7 +221,11 @@ jobs:
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
           jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS" > /dev/null
           jq -e '.playwright.outputs["coverage-id"] as $id |
-            ($id | test("^[1-9][0-9]*$")) and $id == .sonar.outputs["coverage-id"]' <<< "$JOBS" > /dev/null || {
-            echo "::error::Sonar and Playwright coverage differ. Re-run all jobs together."
+            .playwright.outputs["coverage-attempt"] as $attempt |
+            ($id | test("^[1-9][0-9]*\\z")) and $id == .sonar.outputs["coverage-id"] and
+            ($attempt | test("^[1-9][0-9]*\\z")) and
+            $attempt == .frontend.outputs["coverage-attempt"] and
+            $attempt == .sonar.outputs["coverage-attempt"]' <<< "$JOBS" > /dev/null || {
+            echo "::error::Vitest, Playwright and Sonar coverage must match. Re-run all jobs together."
             exit 1
           }

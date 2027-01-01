@@ -1,23 +1,28 @@
-name: Nuget Push
-description: Push only files missing from the signed release inventory's target registry.
+name: NuGet Push
+description: "Publish the missing package, symbols or both for one verified module."
 inputs:
-  pending:
-    description: Ordered JSON array of missing package and symbol files.
+  module:
+    description: "Framework module selected by the release plan."
     required: true
   version:
-    description: Package version extracted from the release tag.
+    description: "Package version extracted from the release tag."
+    required: true
+  pending:
+    description: "JSON array of missing files for this module only."
     required: true
   nuget-api-key:
-    description: Pre-authenticated short-lived API key from a parent NuGet login step.
+    description: "Short-lived key from the release login."
     required: true
 runs:
   using: "composite"
   steps:
-    - name: Check the pending set against the inventory and publish in dependency order
+    - name: Verify the package pair and publish missing files
       shell: pwsh
       env:
+        RELEASE_MODULE: ${{ inputs.module }}
         RELEASE_VERSION: ${{ inputs.version }}
         PENDING: ${{ inputs.pending }}
         NUGET_API_KEY: ${{ inputs.nuget-api-key }}
       run: |
-        & "$env:GITHUB_WORKSPACE/.github/actions/publish-release/Reconcile-NuGet.ps1" -Mode Push
+        . "$env:GITHUB_WORKSPACE/.github/actions/publish-release/Reconcile-NuGet.ps1"
+        Publish-NuGetModule -Module $env:RELEASE_MODULE -PendingJson $env:PENDING -ApiKey $nugetApiKey

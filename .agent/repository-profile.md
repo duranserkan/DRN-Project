@@ -86,8 +86,9 @@ Sample/Nexus require unique confirmed email (phone opt-in). `AddDrnEntityFramewo
 - API errors: Sample/Nexus set `/Api` for unmatched API routes. Sample enables `DrnApiErrorOptions.HandleHtmxRequests`. Preserve browser account isolation and separate `requestId`/`clientErrorId`.
 - Git: GitFlow (`develop` squash merge, `master` merge commit). Tags: `release/v*.*.*` or `release/v*.*.*-previewNNN`.
 - Security: require CSP nonces, CSRF, input validation, SHA-pinned third-party Actions (with version comments and tag alignment), and digest-pinned container bases. Align SDK/runtime distros and `DOTNET_RUNTIME_VERSION` with `RuntimeFrameworkVersion`.
-- CI (`overview-github-actions`): [Dependency policy](../CONTRIBUTING.md#dependency-licenses). Secretless PRs use trusted `base.sha` at root, PR source in `src` and timeouts. Require `pr-gatekeeper` and CodeQL on `develop`/`master`. CODEOWNERS protects itself, workflows, actions and policy. Releases require live tag commit == protected HEAD, CodeQL packages by artifact ID, consumer checks, provenance, NuGet, frontend and Docker SBOM attestations, digest scans, immutable promotion and staging cleanup. [Recovery](../docs/verify-published-nuget-packages.md) requires signed inventory and NuGet.org signature checks before stripping `.signature.p7s`.
-- CodeRabbit loads `AGENTS.md` and DiSCOS via `knowledge_base.code_guidelines.filePatterns`.
+- CI (`overview-github-actions`) requires [dependency checks](../CONTRIBUTING.md#dependency-licenses), `pr-gatekeeper` and CodeQL on `develop`/`master`. Secretless PRs use trusted `base.sha` at root, PR source in `src` and timeouts. CODEOWNERS protects itself, workflows, actions and policy.
+- Releases require live tag commit == protected HEAD, CodeQL packages by ID, consumer checks, provenance, NuGet, frontend and Docker SBOM attestations, digest scans, immutable promotion and cleanup. Follow [signed recovery](../docs/verify-published-nuget-packages.md#recover-a-partial-publication).
+- CodeRabbit applies `AGENTS.md` and DiSCOS repository-wide.
 - Workflow artifacts (`.agent/temp/`): `/clarify` -> `CLARIFY-*`, `/answer` -> reviewed CLARIFY or approved `clarified` -> `DEVELOP-*`, `/develop` -> `WALKTHROUGH-*`, linked from system plans.
 
 ## Frontend Test Scope

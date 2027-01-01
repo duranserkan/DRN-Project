@@ -13,6 +13,9 @@ inputs:
   version:
     description: "Release version extracted from the release tag."
     required: true
+  validate-only:
+    description: "On recovery validate the image context without generating build labels or annotations."
+    default: "false"
 outputs:
   labels:
     description: "Docker image labels derived from the release version and GitHub context."
@@ -24,7 +27,6 @@ runs:
   using: "composite"
   steps:
     - name: Validate Docker release metadata context
-      id: validate
       shell: bash
       env:
         DOCKER_REGISTRY: ${{ inputs.registry }}
@@ -65,6 +67,7 @@ runs:
         fi
 
     - name: Extract Docker release metadata
+      if: inputs.validate-only != 'true'
       id: meta
       uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
       env:

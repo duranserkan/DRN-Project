@@ -17,10 +17,11 @@ function Get-PendingPackages([Collections.IDictionary]$Expected, [bool]$Recovery
     }
 }
 
-function Get-UploadOrder([Collections.IDictionary]$Expected, $Pending) {
-    if ($Pending -isnot [array] -or !$Pending.Count) { throw 'Expected pending release files' }
-    $ordered = @($Expected.Keys | Where-Object { $Pending -ccontains $_ })
-    if ($ordered.Count -ne $Pending.Count) { throw 'Unknown or repeated pending release file' }
+function Get-UploadOrder([Collections.IDictionary]$Expected, [string]$PendingJson) {
+    $pending = ConvertFrom-Json -InputObject $PendingJson -NoEnumerate
+    if ($pending -isnot [array] -or !$pending.Count) { throw 'Expected pending release files' }
+    $ordered = @($Expected.Keys | Where-Object { $pending -ccontains $_ })
+    if ($ordered.Count -ne $pending.Count) { throw 'Unknown or repeated pending release file' }
     return $ordered
 }
 

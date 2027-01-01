@@ -35,6 +35,7 @@
 *.csproj @duranserkan
 *.props @duranserkan
 *.targets @duranserkan
+*.rsp @duranserkan
 *.slnx @duranserkan
 packages.lock.json @duranserkan
 package.json @duranserkan
@@ -48,4 +49,10 @@ NuGet.Config @duranserkan
 .node-version @duranserkan
 Dockerfile @duranserkan
 /.dockerignore @duranserkan
+Dockerfile.dockerignore @duranserkan
+compose.yml @duranserkan
+compose.yaml @duranserkan
+compose.override.yml @duranserkan
+compose.override.yaml @duranserkan
 docker-compose*.yml @duranserkan
+docker-compose*.yaml @duranserkan

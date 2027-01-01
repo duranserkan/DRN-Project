@@ -11,7 +11,7 @@ Not every version includes changes, features or bug fixes. This project can incr
 
 ### New Features
 
-- Use `RazorPageForm` to select a rendered form, read its ASP.NET Core antiforgery token and post URL-encoded fields through the same HTTP client. Closing tags inside HTML comments do not end the form.
+- Use `RazorPageForm` to select a rendered form, read its ASP.NET Core antiforgery token and post URL-encoded fields through the same HTTP client. Markup inside quoted attributes, HTML comments and textareas cannot close a form or supply a token.
 - Use `IdentityManagerSubstitutes` to create ASP.NET Core Identity user and sign-in manager substitutes for unit tests. Supply a store or user options directly, or use `CreateUserManagerFromServices<TUser>(scope.ServiceProvider)` for registered token providers.
 - Create client-side request cookies with `IdentityTicket.CookieHeader`. It preserves the DRN session start and uses the configured cookie manager for prefixes and chunks.
 - Use `IdentityMailWorker.StopAndDrainAsync` after the last mail request to close the Identity queue and wait for the worker without stopping the host. Timed-out senders can outlive the worker.

@@ -10,8 +10,9 @@ Select only the sections that match the repository and task. Use the profile's f
 
 ## Keep browser checks in sync
 
-Trace changed contracts to their rendered consumers. Before editing, identify one test owner for each failure. Check existing server, unit, fixture and hosted cases. Extend the owner and remove duplicates after transferring unique assertions.
+Trace changed contracts to their rendered consumers. Apply [consolidation](../skills/test-unit/SKILL.md#consolidation) across server, unit, fixture and hosted cases. Extend the existing journey without replaying the server test matrix.
 
+- For each affected [complex application flow](../skills/test-integration/SKILL.md#complex-application-flows), identify the hosted browser or app integration test and the assertion that proves completion. Add missing coverage during implementation and flag gaps during review.
 - Change the relevant assertions with the UI, or point to existing assertions that still prove the outcome. Check names, descriptions, focus and destinations after interaction. Avoid freezing unrelated wording or generated IDs.
 - Use [server integration tests](../skills/test-integration/SKILL.md#server-rendered-pages) for routes, authorization, forms and response contracts. Reconcile selectors, areas, aliases and environment differences against live endpoints. Document alternate render paths for blocked or handler-only pages.
 - Use unit tests for pure decisions, isolated browser fixtures for controlled conditions and hosted browsers for interactions and critical journeys. Cover affected shared shells, keyboard, touch, reflow, focus, history, partial swaps and recovery. Keep only the server observations needed to establish the journey. A redirect or denial cannot prove a successful protected render.

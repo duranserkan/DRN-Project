@@ -990,7 +990,7 @@ using var response = await RazorPageForm.PostAsync(client, path, fields, token, 
 response.StatusCode.Should().Be(HttpStatusCode.SeeOther);
 ```
 
-`ReadForm` requires one form with the exact marker in its body. `Attributes` and `Body` contain raw markup. Keep them, tokens and credential-bearing URLs out of diagnostics. These helpers target standard server-rendered Razor markup. Use browser tests for JavaScript, focus and live DOM changes.
+`ReadForm` requires one form with the exact marker in its body. Markup inside quoted attributes, comments and textareas does not define forms or token inputs. `Attributes` and `Body` contain raw markup. Keep them, tokens and credential-bearing URLs out of diagnostics. These helpers target standard server-rendered Razor markup. Use browser tests for JavaScript, focus and live DOM changes.
 
 Omit the token from `PostAsync` to GET the same path and use its first hidden `__RequestVerificationToken`. Supply a token explicitly for a different handler, a specific form or a rejection test. The helper replaces any token field in the URL-encoded submission and leaves the input collection untouched. Both requests must use the client's origin. For multipart requests, call `GetAntiforgeryTokenAsync` separately and include the token in your own content. Its optional `configureHeaders` callback applies to that GET only.
 

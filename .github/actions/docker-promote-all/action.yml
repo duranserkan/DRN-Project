@@ -2,7 +2,7 @@ name: Docker Promote All
 description: "Check both Docker Hub repositories, then promote scanned digests using the staging job's Buildx session and login."
 inputs:
   phase:
-    description: "Use preflight before package publication and promote after all package pushes succeed."
+    description: "Use preflight before package publication and promote only after NuGet confirmation."
     required: true
   registry:
     description: "Docker Hub registry host (docker.io)."
@@ -49,6 +49,7 @@ runs:
         version: ${{ inputs.version }}
         image-digest: ${{ inputs.nexus-image-digest }}
 
+    # Both immutable versions must succeed before either moving alias advances.
     - name: Publish exact Sample version
       if: inputs.phase == 'promote'
       uses: $/.github/actions/docker-promote

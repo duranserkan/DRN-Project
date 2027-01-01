@@ -73,6 +73,15 @@ jobs:
           working-directory: src
           solution-file: ${{ env.SOLUTION_FILE }}
 
+      # Test the candidate only after the trusted base actions have finished.
+      - name: Check proposed dependency and publication policies offline
+        working-directory: src/.github/actions
+        shell: bash
+        run: |
+          jq -L scan-nuget-vulnerabilities --run-tests scan-nuget-vulnerabilities/report.test
+          bash docker-promote/release-policy.tests.sh
+          pwsh -NoProfile -NonInteractive -File publish-release/NuGetPolicy.Tests.ps1
+
   codeql:
     permissions:
       # Read workflow metadata required by CodeQL analysis.

@@ -1,7 +1,7 @@
 ---
 name: basic-code-review
 description: Use when reviewing code changes, pull requests, staged diffs, or self-reviewing work for security, correctness, clarity, simplicity, performance, breaking changes, and missing verification.
-last-updated: 2026-12-28
+last-updated: 2027-01-01
 difficulty: intermediate
 ---
 
@@ -83,14 +83,15 @@ Apply the [tradeoff guidance](../basic-agentic-development/SKILL.md#evaluating-t
 |-------------|-----------------|
 | Security or authorization change | Focused regression test or explicit security review evidence |
 | Public API behavior | Contract/API test or documented compatibility reasoning |
-| Business rule | Unit or component test for the rule |
+| Business rule | Unit or component test |
+| [Complex app flow](../test-integration/SKILL.md#complex-application-flows) | Hosted browser or app integration test proving the outcome |
 | Persistence/query behavior | Integration or database-backed test where mocks would hide risk |
-| Bug fix | Regression test proving the old failure mode is covered |
+| Bug fix | Regression test for the original failure |
 | Documentation-only change | Link/path validation, drift scan, or targeted review |
 
-Respect repository rules about running builds and tests. If execution is not allowed, report verification as not run instead of implying pass/fail.
+Check [consolidation](../test-unit/SKILL.md#consolidation) for duplicates and lost cases. Report forbidden builds and tests as `not run per repo rule`.
 
-Trace boundary-case inputs through constructors, implicit conversions, and property setters before evaluating assertions. Verify dependency constraints against source or version-matched documentation. Use valid configuration for downstream behavior tests. If rejection is intended, assert it at the rejecting boundary. Never bypass validation to create an impossible runtime state. Distinguish fixture validity from unexecuted behavioral assertions.
+Trace inputs through constructors, implicit conversions and setters before evaluating assertions. Verify dependency constraints against source or version-matched docs. Use valid setup for downstream tests. Assert rejection at the rejecting boundary. Never bypass validation to create impossible states. Distinguish valid fixtures from verified behavior.
 
 ## Breaking Change Detection
 

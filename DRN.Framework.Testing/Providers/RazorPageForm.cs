@@ -95,12 +95,17 @@ public sealed partial class RazorPageForm
         return target;
     }
 
-    // Consume comments before looking for tags so examples inside them cannot supply a form or token.
-    // The atomic group prevents backtracking into a comment and treating its </form> as the closing tag.
-    [GeneratedRegex("""<!--.*?-->|<form(?<attributes>(?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?)>(?<body>(?><!--.*?-->|[^<]+|<)*?)</form\s*>""", Options, 1000)]
+    private const string AttributeText = """(?:[^>"']|"[^"]*"|'[^']*')*""";
+    private const string OptionalAttributes = @"(?:\s" + AttributeText + ")?";
+
+    // Match the requested tag first. Consume other start tags whole so quoted markup stays inside its attribute.
+    private const string SkippedMarkup = @"<!--.*?-->|<textarea" + OptionalAttributes + @">.*?</textarea\s*>|<[a-z][^\s<>]*\s" + AttributeText + ">";
+    private const string FormBody = @"(?<body>(?>" + SkippedMarkup + @"|[^<]+|<)*?)";
+
+    [GeneratedRegex(@"<form(?<attributes>" + OptionalAttributes + @")>" + FormBody + @"</form\s*>|" + SkippedMarkup, Options, 1000)]
     private static partial Regex FormPattern();
 
-    [GeneratedRegex("""<!--.*?-->|<input\s(?<attributes>(?:[^>"']|"[^"]*"|'[^']*')*)>""", Options, 1000)]
+    [GeneratedRegex(@"<input\s(?<attributes>" + AttributeText + @")>|" + SkippedMarkup, Options, 1000)]
     private static partial Regex InputPattern();
 
     [GeneratedRegex("""(?<key>[^\s=/>]+)\s*=\s*(?:"(?<content>[^"]*)"|'(?<content>[^']*)'|(?<content>[^\s>]+))""", Options, 1000)]

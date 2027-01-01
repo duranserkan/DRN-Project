@@ -42,7 +42,7 @@ outputs:
 runs:
   using: "composite"
   steps:
-    - name: Extract Docker metadata for image labels
+    - name: Validate Docker image inputs and generate metadata for new builds
       id: metadata
       uses: $/.github/actions/docker-release-metadata
       with:
@@ -50,6 +50,7 @@ runs:
         image-repository-prefix: ${{ inputs.image-repository-prefix }}
         image-repository-name: ${{ inputs.image-repository-name }}
         version: ${{ inputs.version }}
+        validate-only: ${{ inputs.original-digest != '' }}
     - name: Build and stage Docker image
       if: inputs.original-digest == ''
       id: container-build-digest

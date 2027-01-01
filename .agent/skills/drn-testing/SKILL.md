@@ -7,7 +7,7 @@ difficulty: intermediate
 
 # DRN.Framework.Testing
 
-Duran's Testing Technique (DTT) favors honest feedback with the least necessary test machinery. Use the installed `DRN.Framework.Testing` package README for provider APIs and project setup. [Locate the package](../overview-drn-framework/SKILL.md#documentation-and-source-references)
+Duran's Testing Technique (DTT) favors simple, honest tests. See the [installed package](../overview-drn-framework/SKILL.md#documentation-and-source-references) README for setup and APIs.
 
 ## DTT Principles And Test Selection
 
@@ -24,9 +24,10 @@ Duran's Testing Technique (DTT) favors honest feedback with the least necessary 
 | Pure utility, domain invariant, deterministic logic | Unit | Use `[DataInlineUnit]` when data or generation helps |
 | Attribute DI registration or isolated service wiring | Unit | `DrnTestContextUnit` validates wiring without Docker |
 | Roslyn analyzer or generator rule | Analyzer (when present) | Dedicated compiler regression tests |
-| Repository, EF mapping, query, transaction, concurrency | Integration DB | Real PostgreSQL is the useful signal |
+| Repository, EF mapping, query, transaction, concurrency | DB integration | Real PostgreSQL |
 | Controller, endpoint, auth, middleware, serialization | API integration | Full pipeline via `ApplicationContext` |
-| [Razor Pages](../test-integration/SKILL.md#server-rendered-pages) | xUnit integration | Use `ApplicationContext` and `RazorPageForm` for form selection, antiforgery and POSTs |
+| [Razor Pages](../test-integration/SKILL.md#server-rendered-pages) | xUnit via `ApplicationContext` | `RazorPageForm` for form selection, antiforgery and POSTs |
+| [Complex app flows](../test-integration/SKILL.md#complex-application-flows) | Hosted Playwright or xUnit integration | Linked requests via `ApplicationContext` |
 | External HTTP client behavior | Integration/API | Use `FlurlHttpTest` against outbound URL patterns |
 | Throughput, allocation, latency, load | Performance | BenchmarkDotNet or K6 only with explicit request |
 
@@ -106,7 +107,7 @@ For hosted tests, `CreateClientAsync<TProgram>()` binds the default database. Fo
 ## Consolidation, Coverage, And Edge Cases
 
 - Test [identifier traceability](../../../AGENTS.md#identifier-traceability) beside redacted personal data and credentials. Check both the event and scope for verified IDs and their absence on ambiguous or unknown accounts.
-- Prefer one readable test exercising a coherent flow over duplicate tests with identical setup. Parameterize identical bodies with multiple data rows, and keep structurally distinct behaviors separate.
+- [Consolidate across suites](../test-unit/SKILL.md#consolidation). Share a host for compatible read-only checks. Isolate mutations that could affect other cases.
 - Apply [Modified Condition/Decision Coverage (MC/DC)](../test-unit/SKILL.md#composed-decisions) for authorization, tenant isolation, soft-delete, repository filters, validation chains, and feature gates.
 - For temporal ID filters, cover inclusive/exclusive edges, equal/distinct endpoints, reversed ranges, and ordering transitions in unit tests, and verify provider translation in DB integration tests.
 - For Razor rendering helpers, cover `_ViewStart`, layouts, standalone pages, and scope disposal on success and failure.

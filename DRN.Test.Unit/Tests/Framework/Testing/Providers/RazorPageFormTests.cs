@@ -26,6 +26,46 @@ public class RazorPageFormTests
         ambiguous.Should().Throw<InvalidOperationException>();
     }
 
+    [Fact]
+    public void Quoted_Markup_Should_Not_Hide_Tokens_Or_Merge_Forms()
+    {
+        const string html = """
+            <form>
+                <span title="Use a <textarea>"></span>
+                <input type="hidden" name="__RequestVerificationToken" value="first">
+            </form>
+            <form id="edit">
+                <button>Save</button>
+                <span data-example='<input type="hidden" name="__RequestVerificationToken" value="example">'></span>
+                <textarea name="Notes"></textarea>
+                <input type="hidden" name="__RequestVerificationToken" value="second">
+            </form>
+            """;
+        RazorPageForm.ReadAntiforgeryToken(html).Should().Be("first");
+        var form = RazorPageForm.ReadForm(html, "Save");
+        form.Attributes.Should().Contain("id=\"edit\"");
+        RazorPageForm.ReadAntiforgeryToken(form.Body).Should().Be("second");
+    }
+
+    [Fact]
+    public void Textarea_Content_Should_Not_Merge_Forms_Or_Supply_A_Token()
+    {
+        const string html = """
+            <form>
+                <input type="hidden" name="__RequestVerificationToken" value="first">
+                <textarea name="Notes"><!-- literal text</textarea>
+            </form>
+            <!-- between forms -->
+            <form>
+                <button>Save</button>
+                <textarea><input type="hidden" name="__RequestVerificationToken" value="example"></textarea>
+                <input type="hidden" name="__RequestVerificationToken" value="second">
+            </form>
+            """;
+        var form = RazorPageForm.ReadForm(html, "Save");
+        RazorPageForm.ReadAntiforgeryToken(form.Body).Should().Be("second");
+    }
+
     [Theory]
     [DataInlineUnit("""<input name="__RequestVerificationToken" type="hidden"><input value="unrelated">""")]
     [DataInlineUnit("""<input name="__RequestVerificationToken" type="hidden" value="&#32;">""")]

@@ -1,7 +1,7 @@
 ---
 name: basic-security-checklist
 description: Use when adding or reviewing endpoints, input handling, auth, authorization, CSP, CSRF, secrets, dependencies, security headers, infrastructure, or deployment changes.
-last-updated: 2026-12-13
+last-updated: 2027-01-01
 difficulty: intermediate
 ---
 
@@ -61,6 +61,7 @@ Validate required fields, types, lengths, and allowed values at the server bound
 - Use orchestrator secret stores or mounted secrets where available.
 - If secrets are injected via environment variables, never commit, echo, or log them.
 - Use the repository's configuration abstraction and secret store.
+- For [composite actions](../overview-github-actions/SKILL.md#composite-actions), trace credentials from shared login to each named target. Check that skipped targets and validation processes never receive publishing keys.
 - Rotate secrets on suspected compromise.
 - Keep sample values fake and clearly marked.
 
