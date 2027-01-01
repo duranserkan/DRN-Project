@@ -59,7 +59,9 @@ export default class HostedReporter implements Reporter {
     }
 
     onTestEnd(test: TestCase, result: TestResult) {
-        const completed = test.expectedStatus === 'passed' && result.status === 'passed' && result.retry === 0;
+        // A manual retry must neither erase the first failure nor count as another selected test.
+        if (result.retry > 0) return;
+        const completed = test.expectedStatus === 'passed' && result.status === 'passed';
         if (completed) {
             this.passed++;
             const label = this.labels.get(test.id);

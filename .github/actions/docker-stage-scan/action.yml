@@ -10,6 +10,12 @@ inputs:
   original-digest:
     description: "On recovery verify and scan this exact attested index without rebuilding."
     default: ""
+  private-username:
+    description: "Private registry account for staging and digest verification."
+    default: ""
+  private-token:
+    description: "Private registry token for staging and digest verification."
+    default: ""
   platforms:
     description: "Comma-separated Docker platforms to stage and scan."
     required: false
@@ -40,6 +46,17 @@ runs:
         target: ${{ inputs.target }}
         version: ${{ inputs.version }}
         validate-only: ${{ inputs.original-digest != '' }}
+    - name: Configure private registry access for staging and readback
+      if: steps.metadata.outputs.provider == 'private-oci'
+      shell: bash
+      env:
+        USERNAME: ${{ inputs.private-username }}
+        TOKEN: ${{ inputs.private-token }}
+      run: |
+        set -euo pipefail
+        source "$GITHUB_ACTION_PATH/../docker-promote/release-policy.sh"
+        load_registry
+        write_private_login
     - name: Build and stage Docker image
       if: inputs.original-digest == '' && steps.metadata.outputs.provider == 'docker-hub'
       id: container-build-digest
@@ -75,12 +92,12 @@ runs:
         umask 077
         source "$GITHUB_ACTION_PATH/../docker-promote/release-policy.sh"
         select_image "$TARGET"
-        export DOCKER_CONFIG="$RUNNER_TEMP/image-release"
-        [[ "$IMAGE_PROVIDER" == private-oci && -s "$DOCKER_CONFIG/config.json" ]] || fail "Missing private builder"
+        use_private_builder
+        [[ -s "$DOCKER_CONFIG/config.json" ]] || fail "Missing private registry access"
         image="$DOCKER_REGISTRY/$IMAGE_REPOSITORY_PREFIX/$IMAGE_REPOSITORY_NAME"
         generator="$(jq -r '.generator + "@sha256:" + .generatorSha256' "$IMAGE_SETTINGS")"
         metadata="$DOCKER_CONFIG/$TARGET.build.json"
-        docker buildx build --platform linux/amd64,linux/arm64 --file "./$IMAGE_PROJECT/Dockerfile" \
+        docker buildx build --builder "$BUILDX_BUILDER" --platform linux/amd64,linux/arm64 --file "./$IMAGE_PROJECT/Dockerfile" \
           --build-arg "APP_VERSION=$RELEASE_VERSION" --label "org.opencontainers.image.version=$RELEASE_VERSION" \
           --annotation "index,manifest:org.opencontainers.image.version=$RELEASE_VERSION" \
           --attest type=provenance,mode=max --attest "type=sbom,generator=$DOCKER_REGISTRY/$generator" \
@@ -104,7 +121,7 @@ runs:
         source "$GITHUB_ACTION_PATH/../docker-promote/release-policy.sh"
         select_image "$TARGET"
         [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "Invalid staged image digest"
-        if [[ "$IMAGE_PROVIDER" == private-oci ]]; then export DOCKER_CONFIG="$RUNNER_TEMP/image-release"; fi
+        if [[ "$IMAGE_PROVIDER" == private-oci ]]; then use_private_builder; fi
 
         staged_image="${DOCKER_REGISTRY}/${IMAGE_REPOSITORY_PREFIX}/${IMAGE_REPOSITORY_NAME}:staged-${RELEASE_VERSION}-run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
         if [[ "$RECOVERY" == true ]]; then
@@ -166,7 +183,7 @@ runs:
         select_image "$TARGET"
         immutable_image="$DOCKER_REGISTRY/$IMAGE_REPOSITORY_PREFIX/$IMAGE_REPOSITORY_NAME@$IMAGE_DIGEST"
         if [[ "$IMAGE_PROVIDER" == private-oci ]]; then
-          export DOCKER_CONFIG="$RUNNER_TEMP/image-release"
+          use_private_builder
           cd "$DOCKER_CONFIG"
           prefix="$TARGET"
         else
@@ -211,19 +228,20 @@ runs:
         set -euo pipefail
         source "$GITHUB_ACTION_PATH/../docker-promote/release-policy.sh"
         select_image "$TARGET"
-        export DOCKER_CONFIG="$RUNNER_TEMP/image-release"
+        # The scanner has its own pull-only access. Remove the publisher login first.
+        rm -- "$RUNNER_TEMP/image-release/config.json"
+        unset BUILDX_CONFIG BUILDX_BUILDER
         image="$DOCKER_REGISTRY/$IMAGE_REPOSITORY_PREFIX/$IMAGE_REPOSITORY_NAME"
         failed=false
         for arch in amd64 arm64; do
+          DOCKER_CONFIG="$(mktemp -d "$RUNNER_TEMP/image-release/scanner.XXXXXXXX")"
+          export DOCKER_CONFIG
           digest="$AMD64"
           if [[ "$arch" == arm64 ]]; then digest="$ARM64"; fi
-          report="$DOCKER_CONFIG/$TARGET.$arch.sarif"
+          report="$RUNNER_TEMP/image-release/$TARGET.$arch.sarif"
           if ! private_evidence scan --image "$image@$digest" --platform "linux/$arch" \
             --severities critical,high,medium,low --sarif "$report" | valid_private_receipt scan "$digest" ||
-            ! jq -se 'length == 1 and (.[0] | .version == "2.1.0" and
-              (.runs | type == "array" and length > 0 and
-                all(.[]; .results == [] and (.tool.driver.name | type == "string" and length > 0))))' \
-              "$report" >/dev/null 2>&1; then
+            [[ ! -f "$report" || -L "$report" ]] || ! valid_private_sarif < "$report"; then
             echo "::error::Missing private scan evidence or findings on linux/$arch"
             failed=true
           fi

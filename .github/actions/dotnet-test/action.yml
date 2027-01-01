@@ -12,24 +12,19 @@ inputs:
   coverage:
     description: "Collect one XML coverage report per suite for analysis."
     default: "false"
-outputs:
-  reports:
-    description: "Expected coverage reports."
-    value: ${{ steps.settings.outputs.reports }}
+  suites:
+    description: "Ordered suite inventory validated before the build."
+    required: true
 runs:
   using: "composite"
   steps:
-    - id: settings
-      uses: ./.github/actions/ci-settings
-      with:
-        source: ${{ inputs.working-directory }}
     - name: Run required suites in order
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
         TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
         TEST_VERBOSITY: ${{ inputs.verbosity }}
-        SUITES: ${{ steps.settings.outputs.suites }}
+        SUITES: ${{ inputs.suites }}
         COVERAGE: ${{ inputs.coverage }}
       run: |
         set -euo pipefail

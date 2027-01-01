@@ -28,6 +28,9 @@ function curl {
         throw 'Unexpected registry URL or download destination'
     }
     if ($registryStatus -eq 'timeout') { throw 'Registry timeout' }
+    if ($source -ceq $symbols -and $symbolState -eq 'redirect' -and $args[-1] -cne $symbolCdn) {
+        return "302 $symbolCdn"
+    }
     if ($registryStatus -ne '200') { return $registryStatus }
     if ($source -ceq $symbols -and $symbolState -eq 'missing') { return '404' }
     [IO.File]::Copy($source, $destination, $true)
@@ -156,7 +159,13 @@ try {
         $registryStatus = '302 https://unexpected.example.test/packages'
         Assert-RegistryFailure 'Unauthorized NuGet.org redirect'
 
+        $symbolCdn = 'https://globalcdn.nuget.org/symbol-packages/exampleapp.core.1.2.3.snupkg'
+        $downloads[$symbolCdn] = $symbols
+        $symbolState = 'redirect'
+        $registryStatus = "302 $symbolCdn"
+        Assert-RegistryFailure 'Too many NuGet.org redirects' { Get-PublishedHash $symbolName }
         $registryStatus = '200'
+        if ((Get-PublishedHash $symbolName) -cne $symbolHash) { throw 'Redirected symbol bytes changed' }
         $symbolState = 'published'
         $certificatesFixture = @()
         if ((Get-PublishedHash $symbolName) -cne $symbolHash) { throw 'Symbol bytes changed' }

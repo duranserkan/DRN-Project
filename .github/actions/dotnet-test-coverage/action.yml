@@ -5,19 +5,25 @@ inputs:
     description: "Repository directory containing the test projects and .NET tool manifest."
     required: false
     default: "."
+  suites:
+    description: "Ordered suite inventory validated before the build."
+    required: true
+  reports:
+    description: "Coverage reports registered with Sonar for those suites."
+    required: true
 runs:
   using: "composite"
   steps:
-    - id: suites
-      uses: ./.github/actions/dotnet-test
+    - uses: ./.github/actions/dotnet-test
       with:
         working-directory: ${{ inputs.working-directory }}
+        suites: ${{ inputs.suites }}
         coverage: "true"
     - name: Require line coverage from every backend suite
       shell: pwsh
       working-directory: ${{ inputs.working-directory }}
       env:
-        REPORTS: ${{ steps.suites.outputs.reports }}
+        REPORTS: ${{ inputs.reports }}
       run: |
         $lineCoverage = @'
         (/results//module//range[

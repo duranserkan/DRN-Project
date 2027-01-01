@@ -106,6 +106,9 @@ runs:
         if [[ "$IMAGE_PROVIDER" == private-oci ]]; then
           private_evidence capabilities | valid_private_capabilities ||
             fail "Private egress, scan, attestation, immutability or retention policy unavailable"
+          use_private_builder
+          docker buildx inspect --bootstrap "$BUILDX_BUILDER" 2>/dev/null | valid_private_builder "$BUILDX_BUILDER" ||
+            fail "The approved builder must support linux/amd64 and linux/arm64"
         elif [[ "$PRIVATE_REPOSITORY" != false || -e "$RUNNER_TEMP/image-release" ]]; then
           fail "Private repositories and private settings cannot use a public image provider"
         fi
@@ -154,30 +157,13 @@ runs:
         registry: docker.io
         username: ${{ inputs.username }}
         password: ${{ inputs.password }}
-    - name: Configure only the approved private registry on the isolated builder
-      if: steps.policy.outputs.provider == 'private-oci'
-      shell: bash
-      env:
-        USERNAME: ${{ inputs.username }}
-        TOKEN: ${{ inputs.password }}
-      run: |
-        set -euo pipefail
-        umask 077
-        source "$GITHUB_ACTION_PATH/../docker-promote/release-policy.sh"
-        load_registry
-        [[ "$IMAGE_PROVIDER" == private-oci && "$USERNAME" != *:* && -n "$USERNAME" && -n "$TOKEN" ]] ||
-          fail "Missing private registry credentials"
-        # No discovery or redirect. Only the build and registry operations opt into this client config.
-        jq -cn --arg host "$DOCKER_REGISTRY" '{auths:{($host):{auth:((env.USERNAME + ":" + env.TOKEN) | @base64)}}}' \
-          > "$RUNNER_TEMP/image-release/config.json"
-        unset USERNAME TOKEN
-        DOCKER_CONFIG="$RUNNER_TEMP/image-release" docker buildx inspect >/dev/null 2>&1 ||
-          fail "Missing approved private builder"
     - name: Stage and scan Sample Docker image
       id: sample
       uses: $/.github/actions/docker-stage-scan
       with:
         target: sample
+        private-username: ${{ steps.policy.outputs.provider == 'private-oci' && inputs.username || '' }}
+        private-token: ${{ steps.policy.outputs.provider == 'private-oci' && inputs.password || '' }}
         original-digest: ${{ inputs.original-sample }}
         version: ${{ inputs.version }}
         platforms: ${{ inputs.platforms }}
@@ -186,6 +172,19 @@ runs:
       uses: $/.github/actions/docker-stage-scan
       with:
         target: nexus
+        private-username: ${{ steps.policy.outputs.provider == 'private-oci' && inputs.username || '' }}
+        private-token: ${{ steps.policy.outputs.provider == 'private-oci' && inputs.password || '' }}
         original-digest: ${{ inputs.original-nexus }}
         version: ${{ inputs.version }}
         platforms: ${{ inputs.platforms }}
+    - name: Restore private registry access for attestation and promotion after both scans
+      if: steps.policy.outputs.provider == 'private-oci'
+      shell: bash
+      env:
+        USERNAME: ${{ inputs.username }}
+        TOKEN: ${{ inputs.password }}
+      run: |
+        set -euo pipefail
+        source "$GITHUB_ACTION_PATH/../docker-promote/release-policy.sh"
+        load_registry
+        write_private_login

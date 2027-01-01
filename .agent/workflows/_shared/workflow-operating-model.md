@@ -19,7 +19,7 @@ description: Shared operating model for agent workflows
 
 ## Startup Gate
 
-Read [AGENTS.md](../../../AGENTS.md), [DiSCOS](../../rules/DiSCOS.md), the [profile](../../repository-profile.md), route and needed skills once unless changed.
+Read [AGENTS.md](../../../AGENTS.md), the route and needed skills. Read [DiSCOS](../../rules/DiSCOS.md) and the [profile](../../repository-profile.md) when present. Read each once unless it changes.
 
 Keep common gates and the [Evidence Contract](#evidence-contract). Read applicable route, stage and skill sections. Expand if uncertain. Honor required full reads. Stop on unverifiable gates, including missing or stale mandatory checks.
 

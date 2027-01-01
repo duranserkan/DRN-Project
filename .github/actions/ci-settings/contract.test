@@ -3,6 +3,10 @@ include "contract"; valid_settings
 {"solution":"ExampleApp.slnx","frontend":"src/Web","artifact":"web","browserHost":"tests/Web/Web.csproj","suites":[{"name":"unit","project":"tests/Unit.csproj"},{"name":"browser","project":"tests/Web/Web.csproj"}],"stable":"main","preview":"next"}
 true
 
+include "contract"; [required_paths]
+{"solution":"App.slnx","frontend":"src/Web","browserHost":"Host.csproj","suites":[{"name":"unit","project":"Unit.csproj"},{"name":"api","project":"Api.csproj"}]}
+["App.slnx","src/Web/package.json","Host.csproj","Unit.csproj","Api.csproj"]
+
 include "contract"; valid_settings
 {}
 false

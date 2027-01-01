@@ -71,6 +71,47 @@ select_image() {
   IMAGE_PROJECT="$(jq -er --arg key "$1" '.images[$key].project' "$IMAGE_SETTINGS")"
 }
 
+use_private_builder() {
+  # Resolve the runner's Buildx store before switching Docker to release-only credentials.
+  export BUILDX_CONFIG="${BUILDX_CONFIG:-${DOCKER_CONFIG:-$HOME/.docker}/buildx}"
+  [[ "$IMAGE_PROVIDER" == private-oci && "$BUILDX_CONFIG" == /* && -d "$BUILDX_CONFIG" &&
+     "${BUILDX_BUILDER:-}" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && "$BUILDX_BUILDER" != default ]] ||
+    fail "Missing approved private Buildx state or named builder"
+  export BUILDX_BUILDER
+  export DOCKER_CONFIG="$RUNNER_TEMP/image-release"
+}
+
+valid_private_builder() {
+  local key value status='' amd64=false arm64=false
+  read -r key value || return 1
+  [[ "$key" == Name: && "$value" == "$1" ]] || return 1
+  while read -r key value; do
+    case "$key" in
+      Error:) return 1 ;;
+      Name:) status='' ;;
+      Status:) status="$value" ;;
+      Platforms:)
+        [[ "$status" == running ]] || continue
+        # Buildx marks manually selected platforms with an asterisk.
+        if [[ "$value" =~ (^|,[[:space:]]*)linux/amd64\*?(,|$) ]]; then amd64=true; fi
+        if [[ "$value" =~ (^|,[[:space:]]*)linux/arm64\*?(,|$) ]]; then arm64=true; fi
+        ;;
+    esac
+  done
+  [[ "$amd64" == true && "$arm64" == true ]]
+}
+
+write_private_login() {
+  local config="$RUNNER_TEMP/image-release/config.json"
+  [[ "$IMAGE_PROVIDER" == private-oci && "$USERNAME" != *:* && -n "$USERNAME" && -n "$TOKEN" ]] ||
+    fail "Missing private registry credentials"
+  [[ ! -e "$config" && ! -L "$config" ]] || fail "Expected a clean registry login"
+  umask 077
+  jq -cn --arg host "$DOCKER_REGISTRY" '{auths:{($host):{auth:((env.USERNAME + ":" + env.TOKEN) | @base64)}}}' \
+    > "$config"
+  unset USERNAME TOKEN
+}
+
 private_evidence() {
   local binary pin
   [[ "$IMAGE_PROVIDER" == private-oci && "$RUNNER_ENVIRONMENT" == self-hosted ]] ||
@@ -84,8 +125,19 @@ private_evidence() {
 
 valid_private_capabilities() {
   jq -se 'length == 1 and (.[0] | .egress == "isolated" and .redirects == false and
-    .scanner == "offline" and .attestations == "private" and .immutableVersions == true and
+    .scanner == "offline" and .scannerAccess == "pull-only" and
+    .attestations == "private" and .immutableVersions == true and
     .stagingRetention == "through-recovery")' >/dev/null 2>&1
+}
+
+valid_private_sarif() {
+  jq -se '
+    def successful:
+      (has("invocations") | not) or
+      (.invocations | type == "array" and length > 0 and all(.[]; .executionSuccessful == true));
+    length == 1 and (.[0] | .version == "2.1.0" and
+      (.runs | type == "array" and length > 0 and all(.[];
+        .results == [] and (.tool.driver.name | type == "string" and length > 0) and successful)))' >/dev/null 2>&1
 }
 
 # Require positive evidence from the pinned provider. Never forward its output.

@@ -93,7 +93,7 @@ test.each(['omitted', 'valid', 'missing', 'empty'])('manual hosted runs handle %
     assert.doesNotMatch(log.mock.calls.flat().join('\n'), /private@example|ENOENT/);
 });
 
-test('manual hosted failures keep only safe discovery names and the most specific public step', async () => {
+test.each([false, true])('manual hosted failures keep one safe label and step with retry=%s', async (retry) => {
     using directory = mkdtempDisposableSync(join(tmpdir(), 'hosted-summary-'));
     const summary = join(directory.path, 'summary.md');
     vi.stubEnv('GITHUB_STEP_SUMMARY', summary);
@@ -120,13 +120,18 @@ test('manual hosted failures keep only safe discovery names and the most specifi
     };
     const failure: Partial<TestResult> = {
         status: 'failed',
+        retry: 0,
         duration: 42,
         annotations: [],
         steps: [outer as TestStep],
         error,
     };
     reporter.onTestEnd(profile, failure as TestResult);
-    const result = await reporter.onEnd({ status: 'failed', startTime: new Date(), duration: 50 });
+    if (retry) {
+        const passed: Partial<TestResult> = { status: 'passed', retry: 1, duration: 8, annotations: [] };
+        reporter.onTestEnd(profile, passed as TestResult);
+    }
+    const result = await reporter.onEnd({ status: retry ? 'passed' : 'failed', startTime: new Date(), duration: 50 });
     assert.deepEqual(result, { status: 'failed' });
     const markdown = readFileSync(summary, 'utf8');
     const terminal = [...log.mock.calls, ...errors.mock.calls].flat().join('\n');

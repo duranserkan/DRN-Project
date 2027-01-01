@@ -11,3 +11,6 @@ def valid_settings:
   (.suites | type == "array" and length > 0 and length <= 32 and .[0].name == "unit" and
     all(.[]; type == "object" and keys == ["name","project"] and (.name | name) and (.project | project)) and
     length == (unique_by(.name) | length) and length == (unique_by(.project) | length));
+
+def required_paths:
+  .solution, (.frontend + "/package.json"), .browserHost, .suites[].project;

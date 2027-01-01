@@ -47,12 +47,49 @@ expect_rejection valid_registry_settings private-oci <<< "${private/evidenceSha2
 for invalid in docker.io index.docker.io host 'registry.example.test:99999' 'user@registry.example.test' 'registry.example.test/path'; do
   expect_rejection valid_registry_settings private-oci <<< "${private/registry.example.test:5443/$invalid}"
 done
-capabilities='{"egress":"isolated","redirects":false,"scanner":"offline","attestations":"private",
+
+(
+  IMAGE_PROVIDER=private-oci
+  RUNNER_TEMP=/example
+  DOCKER_CONFIG=/example/runner
+  BUILDX_CONFIG="$PWD"
+  BUILDX_BUILDER=example
+  use_private_builder
+  [[ "$DOCKER_CONFIG" == /example/image-release && "$BUILDX_CONFIG" == "$PWD" && "$BUILDX_BUILDER" == example ]]
+  if (unset BUILDX_BUILDER; use_private_builder) 2>/dev/null; then fail "Accepted an implicit builder"; fi
+)
+builder='Name: example
+Driver: docker-container
+Nodes:
+Name: example0
+Status: running
+Platforms: linux/amd64*, linux/arm/v7
+Name: example1
+Status: running
+Platforms: linux/386, linux/arm64'
+valid_private_builder example <<< "$builder"
+valid_private_builder example <<< $'Name: example\nNodes:\nName: example0\nStatus: running\nPlatforms: linux/arm64*, linux/amd64'
+expect_rejection valid_private_builder other <<< "$builder"
+expect_rejection valid_private_builder example <<< "${builder/arm64/arm64v8}"
+expect_rejection valid_private_builder example <<< "${builder/amd64/386}"
+expect_rejection valid_private_builder example <<< "${builder/running/stopped}"
+expect_rejection valid_private_builder example <<< "$builder"$'\nError: unavailable'
+
+capabilities='{"egress":"isolated","redirects":false,"scanner":"offline","scannerAccess":"pull-only","attestations":"private",
   "immutableVersions":true,"stagingRetention":"through-recovery"}'
 valid_private_capabilities <<< "$capabilities"
 expect_rejection valid_private_capabilities <<< "${capabilities/false/true}"
 expect_rejection valid_private_capabilities <<< "${capabilities/offline/public}"
+expect_rejection valid_private_capabilities <<< "${capabilities/pull-only/write}"
 expect_rejection valid_private_capabilities <<< "${capabilities/through-recovery/immediate}"
+sarif='{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"example"}},"results":[]}]}'
+valid_private_sarif <<< "$sarif"
+sarif="$(jq -c '.runs[0].invocations = [{executionSuccessful:true},{executionSuccessful:true}]' <<< "$sarif")"
+valid_private_sarif <<< "$sarif"
+expect_rejection valid_private_sarif <<< "${sarif/true/false}"
+expect_rejection valid_private_sarif <<< "${sarif/executionSuccessful/unknown}"
+expect_rejection valid_private_sarif <<< "$(jq -c '.runs[0].results = [{}]' <<< "$sarif")"
+expect_rejection valid_private_sarif <<< "$sarif $sarif"
 receipt="$(jq -cn --arg digest "$IMAGE_DIGEST" '{operation:"scan", digest:$digest, verified:true, findings:0, privateSarif:true}')"
 valid_private_receipt scan "$IMAGE_DIGEST" <<< "$receipt"
 expect_rejection valid_private_receipt scan "${IMAGE_DIGEST%?}0" <<< "$receipt"

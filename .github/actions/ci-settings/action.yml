@@ -46,7 +46,7 @@ runs:
           echo "::error::Missing or invalid trusted CI inventory"
           exit 1
         }
-        paths="$(jq -r '.solution, (.frontend + "/package.json"), .browserHost, .suites[].project' <<< "$config")"
+        paths="$(jq -L "$GITHUB_ACTION_PATH" -er 'include "contract"; required_paths' <<< "$config")"
         while IFS= read -r path; do
           [[ -f "$root/$path" && "$(realpath -e -- "$root/$path")" == "$root/$path" ]] || {
             echo "::error::A required CI project or manifest is missing or linked"

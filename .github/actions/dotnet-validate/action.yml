@@ -11,6 +11,12 @@ inputs:
 runs:
   using: "composite"
   steps:
+    # Capture the trusted suites before any candidate project runs.
+    - id: settings
+      uses: ./.github/actions/ci-settings
+      with:
+        source: ${{ inputs.working-directory }}
+
     - name: Setup SDK
       uses: ./.github/actions/setup-sdk-and-tools
       with:
@@ -26,3 +32,4 @@ runs:
       uses: ./.github/actions/dotnet-test
       with:
         working-directory: ${{ inputs.working-directory }}
+        suites: ${{ steps.settings.outputs.suites }}

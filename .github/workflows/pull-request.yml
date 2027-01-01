@@ -96,7 +96,17 @@ jobs:
         run: |
           jq -L scan-nuget-vulnerabilities --run-tests scan-nuget-vulnerabilities/report.test
           jq -L ci-settings --run-tests ci-settings/contract.test
-          jq -L ci-settings -se 'include "contract"; length == 1 and (.[0] | valid_settings)' ci-settings/repository.json >/dev/null
+          # Check the proposed inventory against committed files, excluding links and build output.
+          root="$GITHUB_WORKSPACE/src"
+          paths="$(git -C "$root" show "$GITHUB_SHA:.github/actions/ci-settings/repository.json" |
+            jq -L ci-settings -ser 'include "contract"; select(length == 1) | .[0] | select(valid_settings) | required_paths')"
+          while IFS= read -r path; do
+            mode="$(git -C "$root" --literal-pathspecs ls-tree --format='%(objectmode)' "$GITHUB_SHA" -- "$path")"
+            [[ "$mode" == 100644 || "$mode" == 100755 ]] || {
+              echo "::error::A proposed CI project or manifest is missing or linked"
+              exit 1
+            }
+          done <<< "$paths"
           pwsh -NoProfile -NonInteractive -File nuget-dependency-policy/RestorePolicy.Tests.ps1
           bash docker-promote/release-policy.tests.sh
           pwsh -NoProfile -NonInteractive -File publish-release/NuGetPolicy.Tests.ps1
