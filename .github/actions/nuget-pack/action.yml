@@ -1,9 +1,12 @@
-name: Nuget Pack
-description: Packs a single DRN.Framework project into the artifacts/packages directory.
+name: NuGet Pack
+description: Packs a single validated project into the artifacts/packages directory.
 inputs:
   project-name:
-    description: The project directory and csproj base name (e.g. DRN.Framework.Utils).
+    description: Top-level project directory and csproj base name.
     required: true
+  public-history:
+    description: Append approved public commit metadata to the package documents.
+    default: "false"
   version:
     description: Package version extracted from the release tag.
     required: true
@@ -17,8 +20,8 @@ runs:
       run: |
         set -euo pipefail
 
-        if [[ ! "$PACKAGE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]]; then
-          echo "Expected version to be semver-like, got: $PACKAGE_VERSION"
+        if [[ ! "$PACKAGE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-preview[0-9]{3})?$ ]]; then
+          echo "Invalid package version"
           exit 1
         fi
 
@@ -26,17 +29,28 @@ runs:
       shell: bash
       working-directory: ${{ github.workspace }}
       env:
-        # Assigned to an env var to avoid direct expression interpolation in the
-        # shell script — prevents script injection (GitHub Actions security advisory).
         PROJECT_NAME: ${{ inputs.project-name }}
         PACKAGE_VERSION: ${{ inputs.version }}
+        PUBLIC_HISTORY: ${{ inputs.public-history }}
+        PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
       run: |
         set -euo pipefail
-
+        provider="$(jq -er '.provider' .github/actions/nuget-pack-all/release.json)"
+        [[ ( "$provider" == nuget.org && "$PRIVATE_REPOSITORY" == false ) ||
+           ( "$provider" == private-immutable && "$PRIVATE_REPOSITORY" == true && "$PUBLIC_HISTORY" == false ) ]] ||
+          { echo "::error::Publication policy and repository visibility disagree"; exit 1; }
+        [[ "$PROJECT_NAME" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ && "$PUBLIC_HISTORY" =~ ^(true|false)$ ]]
+        project="$PROJECT_NAME/$PROJECT_NAME.csproj"
+        [[ -f "$project" && "$(realpath -e -- "$project")" == "$GITHUB_WORKSPACE/$project" ]]
         mkdir -p artifacts/packages
-        git checkout -- "${PROJECT_NAME}/PACKAGE-DESCRIPTION" "${PROJECT_NAME}/README.md" "${PROJECT_NAME}/RELEASE-NOTES.md" 2>/dev/null || true
-        git --no-pager log -1 --format="  %n  %n## Commit Info  %nAuthor: %an  %nDate: %ai  %nHash: %C(auto)%H" >> "${PROJECT_NAME}/PACKAGE-DESCRIPTION"
-        git --no-pager log -1 --format="  %n  %n## Commit Info  %nAuthor: %an  %nDate: %ai  %nHash: %C(auto)%H" >> "${PROJECT_NAME}/README.md"
-        git --no-pager log -1 --format="  %n  %n## Commit Info  %nAuthor: %an  %nDate: %ai  %nHash: %C(auto)%H" >> "${PROJECT_NAME}/RELEASE-NOTES.md"
-        dotnet pack "${PROJECT_NAME}/${PROJECT_NAME}.csproj" --configuration Release "/p:Version=${PACKAGE_VERSION}" --no-build --output artifacts/packages
-        git checkout -- "${PROJECT_NAME}/PACKAGE-DESCRIPTION" "${PROJECT_NAME}/README.md" "${PROJECT_NAME}/RELEASE-NOTES.md" 2>/dev/null || true
+        [[ "$(realpath -e -- artifacts/packages)" == "$GITHUB_WORKSPACE/artifacts/packages" ]]
+        if [[ "$PUBLIC_HISTORY" == true ]]; then
+          files=("$PROJECT_NAME"/{PACKAGE-DESCRIPTION,README.md,RELEASE-NOTES.md})
+          git diff --quiet HEAD -- "${files[@]}"
+          trap 'git checkout -- "${files[@]}"' EXIT
+          for file in "${files[@]}"; do
+            [[ -f "$file" && ! -L "$file" ]]
+            git --no-pager log -1 --format="  %n  %n## Commit Info  %nAuthor: %an  %nDate: %ai  %nHash: %C(auto)%H" >> "$file"
+          done
+        fi
+        dotnet pack "$project" --configuration Release "/p:Version=${PACKAGE_VERSION}" --no-build --output artifacts/packages

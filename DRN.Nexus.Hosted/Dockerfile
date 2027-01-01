@@ -65,6 +65,7 @@ RUN mkdir -p /appdata && touch /appdata/.keep \
 # Keep generated .deps.json framework metadata aligned with the runtime image patch level.
 # https://learn.microsoft.com/en-us/dotnet/core/project-sdk/msbuild-props
 RUN dotnet restore "./${PROJECT}/${PROJECT}.csproj" --locked-mode -a "$TARGETARCH" \
+    --configfile /app/NuGet.Config \
     -p:Configuration=Release \
     -p:RuntimeFrameworkVersion="$DOTNET_RUNTIME_VERSION" \
     -p:SelfContained=false \

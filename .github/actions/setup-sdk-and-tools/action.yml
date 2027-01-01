@@ -8,6 +8,10 @@ inputs:
 runs:
   using: "composite"
   steps:
+    # Local tool restores can run before the solution build.
+    - uses: ./.github/actions/nuget-dependency-policy
+      with:
+        working-directory: ${{ inputs.working-directory }}
     - name: Validate global.json policy
       id: sdk
       shell: bash
@@ -24,7 +28,7 @@ runs:
             (.sdk.rollForward == "latestFeature") and (.sdk.allowPrerelease == false)
           ) | .sdk.version
         ' global.json)" || { echo "global.json violates the pinned SDK policy" >&2; exit 1; }
-        directory="$(mktemp -d "$RUNNER_TEMP/drn-dotnet.XXXXXXXX")"
+        directory="$(mktemp -d "$RUNNER_TEMP/ci-dotnet.XXXXXXXX")"
         printf 'version=%s\ndirectory=%s\n' "$version" "$directory" >> "$GITHUB_OUTPUT"
 
     # global-json-file would apply the local latestFeature policy to the installation.

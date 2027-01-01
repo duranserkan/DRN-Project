@@ -1,5 +1,5 @@
 name: Dotnet Test
-description: "Run Dotnet unit, analyzer, and integration tests in Release mode without rebuilding."
+description: "Run every required backend suite sequentially in Release mode without rebuilding."
 inputs:
   working-directory:
     description: "Repository directory containing the test projects."
@@ -9,27 +9,40 @@ inputs:
     description: "Dotnet run verbosity."
     required: false
     default: minimal
+  coverage:
+    description: "Collect one XML coverage report per suite for analysis."
+    default: "false"
+outputs:
+  reports:
+    description: "Expected coverage reports."
+    value: ${{ steps.settings.outputs.reports }}
 runs:
   using: "composite"
   steps:
-    - name: Test Unit
+    - id: settings
+      uses: ./.github/actions/ci-settings
+      with:
+        source: ${{ inputs.working-directory }}
+    - name: Run required suites in order
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
         TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
         TEST_VERBOSITY: ${{ inputs.verbosity }}
-      run: dotnet run --project DRN.Test.Unit/DRN.Test.Unit.csproj --no-build --verbosity "$TEST_VERBOSITY" --configuration Release -- --report-gh
-    - name: Test Analyzer
-      shell: bash
-      working-directory: ${{ inputs.working-directory }}
-      env:
-        TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
-        TEST_VERBOSITY: ${{ inputs.verbosity }}
-      run: dotnet run --project DRN.Test.Analyzer/DRN.Test.Analyzer.csproj --no-build --verbosity "$TEST_VERBOSITY" --configuration Release -- --report-gh
-    - name: Test Integration
-      shell: bash
-      working-directory: ${{ inputs.working-directory }}
-      env:
-        TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
-        TEST_VERBOSITY: ${{ inputs.verbosity }}
-      run: dotnet run --project DRN.Test.Integration/DRN.Test.Integration.csproj --no-build --verbosity "$TEST_VERBOSITY" --configuration Release -- --report-gh
+        SUITES: ${{ steps.settings.outputs.suites }}
+        COVERAGE: ${{ inputs.coverage }}
+      run: |
+        set -euo pipefail
+        [[ "$COVERAGE" == true || "$COVERAGE" == false ]]
+        [[ "$TEST_VERBOSITY" =~ ^(quiet|minimal|normal|detailed|diagnostic)$ ]]
+        inventory="$(jq -er '.[] | [.name, .project] | @tsv' <<< "$SUITES")"
+        while IFS=$'\t' read -r suite project; do
+          echo "Running $suite"
+          args=(dotnet run --project "$project" --no-build --verbosity "$TEST_VERBOSITY" --configuration Release -- --report-gh)
+          if [[ "$COVERAGE" == true ]]; then
+            # The collector takes one command string. The inventory permits only simple path segments.
+            dotnet tool run dotnet-coverage collect "${args[*]}" -f xml -o "coverage-$suite.xml" </dev/null
+          else
+            "${args[@]}" </dev/null
+          fi
+        done <<< "$inventory"

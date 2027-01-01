@@ -58,6 +58,10 @@ export async function signIn(page: Page, baseURL: string, user: Account) {
 
 export async function signOut(page: Page) {
     await visit(page, './User/Logout', 'Log out');
+    await confirmSignOut(page);
+}
+
+export async function confirmSignOut(page: Page) {
     await submit(page, 'Log out');
     await page.waitForURL('./');
     await page.getByRole('heading', { name: 'Welcome to DRN Framework' }).waitFor();

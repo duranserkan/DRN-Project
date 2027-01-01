@@ -33,7 +33,7 @@ jobs:
       id-token: write
       attestations: write
       artifact-metadata: write
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.CI_PUBLISH_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 45
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
@@ -55,4 +55,8 @@ jobs:
           docker-username: ${{ secrets.DOCKER_USERNAME }}
           docker-publish-token: ${{ secrets.DOCKER_PUBLISH_TOKEN }}
           docker-cleanup-token: ${{ secrets.DOCKER_CLEANUP_TOKEN }}
+          docker-private-config: ${{ secrets.DOCKER_PRIVATE_CONFIG }}
           nuget-user: ${{ secrets.NUGET_USER }}
+          nuget-private-root: ${{ secrets.NUGET_PRIVATE_ROOT }}
+          nuget-read-token: ${{ secrets.NUGET_READ_TOKEN }}
+          nuget-publish-key: ${{ secrets.NUGET_PUBLISH_KEY }}

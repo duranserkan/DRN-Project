@@ -7,11 +7,14 @@ inputs:
     default: "."
   solution-file:
     description: "Solution file to scan for NuGet vulnerabilities."
-    required: false
-    default: DRN.slnx
+    required: true
 runs:
   using: "composite"
   steps:
+    - name: Recheck audit sources after project evaluation
+      uses: ./.github/actions/nuget-dependency-policy
+      with:
+        working-directory: ${{ inputs.working-directory }}
     - name: Scan vulnerabilities
       shell: bash
       working-directory: ${{ inputs.working-directory }}
@@ -22,43 +25,25 @@ runs:
         # and failed pipeline commands instead of continuing with partial state.
         set -euo pipefail
 
-        # dotnet list package does not support docker-compose.dcproj. Work on a
-        # temporary solution copy so this scan never mutates the tracked solution.
-        #
-        # mktemp creates a unique placeholder path. The .slnx suffix is added to
-        # the copy because dotnet sln/list should receive a solution-shaped file.
-        temp_solution="$(mktemp ./DRN.package-scan.XXXXXX)"
-        scan_solution="${temp_solution}.slnx"
-
-        # Always remove both temp paths, even when restore/list commands fail.
-        cleanup() {
-          rm -f "$temp_solution" "$scan_solution"
+        # Only Compose projects lack package assets. Preserve the original resolution directory.
+        scan_solution="$(mktemp --suffix=.slnx ./package-scan.XXXXXXXX)"
+        trap 'rm -f -- "$scan_solution"' EXIT
+        cp -- "$SOLUTION_FILE" "$scan_solution"
+        projects="$(dotnet sln "$scan_solution" list)"
+        while IFS= read -r project; do
+          [[ "${project,,}" == *.dcproj ]] || continue
+          [[ "$project" =~ ^[A-Za-z0-9_][A-Za-z0-9_./-]*$ && "$project" != *..* ]] || exit 1
+          dotnet sln "$scan_solution" remove "$project" </dev/null >/dev/null
+        done <<< "$projects"
+        # Use the locked restore. Never echo raw package IDs, sources or diagnostics.
+        package_report=$(dotnet list "$scan_solution" package --no-restore --include-transitive --vulnerable \
+          --format json --output-version 1 2>/dev/null) || {
+          echo "::error::NuGet vulnerability scan failed"
+          exit 1
         }
-        trap cleanup EXIT
-
-        cp "$SOLUTION_FILE" "$scan_solution"
-
-        # Ignore removal failure so the scan remains tolerant if the project is
-        # already absent from a future solution layout.
-        dotnet sln "$scan_solution" remove docker-compose.dcproj || true
-
-        # Reuse assets from the preceding trusted locked-mode restore. On .NET
-        # 10, dotnet list restores implicitly unless --no-restore is specified,
-        # which would allow repository-controlled NuGet configuration back into
-        # the dependency resolution path.
-        #
-        # Capture output and exit code manually. With set -e, an unhandled
-        # non-zero command would exit before we can print dotnet's diagnostics.
-        status=0
-        package_report=$(dotnet list "$scan_solution" package --no-restore --include-transitive --vulnerable --format json --output-version 1) || status=$?
-        if [ "$status" -ne 0 ]; then
-          echo "$package_report"
-          exit "$status"
-        fi
 
         # The CLI succeeds even when it reports vulnerabilities.
         if ! jq -L "$GITHUB_ACTION_PATH" -se 'include "report"; clean_report' <<< "$package_report" >/dev/null; then
           echo "::error::NuGet found vulnerabilities or returned an invalid version 1 report"
-          echo "$package_report"
           exit 1
         fi

@@ -11,24 +11,29 @@ runs:
       uses: $/.github/actions/nuget-pack
       with:
         project-name: DRN.Framework.SharedKernel
+        public-history: "true"
         version: ${{ inputs.version }}
     - name: Pack Utils
       uses: $/.github/actions/nuget-pack
       with:
         project-name: DRN.Framework.Utils
+        public-history: "true"
         version: ${{ inputs.version }}
     - name: Pack EntityFramework
       uses: $/.github/actions/nuget-pack
       with:
         project-name: DRN.Framework.EntityFramework
+        public-history: "true"
         version: ${{ inputs.version }}
     - name: Pack Hosting
       uses: $/.github/actions/nuget-pack
       with:
         project-name: DRN.Framework.Hosting
+        public-history: "true"
         version: ${{ inputs.version }}
     - name: Pack Testing
       uses: $/.github/actions/nuget-pack
       with:
         project-name: DRN.Framework.Testing
+        public-history: "true"
         version: ${{ inputs.version }}

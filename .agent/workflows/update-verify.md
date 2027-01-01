@@ -82,6 +82,7 @@ Rules:
 
 Failure blocks all later stages. Set them `blocked`.
 
+- Check [confidentiality](../skills/basic-security-checklist/SKILL.md#confidentiality) in changed files, generated examples and reports. Block disclosure without echoing values.
 - Skills/loaders: verify bidirectional included-directory/loader listings. Profile `Excluded Skills` must match baseline decisions plus currently approved changes. Copying prior approval artifacts is unnecessary. Any loader, task-loading path, or index route referencing an excluded skill is `❌` and fails Stage 0. Omit excluded skills from union/content checks. Other missing directories/loader entries are `❌`.
 - Missing profile extensions: enforce the [Stage 3 table contract](./update-execute.md#skill-discovery-and-custom-routes). Exclude recorded missing skills from loader union validation and report in Stage 0.
 - Custom loaders: verify the [planner's group mapping](./update-plan.md#2-discover-skills-and-workflows), including `load-skills-custom.md` for uncategorized skills or prefix collisions.

@@ -1,0 +1,40 @@
+name: Trusted validation inventory
+
+on:
+  workflow_call:
+    outputs:
+      solution:
+        value: ${{ jobs.settings.outputs.solution }}
+      frontend:
+        value: ${{ jobs.settings.outputs.frontend }}
+      artifact:
+        value: ${{ jobs.settings.outputs.artifact }}
+      browser-host:
+        value: ${{ jobs.settings.outputs.browser-host }}
+
+jobs:
+  settings:
+    permissions:
+      contents: read
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      solution: ${{ steps.current.outputs.solution || steps.initial.outputs.solution }}
+      frontend: ${{ steps.current.outputs.frontend || steps.initial.outputs.frontend }}
+      artifact: ${{ steps.current.outputs.artifact || steps.initial.outputs.artifact }}
+      browser-host: ${{ steps.current.outputs.browser-host || steps.initial.outputs.browser-host }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+      # Only this reviewed public base predates ci-settings. Remove this step on adoption.
+      - id: initial
+        if: github.event_name == 'pull_request' && github.event.repository.visibility == 'public' && github.event.pull_request.base.sha == '2d08df7e24c52982a9b9abc9905ea6bbcd30576c'
+        run: |
+          [[ "$(git rev-parse HEAD)" == 2d08df7e24c52982a9b9abc9905ea6bbcd30576c ]]
+          printf '%s\n' 'solution=DRN.slnx' 'frontend=Sample.Hosted' 'artifact=sample-frontend' \
+            'browser-host=DRN.Test.Integration/DRN.Test.Integration.csproj' >> "$GITHUB_OUTPUT"
+      - id: current
+        if: steps.initial.outcome == 'skipped'
+        uses: ./.github/actions/ci-settings

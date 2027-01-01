@@ -21,9 +21,13 @@ difficulty: intermediate
 
 ## Security Rules
 
+- Apply [confidentiality](../basic-security-checklist/SKILL.md#confidentiality) to runner output, summaries, artifacts, scanners, caches and attestations. Use bounded public labels captured before test fixtures. Keep failures separate from missing coverage evidence.
+- Load paths, suites, release inventories, providers and destinations from trusted local policy. Test public and fictional private settings offline. Block missing capabilities before any lookup or login. Check restore, source mappings, audits, redirects, registry challenges, symbols, readback and cleanup for public fallback.
+- Require isolated secretless access for PR and browser checks or block the required job. Keep upstream credentials outside builds, layers and caches. Separate feed consumption from publication.
 - Use `pull_request`, not `pull_request_target`, when PR code executes.
 - Keep PR workflows secretless unless the workflow is carefully split between trusted and untrusted code.
 - For split-checkout PR workflows, checkout trusted CI/control-plane code at the immutable event base SHA and checkout PR-controlled source into a separate path.
+- For a new trusted action, check the first PR against the actual base tree. Land prerequisites before callers or use a reviewed transition bound to the exact old base. Never fall back to candidate code or settings.
 - Use `$/` for same-repository actions that should resolve at the running commit. Preserve workspace-relative `./` references when a split-checkout workflow or its shared composite actions intentionally load trusted code from the checked-out base SHA.
 - Set explicit `timeout-minutes` on jobs that run untrusted or expensive code, and keep aggregate gatekeeper jobs short.
 - Pin third-party actions to full immutable Git commit SHAs with version comments. Verify tag-to-commit alignment from the official upstream repository. Dereference annotated tags. Container bases require verified registry content digests.
@@ -87,7 +91,7 @@ When Docker publishing is in scope, verify:
 
 ## Required Secrets
 
-Document required secrets in the repository profile or deployment docs, not generic skills. Keep names, scopes, and consuming workflows synchronized.
+Document public input names and scopes in deployment docs. Keep private settings and values in the authorized environment.
 
 ## Related Skills
 

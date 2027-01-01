@@ -33,6 +33,7 @@ export function testSummary(
     duration: number,
     counts: { passed: number; failed: number; skipped: number; flaky: number; didNotRun?: number },
     failures: Failure[],
+    failureLimit = 25,
 ) {
     const { passed, failed, skipped, flaky, didNotRun = 0 } = counts;
     const total = passed + failed + skipped + flaky + didNotRun;
@@ -62,7 +63,7 @@ export function testSummary(
         `| ${values.join(' | ')} |`,
     ];
     if (failures.length) lines.push('', `### ❌ Failures (${failures.length})`);
-    for (const failure of failures.slice(0, 25)) {
+    for (const failure of failures.slice(0, failureLimit)) {
         const elapsed = failure.duration === undefined ? '' : ` - ${Math.round(failure.duration)}ms`;
         lines.push(
             '',
@@ -72,7 +73,7 @@ export function testSummary(
             '</details>',
         );
     }
-    if (failures.length > 25) lines.push('', 'See the test log for additional failures.');
+    if (failures.length > failureLimit) lines.push('', 'See the test log for additional failures.');
     publishSummary(lines.join('\n'));
     return consoleSummary;
 }

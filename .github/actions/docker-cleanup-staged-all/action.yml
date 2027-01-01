@@ -7,29 +7,21 @@ inputs:
   password:
     description: "Docker Hub password or PAT with Delete permission for removing staging tags."
     required: true
-  image-repository-prefix:
-    description: "Single Docker Hub namespace containing the image repositories."
-    required: true
   version:
     description: "Release version used in the run-scoped staging tags."
     required: true
   staging-attempt:
     description: "Attempt that staged the images in this run, taken from the signed inventory on recovery."
     required: true
-  working-directory:
-    description: "Working directory for executing staged-tag cleanup."
-    required: false
-    default: "."
 runs:
   using: "composite"
   steps:
     - name: Clean up staged Docker Hub tags
       shell: bash
-      working-directory: ${{ inputs.working-directory }}
       env:
         DOCKER_USERNAME: ${{ inputs.username }}
         DOCKER_PASSWORD: ${{ inputs.password }}
-        IMAGE_REPOSITORY_PREFIX: ${{ inputs.image-repository-prefix }}
+        PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
         RELEASE_VERSION: ${{ inputs.version }}
         STAGING_ATTEMPT: ${{ inputs.staging-attempt }}
       run: |
@@ -40,18 +32,13 @@ runs:
           exit 0
         }
 
-        repository_component='[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*'
-        if [[ ! "$IMAGE_REPOSITORY_PREFIX" =~ ^${repository_component}$ ]]; then
-          warn_and_stop "Skipping staged-tag cleanup: expected a single Docker Hub namespace, got: $IMAGE_REPOSITORY_PREFIX"
-        fi
-
-        if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-preview[0-9]{3})?$ ]]; then
-          warn_and_stop "Skipping staged-tag cleanup: expected release version, got: $RELEASE_VERSION"
-        fi
-
-        if [[ ! "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ || ! "$STAGING_ATTEMPT" =~ ^[1-9][0-9]*$ ]]; then
-          warn_and_stop "Skipping staged-tag cleanup: expected numeric GitHub run identifiers."
-        fi
+        source "$GITHUB_ACTION_PATH/../docker-promote/release-policy.sh"
+        load_registry
+        [[ "$IMAGE_PROVIDER" == docker-hub && "$PRIVATE_REPOSITORY" == false ]] ||
+          fail "Hub cleanup requires an approved public release"
+        valid_release_context && [[ "$STAGING_ATTEMPT" =~ ^[1-9][0-9]*$ ]] ||
+          fail "Cleanup needs the original staging attempt for this release"
+        repositories="$(jq -er '.images[].name' "$IMAGE_SETTINGS")"
 
         if [[ -z "$DOCKER_USERNAME" || -z "$DOCKER_PASSWORD" ]]; then
           warn_and_stop "Skipping staged-tag cleanup: Docker Hub credentials are unavailable."
@@ -61,7 +48,7 @@ runs:
           warn_and_stop "Skipping staged-tag cleanup: curl and jq are required."
         fi
 
-        request=(--disable --silent --show-error --connect-timeout 10 --max-time 30 --retry 2 --retry-delay 1)
+        request=(--disable --silent --proto '=https' --max-redirs 0 --connect-timeout 10 --max-time 30 --retry 2 --retry-delay 1)
         login="$(jq -cn '{identifier: env.DOCKER_USERNAME, secret: env.DOCKER_PASSWORD}')" ||
           warn_and_stop "Failed to prepare Docker Hub authentication for staged-tag cleanup."
         unset DOCKER_PASSWORD
@@ -79,7 +66,7 @@ runs:
         echo "::add-mask::${docker_hub_token}"
 
         staged_tag="staged-${RELEASE_VERSION}-run-${GITHUB_RUN_ID}-${STAGING_ATTEMPT}"
-        for repository in drn-project-sample drn-project-nexus; do
+        while IFS= read -r repository; do
           echo "Cleaning up Docker Hub tag: ${IMAGE_REPOSITORY_PREFIX}/${repository}:${staged_tag}"
           if ! status="$(
             printf 'Authorization: Bearer %s\n' "$docker_hub_token" |
@@ -92,6 +79,6 @@ runs:
           elif [[ "$status" != 2?? ]]; then
             echo "::warning::Docker Hub returned HTTP $status deleting ${IMAGE_REPOSITORY_PREFIX}/${repository}:${staged_tag}"
           fi
-        done
+        done <<< "$repositories"
 
         unset docker_hub_token

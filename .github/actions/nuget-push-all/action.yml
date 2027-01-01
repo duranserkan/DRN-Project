@@ -1,15 +1,24 @@
 name: NuGet Push All
-description: "Publish only missing packages and symbols using OIDC Trusted Publishing."
+description: "Publish only missing packages and symbols in the local dependency order."
 inputs:
   version:
     description: "Package version extracted from the release tag."
     required: true
   pending:
-    description: "Ordered JSON array of files missing from NuGet.org after reconciliation."
+    description: "Ordered JSON array of missing inventory keys after reconciliation."
     required: true
   nuget-user:
     description: "NuGet account username used for OIDC Trusted Publishing."
-    required: true
+    required: false
+  nuget-private-root:
+    description: "Pinned private publication root."
+    required: false
+  nuget-read-token:
+    description: "Private readback token."
+    required: false
+  nuget-publish-key:
+    description: "Private write-only API key."
+    required: false
 runs:
   using: "composite"
   steps:
@@ -18,13 +27,20 @@ runs:
       shell: pwsh
       env:
         RELEASE_VERSION: ${{ inputs.version }}
+        PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
         PENDING: ${{ inputs.pending }}
+        NUGET_PRIVATE_ROOT: ${{ inputs.nuget-private-root }}
+        PUBLIC_USER: ${{ inputs.nuget-user != '' }}
+        PRIVATE_READ: ${{ inputs.nuget-read-token != '' }}
+        PRIVATE_WRITE: ${{ inputs.nuget-publish-key != '' }}
       run: |
         . "$env:GITHUB_WORKSPACE/.github/actions/publish-release/Reconcile-NuGet.ps1"
+        Assert-NuGetCredentials $policy.provider ($env:PUBLIC_USER -eq 'true') ($env:PRIVATE_READ -eq 'true') ($env:PRIVATE_WRITE -eq 'true')
         Get-NuGetUploadPlan $env:PENDING >> $env:GITHUB_OUTPUT
 
     - name: NuGet login (OIDC trusted publishing)
       id: nuget-login
+      if: inputs.nuget-user != ''
       uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
       with:
         user: ${{ inputs.nuget-user }}
@@ -38,6 +54,9 @@ runs:
         version: ${{ inputs.version }}
         pending: ${{ steps.plan.outputs.SharedKernel }}
         nuget-api-key: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+        nuget-private-root: ${{ inputs.nuget-private-root }}
+        nuget-read-token: ${{ inputs.nuget-read-token }}
+        nuget-publish-key: ${{ inputs.nuget-publish-key }}
 
     - name: Push Utils
       if: steps.plan.outputs.Utils
@@ -47,6 +66,9 @@ runs:
         version: ${{ inputs.version }}
         pending: ${{ steps.plan.outputs.Utils }}
         nuget-api-key: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+        nuget-private-root: ${{ inputs.nuget-private-root }}
+        nuget-read-token: ${{ inputs.nuget-read-token }}
+        nuget-publish-key: ${{ inputs.nuget-publish-key }}
 
     - name: Push EntityFramework
       if: steps.plan.outputs.EntityFramework
@@ -56,6 +78,9 @@ runs:
         version: ${{ inputs.version }}
         pending: ${{ steps.plan.outputs.EntityFramework }}
         nuget-api-key: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+        nuget-private-root: ${{ inputs.nuget-private-root }}
+        nuget-read-token: ${{ inputs.nuget-read-token }}
+        nuget-publish-key: ${{ inputs.nuget-publish-key }}
 
     - name: Push Hosting
       if: steps.plan.outputs.Hosting
@@ -65,6 +90,9 @@ runs:
         version: ${{ inputs.version }}
         pending: ${{ steps.plan.outputs.Hosting }}
         nuget-api-key: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+        nuget-private-root: ${{ inputs.nuget-private-root }}
+        nuget-read-token: ${{ inputs.nuget-read-token }}
+        nuget-publish-key: ${{ inputs.nuget-publish-key }}
 
     - name: Push Testing
       if: steps.plan.outputs.Testing
@@ -74,3 +102,6 @@ runs:
         version: ${{ inputs.version }}
         pending: ${{ steps.plan.outputs.Testing }}
         nuget-api-key: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+        nuget-private-root: ${{ inputs.nuget-private-root }}
+        nuget-read-token: ${{ inputs.nuget-read-token }}
+        nuget-publish-key: ${{ inputs.nuget-publish-key }}

@@ -95,7 +95,7 @@ function Assert-PackagePair([string]$Primary, [string]$Symbols, [string]$Id, [st
         Assert-PackageManifest $package $Id $Version $false
         Assert-PackageManifest $debug $Id $Version $true
 
-        # SharedKernel and Hosting also ship analyzers without separate symbols.
+        # Analyzer DLLs outside lib/ may ship without separate symbols.
         $libraries = @($package.Entries | Where-Object { $_.FullName -cmatch '\Alib/[^/]+/[^/]+\.dll\z' })
         if ($libraries.Name -cnotcontains "$Id.dll") { throw "Missing library for $Id" }
         foreach ($library in $libraries) {

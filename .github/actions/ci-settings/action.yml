@@ -1,0 +1,58 @@
+name: Read trusted CI settings
+description: Validate the protected inventory against this checkout before running any suite.
+inputs:
+  source:
+    description: Source checkout relative to the trusted CI checkout.
+    default: "."
+outputs:
+  solution:
+    description: Solution at the checkout root.
+    value: ${{ steps.read.outputs.solution }}
+  frontend:
+    description: Frontend package directory relative to source.
+    value: ${{ steps.read.outputs.frontend }}
+  artifact:
+    description: Frontend artifact stem.
+    value: ${{ steps.read.outputs.artifact }}
+  browser-host:
+    description: Project that starts a disposable browser host.
+    value: ${{ steps.read.outputs.browser-host }}
+  suites:
+    description: Required backend suites in execution order.
+    value: ${{ steps.read.outputs.suites }}
+  reports:
+    description: Backend coverage reports in suite order.
+    value: ${{ steps.read.outputs.reports }}
+runs:
+  using: composite
+  steps:
+    - id: read
+      shell: bash
+      env:
+        SOURCE: ${{ inputs.source }}
+      run: |
+        set -euo pipefail
+        root="$GITHUB_WORKSPACE"
+        case "$SOURCE" in
+          .) ;;
+          src) root="$root/src" ;;
+          *) exit 1 ;;
+        esac
+        policy="$GITHUB_WORKSPACE/.github/actions/ci-settings/repository.json"
+        [[ -f "$policy" && "$(realpath -e -- "$policy")" == "$policy" ]]
+        config="$(jq -L "$GITHUB_ACTION_PATH" -cse '
+          include "contract";
+          select(length == 1) | .[0] | select(valid_settings)' "$policy")" || {
+          echo "::error::Missing or invalid trusted CI inventory"
+          exit 1
+        }
+        paths="$(jq -r '.solution, (.frontend + "/package.json"), .browserHost, .suites[].project' <<< "$config")"
+        while IFS= read -r path; do
+          [[ -f "$root/$path" && "$(realpath -e -- "$root/$path")" == "$root/$path" ]] || {
+            echo "::error::A required CI project or manifest is missing or linked"
+            exit 1
+          }
+        done <<< "$paths"
+        jq -r '"solution=\(.solution)", "frontend=\(.frontend)", "artifact=\(.artifact)",
+          "browser-host=\(.browserHost)", "suites=\(.suites | tojson)",
+          "reports=\(.suites | map("coverage-" + .name + ".xml") | join(","))"' <<< "$config" >> "$GITHUB_OUTPUT"

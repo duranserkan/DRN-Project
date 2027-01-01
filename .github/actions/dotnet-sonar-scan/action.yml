@@ -10,9 +10,6 @@ inputs:
   coverage-attempt:
     description: "Run attempt that produced the merged LCOV report."
     required: true
-  solution-file:
-    description: "Solution file to build during SonarCloud analysis."
-    required: true
   version:
     description: "Optional package/application version to pass to SonarCloud analysis and MSBuild."
     required: false
@@ -22,16 +19,13 @@ inputs:
     required: true
   sonar-project-key:
     description: "SonarCloud project key."
-    required: false
-    default: "duranserkan_DRN-Project"
+    required: true
   sonar-host-url:
     description: "SonarCloud host URL."
-    required: false
-    default: "https://sonarcloud.io"
+    required: true
   sonar-organization:
     description: "SonarCloud organization."
-    required: false
-    default: "duranserkan"
+    required: true
   sonar-exclusions:
     description: "Source-analysis exclusions; defaults to generated wwwroot, bin, and obj output to avoid scanning build artifacts as source."
     required: false
@@ -70,14 +64,15 @@ runs:
         echo "coverage-id=$COVERAGE_ID" >> "$GITHUB_OUTPUT"
         echo "directory=$directory" >> "$GITHUB_OUTPUT"
 
-    - uses: $/.github/actions/restore-frontend-assets
+    - id: web
+      uses: $/.github/actions/restore-frontend-assets
       with:
         artifact-id: ${{ inputs.artifact-id }}
 
     - name: Install frontend types for Sonar analysis
       uses: $/.github/actions/frontend-validation
       with:
-        working-directory: Sample.Hosted
+        working-directory: ${{ steps.web.outputs.frontend }}
 
     - name: Setup SDK
       uses: $/.github/actions/setup-sdk-and-tools
@@ -91,7 +86,8 @@ runs:
         sonar-organization: ${{ inputs.sonar-organization }}
         sonar-exclusions: ${{ inputs.sonar-exclusions }}
         frontend-lcov: ${{ steps.reports.outputs.directory }}/normalized.info
-        sonar-typescript-tsconfig-paths: Sample.Hosted/tsconfig.json
+        sonar-typescript-tsconfig-paths: ${{ steps.web.outputs.frontend }}/tsconfig.json
+        backend-reports: ${{ steps.web.outputs.reports }}
         sonar-secrets-excluded-file-suffixes: ${{ inputs.sonar-secrets-excluded-file-suffixes }}
         version: ${{ inputs.version }}
         sonar-branch-name: ${{ inputs.sonar-branch-name }}
@@ -100,7 +96,7 @@ runs:
     - name: Build
       uses: $/.github/actions/dotnet-build
       with:
-        solution-file: ${{ inputs.solution-file }}
+        solution-file: ${{ steps.web.outputs.solution }}
         version: ${{ inputs.version }}
 
     - name: Test with Coverage
@@ -131,11 +127,11 @@ runs:
           if ($line.StartsWith('SF:')) {
             if ($hasSource) { throw "Unterminated LCOV record" }
             $source = $line.Substring(3)
-            if ([IO.Path]::IsPathRooted($source)) { throw "Expected repository-relative LCOV source: $source" }
+            if ([IO.Path]::IsPathRooted($source)) { throw "Expected repository-relative LCOV source" }
             $absolute = [IO.Path]::GetFullPath($source, $sourceRoot)
             if (!$absolute.StartsWith($sourceRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::Ordinal) -or
                 !(Test-Path -LiteralPath $absolute -PathType Leaf) -or (realpath -e -- $absolute) -cne $absolute) {
-              throw "Unresolved LCOV source: $source"
+              throw "Unresolved LCOV source"
             }
             $hasSource = $true
             "SF:$absolute"
@@ -151,7 +147,7 @@ runs:
           }
         }
         if ($hasSource) { throw "Unterminated LCOV record" }
-        if (!$hasLineCoverage) { throw "Expected frontend line coverage in $report" }
+        if (!$hasLineCoverage) { throw "Expected frontend line coverage" }
         [IO.File]::WriteAllLines((Join-Path $env:REPORT_DIRECTORY 'normalized.info'), [string[]]$normalized)
 
     - name: Sonar Scan End

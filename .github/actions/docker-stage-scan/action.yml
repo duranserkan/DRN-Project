@@ -1,17 +1,8 @@
 name: Docker Stage and Scan
 description: "Stage release Docker images with run-scoped tags, scan the staged digest, and upload SARIF."
 inputs:
-  project-name:
-    description: "The name of the project folder containing the Dockerfile (e.g., DRN.Nexus.Hosted)."
-    required: true
-  registry:
-    description: "Docker registry host used for image names (e.g., docker.io, ghcr.io, registry.example.com)."
-    required: true
-  image-repository-prefix:
-    description: "Docker image repository namespace/path without the registry host (e.g., duranserkan, my-org/platform)."
-    required: true
-  image-repository-name:
-    description: "The name of the Docker repository target (e.g., drn-project-nexus)."
+  target:
+    description: "Image selector in the trusted inventory."
     required: true
   version:
     description: "Release version extracted from the release tag."
@@ -25,7 +16,7 @@ inputs:
     default: linux/amd64,linux/arm64
 outputs:
   image-digest:
-    description: "The staged Docker image digest that passed Docker Scout scans."
+    description: "Index digest checked by the required scanner for each platform."
     value: ${{ steps.validate-image-digest.outputs.digest }}
   linux-amd64-image-digest:
     description: "The staged linux/amd64 image manifest digest."
@@ -46,49 +37,74 @@ runs:
       id: metadata
       uses: $/.github/actions/docker-release-metadata
       with:
-        registry: ${{ inputs.registry }}
-        image-repository-prefix: ${{ inputs.image-repository-prefix }}
-        image-repository-name: ${{ inputs.image-repository-name }}
+        target: ${{ inputs.target }}
         version: ${{ inputs.version }}
         validate-only: ${{ inputs.original-digest != '' }}
     - name: Build and stage Docker image
-      if: inputs.original-digest == ''
+      if: inputs.original-digest == '' && steps.metadata.outputs.provider == 'docker-hub'
       id: container-build-digest
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
       env:
         BUILDX_GIT_LABELS: full
       with:
         context: .
-        file: ./${{ inputs.project-name }}/Dockerfile
+        file: ./${{ steps.metadata.outputs.project }}/Dockerfile
         labels: ${{ steps.metadata.outputs.labels }}
         annotations: ${{ steps.metadata.outputs.annotations }}
         build-args: |
           APP_VERSION=${{ inputs.version }}
         platforms: ${{ inputs.platforms }}
-        tags: ${{ inputs.registry }}/${{ inputs.image-repository-prefix }}/${{ inputs.image-repository-name }}:staged-${{ inputs.version }}-run-${{ github.run_id }}-${{ github.run_attempt }}
+        tags: ${{ steps.metadata.outputs.image }}:staged-${{ inputs.version }}-run-${{ github.run_id }}-${{ github.run_attempt }}
         push: true
         # Attaches OCI-standard SLSA-format build provenance and SPDX SBOM attestations.
         # Unlike NuGet, OCI registries preserve content-addressable blobs and index manifests,
         # ensuring attestations remain verifiable directly from the registry without hash mutation.
         sbom: generator=docker.io/docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
         provenance: mode=max
+    - name: Build and stage on the isolated private builder
+      if: inputs.original-digest == '' && steps.metadata.outputs.provider == 'private-oci'
+      id: private-build
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        RELEASE_VERSION: ${{ inputs.version }}
+        BUILDX_GIT_INFO: "false"
+        BUILDX_GIT_LABELS: "false"
+      run: |
+        set -euo pipefail
+        umask 077
+        source "$GITHUB_ACTION_PATH/../docker-promote/release-policy.sh"
+        select_image "$TARGET"
+        export DOCKER_CONFIG="$RUNNER_TEMP/image-release"
+        [[ "$IMAGE_PROVIDER" == private-oci && -s "$DOCKER_CONFIG/config.json" ]] || fail "Missing private builder"
+        image="$DOCKER_REGISTRY/$IMAGE_REPOSITORY_PREFIX/$IMAGE_REPOSITORY_NAME"
+        generator="$(jq -r '.generator + "@sha256:" + .generatorSha256' "$IMAGE_SETTINGS")"
+        metadata="$DOCKER_CONFIG/$TARGET.build.json"
+        docker buildx build --platform linux/amd64,linux/arm64 --file "./$IMAGE_PROJECT/Dockerfile" \
+          --build-arg "APP_VERSION=$RELEASE_VERSION" --label "org.opencontainers.image.version=$RELEASE_VERSION" \
+          --annotation "index,manifest:org.opencontainers.image.version=$RELEASE_VERSION" \
+          --attest type=provenance,mode=max --attest "type=sbom,generator=$DOCKER_REGISTRY/$generator" \
+          --metadata-file "$metadata" \
+          --tag "$image:staged-$RELEASE_VERSION-run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --push . >/dev/null 2>&1 ||
+          fail "Private build or staging failed"
+        digest="$(jq -ser 'select(length == 1) | .[0]["containerimage.digest"] | strings' "$metadata" 2>/dev/null)"
+        [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "Invalid private image index digest"
+        echo "digest=$digest" >> "$GITHUB_OUTPUT"
     - name: Verify staged Docker image digest
       id: validate-image-digest
       shell: bash
       env:
-        DOCKER_REGISTRY: ${{ inputs.registry }}
-        IMAGE_DIGEST: ${{ inputs.original-digest || steps.container-build-digest.outputs.digest }}
+        TARGET: ${{ inputs.target }}
+        IMAGE_DIGEST: ${{ inputs.original-digest || steps.private-build.outputs.digest || steps.container-build-digest.outputs.digest }}
         RECOVERY: ${{ inputs.original-digest != '' }}
-        IMAGE_REPOSITORY_NAME: ${{ inputs.image-repository-name }}
-        IMAGE_REPOSITORY_PREFIX: ${{ inputs.image-repository-prefix }}
         RELEASE_VERSION: ${{ inputs.version }}
       run: |
         set -euo pipefail
 
-        if [[ ! "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-          echo "Expected staged Docker image digest to be a sha256 digest, got: $IMAGE_DIGEST"
-          exit 1
-        fi
+        source "$GITHUB_ACTION_PATH/../docker-promote/release-policy.sh"
+        select_image "$TARGET"
+        [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "Invalid staged image digest"
+        if [[ "$IMAGE_PROVIDER" == private-oci ]]; then export DOCKER_CONFIG="$RUNNER_TEMP/image-release"; fi
 
         staged_image="${DOCKER_REGISTRY}/${IMAGE_REPOSITORY_PREFIX}/${IMAGE_REPOSITORY_NAME}:staged-${RELEASE_VERSION}-run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
         if [[ "$RECOVERY" == true ]]; then
@@ -97,10 +113,10 @@ runs:
         manifest_json=""
         resolved_digest=""
         for attempt in 1 2 3; do
-          if manifest_json="$(docker buildx imagetools inspect "$staged_image" --format '{{json .Manifest}}')" &&
+          if manifest_json="$(docker buildx imagetools inspect "$staged_image" --format '{{json .Manifest}}' 2>/dev/null)" &&
             resolved_digest="$(
               printf '%s\n' "$manifest_json" |
-                jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))'
+                jq -ser 'select(length == 1) | .[0].digest | strings | select(test("^sha256:[0-9a-f]{64}\\z"))' 2>/dev/null
             )" && [[ "$resolved_digest" == "$IMAGE_DIGEST" ]]; then
             break
           fi
@@ -110,7 +126,7 @@ runs:
         done
 
         if [[ "$resolved_digest" != "$IMAGE_DIGEST" ]]; then
-          echo "Staged Docker tag resolved to $resolved_digest instead of expected digest $IMAGE_DIGEST: $staged_image"
+          echo "::error::Staged index differs from the expected digest"
           exit 1
         fi
 
@@ -119,18 +135,19 @@ runs:
             jq -er '
               [.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest] as $digests
               | if ($digests | length) == 1 then $digests[0] else error("Expected exactly one linux/amd64 image manifest") end
-              | select(test("^sha256:[0-9a-f]{64}$"))
-            '
+              | select(test("^sha256:[0-9a-f]{64}\\z"))
+            ' 2>/dev/null
         )"
         linux_arm64_digest="$(
           printf '%s\n' "$manifest_json" |
             jq -er '
               [.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64") | .digest] as $digests
               | if ($digests | length) == 1 then $digests[0] else error("Expected exactly one linux/arm64 image manifest") end
-              | select(test("^sha256:[0-9a-f]{64}$"))
-            '
+              | select(test("^sha256:[0-9a-f]{64}\\z"))
+            ' 2>/dev/null
         )"
 
+        [[ "$linux_amd64_digest" != "$linux_arm64_digest" ]] || fail "Expected distinct platform manifests"
         echo "digest=$IMAGE_DIGEST" >> "$GITHUB_OUTPUT"
         echo "linux-amd64-image-digest=$linux_amd64_digest" >> "$GITHUB_OUTPUT"
         echo "linux-arm64-image-digest=$linux_arm64_digest" >> "$GITHUB_OUTPUT"
@@ -139,27 +156,34 @@ runs:
       if: steps.validate-image-digest.outcome == 'success'
       shell: bash
       env:
-        DOCKER_REGISTRY: ${{ inputs.registry }}
+        TARGET: ${{ inputs.target }}
+        RELEASE_VERSION: ${{ inputs.version }}
         IMAGE_DIGEST: ${{ steps.validate-image-digest.outputs.digest }}
-        IMAGE_REPOSITORY_NAME: ${{ inputs.image-repository-name }}
-        IMAGE_REPOSITORY_PREFIX: ${{ inputs.image-repository-prefix }}
       run: |
         set -euo pipefail
 
-        immutable_image="${DOCKER_REGISTRY}/${IMAGE_REPOSITORY_PREFIX}/${IMAGE_REPOSITORY_NAME}@${IMAGE_DIGEST}"
-        mkdir -p artifacts/sbom
-        linux_amd64_sbom_file="artifacts/sbom/${IMAGE_REPOSITORY_NAME}.linux-amd64.spdx.json"
-        linux_arm64_sbom_file="artifacts/sbom/${IMAGE_REPOSITORY_NAME}.linux-arm64.spdx.json"
-
-        raw_sbom="$(docker buildx imagetools inspect "$immutable_image" --format '{{json .SBOM}}')"
+        source "$GITHUB_ACTION_PATH/../docker-promote/release-policy.sh"
+        select_image "$TARGET"
+        immutable_image="$DOCKER_REGISTRY/$IMAGE_REPOSITORY_PREFIX/$IMAGE_REPOSITORY_NAME@$IMAGE_DIGEST"
+        if [[ "$IMAGE_PROVIDER" == private-oci ]]; then
+          export DOCKER_CONFIG="$RUNNER_TEMP/image-release"
+          cd "$DOCKER_CONFIG"
+          prefix="$TARGET"
+        else
+          mkdir -p artifacts/sbom
+          prefix="artifacts/sbom/$IMAGE_REPOSITORY_NAME"
+        fi
+        linux_amd64_sbom_file="$prefix.linux-amd64.spdx.json"
+        linux_arm64_sbom_file="$prefix.linux-arm64.spdx.json"
+        raw_sbom="$(docker buildx imagetools inspect "$immutable_image" --format '{{json .SBOM}}' 2>/dev/null)"
 
         if ! printf '%s\n' "$raw_sbom" |
           jq -e '
             ."linux/amd64".SPDX
             | select(type == "object")
             | select(.spdxVersion == "SPDX-2.3" and (.SPDXID | type) == "string")
-          ' > "$linux_amd64_sbom_file"; then
-          echo "Failed to extract a valid linux/amd64 SPDX 2.3 SBOM from immutable image: $immutable_image" >&2
+          ' > "$linux_amd64_sbom_file" 2>/dev/null; then
+          echo "Missing or invalid linux/amd64 SPDX 2.3 SBOM" >&2
           exit 1
         fi
 
@@ -168,35 +192,65 @@ runs:
             ."linux/arm64".SPDX
             | select(type == "object")
             | select(.spdxVersion == "SPDX-2.3" and (.SPDXID | type) == "string")
-          ' > "$linux_arm64_sbom_file"; then
-          echo "Failed to extract a valid linux/arm64 SPDX 2.3 SBOM from immutable image: $immutable_image" >&2
+          ' > "$linux_arm64_sbom_file" 2>/dev/null; then
+          echo "Missing or invalid linux/arm64 SPDX 2.3 SBOM" >&2
           exit 1
         fi
 
         echo "linux-amd64-sbom-path=$linux_amd64_sbom_file" >> "$GITHUB_OUTPUT"
         echo "linux-arm64-sbom-path=$linux_arm64_sbom_file" >> "$GITHUB_OUTPUT"
+    - name: Require both private platform scans and private SARIF evidence
+      if: steps.metadata.outputs.provider == 'private-oci'
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        RELEASE_VERSION: ${{ inputs.version }}
+        AMD64: ${{ steps.validate-image-digest.outputs.linux-amd64-image-digest }}
+        ARM64: ${{ steps.validate-image-digest.outputs.linux-arm64-image-digest }}
+      run: |
+        set -euo pipefail
+        source "$GITHUB_ACTION_PATH/../docker-promote/release-policy.sh"
+        select_image "$TARGET"
+        export DOCKER_CONFIG="$RUNNER_TEMP/image-release"
+        image="$DOCKER_REGISTRY/$IMAGE_REPOSITORY_PREFIX/$IMAGE_REPOSITORY_NAME"
+        failed=false
+        for arch in amd64 arm64; do
+          digest="$AMD64"
+          if [[ "$arch" == arm64 ]]; then digest="$ARM64"; fi
+          report="$DOCKER_CONFIG/$TARGET.$arch.sarif"
+          if ! private_evidence scan --image "$image@$digest" --platform "linux/$arch" \
+            --severities critical,high,medium,low --sarif "$report" | valid_private_receipt scan "$digest" ||
+            ! jq -se 'length == 1 and (.[0] | .version == "2.1.0" and
+              (.runs | type == "array" and length > 0 and
+                all(.[]; .results == [] and (.tool.driver.name | type == "string" and length > 0))))' \
+              "$report" >/dev/null 2>&1; then
+            echo "::error::Missing private scan evidence or findings on linux/$arch"
+            failed=true
+          fi
+        done
+        [[ "$failed" == false ]]
     - name: Docker Scout (linux/amd64)
       id: docker-scout-amd64
-      if: steps.validate-image-digest.outcome == 'success'
+      if: steps.metadata.outputs.provider == 'docker-hub' && steps.validate-image-digest.outcome == 'success'
       uses: ./artifacts/docker-scout-action
       with:
         command: cves
-        image: registry://${{ inputs.registry }}/${{ inputs.image-repository-prefix }}/${{ inputs.image-repository-name }}@${{ steps.validate-image-digest.outputs.digest }}
+        image: registry://${{ steps.metadata.outputs.image }}@${{ steps.validate-image-digest.outputs.digest }}
         platform: linux/amd64
-        sarif-file: sarif.${{ inputs.image-repository-name }}.linux-amd64.output.json
+        sarif-file: sarif.${{ steps.metadata.outputs.name }}.linux-amd64.output.json
         summary: true
         only-severities: critical,high,medium,low
         exit-code: true
         ignore-base: false
     - name: Docker Scout (linux/arm64)
       id: docker-scout-arm64
-      if: ${{ always() && steps.validate-image-digest.outcome == 'success' }}
+      if: always() && steps.metadata.outputs.provider == 'docker-hub' && steps.validate-image-digest.outcome == 'success'
       uses: ./artifacts/docker-scout-action
       with:
         command: cves
-        image: registry://${{ inputs.registry }}/${{ inputs.image-repository-prefix }}/${{ inputs.image-repository-name }}@${{ steps.validate-image-digest.outputs.digest }}
+        image: registry://${{ steps.metadata.outputs.image }}@${{ steps.validate-image-digest.outputs.digest }}
         platform: linux/arm64
-        sarif-file: sarif.${{ inputs.image-repository-name }}.linux-arm64.output.json
+        sarif-file: sarif.${{ steps.metadata.outputs.name }}.linux-arm64.output.json
         summary: true
         only-severities: critical,high,medium,low
         exit-code: true
@@ -207,18 +261,18 @@ runs:
       if: >-
         always() && (steps.docker-scout-amd64.outcome == 'success' ||
         (steps.docker-scout-amd64.outcome == 'failure' &&
-        hashFiles(format('sarif.{0}.linux-amd64.output.json', inputs.image-repository-name)) != ''))
+        hashFiles(format('sarif.{0}.linux-amd64.output.json', steps.metadata.outputs.name)) != ''))
       uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       with:
-        sarif_file: sarif.${{ inputs.image-repository-name }}.linux-amd64.output.json
-        category: docker-scout-${{ inputs.image-repository-name }}-linux-amd64
+        sarif_file: sarif.${{ steps.metadata.outputs.name }}.linux-amd64.output.json
+        category: docker-scout-${{ steps.metadata.outputs.name }}-linux-amd64
     - name: Upload Docker Scout SARIF result (linux/arm64)
       id: upload-container-sarif-arm64
       if: >-
         always() && (steps.docker-scout-arm64.outcome == 'success' ||
         (steps.docker-scout-arm64.outcome == 'failure' &&
-        hashFiles(format('sarif.{0}.linux-arm64.output.json', inputs.image-repository-name)) != ''))
+        hashFiles(format('sarif.{0}.linux-arm64.output.json', steps.metadata.outputs.name)) != ''))
       uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       with:
-        sarif_file: sarif.${{ inputs.image-repository-name }}.linux-arm64.output.json
-        category: docker-scout-${{ inputs.image-repository-name }}-linux-arm64
+        sarif_file: sarif.${{ steps.metadata.outputs.name }}.linux-arm64.output.json
+        category: docker-scout-${{ steps.metadata.outputs.name }}-linux-arm64

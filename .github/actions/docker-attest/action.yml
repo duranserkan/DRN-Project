@@ -1,15 +1,11 @@
 name: Docker Attest
-description: "Generates cryptographic artifact attestations for a Docker image digest and publishes them to GitHub and the registry."
+description: "Require index provenance and platform-specific SBOM attestations at the approved destination."
 inputs:
-  registry:
-    description: "Docker registry host used for image names (e.g., docker.io, ghcr.io, registry.example.com)."
-    required: false
-    default: "docker.io"
-  image-repository-prefix:
-    description: "Docker image repository namespace/path without the registry host (e.g., duranserkan, my-org/platform)."
+  version:
+    description: "Release version validated against the tag."
     required: true
-  image-repository-name:
-    description: "The name of the Docker repository target (e.g., drn-project-nexus)."
+  target:
+    description: "Image selector in the trusted release inventory."
     required: true
   image-digest:
     description: "The staged and scanned multi-platform Docker image index digest to attest."
@@ -26,10 +22,6 @@ inputs:
   linux-arm64-sbom-path:
     description: "Path to the linux/arm64 SPDX 2.3 SBOM JSON manifest to attest."
     required: true
-  push-to-registry:
-    description: "Whether to push the generated attestation to the container registry alongside the image."
-    required: false
-    default: "true"
 runs:
   using: "composite"
   steps:
@@ -43,54 +35,90 @@ runs:
         set -euo pipefail
 
         if [[ ! "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-          echo "Expected multi-platform image-digest to be a sha256 digest, got: $IMAGE_DIGEST"
+          echo "Invalid multi-platform image digest"
           exit 1
         fi
         if [[ ! "$LINUX_AMD64_IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-          echo "Expected linux-amd64-image-digest to be a sha256 digest, got: $LINUX_AMD64_IMAGE_DIGEST"
+          echo "Invalid linux/amd64 image digest"
           exit 1
         fi
         if [[ ! "$LINUX_ARM64_IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-          echo "Expected linux-arm64-image-digest to be a sha256 digest, got: $LINUX_ARM64_IMAGE_DIGEST"
+          echo "Invalid linux/arm64 image digest"
           exit 1
         fi
 
-    - name: Format fully qualified subject name
+    - name: Validate platform bindings and resolve the attestation provider
       id: subject
       shell: bash
       env:
-        DOCKER_REGISTRY: ${{ inputs.registry }}
-        IMAGE_PREFIX: ${{ inputs.image-repository-prefix }}
-        IMAGE_NAME: ${{ inputs.image-repository-name }}
+        TARGET: ${{ inputs.target }}
+        RELEASE_VERSION: ${{ inputs.version }}
+        AMD64_SBOM: ${{ inputs.linux-amd64-sbom-path }}
+        ARM64_SBOM: ${{ inputs.linux-arm64-sbom-path }}
       run: |
         set -euo pipefail
-
-        # Docker Hub requires 'index.docker.io' as registry host for GitHub Actions artifact attestations.
-        if [[ "$DOCKER_REGISTRY" == "docker.io" ]]; then
-          echo "name=index.docker.io/${IMAGE_PREFIX}/${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+        source "$GITHUB_ACTION_PATH/../docker-promote/release-policy.sh"
+        select_image "$TARGET"
+        if [[ "$IMAGE_PROVIDER" == docker-hub ]]; then
+          prefix="artifacts/sbom/$IMAGE_REPOSITORY_NAME"
+          # The public attestation subject uses the Hub index hostname.
+          echo "name=index.docker.io/$IMAGE_REPOSITORY_PREFIX/$IMAGE_REPOSITORY_NAME" >> "$GITHUB_OUTPUT"
         else
-          echo "name=${DOCKER_REGISTRY}/${IMAGE_PREFIX}/${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+          cd "$RUNNER_TEMP/image-release"
+          prefix="$TARGET"
         fi
+        [[ "$AMD64_SBOM" == "$prefix.linux-amd64.spdx.json" && "$ARM64_SBOM" == "$prefix.linux-arm64.spdx.json" &&
+          -s "$AMD64_SBOM" && -s "$ARM64_SBOM" && ! -L "$AMD64_SBOM" && ! -L "$ARM64_SBOM" ]] ||
+          fail "Unexpected platform SBOM paths"
+        echo "provider=$IMAGE_PROVIDER" >> "$GITHUB_OUTPUT"
 
+    - name: Sign and read back private provenance and platform SBOMs
+      if: steps.subject.outputs.provider == 'private-oci'
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        RELEASE_VERSION: ${{ inputs.version }}
+        INDEX: ${{ inputs.image-digest }}
+        AMD64: ${{ inputs.linux-amd64-image-digest }}
+        ARM64: ${{ inputs.linux-arm64-image-digest }}
+      run: |
+        set -euo pipefail
+        source "$GITHUB_ACTION_PATH/../docker-promote/release-policy.sh"
+        select_image "$TARGET"
+        export DOCKER_CONFIG="$RUNNER_TEMP/image-release"
+        image="$DOCKER_REGISTRY/$IMAGE_REPOSITORY_PREFIX/$IMAGE_REPOSITORY_NAME"
+        private_evidence provenance --image "$image@$INDEX" --commit "$GITHUB_SHA" |
+          valid_private_receipt provenance "$INDEX" "$GITHUB_SHA" || fail "Private index provenance verification failed"
+        for arch in amd64 arm64; do
+          digest="$AMD64"
+          if [[ "$arch" == arm64 ]]; then digest="$ARM64"; fi
+          sbom="$DOCKER_CONFIG/$TARGET.linux-$arch.spdx.json"
+          hash="$(sha256sum < "$sbom" | cut -d' ' -f1)"
+          private_evidence sbom --image "$image@$digest" --sbom "$sbom" |
+            valid_private_receipt sbom "$digest" "$hash" || fail "Private platform SBOM verification failed"
+        done
     - name: Generate Docker image provenance attestation
+      if: steps.subject.outputs.provider == 'docker-hub'
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
       with:
         subject-name: ${{ steps.subject.outputs.name }}
         subject-digest: ${{ inputs.image-digest }}
-        push-to-registry: ${{ inputs.push-to-registry == 'true' }}
+        push-to-registry: true
 
     - name: Generate linux/amd64 Docker image SBOM attestation
+      if: steps.subject.outputs.provider == 'docker-hub'
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
       with:
         subject-name: ${{ steps.subject.outputs.name }}
         subject-digest: ${{ inputs.linux-amd64-image-digest }}
         sbom-path: ${{ inputs.linux-amd64-sbom-path }}
-        push-to-registry: ${{ inputs.push-to-registry == 'true' }}
+        push-to-registry: true
 
     - name: Generate linux/arm64 Docker image SBOM attestation
+      if: steps.subject.outputs.provider == 'docker-hub'
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
       with:
         subject-name: ${{ steps.subject.outputs.name }}
         subject-digest: ${{ inputs.linux-arm64-image-digest }}
         sbom-path: ${{ inputs.linux-arm64-sbom-path }}
-        push-to-registry: ${{ inputs.push-to-registry == 'true' }}
+        push-to-registry: true

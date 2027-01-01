@@ -9,7 +9,7 @@ difficulty: intermediate
 
 ## Scrutiny Mandate
 
-Review diffs, commits, PRs, and agent output critically. Support claims with repository evidence, static checks, or authorized execution. Do not claim verification without evidence or bypass execution gates.
+Review diffs, commits, PRs and agent output against source, static checks or authorized results. Enforce [confidentiality](../basic-security-checklist/SKILL.md#confidentiality) on inputs, generated output and findings. Keep execution gates.
 
 ## Repository Context Gate
 
@@ -141,7 +141,7 @@ Before approving, ask: "If this causes an incident in 6 months, what was the roo
 | Data loss | Destructive migration, overwrite path, missing backup/rollback |
 | Broken contract | Removed member, changed response shape, renamed config key |
 | False confidence | Test asserts plumbing only, mock hides integration failure |
-| Supply-chain risk | Dependency, action, or image that fails the [dependency security checks](../basic-security-checklist/SKILL.md#dependency-security), including canonical digest/provenance verification and full immutable action SHAs |
+| Supply-chain risk | Missing [dependency security checks](../basic-security-checklist/SKILL.md#dependency-security), provenance, digest or immutable action SHA |
 | Runtime drift | Container image/runtime version no longer matches repository profile or project metadata |
 
 ## Related Skills

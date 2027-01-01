@@ -1,0 +1,28 @@
+# The operations accept a different tree and suite inventory without adding defaults.
+include "contract"; valid_settings
+{"solution":"ExampleApp.slnx","frontend":"src/Web","artifact":"web","browserHost":"tests/Web/Web.csproj","suites":[{"name":"unit","project":"tests/Unit.csproj"},{"name":"browser","project":"tests/Web/Web.csproj"}],"stable":"main","preview":"next"}
+true
+
+include "contract"; valid_settings
+{}
+false
+
+include "contract"; valid_settings
+{"solution":"App.slnx","frontend":"Web","artifact":"bad\nweb","browserHost":"Web.csproj","suites":[{"name":"unit","project":"Unit.csproj"}],"stable":"main","preview":"next"}
+false
+
+include "contract"; valid_settings
+{"solution":"App.slnx","frontend":"../Web","artifact":"web","browserHost":"Web.csproj","suites":[{"name":"unit","project":"Unit.csproj"}],"stable":"main","preview":"next"}
+false
+
+include "contract"; valid_settings
+{"solution":"App.slnx","frontend":"Web","artifact":"web","browserHost":"Web.csproj","suites":[],"stable":"main","preview":"next"}
+false
+
+include "contract"; valid_settings
+{"solution":"App.slnx","frontend":"Web","artifact":"web","browserHost":"Web.csproj","suites":[{"name":"unit","project":"Unit.csproj"},{"name":"unit","project":"Other.csproj"}],"stable":"main","preview":"next"}
+false
+
+include "contract"; valid_settings
+{"solution":"App.slnx","frontend":"Web","artifact":"web","browserHost":"Web.csproj","suites":[{"name":"unit","project":"-option.csproj"}],"stable":"main","preview":"next"}
+false

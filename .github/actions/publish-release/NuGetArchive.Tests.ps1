@@ -1,8 +1,9 @@
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/NuGetArchive.ps1"
 
-# Use the packed SharedKernel pair, including its analyzer DLLs. Never edit the release feed.
-$id = 'DRN.Framework.SharedKernel'
+# Use the first declared package pair. Never edit the release feed.
+$policy = Get-Content -Raw -LiteralPath "$PSScriptRoot/../nuget-pack-all/release.json" | ConvertFrom-Json -AsHashtable
+$id = @($policy.modules.Values)[0]
 $version = $env:RELEASE_VERSION
 $base = Join-Path $env:RUNNER_TEMP "release-feed/$id.$version"
 $primary = "$base.nupkg"

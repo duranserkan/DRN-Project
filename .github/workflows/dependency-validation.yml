@@ -29,6 +29,9 @@ jobs:
         shell: bash
         run: |
           jq -L scan-nuget-vulnerabilities --run-tests scan-nuget-vulnerabilities/report.test
+          jq -L ci-settings --run-tests ci-settings/contract.test
+          jq -L ci-settings -se 'include "contract"; length == 1 and (.[0] | valid_settings)' ci-settings/repository.json >/dev/null
+          pwsh -NoProfile -NonInteractive -File nuget-dependency-policy/RestorePolicy.Tests.ps1
           bash docker-promote/release-policy.tests.sh
           pwsh -NoProfile -NonInteractive -File publish-release/NuGetPolicy.Tests.ps1
 
@@ -88,7 +91,7 @@ jobs:
           allow-licenses: ${{ steps.trusted.outputs.runtime }}
           fail-on-scopes: runtime
           fail-on-severity: high
-          show-openssf-scorecard: true
+          show-openssf-scorecard: ${{ github.event.repository.visibility == 'public' }}
 
       - name: Label trusted development and unknown review
         if: *trusted-review

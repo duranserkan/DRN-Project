@@ -112,13 +112,13 @@ Regenerate from all group loaders:
 
 ## 3. Stage 3: Sync `AGENTS.md` And Profile
 
-Keep `AGENTS.md` portable. Put project-specific facts in `.agent/repository-profile.md`.
+Keep `AGENTS.md` portable. Apply [confidentiality](../skills/basic-security-checklist/SKILL.md#confidentiality) to public profile facts.
 
 ### Profile Overview And Commands
 
 - Populate Type, Architecture, Frontend, and Testing from discovered projects.
-- Replace copied commands using destination manifests, scripts, build files, or CI and its runner/package manager. Flag unsupported commands. Never invent them.
-- Preserve the repo rule: do not run build/test commands unless the user explicitly allows it.
+- Derive commands from destination manifests, scripts, build files or CI and its tooling. Flag unsupported commands.
+- Builds and tests require explicit user authorization.
 
 ### Skill Discovery And Custom Routes
 

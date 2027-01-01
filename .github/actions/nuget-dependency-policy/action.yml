@@ -5,22 +5,52 @@ inputs:
   working-directory:
     description: "Repository checkout containing NuGet.Config."
     required: true
+  validate-consumers:
+    description: Also require the local feed and source mappings for package consumer builds.
+    default: "false"
 runs:
   using: composite
   steps:
     - name: Validate NuGet source policy
       shell: bash
       working-directory: ${{ inputs.working-directory }}
+      env:
+        TRUSTED_REVISION: ${{ github.event.pull_request.base.sha || github.sha }}
       run: |
         set -euo pipefail
 
         # In split-checkout PR jobs, the working directory is PR-controlled but
         # GITHUB_WORKSPACE/NuGet.Config comes from the trusted base checkout.
-        [[ -f NuGet.Config ]] || {
+        [[ -f NuGet.Config && ! -L NuGet.Config && -f "$GITHUB_WORKSPACE/NuGet.Config" && ! -L "$GITHUB_WORKSPACE/NuGet.Config" ]] || {
           echo 'NuGet dependency policy violation: NuGet.Config is required.' >&2
           exit 1
         }
+        [[ "$TRUSTED_REVISION" =~ ^[0-9a-f]{40}$ ]]
+        git -C "$GITHUB_WORKSPACE" show "$TRUSTED_REVISION:NuGet.Config" | cmp -s - "$GITHUB_WORKSPACE/NuGet.Config"
         cmp -s NuGet.Config "$GITHUB_WORKSPACE/NuGet.Config" || {
           echo 'NuGet dependency policy violation: NuGet.Config must exactly match the trusted restore source policy.' >&2
           exit 1
         }
+        # Vulnerability discovery can consult the hierarchy even with restore disabled.
+        extra="$(find . -name .git -prune -o -iname nuget.config ! -path ./NuGet.Config -print -quit)"
+        [[ -z "$extra" ]] || { echo 'Unexpected additional NuGet configuration.' >&2; exit 1; }
+    - name: Require an approved restore and audit boundary
+      shell: pwsh
+      env:
+        ISOLATED: ${{ runner.environment == 'self-hosted' && vars.CI_NUGET_ISOLATION == 'verified' }}
+        PUBLIC: ${{ github.event.repository.visibility == 'public' }}
+        CONSUMERS: ${{ inputs.validate-consumers }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        . "$env:GITHUB_ACTION_PATH/RestorePolicy.ps1"
+        $policy = Get-Content -Raw -LiteralPath "$env:GITHUB_ACTION_PATH/restore.json" | ConvertFrom-Json -AsHashtable
+        $root = Get-Content -Raw -LiteralPath "$env:GITHUB_WORKSPACE/NuGet.Config"
+        if ($env:CONSUMERS -ceq 'true') {
+          $local = "$env:GITHUB_WORKSPACE/.github/actions/nuget-pack-all"
+          $consumerConfig = Get-Content -Raw -LiteralPath "$local/Consumers.config"
+          $inventory = Get-Content -Raw -LiteralPath "$local/release.json" | ConvertFrom-Json -AsHashtable
+          if (!$consumerConfig -or !$inventory.modules.Count) { throw 'Missing release feed policy' }
+          Assert-RestorePolicy $policy $root ($env:ISOLATED -eq 'true') $consumerConfig @($inventory.modules.Values) -Private ($env:PUBLIC -ne 'true')
+        } elseif ($env:CONSUMERS -ceq 'false') {
+          Assert-RestorePolicy $policy $root ($env:ISOLATED -eq 'true') -Private ($env:PUBLIC -ne 'true')
+        } else { throw 'Invalid consumer policy mode' }

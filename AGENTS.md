@@ -20,7 +20,8 @@ Resolve conflicts with TRIZ first, then rank remaining tradeoffs:
 ## Portability Contract
 
 - Keep `AGENTS.md`, generic skills, and generic workflows reusable across repositories.
-- Put project names, exact commands, modules, release rules, source maps, and framework overrides in `.agent/repository-profile.md`.
+- Keep public project facts, commands, modules, release rules, source maps and framework overrides in `.agent/repository-profile.md`.
+- Keep private context in its authorized environment. Use fictional examples and [check for disclosure](.agent/skills/basic-security-checklist/SKILL.md#confidentiality) before collecting, copying or sharing information.
 - Keep relative documentation links within the portable agent bundle. Resolve repository-local docs and source through the current profile or discovery. Framework skills may link to canonical upstream docs, with version guidance, without requiring a framework source checkout.
 - Discover solution files, test projects, frontend roots, docs folders, and CI workflows before hardcoding paths.
 - Generic skills (`basic-*`, `test-*`, unscoped `frontend-*`) must not require one repository's types, package names, or paths.
@@ -33,8 +34,8 @@ Resolve conflicts with TRIZ first, then rank remaining tradeoffs:
 2. Read `.agent/repository-profile.md` when present; treat it as the local overlay.
 3. Load only task-needed skills.
 4. Seek supporting and counter examples; do not stop at the examples already shown.
-5. Safe inspection and static checks such as `rg`, `git status`, `git diff --check`, and `wc -m` may run without confirmation. For every `npm` or `dotnet` invocation, including read-only subcommands, require an explicit user request, show the exact command, and wait for confirmation before running it. This also applies when a script or wrapper invokes either tool.
-6. Restore, build, run apps, or test only within the allowed execution scope. Profile commands and skill examples do not grant permission to run `npm` or `dotnet`.
+5. Safe inspection and static checks such as `rg`, `git status`, `git diff --check` and `wc -m` need no confirmation. Every direct or indirect `npm` or `dotnet` invocation, even read-only, requires an explicit user request. Show the exact command and wait for confirmation.
+6. Restore, build, run apps or test only as authorized. Command examples grant no permission.
 
 ## Discovery Conventions
 
@@ -82,7 +83,7 @@ Use the profile first. If it is missing or silent, discover by convention:
 - Decide release-note impact before finishing source, packaging, or published-doc changes; record "not required" when no trigger applies.
 - Keep release notes focused on consumer impact. Omit documentation-only edits, internal refactors, and duplicate entries. Follow profile-specific release rules.
 - Omit restore/build/run/test/benchmark/load-test steps from plans unless explicitly allowed; use static verification instead.
-- **No Unapproved Helper Script Generation or Execution**: Agents must NOT create, write, or execute ad-hoc helper scripts or code (e.g. Python, Bash, Node, custom tools) to automate or perform tasks. Ad-hoc scripts are strictly prohibited under the sync safety contract. If writing or executing an ad-hoc script or code is strictly required for a non-sync task, the agent MUST first provide a detailed description (including purpose, full content, exact commands, and potential risks) and obtain explicit user approval before writing or running it.
+- Never create, write or run ad hoc helper scripts or code for sync. For other tasks, only when strictly necessary, first provide the purpose, full content, exact commands and risks and obtain explicit user approval.
 - **Digest and Commit Verification on Version Updates**: Whenever container base images, Docker/Docker Compose services, or package dependency versions are added or updated, verify their content digests (or provenance hashes) against canonical registry manifests or repository metadata prior to committing. Require third-party GitHub Actions to use full immutable Git commit SHAs (with version comments), verifying tag-to-commit alignment separately according to the repository profile.
 - **No CAD Artifact Bypassing**: `/clarify`, `/answer`, and `/develop` must create or update workspace-local artifacts such as `CLARIFY-*.md` and `DEVELOP-*.md` in `.agent/temp/`. System plans must reference and link those documents.
 - After `/clarify`, route target edits through `/answer`, a valid `DEVELOP-*` handoff, and `/develop`. Manual mode waits for the next workflow invocation. Automatic progression must satisfy the owning autonomy and approval gates.

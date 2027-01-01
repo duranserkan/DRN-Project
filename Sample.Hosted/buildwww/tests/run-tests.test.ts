@@ -33,8 +33,9 @@ vi.mock('node:child_process', () => ({
         assert.equal(args[0], '--run');
         const script = args[1]!;
         const child = new EventEmitter();
-        const report = options.env.DRN_HOSTED_LCOV;
+        const report = options.env.HOSTED_LCOV;
         if (script === 'test:browser:managed' && report) {
+            assert.equal(report, options.env.DRN_HOSTED_LCOV);
             assert.equal(readFileSync(report, 'utf8'), unitReport);
             writeFileSync(report, combinedReport);
         }
@@ -135,6 +136,7 @@ test.each([
 ])('only successful hosted runs publish merged LCOV (CI=$ci, failure=$fail)', async ({ ci, fail }) => {
     using directory = mkdtempDisposableSync(join(process.cwd(), '.coverage-test-'));
     const report = join(directory.path, 'combined.info');
+    vi.stubEnv('HOSTED_LCOV', join(directory.path, 'different.info'));
     if (ci) vi.stubEnv('CI', 'true');
     vi.spyOn(console, 'log').mockImplementation(() => {});
     failure = fail;

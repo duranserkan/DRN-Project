@@ -129,3 +129,45 @@ gh attestation verify \
 ```
 
 Replace `drn-project-sample` with `drn-project-nexus` to verify the Nexus image.
+
+## Private registry contract
+
+The [local release policy](../.github/actions/docker-stage-scan-all/registry.json) selects Docker Hub for these public images. A private repository must replace it with `{"provider":"private-oci","settingsSha256":"<64 lowercase hex digits>"}` and use a protected release environment. Pin the SHA-256 of the exact UTF-8 bytes of the `DOCKER_PRIVATE_CONFIG` secret, including any final newline. Review changes to this pin with the release policy. Never commit the real settings.
+
+For example, a fictional two-image deployment could use the following settings. Replace each placeholder with a verified SHA-256 in lowercase hex. The keys under `images` must match the local staging, attestation, promotion and recovery steps. Match `tagPrefix` to the local tag filters.
+
+```json
+{
+  "provider": "private-oci",
+  "registry": "registry.example.test:5443",
+  "namespace": "example/app",
+  "tagPrefix": "release/v",
+  "images": {
+    "sample": { "name": "web", "project": "ExampleApp.Web" },
+    "nexus": { "name": "api", "project": "ExampleApp.Api" }
+  },
+  "generator": "tools/sbom",
+  "generatorSha256": "<mirrored SBOM generator digest>",
+  "evidenceSha256": "<approved evidence executable digest>",
+  "retention": "staging-only"
+}
+```
+
+Provision the following before enabling either release workflow.
+
+- Use an isolated, ephemeral Linux self-hosted runner with a preconfigured Buildx builder for both platforms. Trust the registry certificate. Enforce network restrictions on the runner, daemon, builder and evidence tools. Allow only approved private services for image operations. Block redirects, external token challenges, public discovery, telemetry and public mirrors. Mirror verified dependencies and use an approved credential-free restore gateway. Never pass registry credentials to the build, a PR or a browser job. Destroy local state after each job, including on cancellation.
+- Supply release-only `DOCKER_USERNAME` and `DOCKER_PUBLISH_TOKEN` for the approved host. Require direct HTTPS Basic authentication, OCI index and attestation support, and manifest reads by tag and digest. A missing manifest must return HTTP 404 with `MANIFEST_UNKNOWN`. Promotion writes identical index bytes and verifies the digest after publication. Require exclusive publisher access, immutable exact versions, serialized stable aliases and no preview aliases.
+- Keep staging tags through the recovery window. Retry with the same approved settings and the original digests. Use registry policy to expire **only staging tags** after recovery. Never delete a shared manifest by digest. The Hub cleanup token and API apply only to public Hub releases.
+
+### Private evidence provider
+
+The operator must supply a reviewed `image-evidence` executable on the trusted runner path. This repository supplies no private service or credentials. The pinned executable must check actual provider capabilities, use an up-to-date offline vulnerability database, and keep reports, signatures and attestations in protected storage. Return a single JSON object and exit successfully only after verifying the requested operation. Missing or unverified evidence blocks publication.
+
+| Operation | Required evidence |
+| --- | --- |
+| `capabilities` | `{"egress":"isolated","redirects":false,"scanner":"offline","attestations":"private","immutableVersions":true,"stagingRetention":"through-recovery"}` |
+| `scan --image IMAGE@DIGEST --platform PLATFORM --severities critical,high,medium,low --sarif FILE` | Scan each platform manifest including base layers. Preserve private SARIF 2.1.0 even on findings. Success requires a report with empty results, `findings: 0` and `privateSarif: true`. |
+| `provenance --image IMAGE@DIGEST --commit SHA` | Sign the index, read back and verify the provenance and return the matching `commit`. |
+| `sbom --image IMAGE@DIGEST --sbom FILE` | Sign and verify each manifest's SPDX 2.3 document by readback. Return the exact file's hex `sbomSha256`. |
+
+Each scan, provenance or SBOM receipt must also contain the requested `operation`, the full `sha256:` image `digest` and `verified: true`. Review network isolation, the signing identity and private readback independently before authorizing a release.

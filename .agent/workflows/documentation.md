@@ -30,6 +30,8 @@ Use `.agent/repository-profile.md` `Documentation Modules`. If absent, find modu
 
 ## 3. Load Evidence
 
+Apply [confidentiality](../skills/basic-security-checklist/SKILL.md#confidentiality) before collecting examples and again on previews, links, generated output and package metadata.
+
 For each scoped module:
 
 ```text

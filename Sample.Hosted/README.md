@@ -572,9 +572,40 @@ The standalone command installs the matching Chromium headless shell. `test:all`
 
 The runner waits for four private Sample hosts and checks deliberate failures with dummy data before signing in. It provisions temporary PostgreSQL databases and Mailpit inboxes. Mutating journeys use distinct disposable accounts. Read-only shell checks reuse sign-in cookies in memory and open fresh browser contexts. CI uses the pinned browser image with external networking disabled and forwards only the verified application ports. Local runs use installed Chromium. A skip, missing proof, unexpected browser artifact or failed teardown fails the managed run.
 
-Local and CI runs show the source location, test title and duration as each hosted test passes. Playwright collects titles before running fixtures. Treat titles as public, including parameterized values. Never include credentials, account data or tokens. Titles containing email addresses, URLs or query strings fall back to the source location and duration. Failures show the status and source location. There are no hosted trace uploads.
+Local and CI runs show each hosted failure once in the terminal. GitHub Actions also lists failures in expandable rows with status, duration and the spec location. A fixed step name can identify the last failed check. Playwright captures titles at discovery. Keep every title public, including parameterized values. Unsafe titles fall back to the source location. Never include credentials, account data or tokens. Hosted tracing, video and screenshots stay off.
 
-The full run reports the percentage of required browser scenarios with passing evidence independently of [frontend line coverage](#frontend-tests).
+The full run checks 21 required browser scenarios separately from test results and [frontend line coverage](#frontend-tests). Its expected inventory is 81 tests, including mobile focus and reflow for five error pages and keyboard navigation between articles. A missing proof has no render marker. An unsuccessful proof came from a test that did not pass. A runner failure can occur without a failed test. Only a successful full managed run satisfies the gate.
+
+The [summary regression](buildwww/tests/hosted/hostedReporter.test.ts) uses the earlier 77-test inventory. The example uses synthetic columns, step names and individual durations. Both missing proofs belong to the profile journey.
+
+~~~markdown
+## ❌ Test Run Summary - Frontend hosted tests (Playwright)
+
+| Total | Passed | Failed | Skipped | Flaky | Duration |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 77 | 75 | 2 | 0 | 0 | 121.68s |
+
+### ❌ Failures (2)
+
+<details><summary><code>profile.spec.ts:211:1 › picture validation and account isolation across tabs protect images and feedback</code> - 123ms</summary>
+
+<pre>failed during warm cache</pre>
+</details>
+
+<details><summary><code>tools.spec.ts:148:1 › server failures and browser errors have distinct notification references</code> - 456ms</summary>
+
+<pre>failed during browser report</pre>
+</details>
+
+### Hosted browser coverage
+
+| Scope | Verified | Required | Coverage |
+| --- | ---: | ---: | ---: |
+| Browser scenarios | 19 | 21 | 90.5% |
+
+- Missing browser proof picture
+- Missing browser proof feedback-account-switch
+~~~
 
 ### Manual checks on an existing host
 

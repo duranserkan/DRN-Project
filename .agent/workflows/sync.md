@@ -82,6 +82,8 @@ Selectors are UTF-8, control-character-free, endpoint-relative POSIX paths/globs
 
 ## 4. Decision Model
 
+Check [confidentiality](../skills/basic-security-checklist/SKILL.md#confidentiality) on selectors, mappings and proposed content. Block private transfers. Preserve required evidence locally and keep destination policy and credentials out of shared files.
+
 Apply the [Sync Shared Decision Rules](./_shared/sync-shared.md#3-decision-model). Map each canonical correspondence to a `decision-rule` and `decision-verdict`:
 
 | Verdict | Condition | Gate |

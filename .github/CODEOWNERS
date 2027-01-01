@@ -33,11 +33,16 @@
 # Dependency declarations, toolchain manifests, and container configurations are a supply-chain control plane.
 # Branch rulesets must require code-owner review for these patterns.
 *.csproj @duranserkan
+*.dcproj @duranserkan
+*.fsproj @duranserkan
+*.vbproj @duranserkan
+*.proj @duranserkan
 *.props @duranserkan
 *.targets @duranserkan
 *.rsp @duranserkan
 *.slnx @duranserkan
 packages.lock.json @duranserkan
+packages.config @duranserkan
 package.json @duranserkan
 package-lock.json @duranserkan
 /Sample.Hosted/vite.config.ts @duranserkan
@@ -47,6 +52,8 @@ NuGet.Config @duranserkan
 /global.json @duranserkan
 /.config/dotnet-tools.json @duranserkan
 .node-version @duranserkan
+.nvmrc @duranserkan
+.tool-versions @duranserkan
 Dockerfile @duranserkan
 /.dockerignore @duranserkan
 Dockerfile.dockerignore @duranserkan

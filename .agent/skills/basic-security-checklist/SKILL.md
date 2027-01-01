@@ -53,6 +53,12 @@ Validate required fields, types, lengths, and allowed values at the server bound
 - Do not bypass MFA, tenant, or scope checks unless the repository profile explicitly defines a safe exception path.
 - Use secure cookie/session defaults from the framework or repository profile.
 
+## Confidentiality
+
+Use only information authorized for the destination. Keep private repository identities, organizations, customers, internal endpoints, registry addresses, absolute local paths, credentials and other private context in the authorized environment. Use fictional names and reserved domains such as `example.test`. Never import real values into prompts, examples, tests, deny lists or search queries.
+
+Collect the minimum evidence. Check links, command output, screenshots, copied metadata, generated files, summaries, logs, patches, commits and artifacts before transfer or publication. Report a leak by safe location and category without repeating the value. Stop the affected transfer. Preserve required source evidence, exact hashes and approval records within their authorized scope. Keep safe operational IDs under [identifier traceability](../../../AGENTS.md#identifier-traceability).
+
 ## Secrets Management
 
 - Never commit secrets to source control.

@@ -1,0 +1,49 @@
+# CI configuration and manual transfer
+
+The public configuration uses NuGet.org and Docker Hub. Configure a private destination before enabling any workflow. A blank repository needs protected branches, owner review for CI and dependency changes, required status checks, CodeQL merge protection, dependency review, restricted artifacts and attestations, and separate protected preview and production environments. Block a required check when its service or isolation is unavailable.
+
+## What travels together
+
+Paths in the first two columns are relative to `.github/` unless stated otherwise.
+
+| Shared operations | Repository-owned files and settings | Required agreement |
+| --- | --- | --- |
+| `workflows/frontend-artifact.yml`, `frontend-browser-tests.yml`, `dependency-validation.yml`, `actions/ci-settings/{action.yml,contract.*}` | `workflows/ci-inventory.yml`, `actions/ci-settings/repository.json`, `CODEOWNERS`, `dependabot.yml`, `dependency-policy.json` | Root solution, package directory, disposable host project, ordered suites starting with unit, artifact stem and protected branch names. Keep the browser image digest aligned with the lockfile. |
+| `actions/frontend-validation`, `npm-dependency-policy`, `restore-frontend-assets`, SDK, build, test, CodeQL, Sonar and vulnerability actions | `workflows/pull-request.yml`, branch callers, analysis settings, host adapters and coverage paths | Retain secretless PRs, the separate browser container, both Playwright suites, all backend reports, same-attempt web assets and merged coverage, and the aggregate gates. |
+| `actions/nuget-dependency-policy` checks, `nuget-pack`, `nuget-push`, `nuget-sbom` and `publish-release/*.ps1` with their tests | `actions/nuget-dependency-policy/restore.json`, `nuget-pack-all/` including `release.json` and `Consumers.config`, `nuget-push-all/`, root `NuGet.Config` | Match the source and audit policy, package pairs, project names, ordered slots, direct and transitive consumers, supplier and SPDX namespace. |
+| Per-image staging, metadata, attestation, promotion and `actions/docker-promote/release-policy.*` | `actions/docker-*-all/`, including `docker-stage-scan-all/registry.json`, and `publish-release/action.yml` | Keep selector names consistent across the explicit two-image sequence and signed recovery inventory. Change every step and test together for a different count. Keep Hub cleanup exclusive to Hub. |
+| Artifact verification, per-platform scans and recovery checks | `workflows/release*.yml`, `actions/verify-release-tag-head`, `actions/release-version-from-tag`, branch filters, concurrency and protected environments | Require the tag and live protected HEAD at validation and publication. Keep both tag-aware actions, the local `release/v` convention, preview filters, previous-tag comparison, publisher permissions and version rules aligned. |
+
+For a new port, first install the approved actions, policy and inventory on each protected base. Remove the one-time public base transition in `ci-inventory.yml` and use the validated action outputs directly. The transition covers only the reviewed public commit before this action existed. A PR reads trusted CI files at its base SHA and tests candidate source under `src`. Never substitute candidate policy for missing base files. Require `pr-gatekeeper` and code scanning results on both branches.
+
+The application supplies its own SDK projects, solution, tool manifest, lockfiles, build properties, Dockerfiles, web root, Vite and test configuration. Preserve `.node-version`, `.npmrc`, `package.json`, `package-lock.json`, `tsconfig.json`, the coverage helper import and its tests. This npm policy accepts public dependencies only. Block other topologies until there is a reviewed equivalent. Adapt local `buildwww/tests/hosted/` launchers, host filters, routes, transport, LCOV root normalization and privacy probes. The browser workflow expects `browserServer.ts`, `runHosted.ts`, `HOSTED_BROWSER_TRANSPORT`, `HOSTED_LCOV`, a successful exit and both completion lines. See the [host contract](../Sample.Hosted/README.md#required-hosted-browser-checks).
+
+## Secretless dependency restore
+
+Private NuGet consumption requires an isolated, disposable self-hosted Linux runner and an authenticated gateway **outside** the build. Set `CI_VALIDATION_RUNNER`, `CI_BROWSER_RUNNER`, `CI_ANALYSIS_RUNNER` and `CI_PUBLISH_RUNNER` to separate approved runner labels. Restrict the release and analysis pools to trusted workflows. Set `CI_NUGET_ISOLATION=verified` only after independently verifying runner, Docker and BuildKit egress. The variable alone provides no isolation.
+
+1. Use `{"provider":"mirror","consumerPattern":"ExampleApp.*"}` in the local restore policy. Provide the reserved TLS alias `https://packages.ci.test/v3/index.json` inside the isolated network, including builds. Only the gateway holds upstream credentials. Use a dedicated, read-only snapshot of dependencies approved for PR disclosure. Block untrusted PRs if those packages cannot be shared safely.
+2. In root `NuGet.Config` clear package sources, source mappings and audit sources. Use only key `mirror` with the alias above, protocol version 3 for the package source, pattern `*` and the same audit URL. In `Consumers.config` also map `ExampleApp.*` exclusively to the local `release` feed at `%RUNNER_TEMP%/release-feed`. Follow the [offline fixtures](../.github/actions/nuget-dependency-policy/RestorePolicy.Tests.ps1) for exact XML. Check all released IDs against the local pattern.
+3. Serve immutable reviewed packages, tools and current [NuGet audit data](https://learn.microsoft.com/en-us/nuget/concepts/auditing-packages) including `VulnerabilityInfo`. Deny public fallback, external resource URLs, redirects, challenges to other hosts, forwarding unknown IDs and unapproved telemetry. Enforce this for discovery, lookups, vulnerability scans and container restores. Use fresh package stores, locked project restores and explicit configuration. [Package source mapping](https://learn.microsoft.com/en-us/nuget/consume-packages/package-source-mapping) alone cannot constrain cached packages or every command.
+4. Keep the credential-free config available through `.dockerignore` and use it explicitly in each Dockerfile. Provide verified base images, SDK and tool downloads through approved routes. Never put credentials in PRs, browser jobs, checkout configuration, build arguments, layers, logs or caches. Destroy the runner and builder after each job. Restrict analysis, dependency metadata, artifacts, logs and attestations to authorized recipients.
+
+## Publication and recovery
+
+Restore access grants no publication privileges. The private release environment must support both the [immutable package and symbol contract](verify-published-nuget-packages.md#private-publication-contract) and the [private OCI and evidence contract](../Docker/README.md#private-registry-contract). Configure protected secrets only on the appropriate callers. Fictional names below illustrate the bindings.
+
+| Example secrets | Inputs on `publish-release` |
+| --- | --- |
+| `EXAMPLE_NUGET_ROOT`, `EXAMPLE_NUGET_READ`, `EXAMPLE_NUGET_PUBLISH` | `nuget-private-root`, `nuget-read-token`, `nuget-publish-key` |
+| `EXAMPLE_IMAGE_SETTINGS`, `EXAMPLE_IMAGE_USER`, `EXAMPLE_IMAGE_WRITE` | `docker-private-config`, `docker-username`, `docker-publish-token` |
+
+Leave public login and cleanup inputs empty for private publication. Keep real destinations in protected settings and review their policy hashes. Use an approved analysis destination and a separate analysis secret such as `EXAMPLE_ANALYSIS_TOKEN` only in trusted analysis. Require digest checks, SBOMs, provenance, readback and private retention. Re-run validation jobs together before publication. After the signed inventory exists, retry only the original publish job with the same artifacts, approved destinations, versions and staged digests. Stop on expired evidence, changed refs, redirects, mismatches or incompatible providers.
+
+## Manual sync example
+
+From the physical common parent of fictional direct children `ExampleSeed` and `ExampleApp`, use [manual sync](../.agent/workflows/sync.md). The example assumes the seed has top-level `Web` and `Api` projects and the corresponding target projects already exist. Confirm every literal against both trees before planning.
+
+~~~text
+/sync pair: ExampleSeed & ExampleApp; direction: ExampleSeed -> ExampleApp; only: .github/workflows & .github/actions & .github/CODEOWNERS & .github/dependency-policy.json & .github/dependabot.yml & agent & .node-version & global.json & .config/dotnet-tools.json & Directory.Build.props & NuGet.Config & .dockerignore & Web/Dockerfile & Api/Dockerfile & Web/.npmrc & Web/buildwww/tests; map: Web/Dockerfile = ExampleApp.Web/Dockerfile & Api/Dockerfile = ExampleApp.Api/Dockerfile & Web/.npmrc = ExampleApp.Web/.npmrc & Web/buildwww/tests = ExampleApp.Web/buildwww/tests
+~~~
+
+`agent` selects `AGENTS.md`, rules, workflows, skills and the local profile. Reconcile the profile against the target's public facts. Exclude `.agent/temp/**`, secrets, private metadata, build output and caches. Preserve target callers, policies and identities as reviewed local differences. Inventory the application dependencies above, consumer fixtures, owner guides and any additional imports. Obtain separate scope approval for missing dependencies. Review Apply and Acceptance per subscope, verify the user's commit, then repeat the same scope and mappings. Shared files should agree and only recorded local differences should remain. A new or unexplained difference needs review.

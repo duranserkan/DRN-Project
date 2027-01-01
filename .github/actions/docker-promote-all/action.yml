@@ -1,14 +1,8 @@
 name: Docker Promote All
-description: "Check both Docker Hub repositories, then promote scanned digests using the staging job's Buildx session and login."
+description: "Check all repositories, publish exact versions and then advance stable aliases."
 inputs:
   phase:
     description: "Use preflight before package publication and promote only after NuGet confirmation."
-    required: true
-  registry:
-    description: "Docker Hub registry host (docker.io)."
-    required: true
-  image-repository-prefix:
-    description: "Docker Hub namespace containing both public repositories."
     required: true
   version:
     description: "Release version extracted from the release tag."
@@ -34,18 +28,14 @@ runs:
       uses: $/.github/actions/docker-promote
       with:
         operation: preflight
-        registry: ${{ inputs.registry }}
-        image-repository-prefix: ${{ inputs.image-repository-prefix }}
-        image-repository-name: drn-project-sample
+        target: sample
         version: ${{ inputs.version }}
         image-digest: ${{ inputs.sample-image-digest }}
     - name: Check Nexus tags
       uses: $/.github/actions/docker-promote
       with:
         operation: preflight
-        registry: ${{ inputs.registry }}
-        image-repository-prefix: ${{ inputs.image-repository-prefix }}
-        image-repository-name: drn-project-nexus
+        target: nexus
         version: ${{ inputs.version }}
         image-digest: ${{ inputs.nexus-image-digest }}
 
@@ -55,9 +45,7 @@ runs:
       uses: $/.github/actions/docker-promote
       with:
         operation: exact
-        registry: ${{ inputs.registry }}
-        image-repository-prefix: ${{ inputs.image-repository-prefix }}
-        image-repository-name: drn-project-sample
+        target: sample
         version: ${{ inputs.version }}
         image-digest: ${{ inputs.sample-image-digest }}
     - name: Publish exact Nexus version
@@ -65,9 +53,7 @@ runs:
       uses: $/.github/actions/docker-promote
       with:
         operation: exact
-        registry: ${{ inputs.registry }}
-        image-repository-prefix: ${{ inputs.image-repository-prefix }}
-        image-repository-name: drn-project-nexus
+        target: nexus
         version: ${{ inputs.version }}
         image-digest: ${{ inputs.nexus-image-digest }}
 
@@ -76,9 +62,7 @@ runs:
       uses: $/.github/actions/docker-promote
       with:
         operation: alias
-        registry: ${{ inputs.registry }}
-        image-repository-prefix: ${{ inputs.image-repository-prefix }}
-        image-repository-name: drn-project-sample
+        target: sample
         version: ${{ inputs.version }}
         image-digest: ${{ inputs.sample-image-digest }}
     - name: Advance stable Nexus alias
@@ -86,8 +70,6 @@ runs:
       uses: $/.github/actions/docker-promote
       with:
         operation: alias
-        registry: ${{ inputs.registry }}
-        image-repository-prefix: ${{ inputs.image-repository-prefix }}
-        image-repository-name: drn-project-nexus
+        target: nexus
         version: ${{ inputs.version }}
         image-digest: ${{ inputs.nexus-image-digest }}

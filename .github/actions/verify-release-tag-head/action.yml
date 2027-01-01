@@ -18,13 +18,15 @@ runs:
         set -euo pipefail
 
         tag='^refs/tags/release/v[0-9]+\.[0-9]+\.[0-9]+'
-        case "$SOURCE_BRANCH" in
-          master) tag+='$' ;;
-          develop) tag+='-preview[0-9]{3}$' ;;
-          *) echo "::error::Unknown release branch"; exit 1 ;;
-        esac
+        policy="$GITHUB_WORKSPACE/.github/actions/ci-settings"
+        channel="$(jq -L "$policy" -ser --arg branch "$SOURCE_BRANCH" '
+          include "contract";
+          select(length == 1) | .[0] | select(valid_settings) |
+          if .stable == $branch then "stable" elif .preview == $branch then "preview"
+          else error("Unknown release branch") end' "$policy/repository.json")"
+        if [[ "$channel" == stable ]]; then tag+='$'; else tag+='-preview[0-9]{3}$'; fi
         if [[ "$GITHUB_EVENT_NAME" != push || ! "$GITHUB_REF" =~ $tag ]]; then
-          echo "::error::Expected a release tag push for $SOURCE_BRANCH"
+          echo "::error::Expected a release tag push for this branch"
           exit 1
         fi
 
@@ -45,6 +47,6 @@ runs:
 
         if [[ -z "$tag_sha" || "${peeled:-$tag_sha}" != "$head" || "$branch_sha" != "$head" || "$event" != "$head" ]]; then
           echo "::error::Release refs no longer authorize this checkout"
-          echo "$branch=$branch_sha $GITHUB_REF=${peeled:-$tag_sha} event=$event checkout=$head"
+          echo "branch=$branch_sha tag=${peeled:-$tag_sha} event=$event checkout=$head"
           exit 1
         fi

@@ -2,37 +2,63 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 # Local validation and registry tools must never inherit the publishing key.
 $nugetApiKey = $env:NUGET_API_KEY
+$privateKey = $env:NUGET_PRIVATE_PUBLISH_KEY
+$nugetReadToken = $env:NUGET_READ_TOKEN
+$privateRoot = $env:NUGET_PRIVATE_ROOT
 $env:NUGET_API_KEY = $null
+$env:NUGET_PRIVATE_PUBLISH_KEY = $null
+$env:NUGET_READ_TOKEN = $null
+$env:NUGET_PRIVATE_ROOT = $null
 . "$PSScriptRoot/NuGetPolicy.ps1"
 . "$PSScriptRoot/NuGetArchive.ps1"
 . "$PSScriptRoot/NuGetRegistry.ps1"
 
+$policyPath = Join-Path $env:GITHUB_WORKSPACE '.github/actions/nuget-pack-all/release.json'
+if ((realpath -e -- $policyPath) -cne $policyPath) { throw 'Invalid publication policy path' }
+$policy = Get-Content -Raw -LiteralPath $policyPath | ConvertFrom-Json -AsHashtable
+Assert-NuGetPolicy $policy $privateRoot
+if ($env:PRIVATE_REPOSITORY -ine [string]($policy.provider -ceq 'private-immutable')) {
+    throw 'Publication policy and repository visibility disagree'
+}
+if ($policy.provider -ceq 'private-immutable') {
+    if ($nugetApiKey) { throw 'Unexpected public publishing key' }
+    $nugetApiKey = $privateKey
+} elseif ($nugetReadToken -or $privateKey) { throw 'Unexpected private credentials' }
 $version = $env:RELEASE_VERSION
-if ($version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(-preview[0-9]{3})?$' -or
-    $env:GITHUB_REF -cne "refs/tags/release/v$version") {
+if ($env:GITHUB_EVENT_NAME -cne 'push' -or
+    $version -cnotmatch '\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-preview[0-9]{3})?\z' -or
+    $env:GITHUB_REF -cne "refs/tags/$($policy.tagPrefix)$version") {
     throw 'Package version does not match the release tag'
 }
 
 $root = Join-Path $env:GITHUB_WORKSPACE 'artifacts/packages'
-$releaseModules = 'SharedKernel', 'Utils', 'EntityFramework', 'Hosting', 'Testing'
+$releaseModules = @($policy.modules.Keys)
 $temporary = [IO.Directory]::CreateTempSubdirectory()
+
+# Keep private package names out of action outputs, the recovery inventory and status messages.
+function Get-InventoryBase([string]$Module) {
+    if ($policy.provider -ceq 'private-immutable') { return "$Module.$version" }
+    return "$($policy.modules[$Module]).$version"
+}
 
 function Get-PackageHashes([string[]]$Modules, [switch]$ValidateArchives) {
     $files = @(Get-ChildItem -LiteralPath $root -Force | Where-Object { $_.Extension -in '.nupkg', '.snupkg' })
-    if ($files.Count -ne 2 * $releaseModules.Count) { throw 'Expected exactly five package and symbol pairs' }
+    if ($files.Count -ne 2 * $releaseModules.Count) { throw 'Expected exactly one package and symbol pair per module' }
     $hashes = [ordered]@{}
     foreach ($module in $Modules) {
-        $id = "DRN.Framework.$module"
+        $id = $policy.modules[$module]
+        $key = Get-InventoryBase $module
         foreach ($extension in 'nupkg', 'snupkg') {
             $name = "$id.$version.$extension"
             $path = Join-Path $root $name
-            if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (realpath -e -- $path) -cne $path) {
-                throw "Missing or linked release file $name"
+            if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (realpath -e -- $path 2>$null) -cne $path) {
+                throw "Missing or linked release file $key.$extension"
             }
-            $hashes[$name] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+            $hashes["$key.$extension"] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
         }
         if ($ValidateArchives) {
-            Assert-PackagePair "$root/$id.$version.nupkg" "$root/$id.$version.snupkg" $id $version
+            try { Assert-PackagePair "$root/$id.$version.nupkg" "$root/$id.$version.snupkg" $id $version }
+            catch { throw "Invalid package or symbols for $key" }
         }
     }
     return $hashes
@@ -63,7 +89,7 @@ function Get-VerifiedPackageHashes([string[]]$Modules = $releaseModules) {
 function Get-NuGetUploadPlan([string]$PendingJson) {
     $ordered = @(Get-UploadOrder (Get-VerifiedPackageHashes) $PendingJson)
     foreach ($module in $releaseModules) {
-        $id = "DRN.Framework.$module.$version"
+        $id = Get-InventoryBase $module
         $pair = @($ordered | Where-Object { $_ -ceq "$id.nupkg" -or $_ -ceq "$id.snupkg" })
         if ($pair.Count) {
             "$module=$(ConvertTo-Json -InputObject $pair -Compress)"
@@ -72,18 +98,15 @@ function Get-NuGetUploadPlan([string]$PendingJson) {
 }
 
 function Publish-NuGetModule([string]$Module, [string]$PendingJson, [string]$ApiKey) {
-    if (!$ApiKey) { throw 'Missing NuGet publishing key' }
+    if ([string]::IsNullOrWhiteSpace($ApiKey)) { throw 'Missing NuGet publishing key' }
     if ($releaseModules -cnotcontains $Module) { throw 'Unknown release module' }
     $hashes = Get-VerifiedPackageHashes $Module
     foreach ($name in (Get-UploadOrder $hashes $PendingJson)) {
-        $options = @()
-        if ($name.EndsWith('.nupkg')) {
-            $options = @('--no-symbols')
-        } elseif (!(Test-PackageMissing $name $hashes[$name])) {
-            # NuGet.org allows symbol replacement. Preflight absence can become stale during scans.
+        # Preflight absence can become stale during scans. Never replace a symbol or a package.
+        if (!(Test-PackageMissing $name $hashes[$name])) {
             Write-Host "Verified $name became available since preflight. Skipping upload."
             continue
         }
-        dotnet nuget push "$root/$name" @options --api-key $ApiKey --source https://api.nuget.org/v3/index.json
+        Publish-RegistryFile $name $ApiKey
     }
 }

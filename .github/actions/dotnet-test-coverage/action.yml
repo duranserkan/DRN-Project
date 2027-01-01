@@ -1,5 +1,5 @@
 name: Dotnet Test Coverage
-description: "Run unit, analyzer, and integration tests in Release mode through dotnet-coverage for SonarCloud."
+description: "Run and verify the required backend coverage for Sonar."
 inputs:
   working-directory:
     description: "Repository directory containing the test projects and .NET tool manifest."
@@ -8,27 +8,16 @@ inputs:
 runs:
   using: "composite"
   steps:
-    - name: Test Unit Coverage
-      shell: bash
-      working-directory: ${{ inputs.working-directory }}
-      env:
-        TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
-      run: dotnet tool run dotnet-coverage collect "dotnet run --project DRN.Test.Unit/DRN.Test.Unit.csproj --no-build --verbosity minimal --configuration Release -- --report-gh" -f xml -o "coverage-unit.xml"
-    - name: Test Analyzer Coverage
-      shell: bash
-      working-directory: ${{ inputs.working-directory }}
-      env:
-        TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
-      run: dotnet tool run dotnet-coverage collect "dotnet run --project DRN.Test.Analyzer/DRN.Test.Analyzer.csproj --no-build --verbosity minimal --configuration Release -- --report-gh" -f xml -o "coverage-analyzer.xml"
-    - name: Test Integration Coverage
-      shell: bash
-      working-directory: ${{ inputs.working-directory }}
-      env:
-        TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
-      run: dotnet tool run dotnet-coverage collect "dotnet run --project DRN.Test.Integration/DRN.Test.Integration.csproj --no-build --verbosity minimal --configuration Release -- --report-gh" -f xml -o "coverage-integration.xml"
+    - id: suites
+      uses: ./.github/actions/dotnet-test
+      with:
+        working-directory: ${{ inputs.working-directory }}
+        coverage: "true"
     - name: Require line coverage from every backend suite
       shell: pwsh
       working-directory: ${{ inputs.working-directory }}
+      env:
+        REPORTS: ${{ steps.suites.outputs.reports }}
       run: |
         $lineCoverage = @'
         (/results//module//range[
@@ -40,7 +29,8 @@ runs:
           ]/@id
         ])[1]
         '@
-        foreach ($report in 'coverage-unit.xml', 'coverage-analyzer.xml', 'coverage-integration.xml') {
+        if (!$env:REPORTS) { throw "Missing backend test inventory" }
+        foreach ($report in $env:REPORTS.Split(',')) {
           if (!(Select-Xml -LiteralPath $report -XPath $lineCoverage)) {
             throw "Missing backend line coverage in $report"
           }

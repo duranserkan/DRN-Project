@@ -7,8 +7,11 @@ const layouts = [
     { path: './Faq', skip: 'Skip to main content', target: 'heading' },
     { path: './User/Login', skip: 'Skip to main content', target: 'heading' },
     { path: './User/ResetPassword?ticket=invalid', skip: 'Skip to message', target: 'heading' },
+    { path: './BadRequest', skip: 'Skip to message', target: 'main' },
+    { path: './AccessDenied', skip: 'Skip to message', target: 'main' },
     { path: './NotFound', skip: 'Skip to message', target: 'main' },
     { path: './TooManyRequests', skip: 'Skip to message', target: 'main' },
+    { path: './SomethingWentWrong', skip: 'Skip to message', target: 'main' },
 ];
 
 for (const { path, skip, target } of layouts) {
@@ -22,6 +25,20 @@ for (const { path, skip, target } of layouts) {
         await expectNoHorizontalOverflow(main);
     });
 }
+
+test('article links move focus through support pages to the password reset form', async ({ page }) => {
+    await page.goto('./Terms');
+    const main = page.getByRole('main');
+    for (const { link, heading } of [
+        { link: 'account information, cookie choices and notification history', heading: 'Privacy' },
+        { link: 'contact the site administrator', heading: 'Contact' },
+        { link: 'report it privately to the project maintainer', heading: 'Security' },
+        { link: 'request a reset link', heading: 'Forgot password?' },
+    ]) {
+        await main.getByRole('link', { name: link, exact: true }).press('Enter');
+        await expect(main.getByRole('heading', { level: 1, name: heading, exact: true })).toBeFocused();
+    }
+});
 
 test('the FAQ keyboard disclosure leads to the reset form', async ({ page }) => {
     await page.goto('./Faq');
