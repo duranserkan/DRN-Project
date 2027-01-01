@@ -34,7 +34,7 @@ public class ProfilePictureController(IProfilePictureRepository ppRepository, IW
             image = File(picture.ImageData, contentType);
         }
 
-        Response.Headers.CacheControl = "private, no-cache, must-revalidate";
+        Response.Headers.CacheControl = "private, max-age=2592000, must-revalidate";
         Response.Headers.AppendCommaSeparatedValues("Vary", "Cookie", "Authorization");
 
         return image;

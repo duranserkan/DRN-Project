@@ -327,9 +327,10 @@ public class ProfilePictureControllerTests
         response.Content.Headers.ContentType!.MediaType.Should().Be(contentType);
         response.Headers.CacheControl.Should().NotBeNull();
         response.Headers.CacheControl!.Private.Should().BeTrue();
-        response.Headers.CacheControl.NoCache.Should().BeTrue();
+        response.Headers.CacheControl.NoCache.Should().BeFalse();
+        response.Headers.CacheControl.NoStore.Should().BeFalse();
         response.Headers.CacheControl.MustRevalidate.Should().BeTrue();
-        response.Headers.CacheControl.MaxAge.Should().BeNull();
+        response.Headers.CacheControl.MaxAge.Should().Be(TimeSpan.FromDays(30));
         response.Content.Headers.Expires.Should().BeNull();
         response.Headers.Vary.Should().Contain(["Cookie", "Authorization"]);
     }
