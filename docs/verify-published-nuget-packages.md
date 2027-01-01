@@ -5,7 +5,7 @@ Published packages are available from two locations:
 - For normal consumption, open the [NuGet.org profile](https://www.nuget.org/profiles/duranserkan), select the package and version, then use **Download package**.
 - For the exact pre-publish files, select the tag in the [stable release](https://github.com/duranserkan/DRN-Project/actions/workflows/release.yml) or [preview release](https://github.com/duranserkan/DRN-Project/actions/workflows/release-preview.yml) workflow. Match the **NuGet packages and SBOM verified** artifact ID in the `publish` summary to the artifact under **Artifacts**. Extract it into `artifacts/packages/`. Each successful `codeql-pack` run preserves its `packages-attempt-N` artifact for the repository's retention period. A failed validation rerun may not create a new package artifact. Older runs may use `packages`.
 
-For a recovered release, use the package artifact ID in the signed `release-identity` inventory. The inventory records the tag, source commit, run, validated artifact IDs, file hashes and both scanned image indexes. Its ordered `frontends` list binds each app to its validation attempt, web root ID and digest, SBOM ID and coverage ID. A backend-only release has an empty list. Older releases without an inventory may have skipped duplicate versions. For those releases check the attempt that first uploaded each file.
+For a recovered release, use the package artifact ID in the signed `release-identity` inventory. The inventory records the tag, source commit, run, validated artifact IDs, file hashes and an ordered `images` array of `{name, digest}` records. Each name is an inventory selector and each digest identifies the scanned index. Its ordered `frontends` list binds each app to its validation attempt, web root ID and digest, SBOM ID and coverage ID. A backend-only release has an empty list. Older releases without an inventory may have skipped duplicate versions. For those releases check the attempt that first uploaded each file.
 
 After extracting the artifact into `artifacts/packages/`, replace `RELEASE_VERSION` in the example path and verify an original workflow artifact's provenance and SPDX 2.2 SBOM attestation directly (for preview packages, replace `release.yml` with `release-preview.yml`):
 
@@ -50,18 +50,25 @@ Repeat for each package. If verification fails, use the original file from the p
 
 Restoring dependencies from a private mirror does not grant publishing access. A private publisher needs a private repository, restricted artifacts and attestations, a protected release environment and a gateway that supports both immutable packages and immutable portable symbols. Block the release if any of these capabilities is unavailable.
 
-Keep [the package policy](../.github/actions/nuget-pack-all/release.json) and the named pack and push steps under local review. This fictional example pins the UTF-8 SHA-256 of `https://packages.example.test/release` without a trailing slash or newline.
+Put the ordered `packages` list in [repository.json](../.github/actions/ci-settings/repository.json). Both [publication modes](portable-ci.md#nuget-publication) include the release author, date and full commit hash in the package description and both Markdown documents.
+
+```json
+{
+  "packages": ["ExampleApp.Core", "ExampleApp.Data"]
+}
+```
+
+Keep the destination in [release.json](../.github/actions/nuget-pack-all/release.json). This fictional example pins the UTF-8 SHA-256 of `https://packages.example.test/release` without a trailing slash or newline.
 
 ```json
 {
   "provider": "private-immutable",
   "tagPrefix": "release/v",
-  "rootSha256": "37d6346132158b4464aaa462dc2b34676e7e9530f0c3b9bcea90c784cc80e6e1",
-  "modules": { "slot1": "ExampleApp.Core", "slot2": "ExampleApp.Data" }
+  "rootSha256": "37d6346132158b4464aaa462dc2b34676e7e9530f0c3b9bcea90c784cc80e6e1"
 }
 ```
 
-Use dependency order in all three places. Set each push step's module and plan output to its opaque slot. Omit `public-history` and supply approved SBOM labels. Keep source mapping and audits in the local consumer configuration. Map release IDs to the verified local feed. Use the approved mirror for other dependencies and audits.
+The private inventory and pending upload list use numbered slots. In this example `slot1` identifies `ExampleApp.Core` and `slot2` identifies `ExampleApp.Data`. Resolve slots using the original release commit's package order. The gateway receives the actual package IDs. Supply approved SBOM labels. Keep source mapping and audits in the local consumer configuration. Map release IDs to the verified local feed. Use the approved mirror for other dependencies and audits.
 
 Pass the protected environment secrets `EXAMPLE_NUGET_ROOT`, `EXAMPLE_NUGET_READ` and `EXAMPLE_NUGET_PUBLISH` as `nuget-private-root`, `nuget-read-token` and `nuget-publish-key` to `publish-release`. Omit `nuget-user`. Reserve that input for public NuGet.org trusted publishing. Keep these secrets out of validation, browser and container builds.
 
@@ -78,12 +85,12 @@ Before publication, the release gate requires the direct and transitive Hosting 
 
 Restrict NuGet publishing to the approved stable and preview workflows. Ensure each package version has only one writer. [NuGet.org permits replacement of published symbols](https://learn.microsoft.com/en-us/nuget/api/symbol-package-publish-resource#push-a-symbol-package). The publisher rechecks each missing symbol immediately before submission, skips matching bytes and stops on a conflict. Another writer could still publish between the check and the upload.
 
-After submission, [NuGet.org processes uploads asynchronously](https://learn.microsoft.com/en-us/nuget/nuget-org/publish-a-package#package-validation-and-indexing). Docker promotion requires all five packages and all five symbol files to be downloadable and match the signed inventory. Confirmation allows up to 15 minutes within the existing 45-minute publish job. A timeout leaves the release unconfirmed.
+After submission, [NuGet.org processes uploads asynchronously](https://learn.microsoft.com/en-us/nuget/nuget-org/publish-a-package#package-validation-and-indexing). Before Docker promotion, every package listed in the release commit's [repository.json](../.github/actions/ci-settings/repository.json) and its symbols must be downloadable and match the signed inventory. Confirmation allows up to 15 minutes within the existing 45-minute publish job. A timeout leaves the release unconfirmed.
 
 1. Open the original tag run. Confirm the tag and protected branch still point to its commit. If the inventory upload failed, check the run's artifacts before retrying. A lost response can leave a valid `release-identity` artifact. Once recorded, retry only `publish` in that run. A full rerun can replace the validated artifact IDs and will then be rejected.
-2. Check that the original package and inventory artifacts remain available, along with every listed web root and frontend SBOM. Keep both `staged-*` tags from the inventory's staging attempt until promotion succeeds. The publisher verifies the inventory signer, compares all original identities and hashes, rescans the same indexes by digest and cleans up the original staging tags after promotion.
+2. Check that the original package and inventory artifacts remain available, along with every listed web root and frontend SBOM. Keep all `staged-*` tags from the inventory's staging attempt until promotion succeeds. The publisher verifies the inventory signer, compares all original identities and hashes, rescans the same indexes by digest and cleans up the original staging tags after promotion.
 3. Check the package status on NuGet.org for validation failures or pending indexing. Wait for indexing before retrying. Existing packages must pass NuGet.org signature verification and match the original bytes after reconstruction on a copy. Existing symbols must match their original bytes directly. Only missing files are submitted. Even a retry with no uploads verifies the entire release.
-4. If the original evidence or either image digest has expired, a ref moved, validation failed or content differs, stop. Investigate the original run and registry state. Use a new reviewed version if recovery is impossible. Never move a published tag to repair a failed run.
+4. If the original evidence or any image digest has expired, a ref moved, validation failed or content differs, stop. Investigate the original run and registry state. Use a new reviewed version if recovery is impossible. Never move a published tag to repair a failed run.
 
 ### Retire staging tags after abandoning a release
 
@@ -91,5 +98,5 @@ Keep staging tags while recovery is possible. Use this procedure for an abandone
 
 1. Download `release-identity.json` from the original run's `release-identity` artifact. If the upload never created an artifact, confirm that publication never started. For cleanup only, copy the exact JSON from **Staging evidence for manual cleanup** in that attempt's job summary, including the final newline. Never use the summary to resume publication.
 2. Verify the file's GitHub provenance against the repository, stable or preview workflow, original tag ref and commit. Match `run`, `ref`, `commit` and `stagingAttempt` to the original attempt. Compare `imagePolicyHash` with the SHA-256 of the original [Docker Hub policy](../.github/actions/docker-stage-scan-all/registry.json) bytes. Older inventories use `namespaceHash`, the SHA-256 of the namespace without a trailing newline.
-3. Remove `refs/tags/release/v` from `ref` to get the version. Check `staged-<version>-run-<run>-<stagingAttempt>` in both repositories before deleting either tag. A confirmed missing tag needs no action. Each remaining index digest must match `sample` for `drn-project-sample` or `nexus` for `drn-project-nexus`. If evidence is missing, ambiguous or inconsistent, stop and escalate to the release owner.
+3. Remove `refs/tags/release/v` from `ref` to get the version. Check `staged-<version>-run-<run>-<stagingAttempt>` in every approved repository before deleting any tag. Match `images[].name` in order to the release commit’s inventory. Look up each project name in the verified registry policy’s `images` map and compare its remaining index to the signed `digest`. For older runs use the original commit’s aliases or named digest fields. A confirmed missing tag needs no action. If evidence is missing, ambiguous or inconsistent, stop and escalate to the release owner.
 4. Delete only verified staging tags by name in Docker Hub. Never delete by digest. Leave exact versions, moving aliases and all other staging tags untouched.

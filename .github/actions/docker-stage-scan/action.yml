@@ -21,6 +21,9 @@ inputs:
     required: false
     default: linux/amd64,linux/arm64
 outputs:
+  selector:
+    description: Inventory key bound to this scan.
+    value: ${{ inputs.target }}
   image-digest:
     description: "Index digest checked by the required scanner for each platform."
     value: ${{ steps.validate-image-digest.outputs.digest }}

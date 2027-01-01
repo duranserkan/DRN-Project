@@ -1,4 +1,7 @@
 $ErrorActionPreference = 'Stop'
+if ($env:NUGET_PRIVATE_ROOT -or $env:NUGET_READ_TOKEN -or $env:NUGET_PRIVATE_PUBLISH_KEY -or $env:NUGET_API_KEY) {
+    throw 'Run offline policy tests without registry credentials'
+}
 . "$PSScriptRoot/NuGetPolicy.ps1"
 
 function Assert-Conflict([scriptblock]$Case, [string]$Reason) {
@@ -10,10 +13,50 @@ function Assert-Conflict([scriptblock]$Case, [string]$Reason) {
     throw "Accepted invalid release: $Reason"
 }
 
+function Test-NuGetInventory {
+    $workspace = [IO.Directory]::CreateTempSubdirectory()
+    try {
+        $actions = Join-Path $workspace.FullName '.github/actions'
+        $null = [IO.Directory]::CreateDirectory("$actions/ci-settings")
+        $null = [IO.Directory]::CreateDirectory("$actions/nuget-pack-all")
+        $inventory = "$actions/ci-settings/repository.json"
+        $release = "$actions/nuget-pack-all/release.json"
+        $destination = '{"provider":"nuget.org","tagPrefix":"release/v"}'
+        $settings = '{"packages":["Example.Core","Example.App"]}'
+        Set-Content -LiteralPath $inventory -Value $settings
+        Set-Content -LiteralPath $release -Value $destination
+        $policy = Read-NuGetPolicy $workspace.FullName
+        Assert-NuGetPolicy $policy ''
+        if (($policy.modules.Keys -join ',') -cne 'slot1,slot2' -or
+            ($policy.modules.Values -join ',') -cne 'Example.Core,Example.App') { throw 'Package order or identity changed' }
+
+        $changed = $settings | ConvertFrom-Json
+        [array]::Reverse($changed.packages)
+        $changed | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $inventory
+        $policy = Read-NuGetPolicy $workspace.FullName
+        if ($policy.modules.slot1 -cne 'Example.App' -or $policy.modules.slot2 -cne 'Example.Core') {
+            throw 'Inventory changes did not reach the release plan'
+        }
+
+        Set-Content -LiteralPath $release -Value '{"provider":"nuget.org","tagPrefix":"release/v","modules":{"Other":"Example.Other"}}'
+        Assert-Conflict { Read-NuGetPolicy $workspace.FullName } 'Invalid NuGet inventory'
+        Set-Content -LiteralPath $release -Value $destination
+        foreach ($invalid in '{}', '{"packages":[]}', '{"packages":[{"id":"Example.App"}]}', $settings.Replace('Example.App', 'example.core')) {
+            Set-Content -LiteralPath $inventory -Value $invalid
+            Assert-Conflict { Read-NuGetPolicy $workspace.FullName } 'Invalid NuGet inventory'
+        }
+
+        @{ provider = 'private-immutable'; tagPrefix = 'release/v'; rootSha256 = 'a' * 64 } |
+            ConvertTo-Json | Set-Content -LiteralPath $release
+        Set-Content -LiteralPath $inventory -Value $settings
+        $policy = Read-NuGetPolicy $workspace.FullName
+        if ($policy.modules.slot1 -cne 'Example.Core' -or $policy.modules.slot2 -cne 'Example.App') {
+            throw 'Private release slots do not match the package order'
+        }
+    } finally { $workspace.Delete($true) }
+}
+
 function Test-PrivateGateway {
-    if ($env:NUGET_PRIVATE_ROOT -or $env:NUGET_READ_TOKEN -or $env:NUGET_PRIVATE_PUBLISH_KEY -or $env:NUGET_API_KEY) {
-        throw 'Run offline policy tests without registry credentials'
-    }
     . "$PSScriptRoot/NuGetRegistry.ps1"
     function curl { throw 'Unexpected public registry access' }
     function dotnet { throw 'Unexpected public publisher' }
@@ -112,6 +155,7 @@ function Test-PrivateGateway {
     } finally { $temporary.Delete($true) }
 }
 
+Test-NuGetInventory
 Test-PrivateGateway
 
 # Run the actual decision logic without a network, publisher credentials or real sleeps.

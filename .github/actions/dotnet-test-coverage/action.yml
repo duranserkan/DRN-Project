@@ -5,8 +5,8 @@ inputs:
     description: "Repository directory containing the test projects and .NET tool manifest."
     required: false
     default: "."
-  suites:
-    description: "Ordered suite inventory validated before the build."
+  backendTests:
+    description: "Ordered backend test project names validated before the build."
     required: true
   reports:
     description: "Coverage reports registered with Sonar for those suites."
@@ -17,7 +17,7 @@ runs:
     - uses: ./.github/actions/dotnet-test-all
       with:
         working-directory: ${{ inputs.working-directory }}
-        suites: ${{ inputs.suites }}
+        backendTests: ${{ inputs.backendTests }}
         coverage: "true"
     - name: Require line coverage from every backend suite
       shell: pwsh

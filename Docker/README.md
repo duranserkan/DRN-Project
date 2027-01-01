@@ -107,7 +107,7 @@ The root, Infra, and standalone PostgreSQL stacks fix `PGDATA` to `/data/postgre
 
 ## Verify Published Container Images
 
-Stable images use an exact `X.Y.Z` tag and a moving `X.Y` alias. Previews use only `X.Y.Z-previewNNN`. Each stable release line has one queued publisher. It checks both repositories, publishes both exact versions and advances aliases only from verified older versions. An existing exact tag must resolve to the scanned digest. A partial promotion can leave the repositories at different versions. Follow [release recovery](../docs/verify-published-nuget-packages.md#recover-a-partial-publication) before retrying.
+Stable images use an exact `X.Y.Z` tag and a moving `X.Y` alias. Previews use only `X.Y.Z-previewNNN`. Each stable release line has one queued publisher. It checks every repository, publishes all exact versions and advances aliases only from verified older versions. An existing exact tag must resolve to the scanned digest. A partial promotion can leave the repositories at different versions. Follow [release recovery](../docs/verify-published-nuget-packages.md#recover-a-partial-publication) before retrying.
 
 For each public Docker Hub repository, restrict writers to the publisher. In [Tag mutability settings](https://docs.docker.com/docker-hub/repos/manage/hub-images/immutable-tags/), make exact versions immutable with `^[0-9]+\.[0-9]+\.[0-9]+(-preview[0-9]{3})?$`. Leave the moving and staging tags mutable. Confirm this separately in Docker Hub. Registry enforcement protects against writes outside the workflow. The publisher needs public registry reads and a verifiable OCI version annotation on an existing alias and its exact version.
 
@@ -134,7 +134,9 @@ Replace `drn-project-sample` with `drn-project-nexus` to verify the Nexus image.
 
 The [local release policy](../.github/actions/docker-stage-scan-all/registry.json) selects Docker Hub for these public images. A private repository must replace it with `{"provider":"private-oci","settingsSha256":"<64 lowercase hex digits>"}` and use a protected release environment. Pin the SHA-256 of the exact UTF-8 bytes of the `DOCKER_PRIVATE_CONFIG` secret, including any final newline. Review changes to this pin with the release policy. Never commit the real settings.
 
-For example, a fictional two-image deployment could use the following settings. Replace each placeholder with a verified SHA-256 in lowercase hex. The keys under `images` must match the local staging, attestation, promotion and recovery steps. Match `tagPrefix` to the local tag filters.
+The ordered `images` list in [repository.json](../.github/actions/ci-settings/repository.json) selects apps to publish. Each project uses `<name>/Dockerfile`. Both public and private registry settings map the exact project names to distinct repository names. The release rejects extra, missing or mismatched entries before login or cleanup. Frontend activation has no effect on this list.
+
+For example, a fictional deployment could list `ExampleApp.Web` and `ExampleApp.Api` in `apps` and declare `"images": ["ExampleApp.Web", "ExampleApp.Api"]`. Staging, attestation, promotion and cleanup follow the array order. Signed recovery requires the same ordered project names and original digests. Replace each placeholder with a verified SHA-256 in lowercase hex. Match `tagPrefix` to the local tag filters.
 
 ```json
 {
@@ -143,8 +145,8 @@ For example, a fictional two-image deployment could use the following settings. 
   "namespace": "example/app",
   "tagPrefix": "release/v",
   "images": {
-    "sample": { "name": "web", "project": "ExampleApp.Web" },
-    "nexus": { "name": "api", "project": "ExampleApp.Api" }
+    "ExampleApp.Web": "web",
+    "ExampleApp.Api": "api"
   },
   "generator": "tools/sbom",
   "generatorSha256": "<mirrored SBOM generator digest>",

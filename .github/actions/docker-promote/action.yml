@@ -1,5 +1,5 @@
 name: Docker Promote
-description: "Check or promote one scanned OCI index at its approved registry."
+description: "Apply one publication operation to every scanned OCI index in repository order."
 inputs:
   operation:
     description: "Check the index and tags (preflight), publish the immutable version (exact), or advance the stable alias (alias)."
@@ -7,11 +7,8 @@ inputs:
   version:
     description: "Release version extracted from the release tag."
     required: true
-  target:
-    description: "Image selector in the trusted release inventory."
-    required: true
-  image-digest:
-    description: "Scanned index digest for this repository."
+  images:
+    description: "Ordered JSON array of scanned image selectors and index digests."
     required: true
 runs:
   using: "composite"
@@ -21,12 +18,11 @@ runs:
       env:
         OPERATION: ${{ inputs.operation }}
         RELEASE_VERSION: ${{ inputs.version }}
-        TARGET: ${{ inputs.target }}
-        IMAGE_DIGEST: ${{ inputs.image-digest }}
+        IMAGES: ${{ inputs.images }}
       run: |
         set -euo pipefail
         source "$GITHUB_ACTION_PATH/release-policy.sh"
-        select_image "$TARGET"
+        load_registry
 
         request=(--disable --silent --proto '=https' --max-redirs 0 --connect-timeout 10 --max-time 30 --max-filesize 4194304)
         read_request=("${request[@]}" --retry 2 --retry-max-time 60)
@@ -93,4 +89,4 @@ runs:
           fail "Promoted tag does not match the scanned digest"
         }
 
-        release_image "$OPERATION" "$IMAGE_REPOSITORY_NAME" "$IMAGE_DIGEST"
+        release_images "$OPERATION" "$IMAGES"

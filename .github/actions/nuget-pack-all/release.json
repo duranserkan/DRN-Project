@@ -1,11 +1,4 @@
 {
   "provider": "nuget.org",
-  "tagPrefix": "release/v",
-  "modules": {
-    "SharedKernel": "DRN.Framework.SharedKernel",
-    "Utils": "DRN.Framework.Utils",
-    "EntityFramework": "DRN.Framework.EntityFramework",
-    "Hosting": "DRN.Framework.Hosting",
-    "Testing": "DRN.Framework.Testing"
-  }
+  "tagPrefix": "release/v"
 }

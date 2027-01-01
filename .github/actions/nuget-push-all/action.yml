@@ -22,7 +22,7 @@ inputs:
 runs:
   using: "composite"
   steps:
-    - name: Verify the complete inventory and group missing files by module
+    - name: Verify the complete inventory and pending files before login
       id: plan
       shell: pwsh
       env:
@@ -36,7 +36,7 @@ runs:
       run: |
         . "$env:GITHUB_WORKSPACE/.github/actions/publish-release/Reconcile-NuGet.ps1"
         Assert-NuGetCredentials $policy.provider ($env:PUBLIC_USER -eq 'true') ($env:PRIVATE_READ -eq 'true') ($env:PRIVATE_WRITE -eq 'true')
-        Get-NuGetUploadPlan $env:PENDING >> $env:GITHUB_OUTPUT
+        $null = Get-NuGetUploadPlan $env:PENDING
 
     - name: NuGet login (OIDC trusted publishing)
       id: nuget-login
@@ -45,63 +45,17 @@ runs:
       with:
         user: ${{ inputs.nuget-user }}
 
-    # Keep dependency order. Recovery can require just one file from a pair.
-    - name: Push SharedKernel
-      if: steps.plan.outputs.SharedKernel
-      uses: $/.github/actions/nuget-push
-      with:
-        module: SharedKernel
-        version: ${{ inputs.version }}
-        pending: ${{ steps.plan.outputs.SharedKernel }}
-        nuget-api-key: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
-        nuget-private-root: ${{ inputs.nuget-private-root }}
-        nuget-read-token: ${{ inputs.nuget-read-token }}
-        nuget-publish-key: ${{ inputs.nuget-publish-key }}
-
-    - name: Push Utils
-      if: steps.plan.outputs.Utils
-      uses: $/.github/actions/nuget-push
-      with:
-        module: Utils
-        version: ${{ inputs.version }}
-        pending: ${{ steps.plan.outputs.Utils }}
-        nuget-api-key: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
-        nuget-private-root: ${{ inputs.nuget-private-root }}
-        nuget-read-token: ${{ inputs.nuget-read-token }}
-        nuget-publish-key: ${{ inputs.nuget-publish-key }}
-
-    - name: Push EntityFramework
-      if: steps.plan.outputs.EntityFramework
-      uses: $/.github/actions/nuget-push
-      with:
-        module: EntityFramework
-        version: ${{ inputs.version }}
-        pending: ${{ steps.plan.outputs.EntityFramework }}
-        nuget-api-key: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
-        nuget-private-root: ${{ inputs.nuget-private-root }}
-        nuget-read-token: ${{ inputs.nuget-read-token }}
-        nuget-publish-key: ${{ inputs.nuget-publish-key }}
-
-    - name: Push Hosting
-      if: steps.plan.outputs.Hosting
-      uses: $/.github/actions/nuget-push
-      with:
-        module: Hosting
-        version: ${{ inputs.version }}
-        pending: ${{ steps.plan.outputs.Hosting }}
-        nuget-api-key: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
-        nuget-private-root: ${{ inputs.nuget-private-root }}
-        nuget-read-token: ${{ inputs.nuget-read-token }}
-        nuget-publish-key: ${{ inputs.nuget-publish-key }}
-
-    - name: Push Testing
-      if: steps.plan.outputs.Testing
-      uses: $/.github/actions/nuget-push
-      with:
-        module: Testing
-        version: ${{ inputs.version }}
-        pending: ${{ steps.plan.outputs.Testing }}
-        nuget-api-key: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
-        nuget-private-root: ${{ inputs.nuget-private-root }}
-        nuget-read-token: ${{ inputs.nuget-read-token }}
-        nuget-publish-key: ${{ inputs.nuget-publish-key }}
+    - name: Recheck and publish missing files in inventory order
+      id: publish
+      shell: pwsh
+      env:
+        RELEASE_VERSION: ${{ inputs.version }}
+        PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
+        PENDING: ${{ inputs.pending }}
+        NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+        NUGET_PRIVATE_ROOT: ${{ inputs.nuget-private-root }}
+        NUGET_READ_TOKEN: ${{ inputs.nuget-read-token }}
+        NUGET_PRIVATE_PUBLISH_KEY: ${{ inputs.nuget-publish-key }}
+      run: |
+        . "$env:GITHUB_WORKSPACE/.github/actions/publish-release/Reconcile-NuGet.ps1"
+        Publish-NuGetPackages $env:PENDING $nugetApiKey

@@ -46,10 +46,10 @@ runs:
         $policy = Get-Content -Raw -LiteralPath "$env:GITHUB_ACTION_PATH/restore.json" | ConvertFrom-Json -AsHashtable
         $root = Get-Content -Raw -LiteralPath "$env:GITHUB_WORKSPACE/NuGet.Config"
         if ($env:CONSUMERS -ceq 'true') {
-          $local = "$env:GITHUB_WORKSPACE/.github/actions/nuget-pack-all"
-          $consumerConfig = Get-Content -Raw -LiteralPath "$local/Consumers.config"
-          $inventory = Get-Content -Raw -LiteralPath "$local/release.json" | ConvertFrom-Json -AsHashtable
-          if (!$consumerConfig -or !$inventory.modules.Count) { throw 'Missing release feed policy' }
+          . "$env:GITHUB_WORKSPACE/.github/actions/publish-release/NuGetPolicy.ps1"
+          $consumerConfig = Get-Content -Raw -LiteralPath "$env:GITHUB_WORKSPACE/.github/actions/nuget-pack-all/Consumers.config"
+          $inventory = Read-NuGetPolicy
+          if (!$consumerConfig) { throw 'Missing release feed policy' }
           Assert-RestorePolicy $policy $root ($env:ISOLATED -eq 'true') $consumerConfig @($inventory.modules.Values) -Private ($env:PUBLIC -ne 'true')
         } elseif ($env:CONSUMERS -ceq 'false') {
           Assert-RestorePolicy $policy $root ($env:ISOLATED -eq 'true') -Private ($env:PUBLIC -ne 'true')

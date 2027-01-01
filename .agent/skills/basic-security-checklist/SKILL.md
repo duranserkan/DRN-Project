@@ -67,7 +67,7 @@ Collect the minimum evidence. Check links, command output, screenshots, copied m
 - Use orchestrator secret stores or mounted secrets where available.
 - If secrets are injected via environment variables, never commit, echo, or log them.
 - Use the repository's configuration abstraction and secret store.
-- For [composite actions](../overview-github-actions/SKILL.md#composite-actions), trace credentials from shared login to each named target. Check that skipped targets and validation processes never receive publishing keys.
+- For [composite actions](../overview-github-actions/SKILL.md#composite-actions), trace credentials from shared login to each approved operation. Keep secrets, PR data and downloaded artifacts out of generated action definitions. Check that skipped targets and validation processes never receive publishing keys.
 - Rotate secrets on suspected compromise.
 - Keep sample values fake and clearly marked.
 

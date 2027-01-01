@@ -102,7 +102,7 @@ runs:
     - name: Test with Coverage
       uses: $/.github/actions/dotnet-test-coverage
       with:
-        suites: ${{ steps.settings.outputs.suites }}
+        backendTests: ${{ steps.settings.outputs.backendTests }}
         reports: ${{ steps.settings.outputs.reports }}
 
     - name: Download verified merged frontend coverage

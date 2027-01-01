@@ -4,8 +4,8 @@ inputs:
   working-directory:
     description: Checkout containing the test projects.
     default: "."
-  suites:
-    description: Ordered suite inventory captured before the build.
+  backendTests:
+    description: Ordered backend test project names captured before the build.
     required: true
   coverage:
     description: Collect one XML report per suite for Sonar.
@@ -13,33 +13,36 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Require the declared suite order
-      if: join(fromJSON(inputs.suites).*.name, ',') != 'unit,analyzer,integration'
+    - name: Run backend suites in inventory order
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
+        TRUSTED_REVISION: ${{ github.event.pull_request.base.sha || github.sha }}
+        BACKEND_TESTS: ${{ inputs.backendTests }}
+        COVERAGE: ${{ inputs.coverage }}
       run: |
-        echo "::error::Align the backend suites in repository.json and dotnet-test-all"
-        exit 1
+        set -euo pipefail
+        [[ "$COVERAGE" == true || "$COVERAGE" == false ]]
 
-    - name: Unit tests
-      uses: ./.github/actions/dotnet-test
-      with:
-        working-directory: ${{ inputs.working-directory }}
-        suite: unit
-        project: ${{ fromJSON(inputs.suites)[0].project }}
-        coverage: ${{ inputs.coverage }}
+        # The build has already run. Verify the validator in the trusted checkout before loading it.
+        contract=.github/actions/ci-settings/contract.jq
+        [[ -f "$GITHUB_WORKSPACE/$contract" && "$(realpath -e -- "$GITHUB_WORKSPACE/$contract")" == "$GITHUB_WORKSPACE/$contract" ]]
+        git -C "$GITHUB_WORKSPACE" cat-file blob "$TRUSTED_REVISION:$contract" | cmp -s - "$GITHUB_WORKSPACE/$contract"
 
-    - name: Analyzer tests
-      uses: ./.github/actions/dotnet-test
-      with:
-        working-directory: ${{ inputs.working-directory }}
-        suite: analyzer
-        project: ${{ fromJSON(inputs.suites)[1].project }}
-        coverage: ${{ inputs.coverage }}
+        # Validate the whole list before starting a suite. The collector takes a single command string.
+        rows="$(jq -L "$GITHUB_WORKSPACE/${contract%/*}" -ser 'include "contract";
+          select(length == 1) | .[0] | select(valid_backend_tests) | .[] | [., project_file] | @tsv' <<< "$BACKEND_TESTS")" ||
+          { echo "::error::Invalid backend suite inventory"; exit 1; }
 
-    - name: Integration tests
-      uses: ./.github/actions/dotnet-test
-      with:
-        working-directory: ${{ inputs.working-directory }}
-        suite: integration
-        project: ${{ fromJSON(inputs.suites)[2].project }}
-        coverage: ${{ inputs.coverage }}
+        while IFS=$'\t' read -r suite project; do
+          echo "Running $suite tests"
+          [[ -f "$project" && "$(realpath -e -- "$project")" == "$PWD/$project" ]] ||
+            { echo "::error::Missing or linked project for $suite"; exit 1; }
+          args=(dotnet run --project "$project" --no-build --verbosity minimal --configuration Release -- --report-gh)
+          if [[ "$COVERAGE" == true ]]; then
+            dotnet tool run dotnet-coverage collect "${args[*]}" -f xml -o "coverage-$suite.xml" </dev/null
+          else
+            "${args[@]}" </dev/null
+          fi
+        done <<< "$rows"

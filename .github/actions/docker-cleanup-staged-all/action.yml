@@ -38,7 +38,7 @@ runs:
           fail "Hub cleanup requires an approved public release"
         valid_release_context && [[ "$STAGING_ATTEMPT" =~ ^[1-9][0-9]*$ ]] ||
           fail "Cleanup needs the original staging attempt for this release"
-        repositories="$(jq -er '.images[].name' "$IMAGE_SETTINGS")"
+        repositories="$(ordered_repositories)"
 
         if [[ -z "$DOCKER_USERNAME" || -z "$DOCKER_PASSWORD" ]]; then
           warn_and_stop "Skipping staged-tag cleanup: Docker Hub credentials are unavailable."

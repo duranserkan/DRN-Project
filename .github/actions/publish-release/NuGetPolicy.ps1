@@ -53,6 +53,27 @@ function Wait-PackagePublication([Collections.IDictionary]$Expected) {
     Write-Host "Verified all $($Expected.Count) published files against the release inventory."
 }
 
+# Preserve the inventory order for package pairs, retries and the dependency-ordered upload plan.
+function Read-NuGetPolicy([string]$Workspace = $env:GITHUB_WORKSPACE) {
+    $actions = Join-Path $Workspace '.github/actions'
+    $release = Join-Path $actions 'nuget-pack-all/release.json'
+    $inventory = Join-Path $actions 'ci-settings/repository.json'
+    foreach ($path in $release, $inventory) {
+        if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (realpath -e -- $path) -cne $path) {
+            throw 'Invalid NuGet policy path'
+        }
+    }
+    # The release commit fixes slot order. Only private recovery records expose the slots.
+    $json = jq -L "$PSScriptRoot/../ci-settings" -sc --slurpfile inventory $inventory '
+        include "contract";
+        select(length == 1 and ($inventory | length == 1)) | .[0] |
+        select(valid_nuget_destination) |
+        ($inventory[0].packages | select(valid_release_packages)) as $packages |
+        .modules = ($packages | to_entries | map(.key = "slot\(.key + 1)") | from_entries)' $release
+    if ($LASTEXITCODE -ne 0 -or !$json) { throw 'Invalid NuGet inventory or destination policy' }
+    return $json | ConvertFrom-Json -AsHashtable
+}
+
 function Assert-NuGetPolicy([Collections.IDictionary]$Policy, [string]$PrivateRoot) {
     if (!$Policy -or $Policy.provider -isnot [string] -or $Policy.tagPrefix -isnot [string] -or
         $Policy.tagPrefix -cnotmatch '\A(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\z' -or

@@ -3,10 +3,18 @@ release_version_pattern='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-pre
 
 fail() { echo "::error::$1" >&2; exit 1; }
 
-# Local callers own the image inventory. A private policy commits only the SHA-256
-# of the environment's exact settings. Never take a registry from a build result.
+repository_image_targets() {
+  local directory="${BASH_SOURCE[0]%/*}/../ci-settings"
+  [[ ! -L "$directory" && -f "$directory/repository.json" && ! -L "$directory/repository.json" &&
+     -f "$directory/contract.jq" && ! -L "$directory/contract.jq" ]] || return 1
+  jq -L "$directory" -cse 'include "contract"; select(length == 1) | .[0] | image_targets' "$directory/repository.json"
+}
+
+# The registry binds destinations to the entire allowlist, including during cleanup.
+# Keep private settings on stdin and preserve their exact bytes for recovery.
 valid_registry_settings() {
-  jq -se --arg provider "$1" '
+  jq -L "${BASH_SOURCE[0]%/*}/../ci-settings" -se --arg provider "$1" --argjson targets "$2" '
+    import "contract" as ci;
     def component: type == "string" and test("\\A[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*\\z");
     def path: type == "string" and length > 0 and (split("/") | all(component));
     def digest: type == "string" and test("\\A[0-9a-f]{64}\\z");
@@ -17,9 +25,8 @@ valid_registry_settings() {
     length == 1 and (.[0] |
       .provider == $provider and (.tagPrefix | path) and (.namespace | path) and
       (.images | type == "object" and length > 0 and
-        all(to_entries[]; (.key | component) and (.value.name | component) and
-          (.value.project | type == "string" and test("\\A[A-Za-z0-9][A-Za-z0-9_.-]*\\z"))) and
-        ([.[].name] | length == (unique | length))) and
+        ($targets | ci::project_list) and keys == ($targets | sort) and
+        all(.[]; component) and ([.[]] | ci::distinct)) and
       (if $provider == "docker-hub" then .registry == "docker.io" and (.namespace | component)
        elif $provider == "private-oci" then (.registry | host) and (.generator | path) and
          (.generatorSha256 | digest) and (.evidenceSha256 | digest) and .retention == "staging-only"
@@ -49,7 +56,9 @@ load_registry() {
       ;;
     *) fail "Unsupported image provider" ;;
   esac
-  valid_registry_settings "$IMAGE_PROVIDER" < "$IMAGE_SETTINGS" || fail "Invalid image settings"
+  IMAGE_TARGETS="$(repository_image_targets)" || fail "Missing or invalid repository image inventory"
+  valid_registry_settings "$IMAGE_PROVIDER" "$IMAGE_TARGETS" < "$IMAGE_SETTINGS" ||
+    fail "Invalid registry settings or image bindings differ from the repository inventory"
   IMAGE_MANIFEST="$(jq -c . "$IMAGE_SETTINGS")"
   DOCKER_REGISTRY="$(jq -r '.registry' "$IMAGE_SETTINGS")"
   IMAGE_REPOSITORY_PREFIX="$(jq -r '.namespace' "$IMAGE_SETTINGS")"
@@ -65,10 +74,14 @@ valid_release_context() {
 select_image() {
   load_registry
   valid_release_context || fail "Expected the matching release tag and run"
-  [[ "$1" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || fail "Invalid image selector"
-  IMAGE_REPOSITORY_NAME="$(jq -er --arg key "$1" '.images[$key].name | strings' "$IMAGE_SETTINGS")" ||
-    fail "Unknown image selector"
-  IMAGE_PROJECT="$(jq -er --arg key "$1" '.images[$key].project' "$IMAGE_SETTINGS")"
+  IMAGE_REPOSITORY_NAME="$(jq -er --arg key "$1" '.images[$key] | strings' <<< "$IMAGE_MANIFEST")" ||
+    fail "Unknown image project"
+  IMAGE_PROJECT="$1"
+}
+
+ordered_repositories() {
+  jq -er --argjson targets "$IMAGE_TARGETS" '
+    .images as $registry | $targets[] | $registry[.]' <<< "$IMAGE_MANIFEST"
 }
 
 use_private_builder() {
@@ -155,7 +168,7 @@ valid_release_target() {
   [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ &&
      ( "$OPERATION" == preflight || "$OPERATION" == exact || ( "$OPERATION" == alias && "$RELEASE_VERSION" != *-* ) ) ]] &&
     jq -e --arg host "$DOCKER_REGISTRY" --arg prefix "$IMAGE_REPOSITORY_PREFIX" --arg name "$IMAGE_REPOSITORY_NAME" \
-      '.registry == $host and .namespace == $prefix and any(.images[]; .name == $name)' <<< "$IMAGE_MANIFEST" >/dev/null
+      '.registry == $host and .namespace == $prefix and any(.images[]; . == $name)' <<< "$IMAGE_MANIFEST" >/dev/null
 }
 
 # Only a registry-confirmed missing manifest permits a new tag.
@@ -190,6 +203,25 @@ can_advance_alias() {
      "$current" != "$candidate" ]] || return 1
   # Version sort compares arbitrarily long decimal components without integer overflow.
   printf '%s\n' "$current" "$candidate" | LC_ALL=C sort -V -C
+}
+
+# Validate the whole operation before its first registry request. Keep private destinations off argv.
+promotion_plan() {
+  local directory="${BASH_SOURCE[0]%/*}/../docker-stage-scan-all"
+  [[ ! -L "$directory" && -f "$directory/dispatch.jq" && ! -L "$directory/dispatch.jq" ]] || return 1
+  printf '%s\n' "$IMAGE_MANIFEST" "$1" | jq -L "$directory" -L "$directory/../ci-settings" -ser --argjson targets "$IMAGE_TARGETS" '
+    include "dispatch";
+    select(length == 2) | .[0].images as $registry | .[1] |
+    select(valid_indexes($targets)) |
+    .[] | [$registry[.name], .digest] | @tsv' 2>/dev/null
+}
+
+release_images() {
+  local operation="$1" plan name digest
+  plan="$(promotion_plan "$2")" || fail "Expected all scanned image digests in repository order"
+  while IFS=$'\t' read -r name digest; do
+    release_image "$operation" "$name" "$digest" </dev/null
+  done <<< "$plan"
 }
 
 release_image() {

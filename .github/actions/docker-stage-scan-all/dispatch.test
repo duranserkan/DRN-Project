@@ -1,0 +1,16 @@
+# Changing the array changes both sets of steps. No target supplies a uses path.
+include "dispatch"; [(stage_action | .runs.steps | map([.id,.with.target,.uses])), (attest_action | .runs.steps | map([.with.target,.uses]))]
+["z","a"]
+[[["image0","z","./.github/actions/docker-stage-scan"],["image1","a","./.github/actions/docker-stage-scan"]],[["z","./.github/actions/docker-attest"],["a","./.github/actions/docker-attest"]]]
+
+include "dispatch"; map(try (stage_action | true) catch false)
+[[],["Example.Web"],["ok","OK"],["bad\nkey"],["../web"],["${{ env.VALUE }}"],["web-"],["web--2"]]
+[false,true,false,false,false,false,false,true]
+
+include "dispatch"; [(stage_action | .runs.steps[1].with["original-digest"]), (attest_action | .runs.steps[1].with["linux-arm64-sbom-path"])]
+["z","a"]
+["${{ fromJSON(inputs.originals)[1].digest || '' }}","${{ fromJSON(inputs.receipts)[1]['linux-arm64-sbom-path'] }}"]
+
+include "dispatch"; ("sha256:" + ("a" * 64)) as $d | map({selector:., "image-digest":$d, "linux-amd64-image-digest":$d, "linux-arm64-image-digest":("sha256:" + ("b" * 64)), "linux-amd64-sbom-path":"one", "linux-arm64-sbom-path":"two"}) | [(scanned_indexes(["z","a"]) | valid_indexes(["z","a"])), (try (reverse | scanned_indexes(["z","a"])) catch false), (try (del(.[1]["linux-arm64-sbom-path"]) | scanned_indexes(["z","a"])) catch false), (try (.[0]["linux-amd64-image-digest"] = "invalid" | scanned_indexes(["z","a"])) catch false), (try (.[0]["linux-arm64-image-digest"] = $d | scanned_indexes(["z","a"])) catch false)]
+["z","a"]
+[true,false,false,false,false]

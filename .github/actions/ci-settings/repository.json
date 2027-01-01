@@ -1,12 +1,25 @@
 {
+  "$comment": "Use project names for <name>/<name>.csproj. List packages in dependency order. All packages include release commit information. nuget-pack-all/release.json selects NuGet.org or one private registry. CI discovers frontends in apps order. A sibling package.json enables Vitest and Playwright unless frontendOverrides says otherwise. Apps can run in parallel and share one browserHost project for hosted tests. List images in staging and promotion order using app names for <name>/Dockerfile. CI runs backendTests in order and stops at the first failure. See docs/portable-ci.md#repository-conventions.",
   "solution": "DRN.slnx",
-  "apps": {
-    "sample": { "project": "Sample.Hosted/Sample.Hosted.csproj" },
-    "nexus": { "project": "DRN.Nexus.Hosted/DRN.Nexus.Hosted.csproj" }
-  },
-  "suites": [
-    { "name": "unit", "project": "DRN.Test.Unit/DRN.Test.Unit.csproj" },
-    { "name": "analyzer", "project": "DRN.Test.Analyzer/DRN.Test.Analyzer.csproj" },
-    { "name": "integration", "project": "DRN.Test.Integration/DRN.Test.Integration.csproj" }
+  "browserHost": "DRN.Test.BrowserHost",
+  "packages": [
+    "DRN.Framework.SharedKernel",
+    "DRN.Framework.Utils",
+    "DRN.Framework.EntityFramework",
+    "DRN.Framework.Hosting",
+    "DRN.Framework.Testing"
+  ],
+  "apps": [
+    "Sample.Hosted",
+    "DRN.Nexus.Hosted"
+  ],
+  "images": [
+    "Sample.Hosted",
+    "DRN.Nexus.Hosted"
+  ],
+  "backendTests": [
+    "DRN.Test.Unit",
+    "DRN.Test.Analyzer",
+    "DRN.Test.Integration"
   ]
 }

@@ -17,7 +17,8 @@ import { waitForClose } from '../childProcess.ts';
 import { origins, stopHost, suites } from './control.ts';
 import { ManagedHostedOutput } from './hostedOutput.ts';
 
-const integration = resolve(import.meta.dirname, '../../../../DRN.Test.Integration');
+const hostName = 'DRN.Test.BrowserHost';
+const hostDirectory = resolve(import.meta.dirname, '../../../..', hostName);
 const sample = resolve(import.meta.dirname, '../../..');
 const controller = new AbortController();
 const { signal } = controller;
@@ -128,24 +129,25 @@ async function hostedEnvironment(directory: string) {
 }
 
 function startHost(directory: string, environment: NodeJS.ProcessEnv) {
+    if (process.env.CI && process.env.DRN_BROWSER_HOST_PROJECT !== `${hostName}/${hostName}.csproj`)
+        throw new Error('Unexpected browser host project');
     return spawn(
-        join(integration, 'bin/Release/net11.0/DRN.Test.Integration'),
-        ['--filter-class', 'DRN.Test.Integration.Tests.Browser.BrowserHostTests', '--explicit', 'only'],
+        join(hostDirectory, 'bin/Release/net11.0', hostName),
+        [],
         {
-            cwd: integration,
+            cwd: hostDirectory,
             signal,
             stdio: 'ignore',
             env: {
                 ...environment,
                 Environment: 'Development',
-                DRN_BROWSER_REPOSITORY: resolve(integration, '..'),
+                DRN_BROWSER_REPOSITORY: resolve(hostDirectory, '..'),
                 // Bootstrap runs before the factory clears providers. Silence the existing rule in this process only.
                 NLog__internalLogLevel: 'Off',
                 NLog__rules__0__minLevel: 'Off',
                 DOTNET_ROOT: process.env.DOTNET_ROOT,
                 DOTNET_CLI_HOME: directory,
                 DOTNET_CLI_TELEMETRY_OPTOUT: '1',
-                TESTINGPLATFORM_TELEMETRY_OPTOUT: '1',
                 DrnAppDataSettings__DataPath: join(directory, 'data'),
                 DrnAppDataSettings__TempPath: join(directory, 'temp'),
             },
@@ -191,7 +193,7 @@ async function run() {
     process.env.DRN_BROWSER_DIRECTORY = directory;
     const environment = await hostedEnvironment(directory);
     const coverage = report ? join(directory, 'coverage') : undefined;
-    stage = 'integration host startup';
+    stage = 'browser host startup';
     const host = startHost(directory, environment);
     const stopped = waitForClose(host);
     let listening = false;

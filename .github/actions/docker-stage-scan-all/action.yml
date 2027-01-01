@@ -13,12 +13,9 @@ inputs:
   version:
     description: "Release version extracted from the release tag."
     required: true
-  original-sample:
-    description: "Attested Sample index to rescan on recovery."
-    default: ""
-  original-nexus:
-    description: "Attested Nexus index to rescan on recovery."
-    default: ""
+  originals:
+    description: Ordered signed image indexes for recovery or an empty JSON array for a fresh release.
+    required: true
   platforms:
     description: "Comma-separated Docker platforms to stage and scan."
     required: false
@@ -30,36 +27,12 @@ outputs:
   provider:
     description: "Validated publication provider."
     value: ${{ steps.policy.outputs.provider }}
-  sample-image-digest:
-    description: "The staged Sample Docker image digest that passed both platform scans."
-    value: ${{ steps.sample.outputs.image-digest }}
-  sample-linux-amd64-image-digest:
-    description: "The staged Sample linux/amd64 image manifest digest."
-    value: ${{ steps.sample.outputs.linux-amd64-image-digest }}
-  sample-linux-amd64-sbom-path:
-    description: "Path to the extracted Sample linux/amd64 SPDX 2.3 SBOM JSON manifest."
-    value: ${{ steps.sample.outputs.linux-amd64-sbom-path }}
-  sample-linux-arm64-image-digest:
-    description: "The staged Sample linux/arm64 image manifest digest."
-    value: ${{ steps.sample.outputs.linux-arm64-image-digest }}
-  sample-linux-arm64-sbom-path:
-    description: "Path to the extracted Sample linux/arm64 SPDX 2.3 SBOM JSON manifest."
-    value: ${{ steps.sample.outputs.linux-arm64-sbom-path }}
-  nexus-image-digest:
-    description: "The staged Nexus Docker image digest that passed both platform scans."
-    value: ${{ steps.nexus.outputs.image-digest }}
-  nexus-linux-amd64-image-digest:
-    description: "The staged Nexus linux/amd64 image manifest digest."
-    value: ${{ steps.nexus.outputs.linux-amd64-image-digest }}
-  nexus-linux-amd64-sbom-path:
-    description: "Path to the extracted Nexus linux/amd64 SPDX 2.3 SBOM JSON manifest."
-    value: ${{ steps.nexus.outputs.linux-amd64-sbom-path }}
-  nexus-linux-arm64-image-digest:
-    description: "The staged Nexus linux/arm64 image manifest digest."
-    value: ${{ steps.nexus.outputs.linux-arm64-image-digest }}
-  nexus-linux-arm64-sbom-path:
-    description: "Path to the extracted Nexus linux/arm64 SPDX 2.3 SBOM JSON manifest."
-    value: ${{ steps.nexus.outputs.linux-arm64-sbom-path }}
+  images:
+    description: Ordered selectors and scanned index digests.
+    value: ${{ steps.collect.outputs.images }}
+  receipts:
+    description: Ordered evidence for index and platform attestations.
+    value: ${{ steps.collect.outputs.receipts }}
 runs:
   using: "composite"
   steps:
@@ -71,17 +44,13 @@ runs:
         PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
         RELEASE_VERSION: ${{ inputs.version }}
         PLATFORMS: ${{ inputs.platforms }}
-        ORIGINAL_SAMPLE: ${{ inputs.original-sample }}
-        ORIGINAL_NEXUS: ${{ inputs.original-nexus }}
+        ORIGINALS: ${{ inputs.originals }}
         HAS_LOGIN: ${{ inputs.username != '' && inputs.password != '' }}
       run: |
         set -euo pipefail
         source "$GITHUB_ACTION_PATH/../docker-promote/release-policy.sh"
         [[ "$HAS_LOGIN" == true && "$PLATFORMS" == linux/amd64,linux/arm64 ]] ||
           fail "Missing registry credentials or unsupported scan platforms"
-        [[ -z "$ORIGINAL_SAMPLE$ORIGINAL_NEXUS" ||
-          ( "$ORIGINAL_SAMPLE" =~ ^sha256:[0-9a-f]{64}$ && "$ORIGINAL_NEXUS" =~ ^sha256:[0-9a-f]{64}$ ) ]] ||
-          fail "Recovery requires both original image indexes"
         [[ ! -e "$RUNNER_TEMP/image-release" && ! -L "$RUNNER_TEMP/image-release" ]] ||
           fail "Expected a clean registry workspace"
         if [[ -n "$PRIVATE_SETTINGS" ]]; then
@@ -95,14 +64,17 @@ runs:
         fi
         load_registry
         valid_release_context || fail "Invalid image release context"
-        jq -e '.images | keys == ["nexus","sample"]' "$IMAGE_SETTINGS" >/dev/null ||
-          fail "Image inventory differs from the declared release sequence"
-        for selector in sample nexus; do
+        names="$IMAGE_TARGETS"
+        originals="$(jq -L .github/actions/docker-stage-scan-all -L .github/actions/ci-settings --argjson names "$names" -cse '
+          include "dispatch"; select(length == 1) | .[0] | select(. == [] or valid_indexes($names))' <<< "$ORIGINALS")" ||
+          fail "Recovery requires every signed image in inventory order"
+        echo "names=$names" >> "$GITHUB_OUTPUT"
+        while IFS= read -r selector; do
           select_image "$selector"
           file="$GITHUB_WORKSPACE/$IMAGE_PROJECT/Dockerfile"
           [[ -f "$file" && ! -L "$file" && ! -L "$GITHUB_WORKSPACE/$IMAGE_PROJECT" ]] ||
             fail "Missing or unsafe release Dockerfile"
-        done
+        done <<< "$(jq -r '.[]' <<< "$names")"
         if [[ "$IMAGE_PROVIDER" == private-oci ]]; then
           private_evidence capabilities | valid_private_capabilities ||
             fail "Private egress, scan, attestation, immutability or retention policy unavailable"
@@ -113,7 +85,7 @@ runs:
           fail "Private repositories and private settings cannot use a public image provider"
         fi
         target_hash="$(sha256sum < "$IMAGE_SETTINGS" | cut -d' ' -f1)"
-        if [[ -n "$ORIGINAL_SAMPLE" ]]; then
+        if [[ "$originals" != '[]' ]]; then
           jq -e --arg hash "$target_hash" '.imagePolicyHash == $hash' \
             "$RUNNER_TEMP/original-release/release-identity.json" >/dev/null ||
             fail "Recovery requires the original approved image destinations"
@@ -157,27 +129,30 @@ runs:
         registry: docker.io
         username: ${{ inputs.username }}
         password: ${{ inputs.password }}
-    - name: Stage and scan Sample Docker image
-      id: sample
-      uses: $/.github/actions/docker-stage-scan
+    - name: Stage and scan in approved order
+      id: stage
+      uses: ./.ci-images/stage
       with:
-        target: sample
-        private-username: ${{ steps.policy.outputs.provider == 'private-oci' && inputs.username || '' }}
-        private-token: ${{ steps.policy.outputs.provider == 'private-oci' && inputs.password || '' }}
-        original-digest: ${{ inputs.original-sample }}
+        username: ${{ steps.policy.outputs.provider == 'private-oci' && inputs.username || '' }}
+        token: ${{ steps.policy.outputs.provider == 'private-oci' && inputs.password || '' }}
+        originals: ${{ inputs.originals }}
         version: ${{ inputs.version }}
         platforms: ${{ inputs.platforms }}
-    - name: Stage and scan Nexus Docker image
-      id: nexus
-      uses: $/.github/actions/docker-stage-scan
-      with:
-        target: nexus
-        private-username: ${{ steps.policy.outputs.provider == 'private-oci' && inputs.username || '' }}
-        private-token: ${{ steps.policy.outputs.provider == 'private-oci' && inputs.password || '' }}
-        original-digest: ${{ inputs.original-nexus }}
-        version: ${{ inputs.version }}
-        platforms: ${{ inputs.platforms }}
-    - name: Restore private registry access for attestation and promotion after both scans
+    - name: Require ordered evidence for every image and platform
+      id: collect
+      shell: bash
+      env:
+        NAMES: ${{ steps.policy.outputs.names }}
+        RECEIPTS: ${{ steps.stage.outputs.receipts }}
+        ORIGINALS: ${{ inputs.originals }}
+      run: |
+        set -euo pipefail
+        indexes="$(jq -L .github/actions/docker-stage-scan-all -L .github/actions/ci-settings --argjson names "$NAMES" -ce '
+          include "dispatch"; scanned_indexes($names)' <<< "$RECEIPTS")"
+        jq -e --argjson indexes "$indexes" '. == [] or . == $indexes' <<< "$ORIGINALS" >/dev/null
+        echo "images=$indexes" >> "$GITHUB_OUTPUT"
+        jq -cr '"receipts=" + tojson' <<< "$RECEIPTS" >> "$GITHUB_OUTPUT"
+    - name: Restore private registry access for attestation and promotion after all scans
       if: steps.policy.outputs.provider == 'private-oci'
       shell: bash
       env:

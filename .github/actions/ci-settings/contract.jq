@@ -7,28 +7,46 @@ def relative: type == "string" and length <= 240 and
   test("\\A[a-zA-Z0-9][a-zA-Z0-9._-]*(/[a-zA-Z0-9][a-zA-Z0-9._-]*)*\\z");
 def project: relative and endswith(".csproj");
 def distinct: length == (unique | length);
-def directory: split("/")[:-1] | join("/");
+def project_name: type == "string" and length <= 100 and
+  test("\\A[A-Za-z0-9][A-Za-z0-9_-]*(?:\\.[A-Za-z0-9][A-Za-z0-9_-]*)*\\z") and
+  (endswith("-") | not) and (ascii_downcase | endswith(".csproj") | not);
+def project_file: . + "/" + . + ".csproj";
+def project_list: type == "array" and length <= 32 and all(.[]; project_name) and
+  (map(ascii_downcase) | distinct);
+def valid_backend_tests: project_list and length > 0;
 
-def valid_suites:
-  type == "array" and length > 0 and length <= 32 and
-  all(.[]; only(["name","project"]) and (.name | name) and (.project | project)) and
-  .[0].name == "unit" and (map(.name) | distinct) and (map(.project) | distinct);
+# A package ID also names its project directory and file.
+def valid_packages:
+  type == "array" and length <= 64 and
+  all(.[]; type == "string" and length <= 100 and test("\\A[A-Za-z0-9_]+([.-][A-Za-z0-9_]+)*\\z")) and
+  (map(ascii_downcase) | distinct);
 
-def valid_apps:
-  type == "object" and length <= 32 and
-  (to_entries | all(.[]; (.key | name) and
-    (.value | only(["project","frontend","artifact","browserHost"]) and
-      (.project | project and contains("/")))));
+def valid_release_packages: valid_packages and length > 0;
 
-def app($files; $host):
-  .key as $name | .value |
-  (.project | directory) as $dir |
-  {name: $name, project: $dir, file: .project} as $app |
+def valid_nuget_destination:
+  only(["provider","tagPrefix","rootSha256"]) and
+  (.tagPrefix | type == "string" and test("\\A[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*\\z")) and
+  (if .provider == "nuget.org" then has("rootSha256") | not
+   elif .provider == "private-immutable" then
+     (.rootSha256 | type == "string" and test("\\A[a-f0-9]{64}\\z"))
+   else false end);
+
+# Image order is independent of frontend activation and app order.
+def image_targets:
+  check(.apps | project_list; "Expected unique application project names") |
+  .apps as $apps | .images |
+  check(project_list and (. - $apps == []); "Images must be unique declared application projects");
+
+def artifact_stem: ascii_downcase | rtrimstr(".hosted") | gsub("[._]"; "-") | . + "-frontend";
+
+def app($files; $host; $overrides):
+  . as $dir | {name: ., project: .} as $app |
+  ($overrides[$dir] // {}) |
   if .frontend == false or ((has("frontend") | not) and ($files | has($dir + "/package.json") | not)) then
-    check(only(["project","frontend"]); "Frontend settings require a package") |
+    check(only(["frontend"]); "Frontend settings require a package") |
     $app
   else
-    {frontend: $dir, artifact: ($name + "-frontend"), browserHost: $host} + . + $app
+    {frontend: $dir, artifact: ($dir | artifact_stem), browserHost: $host} + . + $app
   end;
 
 def valid_frontends:
@@ -36,32 +54,49 @@ def valid_frontends:
   (map(.frontend) | distinct) and
   ([.[] | .artifact + ("-assets","-sbom","-unit-coverage","-coverage","-traces")] | distinct);
 
+def app_directories: .project, (.frontend // empty);
+
 def independent_apps:
   . as $apps |
   (map(.project) | distinct) and
-  all(.[]; . as $app |
-    all($apps[]; (.name == $app.name or .project != $app.frontend) and
-      ([.project, .frontend // empty] | all(.[]; ((. + "/") | startswith($app.project + "/wwwroot/") | not)))));
+  all(.[]; . as $app | all($apps[]; .name == $app.name or .project != $app.frontend)) and
+  ([.[] | app_directories] as $dirs |
+    all($dirs[]; (. + "/wwwroot/") as $root | all($dirs[]; (. + "/") | startswith($root) | not)));
 
 def required_paths:
-  .solution, .projects[], .suites[].project, (.frontends[] | (.frontend + "/package.json"), .browserHost);
+  .solution, ((.apps[], .backendTests[]) | project_file), (.frontends[] | .frontend + "/package.json"),
+  (.browserHost // empty), (.packages[] | project_file), (.images[] | . + "/Dockerfile");
 
 # Only new package manifests beside declared app projects may extend the trusted inventory.
 def with_new_packages($files; $candidate):
-  reduce (.apps[] | select(has("frontend") | not) | (.project | directory) + "/package.json") as $path
+  .frontendOverrides as $overrides |
+  reduce (.apps[] | select(($overrides[.] // {} | has("frontend")) | not) | . + "/package.json") as $path
     ($files; if has($path) or ($candidate | has($path) | not) then . else .[$path] = $candidate[$path] end);
 
 def resolve_settings($trusted; $candidate):
-  check(only(["solution","suites","apps"]); "Invalid CI inventory keys") |
+  check(only(["$comment","solution","browserHost","packages","apps","images","backendTests","frontendOverrides"]) and
+    ((has("$comment") | not) or (.["$comment"] | type == "string")); "Invalid CI inventory keys") |
   check(.solution | relative and endswith(".slnx") and (contains("/") | not); "Invalid root solution") |
-  check(.suites | valid_suites; "Expected unique suite names and project paths with unit first") |
-  check(.apps | valid_apps; "Expected named apps with explicit project files") |
+  check(.packages | valid_packages; "Expected unique NuGet package IDs") |
+  check(.backendTests | valid_backend_tests; "Expected unique backend test project names") |
+  .images = image_targets |
+  .apps as $projects |
+  check((has("frontendOverrides") | not) or (.frontendOverrides |
+    only($projects) and all(.[]; only(["frontend","artifact"]))); "Invalid frontend override") |
   with_new_packages($trusted; $candidate) as $files |
-  ([.suites[] | select(.name == "integration") | .project][0]) as $host |
-  (.apps | to_entries | sort_by(.key) | map(app($files; $host))) as $apps |
+  if has("browserHost") then
+    check(.browserHost | project_name; "Expected one browser host project name") |
+    (.browserHost | ascii_downcase) as $host |
+    check(all((.backendTests[], .apps[]); ascii_downcase != $host);
+      "The shared browser host must be separate from apps and backend tests") |
+    .browserHost |= project_file
+  else . end |
+  .browserHost as $host |
+  .frontendOverrides as $overrides |
+  (.apps | map(app($files; $host; $overrides))) as $apps |
   check($apps | independent_apps; "App directories or web roots conflict") |
-  .projects = ($apps | map(.file)) |
-  .frontends = ($apps | map(select(has("frontend")) | del(.file))) |
-  del(.apps) |
+  .frontends = ($apps | map(select(has("frontend")))) |
+  del(.frontendOverrides, .["$comment"]) |
+  check(.frontends == [] or has("browserHost"); "Frontends require one shared browser host") |
   check(.frontends | valid_frontends; "Invalid or conflicting frontend settings") |
   check(all(required_paths; $files[.] | regular_file); "Required CI file missing or linked");

@@ -49,6 +49,23 @@ runs:
         source-branch: ${{ inputs.source-branch }}
     - id: settings
       uses: $/.github/actions/ci-settings
+    - name: Prepare ordered Docker actions from the verified tag before downloading artifacts
+      shell: bash
+      env:
+        NAMES: ${{ steps.settings.outputs.images }}
+      run: |
+        set -euo pipefail
+        [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/* && "$(git rev-parse HEAD)" == "$(git rev-parse --verify "${GITHUB_SHA}^{commit}")" ]]
+        for file in .github/actions/{ci-settings/contract.jq,docker-stage-scan-all/dispatch.jq,docker-stage-scan/action.yml,docker-attest/action.yml}; do
+          [[ -f "$file" && "$(realpath -e -- "$file")" == "$GITHUB_WORKSPACE/$file" ]]
+          git cat-file blob "$GITHUB_SHA:$file" | cmp -s - "$file"
+        done
+        umask 077
+        mkdir .ci-images
+        mkdir .ci-images/stage .ci-images/attest
+        modules=(-L .github/actions/docker-stage-scan-all -L .github/actions/ci-settings)
+        jq "${modules[@]}" -e 'include "dispatch"; stage_action' <<< "$NAMES" > .ci-images/stage/action.yml
+        jq "${modules[@]}" -e 'include "dispatch"; attest_action' <<< "$NAMES" > .ci-images/attest/action.yml
     - uses: $/.github/actions/restore-frontend-assets
       with:
         expected: ${{ steps.settings.outputs.frontends }}
@@ -130,6 +147,7 @@ runs:
       if: steps.inventory.outputs.id != 'new'
       shell: bash
       env:
+        NAMES: ${{ steps.settings.outputs.images }}
         GH_TOKEN: ${{ github.token }}
         PACKAGES_ID: ${{ inputs.packages-id }}
         FRONTENDS: ${{ inputs.frontends }}
@@ -139,16 +157,17 @@ runs:
         [[ -s "$manifest" && -f "$manifest" && "$(realpath -e -- "$manifest")" == "$manifest" ]]
         gh attestation verify "$manifest" -R "$GITHUB_REPOSITORY" --signer-workflow "${GITHUB_WORKFLOW_REF%@*}" \
           --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"
-        jq -se 'length == 1 and (.[0] | .run == env.GITHUB_RUN_ID and .commit == env.GITHUB_SHA and
+        jq -L .github/actions/docker-stage-scan-all -L .github/actions/ci-settings -se 'include "dispatch";
+          length == 1 and (.[0] | .run == env.GITHUB_RUN_ID and .commit == env.GITHUB_SHA and
           .ref == env.GITHUB_REF and .packagesId == env.PACKAGES_ID and
           .frontends == (env.FRONTENDS | fromjson) and (.stagingAttempt | test("^[1-9][0-9]*\\z")) and
           ((.stagingAttempt | tonumber) < (env.GITHUB_RUN_ATTEMPT | tonumber)) and
           (.imagePolicyHash | test("^[0-9a-f]{64}\\z")) and
-          ([.sample, .nexus] | all(test("^sha256:[0-9a-f]{64}\\z"))))' "$manifest" >/dev/null || {
+          (.images | valid_indexes(env.NAMES | fromjson)))' "$manifest" >/dev/null || {
           echo "::error::Recovery requires the original run and artifacts. Retry only the original publish job."
           exit 1
         }
-        jq -r '"sample=\(.sample)\nnexus=\(.nexus)\nattempt=\(.stagingAttempt)"' "$manifest" >> "$GITHUB_OUTPUT"
+        jq -r '"images=\(.images | tojson)\nattempt=\(.stagingAttempt)"' "$manifest" >> "$GITHUB_OUTPUT"
     - name: Set up the validated SDK for NuGet publishing
       uses: $/.github/actions/setup-sdk-and-tools
     - name: Validate all package pairs and reconcile the approved provider
@@ -171,19 +190,17 @@ runs:
       id: docker-images
       uses: $/.github/actions/docker-stage-scan-all
       with:
-        original-sample: ${{ steps.original.outputs.sample }}
-        original-nexus: ${{ steps.original.outputs.nexus }}
+        originals: ${{ steps.inventory.outputs.id == 'new' && '[]' || steps.original.outputs.images }}
         private-config: ${{ inputs.docker-private-config }}
         username: ${{ inputs.docker-username }}
         password: ${{ inputs.docker-publish-token }}
         version: ${{ inputs.version }}
-    - name: Preflight both Docker repositories
+    - name: Preflight all Docker repositories
       uses: $/.github/actions/docker-promote-all
       with:
         phase: preflight
         version: ${{ inputs.version }}
-        sample-image-digest: ${{ steps.docker-images.outputs.sample-image-digest }}
-        nexus-image-digest: ${{ steps.docker-images.outputs.nexus-image-digest }}
+        images: ${{ steps.docker-images.outputs.images }}
     - name: Bind the validated release to its original artifacts and scanned image indexes
       shell: bash
       env:
@@ -193,8 +210,7 @@ runs:
         IMAGE_PROVIDER: ${{ steps.docker-images.outputs.provider }}
         PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
         STAGING_ATTEMPT: ${{ steps.original.outputs.attempt || github.run_attempt }}
-        SAMPLE: ${{ steps.docker-images.outputs.sample-image-digest }}
-        NEXUS: ${{ steps.docker-images.outputs.nexus-image-digest }}
+        IMAGES: ${{ steps.docker-images.outputs.images }}
         RECOVERY: ${{ steps.inventory.outputs.id != 'new' }}
       run: |
         set -euo pipefail
@@ -202,7 +218,7 @@ runs:
         jq -S '{
           run: env.GITHUB_RUN_ID, stagingAttempt: env.STAGING_ATTEMPT, commit: env.GITHUB_SHA, ref: env.GITHUB_REF,
           frontends: (env.FRONTENDS | fromjson),
-          packagesId: env.PACKAGES_ID, files: ., imagePolicyHash: env.IMAGE_POLICY_HASH, sample: env.SAMPLE, nexus: env.NEXUS
+          packagesId: env.PACKAGES_ID, files: ., imagePolicyHash: env.IMAGE_POLICY_HASH, images: (env.IMAGES | fromjson)
         }' "$RUNNER_TEMP/package-hashes.json" > artifacts/release-identity.json
         if [[ "$RECOVERY" == true ]]; then
           cmp artifacts/release-identity.json "$RUNNER_TEMP/original-release/release-identity.json" || {
@@ -233,19 +249,10 @@ runs:
           artifacts/packages/*.snupkg
         sbom-path: ${{ inputs.sbom-path }}
     - name: Attest Docker images
-      uses: $/.github/actions/docker-attest-all
+      uses: ./.ci-images/attest
       with:
         version: ${{ inputs.version }}
-        sample-image-digest: ${{ steps.docker-images.outputs.sample-image-digest }}
-        sample-linux-amd64-image-digest: ${{ steps.docker-images.outputs.sample-linux-amd64-image-digest }}
-        sample-linux-amd64-sbom-path: ${{ steps.docker-images.outputs.sample-linux-amd64-sbom-path }}
-        sample-linux-arm64-image-digest: ${{ steps.docker-images.outputs.sample-linux-arm64-image-digest }}
-        sample-linux-arm64-sbom-path: ${{ steps.docker-images.outputs.sample-linux-arm64-sbom-path }}
-        nexus-image-digest: ${{ steps.docker-images.outputs.nexus-image-digest }}
-        nexus-linux-amd64-image-digest: ${{ steps.docker-images.outputs.nexus-linux-amd64-image-digest }}
-        nexus-linux-amd64-sbom-path: ${{ steps.docker-images.outputs.nexus-linux-amd64-sbom-path }}
-        nexus-linux-arm64-image-digest: ${{ steps.docker-images.outputs.nexus-linux-arm64-image-digest }}
-        nexus-linux-arm64-sbom-path: ${{ steps.docker-images.outputs.nexus-linux-arm64-sbom-path }}
+        receipts: ${{ steps.docker-images.outputs.receipts }}
     - name: Preserve the signed release inventory before the first package push
       id: preserve
       if: steps.inventory.outputs.id == 'new'
@@ -294,8 +301,7 @@ runs:
       with:
         phase: promote
         version: ${{ inputs.version }}
-        sample-image-digest: ${{ steps.docker-images.outputs.sample-image-digest }}
-        nexus-image-digest: ${{ steps.docker-images.outputs.nexus-image-digest }}
+        images: ${{ steps.docker-images.outputs.images }}
     # After the inventory upload begins, keep the only tags retaining unpromoted digests for recovery.
     - name: Clean up staged Docker image tags
       if: >-

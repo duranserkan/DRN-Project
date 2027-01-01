@@ -1,8 +1,9 @@
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/NuGetArchive.ps1"
+. "$PSScriptRoot/NuGetPolicy.ps1"
 
 # Use the first declared package pair. Never edit the release feed.
-$policy = Get-Content -Raw -LiteralPath "$PSScriptRoot/../nuget-pack-all/release.json" | ConvertFrom-Json -AsHashtable
+$policy = Read-NuGetPolicy
 $id = @($policy.modules.Values)[0]
 $version = $env:RELEASE_VERSION
 $base = Join-Path $env:RUNNER_TEMP "release-feed/$id.$version"
@@ -23,10 +24,25 @@ Assert-InvalidPair $primary $primary 'Expected a SymbolsPackage'
 Assert-InvalidPair $symbols $symbols 'Unexpected SymbolsPackage'
 Assert-InvalidPair $primary $symbols 'Package identity mismatch' "$version-other"
 
+$releaseCommit = $env:GITHUB_SHA
+try {
+    $env:GITHUB_SHA = '0' * 40
+    Assert-InvalidPair $primary $symbols 'Missing or incorrect release commit in package description'
+} finally { $env:GITHUB_SHA = $releaseCommit }
+
 $temporary = [IO.Directory]::CreateTempSubdirectory()
 try {
     $packageCopy = Join-Path $temporary.FullName "$id.$version.nupkg"
-    [IO.File]::Copy($primary, $packageCopy)
+    foreach ($name in 'README.md', 'RELEASE-NOTES.md') {
+        [IO.File]::Copy($primary, $packageCopy, $true)
+        $package = [IO.Compression.ZipFile]::Open($packageCopy, [IO.Compression.ZipArchiveMode]::Update)
+        try {
+            $package.GetEntry($name).Delete()
+            $null = $package.CreateEntry($name)
+        } finally { $package.Dispose() }
+        Assert-InvalidPair $packageCopy $symbols "Incorrect release commit in $name"
+    }
+    [IO.File]::Copy($primary, $packageCopy, $true)
     $package = [IO.Compression.ZipFile]::Open($packageCopy, [IO.Compression.ZipArchiveMode]::Update)
     try {
         $library = $package.Entries | Where-Object { $_.Name -ceq "$id.dll" } | Select-Object -First 1

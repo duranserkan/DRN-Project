@@ -8,10 +8,10 @@ Paths in the first two columns are relative to `.github/` unless stated otherwis
 
 | Shared operations | Repository-owned files and settings | Required agreement |
 | --- | --- | --- |
-| `workflows/frontend-*.yml`, `attest-frontends.yml`, `dependency-validation.yml`, `actions/policy.tests.sh`, `actions/ci-settings/{action.yml,resolve.sh,contract.*}` | `workflows/ci-inventory.yml`, `actions/ci-settings/repository.json`, `actions/dotnet-test-all/`, `CODEOWNERS`, `dependabot.yml`, `dependency-policy.json` | Root solution, hosted apps, disposable hosts, ordered suites starting with unit, unique artifact names and protected branches. Keep the browser image digest aligned with every frontend lockfile. |
+| `workflows/frontend-*.yml`, `attest-frontends.yml`, `dependency-validation.yml`, `actions/policy.tests.sh`, `actions/dotnet-test-all/`, `actions/ci-settings/{action.yml,resolve.sh,contract.*}` | `workflows/ci-inventory.yml`, `actions/ci-settings/repository.json`, `CODEOWNERS`, `dependabot.yml`, `dependency-policy.json` | Root solution, hosted apps, disposable hosts, ordered suites, unique artifact names and protected branches. Keep the browser image digest aligned with every frontend lockfile. |
 | `actions/frontend-validation`, `npm-dependency-policy`, `restore-frontend-assets`, SDK, build, test, CodeQL, Sonar and vulnerability actions | `workflows/pull-request.yml`, branch callers, analysis settings, host adapters and coverage paths | Retain secretless PRs, the separate browser container, both Playwright suites, all backend reports, same-attempt web assets and merged coverage, and the aggregate gates. |
-| `actions/nuget-dependency-policy` checks, `nuget-pack`, `nuget-push`, `nuget-sbom` and `publish-release/*.ps1` with their tests | `actions/nuget-dependency-policy/restore.json`, `nuget-pack-all/` including `release.json` and `Consumers.config`, `nuget-push-all/`, root `NuGet.Config` | Match the source and audit policy, package pairs, project names, ordered slots, direct and transitive consumers, supplier and SPDX namespace. |
-| Per-image staging, metadata, attestation, promotion and `actions/docker-promote/release-policy.*` | `actions/docker-*-all/`, including `docker-stage-scan-all/registry.json`, and `publish-release/action.yml` | Keep selector names consistent across the explicit two-image sequence and signed recovery inventory. Change every step and test together for a different count. Keep Hub cleanup exclusive to Hub. |
+| `actions/nuget-dependency-policy` checks, `nuget-pack-all/action.yml`, `nuget-push-all/action.yml`, `nuget-sbom` and `publish-release/*.ps1` with their tests | `actions/nuget-dependency-policy/restore.json`, `nuget-pack-all/release.json` and `Consumers.config`, root `NuGet.Config` | Match the source and audit policy, package pairs, project names, ordered slots, direct and transitive consumers, supplier and SPDX namespace. |
+| `actions/docker-*-all/`, per-image actions, `docker-promote/release-policy.*` and `publish-release/action.yml` | `actions/docker-stage-scan-all/registry.json` | Bind each selector to its approved directory and destination. Keep Hub cleanup exclusive to Hub. |
 | Artifact verification, per-platform scans and recovery checks | `workflows/release*.yml`, `actions/verify-release-tag-head`, `actions/release-version-from-tag`, branch filters, concurrency and protected environments | Require the tag and live protected HEAD at validation and publication. Keep both tag-aware actions, the local `release/v` convention, preview filters, previous-tag comparison, publisher permissions and version rules aligned. |
 
 For a new port, first install the approved actions, policy and inventory on each protected base. Remove the one-time public base transition in `ci-inventory.yml` and use the validated action outputs directly. The transition covers only the reviewed public commit before this action existed. Require `pr-gatekeeper` and code scanning results on both branches.
@@ -20,40 +20,72 @@ For a new port, first install the approved actions, policy and inventory on each
 
 ## Repository conventions
 
-Keep shared paths in [repository.json](../.github/actions/ci-settings/repository.json). Declare one root solution, the project file for each hosted app and every required suite in execution order. This example uses two hosts and a shared integration project.
+[repository.json](../.github/actions/ci-settings/repository.json) owns the ordered allowlists for NuGet packages, images and backend suites. Declare the root solution and each app project once. Adding a project, a package ID or a Dockerfile grants no publication rights. In this example only the portal publishes an image. Both apps can have frontend checks.
 
 ```json
 {
   "solution": "Example.slnx",
-  "apps": {
-    "admin": { "project": "Admin.Hosted/Admin.Hosted.csproj" },
-    "portal": { "project": "Portal.Hosted/Portal.Hosted.csproj" }
-  },
-  "suites": [
-    { "name": "unit", "project": "tests/Unit.csproj" },
-    { "name": "analyzer", "project": "tests/Analyzer.csproj" },
-    { "name": "integration", "project": "tests/Integration.csproj" }
-  ]
+  "browserHost": "Example.Test.BrowserHost",
+  "packages": ["ExampleApp.Core", "ExampleApp.Data"],
+  "apps": ["Admin.Hosted", "Portal.Hosted"],
+  "images": ["Portal.Hosted"],
+  "backendTests": ["Example.Test.Unit", "Example.Test.Analyzer", "Example.Test.Integration"]
 }
 ```
 
-Keep fixed sequences in repository-owned `*-all` actions. [dotnet-test-all](../.github/actions/dotnet-test-all/action.yml) runs the same named steps for validation and coverage. When adding, removing or reordering suites, update the inventory, the order check and the corresponding steps together. Keep unit first. The [offline checks](../.github/actions/policy.tests.sh) compare the proposed calls and project bindings with the inventory before merge.
+| List | What to declare | What must agree |
+| --- | --- | --- |
+| `packages` | NuGet package IDs in dependency order, unique ignoring case. Each project is `<id>/<id>.csproj`. | Each package needs its symbols and release documents. Source mappings only route restores. Keep the direct and transitive consumer checks aligned with the package they exercise. |
+| `apps` | Project names in frontend discovery order. Jobs can run in parallel. | Each project lives at `<name>/<name>.csproj`. A sibling `package.json` enables frontend checks by default. |
+| `images` | Names from `apps` in release order. Each requires `<name>/Dockerfile`. | Map each exact project name to a distinct repository name in the registry policy. Registry key order is irrelevant. Signed recovery pins the policy bytes. |
+| `backendTests` | One or more test project names in execution order. | [dotnet-test-all](../.github/actions/dotnet-test-all/action.yml) runs `<name>/<name>.csproj` in order and stops on failure. Coverage uses `coverage-<name>.xml`. |
+
+Keep each list explicit. A port without publication can declare `"packages": []` and `"images": []` after removing the corresponding release callers and checks. An empty list blocks the current release flow. The optional `$comment` string is guidance only.
+
+Change membership and order only in `repository.json`. The `*-all` actions validate whole lists before dispatch. Pack follows dependency order. Push checks the pending files before login, then calls `Publish-NuGetModule` for each module with missing files. It rechecks each file before upload. Keep release probes, scans and [offline checks](../.github/actions/policy.tests.sh) mandatory.
+
+Docker staging and attestation call pinned Actions. A shell loop cannot invoke a `uses` step. On a verified release tag, [publish-release](../.github/actions/publish-release/action.yml) creates two local composite actions under a fresh `.ci-images/` directory before artifact downloads. The [templates](../.github/actions/docker-stage-scan-all/dispatch.jq) use fixed action paths, validated selectors and numeric positions. Credentials and evidence pass as inputs. Never generate steps from a PR, artifact or registry response.
+
+Each phase follows `images` order. Require every scan and both platform SBOMs, preflight all destinations, then attest and preserve the signed inventory before package upload. Confirm every package and symbol and repeat preflight before promotion. Publish all exact versions before stable aliases. A retry must match the original ordered selector and digest pairs, policy hash and artifacts.
+
+### NuGet publication
+
+Choose one destination for the entire release in [release.json](../.github/actions/nuget-pack-all/release.json). The release stops if the repository visibility or credentials conflict with the provider. There is no fallback.
+
+| Repository | Provider | Credentials | Signed inventory and pending files |
+| --- | --- | --- | --- |
+| Public | `nuget.org` | NuGet trusted publishing via OIDC | Package IDs |
+| Private | `private-immutable` | Separate read token and write key for the [pinned private gateway](verify-published-nuget-packages.md#private-publication-contract) | `slot1`, `slot2`, etc. in package order |
+
+Both destinations receive the release commit's author name, author date and full hash. Packing appends the same block to `PACKAGE-DESCRIPTION` (the NuGet description), `README.md` and `RELEASE-NOTES.md` (both included at the package root). The checkout is restored after packing. Private package readers can see these details. Restrict access to private packages and release artifacts accordingly.
+
+### Frontend conventions
+
+Frontend discovery can only add checks within a declared app. This lets the first PR adding a web client get coverage without giving that PR control over release targets. Repository-wide npm dependency checks apply even outside those apps.
 
 | Setting | Convention | Override |
 | --- | --- | --- |
-| App `frontend` | A `package.json` beside the app's `.csproj` enables the frontend. | Set a separate package directory or `false` to disable discovery. The client builds its own `wwwroot` for the host project's `wwwroot`. |
-| App `browserHost` | The `integration` suite project | Supply a disposable host `.csproj` if different or if the suite is absent. |
-| App `artifact` | App key followed by `-frontend` | Supply a unique lowercase artifact stem. |
+| `frontendOverrides` | A `package.json` beside the app's `.csproj` enables the frontend. | Key overrides by exact project name. For example, `"frontendOverrides": {"Admin.Hosted": {"frontend": false}, "Portal.Hosted": {"frontend": "Client", "artifact": "portal-ui"}}`. Keep all project and frontend directories outside every project and frontend `wwwroot`. |
+| Root `browserHost` | All frontends share one standalone project at `<browserHost>/<browserHost>.csproj`. | Required when a frontend is enabled. Keep it separate from apps and backend suites. Per-app overrides are rejected. |
+| Override `artifact` | Lowercase the project name, drop a final `.hosted`, replace dots and underscores with hyphens and append `-frontend`. For example, `Sample.Hosted` yields `sample-frontend`. | Use 1 to 63 characters, starting with a lowercase letter and containing only lowercase letters, digits or hyphens. All generated artifact names must be unique. For example, `web` and `web-unit` both generate `web-unit-coverage`. |
 
-Use `"apps": {}` for a backend-only solution. Keep Docker targets and publication order independent of frontend activation.
+CI passes the selected project path to each hosted launcher as `DRN_BROWSER_HOST_PROJECT`. Launch that project's Release executable directly. When migrating, replace any per-app host settings with the shared root property and update the local managed browser command.
+
+Use `"apps": []` with `"images": []` for a solution without hosts. A listed app can publish an image without a frontend. A frontend can run checks without publishing an image.
+
+### Migrating an existing repository
+
+Move the package IDs from `nuget-pack-all/release.json` into `packages` in dependency order. For existing object entries, keep only each `id` string. Remove `module` and `publicHistory`. Leave provider, tag prefix and any private destination pin in the release policy.
+
+Replace app aliases and image selectors with project names. Move custom frontend settings to `frontendOverrides`. Update the registry map and refresh the private settings pin if applicable. Replace `suites` with `backendTests`, preserving project order. For a private port, see [NuGet slots](verify-published-nuget-packages.md#private-publication-contract) and [image bindings](../Docker/README.md#private-registry-contract).
 
 When migrating older settings, expand directory and suite shortcuts to explicit project files. Move top-level frontend settings under the appropriate app. Remove `stable` and `preview` from the inventory. The [release guard](../.github/actions/verify-release-tag-head/action.yml) accepts stable tags on `master` and preview tags on `develop`. For other branches, update that allowlist, workflow triggers, release callers, branch protection and Dependabot together.
 
-On a PR, adding a package to an already declared automatic host enables its checks. Removing a required package fails validation. For a new host, land its project and reviewed declaration before adding its frontend. The PR checks proposed settings separately against committed files.
+Once the protected base supports multiple apps, a PR can enable checks by adding a manifest beside a declared app whose `frontend` setting is omitted. A custom directory requires its manifest in the trusted tree. Removing a required file fails validation. For a new host, land its project and reviewed declaration before adding its frontend. To retire a target, remove its declaration and bindings before deleting files the base still requires. The PR checks proposed settings separately against committed files.
 
 Each frontend gets its own Vite build, Vitest report and two Playwright suites. The gate matches one record per app to the current attempt. Sonar imports every merged report in one analysis alongside backend coverage. Release validation restores each tested archive by ID before packaging. The [attestation workflow](../.github/workflows/attest-frontends.yml) checks each archive and signs its SPDX association before publication. Keep the [recovery inventory](verify-published-nuget-packages.md#recover-a-partial-publication) for the full set.
 
-The application supplies its own SDK projects, solution, tool manifest, lockfiles, build properties, Dockerfiles, web root, Vite and test configuration. Preserve `.node-version`, `.npmrc`, `package.json`, `package-lock.json`, `tsconfig.json`, the coverage helper import and its tests. This npm policy accepts public dependencies only. Block other topologies until there is a reviewed equivalent. Adapt local `buildwww/tests/hosted/` launchers, host filters, routes, transport, LCOV root normalization and privacy probes. The browser workflow expects `browserServer.ts`, `runHosted.ts`, `HOSTED_BROWSER_TRANSPORT`, `HOSTED_LCOV`, a successful exit and both completion lines. See the [host contract](../Sample.Hosted/README.md#required-hosted-browser-checks).
+The application supplies its own SDK projects, solution, tool manifest, lockfiles, build properties, Dockerfiles, web root, Vite and test configuration. Preserve `.node-version`, `.npmrc`, `package.json`, `package-lock.json`, `tsconfig.json`, the coverage helper import and its tests. This npm policy accepts public dependencies only. Block other topologies until there is a reviewed equivalent. Adapt local `buildwww/tests/hosted/` launchers, routes, transport, LCOV root normalization and privacy probes. The browser workflow expects `browserServer.ts`, `runHosted.ts`, `HOSTED_BROWSER_TRANSPORT`, `HOSTED_LCOV`, a successful exit and both completion lines. See the [host contract](../Sample.Hosted/README.md#required-hosted-browser-checks).
 
 ## Secretless dependency restore
 

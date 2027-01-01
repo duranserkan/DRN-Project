@@ -221,6 +221,7 @@ jobs:
         id: hosted
         env:
           HOSTED_LCOV: coverage-frontend.info
+          DRN_BROWSER_HOST_PROJECT: ${{ inputs.browser-host }}
         working-directory: ${{ env.SOURCE }}/${{ inputs.frontend }}
         shell: bash
         run: |

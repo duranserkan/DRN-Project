@@ -21,13 +21,14 @@ IMAGE_REPOSITORY_PREFIX=example
 IMAGE_REPOSITORY_NAME=frontend
 IMAGE_DIGEST=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 IMAGE_MANIFEST='{"provider":"docker-hub","registry":"docker.io","namespace":"example","tagPrefix":"release/v",
-  "images":{"one":{"name":"frontend","project":"Example.Web"},"two":{"name":"backend","project":"Example.Api"}}}'
-valid_registry_settings docker-hub <<< "$IMAGE_MANIFEST"
-expect_rejection valid_registry_settings docker-hub <<< "${IMAGE_MANIFEST/docker.io/registry.example.test}"
-expect_rejection valid_registry_settings docker-hub <<< "${IMAGE_MANIFEST/backend/frontend}"
-expect_rejection valid_registry_settings docker-hub <<< "${IMAGE_MANIFEST/Example.Web/..}"
-expect_rejection valid_registry_settings docker-hub <<< "${IMAGE_MANIFEST/frontend/}"
-expect_rejection valid_registry_settings unknown <<< "$IMAGE_MANIFEST"
+  "images":{"one":"frontend","two":"backend"}}'
+bindings='["one","two"]'
+valid_registry_settings docker-hub "$bindings" <<< "$IMAGE_MANIFEST"
+expect_rejection valid_registry_settings docker-hub "$bindings" <<< "${IMAGE_MANIFEST/docker.io/registry.example.test}"
+expect_rejection valid_registry_settings docker-hub "$bindings" <<< "${IMAGE_MANIFEST/backend/frontend}"
+expect_rejection valid_registry_settings docker-hub "$bindings" <<< "${IMAGE_MANIFEST/one/..}"
+expect_rejection valid_registry_settings docker-hub "$bindings" <<< "${IMAGE_MANIFEST/frontend/}"
+expect_rejection valid_registry_settings unknown "$bindings" <<< "$IMAGE_MANIFEST"
 valid_registry_environment docker-hub false github-hosted
 valid_registry_environment private-oci true self-hosted
 expect_rejection valid_registry_environment docker-hub true self-hosted
@@ -40,12 +41,26 @@ private="$(jq -c --arg pin "$pin" '. + {
   provider:"private-oci", registry:"registry.example.test:5443", namespace:"example/app",
   generator:"mirrors/sbom", generatorSha256:$pin, evidenceSha256:$pin, retention:"staging-only"
 }' <<< "$IMAGE_MANIFEST")"
-valid_registry_settings private-oci <<< "$private"
-expect_rejection valid_registry_settings docker-hub <<< "$private"
-expect_rejection valid_registry_settings private-oci <<< "${private/staging-only/delete-digest}"
-expect_rejection valid_registry_settings private-oci <<< "${private/evidenceSha256/unknown}"
+valid_registry_settings private-oci "$bindings" <<< "$private"
+expect_rejection valid_registry_settings docker-hub "$bindings" <<< "$private"
+expect_rejection valid_registry_settings private-oci "$bindings" <<< "${private/staging-only/delete-digest}"
+expect_rejection valid_registry_settings private-oci "$bindings" <<< "${private/evidenceSha256/unknown}"
 for invalid in docker.io index.docker.io host 'registry.example.test:99999' 'user@registry.example.test' 'registry.example.test/path'; do
-  expect_rejection valid_registry_settings private-oci <<< "${private/registry.example.test:5443/$invalid}"
+  expect_rejection valid_registry_settings private-oci "$bindings" <<< "${private/registry.example.test:5443/$invalid}"
+done
+
+# Both providers must bind exactly the declared app directories, regardless of JSON key order.
+for settings in "$IMAGE_MANIFEST" "$private"; do
+  provider="$(jq -er '.provider' <<< "$settings")"
+  valid_registry_settings "$provider" "${bindings/one/web--2}" <<< "${settings/one/web--2}"
+  expect_rejection valid_registry_settings "$provider" "${bindings/one/web-}" <<< "${settings/one/web-}"
+  valid_registry_settings "$provider" "${bindings/one/Example.Web}" <<< "${settings/one/Example.Web}"
+  valid_registry_settings "$provider" "$bindings" <<< "$(jq -c '.images |= {two,one}' <<< "$settings")"
+  expect_rejection valid_registry_settings "$provider" "$bindings" <<< "${settings/two/Two}"
+  expect_rejection valid_registry_settings "$provider" "$bindings" <<< "${settings/two/other}"
+  expect_rejection valid_registry_settings "$provider" "$bindings" <<< "$(jq -c 'del(.images.two)' <<< "$settings")"
+  extra="$(jq -c '.images.other = "other"' <<< "$settings")"
+  expect_rejection valid_registry_settings "$provider" "$bindings" <<< "$extra"
 done
 
 (
@@ -151,38 +166,48 @@ expect_rejection release_index_version 200 <<< "${index/digest/missing}"
 expect_rejection release_index_version 200 <<< "${index/1.2.9/latest}"
 expect_rejection release_index_version 200 <<< "${index/annotations/labels}"
 
-# Derive the expected explicit checks from the local staging inventory.
+# A release requires a nonempty set of approved destinations.
 actions="$(dirname -- "${BASH_SOURCE[0]}")/.."
-targets="$(yq -o=json '.runs.steps | map(select(.uses == "$/.github/actions/docker-stage-scan") | .with.target)' \
-  "$actions/docker-stage-scan-all/action.yml")"
-jq -e --argjson targets "$targets" '
-  ($targets | length > 0 and length == (unique | length)) and
-  (if .provider == "docker-hub" then (.images | keys) == ($targets | sort)
-   else .provider == "private-oci" and (.settingsSha256 | test("^[0-9a-f]{64}\\z")) end)' \
-  "$actions/docker-stage-scan-all/registry.json" >/dev/null || fail "Check image inventory"
-yq -o=json '.runs.steps' "$actions/docker-attest-all/action.yml" | jq -e --argjson targets "$targets" '
-  [.[] | select(.uses == "$/.github/actions/docker-attest") | [.with.target, .with["image-digest"]]] ==
-  [$targets[] | [., "${{ inputs.\(.)-image-digest }}"]]' >/dev/null || fail "Check image attestations"
-yq -o=json '.runs.steps' "$actions/docker-promote-all/action.yml" | jq -e --argjson targets "$targets" \
+declared="$(repository_image_targets)"
+jq -e 'length > 0' <<< "$declared" >/dev/null || fail "Missing release image inventory"
+policy="$actions/docker-stage-scan-all/registry.json"
+case "$(jq -ser 'select(length == 1) | .[0].provider | strings' "$policy")" in
+  docker-hub) valid_registry_settings docker-hub "$declared" < "$policy" || fail "Check image bindings" ;;
+  private-oci) jq -e '.settingsSha256 | test("^[0-9a-f]{64}\\z")' "$policy" >/dev/null || fail "Check private image pin" ;;
+  *) fail "Check image provider" ;;
+esac
+
+# Each phase receives the same inventory. Every exact tag must succeed before any alias.
+yq -o=json '.runs.steps' "$actions/docker-promote-all/action.yml" | jq -e \
   --arg promote "inputs.phase == 'promote'" \
   --arg stable "inputs.phase == 'promote' && !contains(inputs.version, '-')" '
-  def image: [., "${{ inputs.\(.)-image-digest }}"];
+  def phase($operation; $guard): [$operation, $guard, "${{ inputs.version }}", "${{ inputs.images }}"];
+  all(.[]; (.["continue-on-error"] // false) == false) and
   [.[] | select(.uses == "$/.github/actions/docker-promote") |
-    [.with.operation, .["if"], [.with.target, .with["image-digest"]]]] == [
-    ($targets[] | ["preflight", null, image]),
-    ($targets[] | ["exact", $promote, image]),
-    ($targets[] | ["alias", $stable, image])
-  ]' >/dev/null || fail "Check Docker preflights, digest bindings and promotion order"
+    [.with.operation, .["if"], .with.version, .with.images]] ==
+  [phase("preflight"; null), phase("exact"; $promote), phase("alias"; $stable)]' >/dev/null ||
+  fail "Check Docker preflights, digest bindings and promotion order"
 
-# Exercise the single-image operation with registry I/O replaced.
-sample=frontend
-nexus=backend
-nexus_digest="${IMAGE_DIGEST%?}0"
+# Deliberately reverse registry key order. Cleanup and promotion follow the repository.
+IMAGE_TARGETS="$(jq -c 'reverse' <<< "$bindings")"
+api_digest="${IMAGE_DIGEST%?}0"
 preview_digest="${IMAGE_DIGEST%?}1"
-declare -A versions=(["$IMAGE_DIGEST"]=1.2.10 ["$nexus_digest"]=1.2.10 ["$preview_digest"]=1.2.10-preview007)
-declare -A published=(["example/$sample:$IMAGE_DIGEST"]="$IMAGE_DIGEST" ["example/$nexus:$nexus_digest"]="$nexus_digest")
+scanned="$(jq -cn --arg api "$api_digest" --arg web "$IMAGE_DIGEST" '[{name:"two",digest:$api},{name:"one",digest:$web}]')"
+[[ "$(ordered_repositories)" == $'backend\nfrontend' ]]
+expect_rejection promotion_plan '[]'
+expect_rejection promotion_plan "$scanned $scanned"
+expect_rejection promotion_plan "$(jq -c 'reverse' <<< "$scanned")"
+expect_rejection promotion_plan "$(jq -c '.[0:1]' <<< "$scanned")"
+expect_rejection promotion_plan "$(jq -c '.[1].name = "two"' <<< "$scanned")"
+expect_rejection promotion_plan "$(jq -c '.[1].digest = "sha256:bad"' <<< "$scanned")"
+expect_rejection promotion_plan "$(jq -c '.[1].repository = "other"' <<< "$scanned")"
+
+# Exercise ordered dispatch and the single-image operation with registry I/O replaced.
+declare -A versions=(["$IMAGE_DIGEST"]=1.2.10 ["$api_digest"]=1.2.10 ["$preview_digest"]=1.2.10-preview007)
+declare -A published=(["example/frontend:$IMAGE_DIGEST"]="$IMAGE_DIGEST" ["example/backend:$api_digest"]="$api_digest")
 writes=()
-open_repository() { :; }
+opened=()
+open_repository() { opened+=("$1"); }
 read_index() {
   current_digest="${published[$1:$2]-}"
   current_version=absent
@@ -195,22 +220,21 @@ write_tag() {
 }
 
 # A conflict in the second repository must fail before any writes.
-release_image preflight "$sample" "$IMAGE_DIGEST"
-published["example/$nexus:1.2.10"]="$IMAGE_DIGEST"
-if trace="$(release_image preflight "$nexus" "$nexus_digest" 2>&1)"; then fail "Accepted a conflicting Nexus version"; fi
+release_images preflight "$scanned"
+[[ "${opened[*]}" == "example/backend example/frontend" ]]
+published["example/frontend:1.2.10"]="$api_digest"
+if trace="$(release_images preflight "$scanned" 2>&1)"; then fail "Accepted a conflicting image version"; fi
 [[ ${#writes[@]} == 0 && "$trace" == *"Cannot preflight"* && "$trace" != *"WRITE "* ]]
 
-# Interrupt each pass after Sample. A retry must write each tag exactly once overall.
-published["example/$nexus:1.2.10"]=''
-release_image exact "$sample" "$IMAGE_DIGEST"
-release_image exact "$sample" "$IMAGE_DIGEST"
-release_image exact "$nexus" "$nexus_digest"
-[[ "${writes[*]}" == "example/$sample:1.2.10 example/$nexus:1.2.10" ]]
+# Interrupt each pass after the first write. A retry must write each tag exactly once overall.
+published["example/frontend:1.2.10"]=''
+release_image exact backend "$api_digest"
+release_images exact "$scanned"
+[[ "${writes[*]}" == "example/backend:1.2.10 example/frontend:1.2.10" ]]
 writes=()
-release_image alias "$sample" "$IMAGE_DIGEST"
-release_image alias "$sample" "$IMAGE_DIGEST"
-release_image alias "$nexus" "$nexus_digest"
-[[ "${writes[*]}" == "example/$sample:1.2 example/$nexus:1.2" ]]
+release_image alias backend "$api_digest"
+release_images alias "$scanned"
+[[ "${writes[*]}" == "example/backend:1.2 example/frontend:1.2" ]]
 
 RELEASE_VERSION=1.2.10-preview007
 GITHUB_REF="refs/tags/release/v$RELEASE_VERSION"
@@ -220,24 +244,31 @@ GITHUB_REF=refs/tags/release/v1.2.10-preview7 RELEASE_VERSION=1.2.10-preview7 ex
 
 # The stable index is available, but its version cannot satisfy preview preflight.
 writes=()
-if trace="$(release_image preflight "$sample" "$IMAGE_DIGEST" 2>&1)"; then fail "Accepted a stable index for preview"; fi
+if trace="$(release_images preflight "$scanned" 2>&1)"; then fail "Accepted a stable index for preview"; fi
 [[ "$trace" == *"mislabeled"* && "$trace" != *"WRITE "* ]]
-published["example/$sample:$preview_digest"]="$preview_digest"
-release_image preflight "$sample" "$preview_digest"
-release_image exact "$sample" "$preview_digest"
-[[ "${writes[*]}" == "example/$sample:$RELEASE_VERSION" ]]
-[[ "${published[example/$sample:1.2]}" == "$IMAGE_DIGEST" ]]
+
+# A single-image preview needs no placeholders for removed targets.
+IMAGE_TARGETS="$(jq -c '.[0:1]' <<< "$bindings")"
+IMAGE_MANIFEST="$(jq -c 'del(.images.two)' <<< "$IMAGE_MANIFEST")"
+valid_registry_settings docker-hub "$IMAGE_TARGETS" <<< "$IMAGE_MANIFEST"
+preview="$(jq -cn --arg digest "$preview_digest" '[{name:"one",digest:$digest}]')"
+published["example/frontend:$preview_digest"]="$preview_digest"
+release_images preflight "$preview"
+release_images exact "$preview"
+[[ "${writes[*]}" == "example/frontend:$RELEASE_VERSION" ]]
+[[ "${published[example/frontend:1.2]}" == "$IMAGE_DIGEST" ]]
 
 # A private retry must reuse the original staged digest and leave stable tags alone.
 DOCKER_REGISTRY=registry.example.test:5443
 IMAGE_REPOSITORY_PREFIX=example/app
-IMAGE_MANIFEST="$private"
-published["example/app/$sample:$preview_digest"]="$preview_digest"
-published["example/app/$sample:1.2"]="$IMAGE_DIGEST"
+IMAGE_MANIFEST="$(jq -c 'del(.images.two)' <<< "$private")"
+valid_registry_settings private-oci "$IMAGE_TARGETS" <<< "$IMAGE_MANIFEST"
+published["example/app/frontend:$preview_digest"]="$preview_digest"
+published["example/app/frontend:1.2"]="$IMAGE_DIGEST"
 writes=()
-release_image preflight "$sample" "$preview_digest"
-release_image exact "$sample" "$preview_digest"
-release_image preflight "$sample" "$preview_digest"
-release_image exact "$sample" "$preview_digest"
-[[ "${writes[*]}" == "example/app/$sample:$RELEASE_VERSION" ]]
-[[ "${published[example/app/$sample:1.2]}" == "$IMAGE_DIGEST" ]]
+release_images preflight "$preview"
+release_images exact "$preview"
+release_images preflight "$preview"
+release_images exact "$preview"
+[[ "${writes[*]}" == "example/app/frontend:$RELEASE_VERSION" ]]
+[[ "${published[example/app/frontend:1.2]}" == "$IMAGE_DIGEST" ]]

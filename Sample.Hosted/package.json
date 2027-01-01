@@ -18,7 +18,7 @@
     "test:browser:install": "playwright install --only-shell chromium",
     "test:browser:hosted": "playwright install --only-shell chromium && playwright test --config buildwww/tests/hosted/playwright.config.ts",
     "test:browser:full": "npm run test:browser:install && node --run test:browser:managed",
-    "test:browser:managed": "dotnet build ../DRN.Test.Integration/DRN.Test.Integration.csproj --configuration Release -p:RestoreLockedMode=true && node buildwww/tests/hosted/runHosted.ts",
+    "test:browser:managed": "dotnet build ../DRN.Test.BrowserHost/DRN.Test.BrowserHost.csproj --configuration Release -p:RestoreLockedMode=true && node buildwww/tests/hosted/runHosted.ts",
     "test:browser:serve": "vite --config buildwww/tests/browser/vite.config.ts",
     "format": "oxfmt --write buildwww vite.config.ts vite.config.plugin.ts vitest.config.ts playwright.config.ts",
     "format:check": "oxfmt --check buildwww vite.config.ts vite.config.plugin.ts vitest.config.ts playwright.config.ts",

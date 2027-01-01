@@ -13,9 +13,7 @@ $env:NUGET_PRIVATE_ROOT = $null
 . "$PSScriptRoot/NuGetArchive.ps1"
 . "$PSScriptRoot/NuGetRegistry.ps1"
 
-$policyPath = Join-Path $env:GITHUB_WORKSPACE '.github/actions/nuget-pack-all/release.json'
-if ((realpath -e -- $policyPath) -cne $policyPath) { throw 'Invalid publication policy path' }
-$policy = Get-Content -Raw -LiteralPath $policyPath | ConvertFrom-Json -AsHashtable
+$policy = Read-NuGetPolicy
 Assert-NuGetPolicy $policy $privateRoot
 if ($env:PRIVATE_REPOSITORY -ine [string]($policy.provider -ceq 'private-immutable')) {
     throw 'Publication policy and repository visibility disagree'
@@ -88,13 +86,13 @@ function Get-VerifiedPackageHashes([string[]]$Modules = $releaseModules) {
 
 function Get-NuGetUploadPlan([string]$PendingJson) {
     $ordered = @(Get-UploadOrder (Get-VerifiedPackageHashes) $PendingJson)
+    $plan = [ordered]@{}
     foreach ($module in $releaseModules) {
         $id = Get-InventoryBase $module
         $pair = @($ordered | Where-Object { $_ -ceq "$id.nupkg" -or $_ -ceq "$id.snupkg" })
-        if ($pair.Count) {
-            "$module=$(ConvertTo-Json -InputObject $pair -Compress)"
-        }
+        if ($pair.Count) { $plan.Add($module, $pair) }
     }
+    return $plan
 }
 
 function Publish-NuGetModule([string]$Module, [string]$PendingJson, [string]$ApiKey) {
@@ -108,5 +106,14 @@ function Publish-NuGetModule([string]$Module, [string]$PendingJson, [string]$Api
             continue
         }
         Publish-RegistryFile $name $ApiKey
+    }
+}
+
+function Publish-NuGetPackages([string]$PendingJson, [string]$ApiKey) {
+    if ([string]::IsNullOrWhiteSpace($ApiKey)) { throw 'Missing NuGet publishing key' }
+    $plan = Get-NuGetUploadPlan $PendingJson
+    foreach ($module in $plan.Keys) {
+        $pending = ConvertTo-Json -InputObject $plan[$module] -Compress
+        Publish-NuGetModule $module $pending $ApiKey
     }
 }

@@ -9,11 +9,14 @@ outputs:
     description: Solution at the checkout root.
     value: ${{ steps.read.outputs.solution }}
   frontends:
-    description: Enabled frontend packages, target projects, artifact stems and browser hosts.
+    description: Enabled frontend packages, target projects, artifact stems and the shared browser host.
     value: ${{ steps.read.outputs.frontends }}
-  suites:
-    description: Required backend suites in execution order.
-    value: ${{ steps.read.outputs.suites }}
+  images:
+    description: Ordered image project names from the trusted checkout.
+    value: ${{ steps.read.outputs.images }}
+  backendTests:
+    description: Backend test project names in execution order.
+    value: ${{ steps.read.outputs.backendTests }}
   reports:
     description: Backend coverage reports in suite order.
     value: ${{ steps.read.outputs.reports }}
@@ -43,5 +46,5 @@ runs:
             exit 1
           }
         done <<< "$paths"
-        jq -r '"solution=\(.solution)", "frontends=\(.frontends | tojson)", "suites=\(.suites | tojson)",
-          "reports=\(.suites | map("coverage-" + .name + ".xml") | join(","))"' <<< "$config" >> "$GITHUB_OUTPUT"
+        jq -r '"solution=\(.solution)", "frontends=\(.frontends | tojson)", "backendTests=\(.backendTests | tojson)",
+          "images=\(.images | tojson)", "reports=\(.backendTests | map("coverage-" + . + ".xml") | join(","))"' <<< "$config" >> "$GITHUB_OUTPUT"
