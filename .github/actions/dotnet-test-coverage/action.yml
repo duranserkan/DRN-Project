@@ -14,7 +14,8 @@ inputs:
 runs:
   using: "composite"
   steps:
-    - uses: ./.github/actions/dotnet-test-all
+    - name: Run required backend suites with coverage
+      uses: ./.github/actions/dotnet-test-all
       with:
         working-directory: ${{ inputs.working-directory }}
         backendTests: ${{ inputs.backendTests }}

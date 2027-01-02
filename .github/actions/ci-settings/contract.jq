@@ -42,8 +42,11 @@ def artifact_stem: ascii_downcase | rtrimstr(".hosted") | gsub("[._]"; "-") | . 
 def app($files; $host; $overrides):
   . as $dir | {name: ., project: .} as $app |
   ($overrides[$dir] // {}) |
-  if .frontend == false or ((has("frontend") | not) and ($files | has($dir + "/package.json") | not)) then
-    check(only(["frontend"]); "Frontend settings require a package") |
+  if .frontend == false then
+    check(only(["frontend"]); "Disabled frontends cannot configure artifacts") |
+    $app
+  elif (has("frontend") | not) and ($files | has($dir + "/package.json") | not) then
+    check((has("artifact") | not) or (.artifact | name); "Invalid frontend artifact") |
     $app
   else
     {frontend: $dir, artifact: ($dir | artifact_stem), browserHost: $host} + . + $app
@@ -99,4 +102,5 @@ def resolve_settings($trusted; $candidate):
   del(.frontendOverrides, .["$comment"]) |
   check(.frontends == [] or has("browserHost"); "Frontends require one shared browser host") |
   check(.frontends | valid_frontends; "Invalid or conflicting frontend settings") |
-  check(all(required_paths; $files[.] | regular_file); "Required CI file missing or linked");
+  [required_paths | select($files[.] | regular_file | not)] as $missing |
+  check($missing == []; "Required CI files missing or linked in the inventory: \($missing | join(", "))");

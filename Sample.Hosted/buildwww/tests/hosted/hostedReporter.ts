@@ -1,20 +1,10 @@
 import type { FullConfig, FullResult, Reporter, Suite, TestCase, TestResult } from '@playwright/test/reporter';
-import { printCoverageReport } from '../reporters/summary.ts';
-import { managed } from './control.ts';
-import {
-    hostedFailure,
-    hostedLabel,
-    hostedSuccess,
-    printHostedSummary,
-    validReport,
-    type HostedReport,
-} from './hostedOutput.ts';
+import { hostedFailure, hostedLabel, hostedSuccess, validReport, type HostedReport } from './hostedOutput.ts';
 import type { Outcome } from './pageCoverage';
 import { requiredScenarios } from './pages.ts';
 
 function progress(line: string) {
-    if (managed) process.send?.({ hostedProgress: line });
-    else console.log(line);
+    process.send?.({ hostedProgress: line });
 }
 
 function sendReport(report: HostedReport) {
@@ -36,7 +26,7 @@ export default class HostedReporter implements Reporter {
     private runnerFailed = false;
     private readonly proofs: Outcome[] = [];
     private readonly probes = new Set<string>();
-    private readonly probe = managed && process.env.DRN_PRIVACY_PROBE === '1';
+    private readonly probe = process.env.DRN_PRIVACY_PROBE === '1';
 
     constructor(options: { _mode?: string } = {}) {
         this.listing = options._mode === 'list';
@@ -102,17 +92,8 @@ export default class HostedReporter implements Reporter {
             proofs: this.proofs,
         };
         if (!validReport(report)) return failed;
-        if (managed) {
-            if (!(await sendReport(report)) || !hostedSuccess(report, true)) return failed;
-            console.log('Hosted Razor coverage complete');
-            return;
-        }
-        const success = printHostedSummary(report, false);
-        const coverageOk = printCoverageReport(
-            process.env.PLAYWRIGHT_LCOV_REPORT,
-            [],
-            'Unable to read frontend line coverage.',
-        );
-        return success && coverageOk ? undefined : failed;
+        if (!(await sendReport(report)) || !hostedSuccess(report)) return failed;
+        console.log('Hosted Razor coverage complete');
+        return;
     }
 }

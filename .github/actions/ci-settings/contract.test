@@ -17,6 +17,11 @@ include "contract"; .settings as $settings | .files as $candidate | def accepted
 {"files":{"App.slnx":"100644","Unit/Unit.csproj":"100644","Lib/Lib.csproj":"100644","Web/Web.csproj":"100644","Web/Dockerfile":"100644"},"settings":{"solution":"App.slnx","packages":["Lib"],"apps":["Web"],"images":["Web"],"backendTests":["Unit"]}}
 [true,false,false,false,false,false,false,false,false,false,false]
 
+# Diagnostics identify missing and linked files using validated inventory paths.
+include "contract"; try resolve_settings({"Unit/Unit.csproj":"120000"}; {}) catch .
+{"solution":"App.slnx","packages":[],"apps":[],"images":[],"backendTests":["Unit"]}
+"Required CI files missing or linked in the inventory: App.slnx, Unit/Unit.csproj"
+
 include "contract"; [valid_packages, (.[1] = "example.app" | valid_packages), (.[0] = "../Lib" | valid_packages), (.[0] = "-option" | valid_packages), (.[0] = "" | valid_packages), (.[0] = null | valid_packages), (.[0] = ("a"*101) | valid_packages), ([range(65) | tostring] | valid_packages), (.[0] = "Example..App" | valid_packages)]
 ["Example.App","Example.Api"]
 [true,false,false,false,false,false,false,false,false]
@@ -37,6 +42,11 @@ include "contract"; map(valid_backend_tests)
 include "contract"; .base as $base | .candidate as $candidate | del(.base,.candidate) | resolve_settings($base; $candidate) | .frontends
 {"base":{"App.slnx":"100644","Unit/Unit.csproj":"100644","Host/Host.csproj":"100644","Sample.Hosted/Sample.Hosted.csproj":"100644","Sample.Hosted/package.json":"100644","Api/Api.csproj":"100644"},"candidate":{"Api/package.json":"100644","Untrusted/package.json":"100644","Other.slnx":"100644"},"solution":"App.slnx","browserHost":"Host","packages":[],"images":[],"apps":["Sample.Hosted","Api"],"backendTests":["Unit"]}
 [{"name":"Sample.Hosted","project":"Sample.Hosted","frontend":"Sample.Hosted","artifact":"sample-frontend","browserHost":"Host/Host.csproj"},{"name":"Api","project":"Api","frontend":"Api","artifact":"api-frontend","browserHost":"Host/Host.csproj"}]
+
+# A trusted artifact override can precede the first frontend manifest.
+include "contract"; .files as $files | del(.files) | def apps($candidate): resolve_settings($files; $candidate) | .frontends; [apps({}), (apps({"3D.Hosted/package.json":"100644"}) | map(.artifact)), (try (.frontendOverrides["3D.Hosted"].artifact = "3d" | apps({})) catch false), (try (.frontendOverrides["3D.Hosted"].frontend = false | apps({})) catch false)]
+{"files":{"App.slnx":"100644","Unit/Unit.csproj":"100644","Host/Host.csproj":"100644","3D.Hosted/3D.Hosted.csproj":"100644"},"solution":"App.slnx","browserHost":"Host","packages":[],"images":[],"apps":["3D.Hosted"],"frontendOverrides":{"3D.Hosted":{"artifact":"three-d"}},"backendTests":["Unit"]}
+[[],["three-d"],false,false]
 
 # Opted-out apps retain their project requirement. A separate client uses the shared host.
 include "contract"; .files as $files | del(.files) | resolve_settings($files; {}) | [.frontends,[required_paths]]

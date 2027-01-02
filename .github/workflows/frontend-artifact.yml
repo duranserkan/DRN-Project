@@ -113,7 +113,10 @@ jobs:
           if [[ -n "$changes" || -n "$additions" ]]; then
             echo "::warning::Generated Vite manifests differ from the checkout. Review the changed assets before committing."
             [[ -z "$changes" ]] || printf '%s\n' "$changes"
-            [[ -z "$additions" ]] || sed 's/^/A  /' <<< "$additions"
+            if [[ -n "$additions" ]]; then
+              mapfile -t added <<< "$additions"
+              printf 'A  %s\n' "${added[@]}"
+            fi
           fi
       - name: Generate the release frontend SPDX inventory
         if: github.ref_type == 'tag' && !inputs.unit-coverage

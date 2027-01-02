@@ -6,7 +6,7 @@
   "engines": {
     "node": "26.15.1"
   },
-  "//test": "test:fast runs Vitest and Playwright fixtures. test:all also runs the managed hosted suite. TypeScript execution does not type-check tests.",
+  "//test": "test:fast runs Vitest and Playwright fixtures. test:all also runs the hosted suite. TypeScript execution does not type-check tests.",
   "scripts": {
     "build:test:all": "npm run build && npm run test:all",
     "build:test:all:fast": "npm run build && npm run test:fast",
@@ -16,9 +16,8 @@
     "test:coverage": "npm test -- --coverage",
     "test:browser": "npm run test:browser:install && playwright test",
     "test:browser:install": "playwright install --only-shell chromium",
-    "test:browser:hosted": "playwright install --only-shell chromium && playwright test --config buildwww/tests/hosted/playwright.config.ts",
-    "test:browser:full": "npm run test:browser:install && node --run test:browser:managed",
-    "test:browser:managed": "dotnet build ../DRN.Test.BrowserHost/DRN.Test.BrowserHost.csproj --configuration Release -p:RestoreLockedMode=true && node buildwww/tests/hosted/runHosted.ts",
+    "test:browser:full": "npm run test:browser:install && node --run test:browser:hosted",
+    "test:browser:hosted": "node buildwww/tests/hosted/runHosted.ts",
     "test:browser:serve": "vite --config buildwww/tests/browser/vite.config.ts",
     "format": "oxfmt --write buildwww vite.config.ts vite.config.plugin.ts vitest.config.ts playwright.config.ts",
     "format:check": "oxfmt --check buildwww vite.config.ts vite.config.plugin.ts vitest.config.ts playwright.config.ts",

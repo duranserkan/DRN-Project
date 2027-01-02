@@ -47,6 +47,10 @@ inputs:
     description: "Optional SonarCloud target branch for non-main branch analysis."
     required: false
     default: ""
+outputs:
+  build-string:
+    description: Identifies this scanner submission in Sonar branch history.
+    value: ${{ steps.begin.outputs.build-string }}
 runs:
   using: "composite"
   steps:
@@ -60,6 +64,7 @@ runs:
       with:
         working-directory: ${{ inputs.working-directory }}
     - name: Sonar Scan Begin # Sonar Begin
+      id: begin
       shell: pwsh
       working-directory: ${{ inputs.working-directory }}
       env:
@@ -83,6 +88,7 @@ runs:
           throw 'Incomplete analysis configuration'
         }
 
+        $buildString = "github-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$([Guid]::NewGuid().ToString('N'))"
         $scannerArgs = @(
           "begin",
           "/k:$env:SONAR_PROJECT_KEY",
@@ -92,6 +98,12 @@ runs:
           "/d:sonar.coverage.exclusions=**/buildwww/tests/**",
           "/d:sonar.jasmin.modules.all=true",
           "/d:sonar.host.url=$env:SONAR_HOST_URL",
+          "/d:sonar.buildString=$buildString",
+          "/d:sonar.projectBaseDir=$((Get-Location).ProviderPath)",
+          "/d:sonar.scanner.scanAll=true",
+          "/d:sonar.shell.activate=true",
+          "/d:sonar.shell.file.suffixes=.sh,.bash",
+          "/d:sonar.powershell.file.suffixes=ps1,psm1,psd1",
           "/d:sonar.scanner.skipJreProvisioning=true",
           "/d:sonar.sourceEncoding=UTF-8",
           "/d:sonar.qualitygate.wait=true",
@@ -128,3 +140,4 @@ runs:
         }
 
         dotnet tool run dotnet-sonarscanner @scannerArgs
+        "build-string=$buildString" >> $env:GITHUB_OUTPUT

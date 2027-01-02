@@ -528,7 +528,7 @@ npm run test:all -- --coverage --include 'buildwww/lib/**/*.ts' --exclude '**/*.
 
 The merged report counts a line once if either suite reached it. Function and branch counters come from Vitest. The isolated browser fixtures do not contribute line hits. Hosted coverage uses the production bundles and generates source maps in memory. Each static JavaScript entry with application or library code must produce a browser hit on a project source line. The default report must include at least one such line per entry. Custom local filters can omit those lines. If the bundles no longer match the source, rebuild the frontend before collecting coverage. Browser script contents, request URLs and source maps are excluded from the report.
 
-Pull requests, develop, master and verified release tags require merged coverage for each [configured frontend](../docs/portable-ci.md#repository-conventions). All frontends use the shared `DRN.Test.BrowserHost` project. Sample has a frontend today. Adding a `package.json` under `DRN.Nexus.Hosted` activates the same frontend checks for Nexus, so include its lockfile, build, browser tooling and host support in that change. Vitest and the Vite build run in independent jobs. The bundle job warns when the generated Vite manifests differ from the committed set. Review additions, removals and content hashes before committing generated assets.
+Pull requests, develop, master and verified release tags require merged coverage for each [configured frontend](../docs/portable-ci.md#repository-conventions). All frontends share the `browserHost` project declared in [repository.json](../.github/actions/ci-settings/repository.json). Sample has a frontend today. Adding a `package.json` under `DRN.Nexus.Hosted` activates the same frontend checks for Nexus, so include its lockfile, build, browser tooling and host support in that change. Vitest and the Vite build run in independent jobs. The bundle job warns when the generated Vite manifests differ from the committed set. Review additions, removals and content hashes before committing generated assets.
 
 Once both jobs finish, the [Playwright workflow](../.github/workflows/frontend-browser-tests.yml) runs the isolated and hosted suites in parallel. The hosted job merges `sample-frontend-unit-coverage-attempt-N` with browser line hits and publishes `sample-frontend-coverage-attempt-N`. Both reports belong to the same run attempt. Missing browser data or a failed merge fails the workflow. Releases publish the tested assets after all validation gates pass.
 
@@ -566,15 +566,21 @@ Three views require special handling. ConfirmationResult rejects a direct reques
 
 To run the full hosted suite alone, use `npm run test:browser:full` from `Sample.Hosted/` with audited dependencies and the built web root. Use the repository SDK and Node versions on a disposable Linux or macOS machine without deployment mounts or production data. Docker must be available on the default local socket because the runner uses a private home directory.
 
-The standalone command installs the matching Chromium headless shell. `test:all` reuses the fixture installation. Both commands build [DRN.Test.BrowserHost](../DRN.Test.BrowserHost/DRN.Test.BrowserHost.csproj) and its dependencies in Release with locked dependencies.
+`test:browser:full` installs the matching Chromium headless shell before calling `test:browser:hosted`. If Chromium is already installed, run `npm run test:browser:hosted` directly. `test:all` reuses the fixture installation. Locally, the runner builds the configured host in Release with locked dependencies and launches the resulting executable. CI builds the host separately and passes the project path from the trusted inventory to the runner. The runner allows 30 seconds for shutdown before it forcibly stops the host and fails the run.
+
+Use `npm run test:browser:hosted -- --list` to discover journeys without building or starting any hosts. The hosted command rejects other arguments before setup. Run it without arguments for the full suite.
+
+`test:browser:hosted` now checks disposable hosts only. It cannot verify an existing deployment. Before running it, unset `SAMPLE_HOSTED_URL`, `SAMPLE_LAX_HOSTED_URL`, `SAMPLE_EXPECT_STRICT` and the former `SAMPLE_TEST_*` and `SAMPLE_LAX_TEST_*` account variables. The runner rejects these settings before building. Keep `browserHost` separate from every project in `apps` and `backendTests`, including names that differ only by case.
 
 [The hosted runner](buildwww/tests/hosted/runHosted.ts) launches the standalone browser host and Node by absolute path. Both children use `/usr/bin:/bin` for system tools. Set `DOTNET_ROOT` if the .NET runtime is installed outside its standard location. Frontend commands skip the .NET unit, analyzer and integration suites. The managed suite accepts no external account or application URL.
 
-The runner waits for four private Sample hosts and checks deliberate failures with dummy data before signing in. It provisions temporary PostgreSQL databases and Mailpit inboxes. Mutating journeys use distinct disposable accounts. Read-only shell checks reuse sign-in cookies in memory and open fresh browser contexts. CI uses the pinned browser image with external networking disabled and forwards only the verified application ports. Local runs use installed Chromium. A skip, missing proof, unexpected browser artifact or failed teardown fails the managed run.
+The runner waits for five private Sample hosts and checks deliberate failures with dummy data before signing in. It provisions temporary PostgreSQL databases and Mailpit inboxes. Mutating journeys use distinct disposable accounts. Read-only shell checks reuse sign-in cookies in memory and open fresh browser contexts. CI uses the pinned browser image with external networking disabled and forwards only the verified application ports. Local runs use installed Chromium. A skip, missing proof, unexpected browser artifact or failed teardown fails the managed run.
+
+The [external navigation checks](buildwww/tests/hosted/identityNavigation.spec.ts) require both cookie policies. The default Strict host requires a same-origin continuation. A separate host allows Lax application tickets so an external link opens the profile on the first request. Both checks verify that MFA challenge cookies stay Strict and a rejected cross-site logout leaves the session active.
 
 Local and CI runs show each hosted failure once in the terminal. The first attempt determines the outcome even when a manual retry passes. GitHub Actions also lists failures in expandable rows with status, duration and the spec location. A fixed step name can identify the last failed check. Playwright captures titles at discovery. Keep every title public, including parameterized values. Unsafe titles fall back to the source location. Never include credentials, account data or tokens. Hosted tracing, video and screenshots stay off.
 
-The full run checks 21 required browser scenarios separately from test results and [frontend line coverage](#frontend-tests). Its expected inventory is 81 tests, including mobile focus and reflow for five error pages and keyboard navigation between articles. A missing proof has no render marker. An unsuccessful proof came from a test that did not pass. A runner failure can occur without a failed test. Only a successful full managed run satisfies the gate.
+The full run checks 22 required browser scenarios separately from test results and [frontend line coverage](#frontend-tests). Its expected inventory is 82 tests, including mobile focus and reflow for five error pages and keyboard navigation between articles. A missing proof has no render marker. An unsuccessful proof came from a test that did not pass. A runner failure can occur without a failed test. Only a successful full managed run satisfies the gate.
 
 The [summary regression](buildwww/tests/hosted/hostedReporter.test.ts) uses the earlier 77-test inventory. The example uses synthetic columns, step names and individual durations. Both missing proofs belong to the profile journey.
 
@@ -589,7 +595,7 @@ The [summary regression](buildwww/tests/hosted/hostedReporter.test.ts) uses the 
 
 <details><summary><code>profile.spec.ts:211:1 › picture validation and account isolation across tabs protect images and feedback</code> - 123ms</summary>
 
-<pre>failed during warm cache</pre>
+<pre>failed during pending undo</pre>
 </details>
 
 <details><summary><code>tools.spec.ts:148:1 › server failures and browser errors have distinct notification references</code> - 456ms</summary>
@@ -601,18 +607,10 @@ The [summary regression](buildwww/tests/hosted/hostedReporter.test.ts) uses the 
 
 | Scope | Verified | Required | Coverage |
 | --- | ---: | ---: | ---: |
-| Browser scenarios | 19 | 21 | 90.5% |
+| Browser scenarios | 20 | 22 | 90.9% |
 
 - Missing browser proof picture
 - Missing browser proof feedback-account-switch
 ~~~
-
-### Manual checks on an existing host
-
-For a local subset, [start Sample.Hosted](#run-locally), then run `npm run test:browser:hosted` from `Sample.Hosted/`. The suite defaults to `http://localhost:5998/`. It checks cookie choices, public pages and errors, React, identity links, field labels, accessibility and scrolling at 320 × 480. Set `SAMPLE_HOSTED_URL` to use another trusted test instance. Include the trailing slash when the application is hosted under a path prefix. This subset cannot satisfy the CI gate.
-
-For authenticated navigation, use a disposable MFA account on a trusted test host. Point `SAMPLE_HOSTED_URL` directly at its sign-in origin. Use HTTPS outside loopback. Supply `SAMPLE_TEST_EMAIL`, `SAMPLE_TEST_PASSWORD` and one unused `SAMPLE_TEST_RECOVERY_CODE` through the test environment. The test defaults to Strict and skips authenticated navigation only when the policy and all credentials are absent. Set `SAMPLE_EXPECT_STRICT=true` to require Strict coverage or `false` for a build that opts into Lax in C#. This changes only the test expectation.
-
-For release verification, set `SAMPLE_EXPECT_STRICT=both`. Use the variables above for the Strict host. Supply `SAMPLE_LAX_HOSTED_URL`, `SAMPLE_LAX_TEST_EMAIL`, `SAMPLE_LAX_TEST_PASSWORD` and `SAMPLE_LAX_TEST_RECOVERY_CODE` for a separate trusted Lax build. Each host needs its own unused code. Both authenticated cases must pass, including the session check after a rejected logout.
 
 Keep tracing, screenshots, video, debug logging and external reporters off for hosted runs. Never save session state or share account values, mail links, browser logs or raw application diagnostics. The [hosted fixtures](buildwww/tests/hosted/hosted.ts) close tabs and remove raw errors before Playwright creates failure context. When upgrading Playwright, verify the [privacy probes](buildwww/tests/hosted/privacy.probe.ts) and inspect only sanitized output.

@@ -38,7 +38,7 @@ internal sealed class BrowserAccounts
         var admin = suite == "admin" ? CredentialsProvider.GenerateCredentials() : null;
         var clock = new MfaTestClock();
         var host = await RazorApplication.StartAsync<SampleProgram>(context, Environments.Development, token,
-            connectionString, inbox, clock, admin?.EmailAddress);
+            connectionString, inbox, clock, admin?.EmailAddress, laxApplicationCookie: suite == "lax");
 
         var suiteAccounts = new BrowserAccounts(suite, host.Services, host.ClientOptions.BaseAddress, inbox, clock);
         if (admin != null)
@@ -74,6 +74,7 @@ internal sealed class BrowserAccounts
         var allowed = _suite switch
         {
             "shell" => slot is "reader" or "navigation" or "developer",
+            "lax" => slot == "navigation",
             "profile" => slot is "picture" or "edit" or "other",
             "identity" => slot is "signup" or "unconfirmed" or "recovery",
             "admin" => slot == "target",

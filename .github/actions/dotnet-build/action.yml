@@ -40,7 +40,7 @@ runs:
         if git grep -q -i -E \
           'RestoreSources|RestoreAdditionalProjectSources|RestoreFallbackFolders|RestoreAdditionalProjectFallbackFolders|RestorePackagesPath|RestoreConfigFile|TreatAsLocalProperty' \
           -- . ':(exclude).github/actions/dotnet-build/action.yml'; then
-          echo 'Repository-controlled NuGet restore overrides are not allowed.' >&2
+          echo '::error::Remove repository-controlled NuGet restore overrides. Use the trusted NuGet.Config for sources.'
           exit 1
         else
           status=$?
@@ -69,7 +69,7 @@ runs:
           -p:RestoreAdditionalProjectSources= \
           -p:RestoreFallbackFolders= \
           -p:RestoreAdditionalProjectFallbackFolders=
-    - name: Scan vulnerabilities
+    - name: Audit restored NuGet dependencies
       uses: ./.github/actions/scan-nuget-vulnerabilities
       with:
         working-directory: ${{ inputs.working-directory }}

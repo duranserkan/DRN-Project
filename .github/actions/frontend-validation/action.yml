@@ -41,7 +41,8 @@ runs:
           echo "$packages"
           echo '__END_PACKAGES'
           echo 'locks<<END_LOCKS'
-          sed 's|$|/package-lock.json|' <<< "$packages"
+          mapfile -t paths <<< "$packages"
+          printf '%s/package-lock.json\n' "${paths[@]}"
           echo 'END_LOCKS'
         } >> "$GITHUB_OUTPUT"
     # This nested action resolves from the trusted composite-action checkout in
@@ -69,50 +70,14 @@ runs:
       env:
         REPOSITORY: ${{ inputs.repository-directory }}
         PACKAGES: ${{ steps.packages.outputs.paths }}
-      run: |
-        set -euo pipefail
-        # The base branch can approve one upgrade before the PR changes all three pins.
-        current="$GITHUB_WORKSPACE/.node-version"
-        next="$GITHUB_ACTION_PATH/next-node-version"
-        [[ -e "$next" || -L "$next" ]] || next="$current"
-        for file in "$current" "$next" "$REPOSITORY/.node-version"; do
-          [[ -f "$file" && ! -L "$file" ]] || { echo "::error::Expected a regular Node pin or package file"; exit 1; }
-        done
-        jq -ner --rawfile current "$current" --rawfile next "$next" --rawfile requested "$REPOSITORY/.node-version" '
-          def pin:
-            rtrimstr("\n") |
-            if test("^(0|[1-9][0-9]*)([.](0|[1-9][0-9]*)){2}\\z") then .
-            else error("Expected an exact Node release") end;
-          def parts: split(".") | map(tonumber);
-          ($current | pin) as $active |
-          ($next | pin) as $candidate |
-          ($requested | pin) as $version |
-          if $version == $active then $active
-          elif $version == $candidate and ($candidate | parts) > ($active | parts)
-          then $candidate
-          else error("Approve next-node-version on the protected base branch before upgrading Node") end |
-          "version=\(.)"
-        ' >> "$GITHUB_OUTPUT"
-        while IFS= read -r package; do
-          for file in "$package/package.json" "$package/package-lock.json"; do
-            [[ -f "$file" && ! -L "$file" ]] || { echo "::error::Expected a regular package file"; exit 1; }
-          done
-          jq -ne --rawfile requested "$REPOSITORY/.node-version" \
-            --slurpfile manifest "$package/package.json" --slurpfile lock "$package/package-lock.json" '
-            ($requested | rtrimstr("\n")) as $version |
-            ($manifest | length) == 1 and ($lock | length) == 1 and
-            $manifest[0].engines.node == $version and $lock[0].packages[""].engines.node == $version
-          ' >/dev/null || {
-            echo "::error::Align .node-version with both package and lockfile Node engines"
-            exit 1
-          }
-        done <<< "$PACKAGES"
+      run: bash "$GITHUB_ACTION_PATH/select-node.sh"
     - name: Setup Node
       id: node
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: ${{ steps.runtime.outputs.version }}
-        cache: npm
+        package-manager-cache: false
+        cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
         cache-dependency-path: ${{ steps.packages.outputs.locks }}
     - name: Install npm dependencies
       id: install

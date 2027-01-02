@@ -30,12 +30,14 @@ internal static class Program
 
             // Each suite has an independent quota, clock, database and inbox. The parent owns only the server.
             using var shell = NewContext();
+            using var lax = NewContext();
             using var identity = NewContext();
             using var profile = NewContext();
             using var admin = NewContext();
             var suites = new Dictionary<string, BrowserAccounts>(StringComparer.Ordinal);
             HashSet<RazorSelector>? development = null;
             await StartSuiteAsync(shell, "shell");
+            await StartSuiteAsync(lax, "lax");
             await StartSuiteAsync(identity, "identity");
             await StartSuiteAsync(profile, "profile");
             await StartSuiteAsync(admin, "admin");

@@ -1,5 +1,5 @@
 # Shared by the Docker release action and its offline policy tests.
-release_version_pattern='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-preview[0-9]{3})?$'
+source "${BASH_SOURCE[0]%/*}/../release-version-from-tag/version.sh"
 
 fail() { echo "::error::$1" >&2; exit 1; }
 
@@ -74,9 +74,9 @@ valid_release_context() {
 select_image() {
   load_registry
   valid_release_context || fail "Expected the matching release tag and run"
-  IMAGE_REPOSITORY_NAME="$(jq -er --arg key "$1" '.images[$key] | strings' <<< "$IMAGE_MANIFEST")" ||
-    fail "Unknown image project"
   IMAGE_PROJECT="$1"
+  IMAGE_REPOSITORY_NAME="$(jq -er --arg key "$IMAGE_PROJECT" '.images[$key] | strings' <<< "$IMAGE_MANIFEST")" ||
+    fail "Unknown image project"
 }
 
 ordered_repositories() {

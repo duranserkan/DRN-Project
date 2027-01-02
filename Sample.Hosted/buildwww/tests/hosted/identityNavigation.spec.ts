@@ -1,6 +1,6 @@
 import type { Page, Request } from '@playwright/test';
-import { enterCredential } from './accounts.ts';
-import { account, managed } from './control.ts';
+import { challenge, enterCredential, verifySignIn } from './accounts.ts';
+import { account, type Account } from './control.ts';
 import { complete, expect, test } from './hosted.ts';
 
 // Network traces include the ticket even when assertions only inspect cookie names.
@@ -72,52 +72,59 @@ test('an anonymous external visitor must sign in to open a profile', async ({ pa
     await expect(main.locator('[name="Input.ReturnUrl"]')).toHaveValue(new URL(profile).pathname);
 });
 
-const policy = managed ? 'true' : process.env.SAMPLE_EXPECT_STRICT;
-const both = policy === 'both';
-if (policy !== undefined && !both && policy !== 'true' && policy !== 'false')
-    throw new Error('SAMPLE_EXPECT_STRICT must be true, false or both');
+test('external profile entry with Strict authentication', async ({ page, baseURL }) => {
+    const profile = new URL('./User/Profile/Details', baseURL).href;
+    await verifyNavigation(page, profile, await account('shell', 'navigation'));
+    await verifyRejectedLogout(page, profile);
+    await verifyRecoveryCodeReplacement(page, profile);
+    complete('strict-navigation');
+});
 
-// Check both configurations before consuming either account's single-use recovery code.
-if (both) {
-    for (const prefix of ['SAMPLE_', 'SAMPLE_LAX_']) {
-        const url = process.env[`${prefix}HOSTED_URL`];
-        if (!url || !URL.canParse(url)) throw new Error(`Invalid or missing ${prefix}HOSTED_URL`);
-        for (const field of ['EMAIL', 'PASSWORD', 'RECOVERY_CODE']) {
-            if (!process.env[`${prefix}TEST_${field}`]) throw new Error(`Missing ${prefix}TEST_${field}`);
-        }
-    }
-}
+test.describe('Lax application cookie', () => {
+    test.use({ suite: 'lax' });
 
-for (const strict of both ? [true, false] : [policy !== 'false']) {
-    test(`external profile entry with ${strict ? 'Strict' : 'Lax'} authentication`, async ({ page, baseURL }) => {
-        const secondary = both && !strict;
-        const host = secondary ? process.env.SAMPLE_LAX_HOSTED_URL : baseURL;
-        const prefix = secondary ? 'SAMPLE_LAX_TEST_' : 'SAMPLE_TEST_';
-        const { email, password, recoveryCode } = managed
-            ? await account('shell', 'navigation')
-            : {
-                  email: process.env[`${prefix}EMAIL`],
-                  password: process.env[`${prefix}PASSWORD`],
-                  recoveryCode: process.env[`${prefix}RECOVERY_CODE`],
-              };
-        // This sign-in consumes a single-use recovery code. Skip only runs with no MFA configuration.
-        test.skip(policy === undefined && !email && !password && !recoveryCode, 'Requires a disposable MFA account');
-        if (!email || !password || !recoveryCode) throw new Error('Incomplete Sample test credentials');
-        const profile = new URL('./User/Profile/Details', host).href;
-        await verifyNavigation(page, profile, strict, email, password, recoveryCode);
-        await verifyRecoveryCodeReplacement(page, profile);
-        if (managed) complete('strict-navigation');
+    test('external profile entry with Lax authentication', async ({ page, baseURL }) => {
+        const profile = new URL('./User/Profile/Details', baseURL);
+        const user = await account('lax', 'navigation');
+        await challenge(page, profile.origin, user);
+        await expectStrictChallenge(page, profile.href);
+        await page.getByRole('checkbox', { name: 'Use a recovery code' }).check();
+        await verifySignIn(page, profile.origin, user.recoveryCode);
+
+        const cookies = (await page.context().cookies(profile.href)).filter((cookie) => cookie.httpOnly);
+        const tickets = cookies.filter((cookie) => cookie.sameSite === 'Lax');
+        const restricted = cookies.filter((cookie) => cookie.sameSite === 'Strict');
+        expect(tickets.length).toBeGreaterThan(0);
+        expect(restricted.length).toBeGreaterThan(0);
+        expect(tickets.length + restricted.length).toBe(cookies.length);
+
+        await externalPage(page, profile.href);
+        let navigations = 0;
+        const countNavigation = (request: Request) => {
+            if (request.isNavigationRequest() || request.url().includes('/User/Login')) navigations++;
+        };
+        page.on('request', countNavigation);
+        const entry = await followExternalLink(page, 'Profile', profile.href);
+        expect(entry.status()).toBe(200);
+        expect((await entry.text()).includes('aria-controls="account-menu"')).toBe(true);
+        const sent = await cookieNames(entry.request());
+        expect(tickets.every((cookie) => sent.has(cookie.name))).toBe(true);
+        expect(restricted.some((cookie) => sent.has(cookie.name))).toBe(false);
+        await expectAuthenticatedProfile(page, profile.href);
+        page.off('request', countNavigation);
+        expect(navigations).toBe(1);
+        await verifyRejectedLogout(page, profile.href);
+        complete('lax-navigation');
     });
+});
+
+async function expectStrictChallenge(page: Page, profile: string) {
+    const pending = (await page.context().cookies(profile)).filter((cookie) => cookie.httpOnly);
+    expect(pending.length).toBeGreaterThan(1);
+    expect(pending.every((cookie) => cookie.sameSite === 'Strict')).toBe(true);
 }
 
-async function verifyNavigation(
-    page: Page,
-    profile: string,
-    strict: boolean,
-    email: string,
-    password: string,
-    recovery: string,
-) {
+async function verifyNavigation(page: Page, profile: string, { email, password, recoveryCode }: Account) {
     const origin = new URL(profile).origin;
     const login = await externalPage(page, profile);
     expect((await followExternalLink(page, 'Log in', login)).status()).toBe(200);
@@ -137,37 +144,26 @@ async function verifyNavigation(
     const useRecovery = main.getByRole('checkbox', { name: 'Use a recovery code' });
     await expect(useRecovery).toHaveAccessibleDescription(/Each code works once/);
     await useRecovery.check();
-    const pending = (await page.context().cookies(profile)).filter((cookie) => cookie.httpOnly);
-    expect(pending.length).toBeGreaterThan(1);
-    expect(pending.every((cookie) => cookie.sameSite === 'Strict')).toBe(true);
-    await enterCredential(main.locator('[name="Login2FaModel.TwoFactorCode"]'), recovery, origin);
+    await expectStrictChallenge(page, profile);
+    await enterCredential(main.locator('[name="Login2FaModel.TwoFactorCode"]'), recoveryCode, origin);
     await main.getByRole('button', { name: 'Verify and log in' }).click();
     await expectAuthenticatedProfile(page, profile);
     const protectedCookies = (await page.context().cookies(profile)).filter((cookie) => cookie.httpOnly);
-    const restricted = protectedCookies.filter((cookie) => cookie.sameSite === 'Strict');
-    expect(restricted.length).toBeGreaterThan(0);
-    const tickets = protectedCookies.filter((cookie) => cookie.sameSite === 'Lax');
-    expect(restricted.length + tickets.length).toBe(protectedCookies.length);
-    expect(tickets.length > 0).toBe(!strict);
+    expect(protectedCookies.length).toBeGreaterThan(0);
+    expect(protectedCookies.every((cookie) => cookie.sameSite === 'Strict')).toBe(true);
 
     await externalPage(page, profile);
-    const navigations: string[] = [];
-    page.on('request', (request) => {
-        if (request.isNavigationRequest() || request.url().includes('/User/Login')) navigations.push(request.url());
-    });
     const entry = await followExternalLink(page, 'Profile', profile);
     const sent = await cookieNames(entry.request());
-    expect(restricted.some((cookie) => sent.has(cookie.name))).toBe(false);
-    expect(entry.status()).toBe(strict ? 303 : 200);
-    if (strict) {
-        await continueSignIn(page);
-    } else {
-        expect(tickets.every((cookie) => sent.has(cookie.name))).toBe(true);
-        expect((await entry.text()).includes('aria-controls="account-menu"')).toBe(true);
-    }
+    expect(protectedCookies.some((cookie) => sent.has(cookie.name))).toBe(false);
+    expect(entry.status()).toBe(303);
+    await continueSignIn(page);
     await expectAuthenticatedProfile(page, profile);
-    if (!strict) expect(navigations).toEqual([profile]);
+}
 
+async function verifyRejectedLogout(page: Page, profile: string) {
+    const protectedCookies = (await page.context().cookies(profile)).filter((cookie) => cookie.httpOnly);
+    expect(protectedCookies.length).toBeGreaterThan(0);
     await externalPage(page, profile);
     const logout = new URL('../Logout', profile).href;
     const [post] = await Promise.all([

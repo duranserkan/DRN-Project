@@ -3,5 +3,7 @@ updates:
   - package-ecosystem: github-actions
     directory: "/"
     target-branch: "develop"
+    cooldown:
+      default-days: 3
     schedule:
       interval: weekly

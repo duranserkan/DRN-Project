@@ -33,6 +33,23 @@ try {
 $temporary = [IO.Directory]::CreateTempSubdirectory()
 try {
     $packageCopy = Join-Path $temporary.FullName "$id.$version.nupkg"
+    # A consistent footer across all three files must still match the release commit.
+    foreach ($field in 'Author', 'Date') {
+        [IO.File]::Copy($primary, $packageCopy, $true)
+        $package = [IO.Compression.ZipFile]::Open($packageCopy, [IO.Compression.ZipArchiveMode]::Update)
+        try {
+            foreach ($name in "$id.nuspec", 'README.md', 'RELEASE-NOTES.md') {
+                $entry = $package.GetEntry($name)
+                $reader = [IO.StreamReader]::new($entry.Open())
+                try { $content = $reader.ReadToEnd() } finally { $reader.Dispose() }
+                $entry.Delete()
+                $writer = [IO.StreamWriter]::new($package.CreateEntry($name).Open())
+                try { $writer.Write($content.Replace("${field}: ", "${field}: incorrect ")) }
+                finally { $writer.Dispose() }
+            }
+        } finally { $package.Dispose() }
+        Assert-InvalidPair $packageCopy $symbols 'Missing or incorrect release commit in package description'
+    }
     foreach ($name in 'README.md', 'RELEASE-NOTES.md') {
         [IO.File]::Copy($primary, $packageCopy, $true)
         $package = [IO.Compression.ZipFile]::Open($packageCopy, [IO.Compression.ZipArchiveMode]::Update)

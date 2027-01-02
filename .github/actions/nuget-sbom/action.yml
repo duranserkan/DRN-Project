@@ -36,9 +36,10 @@ runs:
         NAMESPACE_BASE: ${{ inputs.namespace-base }}
       run: |
         set -euo pipefail
+        source "$GITHUB_ACTION_PATH/../release-version-from-tag/version.sh"
         [[ "$PACKAGE_NAME" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ && "$PACKAGE_SUPPLIER" =~ ^[[:alnum:]][[:alnum:][:blank:]._-]*$ &&
            "$NAMESPACE_BASE" =~ ^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._-]+)*$ &&
-           "$PACKAGE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-preview[0-9]{3})?$ &&
+           "$PACKAGE_VERSION" =~ $release_version_pattern &&
            "$PACKAGES_DIR" =~ ^[A-Za-z0-9_][A-Za-z0-9_./-]*$ && -d "$PACKAGES_DIR" &&
            "$(realpath -e -- "$PACKAGES_DIR")" == "$GITHUB_WORKSPACE/$PACKAGES_DIR" ]] ||
           { echo "::error::Invalid NuGet SBOM inputs"; exit 1; }

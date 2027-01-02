@@ -1,0 +1,7 @@
+include "node-version"; map(try approved_node("26.9.0\n"; .next; .requested) catch false)
+[{"next":"26.10.0","requested":"26.9.0"},{"next":"26.10.0","requested":"26.10.0\n"},{"next":"26.8.0","requested":"26.8.0"},{"next":"26.10.0","requested":"26.11.0"},{"next":"26.10.0","requested":"26.09.0"}]
+["26.9.0","26.10.0",false,false,false]
+
+include "node-version"; def matches: matching_engines("26.9.0"; .manifest; .lock); [matches, (.manifest[0].engines.node = "*" | matches), (.lock[0].packages[""].engines.node = "26.8.0" | matches), (.lock += .lock | matches)]
+{"manifest":[{"engines":{"node":"26.9.0"}}],"lock":[{"packages":{"":{"engines":{"node":"26.9.0"}}}}]}
+[true,false,false,false]

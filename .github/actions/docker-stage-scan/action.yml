@@ -118,59 +118,7 @@ runs:
         IMAGE_DIGEST: ${{ inputs.original-digest || steps.private-build.outputs.digest || steps.container-build-digest.outputs.digest }}
         RECOVERY: ${{ inputs.original-digest != '' }}
         RELEASE_VERSION: ${{ inputs.version }}
-      run: |
-        set -euo pipefail
-
-        source "$GITHUB_ACTION_PATH/../docker-promote/release-policy.sh"
-        select_image "$TARGET"
-        [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "Invalid staged image digest"
-        if [[ "$IMAGE_PROVIDER" == private-oci ]]; then use_private_builder; fi
-
-        staged_image="${DOCKER_REGISTRY}/${IMAGE_REPOSITORY_PREFIX}/${IMAGE_REPOSITORY_NAME}:staged-${RELEASE_VERSION}-run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-        if [[ "$RECOVERY" == true ]]; then
-          staged_image="${DOCKER_REGISTRY}/${IMAGE_REPOSITORY_PREFIX}/${IMAGE_REPOSITORY_NAME}@${IMAGE_DIGEST}"
-        fi
-        manifest_json=""
-        resolved_digest=""
-        for attempt in 1 2 3; do
-          if manifest_json="$(docker buildx imagetools inspect "$staged_image" --format '{{json .Manifest}}' 2>/dev/null)" &&
-            resolved_digest="$(
-              printf '%s\n' "$manifest_json" |
-                jq -ser 'select(length == 1) | .[0].digest | strings | select(test("^sha256:[0-9a-f]{64}\\z"))' 2>/dev/null
-            )" && [[ "$resolved_digest" == "$IMAGE_DIGEST" ]]; then
-            break
-          fi
-          if [[ "$attempt" -lt 3 ]]; then
-            sleep 2
-          fi
-        done
-
-        if [[ "$resolved_digest" != "$IMAGE_DIGEST" ]]; then
-          echo "::error::Staged index differs from the expected digest"
-          exit 1
-        fi
-
-        linux_amd64_digest="$(
-          printf '%s\n' "$manifest_json" |
-            jq -er '
-              [.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest] as $digests
-              | if ($digests | length) == 1 then $digests[0] else error("Expected exactly one linux/amd64 image manifest") end
-              | select(test("^sha256:[0-9a-f]{64}\\z"))
-            ' 2>/dev/null
-        )"
-        linux_arm64_digest="$(
-          printf '%s\n' "$manifest_json" |
-            jq -er '
-              [.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64") | .digest] as $digests
-              | if ($digests | length) == 1 then $digests[0] else error("Expected exactly one linux/arm64 image manifest") end
-              | select(test("^sha256:[0-9a-f]{64}\\z"))
-            ' 2>/dev/null
-        )"
-
-        [[ "$linux_amd64_digest" != "$linux_arm64_digest" ]] || fail "Expected distinct platform manifests"
-        echo "digest=$IMAGE_DIGEST" >> "$GITHUB_OUTPUT"
-        echo "linux-amd64-image-digest=$linux_amd64_digest" >> "$GITHUB_OUTPUT"
-        echo "linux-arm64-image-digest=$linux_arm64_digest" >> "$GITHUB_OUTPUT"
+      run: bash "$GITHUB_ACTION_PATH/verify-index.sh"
     - name: Extract Docker image SPDX SBOM
       id: extract-sbom
       if: steps.validate-image-digest.outcome == 'success'
@@ -179,46 +127,7 @@ runs:
         TARGET: ${{ inputs.target }}
         RELEASE_VERSION: ${{ inputs.version }}
         IMAGE_DIGEST: ${{ steps.validate-image-digest.outputs.digest }}
-      run: |
-        set -euo pipefail
-
-        source "$GITHUB_ACTION_PATH/../docker-promote/release-policy.sh"
-        select_image "$TARGET"
-        immutable_image="$DOCKER_REGISTRY/$IMAGE_REPOSITORY_PREFIX/$IMAGE_REPOSITORY_NAME@$IMAGE_DIGEST"
-        if [[ "$IMAGE_PROVIDER" == private-oci ]]; then
-          use_private_builder
-          cd "$DOCKER_CONFIG"
-          prefix="$TARGET"
-        else
-          mkdir -p artifacts/sbom
-          prefix="artifacts/sbom/$IMAGE_REPOSITORY_NAME"
-        fi
-        linux_amd64_sbom_file="$prefix.linux-amd64.spdx.json"
-        linux_arm64_sbom_file="$prefix.linux-arm64.spdx.json"
-        raw_sbom="$(docker buildx imagetools inspect "$immutable_image" --format '{{json .SBOM}}' 2>/dev/null)"
-
-        if ! printf '%s\n' "$raw_sbom" |
-          jq -e '
-            ."linux/amd64".SPDX
-            | select(type == "object")
-            | select(.spdxVersion == "SPDX-2.3" and (.SPDXID | type) == "string")
-          ' > "$linux_amd64_sbom_file" 2>/dev/null; then
-          echo "Missing or invalid linux/amd64 SPDX 2.3 SBOM" >&2
-          exit 1
-        fi
-
-        if ! printf '%s\n' "$raw_sbom" |
-          jq -e '
-            ."linux/arm64".SPDX
-            | select(type == "object")
-            | select(.spdxVersion == "SPDX-2.3" and (.SPDXID | type) == "string")
-          ' > "$linux_arm64_sbom_file" 2>/dev/null; then
-          echo "Missing or invalid linux/arm64 SPDX 2.3 SBOM" >&2
-          exit 1
-        fi
-
-        echo "linux-amd64-sbom-path=$linux_amd64_sbom_file" >> "$GITHUB_OUTPUT"
-        echo "linux-arm64-sbom-path=$linux_arm64_sbom_file" >> "$GITHUB_OUTPUT"
+      run: bash "$GITHUB_ACTION_PATH/extract-sbom.sh"
     - name: Require both private platform scans and private SARIF evidence
       if: steps.metadata.outputs.provider == 'private-oci'
       shell: bash

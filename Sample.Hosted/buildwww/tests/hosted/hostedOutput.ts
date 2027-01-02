@@ -117,12 +117,13 @@ export function validReport(value: unknown): value is HostedReport {
     );
 }
 
-export function hostedSuccess(report: HostedReport, managed: boolean) {
+export function hostedSuccess(report: HostedReport) {
     return (
         !report.runnerFailed &&
         report.passed > 0 &&
         !report.failures.length &&
-        (!managed || (report.passed === report.selected && !compareOutcomes(requiredScenarios, report.proofs).length))
+        report.passed === report.selected &&
+        !compareOutcomes(requiredScenarios, report.proofs).length
     );
 }
 
@@ -131,7 +132,7 @@ function runnerFailure() {
     return false;
 }
 
-export function printHostedSummary(report: HostedReport, managed: boolean) {
+function printHostedSummary(report: HostedReport) {
     const { passed, skipped, selected, duration } = report;
     const failed = report.failures.length;
     const counts = { passed, failed, skipped, didNotRun: selected - passed - failed - skipped, flaky: 0 };
@@ -140,10 +141,10 @@ export function printHostedSummary(report: HostedReport, managed: boolean) {
         duration,
         message: step ? `${status} during ${step}` : status,
     }));
-    const success = hostedSuccess(report, managed);
+    const success = hostedSuccess(report);
     console.log(testSummary('Frontend hosted tests (Playwright)', success, duration, counts, failures, maxTests));
     for (const failure of failures) console.error(`${failure.name} | ${failure.message} (${failure.duration}ms)`);
-    if (managed) printScenarioCoverage(report.proofs);
+    printScenarioCoverage(report.proofs);
     if (report.runnerFailed) runnerFailure();
     return success;
 }
@@ -195,8 +196,7 @@ export class ManagedHostedOutput {
     finish(code: number | null, complete: boolean) {
         if (!this.report || this.invalid) return runnerFailure();
         const interrupted = code !== 0 && code !== 1;
-        if (interrupted || (hostedSuccess(this.report, true) && (code !== 0 || !complete)))
-            this.report.runnerFailed = true;
-        return printHostedSummary(this.report, true);
+        if (interrupted || (hostedSuccess(this.report) && (code !== 0 || !complete))) this.report.runnerFailed = true;
+        return printHostedSummary(this.report);
     }
 }

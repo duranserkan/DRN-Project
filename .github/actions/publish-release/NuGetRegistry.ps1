@@ -1,4 +1,14 @@
 $signers = @()
+$temporary = [IO.Directory]::CreateTempSubdirectory()
+
+# Offline fixtures replace only the transport, after the request has been assembled.
+function Invoke-NuGetCertificateRequest([hashtable]$Options) {
+    Invoke-RestMethod @Options
+}
+
+function Invoke-NuGetGatewayRequest([hashtable]$Options) {
+    Invoke-WebRequest @Options
+}
 
 function Read-NuGetOrgFile([string]$Url, [string]$Download) {
     # Symbol downloads can move to the public CDN. Inspect the redirect before following it.
@@ -30,8 +40,12 @@ function Get-NuGetOrgHash([string]$Name) {
     if ($status -ne '200') { throw "Cannot establish publication for $name (HTTP $status)" }
     if ($primary) {
         if (!$signers.Count) {
-            $certificates = Invoke-RestMethod 'https://api.nuget.org/v3-index/repository-signatures/5.0.0/index.json' `
-                -MaximumRedirection 0 -ConnectionTimeoutSeconds 10 -OperationTimeoutSeconds 30
+            $certificates = Invoke-NuGetCertificateRequest @{
+                Uri = 'https://api.nuget.org/v3-index/repository-signatures/5.0.0/index.json'
+                MaximumRedirection = 0
+                ConnectionTimeoutSeconds = 10
+                OperationTimeoutSeconds = 30
+            }
             foreach ($certificate in $certificates.signingCertificates) {
                 $fingerprint = $certificate.fingerprints.'2.16.840.1.101.3.4.2.1'
                 if ($fingerprint -notmatch '^[a-f0-9]{64}$') { throw 'Malformed NuGet.org signing certificate fingerprint' }
@@ -78,7 +92,7 @@ function Invoke-PrivateRegistry([string]$Name, [string]$Method, [string]$ApiKey)
         $options.Headers = @{ 'X-NuGet-ApiKey' = $ApiKey }
         $options.Form = @{ package = Get-Item -LiteralPath (Join-Path $root $file) }
     } else { throw 'Unsupported private NuGet operation' }
-    try { $status = (Invoke-WebRequest @options).StatusCode }
+    try { $status = (Invoke-NuGetGatewayRequest $options).StatusCode }
     catch { throw 'Private NuGet request failed' }
     if ($Method -ceq 'GET') {
         if ($status -eq 404) { return 'absent' }

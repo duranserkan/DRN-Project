@@ -47,7 +47,8 @@ runs:
       uses: $/.github/actions/verify-release-tag-head
       with:
         source-branch: ${{ inputs.source-branch }}
-    - id: settings
+    - name: Resolve trusted release inventory
+      id: settings
       uses: $/.github/actions/ci-settings
     - name: Prepare ordered Docker actions from the verified tag before downloading artifacts
       shell: bash
@@ -66,7 +67,8 @@ runs:
         modules=(-L .github/actions/docker-stage-scan-all -L .github/actions/ci-settings)
         jq "${modules[@]}" -e 'include "dispatch"; stage_action' <<< "$NAMES" > .ci-images/stage/action.yml
         jq "${modules[@]}" -e 'include "dispatch"; attest_action' <<< "$NAMES" > .ci-images/attest/action.yml
-    - uses: $/.github/actions/restore-frontend-assets
+    - name: Restore verified frontend assets for publication
+      uses: $/.github/actions/restore-frontend-assets
       with:
         expected: ${{ steps.settings.outputs.frontends }}
         frontends: ${{ inputs.frontends }}
@@ -127,10 +129,7 @@ runs:
       run: |
         set -euo pipefail
         id="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=release-identity" |
-          jq -er 'if .total_count == 0 and .artifacts == [] then "new"
-            elif .total_count == 1 and (.artifacts | length) == 1 and
-              .artifacts[0].name == "release-identity" and .artifacts[0].expired == false
-            then .artifacts[0].id else error("Ambiguous or expired release identity") end')"
+          jq -L "$GITHUB_ACTION_PATH" -er 'include "identity"; original_id')"
         [[ "$id" == new || "$id" =~ ^[1-9][0-9]*$ ]]
         echo "id=$id" >> "$GITHUB_OUTPUT"
     - name: Download the original inventory by ID
@@ -157,12 +156,9 @@ runs:
         [[ -s "$manifest" && -f "$manifest" && "$(realpath -e -- "$manifest")" == "$manifest" ]]
         gh attestation verify "$manifest" -R "$GITHUB_REPOSITORY" --signer-workflow "${GITHUB_WORKFLOW_REF%@*}" \
           --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"
-        jq -L .github/actions/docker-stage-scan-all -L .github/actions/ci-settings -se 'include "dispatch";
-          length == 1 and (.[0] | .run == env.GITHUB_RUN_ID and .commit == env.GITHUB_SHA and
-          .ref == env.GITHUB_REF and .packagesId == env.PACKAGES_ID and
-          .frontends == (env.FRONTENDS | fromjson) and (.stagingAttempt | test("^[1-9][0-9]*\\z")) and
-          ((.stagingAttempt | tonumber) < (env.GITHUB_RUN_ATTEMPT | tonumber)) and
-          (.imagePolicyHash | test("^[0-9a-f]{64}\\z")) and
+        jq -L "$GITHUB_ACTION_PATH" -L .github/actions/docker-stage-scan-all -L .github/actions/ci-settings -se '
+          include "identity"; include "dispatch";
+          length == 1 and (.[0] | matches_original(env) and
           (.images | valid_indexes(env.NAMES | fromjson)))' "$manifest" >/dev/null || {
           echo "::error::Recovery requires the original run and artifacts. Retry only the original publish job."
           exit 1
@@ -183,7 +179,7 @@ runs:
         PRIVATE_WRITE: ${{ inputs.nuget-publish-key != '' }}
       run: |
         . "$env:GITHUB_ACTION_PATH/Reconcile-NuGet.ps1"
-        Assert-NuGetCredentials $policy.provider ($env:PUBLIC_USER -eq 'true') ([bool]$nugetReadToken) ($env:PRIVATE_WRITE -eq 'true')
+        Assert-NuGetCredentialSet $policy.provider ($env:PUBLIC_USER -eq 'true') ([bool]$nugetReadToken) ($env:PRIVATE_WRITE -eq 'true')
         $pending = Get-NuGetPreflight ($env:RECOVERY -eq 'true')
         "pending=$pending" >> $env:GITHUB_OUTPUT
     - name: Stage or recover and rescan Docker images
@@ -215,11 +211,8 @@ runs:
       run: |
         set -euo pipefail
         [[ "$IMAGE_POLICY_HASH" =~ ^[0-9a-f]{64}$ ]]
-        jq -S '{
-          run: env.GITHUB_RUN_ID, stagingAttempt: env.STAGING_ATTEMPT, commit: env.GITHUB_SHA, ref: env.GITHUB_REF,
-          frontends: (env.FRONTENDS | fromjson),
-          packagesId: env.PACKAGES_ID, files: ., imagePolicyHash: env.IMAGE_POLICY_HASH, images: (env.IMAGES | fromjson)
-        }' "$RUNNER_TEMP/package-hashes.json" > artifacts/release-identity.json
+        jq -L "$GITHUB_ACTION_PATH" -S 'include "identity"; release_identity(env)' \
+          "$RUNNER_TEMP/package-hashes.json" > artifacts/release-identity.json
         if [[ "$RECOVERY" == true ]]; then
           cmp artifacts/release-identity.json "$RUNNER_TEMP/original-release/release-identity.json" || {
             echo "::error::Release inputs changed. Refusing to replace a published artifact."
@@ -284,9 +277,10 @@ runs:
         PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
       run: |
         # Bound the entire readback, including downloads and signature verification.
+        # PowerShell must expand its own environment variables.
         if ! timeout --signal=KILL 15m pwsh -NoLogo -NoProfile -NonInteractive -Command '
           . "$env:GITHUB_ACTION_PATH/Reconcile-NuGet.ps1"
-          Wait-PackagePublication (Get-VerifiedPackageHashes)
+          Wait-PackagePublication (Get-VerifiedPackageHashMap)
         '; then
           echo "::error::NuGet publication is unconfirmed. Preserve staging tags and retry only publish after checking the original run."
           exit 1

@@ -1,7 +1,7 @@
 import { test as base, type Browser, type BrowserContext, type TestInfo } from '@playwright/test';
 import { challenge, verifySignIn } from './accounts.ts';
 import { closeTabs, openTab, startCoverage } from './browserCoverage.ts';
-import { account, managed, origin, proof, type Suite } from './control.ts';
+import { account, origin, proof, type Suite } from './control.ts';
 import { renderedPage, requireRenders } from './pageCoverage.ts';
 import type { Scenario } from './pages';
 
@@ -45,15 +45,14 @@ export const test = base.extend<Options>({
         await provide(state);
     },
     page: async ({ page, context, baseURL }, provide, info) => {
-        if (managed && baseURL) {
-            const application = new URL(baseURL);
-            const observed = new Set<string>();
-            renders.set(info, observed);
-            page.on('response', (response) => {
-                const key = renderedPage(response, page.mainFrame(), application.origin);
-                if (key) observed.add(key);
-            });
-        }
+        if (!baseURL) throw new Error('Missing browser origin');
+        const application = new URL(baseURL);
+        const observed = new Set<string>();
+        renders.set(info, observed);
+        page.on('response', (response) => {
+            const key = renderedPage(response, page.mainFrame(), application.origin);
+            if (key) observed.add(key);
+        });
         try {
             await startCoverage(page);
             await provide(page);
@@ -64,7 +63,7 @@ export const test = base.extend<Options>({
     },
     protectOutput: [
         async ({ browserName }, runTest, info) => {
-            if (process.env.CI && !managed) throw new Error('CI must use the disposable Playwright host');
+            if (!process.env.DRN_BROWSER_DIRECTORY) throw new Error('Disposable host not configured');
             if (browserName !== 'chromium') throw new Error('Expected Chromium');
             const { trace, video, screenshot } = info.project.use;
             if (trace !== 'off' || video !== 'off' || screenshot !== 'off')
@@ -82,7 +81,6 @@ export const test = base.extend<Options>({
 });
 
 export function complete(scenario: Scenario) {
-    if (!managed) return;
     const info = test.info();
     requireRenders(scenario, renders.get(info));
     info.annotations.push({ type: 'rendered', description: scenario });

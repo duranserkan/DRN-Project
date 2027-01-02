@@ -11,7 +11,6 @@ $env:NUGET_READ_TOKEN = $null
 $env:NUGET_PRIVATE_ROOT = $null
 . "$PSScriptRoot/NuGetPolicy.ps1"
 . "$PSScriptRoot/NuGetArchive.ps1"
-. "$PSScriptRoot/NuGetRegistry.ps1"
 
 $policy = Read-NuGetPolicy
 Assert-NuGetPolicy $policy $privateRoot
@@ -31,7 +30,7 @@ if ($env:GITHUB_EVENT_NAME -cne 'push' -or
 
 $root = Join-Path $env:GITHUB_WORKSPACE 'artifacts/packages'
 $releaseModules = @($policy.modules.Keys)
-$temporary = [IO.Directory]::CreateTempSubdirectory()
+. "$PSScriptRoot/NuGetRegistry.ps1"
 
 # Keep private package names out of action outputs, the recovery inventory and status messages.
 function Get-InventoryBase([string]$Module) {
@@ -39,7 +38,7 @@ function Get-InventoryBase([string]$Module) {
     return "$($policy.modules[$Module]).$version"
 }
 
-function Get-PackageHashes([string[]]$Modules, [switch]$ValidateArchives) {
+function Get-PackageHashMap([string[]]$Modules, [switch]$ValidateArchives) {
     $files = @(Get-ChildItem -LiteralPath $root -Force | Where-Object { $_.Extension -in '.nupkg', '.snupkg' })
     if ($files.Count -ne 2 * $releaseModules.Count) { throw 'Expected exactly one package and symbol pair per module' }
     $hashes = [ordered]@{}
@@ -49,7 +48,7 @@ function Get-PackageHashes([string[]]$Modules, [switch]$ValidateArchives) {
         foreach ($extension in 'nupkg', 'snupkg') {
             $name = "$id.$version.$extension"
             $path = Join-Path $root $name
-            if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (realpath -e -- $path 2>$null) -cne $path) {
+            if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (realpath -e -q -- $path) -cne $path) {
                 throw "Missing or linked release file $key.$extension"
             }
             $hashes["$key.$extension"] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
@@ -63,21 +62,21 @@ function Get-PackageHashes([string[]]$Modules, [switch]$ValidateArchives) {
 }
 
 function Get-NuGetPreflight([bool]$Recovery) {
-    $hashes = Get-PackageHashes $releaseModules -ValidateArchives
-    $pending = @(Get-PendingPackages $hashes $Recovery)
+    $hashes = Get-PackageHashMap $releaseModules -ValidateArchives
+    $pending = @(Get-PendingPackageFile $hashes $Recovery)
     ConvertTo-Json -InputObject $hashes | Set-Content -LiteralPath "$env:RUNNER_TEMP/package-hashes.json"
-    Write-Host "Verified $($hashes.Count - $pending.Count) existing files. Pending uploads: $($pending.Count)"
+    Write-Information "Verified $($hashes.Count - $pending.Count) existing files. Pending uploads: $($pending.Count)" -InformationAction Continue
     ConvertTo-Json -InputObject $pending -Compress
 }
 
 # Check the whole release before login and confirmation. Recheck the selected pair immediately before its push.
-function Get-VerifiedPackageHashes([string[]]$Modules = $releaseModules) {
+function Get-VerifiedPackageHashMap([string[]]$Modules = $releaseModules) {
     $inventory = Get-Content -Raw -LiteralPath "$env:GITHUB_WORKSPACE/artifacts/release-identity.json" | ConvertFrom-Json -AsHashtable
     if ($inventory.run -cne $env:GITHUB_RUN_ID -or $inventory.ref -cne $env:GITHUB_REF -or
         $inventory.commit -cne $env:GITHUB_SHA -or $inventory.files.Count -ne 2 * $releaseModules.Count) {
         throw 'Release inventory does not belong to this run, tag and commit'
     }
-    $hashes = Get-PackageHashes $Modules
+    $hashes = Get-PackageHashMap $Modules
     foreach ($name in $hashes.Keys) {
         if ($hashes[$name] -cne $inventory.files[$name]) { throw "Local package differs from inventory: $name" }
     }
@@ -85,7 +84,7 @@ function Get-VerifiedPackageHashes([string[]]$Modules = $releaseModules) {
 }
 
 function Get-NuGetUploadPlan([string]$PendingJson) {
-    $ordered = @(Get-UploadOrder (Get-VerifiedPackageHashes) $PendingJson)
+    $ordered = @(Get-UploadOrder (Get-VerifiedPackageHashMap) $PendingJson)
     $plan = [ordered]@{}
     foreach ($module in $releaseModules) {
         $id = Get-InventoryBase $module
@@ -98,18 +97,18 @@ function Get-NuGetUploadPlan([string]$PendingJson) {
 function Publish-NuGetModule([string]$Module, [string]$PendingJson, [string]$ApiKey) {
     if ([string]::IsNullOrWhiteSpace($ApiKey)) { throw 'Missing NuGet publishing key' }
     if ($releaseModules -cnotcontains $Module) { throw 'Unknown release module' }
-    $hashes = Get-VerifiedPackageHashes $Module
+    $hashes = Get-VerifiedPackageHashMap $Module
     foreach ($name in (Get-UploadOrder $hashes $PendingJson)) {
         # Preflight absence can become stale during scans. Never replace a symbol or a package.
         if (!(Test-PackageMissing $name $hashes[$name])) {
-            Write-Host "Verified $name became available since preflight. Skipping upload."
+            Write-Information "Verified $name became available since preflight. Skipping upload." -InformationAction Continue
             continue
         }
         Publish-RegistryFile $name $ApiKey
     }
 }
 
-function Publish-NuGetPackages([string]$PendingJson, [string]$ApiKey) {
+function Publish-NuGetRelease([string]$PendingJson, [string]$ApiKey) {
     if ([string]::IsNullOrWhiteSpace($ApiKey)) { throw 'Missing NuGet publishing key' }
     $plan = Get-NuGetUploadPlan $PendingJson
     foreach ($module in $plan.Keys) {

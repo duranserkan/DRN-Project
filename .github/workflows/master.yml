@@ -13,6 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  CI_NUGET_ISOLATION: ${{ vars.CI_NUGET_ISOLATION }}
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
   TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
 
@@ -45,7 +46,8 @@ jobs:
     outputs:
       frontends: ${{ steps.scan.outputs.frontends }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out history for Sonar analysis
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -68,7 +70,7 @@ jobs:
     runs-on: ${{ vars.CI_VALIDATION_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 45
     steps:
-      - name: Checkout
+      - name: Check out source for CodeQL analysis
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -97,8 +99,19 @@ jobs:
         env:
           JOBS: ${{ toJSON(needs) }}
         run: |
-          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
-          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS" > /dev/null
-          jq -e '(.frontend.outputs.frontends | fromjson) as $apps |
-            ($apps | map(.name)) == (.inventory.outputs.frontends | fromjson | map(.name)) and
-            .frontend.outputs.frontends == .sonar.outputs.frontends' <<< "$JOBS" >/dev/null
+          set -euo pipefail
+          jq -r '"### Required checks", "| Job | Result |", "| --- | --- |",
+            (to_entries[] | "| \(.key) | \(.value.result) |")' <<< "$JOBS" | tee -a "$GITHUB_STEP_SUMMARY"
+          fail_gate() {
+            echo "::error::$1"
+            printf '\n**Validation failed** %s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+          failures="$(jq -r 'to_entries | map(select(.value.result != "success") |
+            "\(.key) (\(.value.result))") | join(", ")' <<< "$JOBS")"
+          [[ -z "$failures" ]] || fail_gate "Required checks did not pass: $failures"
+          jq -e 'length > 0 and ((.frontend.outputs.frontends | fromjson | map(.name)) ==
+            (.inventory.outputs.frontends | fromjson | map(.name)))' <<< "$JOBS" >/dev/null ||
+            fail_gate "Frontend results must match the trusted inventory in name and order."
+          jq -e '.frontend.outputs.frontends == .sonar.outputs.frontends' <<< "$JOBS" >/dev/null ||
+            fail_gate "Sonar must use the same frontend artifacts and coverage as frontend validation."

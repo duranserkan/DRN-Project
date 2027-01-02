@@ -101,10 +101,9 @@ if (values.hosted && process.exitCode === 0) {
     // The fixture suite already installed Chromium when both browser suites were requested.
     const env = {
         ...process.env,
-        HOSTED_LCOV: intermediate,
         DRN_HOSTED_LCOV: intermediate,
         DRN_FILTERED_COVERAGE: values.include || values.exclude ? '1' : '0',
     };
-    process.exitCode = await runNode(['--run', values.browser ? 'test:browser:managed' : 'test:browser:full'], env);
+    process.exitCode = await runNode(['--run', values.browser ? 'test:browser:hosted' : 'test:browser:full'], env);
     if (process.exitCode === 0 && report && intermediate) copyFileSync(intermediate, coverageReportPath(report));
 }

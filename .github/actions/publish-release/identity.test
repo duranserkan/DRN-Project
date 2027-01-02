@@ -1,0 +1,12 @@
+include "identity"; map(try original_id catch false)
+[{"total_count":0,"artifacts":[]},{"total_count":1,"artifacts":[{"name":"release-identity","expired":false,"id":42}]},{"total_count":1,"artifacts":[{"name":"release-identity","expired":true,"id":42}]},{"total_count":2,"artifacts":[]}]
+["new",42,false,false]
+
+# Keep the signed wire format stable, including the original staging attempt.
+include "identity"; . as $context | ["file"] | release_identity($context)
+{"GITHUB_RUN_ID":"7","GITHUB_SHA":"abc","GITHUB_REF":"refs/tags/release/v1.2.3","FRONTENDS":"[]","PACKAGES_ID":"42","STAGING_ATTEMPT":"1","IMAGE_POLICY_HASH":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","IMAGES":"[]"}
+{"run":"7","commit":"abc","ref":"refs/tags/release/v1.2.3","frontends":[],"packagesId":"42","stagingAttempt":"1","imagePolicyHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","images":[],"files":["file"]}
+
+include "identity"; . as $context | def matches: matches_original($context); [] | release_identity($context) | [matches, (.stagingAttempt = "2" | matches), (.stagingAttempt = "3" | matches), (.commit = "other" | matches), (.ref = "other" | matches), (.run = "8" | matches), (.packagesId = "43" | matches), (.frontends = [{}] | matches), (.imagePolicyHash = "bad" | matches)]
+{"GITHUB_RUN_ID":"7","GITHUB_SHA":"abc","GITHUB_REF":"refs/tags/release/v1.2.3","FRONTENDS":"[]","PACKAGES_ID":"42","GITHUB_RUN_ATTEMPT":"2","STAGING_ATTEMPT":"1","IMAGE_POLICY_HASH":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","IMAGES":"[]"}
+[true,false,false,false,false,false,false,false,false]

@@ -33,9 +33,8 @@ vi.mock('node:child_process', () => ({
         assert.equal(args[0], '--run');
         const script = args[1]!;
         const child = new EventEmitter();
-        const report = options.env.HOSTED_LCOV;
-        if (script === 'test:browser:managed' && report) {
-            assert.equal(report, options.env.DRN_HOSTED_LCOV);
+        const report = options.env.DRN_HOSTED_LCOV;
+        if (script === 'test:browser:hosted' && report) {
             assert.equal(readFileSync(report, 'utf8'), unitReport);
             writeFileSync(report, combinedReport);
         }
@@ -52,7 +51,7 @@ vi.mock('node:child_process', () => ({
 }));
 
 const fast = ['test:browser', 'units', 'units finished', 'test:browser closed'];
-const all = [...fast, 'test:browser:managed', 'test:browser:managed closed'];
+const all = [...fast, 'test:browser:hosted', 'test:browser:hosted closed'];
 
 beforeEach(() => {
     const argv = process.argv;
@@ -114,7 +113,7 @@ test.each([
         status: 1,
     },
     { flags: ['--browser', '--hosted'], fail: 'test:browser', expected: fast, status: 2 },
-    { flags: ['--browser', '--hosted'], fail: 'test:browser:managed', expected: all, status: 2 },
+    { flags: ['--browser', '--hosted'], fail: 'test:browser:hosted', expected: all, status: 2 },
     {
         flags: ['--hosted'],
         fail: '',
@@ -132,11 +131,11 @@ test.each([
 test.each([
     { ci: false, fail: '' },
     { ci: true, fail: '' },
-    { ci: true, fail: 'test:browser:managed' },
+    { ci: true, fail: 'test:browser:hosted' },
 ])('only successful hosted runs publish merged LCOV (CI=$ci, failure=$fail)', async ({ ci, fail }) => {
     using directory = mkdtempDisposableSync(join(process.cwd(), '.coverage-test-'));
     const report = join(directory.path, 'combined.info');
-    vi.stubEnv('HOSTED_LCOV', join(directory.path, 'different.info'));
+    vi.stubEnv('DRN_HOSTED_LCOV', join(directory.path, 'different.info'));
     if (ci) vi.stubEnv('CI', 'true');
     vi.spyOn(console, 'log').mockImplementation(() => {});
     failure = fail;
