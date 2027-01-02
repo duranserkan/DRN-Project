@@ -1,23 +1,14 @@
 name: Docker Promote
-description: "Check or promote one scanned Docker Hub image index."
+description: "Apply one publication operation to every scanned OCI index in repository order."
 inputs:
   operation:
     description: "Check the index and tags (preflight), publish the immutable version (exact), or advance the stable alias (alias)."
     required: true
-  registry:
-    description: "Docker Hub registry host (docker.io)."
-    required: true
-  image-repository-prefix:
-    description: "Docker Hub namespace containing the public release images."
-    required: true
   version:
     description: "Release version extracted from the release tag."
     required: true
-  image-repository-name:
-    description: "Release repository within the Docker Hub namespace."
-    required: true
-  image-digest:
-    description: "Scanned index digest for this repository."
+  images:
+    description: "Ordered JSON array of scanned image selectors and index digests."
     required: true
 runs:
   using: "composite"
@@ -27,33 +18,42 @@ runs:
       env:
         OPERATION: ${{ inputs.operation }}
         RELEASE_VERSION: ${{ inputs.version }}
-        IMAGE_REPOSITORY_NAME: ${{ inputs.image-repository-name }}
-        IMAGE_DIGEST: ${{ inputs.image-digest }}
-        DOCKER_REGISTRY: ${{ inputs.registry }}
-        IMAGE_REPOSITORY_PREFIX: ${{ inputs.image-repository-prefix }}
+        IMAGES: ${{ inputs.images }}
       run: |
         set -euo pipefail
         source "$GITHUB_ACTION_PATH/release-policy.sh"
+        load_registry
 
-        request=(--disable --silent --show-error --connect-timeout 10 --max-time 30 --retry 2 --retry-max-time 60)
+        request=(--disable --silent --proto '=https' --max-redirs 0 --connect-timeout 10 --max-time 30 --max-filesize 4194304)
+        read_request=("${request[@]}" --retry 2 --retry-max-time 60)
         manifest="$(mktemp)"
         trap 'rm -f -- "$manifest"' EXIT
 
-        # Use a fresh pull-only token for each operation. Only Buildx needs the publisher login.
         open_repository() {
-          token="$(curl "${request[@]}" --fail "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$1:pull" |
-            jq -ser 'select(length == 1) | .[0].token | strings | select(test("^[A-Za-z0-9._~+/=-]+\\z"))')"
-          echo "::add-mask::$token"
+          if [[ "$IMAGE_PROVIDER" == docker-hub ]]; then
+            # A fresh pull-only token is sufficient for public reads.
+            endpoint=https://registry-1.docker.io
+            token="$(curl "${read_request[@]}" --fail "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$1:pull" |
+              jq -ser 'select(length == 1) | .[0].token | strings | select(test("^[A-Za-z0-9._~+/=-]+\\z"))')"
+            echo "::add-mask::$token"
+            authorization="Bearer $token"
+          else
+            endpoint="https://$DOCKER_REGISTRY"
+            token="$(jq -er --arg host "$DOCKER_REGISTRY" '.auths[$host].auth | strings |
+              select(test("^[A-Za-z0-9+/]+=*\\z"))' "$RUNNER_TEMP/image-release/config.json" 2>/dev/null)" ||
+              fail "Private registry credentials unavailable"
+            authorization="Basic $token"
+          fi
         }
 
         read_index() {
           local repository="$1" ref="$2" status
           : > "$manifest"
-          status="$(printf 'Authorization: Bearer %s\n' "$token" | curl "${request[@]}" --header @- \
+          status="$(printf 'Authorization: %s\n' "$authorization" | curl "${read_request[@]}" --header @- \
             --header 'Accept: application/vnd.oci.image.index.v1+json' --output "$manifest" --write-out '%{http_code}' \
-            "https://registry-1.docker.io/v2/$repository/manifests/$ref")"
-          current_version="$(release_index_version "$status" < "$manifest")" ||
-            fail "Cannot verify the OCI index version for $repository $ref (HTTP $status)"
+            "$endpoint/v2/$repository/manifests/$ref")"
+          current_version="$(release_index_version "$status" < "$manifest" 2>/dev/null)" ||
+            fail "Cannot verify OCI index version (HTTP $status)"
           if [[ "$current_version" == absent ]]; then
             current_digest=''
           else
@@ -63,15 +63,30 @@ runs:
 
         write_tag() {
           local image="$DOCKER_REGISTRY/$1" tag="$DOCKER_REGISTRY/$1:$2" digest="$3" attempt promoted
-          docker buildx imagetools create --tag "$tag" "$image@$digest"
+          if [[ "$IMAGE_PROVIDER" == private-oci ]]; then
+            # Copy the original bytes at the same origin. Never delete the shared manifest.
+            read_index "$1" "$digest"
+            [[ "$current_digest" == "$digest" && "$current_version" == "$RELEASE_VERSION" ]] ||
+              fail "Scanned index changed before promotion"
+            local status
+            status="$(printf 'Authorization: %s\n' "$authorization" | curl "${request[@]}" --header @- \
+              --header 'Content-Type: application/vnd.oci.image.index.v1+json' --request PUT --data-binary "@$manifest" \
+              --output /dev/null --write-out '%{http_code}' "$endpoint/v2/$1/manifests/$2")"
+            [[ "$status" == 201 ]] || fail "Private manifest publication failed"
+          else
+            docker buildx imagetools create --tag "$tag" "$image@$digest"
+          fi
           for attempt in 1 2 3; do
-            if promoted="$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | jq -er '.digest')" &&
-               [[ "$promoted" == "$digest" ]]; then
-              return 0
+            if [[ "$IMAGE_PROVIDER" == private-oci ]]; then
+              read_index "$1" "$2"
+              if [[ "$current_digest" == "$digest" && "$current_version" == "$RELEASE_VERSION" ]]; then return 0; fi
+            elif promoted="$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | jq -er '.digest')" &&
+              [[ "$promoted" == "$digest" ]]; then
+                return 0
             fi
             if [[ "$attempt" -lt 3 ]]; then sleep 2; fi
           done
-          fail "Promoted $tag resolved to $promoted instead of $digest"
+          fail "Promoted tag does not match the scanned digest"
         }
 
-        release_image "$OPERATION" "$IMAGE_REPOSITORY_NAME" "$IMAGE_DIGEST"
+        release_images "$OPERATION" "$IMAGES"

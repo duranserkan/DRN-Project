@@ -3,22 +3,39 @@ name: Playwright
 on:
   workflow_call:
     inputs:
+      project:
+        type: string
+        required: true
+      frontend:
+        type: string
+        required: true
+      artifact:
+        type: string
+        required: true
+      solution:
+        type: string
+        required: true
+      browser-host:
+        type: string
+        required: true
       artifact-id:
         type: string
         required: true
+      artifact-attempt:
+        type: string
+        required: true
+      artifact-digest:
+        type: string
+        required: true
+      sbom-id:
+        type: string
+        default: ''
       coverage-id:
         type: string
         required: true
       coverage-attempt:
         type: string
         required: true
-    outputs:
-      coverage-id:
-        description: "Merged Vitest and hosted LCOV for Sonar."
-        value: ${{ jobs.required.outputs.coverage-id }}
-      coverage-attempt:
-        description: "Run attempt that produced the merged LCOV report."
-        value: ${{ jobs.required.outputs.coverage-attempt }}
 
 jobs:
   browser:
@@ -43,13 +60,26 @@ jobs:
         with:
           path: src
           persist-credentials: false
+      - &settings
+        name: Verify the required browser projects in this checkout
+        working-directory: ${{ env.SOURCE }}
+        env:
+          FRONTEND: ${{ inputs.frontend }}
+          ARTIFACT: ${{ inputs.artifact }}
+          SOLUTION: ${{ inputs.solution }}
+          HOST: ${{ inputs.browser-host }}
+        run: |
+          [[ "$ARTIFACT" =~ ^[a-z][a-z0-9-]{0,62}$ && "$SOLUTION" == *.slnx && "$HOST" == *.csproj ]]
+          for path in "$FRONTEND/package.json" "$SOLUTION" "$HOST"; do
+            [[ "$path" =~ ^[A-Za-z0-9][A-Za-z0-9_./-]*$ && -f "$path" && "$(realpath -e -- "$path")" == "$PWD/$path" ]]
+          done
       - &check-image
         name: Check Playwright image against package-lock.json
-        working-directory: ${{ env.SOURCE }}/Sample.Hosted
+        working-directory: ${{ env.SOURCE }}/${{ inputs.frontend }}
         run: |
           if ! version="$(jq -er '.packages["node_modules/@playwright/test"].version' package-lock.json)" ||
              [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Expected a locked @playwright/test release version in Sample.Hosted/package-lock.json"
+            echo "::error::Expected a locked @playwright/test release version in package-lock.json"
             exit 1
           fi
           expected_tag="mcr.microsoft.com/playwright:v${version}-resolute"
@@ -62,14 +92,16 @@ jobs:
         uses: ./.github/actions/frontend-validation
         with:
           repository-directory: ${{ env.SOURCE }}
-          working-directory: ${{ env.SOURCE }}/Sample.Hosted
+          working-directory: ${{ env.SOURCE }}/${{ inputs.frontend }}
       - &move-assets
         name: Set aside checked-in assets
-        working-directory: ${{ env.SOURCE }}/Sample.Hosted
+        working-directory: ${{ env.SOURCE }}/${{ inputs.frontend }}
         env:
           ARTIFACT_ID: ${{ inputs.artifact-id }}
+          ARTIFACT_ATTEMPT: ${{ inputs.artifact-attempt }}
         run: |
-          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Missing frontend artifact ID"; exit 1; }
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$ARTIFACT_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]] ||
+            { echo "::error::Missing current web root. Re-run all jobs together."; exit 1; }
           mv wwwroot "$RUNNER_TEMP/checkout-wwwroot"
       - &download-assets
         name: Download built frontend assets
@@ -78,7 +110,7 @@ jobs:
           artifact-ids: ${{ inputs.artifact-id }}
           digest-mismatch: error
           merge-multiple: true
-          path: ${{ env.SOURCE }}/Sample.Hosted/wwwroot
+          path: ${{ env.SOURCE }}/${{ inputs.frontend }}/wwwroot
       - &pull-image
         name: Pull pinned Playwright image from Microsoft
         run: docker pull "$PLAYWRIGHT_IMAGE"
@@ -86,6 +118,8 @@ jobs:
         run: mkdir -- "$RUNNER_TEMP/playwright-output"
       - name: Run Playwright fixture tests
         id: fixtures
+        env:
+          FRONTEND: ${{ inputs.frontend }}
         working-directory: ${{ env.SOURCE }}
         run: |
           if [[ -L "$GITHUB_STEP_SUMMARY" || ( -e "$GITHUB_STEP_SUMMARY" && ! -f "$GITHUB_STEP_SUMMARY" ) ]]; then
@@ -99,7 +133,7 @@ jobs:
             --user "$(id -u):$(id -g)" \
             --cap-drop=ALL --security-opt=no-new-privileges \
             --env HOME --tmpfs "$HOME:uid=$(id -u),gid=$(id -g),mode=0700" \
-            --volume "$PWD:/repo" --workdir /repo/Sample.Hosted \
+            --volume "$PWD:/repo" --workdir "/repo/$FRONTEND" \
             --volume "$RUNNER_TEMP/playwright-output:/fixture-output" \
             --volume "$node_root:/opt/ci-node:ro" \
             --mount "type=bind,src=$GITHUB_STEP_SUMMARY,dst=/tmp/fixture-summary" \
@@ -120,7 +154,7 @@ jobs:
         if: failure() && steps.collect-traces.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-traces-${{ github.run_attempt }}
+          name: ${{ inputs.artifact }}-playwright-traces-${{ github.run_attempt }}
           path: ${{ runner.temp }}/playwright-traces
           if-no-files-found: ignore
           retention-days: 7
@@ -128,7 +162,7 @@ jobs:
   hosted:
     permissions:
       contents: read
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.CI_BROWSER_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 40
     env: *browser-environment
     outputs:
@@ -147,10 +181,24 @@ jobs:
           }
       - *checkout-ci
       - *checkout-source
+      - *settings
       - *check-image
       - *audit-dependencies
       - *move-assets
       - *download-assets
+      - name: Install the tested web root in a separate host project
+        working-directory: ${{ env.SOURCE }}
+        env:
+          PROJECT: ${{ inputs.project }}
+          FRONTEND: ${{ inputs.frontend }}
+        run: |
+          if [[ "$PROJECT" == "$FRONTEND" ]]; then exit 0; fi
+          [[ -d "$PROJECT" && "$(realpath -e -- "$PROJECT")" == "$PWD/$PROJECT" ]]
+          if [[ -e "$PROJECT/wwwroot" || -L "$PROJECT/wwwroot" ]]; then
+            [[ -d "$PROJECT/wwwroot" && ! -L "$PROJECT/wwwroot" ]]
+            mv "$PROJECT/wwwroot" "$RUNNER_TEMP/host-wwwroot"
+          fi
+          cp -R -- "$FRONTEND/wwwroot" "$PROJECT/wwwroot"
       - *pull-image
       - name: Set up trusted SDK
         uses: ./.github/actions/setup-sdk-and-tools
@@ -160,27 +208,28 @@ jobs:
         uses: ./.github/actions/dotnet-build
         with:
           working-directory: ${{ env.SOURCE }}
-          solution-file: DRN.slnx
-          build-project: DRN.Test.Integration/DRN.Test.Integration.csproj
+          solution-file: ${{ inputs.solution }}
+          build-project: ${{ inputs.browser-host }}
       - name: Download Vitest coverage
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ inputs.coverage-id }}
           digest-mismatch: error
           merge-multiple: true
-          path: ${{ env.SOURCE }}/Sample.Hosted
+          path: ${{ env.SOURCE }}/${{ inputs.frontend }}
       - name: Run required hosted browser journeys
         id: hosted
         env:
-          DRN_HOSTED_LCOV: coverage-frontend.info
-        working-directory: ${{ env.SOURCE }}/Sample.Hosted
+          HOSTED_LCOV: coverage-frontend.info
+          DRN_BROWSER_HOST_PROJECT: ${{ inputs.browser-host }}
+        working-directory: ${{ env.SOURCE }}/${{ inputs.frontend }}
         shell: bash
         run: |
           set -euo pipefail
           transport="$(mktemp -d)"
           node_root="$(dirname "$(dirname "$(command -v node)")")"
           # The container cannot reach the network or the host's account socket.
-          # Playwright forwards only the four verified Kestrel ports over this private socket.
+          # The local host adapter forwards only verified application ports over this private socket.
           browser="$(docker run --detach --interactive --rm --pull=never --init --network none --log-driver none \
             --user "$(id -u):$(id -g)" --cap-drop=ALL --security-opt=no-new-privileges --shm-size=1g \
             --read-only --tmpfs /tmp:mode=1777 --env HOME=/tmp --workdir /client \
@@ -188,7 +237,7 @@ jobs:
             --volume "$PWD/buildwww/tests/hosted/browserServer.ts:/client/browserServer.ts:ro" \
             --volume "$transport:/transport" "$PLAYWRIGHT_IMAGE" /opt/ci-node/bin/node browserServer.ts)"
           trap 'docker stop --timeout 5 "$browser" >/dev/null || true' EXIT
-          export DRN_BROWSER_TRANSPORT="$transport"
+          export HOSTED_BROWSER_TRANSPORT="$transport"
           summary="$(mktemp)"
           node buildwww/tests/hosted/runHosted.ts | tee "$summary"
           grep -Fx 'Hosted JavaScript coverage merged' "$summary" >/dev/null
@@ -200,8 +249,8 @@ jobs:
         id: coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sample-frontend-coverage-attempt-${{ github.run_attempt }}
-          path: ${{ env.SOURCE }}/Sample.Hosted/coverage-frontend.info
+          name: ${{ inputs.artifact }}-coverage-attempt-${{ github.run_attempt }}
+          path: ${{ env.SOURCE }}/${{ inputs.frontend }}/coverage-frontend.info
           if-no-files-found: error
 
   required:
@@ -211,18 +260,20 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 2
     permissions: {}
-    outputs:
-      coverage-id: ${{ steps.verified.outputs.coverage-id }}
-      coverage-attempt: ${{ steps.verified.outputs.coverage-attempt }}
     steps:
       - name: Require both Playwright suites
-        id: verified
         env:
           FIXTURES: ${{ needs.browser.result }}
           HOSTED: ${{ needs.hosted.result }}
           COMPLETE: ${{ needs.hosted.outputs.complete }}
           COVERAGE_ID: ${{ needs.hosted.outputs.coverage-id }}
           COVERAGE_ATTEMPT: ${{ needs.hosted.outputs.coverage-attempt }}
+          ARTIFACT: ${{ inputs.artifact }}
+          ASSETS_ID: ${{ inputs.artifact-id }}
+          ASSETS_DIGEST: ${{ inputs.artifact-digest }}
+          ASSETS_ATTEMPT: ${{ inputs.artifact-attempt }}
+          UNIT_ATTEMPT: ${{ inputs.coverage-attempt }}
+          SBOM_ID: ${{ inputs.sbom-id }}
         run: |
           [[ "$FIXTURES" == success && "$HOSTED" == success && "$COMPLETE" == true ]] || {
             echo "::error::Both the isolated suite and the full hosted Razor coverage check must complete."
@@ -232,5 +283,14 @@ jobs:
             echo "::error::Missing current merged coverage. Re-run all jobs together."
             exit 1
           }
-          echo "coverage-id=$COVERAGE_ID" >> "$GITHUB_OUTPUT"
-          echo "coverage-attempt=$COVERAGE_ATTEMPT" >> "$GITHUB_OUTPUT"
+          [[ "$ASSETS_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" && "$UNIT_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" &&
+            "$ASSETS_ID" =~ ^[1-9][0-9]*$ && "$ASSETS_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then [[ "$SBOM_ID" =~ ^[1-9][0-9]*$ ]]; fi
+          jq -cn '{artifact:env.ARTIFACT, assetsId:env.ASSETS_ID, assetsDigest:env.ASSETS_DIGEST,
+            sbomId:env.SBOM_ID, coverageId:env.COVERAGE_ID, attempt:env.GITHUB_RUN_ATTEMPT}' > receipt.json
+      - name: Preserve the exact artifacts used by this app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frontend-receipt_${{ github.run_attempt }}_${{ inputs.artifact }}
+          path: receipt.json
+          if-no-files-found: error

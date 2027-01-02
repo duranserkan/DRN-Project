@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { signIn, signOut } from './accounts.ts';
+import { confirmSignOut, signIn, signOut } from './accounts.ts';
 import { openTab } from './browserCoverage.ts';
 import { account } from './control.ts';
 import { notificationButton, openHome, openNotifications, reloadWithHistory } from './fixturePage.ts';
@@ -138,46 +138,58 @@ async function storedPicture(page: Page, width: number, height: number) {
     return url;
 }
 
-async function uploadPicture(page: Page) {
+async function uploadPicture(page: Page, unseen: number) {
     await submit(page, 'Upload picture');
     await page.waitForURL(picture);
     await page.getByRole('main').getByText('Your profile picture has been updated', { exact: true }).waitFor();
+    await expect(notificationButton(page, unseen)).toBeVisible();
     await reloadWithHistory(page);
+    await expect(notificationButton(page, unseen)).toBeVisible();
 }
 
 async function switchAccounts(page: Page, app: string) {
     const other = await account('profile', 'other');
     const secondTab = await openTab(page.context());
-    await page.clock.install();
-    await openHome(page);
-    const panel = await openNotifications(page, 2);
-    await expect(panel).toContainText('Your profile picture has been updated');
-    await panel.getByRole('button', { name: 'Clear all' }).click();
+    const panel = await test.step('feedback history', async () => {
+        await page.clock.install();
+        await openHome(page);
+        await visit(secondTab, './User/Logout', 'Log out');
+        const history = await openNotifications(page, 2);
+        await expect(history).toContainText('Your profile picture has been updated');
+        await expect(history.getByRole('button', { name: 'All (2)', exact: true })).toBeVisible();
+        return history;
+    });
     const undo = panel.getByRole('button', { name: 'Undo' });
-    await expect(undo).toBeVisible();
-    await panel.getByRole('button', { name: 'Close notifications' }).click();
-    await expect(panel).toBeHidden();
-    // Keep Undo pending throughout sign-out, even on a slow host.
-    await page.clock.pauseAt(Date.now() + 1000);
-    await page.evaluate(() => DRN.Notifications.publish({ message: 'New account A feedback' }));
     const count = page.locator('[data-notification-count]');
-    await expect(notificationButton(page, 1)).toBeVisible();
-    await expect(count).toBeVisible();
-    await expect(count).toHaveText('1');
-    const undoRegion = page.locator('[data-notification-undo-region]');
-    await expect(undoRegion).toHaveJSProperty('hidden', false);
-    await signOut(secondTab);
-    await expect(undoRegion).toHaveJSProperty('hidden', true);
-    await page.clock.resume();
-    await signIn(secondTab, app, other);
+    await test.step('pending undo', async () => {
+        await panel.getByRole('button', { name: 'Clear all' }).click();
+        await expect(undo).toBeVisible();
+        await panel.getByRole('button', { name: 'Close notifications' }).click();
+        await expect(panel).toBeHidden();
+        // The clock controls both tabs. Freeze only after the form and panel are ready.
+        await page.clock.pauseAt(Date.now() + 1000);
+        try {
+            await page.evaluate(() => DRN.Notifications.publish({ message: 'New account A feedback' }));
+            await expect(notificationButton(page, 1)).toBeVisible();
+            await expect(count).toBeVisible();
+            await expect(count).toHaveText('1');
+            const undoRegion = page.locator('[data-notification-undo-region]');
+            await expect(undoRegion).toHaveJSProperty('hidden', false);
+            await confirmSignOut(secondTab);
+            await expect(undoRegion).toHaveJSProperty('hidden', true);
+        } finally {
+            await page.clock.resume();
+        }
+    });
 
+    await signIn(secondTab, app, other);
     const warning = page.getByRole('main').getByRole('alert');
     await expect(warning).toContainText('Your account changed in another tab');
     await page.evaluate(() => DRN.Toast.error('Stale feedback'));
     await expect(page.locator('.toast')).toHaveCount(0);
     await expect(notificationButton(page)).toBeVisible();
     await expect(count).toBeHidden();
-    expect(await page.evaluate(() => DRN.Notifications.list())).toEqual([]);
+    expect(await page.evaluate(() => DRN.Notifications.list().length)).toBe(0);
 
     const destination = new URL(details, app).href;
     let profileRequests = 0;
@@ -210,43 +222,61 @@ async function switchAccounts(page: Page, app: string) {
 
 test('picture validation and account isolation across tabs protect images and feedback', async ({ page, baseURL }) => {
     const app = new URL('./', baseURL).href;
-    await signIn(page, app, await account('profile', 'picture'));
-    await visit(page, picture, 'Profile picture');
-    const main = page.getByRole('main');
-    const input = main.getByLabel('New profile picture');
-    await expect(input).toHaveJSProperty('required', true);
-    await expect(input).toHaveAccessibleDescription(hint);
-    await expect(main.locator('#picture-error')).toHaveAttribute('aria-live', 'polite');
-
-    await selectPicture(page, 'portrait.png', 'image/png', Buffer.from([1]));
-    await expectRejection(page, 'Choose a valid JPEG or PNG image.');
-    const scan = await new AxeBuilder({ page }).include('main form').analyze();
-    expect(scan.violations.map((violation) => violation.id)).toEqual([]);
-    const jpeg = await readFile(new URL('../../../wwwroot/images/100.jpeg', import.meta.url));
-    await selectPicture(page, 'portrait.jpeg', 'image/jpeg', jpeg);
-    await uploadPicture(page);
-    const original = await storedPicture(page, 640, 640);
-
-    const png = await page.evaluate(() => {
-        const canvas = document.createElement('canvas');
-        canvas.width = 24;
-        canvas.height = 16;
-        canvas.getContext('2d')!.fillRect(0, 0, 24, 16);
-        return canvas.toDataURL('image/png').slice('data:image/png;base64,'.length);
+    await test.step('picture validation', async () => {
+        await signIn(page, app, await account('profile', 'picture'));
+        await visit(page, picture, 'Profile picture');
+        const main = page.getByRole('main');
+        const input = main.getByLabel('New profile picture');
+        await expect(input).toHaveJSProperty('required', true);
+        await expect(input).toHaveAccessibleDescription(hint);
+        await expect(main.locator('#picture-error')).toHaveAttribute('aria-live', 'polite');
+        await selectPicture(page, 'portrait.png', 'image/png', Buffer.from([1]));
+        await expectRejection(page, 'Choose a valid JPEG or PNG image.');
+        const scan = await new AxeBuilder({ page }).include('main form').analyze();
+        expect(scan.violations.map((violation) => violation.id)).toEqual([]);
     });
-    await selectPicture(page, 'portrait.png', 'image/png', Buffer.from(png, 'base64'));
-    await uploadPicture(page);
-    const saved = await storedPicture(page, 24, 16);
-    expect(saved).not.toBe(original);
+    const original = await test.step('jpeg decoding', async () => {
+        const jpeg = await readFile(new URL('../../../wwwroot/images/100.jpeg', import.meta.url));
+        await selectPicture(page, 'portrait.jpeg', 'image/jpeg', jpeg);
+        await uploadPicture(page, 1);
+        return storedPicture(page, 640, 640);
+    });
+    const saved = await test.step('png decoding', async () => {
+        const png = await page.evaluate(() => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 24;
+            canvas.height = 16;
+            canvas.getContext('2d')!.fillRect(0, 0, 24, 16);
+            return canvas.toDataURL('image/png').slice('data:image/png;base64,'.length);
+        });
+        await selectPicture(page, 'portrait.png', 'image/png', Buffer.from(png, 'base64'));
+        await uploadPicture(page, 2);
+        const url = await storedPicture(page, 24, 16);
+        expect(url !== original).toBe(true);
+        return url;
+    });
 
-    // Prove the image is cached before switching cookies in the same browser context.
-    const cached = await page.evaluate(async (url) => {
-        const response = await fetch(url, { cache: 'only-if-cached', mode: 'same-origin', redirect: 'error' });
-        return response.ok && (await response.blob()).size > 0;
-    }, saved);
-    expect(cached).toBe(true);
-    await switchAccounts(page, app);
-    const denied = await page.evaluate(async (url) => (await fetch(url, { redirect: 'error' })).status, saved);
-    expect(denied).toBe(404);
-    complete('picture');
+    await test.step('warm cache', async () => {
+        // Decoding an image does not establish a reusable HTTP response for fetch.
+        const cached = await page.evaluate(async (url) => {
+            const options = { mode: 'same-origin', redirect: 'error' } as const;
+            const response = await fetch(url, options);
+            if (response.status !== 200 || response.headers.get('content-type') !== 'image/png') return false;
+            const bytes = new Uint8Array(await response.arrayBuffer());
+            const hit = await fetch(url, { ...options, cache: 'only-if-cached' });
+            if (hit.status !== 200 || hit.headers.get('content-type') !== 'image/png') return false;
+            const copy = new Uint8Array(await hit.arrayBuffer());
+            return bytes.length > 0 && bytes.length === copy.length && bytes.every((value, i) => value === copy[i]);
+        }, saved);
+        expect(cached).toBe(true);
+    });
+    await test.step('account switch', () => switchAccounts(page, app));
+    await test.step('image denial', async () => {
+        const denied = await page.evaluate(
+            async (url) => (await fetch(url, { mode: 'same-origin', redirect: 'error' })).status,
+            saved,
+        );
+        expect(denied).toBe(404);
+        complete('picture');
+    });
 });

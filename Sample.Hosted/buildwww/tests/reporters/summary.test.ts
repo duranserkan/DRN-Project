@@ -5,7 +5,7 @@ import { mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { FullConfig, Suite, TestCase, TestResult } from '@playwright/test/reporter';
+import type { FullConfig, Suite, TestCase, TestResult, TestStep } from '@playwright/test/reporter';
 import HostedReporter from '../hosted/hostedReporter.ts';
 import PlaywrightSummary from './playwright.ts';
 import VitestSummary from './vitest.ts';
@@ -91,6 +91,56 @@ test.each(['omitted', 'valid', 'missing', 'empty'])('manual hosted runs handle %
     assert.equal(summary.includes('Frontend coverage failed'), failed);
     assert.doesNotMatch(summary, /private@example|ENOENT/);
     assert.doesNotMatch(log.mock.calls.flat().join('\n'), /private@example|ENOENT/);
+});
+
+test.each([false, true])('manual hosted failures keep one safe label and step with retry=%s', async (retry) => {
+    using directory = mkdtempDisposableSync(join(tmpdir(), 'hosted-summary-'));
+    const summary = join(directory.path, 'summary.md');
+    vi.stubEnv('GITHUB_STEP_SUMMARY', summary);
+    vi.stubEnv('PLAYWRIGHT_LCOV_REPORT', undefined);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const marker = 'private@example.test';
+    const reporter = new HostedReporter();
+    const profile = {
+        id: 'profile',
+        title: 'Picture history',
+        location: { file: 'profile.spec.ts', line: 4, column: 7 },
+        expectedStatus: 'passed',
+    } as TestCase;
+    reporter.onBegin({ workers: 1 } as FullConfig, { allTests: () => [profile] } as Suite);
+    profile.title = marker;
+    const error = { message: marker };
+    const inner: Partial<TestStep> = { title: 'pending undo', category: 'test.step', error };
+    const outer: Partial<TestStep> = {
+        title: 'account switch',
+        category: 'test.step',
+        steps: [inner as TestStep],
+        error,
+    };
+    const failure: Partial<TestResult> = {
+        status: 'failed',
+        retry: 0,
+        duration: 42,
+        annotations: [],
+        steps: [outer as TestStep],
+        error,
+    };
+    reporter.onTestEnd(profile, failure as TestResult);
+    if (retry) {
+        const passed: Partial<TestResult> = { status: 'passed', retry: 1, duration: 8, annotations: [] };
+        reporter.onTestEnd(profile, passed as TestResult);
+    }
+    const result = await reporter.onEnd({ status: retry ? 'passed' : 'failed', startTime: new Date(), duration: 50 });
+    assert.deepEqual(result, { status: 'failed' });
+    const markdown = readFileSync(summary, 'utf8');
+    const terminal = [...log.mock.calls, ...errors.mock.calls].flat().join('\n');
+    for (const text of [markdown, terminal]) {
+        assert.equal(text.split('profile.spec.ts:4:7 › Picture history').length, 2);
+        assert.ok(text.includes('failed during pending undo') && text.includes('42ms'));
+        assert.ok(!text.includes(marker));
+        assert.doesNotMatch(text, /Missing browser proof|Hosted browser coverage|runner failed/);
+    }
 });
 
 test('Vitest reports aggregate counts and escapes failure details in the GitHub summary', () => {

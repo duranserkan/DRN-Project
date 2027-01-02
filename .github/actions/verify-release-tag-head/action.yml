@@ -24,7 +24,7 @@ runs:
           *) echo "::error::Unknown release branch"; exit 1 ;;
         esac
         if [[ "$GITHUB_EVENT_NAME" != push || ! "$GITHUB_REF" =~ $tag ]]; then
-          echo "::error::Expected a release tag push for $SOURCE_BRANCH"
+          echo "::error::Expected a release tag push for this branch"
           exit 1
         fi
 
@@ -45,6 +45,6 @@ runs:
 
         if [[ -z "$tag_sha" || "${peeled:-$tag_sha}" != "$head" || "$branch_sha" != "$head" || "$event" != "$head" ]]; then
           echo "::error::Release refs no longer authorize this checkout"
-          echo "$branch=$branch_sha $GITHUB_REF=${peeled:-$tag_sha} event=$event checkout=$head"
+          echo "branch=$branch_sha tag=${peeled:-$tag_sha} event=$event checkout=$head"
           exit 1
         fi

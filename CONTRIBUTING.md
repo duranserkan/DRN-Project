@@ -72,6 +72,8 @@ dotnet build DRN.slnx
 
 ### Dependency lock files
 
+See [CI configuration and manual transfer](docs/portable-ci.md) for trusted validation paths, secretless restores and private publication requirements.
+
 CI installs the exact SDK in [global.json](global.json) in an isolated directory. Local development retains the compatible SDK roll-forward policy.
 
 For a Node upgrade, first merge a reviewed `.github/actions/frontend-validation/next-node-version` file containing the single newer version into each protected PR base. Then update `.node-version`, the Sample Node engine and the root lockfile engine together. Remove the approval file with the upgrade once all target bases have it. PR checks select only the current or preapproved base version.

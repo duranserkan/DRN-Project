@@ -17,42 +17,33 @@ env:
   TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
 
 jobs:
+  inventory:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci-inventory.yml
+
   dependency-review:
     permissions:
       contents: read
     uses: ./.github/workflows/dependency-validation.yml
 
-  frontend-assets:
-    permissions:
-      contents: read
-    uses: ./.github/workflows/frontend-artifact.yml
-
   frontend:
+    needs: inventory
     permissions:
       contents: read
-    uses: ./.github/workflows/frontend-artifact.yml
+    uses: ./.github/workflows/frontend-validation.yml
     with:
-      unit-coverage: true
-
-  playwright:
-    needs: [frontend-assets, frontend]
-    permissions:
-      contents: read
-    uses: ./.github/workflows/frontend-browser-tests.yml
-    with:
-      artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
-      coverage-id: ${{ needs.frontend.outputs.coverage-id }}
-      coverage-attempt: ${{ needs.frontend.outputs.coverage-attempt }}
+      solution: ${{ needs.inventory.outputs.solution }}
+      frontends: ${{ needs.inventory.outputs.frontends }}
 
   sonar:
-    needs: [frontend-assets, playwright]
+    needs: frontend
     permissions:
       contents: read
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.CI_ANALYSIS_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 60
     outputs:
-      coverage-id: ${{ steps.scan.outputs.coverage-id }}
-      coverage-attempt: ${{ github.run_attempt }}
+      frontends: ${{ steps.scan.outputs.frontends }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,21 +53,20 @@ jobs:
         id: scan
         uses: $/.github/actions/dotnet-sonar-scan
         with:
-          artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
-          coverage-id: ${{ needs.playwright.outputs.coverage-id }}
-          coverage-attempt: ${{ needs.playwright.outputs.coverage-attempt }}
-          solution-file: DRN.slnx
+          frontends: ${{ needs.frontend.outputs.frontends }}
+          sonar-project-key: duranserkan_DRN-Project
+          sonar-organization: duranserkan
+          sonar-host-url: https://sonarcloud.io
           sonar-token: ${{ secrets.SONAR_TOKEN }}
 
   codeql:
+    needs: inventory
     permissions:
       actions: read
       contents: read
       security-events: write
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.CI_VALIDATION_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 45
-    env:
-      SOLUTION_FILE: DRN.slnx
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,7 +77,7 @@ jobs:
       - name: Run CodeQL scan
         uses: $/.github/actions/codeql-scan
         with:
-          solution-file: ${{ env.SOLUTION_FILE }}
+          solution-file: ${{ needs.inventory.outputs.solution }}
           source-root: .
           checkout-path: ${{ github.workspace }}
 
@@ -101,7 +91,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     if: ${{ always() }}
-    needs: [frontend, playwright, sonar, codeql, dependency-review]
+    needs: [inventory, frontend, sonar, codeql, dependency-review]
     steps:
       - name: Verify required jobs completed successfully
         env:
@@ -109,12 +99,6 @@ jobs:
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
           jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS" > /dev/null
-          jq -e '.playwright.outputs["coverage-id"] as $id |
-            .playwright.outputs["coverage-attempt"] as $attempt |
-            ($id | test("^[1-9][0-9]*\\z")) and $id == .sonar.outputs["coverage-id"] and
-            ($attempt | test("^[1-9][0-9]*\\z")) and
-            $attempt == .frontend.outputs["coverage-attempt"] and
-            $attempt == .sonar.outputs["coverage-attempt"]' <<< "$JOBS" > /dev/null || {
-            echo "::error::Vitest, Playwright and Sonar coverage must match. Re-run all jobs together."
-            exit 1
-          }
+          jq -e '(.frontend.outputs.frontends | fromjson) as $apps |
+            ($apps | map(.name)) == (.inventory.outputs.frontends | fromjson | map(.name)) and
+            .frontend.outputs.frontends == .sonar.outputs.frontends' <<< "$JOBS" >/dev/null

@@ -8,7 +8,7 @@
 2. **Docs:** Project documentation in root Markdown files and `docs/`.
 3. **Items:** Shared repository configuration, including `.gitignore`, `.dockerignore`, build settings, `.agent/`, and `.github/` workflows and actions.
 4. **Src:** Three groups of source projects: Framework, Nexus, and Sample, described below.
-5. **Test:** .NET unit, analyzer, integration, and performance tests in `DRN.Test.*`, shared test support, and `DRN.MultiApp.Testing`. Frontend tests live with the Sample application. See the [frontend test guide](../Sample.Hosted/README.md#frontend-tests).
+5. **Test:** .NET unit, analyzer, integration, and performance tests in `DRN.Test.*`, shared test support, and `DRN.MultiApp.Testing`. [DRN.Test.BrowserHost](../DRN.Test.BrowserHost/DRN.Test.BrowserHost.csproj) is the standalone executable for hosted Playwright journeys. Frontend tests live with the Sample application. See the [frontend test guide](../Sample.Hosted/README.md#frontend-tests).
 6. **docker-compose:** The local application stack for `Sample.Hosted` and its dependencies. The [Compose project](../docker-compose.dcproj) belongs to the Docker solution group and references the root [Compose configuration](../docker-compose.yml).
 
 ## Source projects

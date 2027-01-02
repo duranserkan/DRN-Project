@@ -1,0 +1,50 @@
+name: Read trusted CI settings
+description: Validate the protected inventory against this checkout before running any suite.
+inputs:
+  source:
+    description: Source checkout relative to the trusted CI checkout.
+    default: "."
+outputs:
+  solution:
+    description: Solution at the checkout root.
+    value: ${{ steps.read.outputs.solution }}
+  frontends:
+    description: Enabled frontend packages, target projects, artifact stems and the shared browser host.
+    value: ${{ steps.read.outputs.frontends }}
+  images:
+    description: Ordered image project names from the trusted checkout.
+    value: ${{ steps.read.outputs.images }}
+  backendTests:
+    description: Backend test project names in execution order.
+    value: ${{ steps.read.outputs.backendTests }}
+  reports:
+    description: Backend coverage reports in suite order.
+    value: ${{ steps.read.outputs.reports }}
+runs:
+  using: composite
+  steps:
+    - id: read
+      shell: bash
+      env:
+        SOURCE: ${{ inputs.source }}
+      run: |
+        set -euo pipefail
+        root="$GITHUB_WORKSPACE"
+        case "$SOURCE" in
+          .) ;;
+          src) root="$root/src" ;;
+          *) exit 1 ;;
+        esac
+        config="$(bash "$GITHUB_ACTION_PATH/resolve.sh" "$GITHUB_WORKSPACE" HEAD "$SOURCE")" || {
+          echo "::error::Missing or invalid trusted CI inventory"
+          exit 1
+        }
+        paths="$(jq -L "$GITHUB_ACTION_PATH" -er 'include "contract"; required_paths' <<< "$config")"
+        while IFS= read -r path; do
+          [[ -f "$root/$path" && "$(realpath -e -- "$root/$path")" == "$root/$path" ]] || {
+            echo "::error::A required CI project or manifest is missing or linked"
+            exit 1
+          }
+        done <<< "$paths"
+        jq -r '"solution=\(.solution)", "frontends=\(.frontends | tojson)", "backendTests=\(.backendTests | tojson)",
+          "images=\(.images | tojson)", "reports=\(.backendTests | map("coverage-" + . + ".xml") | join(","))"' <<< "$config" >> "$GITHUB_OUTPUT"

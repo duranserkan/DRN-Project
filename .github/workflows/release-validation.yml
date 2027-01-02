@@ -18,12 +18,8 @@ on:
         value: ${{ jobs.verify-release-tag.outputs.version }}
       release-line:
         value: ${{ jobs.verify-release-tag.outputs.release-line }}
-      assets-id:
-        value: ${{ jobs.frontend-assets.outputs.artifact-id }}
-      assets-digest:
-        value: ${{ jobs.frontend-assets.outputs.artifact-digest }}
-      frontend-sbom-id:
-        value: ${{ jobs.frontend-assets.outputs.sbom-id }}
+      frontends:
+        value: ${{ jobs.frontend.outputs.frontends }}
       packages-id:
         value: ${{ jobs.codeql-pack.outputs.packages-id }}
       sbom-path:
@@ -63,39 +59,29 @@ jobs:
     with:
       release-base: ${{ needs.verify-release-tag.outputs.previous-commit }}
 
-  frontend-assets:
+  inventory:
     needs: verify-release-tag
     permissions:
       contents: read
-    uses: ./.github/workflows/frontend-artifact.yml
+    uses: ./.github/workflows/ci-inventory.yml
 
   frontend:
-    needs: verify-release-tag
+    needs: inventory
     permissions:
       contents: read
-    uses: ./.github/workflows/frontend-artifact.yml
+    uses: ./.github/workflows/frontend-validation.yml
     with:
-      unit-coverage: true
-
-  playwright:
-    needs: [frontend-assets, frontend]
-    permissions:
-      contents: read
-    uses: ./.github/workflows/frontend-browser-tests.yml
-    with:
-      artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
-      coverage-id: ${{ needs.frontend.outputs.coverage-id }}
-      coverage-attempt: ${{ needs.frontend.outputs.coverage-attempt }}
+      solution: ${{ needs.inventory.outputs.solution }}
+      frontends: ${{ needs.inventory.outputs.frontends }}
 
   sonar:
-    needs: [verify-release-tag, frontend-assets, playwright]
+    needs: [verify-release-tag, frontend]
     permissions:
       contents: read
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.CI_ANALYSIS_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 60
     outputs:
-      coverage-id: ${{ steps.scan.outputs.coverage-id }}
-      coverage-attempt: ${{ github.run_attempt }}
+      frontends: ${{ steps.scan.outputs.frontends }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -105,22 +91,22 @@ jobs:
         id: scan
         uses: $/.github/actions/dotnet-sonar-scan
         with:
-          artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
-          coverage-id: ${{ needs.playwright.outputs.coverage-id }}
-          coverage-attempt: ${{ needs.playwright.outputs.coverage-attempt }}
-          solution-file: DRN.slnx
+          frontends: ${{ needs.frontend.outputs.frontends }}
+          sonar-project-key: duranserkan_DRN-Project
+          sonar-organization: duranserkan
+          sonar-host-url: https://sonarcloud.io
           version: ${{ needs.verify-release-tag.outputs.version }}
           sonar-token: ${{ secrets.SONAR_TOKEN }}
           sonar-branch-name: ${{ inputs.source-branch }}
           sonar-branch-target: ${{ inputs.sonar-branch-target }}
 
   codeql-pack:
-    needs: [verify-release-tag, frontend-assets]
+    needs: [verify-release-tag, frontend]
     permissions:
       actions: read
       contents: read
       security-events: write
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.CI_VALIDATION_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 45
     outputs:
       packages-id: ${{ steps.packages.outputs.artifact-id }}
@@ -130,13 +116,16 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - id: settings
+        uses: $/.github/actions/ci-settings
       - uses: $/.github/actions/restore-frontend-assets
         with:
-          artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
+          expected: ${{ steps.settings.outputs.frontends }}
+          frontends: ${{ needs.frontend.outputs.frontends }}
       - name: Run CodeQL scan
         uses: $/.github/actions/codeql-scan
         with:
-          solution-file: DRN.slnx
+          solution-file: ${{ steps.settings.outputs.solution }}
           source-root: .
           checkout-path: ${{ github.workspace }}
           version: ${{ needs.verify-release-tag.outputs.version }}
@@ -149,6 +138,9 @@ jobs:
         uses: $/.github/actions/nuget-sbom
         with:
           version: ${{ needs.verify-release-tag.outputs.version }}
+          package-name: DRN.Framework
+          package-supplier: Duran Serkan KILIC
+          namespace-base: https://github.com/duranserkan/DRN-Project
       - name: Preserve pre-publish NuGet packages and SBOM
         id: packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -161,13 +153,17 @@ jobs:
     needs: [verify-release-tag, codeql-pack]
     permissions:
       contents: read
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.CI_VALIDATION_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: $/.github/actions/setup-sdk-and-tools
+      - uses: ./.github/actions/nuget-dependency-policy
+        with:
+          working-directory: .
+          validate-consumers: "true"
       - name: Require the CodeQL package artifact
         env:
           PACKAGES_ID: ${{ needs.codeql-pack.outputs.packages-id }}
@@ -175,6 +171,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.codeql-pack.outputs.packages-id }}
+          digest-mismatch: error
           merge-multiple: true
           path: ${{ runner.temp }}/release-feed
       - name: Check package archives and publication against an offline registry
@@ -208,7 +205,7 @@ jobs:
             "$NUGET_PACKAGES/$package/$RELEASE_VERSION/$package.$RELEASE_VERSION.nupkg"
 
   release-gate:
-    needs: [verify-release-tag, dependency-review, frontend-assets, frontend, playwright, sonar, codeql-pack, package-consumers]
+    needs: [verify-release-tag, inventory, dependency-review, frontend, sonar, codeql-pack, package-consumers]
     if: always()
     permissions: {}
     runs-on: ubuntu-26.04
@@ -220,12 +217,6 @@ jobs:
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
           jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS" > /dev/null
-          jq -e '.playwright.outputs["coverage-id"] as $id |
-            .playwright.outputs["coverage-attempt"] as $attempt |
-            ($id | test("^[1-9][0-9]*\\z")) and $id == .sonar.outputs["coverage-id"] and
-            ($attempt | test("^[1-9][0-9]*\\z")) and
-            $attempt == .frontend.outputs["coverage-attempt"] and
-            $attempt == .sonar.outputs["coverage-attempt"]' <<< "$JOBS" > /dev/null || {
-            echo "::error::Vitest, Playwright and Sonar coverage must match. Re-run all jobs together."
-            exit 1
-          }
+          jq -e '(.frontend.outputs.frontends | fromjson) as $apps |
+            ($apps | map(.name)) == (.inventory.outputs.frontends | fromjson | map(.name)) and
+            .frontend.outputs.frontends == .sonar.outputs.frontends' <<< "$JOBS" >/dev/null

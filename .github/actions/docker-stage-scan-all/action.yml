@@ -1,67 +1,100 @@
 name: Docker Stage and Scan All
 description: "Set up Docker Buildx, log in to the Docker registry, and stage/scan all Docker containers."
 inputs:
-  registry:
-    description: "Docker registry host used for authentication (e.g., docker.io, ghcr.io, registry.example.com)."
-    required: true
+  private-config:
+    description: "Protected settings pinned by the private registry policy. Omit for public images."
+    default: ""
   username:
     description: "Docker registry username used for authentication."
     required: true
   password:
     description: "Docker registry password or PAT with Read and Write permissions for staging images."
     required: true
-  image-repository-prefix:
-    description: "Docker image repository namespace/path without the registry host (e.g., duranserkan, my-org/platform)."
-    required: true
   version:
     description: "Release version extracted from the release tag."
     required: true
-  original-sample:
-    description: "Attested Sample index to rescan on recovery."
-    default: ""
-  original-nexus:
-    description: "Attested Nexus index to rescan on recovery."
-    default: ""
+  originals:
+    description: Ordered signed image indexes for recovery or an empty JSON array for a fresh release.
+    required: true
   platforms:
     description: "Comma-separated Docker platforms to stage and scan."
     required: false
     default: linux/amd64,linux/arm64
 outputs:
-  sample-image-digest:
-    description: "The staged Sample Docker image digest that passed Docker Scout scans."
-    value: ${{ steps.sample.outputs.image-digest }}
-  sample-linux-amd64-image-digest:
-    description: "The staged Sample linux/amd64 image manifest digest."
-    value: ${{ steps.sample.outputs.linux-amd64-image-digest }}
-  sample-linux-amd64-sbom-path:
-    description: "Path to the extracted Sample linux/amd64 SPDX 2.3 SBOM JSON manifest."
-    value: ${{ steps.sample.outputs.linux-amd64-sbom-path }}
-  sample-linux-arm64-image-digest:
-    description: "The staged Sample linux/arm64 image manifest digest."
-    value: ${{ steps.sample.outputs.linux-arm64-image-digest }}
-  sample-linux-arm64-sbom-path:
-    description: "Path to the extracted Sample linux/arm64 SPDX 2.3 SBOM JSON manifest."
-    value: ${{ steps.sample.outputs.linux-arm64-sbom-path }}
-  nexus-image-digest:
-    description: "The staged Nexus Docker image digest that passed Docker Scout scans."
-    value: ${{ steps.nexus.outputs.image-digest }}
-  nexus-linux-amd64-image-digest:
-    description: "The staged Nexus linux/amd64 image manifest digest."
-    value: ${{ steps.nexus.outputs.linux-amd64-image-digest }}
-  nexus-linux-amd64-sbom-path:
-    description: "Path to the extracted Nexus linux/amd64 SPDX 2.3 SBOM JSON manifest."
-    value: ${{ steps.nexus.outputs.linux-amd64-sbom-path }}
-  nexus-linux-arm64-image-digest:
-    description: "The staged Nexus linux/arm64 image manifest digest."
-    value: ${{ steps.nexus.outputs.linux-arm64-image-digest }}
-  nexus-linux-arm64-sbom-path:
-    description: "Path to the extracted Nexus linux/arm64 SPDX 2.3 SBOM JSON manifest."
-    value: ${{ steps.nexus.outputs.linux-arm64-sbom-path }}
+  target-hash:
+    description: "Hash binding the release to the approved image inventory and destinations."
+    value: ${{ steps.policy.outputs.target-hash }}
+  provider:
+    description: "Validated publication provider."
+    value: ${{ steps.policy.outputs.provider }}
+  images:
+    description: Ordered selectors and scanned index digests.
+    value: ${{ steps.collect.outputs.images }}
+  receipts:
+    description: Ordered evidence for index and platform attestations.
+    value: ${{ steps.collect.outputs.receipts }}
 runs:
   using: "composite"
   steps:
+    - name: Check every image and the release environment before registry login
+      id: policy
+      shell: bash
+      env:
+        PRIVATE_SETTINGS: ${{ inputs.private-config }}
+        PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
+        RELEASE_VERSION: ${{ inputs.version }}
+        PLATFORMS: ${{ inputs.platforms }}
+        ORIGINALS: ${{ inputs.originals }}
+        HAS_LOGIN: ${{ inputs.username != '' && inputs.password != '' }}
+      run: |
+        set -euo pipefail
+        source "$GITHUB_ACTION_PATH/../docker-promote/release-policy.sh"
+        [[ "$HAS_LOGIN" == true && "$PLATFORMS" == linux/amd64,linux/arm64 ]] ||
+          fail "Missing registry credentials or unsupported scan platforms"
+        [[ ! -e "$RUNNER_TEMP/image-release" && ! -L "$RUNNER_TEMP/image-release" ]] ||
+          fail "Expected a clean registry workspace"
+        if [[ -n "$PRIVATE_SETTINGS" ]]; then
+          [[ "$PRIVATE_REPOSITORY" == true && "$RUNNER_ENVIRONMENT" == self-hosted ]] ||
+            fail "Private images require an isolated private release environment"
+          umask 077
+          mkdir -- "$RUNNER_TEMP/image-release"
+          touch "$RUNNER_TEMP/image-release/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          printf '%s' "$PRIVATE_SETTINGS" > "$RUNNER_TEMP/image-release/targets.json"
+          unset PRIVATE_SETTINGS
+        fi
+        load_registry
+        valid_release_context || fail "Invalid image release context"
+        names="$IMAGE_TARGETS"
+        originals="$(jq -L .github/actions/docker-stage-scan-all -L .github/actions/ci-settings --argjson names "$names" -cse '
+          include "dispatch"; select(length == 1) | .[0] | select(. == [] or valid_indexes($names))' <<< "$ORIGINALS")" ||
+          fail "Recovery requires every signed image in inventory order"
+        echo "names=$names" >> "$GITHUB_OUTPUT"
+        while IFS= read -r selector; do
+          select_image "$selector"
+          file="$GITHUB_WORKSPACE/$IMAGE_PROJECT/Dockerfile"
+          [[ -f "$file" && ! -L "$file" && ! -L "$GITHUB_WORKSPACE/$IMAGE_PROJECT" ]] ||
+            fail "Missing or unsafe release Dockerfile"
+        done <<< "$(jq -r '.[]' <<< "$names")"
+        if [[ "$IMAGE_PROVIDER" == private-oci ]]; then
+          private_evidence capabilities | valid_private_capabilities ||
+            fail "Private egress, scan, attestation, immutability or retention policy unavailable"
+          use_private_builder
+          docker buildx inspect --bootstrap "$BUILDX_BUILDER" 2>/dev/null | valid_private_builder "$BUILDX_BUILDER" ||
+            fail "The approved builder must support linux/amd64 and linux/arm64"
+        elif [[ "$PRIVATE_REPOSITORY" != false || -e "$RUNNER_TEMP/image-release" ]]; then
+          fail "Private repositories and private settings cannot use a public image provider"
+        fi
+        target_hash="$(sha256sum < "$IMAGE_SETTINGS" | cut -d' ' -f1)"
+        if [[ "$originals" != '[]' ]]; then
+          jq -e --arg hash "$target_hash" '.imagePolicyHash == $hash' \
+            "$RUNNER_TEMP/original-release/release-identity.json" >/dev/null ||
+            fail "Recovery requires the original approved image destinations"
+        fi
+        echo "provider=$IMAGE_PROVIDER" >> "$GITHUB_OUTPUT"
+        echo "target-hash=$target_hash" >> "$GITHUB_OUTPUT"
     # Update the Scout commit, release URL and runner checksum together.
     - name: Check out Docker Scout before staging images
+      if: steps.policy.outputs.provider == 'docker-hub'
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: docker/scout-action
@@ -69,6 +102,7 @@ runs:
         path: artifacts/docker-scout-action
         persist-credentials: false
     - name: Verify the Docker Scout binary for both target platforms
+      if: steps.policy.outputs.provider == 'docker-hub'
       shell: bash
       working-directory: artifacts/docker-scout-action
       run: |
@@ -84,35 +118,48 @@ runs:
           --output "dist/$binary" "https://github.com/docker/scout-action/releases/download/v1.30.0/$binary"
         printf '%s  %s\n' "$sha256" "dist/$binary" | sha256sum --check -
     - name: Set up Docker Buildx
+      if: steps.policy.outputs.provider == 'docker-hub'
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       with:
         platforms: ${{ inputs.platforms }}
-    - name: Log in to Docker registry
-      if: github.event_name != 'pull_request'
+    - name: Log in to Docker Hub
+      if: steps.policy.outputs.provider == 'docker-hub'
       uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
       with:
-        registry: ${{ inputs.registry }}
+        registry: docker.io
         username: ${{ inputs.username }}
         password: ${{ inputs.password }}
-    - name: Stage and scan Sample Docker image
-      id: sample
-      uses: $/.github/actions/docker-stage-scan
+    - name: Stage and scan in approved order
+      id: stage
+      uses: ./.ci-images/stage
       with:
-        project-name: Sample.Hosted
-        registry: ${{ inputs.registry }}
-        image-repository-prefix: ${{ inputs.image-repository-prefix }}
-        image-repository-name: drn-project-sample
-        original-digest: ${{ inputs.original-sample }}
+        username: ${{ steps.policy.outputs.provider == 'private-oci' && inputs.username || '' }}
+        token: ${{ steps.policy.outputs.provider == 'private-oci' && inputs.password || '' }}
+        originals: ${{ inputs.originals }}
         version: ${{ inputs.version }}
         platforms: ${{ inputs.platforms }}
-    - name: Stage and scan Nexus Docker image
-      id: nexus
-      uses: $/.github/actions/docker-stage-scan
-      with:
-        project-name: DRN.Nexus.Hosted
-        registry: ${{ inputs.registry }}
-        image-repository-prefix: ${{ inputs.image-repository-prefix }}
-        image-repository-name: drn-project-nexus
-        original-digest: ${{ inputs.original-nexus }}
-        version: ${{ inputs.version }}
-        platforms: ${{ inputs.platforms }}
+    - name: Require ordered evidence for every image and platform
+      id: collect
+      shell: bash
+      env:
+        NAMES: ${{ steps.policy.outputs.names }}
+        RECEIPTS: ${{ steps.stage.outputs.receipts }}
+        ORIGINALS: ${{ inputs.originals }}
+      run: |
+        set -euo pipefail
+        indexes="$(jq -L .github/actions/docker-stage-scan-all -L .github/actions/ci-settings --argjson names "$NAMES" -ce '
+          include "dispatch"; scanned_indexes($names)' <<< "$RECEIPTS")"
+        jq -e --argjson indexes "$indexes" '. == [] or . == $indexes' <<< "$ORIGINALS" >/dev/null
+        echo "images=$indexes" >> "$GITHUB_OUTPUT"
+        jq -cr '"receipts=" + tojson' <<< "$RECEIPTS" >> "$GITHUB_OUTPUT"
+    - name: Restore private registry access for attestation and promotion after all scans
+      if: steps.policy.outputs.provider == 'private-oci'
+      shell: bash
+      env:
+        USERNAME: ${{ inputs.username }}
+        TOKEN: ${{ inputs.password }}
+      run: |
+        set -euo pipefail
+        source "$GITHUB_ACTION_PATH/../docker-promote/release-policy.sh"
+        load_registry
+        write_private_login

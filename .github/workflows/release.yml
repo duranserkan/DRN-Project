@@ -22,8 +22,22 @@ jobs:
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
-  publish:
+  attest-frontends:
     needs: validate
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    uses: ./.github/workflows/attest-frontends.yml
+    with:
+      source-branch: master
+      release-environment: production
+      frontends: ${{ needs.validate.outputs.frontends }}
+
+  publish:
+    needs: [validate, attest-frontends]
     concurrency:
       group: docker-stable-${{ needs.validate.outputs.release-line }}
       queue: max
@@ -35,7 +49,7 @@ jobs:
       id-token: write
       attestations: write
       artifact-metadata: write
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.CI_PUBLISH_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 45
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
@@ -49,12 +63,14 @@ jobs:
         with:
           source-branch: master
           version: ${{ needs.validate.outputs.version }}
-          assets-id: ${{ needs.validate.outputs.assets-id }}
-          assets-digest: ${{ needs.validate.outputs.assets-digest }}
-          frontend-sbom-id: ${{ needs.validate.outputs.frontend-sbom-id }}
+          frontends: ${{ needs.validate.outputs.frontends }}
           packages-id: ${{ needs.validate.outputs.packages-id }}
           sbom-path: ${{ needs.validate.outputs.sbom-path }}
           docker-username: ${{ secrets.DOCKER_USERNAME }}
           docker-publish-token: ${{ secrets.DOCKER_PUBLISH_TOKEN }}
           docker-cleanup-token: ${{ secrets.DOCKER_CLEANUP_TOKEN }}
+          docker-private-config: ${{ secrets.DOCKER_PRIVATE_CONFIG }}
           nuget-user: ${{ secrets.NUGET_USER }}
+          nuget-private-root: ${{ secrets.NUGET_PRIVATE_ROOT }}
+          nuget-read-token: ${{ secrets.NUGET_READ_TOKEN }}
+          nuget-publish-key: ${{ secrets.NUGET_PUBLISH_KEY }}

@@ -25,12 +25,8 @@ jobs:
       # PRs exercise the proposed policies in the secretless backend job.
       - name: Check dependency and publication policies offline
         if: github.event_name != 'pull_request'
-        working-directory: .github/actions
         shell: bash
-        run: |
-          jq -L scan-nuget-vulnerabilities --run-tests scan-nuget-vulnerabilities/report.test
-          bash docker-promote/release-policy.tests.sh
-          pwsh -NoProfile -NonInteractive -File publish-release/NuGetPolicy.Tests.ps1
+        run: bash .github/actions/policy.tests.sh "$GITHUB_WORKSPACE" HEAD
 
       - name: Select revisions for GitHub Dependency Review
         id: comparison
@@ -88,7 +84,7 @@ jobs:
           allow-licenses: ${{ steps.trusted.outputs.runtime }}
           fail-on-scopes: runtime
           fail-on-severity: high
-          show-openssf-scorecard: true
+          show-openssf-scorecard: ${{ github.event.repository.visibility == 'public' }}
 
       - name: Label trusted development and unknown review
         if: *trusted-review

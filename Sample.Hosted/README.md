@@ -528,7 +528,7 @@ npm run test:all -- --coverage --include 'buildwww/lib/**/*.ts' --exclude '**/*.
 
 The merged report counts a line once if either suite reached it. Function and branch counters come from Vitest. The isolated browser fixtures do not contribute line hits. Hosted coverage uses the production bundles and generates source maps in memory. Each static JavaScript entry with application or library code must produce a browser hit on a project source line. The default report must include at least one such line per entry. Custom local filters can omit those lines. If the bundles no longer match the source, rebuild the frontend before collecting coverage. Browser script contents, request URLs and source maps are excluded from the report.
 
-Pull requests, develop, master and verified release tags require merged coverage. Vitest and the Vite build run in independent jobs. The bundle job warns when the generated Vite manifests differ from the committed set. Review additions, removals and content hashes before committing generated assets.
+Pull requests, develop, master and verified release tags require merged coverage for each [configured frontend](../docs/portable-ci.md#repository-conventions). All frontends use the shared `DRN.Test.BrowserHost` project. Sample has a frontend today. Adding a `package.json` under `DRN.Nexus.Hosted` activates the same frontend checks for Nexus, so include its lockfile, build, browser tooling and host support in that change. Vitest and the Vite build run in independent jobs. The bundle job warns when the generated Vite manifests differ from the committed set. Review additions, removals and content hashes before committing generated assets.
 
 Once both jobs finish, the [Playwright workflow](../.github/workflows/frontend-browser-tests.yml) runs the isolated and hosted suites in parallel. The hosted job merges `sample-frontend-unit-coverage-attempt-N` with browser line hits and publishes `sample-frontend-coverage-attempt-N`. Both reports belong to the same run attempt. Missing browser data or a failed merge fails the workflow. Releases publish the tested assets after all validation gates pass.
 
@@ -538,7 +538,7 @@ Stable and preview release runs publish `sample-frontend.spdx.json` in the `samp
 
 After one Release build, the backend job runs the .NET unit, analyzer and integration suites in that order. Each suite contributes a section to the job summary. If a suite fails, CI skips the remaining backend suites. The hosted browser job keeps the solution-wide locked restore and vulnerability scan, then builds only the browser host project and its dependencies with the tested frontend artifact. Ordinary integration runs leave that host disabled.
 
-On master and verified release tags, [Sonar analysis](../.github/actions/dotnet-sonar-scan/action.yml) starts on a separate runner after both Playwright suites pass. Sonar checks the run attempt and downloads the merged LCOV by the artifact ID from the required Playwright check. A failed suite or a report without line data tied to a source file blocks submission. One analysis imports the merged LCOV and all three .NET reports, excludes `buildwww/tests/` from coverage and waits for the SonarCloud quality gate.
+On master and verified release tags, [Sonar analysis](../.github/actions/dotnet-sonar-scan/action.yml) starts on a separate runner after both Playwright suites pass for every frontend. Sonar checks the run attempt and downloads each merged LCOV by the artifact ID from the corresponding Playwright check. A failed suite or a report without line data tied to its own frontend blocks submission. One analysis imports all frontend coverage and all three .NET reports, excludes `buildwww/tests/` from coverage and waits for the SonarCloud quality gate.
 
 For validation failures in Vite, Vitest, Playwright or Sonar, choose **Re-run all jobs**. Vitest, hosted coverage and Sonar must use the same attempt. The final master and release checks also require Sonar and Playwright to report the same merged artifact ID. Once a release inventory exists, retry only `publish` in the original run. Follow [release recovery](../docs/verify-published-nuget-packages.md#recover-a-partial-publication).
 
@@ -566,15 +566,46 @@ Three views require special handling. ConfirmationResult rejects a direct reques
 
 To run the full hosted suite alone, use `npm run test:browser:full` from `Sample.Hosted/` with audited dependencies and the built web root. Use the repository SDK and Node versions on a disposable Linux or macOS machine without deployment mounts or production data. Docker must be available on the default local socket because the runner uses a private home directory.
 
-The standalone command installs the matching Chromium headless shell. `test:all` reuses the fixture installation. Both commands build `DRN.Test.Integration` and its dependencies in Release with locked dependencies.
+The standalone command installs the matching Chromium headless shell. `test:all` reuses the fixture installation. Both commands build [DRN.Test.BrowserHost](../DRN.Test.BrowserHost/DRN.Test.BrowserHost.csproj) and its dependencies in Release with locked dependencies.
 
-[The hosted runner](buildwww/tests/hosted/runHosted.ts) launches the Release integration executable and Node by absolute path. Both children use `/usr/bin:/bin` for system tools. Set `DOTNET_ROOT` if the .NET runtime is installed outside its standard location. Frontend commands skip the .NET unit, analyzer and ordinary integration suites. The managed suite accepts no external account or application URL.
+[The hosted runner](buildwww/tests/hosted/runHosted.ts) launches the standalone browser host and Node by absolute path. Both children use `/usr/bin:/bin` for system tools. Set `DOTNET_ROOT` if the .NET runtime is installed outside its standard location. Frontend commands skip the .NET unit, analyzer and integration suites. The managed suite accepts no external account or application URL.
 
 The runner waits for four private Sample hosts and checks deliberate failures with dummy data before signing in. It provisions temporary PostgreSQL databases and Mailpit inboxes. Mutating journeys use distinct disposable accounts. Read-only shell checks reuse sign-in cookies in memory and open fresh browser contexts. CI uses the pinned browser image with external networking disabled and forwards only the verified application ports. Local runs use installed Chromium. A skip, missing proof, unexpected browser artifact or failed teardown fails the managed run.
 
-Local and CI runs show the source location, test title and duration as each hosted test passes. Playwright collects titles before running fixtures. Treat titles as public, including parameterized values. Never include credentials, account data or tokens. Titles containing email addresses, URLs or query strings fall back to the source location and duration. Failures show the status and source location. There are no hosted trace uploads.
+Local and CI runs show each hosted failure once in the terminal. The first attempt determines the outcome even when a manual retry passes. GitHub Actions also lists failures in expandable rows with status, duration and the spec location. A fixed step name can identify the last failed check. Playwright captures titles at discovery. Keep every title public, including parameterized values. Unsafe titles fall back to the source location. Never include credentials, account data or tokens. Hosted tracing, video and screenshots stay off.
 
-The full run reports the percentage of required browser scenarios with passing evidence independently of [frontend line coverage](#frontend-tests).
+The full run checks 21 required browser scenarios separately from test results and [frontend line coverage](#frontend-tests). Its expected inventory is 81 tests, including mobile focus and reflow for five error pages and keyboard navigation between articles. A missing proof has no render marker. An unsuccessful proof came from a test that did not pass. A runner failure can occur without a failed test. Only a successful full managed run satisfies the gate.
+
+The [summary regression](buildwww/tests/hosted/hostedReporter.test.ts) uses the earlier 77-test inventory. The example uses synthetic columns, step names and individual durations. Both missing proofs belong to the profile journey.
+
+~~~markdown
+## ❌ Test Run Summary - Frontend hosted tests (Playwright)
+
+| Total | Passed | Failed | Skipped | Flaky | Duration |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 77 | 75 | 2 | 0 | 0 | 121.68s |
+
+### ❌ Failures (2)
+
+<details><summary><code>profile.spec.ts:211:1 › picture validation and account isolation across tabs protect images and feedback</code> - 123ms</summary>
+
+<pre>failed during warm cache</pre>
+</details>
+
+<details><summary><code>tools.spec.ts:148:1 › server failures and browser errors have distinct notification references</code> - 456ms</summary>
+
+<pre>failed during browser report</pre>
+</details>
+
+### Hosted browser coverage
+
+| Scope | Verified | Required | Coverage |
+| --- | ---: | ---: | ---: |
+| Browser scenarios | 19 | 21 | 90.5% |
+
+- Missing browser proof picture
+- Missing browser proof feedback-account-switch
+~~~
 
 ### Manual checks on an existing host
 

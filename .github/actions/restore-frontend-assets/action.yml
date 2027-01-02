@@ -1,24 +1,71 @@
-name: Restore built Sample web root
-description: Replace the checked-in web root with the complete bundle produced in this run.
+name: Restore built web roots
+description: Restore the complete bundle tested for every frontend in this run.
 inputs:
-  artifact-id:
-    description: ID returned by the frontend bundle upload.
+  expected:
+    description: Frontends required by the trusted settings for this checkout.
     required: true
+  frontends:
+    description: Ordered frontend receipts with tested bundle and coverage IDs.
+    required: true
+  allow-previous-attempt:
+    description: Permit the original validation attempt on a publication retry.
+    default: "false"
+outputs:
+  frontends:
+    description: Verified receipts in inventory order.
+    value: ${{ steps.receipts.outputs.frontends }}
 runs:
   using: composite
   steps:
-    - name: Set aside checked-in assets
+    - name: Verify the complete frontend inventory and artifact identities
+      id: receipts
       shell: bash
-      working-directory: ${{ github.workspace }}
       env:
-        ARTIFACT_ID: ${{ inputs.artifact-id }}
+        EXPECTED: ${{ inputs.expected }}
+        FRONTENDS: ${{ inputs.frontends }}
+        ALLOW_PREVIOUS: ${{ inputs.allow-previous-attempt }}
       run: |
         set -euo pipefail
-        [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Missing frontend artifact ID"; exit 1; }
-        mv Sample.Hosted/wwwroot "$RUNNER_TEMP/checkout-wwwroot"
+        receipts="$(jq -L "$GITHUB_ACTION_PATH" -cse --argjson expected "$EXPECTED" '
+          include "receipts";
+          select(length == 1) | .[0] |
+          select(valid_receipts($expected; env.GITHUB_REF_TYPE == "tag")) |
+          select(all(.[];
+            .attempt == env.GITHUB_RUN_ATTEMPT or
+            (env.ALLOW_PREVIOUS == "true" and env.GITHUB_REF_TYPE == "tag" and
+             (.attempt | tonumber) < (env.GITHUB_RUN_ATTEMPT | tonumber))))' <<< "$FRONTENDS")" || {
+          echo "::error::Missing, stale or inconsistent frontend artifacts"
+          exit 1
+        }
+        echo "frontends=$receipts" >> "$GITHUB_OUTPUT"
+        [[ "$receipts" != '[]' ]] || exit 0
+        directory="$(mktemp -d "$RUNNER_TEMP/frontend-assets.XXXXXXXX")"
+        echo "directory=$directory" >> "$GITHUB_OUTPUT"
     - name: Download built frontend assets
+      if: steps.receipts.outputs.directory != ''
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
-        artifact-ids: ${{ inputs.artifact-id }}
-        merge-multiple: true
-        path: Sample.Hosted/wwwroot
+        artifact-ids: ${{ join(fromJSON(steps.receipts.outputs.frontends).*.assetsId, ',') }}
+        digest-mismatch: error
+        path: ${{ steps.receipts.outputs.directory }}/incoming
+    - name: Replace each hosted project's web root with its tested bundle
+      if: steps.receipts.outputs.directory != ''
+      shell: bash
+      env:
+        DIRECTORY: ${{ steps.receipts.outputs.directory }}
+        FRONTENDS: ${{ steps.receipts.outputs.frontends }}
+      run: |
+        set -euo pipefail
+        # A single download extracts directly into the destination directory.
+        bundles="$(jq -er 'length as $count | .[] |
+          [.project, .name, (if $count == 1 then "incoming" else "incoming/\(.artifact)-assets-attempt-\(.attempt)" end)] |
+          @tsv' <<< "$FRONTENDS")"
+        while IFS=$'\t' read -r project name bundle; do
+          [[ -d "$DIRECTORY/$bundle" && ! -L "$DIRECTORY/$bundle" &&
+             "$(realpath -e -- "$project")" == "$GITHUB_WORKSPACE/$project" && ! -L "$project/wwwroot" ]]
+          if [[ -e "$project/wwwroot" ]]; then
+            [[ -d "$project/wwwroot" ]]
+            mv -T -- "$project/wwwroot" "$DIRECTORY/checkout-$name"
+          fi
+          mv -T -- "$DIRECTORY/$bundle" "$project/wwwroot"
+        done <<< "$bundles"

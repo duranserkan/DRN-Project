@@ -43,7 +43,7 @@ Delegate the new run to `/update-plan`. Keep source files, partial outputs, inde
 
 `/review` is read-only. `/update` owns scope reconciliation, preview/approval artifacts, verification invalidation, and review-recommended plan-header transitions. Sub-workflows own their declared lifecycle files.
 
-For `all` in a copied repository, rediscover current instructions, profile, skills, workflows, manifests, CI, docs, and project assets. Treat old facts as drift evidence. Sync derived loaders, workflow routes, profile, `AGENTS.md`, and skill index together. Flag project-doc drift for `/documentation`.
+On a copied `all` run, rediscover agent files, manifests, CI, docs and assets. Treat old facts as drift. Apply [confidentiality](../skills/basic-security-checklist/SKILL.md#confidentiality) to discovery and outputs. Sync loaders, routes, profile, `AGENTS.md` and index together. Flag doc drift for `/documentation`.
 
 Use load order: `Basic -> Overview -> Framework -> Testing -> Frontend -> Custom`. Resolve framework groups from the profile.
 

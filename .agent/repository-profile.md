@@ -1,6 +1,6 @@
 # Repository Profile - DRN-Project
 
-> Overlay for `AGENTS.md` and `.agent/rules/DiSCOS.md`. Rebuild when porting. History in `.agent/temp/`.
+> Public repository facts only. Rebuild when porting. Follow [confidentiality](skills/basic-security-checklist/SKILL.md#confidentiality).
 
 ## Snapshot
 
@@ -55,7 +55,7 @@ Default `/documentation` scope: `DRN.Framework.SharedKernel`, `DRN.Framework.Uti
 
 ## Commands
 
-Keep `AGENTS.md` command gates. Run backend suites in order after one build. The explicit Playwright host alone needs no backend test run.
+Keep `AGENTS.md` gates. Run backend suites in order after one build. Playwright uses one standalone `DRN.Test.BrowserHost` outside those suites.
 
 ```bash
 dotnet build DRN.slnx
@@ -89,7 +89,7 @@ Sample/Nexus require unique confirmed email (phone opt-in). `AddDrnEntityFramewo
 - CI (`overview-github-actions`) requires [dependency checks](../CONTRIBUTING.md#dependency-licenses), `pr-gatekeeper` and CodeQL on `develop`/`master`. Secretless PRs use trusted `base.sha` at root, PR source in `src` and timeouts. CODEOWNERS protects itself, workflows, actions and policy.
 - Releases require live tag commit == protected HEAD, CodeQL packages by ID, consumer checks, provenance, NuGet, frontend and Docker SBOM attestations, digest scans, immutable promotion and cleanup. Follow [signed recovery](../docs/verify-published-nuget-packages.md#recover-a-partial-publication).
 - CodeRabbit applies `AGENTS.md` and DiSCOS repository-wide.
-- Workflow artifacts (`.agent/temp/`): `/clarify` -> `CLARIFY-*`, `/answer` -> reviewed CLARIFY or approved `clarified` -> `DEVELOP-*`, `/develop` -> `WALKTHROUGH-*`, linked from system plans.
+- [CI allowlists](../.github/actions/ci-settings/repository.json) alone select and order packages, images and suites. See [porting and frontend discovery](../docs/portable-ci.md). [Handoffs](workflows/_shared/status-lifecycle.md) stay in `.agent/temp/`.
 
 ## Frontend Test Scope
 

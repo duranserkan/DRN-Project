@@ -1,7 +1,7 @@
 ---
 name: basic-documentation
 description: Use when writing or reviewing public documentation, READMEs, release notes, API guides, or agent skills.
-last-updated: 2026-11-14
+last-updated: 2027-01-01
 difficulty: basic
 ---
 
@@ -12,6 +12,7 @@ Standards for creating and maintaining repository documentation.
 ## 1. Core Principles (DiSCOS)
 
 - **Security First**: Document security implications, auth requirements, sensitive data handling.
+- Apply [confidentiality](../basic-security-checklist/SKILL.md#confidentiality) to prose, links, examples and media. Recreate examples with fictional data and inspect rendered and packaged output before sharing.
 - **Clarity**: Reader's context first. Define terms on first use.
 - **Conciseness**: Lead with the outcome. Use short sentences and tables for comparisons. Avoid prose semicolons and em/en dashes.
 - **Evidence**: State verified facts directly. Identify uncertainty rather than converting it into a promise.

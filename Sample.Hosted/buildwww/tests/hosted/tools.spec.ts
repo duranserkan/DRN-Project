@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Page, Request } from '@playwright/test';
 import { test, expect, complete } from './hosted.ts';
 import { clientReport, openHome, openHtmx, openNotifications, notificationButton } from './fixturePage.ts';
 import { expectNoHorizontalOverflow, followBoostedLink, phoneViewport, skipToContent } from './pageChecks.ts';
@@ -148,37 +148,58 @@ for (const verb of ['Put', 'Patch', 'Delete']) {
 test('server failures and browser errors have distinct notification references', async ({ page }) => {
     await openHtmx(page);
     const reportUrl = new URL('../Api/Diagnostics/ClientError/Report', page.url()).href;
-    let reports = 0;
-    page.on('request', (request) => {
-        if (request.url() === reportUrl) reports++;
+    const reports: Request[] = [];
+    // Capture the beacon's Blob at the same boundary as the notification fixtures. Let the server accept it.
+    await page.route(reportUrl, (route) => {
+        reports.push(route.request());
+        return route.continue();
     });
-    const server = await htmx(page, 'Trigger server exception', 'POST', 'UnhandledException', 500);
-    const problem: unknown = await server.json();
-    if (!problem || typeof problem !== 'object' || !('requestId' in problem) || typeof problem.requestId !== 'string')
-        throw new Error('Missing server request reference');
-    expect(problem.requestId.trim()).not.toBe('');
-    await expect(page.locator('.toast')).toHaveCount(1);
-    await expect(notificationButton(page, 1)).toBeVisible();
-    expect(reports).toBe(0);
-    const [report] = await Promise.all([
-        page.waitForResponse(reportUrl),
-        page.getByRole('button', { name: 'Trigger browser exception' }).click(),
-    ]);
-    expect(report.request().method()).toBe('POST');
-    expect(report.status()).toBe(200);
-    const { clientErrorId } = clientReport(report.request());
-    expect(clientErrorId).not.toBe(problem.requestId);
-    const panel = await openNotifications(page, 2);
-    const groups = panel.getByRole('list', { name: 'Notification history' }).getByRole('listitem');
-    await expect(groups).toHaveCount(2);
-    for (const summary of await panel.locator('summary').all()) await summary.press('Enter');
-    await expect(panel.getByText(/^Request reference: .+/)).toHaveCount(1);
-    await expect(panel.getByText(/^Client error reference: .+/)).toHaveCount(1);
-    const serverGroup = groups.filter({ hasText: 'Server exception test' });
-    const browserGroup = groups.filter({ hasText: 'Page error' });
-    await expect(serverGroup.getByText(`Request reference: ${problem.requestId}`, { exact: true })).toBeVisible();
-    await expect(browserGroup.getByText(`Client error reference: ${clientErrorId}`, { exact: true })).toBeVisible();
-    expect(reports).toBe(1);
+    const requestId = await test.step('server problem', async () => {
+        const server = await htmx(page, 'Trigger server exception', 'POST', 'UnhandledException', 500);
+        expect(await server.headerValue('content-type')).toMatch(/^application\/problem\+json(?:\s*;|$)/i);
+        const problem: unknown = await server.json();
+        if (
+            !problem ||
+            typeof problem !== 'object' ||
+            !('requestId' in problem) ||
+            typeof problem.requestId !== 'string'
+        )
+            throw new Error('Missing server request reference');
+        expect(problem.requestId.trim()).not.toBe('');
+        await expect(page.locator('.toast')).toHaveCount(1);
+        await expect(notificationButton(page, 1)).toBeVisible();
+        expect(reports.length).toBe(0);
+        return problem.requestId;
+    });
+    const clientErrorId = await test.step('browser report', async () => {
+        const [response] = await Promise.all([
+            page.waitForResponse(reportUrl),
+            page.getByRole('button', { name: 'Trigger browser exception' }).click(),
+        ]);
+        expect(reports.length).toBe(1);
+        expect(response.request() === reports[0]).toBe(true);
+        expect(response.request().method()).toBe('POST');
+        expect(response.status()).toBe(200);
+        const report = clientReport(reports[0]);
+        expect(report.clientErrorId).not.toBe(requestId);
+        return report.clientErrorId;
+    });
+    await test.step('notification references', async () => {
+        const panel = await openNotifications(page, 2);
+        const history = panel.getByRole('list', { name: 'Notification history' });
+        // Expanding a group inserts nested list items for its occurrences.
+        const groups = history.getByRole('listitem').filter({ has: page.locator('summary') });
+        await expect(groups).toHaveCount(2);
+        const server = groups.filter({ has: page.getByText('Server exception test', { exact: true }) });
+        const browser = groups.filter({ has: page.getByText('Page error', { exact: true }) });
+        await server.locator('summary').press('Enter');
+        await expect(server.getByText(`Request reference: ${requestId}`, { exact: true })).toBeVisible();
+        await browser.locator('summary').press('Enter');
+        await expect(browser.getByText(`Client error reference: ${clientErrorId}`, { exact: true })).toBeVisible();
+        await expect(panel.getByText(/^Request reference: .+/)).toHaveCount(1);
+        await expect(panel.getByText(/^Client error reference: .+/)).toHaveCount(1);
+        expect(reports.length).toBe(1);
+    });
 });
 
 test('repeated test-page visits execute the bundle but attach only one disposable click handler', async ({ page }) => {

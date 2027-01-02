@@ -4,7 +4,6 @@ using DRN.Framework.Hosting.Endpoints;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler.Utils;
 using DRN.Test.Utils.Hosting;
-using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 
 namespace DRN.Test.Integration.Tests.Framework.Hosting.ExceptionHandler;
@@ -103,13 +102,4 @@ public class ExceptionPageContentProviderTests
         else
             html.Should().Contain("The startup report is unavailable for this host.");
     }
-}
-
-internal sealed class TestCompilationException : Exception, ICompilationException
-{
-    private static readonly string[] SourceFiles = ["first.cshtml", "second.cshtml"];
-
-    public IEnumerable<CompilationFailure> CompilationFailures => SourceFiles
-        .Select(file => new CompilationFailure(file, string.Join(Environment.NewLine, "before", "line 2", "line 3", "after"),
-            "generated source", [new DiagnosticMessage("error", "error", file, 2, 0, 3, 1)]));
 }

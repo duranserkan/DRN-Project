@@ -21,35 +21,26 @@ env:
   TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
 
 jobs:
-  frontend-assets:
+  inventory:
     permissions:
       contents: read
-    uses: ./.github/workflows/frontend-artifact.yml
-
-  playwright:
-    needs: [frontend-assets, frontend]
-    permissions:
-      contents: read
-    uses: ./.github/workflows/frontend-browser-tests.yml
-    with:
-      artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
-      coverage-id: ${{ needs.frontend.outputs.coverage-id }}
-      coverage-attempt: ${{ needs.frontend.outputs.coverage-attempt }}
+    uses: ./.github/workflows/ci-inventory.yml
 
   frontend:
+    needs: inventory
     permissions:
       contents: read
-    uses: ./.github/workflows/frontend-artifact.yml
+    uses: ./.github/workflows/frontend-validation.yml
     with:
-      unit-coverage: true
+      solution: ${{ needs.inventory.outputs.solution }}
+      frontends: ${{ needs.inventory.outputs.frontends }}
 
   backend:
+    needs: inventory
     permissions:
       contents: read
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.CI_VALIDATION_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 45
-    env:
-      SOLUTION_FILE: DRN.slnx
     steps:
       - name: Checkout trusted CI code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,18 +62,15 @@ jobs:
         uses: ./.github/actions/dotnet-validate
         with:
           working-directory: src
-          solution-file: ${{ env.SOLUTION_FILE }}
+          solution-file: ${{ needs.inventory.outputs.solution }}
 
       # Test the candidate only after the trusted base actions have finished.
       - name: Check proposed dependency and publication policies offline
-        working-directory: src/.github/actions
         shell: bash
-        run: |
-          jq -L scan-nuget-vulnerabilities --run-tests scan-nuget-vulnerabilities/report.test
-          bash docker-promote/release-policy.tests.sh
-          pwsh -NoProfile -NonInteractive -File publish-release/NuGetPolicy.Tests.ps1
+        run: bash src/.github/actions/policy.tests.sh "$GITHUB_WORKSPACE/src" "$GITHUB_SHA"
 
   codeql:
+    needs: inventory
     permissions:
       # Read workflow metadata required by CodeQL analysis.
       actions: read
@@ -90,10 +78,8 @@ jobs:
       contents: read
       # Upload SARIF/code scanning results.
       security-events: write
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.CI_VALIDATION_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 45
-    env:
-      SOLUTION_FILE: DRN.slnx
     steps:
       - name: Checkout trusted CI code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -113,7 +99,7 @@ jobs:
         uses: ./.github/actions/codeql-scan
         with:
           working-directory: src
-          solution-file: ${{ env.SOLUTION_FILE }}
+          solution-file: ${{ needs.inventory.outputs.solution }}
           # PR source is checked out below the workspace root; keep CodeQL
           # databases and SARIF paths aligned with the analyzed repository.
           source-root: src
@@ -139,7 +125,7 @@ jobs:
     if: ${{ always() }}
     # Repository rulesets/branch protection must require this aggregate status
     # check for PRs targeting develop and master: pr-gatekeeper (GitHub Actions).
-    needs: [playwright, frontend, backend, codeql, dependency-review]
+    needs: [inventory, frontend, backend, codeql, dependency-review]
     steps:
       - name: Verify required jobs completed successfully
         env:
@@ -147,3 +133,5 @@ jobs:
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
           jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS" > /dev/null
+          jq -e '(.frontend.outputs.frontends | fromjson) as $apps |
+            ($apps | map(.name)) == (.inventory.outputs.frontends | fromjson | map(.name))' <<< "$JOBS" >/dev/null

@@ -61,6 +61,7 @@
     <File Path=".github\dependency-policy.json" />
   </Folder>
   <Folder Name="/Items/.github/workflows/">
+    <File Path=".github\workflows\ci-inventory.yml" />
     <File Path=".github\workflows\dependency-validation.yml" />
     <File Path=".github\workflows\develop.yml" />
     <File Path=".github\workflows\frontend-artifact.yml" />
@@ -71,12 +72,18 @@
     <File Path=".github\workflows\release-preview.yml" />
     <File Path=".github\workflows\release-validation.yml" />
   </Folder>
-  <Folder Name="/Items/.github/actions/" />
+  <Folder Name="/Items/.github/actions/">
+    <File Path=".github\actions\policy.tests.sh" />
+  </Folder>
+  <Folder Name="/Items/.github/actions/ci-settings/">
+    <File Path=".github\actions\ci-settings\action.yml" />
+    <File Path=".github\actions\ci-settings\contract.jq" />
+    <File Path=".github\actions\ci-settings\contract.test" />
+    <File Path=".github\actions\ci-settings\repository.json" />
+    <File Path=".github\actions\ci-settings\resolve.sh" />
+  </Folder>
   <Folder Name="/Items/.github/actions/codeql-scan/">
     <File Path=".github\actions\codeql-scan\action.yml" />
-  </Folder>
-  <Folder Name="/Items/.github/actions/docker-attest-all/">
-    <File Path=".github\actions\docker-attest-all\action.yml" />
   </Folder>
   <Folder Name="/Items/.github/actions/docker-attest/">
     <File Path=".github\actions\docker-attest\action.yml" />
@@ -95,6 +102,8 @@
   </Folder>
   <Folder Name="/Items/.github/actions/docker-stage-scan-all/">
     <File Path=".github\actions\docker-stage-scan-all\action.yml" />
+    <File Path=".github\actions\docker-stage-scan-all\dispatch.jq" />
+    <File Path=".github\actions\docker-stage-scan-all\dispatch.test" />
   </Folder>
   <Folder Name="/Items/.github/actions/docker-stage-scan/">
     <File Path=".github\actions\docker-stage-scan\action.yml" />
@@ -105,8 +114,8 @@
   <Folder Name="/Items/.github/actions/dotnet-build/">
     <File Path=".github\actions\dotnet-build\action.yml" />
   </Folder>
-  <Folder Name="/Items/.github/actions/dotnet-test/">
-    <File Path=".github\actions\dotnet-test\action.yml" />
+  <Folder Name="/Items/.github/actions/dotnet-test-all/">
+    <File Path=".github\actions\dotnet-test-all\action.yml" />
   </Folder>
   <Folder Name="/Items/.github/actions/dotnet-test-coverage/">
     <File Path=".github\actions\dotnet-test-coverage\action.yml" />
@@ -126,14 +135,8 @@
   <Folder Name="/Items/.github/actions/nuget-pack-all/">
     <File Path=".github\actions\nuget-pack-all\action.yml" />
   </Folder>
-  <Folder Name="/Items/.github/actions/nuget-pack/">
-    <File Path=".github\actions\nuget-pack\action.yml" />
-  </Folder>
   <Folder Name="/Items/.github/actions/nuget-push-all/">
     <File Path=".github\actions\nuget-push-all\action.yml" />
-  </Folder>
-  <Folder Name="/Items/.github/actions/nuget-push/">
-    <File Path=".github\actions\nuget-push\action.yml" />
   </Folder>
   <Folder Name="/Items/.github/actions/nuget-sbom/">
     <File Path=".github\actions\nuget-sbom\action.yml" />
@@ -197,6 +200,7 @@
   <Folder Name="/Test/">
     <Project Path="DRN.MultiApp.Testing/DRN.MultiApp.Testing.csproj" />
     <Project Path="DRN.Test.Analyzer\DRN.Test.Analyzer.csproj" />
+    <Project Path="DRN.Test.BrowserHost\DRN.Test.BrowserHost.csproj" />
     <Project Path="DRN.Test.Integration\DRN.Test.Integration.csproj" />
     <Project Path="DRN.Test.Performance\DRN.Test.Performance.csproj" />
     <Project Path="DRN.Test.Unit\DRN.Test.Unit.csproj" />

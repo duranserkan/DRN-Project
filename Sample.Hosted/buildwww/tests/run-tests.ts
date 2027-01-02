@@ -101,6 +101,7 @@ if (values.hosted && process.exitCode === 0) {
     // The fixture suite already installed Chromium when both browser suites were requested.
     const env = {
         ...process.env,
+        HOSTED_LCOV: intermediate,
         DRN_HOSTED_LCOV: intermediate,
         DRN_FILTERED_COVERAGE: values.include || values.exclude ? '1' : '0',
     };

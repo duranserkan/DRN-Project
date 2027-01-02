@@ -1,0 +1,10 @@
+{
+  "provider": "docker-hub",
+  "registry": "docker.io",
+  "namespace": "duranserkan",
+  "tagPrefix": "release/v",
+  "images": {
+    "Sample.Hosted": "drn-project-sample",
+    "DRN.Nexus.Hosted": "drn-project-nexus"
+  }
+}

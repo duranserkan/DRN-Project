@@ -1,9 +1,9 @@
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler;
 using DRN.Framework.Hosting.Middlewares.ExceptionHandler.Utils;
-using DRN.Test.Integration.Tests.Framework.Hosting.ExceptionHandler;
+using DRN.Test.Utils.Hosting;
 using Microsoft.AspNetCore.Http;
 
-namespace DRN.Test.Integration.Tests.Browser;
+namespace DRN.Test.BrowserHost;
 
 internal static class BrowserCompilation
 {

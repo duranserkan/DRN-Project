@@ -9,7 +9,7 @@ using Microsoft.Extensions.Hosting;
 using Sample.Domain.SampleIdentity.Users;
 using SampleUser = Sample.Domain.SampleIdentity.Users.SampleUser;
 
-namespace DRN.Test.Integration.Tests.Browser;
+namespace DRN.Test.BrowserHost;
 
 internal sealed class BrowserAccounts
 {

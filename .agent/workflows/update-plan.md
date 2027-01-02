@@ -51,6 +51,7 @@ Rules:
 ## 3. Discover Projects, Assets, And Docs
 
 Discover destination project/workspace manifests, package scripts, build files, and CI. Copied commands are not authority.
+Apply [confidentiality](../skills/basic-security-checklist/SKILL.md#confidentiality) before discovery. Keep exact local manifests and approvals inside the authorized workspace.
 
 ### Projects Manifest
 

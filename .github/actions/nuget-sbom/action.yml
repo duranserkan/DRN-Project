@@ -4,6 +4,15 @@ inputs:
   version:
     description: "Package version extracted from the release tag."
     required: true
+  package-name:
+    description: "Public product name for this package inventory."
+    required: true
+  package-supplier:
+    description: "Approved supplier label for this package inventory."
+    required: true
+  namespace-base:
+    description: "Public HTTPS namespace for the SPDX document."
+    required: true
   packages-directory:
     description: "Directory containing the built .nupkg and .snupkg packages."
     required: false
@@ -22,18 +31,27 @@ runs:
       env:
         PACKAGE_VERSION: ${{ inputs.version }}
         PACKAGES_DIR: ${{ inputs.packages-directory }}
+        PACKAGE_NAME: ${{ inputs.package-name }}
+        PACKAGE_SUPPLIER: ${{ inputs.package-supplier }}
+        NAMESPACE_BASE: ${{ inputs.namespace-base }}
       run: |
         set -euo pipefail
+        [[ "$PACKAGE_NAME" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ && "$PACKAGE_SUPPLIER" =~ ^[[:alnum:]][[:alnum:][:blank:]._-]*$ &&
+           "$NAMESPACE_BASE" =~ ^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._-]+)*$ &&
+           "$PACKAGE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-preview[0-9]{3})?$ &&
+           "$PACKAGES_DIR" =~ ^[A-Za-z0-9_][A-Za-z0-9_./-]*$ && -d "$PACKAGES_DIR" &&
+           "$(realpath -e -- "$PACKAGES_DIR")" == "$GITHUB_WORKSPACE/$PACKAGES_DIR" ]] ||
+          { echo "::error::Invalid NuGet SBOM inputs"; exit 1; }
 
         dotnet tool restore --configfile "$GITHUB_WORKSPACE/NuGet.Config"
         # The pinned SBOM tool targets .NET 8. Only the CI SDK's runtime is installed here.
         dotnet tool run sbom-tool --allow-roll-forward generate \
           -b "$PACKAGES_DIR" \
           -bc . \
-          -pn DRN.Framework \
+          -pn "$PACKAGE_NAME" \
           -pv "$PACKAGE_VERSION" \
-          -ps "Duran Serkan KILIC" \
-          -nsb "https://github.com/duranserkan/DRN-Project"
+          -ps "$PACKAGE_SUPPLIER" \
+          -nsb "$NAMESPACE_BASE"
 
         manifest_path="${PACKAGES_DIR}/_manifest/spdx_2.2/manifest.spdx.json"
         if [[ ! -f "$manifest_path" ]]; then

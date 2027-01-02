@@ -1,0 +1,13 @@
+global using System.Reflection;
+global using AwesomeAssertions;
+global using DRN.Framework.SharedKernel;
+global using DRN.Framework.Testing.Contexts;
+global using DRN.Framework.Testing.Providers;
+global using DRN.Framework.Utils.Extensions;
+global using DRN.Framework.Utils.Settings;
+global using Microsoft.Extensions.Configuration;
+global using Microsoft.Extensions.DependencyInjection;
+global using NSubstitute;
+global using Sample.Hosted;
+global using Sample.Hosted.Helpers;
+global using Xunit;

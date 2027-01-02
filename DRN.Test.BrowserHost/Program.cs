@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using DRN.Framework.Testing.Contexts.Postgres;
@@ -5,21 +6,18 @@ using DRN.Test.Integration.Helpers;
 using Npgsql;
 using Testcontainers.PostgreSql;
 
-namespace DRN.Test.Integration.Tests.Browser;
+namespace DRN.Test.BrowserHost;
 
-public class BrowserHostTests
+internal static class Program
 {
-    // The private runner owns the socket and the deadline. Ordinary MTP and coverage jobs must never start it.
-    [Theory(Explicit = true)]
-    [IsolatedHostingData]
-    public async Task Run_Playwright_Host(DrnTestContext context)
+    private static async Task<int> Main()
     {
-        using var environment = TestEnvironment.SetTestContextEnabledScope(true);
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        // Allow startup, privacy probes and the full browser budget, plus orderly disposal.
-        deadline.CancelAfter(TimeSpan.FromMinutes(20));
-        var token = deadline.Token;
         var directory = BrowserControl.PrivateDirectory();
+        // Allow startup, privacy probes and the full browser budget, plus orderly disposal.
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(20));
+        using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Cancel);
+        using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, Cancel);
+        var token = deadline.Token;
         var stage = "private PostgreSQL";
         try
         {
@@ -45,9 +43,10 @@ public class BrowserHostTests
             stage = "browser control";
             await BrowserControl.RunAsync(directory, suites, token);
             stage = "host teardown";
-            return;
+            return 0;
 
-            DrnTestContext NewContext() => new(context.MethodContext.TestMethod, triggerStartUp: false);
+            // Context startup scans the declaring assembly. This executable has no integration startup jobs.
+            static DrnTestContext NewContext() => new(((Func<Task<int>>)Main).Method);
 
             async Task StartSuiteAsync(DrnTestContext suiteContext, string suite)
             {
@@ -64,8 +63,14 @@ public class BrowserHostTests
         {
             // Framework and container errors can contain connection details, tokens or account data.
             await using var failure = File.Open(Path.Combine(directory, "failure"), FileMode.CreateNew, FileAccess.Write);
-            await failure.WriteAsync(Encoding.UTF8.GetBytes(stage), TestContext.Current.CancellationToken);
-            throw new InvalidOperationException($"Hosted Playwright failed during {stage}.");
+            await failure.WriteAsync(Encoding.UTF8.GetBytes(stage), CancellationToken.None);
+            return 1;
+        }
+
+        void Cancel(PosixSignalContext signal)
+        {
+            signal.Cancel = true;
+            deadline.Cancel();
         }
     }
 

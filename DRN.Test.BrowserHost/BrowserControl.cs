@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 using DRN.Framework.SharedKernel.Attributes;
 using DRN.Framework.Utils.Settings.Conventions;
 
-namespace DRN.Test.Integration.Tests.Browser;
+namespace DRN.Test.BrowserHost;
 
 // Private test-runner channel. The application and browser never receive an extra HTTP endpoint.
 internal static class BrowserControl

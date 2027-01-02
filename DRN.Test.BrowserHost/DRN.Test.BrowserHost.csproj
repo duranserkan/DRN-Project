@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <IsTestProject>false</IsTestProject>
+        <IsPackable>false</IsPackable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <None Update="Settings/settings.json" CopyToOutputDirectory="PreserveNewest" />
+        <ProjectReference Include="../DRN.Framework.Testing/DRN.Framework.Testing.csproj" />
+        <ProjectReference Include="../DRN.Nexus.Hosted/DRN.Nexus.Hosted.csproj" />
+        <ProjectReference Include="../Sample.Hosted/Sample.Hosted.csproj" />
+        <ProjectReference Include="../DRN.Test.Utils/DRN.Test.Utils.csproj" />
+    </ItemGroup>
+
+    <!-- Share the application fixtures without loading the integration runner or its startup jobs. -->
+    <ItemGroup>
+        <Compile Include="../DRN.Test.Integration/Helpers/InitialSetupDatabase.cs" Link="Helpers/InitialSetupDatabase.cs" />
+        <Compile Include="../DRN.Test.Integration/Helpers/MfaTestClock.cs" Link="Helpers/MfaTestClock.cs" />
+        <Compile Include="../DRN.Test.Integration/Helpers/PrivatePostgresDatabase.cs" Link="Helpers/PrivatePostgresDatabase.cs" />
+        <Compile Include="../DRN.Test.Integration/Helpers/RazorApplication.cs" Link="Helpers/RazorApplication.cs" />
+        <Compile Include="../DRN.Test.Integration/Helpers/RazorPageInventory.cs" Link="Helpers/RazorPageInventory.cs" />
+        <Compile Include="../DRN.Test.Integration/Tests/Sample/Pages/Helpers/PageTestHelper.Accounts.cs" Link="Helpers/PageTestHelper.Accounts.cs" />
+    </ItemGroup>
+</Project>

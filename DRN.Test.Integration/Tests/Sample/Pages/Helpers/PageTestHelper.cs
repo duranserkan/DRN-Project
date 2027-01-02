@@ -4,7 +4,6 @@ using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using DRN.Framework.Hosting.Identity;
 using DRN.Framework.SharedKernel.Attributes;
-using DRN.Framework.Testing.Providers;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Hosting;
@@ -157,9 +156,6 @@ internal static partial class PageTestHelper
         AddStubEmailTransport(services);
     }
 
-    internal static void AddStubEmailTransport(IServiceCollection services) =>
-        services.AddSingleton(Substitute.For<Microsoft.AspNetCore.Identity.UI.Services.IEmailSender>());
-
     internal static Task<string> CaptureConfirmationLink(IEmailSender<SampleUser> sender, string email)
     {
         var delivered = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -174,40 +170,6 @@ internal static partial class PageTestHelper
         sender.SendPasswordResetCodeAsync(Arg.Any<SampleUser>(), email, Arg.Any<string>())
             .Returns(call => { delivered.TrySetResult(call.ArgAt<string>(2)); return Task.CompletedTask; });
         return delivered.Task;
-    }
-
-    internal static async Task<TUser> CreateConfirmedUserAsync<TUser>(UserManager<TUser> manager, string email, string password)
-        where TUser : IdentityUser, new()
-    {
-        var user = new TUser
-        {
-            UserName = email, Email = email, EmailConfirmed = true, PhoneNumberConfirmed = true
-        };
-        (await manager.CreateAsync(user, password)).Succeeded.Should().BeTrue();
-        return user;
-    }
-
-    internal readonly record struct MfaUser([property: Sensitive] SampleUser User, [property: Sensitive] TestUserCredentials Credentials,
-        [property: Sensitive] string AuthenticatorKey)
-    {
-        public override string ToString() => nameof(MfaUser);
-    }
-
-    public static async Task<MfaUser> CreateMfaUserAsync(
-        UserManager<SampleUser> manager, TestUserCredentials? credentials = null)
-    {
-        credentials ??= CredentialsProvider.GenerateCredentials();
-        var user = await CreateConfirmedUserAsync(manager, credentials.EmailAddress, credentials.Password);
-        return new(user, credentials, await EnableMfaAsync(manager, user));
-    }
-
-    internal static async Task<string> EnableMfaAsync<TUser>(UserManager<TUser> manager, TUser user) where TUser : class
-    {
-        (await manager.ResetAuthenticatorKeyAsync(user)).Succeeded.Should().BeTrue();
-        (await manager.SetTwoFactorEnabledAsync(user, true)).Succeeded.Should().BeTrue();
-        var key = await manager.GetAuthenticatorKeyAsync(user);
-        string.IsNullOrWhiteSpace(key).Should().BeFalse();
-        return key!;
     }
 
     internal static async Task<string> SignInWithRecoveryCodeAsync(HttpClient client, UserManager<SampleUser> users, MfaUser account)

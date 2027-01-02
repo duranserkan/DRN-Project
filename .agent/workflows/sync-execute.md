@@ -28,16 +28,16 @@ Inspect run status and active-subscope marker:
 | Run `syncing`, active unit `committed`, `staged`, `unstaged` or `no-change`, or all units successfully terminal | Resume [Advance And Verify Run](#9-advance-and-verify-run) from the checkpoint. |
 | Run `verified` / `failed` | Revalidate/report terminal state. |
 
-Invalid state combinations fail closed.
+Reject invalid states.
 
 ## 2. Revalidate Approval
 
 1. Recompute approval envelope, apply-subject hash, preview hash, and evidence hashes.
 2. Revalidate roots, topology, control plane, Git state, supported paths, the user-owned quiescent endpoint boundary, and the recorded baseline. Then revalidate ancestors, scope, subscope `SS-NNN`, inputs, and preimages.
 3. Confirm approval matches target paths, operations, outputs, and residual risk.
-4. Verify zero unresolved Critical/Major findings in `/review`.
+4. Verify zero unresolved Critical/Major findings in `/review`. Recheck [confidentiality](../skills/basic-security-checklist/SKILL.md#confidentiality) on outputs and reports.
 
-Enter only from `applying` with no `apply-progress` record. If revalidation detects recoverable input or preview drift (where topology, control plane, and scope boundaries remain intact), invalidate approval append-only and transition the subscope unit back to `planned`. However, topology, control-plane, scope, ancestor, or fundamental binding mismatches MUST immediately fail the run (`syncing` -> `failed`). Fundamental binding mismatches MUST NOT return the unit to `planned`.
+Enter only from `applying` without `apply-progress`. For recoverable input or preview drift with all boundaries intact, invalidate approval append-only and return the unit to `planned`. Topology, control-plane, scope, ancestor or fundamental binding mismatches must immediately fail the run (`syncing` -> `failed`). Never return such units to `planned`.
 
 After all checks pass, write and verify a temporary canonical `apply-progress` record with `state=started`, replace it with a same-directory `mv`, and reread it before the first output mutation. If persistence fails or state changes unexpectedly, perform no output mutation and fail closed. On resume, any `apply-progress` record makes the write set indeterminate and requires rollback handling.
 

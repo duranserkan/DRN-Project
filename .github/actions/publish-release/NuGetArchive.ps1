@@ -1,3 +1,21 @@
+function Assert-ReleaseCommitInfo([IO.Compression.ZipArchive]$Archive, [Xml.XmlElement]$Metadata) {
+    $description = $Metadata.SelectSingleNode('*[local-name()="description"]').InnerText
+    $footer = [regex]::Match([string]$description, '(?m)^## Commit Info *\nAuthor: [^\n]+\nDate: [^\n]+\nHash: ([0-9a-f]{40})\s*\z')
+    if (!$footer.Success -or $footer.Groups[1].Value -cne $env:GITHUB_SHA) {
+        throw 'Missing or incorrect release commit in package description'
+    }
+    foreach ($name in 'README.md', 'RELEASE-NOTES.md') {
+        $entry = $Archive.GetEntry($name)
+        if (!$entry) { throw "Missing release document $name" }
+        $reader = [IO.StreamReader]::new($entry.Open())
+        try {
+            if (!$reader.ReadToEnd().TrimEnd().EndsWith($footer.Value.TrimEnd(), [StringComparison]::Ordinal)) {
+                throw "Incorrect release commit in $name"
+            }
+        } finally { $reader.Dispose() }
+    }
+}
+
 # Both package formats use the same nuspec filename and identity.
 function Assert-PackageManifest([IO.Compression.ZipArchive]$Archive, [string]$Id, [string]$Version, [bool]$IsSymbols) {
     $spec = @($Archive.Entries | Where-Object { $_.FullName -like '*.nuspec' })
@@ -27,6 +45,8 @@ function Assert-PackageManifest([IO.Compression.ZipArchive]$Archive, [string]$Id
         }
     } elseif ($types | Where-Object { $_.GetAttribute('name') -eq 'SymbolsPackage' }) {
         throw "Unexpected SymbolsPackage in primary package for $Id"
+    } else {
+        Assert-ReleaseCommitInfo $Archive $metadata[0]
     }
 
     $paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -95,7 +115,7 @@ function Assert-PackagePair([string]$Primary, [string]$Symbols, [string]$Id, [st
         Assert-PackageManifest $package $Id $Version $false
         Assert-PackageManifest $debug $Id $Version $true
 
-        # SharedKernel and Hosting also ship analyzers without separate symbols.
+        # Analyzer DLLs outside lib/ may ship without separate symbols.
         $libraries = @($package.Entries | Where-Object { $_.FullName -cmatch '\Alib/[^/]+/[^/]+\.dll\z' })
         if ($libraries.Name -cnotcontains "$Id.dll") { throw "Missing library for $Id" }
         foreach ($library in $libraries) {

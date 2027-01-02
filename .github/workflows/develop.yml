@@ -16,40 +16,31 @@ env:
   TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
 
 jobs:
+  inventory:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci-inventory.yml
+
   dependency-review:
     permissions:
       contents: read
     uses: ./.github/workflows/dependency-validation.yml
 
-  frontend-assets:
-    permissions:
-      contents: read
-    uses: ./.github/workflows/frontend-artifact.yml
-
-  playwright:
-    needs: [frontend-assets, frontend]
-    permissions:
-      contents: read
-    uses: ./.github/workflows/frontend-browser-tests.yml
-    with:
-      artifact-id: ${{ needs.frontend-assets.outputs.artifact-id }}
-      coverage-id: ${{ needs.frontend.outputs.coverage-id }}
-      coverage-attempt: ${{ needs.frontend.outputs.coverage-attempt }}
-
   frontend:
+    needs: inventory
     permissions:
       contents: read
-    uses: ./.github/workflows/frontend-artifact.yml
+    uses: ./.github/workflows/frontend-validation.yml
     with:
-      unit-coverage: true
+      solution: ${{ needs.inventory.outputs.solution }}
+      frontends: ${{ needs.inventory.outputs.frontends }}
 
   backend:
+    needs: inventory
     permissions:
       contents: read
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.CI_VALIDATION_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 45
-    env:
-      SOLUTION_FILE: DRN.slnx
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -59,14 +50,14 @@ jobs:
       - name: Run backend validation
         uses: $/.github/actions/dotnet-validate
         with:
-          solution-file: ${{ env.SOLUTION_FILE }}
+          solution-file: ${{ needs.inventory.outputs.solution }}
 
   gatekeeper:
     permissions: {}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     if: ${{ always() }}
-    needs: [playwright, frontend, backend, dependency-review]
+    needs: [inventory, frontend, backend, dependency-review]
     steps:
       - name: Verify required jobs completed successfully
         env:
@@ -74,3 +65,5 @@ jobs:
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
           jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS" > /dev/null
+          jq -e '(.frontend.outputs.frontends | fromjson) as $apps |
+            ($apps | map(.name)) == (.inventory.outputs.frontends | fromjson | map(.name))' <<< "$JOBS" >/dev/null

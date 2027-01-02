@@ -1,0 +1,44 @@
+name: Validate one frontend
+
+on:
+  workflow_call:
+    inputs:
+      app:
+        type: string
+        required: true
+      solution:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  assets:
+    uses: ./.github/workflows/frontend-artifact.yml
+    with:
+      frontend: ${{ fromJSON(inputs.app).frontend }}
+      artifact: ${{ fromJSON(inputs.app).artifact }}
+
+  units:
+    uses: ./.github/workflows/frontend-artifact.yml
+    with:
+      unit-coverage: true
+      frontend: ${{ fromJSON(inputs.app).frontend }}
+      artifact: ${{ fromJSON(inputs.app).artifact }}
+
+  playwright:
+    needs: [assets, units]
+    uses: ./.github/workflows/frontend-browser-tests.yml
+    with:
+      solution: ${{ inputs.solution }}
+      project: ${{ fromJSON(inputs.app).project }}
+      frontend: ${{ fromJSON(inputs.app).frontend }}
+      artifact: ${{ fromJSON(inputs.app).artifact }}
+      browser-host: ${{ fromJSON(inputs.app).browserHost }}
+      artifact-id: ${{ needs.assets.outputs.artifact-id }}
+      artifact-attempt: ${{ needs.assets.outputs.artifact-attempt }}
+      artifact-digest: ${{ needs.assets.outputs.artifact-digest }}
+      sbom-id: ${{ needs.assets.outputs.sbom-id }}
+      coverage-id: ${{ needs.units.outputs.coverage-id }}
+      coverage-attempt: ${{ needs.units.outputs.coverage-attempt }}

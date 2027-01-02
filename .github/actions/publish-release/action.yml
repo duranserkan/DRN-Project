@@ -7,14 +7,8 @@ inputs:
   version:
     description: Validated release tag version.
     required: true
-  assets-id:
-    description: Built Sample web root artifact ID.
-    required: true
-  assets-digest:
-    description: SHA-256 of the validated Sample web root archive.
-    required: true
-  frontend-sbom-id:
-    description: Artifact ID of the SPDX inventory from the same frontend build.
+  frontends:
+    description: Ordered list of validated frontend builds and their attested artifact identities.
     required: true
   packages-id:
     description: Artifact ID containing the original packages and their SBOM.
@@ -23,17 +17,29 @@ inputs:
     description: Workspace-relative SBOM path returned by package validation.
     required: true
   docker-username:
-    description: Docker Hub publishing namespace.
+    description: Registry login, independent of the trusted namespace.
     required: true
+  docker-private-config:
+    description: Protected private image settings pinned by the local release policy.
+    required: false
   docker-publish-token:
-    description: Docker Hub staging and promotion token.
+    description: Registry staging and promotion token.
     required: true
   docker-cleanup-token:
     description: Docker Hub staged-tag cleanup token.
-    required: true
+    required: false
   nuget-user:
     description: NuGet trusted publishing account.
-    required: true
+    required: false
+  nuget-private-root:
+    description: Pinned HTTPS publication root for a private immutable feed.
+    required: false
+  nuget-read-token:
+    description: Private readback token.
+    required: false
+  nuget-publish-key:
+    description: Private write-only API key.
+    required: false
 runs:
   using: composite
   steps:
@@ -41,48 +47,59 @@ runs:
       uses: $/.github/actions/verify-release-tag-head
       with:
         source-branch: ${{ inputs.source-branch }}
+    - id: settings
+      uses: $/.github/actions/ci-settings
+    - name: Prepare ordered Docker actions from the verified tag before downloading artifacts
+      shell: bash
+      env:
+        NAMES: ${{ steps.settings.outputs.images }}
+      run: |
+        set -euo pipefail
+        [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/* && "$(git rev-parse HEAD)" == "$(git rev-parse --verify "${GITHUB_SHA}^{commit}")" ]]
+        for file in .github/actions/{ci-settings/contract.jq,docker-stage-scan-all/dispatch.jq,docker-stage-scan/action.yml,docker-attest/action.yml}; do
+          [[ -f "$file" && "$(realpath -e -- "$file")" == "$GITHUB_WORKSPACE/$file" ]]
+          git cat-file blob "$GITHUB_SHA:$file" | cmp -s - "$file"
+        done
+        umask 077
+        mkdir .ci-images
+        mkdir .ci-images/stage .ci-images/attest
+        modules=(-L .github/actions/docker-stage-scan-all -L .github/actions/ci-settings)
+        jq "${modules[@]}" -e 'include "dispatch"; stage_action' <<< "$NAMES" > .ci-images/stage/action.yml
+        jq "${modules[@]}" -e 'include "dispatch"; attest_action' <<< "$NAMES" > .ci-images/attest/action.yml
     - uses: $/.github/actions/restore-frontend-assets
       with:
-        artifact-id: ${{ inputs.assets-id }}
-    - name: Require the validated artifact IDs, frontend digest and NuGet SBOM path
+        expected: ${{ steps.settings.outputs.frontends }}
+        frontends: ${{ inputs.frontends }}
+        allow-previous-attempt: "true"
+    - name: Require the validated package artifact ID and NuGet SBOM path
       shell: bash
       working-directory: ${{ github.workspace }}
       env:
-        FRONTEND_SBOM_ID: ${{ inputs.frontend-sbom-id }}
-        ASSETS_DIGEST: ${{ inputs.assets-digest }}
         PACKAGES_ID: ${{ inputs.packages-id }}
         SBOM_PATH: ${{ inputs.sbom-path }}
       run: |
         set -euo pipefail
-        [[ "$FRONTEND_SBOM_ID" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Missing frontend SBOM artifact ID"; exit 1; }
-        [[ "$ASSETS_DIGEST" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid frontend archive digest"; exit 1; }
         [[ "$PACKAGES_ID" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Missing package artifact ID"; exit 1; }
         if [[ "$SBOM_PATH" != "artifacts/packages/_manifest/spdx_2.2/manifest.spdx.json" ]]; then
           echo "::error::Expected the SPDX 2.2 manifest path from the NuGet package build"
           exit 1
         fi
-    - name: Download the frontend SBOM by artifact ID
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-      with:
-        artifact-ids: ${{ inputs.frontend-sbom-id }}
-        merge-multiple: true
-        path: ${{ runner.temp }}/frontend-sbom
-    - name: Verify the frontend SBOM and record its artifact
+    - name: Require all attested web roots and SBOMs to remain available
+      if: inputs.frontends != '[]'
       shell: bash
       env:
-        SBOM_ID: ${{ inputs.frontend-sbom-id }}
+        GH_TOKEN: ${{ github.token }}
+        FRONTENDS: ${{ inputs.frontends }}
       run: |
         set -euo pipefail
-        sbom="$RUNNER_TEMP/frontend-sbom/sample-frontend.spdx.json"
-        [[ -s "$sbom" && -f "$sbom" && "$(realpath -e -- "$sbom")" == "$sbom" ]]
-        jq -se 'length == 1 and (.[0] | .spdxVersion == "SPDX-2.3" and
-          .SPDXID == "SPDXRef-DOCUMENT" and (.packages | type == "array" and length > 1))' "$sbom" > /dev/null
-        printf '[Sample frontend SBOM (artifact %s)](%s/%s/actions/runs/%s/artifacts/%s)\n' \
-          "$SBOM_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$SBOM_ID" >> "$GITHUB_STEP_SUMMARY"
+        timeout 60s gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" |
+          jq -L "$GITHUB_ACTION_PATH" -se 'include "frontend";
+            [.[].artifacts[]] | verified_frontends(env.FRONTENDS | fromjson; env.GITHUB_RUN_ID; env.GITHUB_SHA)' >/dev/null
     - name: Download pre-publish packages and SBOM
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         artifact-ids: ${{ inputs.packages-id }}
+        digest-mismatch: error
         merge-multiple: true
         path: artifacts/packages
     - name: Verify the downloaded SBOM and record its package artifact
@@ -101,8 +118,7 @@ runs:
           echo "::error::Expected one SPDX 2.2 JSON document in the package artifact"
           exit 1
         }
-        printf '[NuGet packages and SBOM (artifact %s)](%s/%s/actions/runs/%s/artifacts/%s)\n' \
-          "$PACKAGES_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$PACKAGES_ID" >> "$GITHUB_STEP_SUMMARY"
+        printf 'NuGet packages and SBOM verified (artifact %s)\n' "$PACKAGES_ID" >> "$GITHUB_STEP_SUMMARY"
     - name: Find the original publication inventory for this run
       id: inventory
       shell: bash
@@ -122,6 +138,7 @@ runs:
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         artifact-ids: ${{ steps.inventory.outputs.id }}
+        digest-mismatch: error
         github-token: ${{ github.token }}
         merge-multiple: true
         path: ${{ runner.temp }}/original-release
@@ -130,83 +147,85 @@ runs:
       if: steps.inventory.outputs.id != 'new'
       shell: bash
       env:
+        NAMES: ${{ steps.settings.outputs.images }}
         GH_TOKEN: ${{ github.token }}
         PACKAGES_ID: ${{ inputs.packages-id }}
-        ASSETS_ID: ${{ inputs.assets-id }}
-        FRONTEND_SBOM_ID: ${{ inputs.frontend-sbom-id }}
+        FRONTENDS: ${{ inputs.frontends }}
       run: |
         set -euo pipefail
         manifest="$RUNNER_TEMP/original-release/release-identity.json"
         [[ -s "$manifest" && -f "$manifest" && "$(realpath -e -- "$manifest")" == "$manifest" ]]
         gh attestation verify "$manifest" -R "$GITHUB_REPOSITORY" --signer-workflow "${GITHUB_WORKFLOW_REF%@*}" \
           --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"
-        jq -se 'length == 1 and (.[0] | .run == env.GITHUB_RUN_ID and .commit == env.GITHUB_SHA and
-          .ref == env.GITHUB_REF and .packagesId == env.PACKAGES_ID and .assetsId == env.ASSETS_ID and
-          .frontendSbomId == env.FRONTEND_SBOM_ID and (.stagingAttempt | test("^[1-9][0-9]*\\z")) and
+        jq -L .github/actions/docker-stage-scan-all -L .github/actions/ci-settings -se 'include "dispatch";
+          length == 1 and (.[0] | .run == env.GITHUB_RUN_ID and .commit == env.GITHUB_SHA and
+          .ref == env.GITHUB_REF and .packagesId == env.PACKAGES_ID and
+          .frontends == (env.FRONTENDS | fromjson) and (.stagingAttempt | test("^[1-9][0-9]*\\z")) and
           ((.stagingAttempt | tonumber) < (env.GITHUB_RUN_ATTEMPT | tonumber)) and
-          ([.sample, .nexus] | all(test("^sha256:[0-9a-f]{64}$"))))' "$manifest" >/dev/null || {
+          (.imagePolicyHash | test("^[0-9a-f]{64}\\z")) and
+          (.images | valid_indexes(env.NAMES | fromjson)))' "$manifest" >/dev/null || {
           echo "::error::Recovery requires the original run and artifacts. Retry only the original publish job."
           exit 1
         }
-        jq -r '"sample=\(.sample)\nnexus=\(.nexus)\nattempt=\(.stagingAttempt)"' "$manifest" >> "$GITHUB_OUTPUT"
+        jq -r '"images=\(.images | tojson)\nattempt=\(.stagingAttempt)"' "$manifest" >> "$GITHUB_OUTPUT"
     - name: Set up the validated SDK for NuGet publishing
       uses: $/.github/actions/setup-sdk-and-tools
-    - name: Validate all package pairs and reconcile NuGet.org before publishing
+    - name: Validate all package pairs and reconcile the approved provider
       id: packages
       shell: pwsh
       env:
         RELEASE_VERSION: ${{ inputs.version }}
         RECOVERY: ${{ steps.inventory.outputs.id != 'new' }}
+        NUGET_PRIVATE_ROOT: ${{ inputs.nuget-private-root }}
+        NUGET_READ_TOKEN: ${{ inputs.nuget-read-token }}
+        PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
+        PUBLIC_USER: ${{ inputs.nuget-user != '' }}
+        PRIVATE_WRITE: ${{ inputs.nuget-publish-key != '' }}
       run: |
         . "$env:GITHUB_ACTION_PATH/Reconcile-NuGet.ps1"
+        Assert-NuGetCredentials $policy.provider ($env:PUBLIC_USER -eq 'true') ([bool]$nugetReadToken) ($env:PRIVATE_WRITE -eq 'true')
         $pending = Get-NuGetPreflight ($env:RECOVERY -eq 'true')
         "pending=$pending" >> $env:GITHUB_OUTPUT
     - name: Stage or recover and rescan Docker images
       id: docker-images
       uses: $/.github/actions/docker-stage-scan-all
       with:
-        original-sample: ${{ steps.original.outputs.sample }}
-        original-nexus: ${{ steps.original.outputs.nexus }}
-        registry: docker.io
+        originals: ${{ steps.inventory.outputs.id == 'new' && '[]' || steps.original.outputs.images }}
+        private-config: ${{ inputs.docker-private-config }}
         username: ${{ inputs.docker-username }}
-        image-repository-prefix: ${{ inputs.docker-username }}
         password: ${{ inputs.docker-publish-token }}
         version: ${{ inputs.version }}
-    - name: Preflight both Docker repositories
+    - name: Preflight all Docker repositories
       uses: $/.github/actions/docker-promote-all
       with:
         phase: preflight
-        registry: docker.io
-        image-repository-prefix: ${{ inputs.docker-username }}
         version: ${{ inputs.version }}
-        sample-image-digest: ${{ steps.docker-images.outputs.sample-image-digest }}
-        nexus-image-digest: ${{ steps.docker-images.outputs.nexus-image-digest }}
+        images: ${{ steps.docker-images.outputs.images }}
     - name: Bind the validated release to its original artifacts and scanned image indexes
       shell: bash
       env:
-        ASSETS_ID: ${{ inputs.assets-id }}
-        ASSETS_DIGEST: ${{ inputs.assets-digest }}
-        FRONTEND_SBOM_ID: ${{ inputs.frontend-sbom-id }}
+        FRONTENDS: ${{ inputs.frontends }}
         PACKAGES_ID: ${{ inputs.packages-id }}
-        IMAGE_NAMESPACE: ${{ inputs.docker-username }}
+        IMAGE_POLICY_HASH: ${{ steps.docker-images.outputs.target-hash }}
+        IMAGE_PROVIDER: ${{ steps.docker-images.outputs.provider }}
+        PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
         STAGING_ATTEMPT: ${{ steps.original.outputs.attempt || github.run_attempt }}
-        SAMPLE: ${{ steps.docker-images.outputs.sample-image-digest }}
-        NEXUS: ${{ steps.docker-images.outputs.nexus-image-digest }}
+        IMAGES: ${{ steps.docker-images.outputs.images }}
         RECOVERY: ${{ steps.inventory.outputs.id != 'new' }}
       run: |
         set -euo pipefail
-        namespace="$(printf '%s' "$IMAGE_NAMESPACE" | sha256sum | cut -d ' ' -f1)"
-        jq -S --arg namespace "$namespace" '{
+        [[ "$IMAGE_POLICY_HASH" =~ ^[0-9a-f]{64}$ ]]
+        jq -S '{
           run: env.GITHUB_RUN_ID, stagingAttempt: env.STAGING_ATTEMPT, commit: env.GITHUB_SHA, ref: env.GITHUB_REF,
-          assetsId: env.ASSETS_ID, assetsDigest: env.ASSETS_DIGEST, frontendSbomId: env.FRONTEND_SBOM_ID,
-          packagesId: env.PACKAGES_ID, files: ., namespaceHash: $namespace, sample: env.SAMPLE, nexus: env.NEXUS
+          frontends: (env.FRONTENDS | fromjson),
+          packagesId: env.PACKAGES_ID, files: ., imagePolicyHash: env.IMAGE_POLICY_HASH, images: (env.IMAGES | fromjson)
         }' "$RUNNER_TEMP/package-hashes.json" > artifacts/release-identity.json
         if [[ "$RECOVERY" == true ]]; then
           cmp artifacts/release-identity.json "$RUNNER_TEMP/original-release/release-identity.json" || {
             echo "::error::Release inputs changed. Refusing to replace a published artifact."
             exit 1
           }
-        else
+        elif [[ "$IMAGE_PROVIDER" == docker-hub && "$PRIVATE_REPOSITORY" == false ]]; then
           # The artifact upload can fail after attestation. This copy is for verified manual cleanup only.
           {
             echo '### Staging evidence for manual cleanup'
@@ -215,12 +234,6 @@ runs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
         fi
-    - name: Attest the frontend SBOM against the tested web root archive
-      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-      with:
-        subject-name: sample-frontend-assets.zip
-        subject-digest: sha256:${{ inputs.assets-digest }}
-        sbom-path: ${{ runner.temp }}/frontend-sbom/sample-frontend.spdx.json
     - name: Attest NuGet package provenance and release identity
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
       with:
@@ -236,21 +249,11 @@ runs:
           artifacts/packages/*.snupkg
         sbom-path: ${{ inputs.sbom-path }}
     - name: Attest Docker images
-      uses: $/.github/actions/docker-attest-all
+      uses: ./.ci-images/attest
       with:
-        registry: docker.io
-        image-repository-prefix: ${{ inputs.docker-username }}
-        sample-image-digest: ${{ steps.docker-images.outputs.sample-image-digest }}
-        sample-linux-amd64-image-digest: ${{ steps.docker-images.outputs.sample-linux-amd64-image-digest }}
-        sample-linux-amd64-sbom-path: ${{ steps.docker-images.outputs.sample-linux-amd64-sbom-path }}
-        sample-linux-arm64-image-digest: ${{ steps.docker-images.outputs.sample-linux-arm64-image-digest }}
-        sample-linux-arm64-sbom-path: ${{ steps.docker-images.outputs.sample-linux-arm64-sbom-path }}
-        nexus-image-digest: ${{ steps.docker-images.outputs.nexus-image-digest }}
-        nexus-linux-amd64-image-digest: ${{ steps.docker-images.outputs.nexus-linux-amd64-image-digest }}
-        nexus-linux-amd64-sbom-path: ${{ steps.docker-images.outputs.nexus-linux-amd64-sbom-path }}
-        nexus-linux-arm64-image-digest: ${{ steps.docker-images.outputs.nexus-linux-arm64-image-digest }}
-        nexus-linux-arm64-sbom-path: ${{ steps.docker-images.outputs.nexus-linux-arm64-sbom-path }}
-    - name: Preserve the signed release inventory before the first public package push
+        version: ${{ inputs.version }}
+        receipts: ${{ steps.docker-images.outputs.receipts }}
+    - name: Preserve the signed release inventory before the first package push
       id: preserve
       if: steps.inventory.outputs.id == 'new'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -269,10 +272,16 @@ runs:
         version: ${{ inputs.version }}
         pending: ${{ steps.packages.outputs.pending }}
         nuget-user: ${{ inputs.nuget-user }}
-    - name: Require all ten files from NuGet.org before Docker promotion
+        nuget-private-root: ${{ inputs.nuget-private-root }}
+        nuget-read-token: ${{ inputs.nuget-read-token }}
+        nuget-publish-key: ${{ inputs.nuget-publish-key }}
+    - name: Require every package and symbol from the approved provider before Docker promotion
       shell: bash
       env:
         RELEASE_VERSION: ${{ inputs.version }}
+        NUGET_PRIVATE_ROOT: ${{ inputs.nuget-private-root }}
+        NUGET_READ_TOKEN: ${{ inputs.nuget-read-token }}
+        PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
       run: |
         # Bound the entire readback, including downloads and signature verification.
         if ! timeout --signal=KILL 15m pwsh -NoLogo -NoProfile -NonInteractive -Command '
@@ -291,21 +300,26 @@ runs:
       uses: $/.github/actions/docker-promote-all
       with:
         phase: promote
-        registry: docker.io
-        image-repository-prefix: ${{ inputs.docker-username }}
         version: ${{ inputs.version }}
-        sample-image-digest: ${{ steps.docker-images.outputs.sample-image-digest }}
-        nexus-image-digest: ${{ steps.docker-images.outputs.nexus-image-digest }}
+        images: ${{ steps.docker-images.outputs.images }}
     # After the inventory upload begins, keep the only tags retaining unpromoted digests for recovery.
     - name: Clean up staged Docker image tags
       if: >-
-        always() && (steps.promote.outcome == 'success' ||
+        always() && !github.event.repository.private && inputs.docker-private-config == '' && (steps.promote.outcome == 'success' ||
         (steps.inventory.outputs.id == 'new' && steps.docker-images.outcome &&
         steps.docker-images.outcome != 'skipped' && steps.preserve.outcome == 'skipped'))
       uses: $/.github/actions/docker-cleanup-staged-all
       with:
         staging-attempt: ${{ steps.original.outputs.attempt || github.run_attempt }}
         username: ${{ inputs.docker-username }}
-        image-repository-prefix: ${{ inputs.docker-username }}
         password: ${{ inputs.docker-cleanup-token }}
         version: ${{ inputs.version }}
+    - name: Remove temporary private registry access and retain staging under the verified expiry policy
+      if: always() && inputs.docker-private-config != ''
+      shell: bash
+      run: |
+        set -euo pipefail
+        directory="$RUNNER_TEMP/image-release"
+        if [[ -d "$directory" && ! -L "$directory" && -f "$directory/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]; then
+          rm -f -- "$directory/config.json" "$directory/targets.json" "$directory/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        fi

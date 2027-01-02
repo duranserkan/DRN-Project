@@ -107,7 +107,7 @@ The root, Infra, and standalone PostgreSQL stacks fix `PGDATA` to `/data/postgre
 
 ## Verify Published Container Images
 
-Stable images use an exact `X.Y.Z` tag and a moving `X.Y` alias. Previews use only `X.Y.Z-previewNNN`. Each stable release line has one queued publisher. It checks both repositories, publishes both exact versions and advances aliases only from verified older versions. An existing exact tag must resolve to the scanned digest. A partial promotion can leave the repositories at different versions. Follow [release recovery](../docs/verify-published-nuget-packages.md#recover-a-partial-publication) before retrying.
+Stable images use an exact `X.Y.Z` tag and a moving `X.Y` alias. Previews use only `X.Y.Z-previewNNN`. Each stable release line has one queued publisher. It checks every repository, publishes all exact versions and advances aliases only from verified older versions. An existing exact tag must resolve to the scanned digest. A partial promotion can leave the repositories at different versions. Follow [release recovery](../docs/verify-published-nuget-packages.md#recover-a-partial-publication) before retrying.
 
 For each public Docker Hub repository, restrict writers to the publisher. In [Tag mutability settings](https://docs.docker.com/docker-hub/repos/manage/hub-images/immutable-tags/), make exact versions immutable with `^[0-9]+\.[0-9]+\.[0-9]+(-preview[0-9]{3})?$`. Leave the moving and staging tags mutable. Confirm this separately in Docker Hub. Registry enforcement protects against writes outside the workflow. The publisher needs public registry reads and a verifiable OCI version annotation on an existing alias and its exact version.
 
@@ -129,3 +129,48 @@ gh attestation verify \
 ```
 
 Replace `drn-project-sample` with `drn-project-nexus` to verify the Nexus image.
+
+## Private registry contract
+
+The [local release policy](../.github/actions/docker-stage-scan-all/registry.json) selects Docker Hub for these public images. A private repository must replace it with `{"provider":"private-oci","settingsSha256":"<64 lowercase hex digits>"}` and use a protected release environment. Pin the SHA-256 of the exact UTF-8 bytes of the `DOCKER_PRIVATE_CONFIG` secret, including any final newline. Review changes to this pin with the release policy. Never commit the real settings.
+
+The ordered `images` list in [repository.json](../.github/actions/ci-settings/repository.json) selects apps to publish. Each project uses `<name>/Dockerfile`. Both public and private registry settings map the exact project names to distinct repository names. The release rejects extra, missing or mismatched entries before login or cleanup. Frontend activation has no effect on this list.
+
+For example, a fictional deployment could list `ExampleApp.Web` and `ExampleApp.Api` in `apps` and declare `"images": ["ExampleApp.Web", "ExampleApp.Api"]`. Staging, attestation, promotion and cleanup follow the array order. Signed recovery requires the same ordered project names and original digests. Replace each placeholder with a verified SHA-256 in lowercase hex. Match `tagPrefix` to the local tag filters.
+
+```json
+{
+  "provider": "private-oci",
+  "registry": "registry.example.test:5443",
+  "namespace": "example/app",
+  "tagPrefix": "release/v",
+  "images": {
+    "ExampleApp.Web": "web",
+    "ExampleApp.Api": "api"
+  },
+  "generator": "tools/sbom",
+  "generatorSha256": "<mirrored SBOM generator digest>",
+  "evidenceSha256": "<approved evidence executable digest>",
+  "retention": "staging-only"
+}
+```
+
+Provision the following before enabling either release workflow.
+
+- Use an isolated, ephemeral Linux self-hosted runner. Trust the registry certificate. Enforce network restrictions on the runner, daemon, builder and evidence tools. Allow only approved private services for image operations. Block redirects, external token challenges, public discovery, telemetry and public mirrors. Mirror verified dependencies and use an approved credential-free restore gateway. Never pass registry credentials to the build, a PR or a browser job. Destroy local state after each job, including on cancellation.
+- Set `BUILDX_BUILDER` on the runner to the approved, nondefault builder name. Set [`BUILDX_CONFIG`](https://docs.docker.com/build/building/variables/#buildx_config) to its absolute state directory. If omitted, the workflow uses the `buildx` subdirectory of the runner's original Docker config directory. Before staging, it checks that running nodes of this builder advertise both `linux/amd64` and `linux/arm64`. Both builds use that name and state with separate release credentials.
+- Supply release-only `DOCKER_USERNAME` and `DOCKER_PUBLISH_TOKEN` for the approved host. Require direct HTTPS Basic authentication, OCI index and attestation support, and manifest reads by tag and digest. A missing manifest must return HTTP 404 with `MANIFEST_UNKNOWN`. Promotion writes identical index bytes and verifies the digest after publication. Require exclusive publisher access, immutable exact versions, serialized stable aliases and no preview aliases.
+- Keep staging tags through the recovery window. Retry with the same approved settings and the original digests. Use registry policy to expire **only staging tags** after recovery. Never delete a shared manifest by digest. The Hub cleanup token and API apply only to public Hub releases.
+
+### Private evidence provider
+
+The operator must supply a reviewed `image-evidence` executable on the trusted runner path. Provision independent pull-only access for its scanner. Each scan starts without the publisher login and with an empty Docker config directory. This repository supplies no private service or credentials. The pinned executable must check actual provider capabilities, use an up-to-date offline vulnerability database, and keep reports, signatures and attestations in protected storage. Return a single JSON object and exit successfully only after verifying the requested operation. Missing or unverified evidence blocks publication.
+
+| Operation | Required evidence |
+| --- | --- |
+| `capabilities` | `{"egress":"isolated","redirects":false,"scanner":"offline","scannerAccess":"pull-only","attestations":"private","immutableVersions":true,"stagingRetention":"through-recovery"}` |
+| `scan --image IMAGE@DIGEST --platform PLATFORM --severities critical,high,medium,low --sarif FILE` | Scan each platform manifest including base layers. Preserve private SARIF 2.1.0 even on findings. Success requires empty results, `findings: 0` and `privateSarif: true`. If a run lists invocations, each must report `executionSuccessful: true`. |
+| `provenance --image IMAGE@DIGEST --commit SHA` | Sign the index, read back and verify the provenance and return the matching `commit`. |
+| `sbom --image IMAGE@DIGEST --sbom FILE` | Sign and verify each manifest's SPDX 2.3 document by readback. Return the exact file's hex `sbomSha256`. |
+
+Each scan, provenance or SBOM receipt must also contain the requested `operation`, the full `sha256:` image `digest` and `verified: true`. Review network isolation, the signing identity and private readback independently before authorizing a release.

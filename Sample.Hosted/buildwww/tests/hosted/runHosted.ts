@@ -15,9 +15,10 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { waitForClose } from '../childProcess.ts';
 import { origins, stopHost, suites } from './control.ts';
-import { printHostedSummary, printScenarioCoverage } from './hostedOutput.ts';
+import { ManagedHostedOutput } from './hostedOutput.ts';
 
-const integration = resolve(import.meta.dirname, '../../../../DRN.Test.Integration');
+const hostName = 'DRN.Test.BrowserHost';
+const hostDirectory = resolve(import.meta.dirname, '../../../..', hostName);
 const sample = resolve(import.meta.dirname, '../../..');
 const controller = new AbortController();
 const { signal } = controller;
@@ -89,12 +90,9 @@ async function runBrowser(environment: NodeJS.ProcessEnv, output: string, probe:
     };
     child.stdout?.on('data', collect);
     child.stderr?.on('data', collect);
-    // Only the reporter sends progress over IPC. Keep stdout and stderr private.
+    const results = new ManagedHostedOutput();
     child.on('message', (message) => {
-        if (typeof message !== 'object' || !message || !('hostedProgress' in message)) return;
-        const line = message.hostedProgress;
-        if (!probe && typeof line === 'string' && /^(?:Running |✓ )[a-zA-Z0-9 ,’.:/()›_-]{1,300}$/.test(line))
-            console.log(line);
+        if (!probe) results.receive(message);
     });
     const code = await waitForClose(child);
     signal.throwIfAborted();
@@ -105,18 +103,8 @@ async function runBrowser(environment: NodeJS.ProcessEnv, output: string, probe:
         if (code !== 1 || !lines.includes('Hosted privacy failures observed')) throw new Error('Privacy checks failed');
         return;
     }
-    for (const line of lines) {
-        if (/^Hosted \w+ at [a-zA-Z]+\.spec\.ts:\d+$/.test(line)) console.error(line);
-        if (/^(?:Missing browser proof|Unsuccessful scenario|Unexpected or duplicate scenario) [a-zA-Z/-]+$/.test(line))
-            console.error(line);
-    }
-    const success = code === 0 && lines.includes('Hosted Razor coverage complete');
-    const results = lines.find((line) => /^Hosted results( \d+){6}$/.test(line));
-    if (!results) throw new Error('Missing hosted results');
-    const [, , duration, passed, failed, skipped, didNotRun, covered] = results.split(' ').map(Number);
-    printHostedSummary(success, duration!, passed!, failed!, skipped!, didNotRun!);
-    printScenarioCoverage(covered!);
-    if (!success) throw new Error('Incomplete browser run');
+    if (!results.finish(code, lines.includes('Hosted Razor coverage complete')))
+        throw new Error('Incomplete browser run');
 }
 
 async function hostedEnvironment(directory: string) {
@@ -128,7 +116,7 @@ async function hostedEnvironment(directory: string) {
         TMPDIR: directory,
         DRN_BROWSER_DIRECTORY: directory,
     };
-    const transport = process.env.DRN_BROWSER_TRANSPORT;
+    const transport = process.env.HOSTED_BROWSER_TRANSPORT ?? process.env.DRN_BROWSER_TRANSPORT;
     if (process.env.CI && !transport) throw new Error('Missing browser container');
     if (transport) {
         stage = 'browser transport';
@@ -141,24 +129,25 @@ async function hostedEnvironment(directory: string) {
 }
 
 function startHost(directory: string, environment: NodeJS.ProcessEnv) {
+    if (process.env.CI && process.env.DRN_BROWSER_HOST_PROJECT !== `${hostName}/${hostName}.csproj`)
+        throw new Error('Unexpected browser host project');
     return spawn(
-        join(integration, 'bin/Release/net11.0/DRN.Test.Integration'),
-        ['--filter-class', 'DRN.Test.Integration.Tests.Browser.BrowserHostTests', '--explicit', 'only'],
+        join(hostDirectory, 'bin/Release/net11.0', hostName),
+        [],
         {
-            cwd: integration,
+            cwd: hostDirectory,
             signal,
             stdio: 'ignore',
             env: {
                 ...environment,
                 Environment: 'Development',
-                DRN_BROWSER_REPOSITORY: resolve(integration, '..'),
+                DRN_BROWSER_REPOSITORY: resolve(hostDirectory, '..'),
                 // Bootstrap runs before the factory clears providers. Silence the existing rule in this process only.
                 NLog__internalLogLevel: 'Off',
                 NLog__rules__0__minLevel: 'Off',
                 DOTNET_ROOT: process.env.DOTNET_ROOT,
                 DOTNET_CLI_HOME: directory,
                 DOTNET_CLI_TELEMETRY_OPTOUT: '1',
-                TESTINGPLATFORM_TELEMETRY_OPTOUT: '1',
                 DrnAppDataSettings__DataPath: join(directory, 'data'),
                 DrnAppDataSettings__TempPath: join(directory, 'temp'),
             },
@@ -197,14 +186,14 @@ function readHostFailure(directory: string) {
 
 async function run() {
     process.umask(0o077);
-    const report = process.env.DRN_HOSTED_LCOV;
+    const report = process.env.HOSTED_LCOV ?? process.env.DRN_HOSTED_LCOV;
     if (process.env.CI && !report) throw new Error('CI requires merged frontend coverage');
     using root = mkdtempDisposableSync(join(realpathSync('/tmp'), 'drn-web-'));
     const directory = root.path;
     process.env.DRN_BROWSER_DIRECTORY = directory;
     const environment = await hostedEnvironment(directory);
     const coverage = report ? join(directory, 'coverage') : undefined;
-    stage = 'integration host startup';
+    stage = 'browser host startup';
     const host = startHost(directory, environment);
     const stopped = waitForClose(host);
     let listening = false;

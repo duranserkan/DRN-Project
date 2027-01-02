@@ -1,0 +1,9 @@
+# An empty frontend inventory requires no archive or SBOM.
+include "frontend"; verified_frontends([]; "7"; "abc")
+[]
+true
+
+# Require the right run, commit, digest, attempt, SBOM and live archive for every app.
+include "frontend"; def check: .apps as $apps | .artifacts | verified_frontends($apps; "7"; "abc"); [check, (.artifacts[0].workflow_run.id = 8 | check), (.artifacts[1].workflow_run.head_sha = "xyz" | check), (.artifacts[2].digest = "sha256:different" | check), (.apps[1].attempt = "1" | check), (.apps[0].sbomId = "4" | check), (.artifacts[2].expired = true | check), (del(.artifacts[3]) | check)]
+{"apps":[{"artifact":"shop","attempt":"2","assetsId":"1","sbomId":"2","assetsDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},{"artifact":"admin","attempt":"2","assetsId":"3","sbomId":"4","assetsDigest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}],"artifacts":[{"id":1,"name":"shop-assets-attempt-2","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","workflow_run":{"id":7,"head_sha":"abc"},"expired":false},{"id":2,"name":"shop-sbom-attempt-2","workflow_run":{"id":7,"head_sha":"abc"},"expired":false},{"id":3,"name":"admin-assets-attempt-2","digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","workflow_run":{"id":7,"head_sha":"abc"},"expired":false},{"id":4,"name":"admin-sbom-attempt-2","workflow_run":{"id":7,"head_sha":"abc"},"expired":false}]}
+[true,false,false,false,false,false,false,false]

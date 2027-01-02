@@ -10,16 +10,16 @@ inputs:
     required: true
   sonar-project-key:
     description: "SonarCloud project key."
-    required: false
-    default: "duranserkan_DRN-Project"
+    required: true
   sonar-host-url:
     description: "SonarCloud host URL."
-    required: false
-    default: "https://sonarcloud.io"
+    required: true
   sonar-organization:
     description: "SonarCloud organization."
-    required: false
-    default: "duranserkan"
+    required: true
+  backend-reports:
+    description: "Comma-separated backend reports from the protected test inventory."
+    required: true
   sonar-exclusions:
     description: "Source-analysis exclusions; defaults to generated wwwroot, bin, and obj output to avoid scanning build artifacts as source."
     required: false
@@ -68,6 +68,7 @@ runs:
         SONAR_ORGANIZATION: ${{ inputs.sonar-organization }}
         SONAR_EXCLUSIONS: ${{ inputs.sonar-exclusions }}
         FRONTEND_LCOV: ${{ inputs.frontend-lcov }}
+        BACKEND_REPORTS: ${{ inputs.backend-reports }}
         SONAR_TYPESCRIPT_TSCONFIG_PATHS: ${{ inputs.sonar-typescript-tsconfig-paths }}
         SONAR_SECRETS_EXCLUDED_FILE_SUFFIXES: ${{ inputs.sonar-secrets-excluded-file-suffixes }}
         SONAR_PROJECT_VERSION: ${{ inputs.version }}
@@ -77,13 +78,17 @@ runs:
       run: |
         $ErrorActionPreference = "Stop"
         $PSNativeCommandUseErrorActionPreference = $true
+        if (!$env:SONAR_TOKEN -or !$env:SONAR_PROJECT_KEY -or !$env:SONAR_ORGANIZATION -or
+            $env:SONAR_HOST_URL -cnotmatch '^https://[a-z0-9.-]+\z' -or !$env:BACKEND_REPORTS) {
+          throw 'Incomplete analysis configuration'
+        }
 
         $scannerArgs = @(
           "begin",
           "/k:$env:SONAR_PROJECT_KEY",
           "/o:$env:SONAR_ORGANIZATION",
           "/d:sonar.token=$env:SONAR_TOKEN",
-          "/d:sonar.cs.vscoveragexml.reportsPaths=coverage-unit.xml,coverage-analyzer.xml,coverage-integration.xml",
+          "/d:sonar.cs.vscoveragexml.reportsPaths=$env:BACKEND_REPORTS",
           "/d:sonar.coverage.exclusions=**/buildwww/tests/**",
           "/d:sonar.jasmin.modules.all=true",
           "/d:sonar.host.url=$env:SONAR_HOST_URL",

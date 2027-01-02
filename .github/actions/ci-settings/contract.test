@@ -1,0 +1,71 @@
+include "contract"; [valid_release_packages, ([] | valid_packages), ([] | valid_release_packages), ([{"module":"App","id":"Example.App","publicHistory":false}] | valid_packages)]
+["Example.App"]
+[true,true,false,false]
+
+# A backend-only inventory uses the declared solution even when another exists.
+include "contract"; resolve_settings({"App.slnx":"100644","Other.slnx":"100644","Unit/Unit.csproj":"100644"}; {})
+{"$comment":"No publication","solution":"App.slnx","packages":[],"apps":[],"images":[],"backendTests":["Unit"]}
+{"solution":"App.slnx","packages":[],"apps":[],"images":[],"backendTests":["Unit"],"frontends":[]}
+
+# App, image and test orders are independent. Only declared images add Dockerfiles.
+include "contract"; .files as $files | del(.files) | resolve_settings($files; {}) | [.images, [required_paths]]
+{"files":{"App.slnx":"100644","Unit/Unit.csproj":"100644","Analyzer/Analyzer.csproj":"100644","Lib/Lib.csproj":"100644","Other/Other.csproj":"100644","Web/Web.csproj":"100644","Api/Api.csproj":"100644","Web/Dockerfile":"100644","Api/Dockerfile":"100644","Other/Dockerfile":"100644"},"solution":"App.slnx","packages":["Lib"],"apps":["Api","Other","Web"],"images":["Web","Api"],"backendTests":["Unit","Analyzer"]}
+[["Web","Api"],["App.slnx","Api/Api.csproj","Other/Other.csproj","Web/Web.csproj","Unit/Unit.csproj","Analyzer/Analyzer.csproj","Lib/Lib.csproj","Web/Dockerfile","Api/Dockerfile"]]
+
+# A candidate cannot supply missing or linked trusted files.
+include "contract"; .settings as $settings | .files as $candidate | def accepted: . as $files | try ($settings | resolve_settings($files; $candidate) | true) catch false; .files | [accepted, (keys[] as $k | (del(.[$k]) | accepted), (.[$k] = "120000" | accepted))]
+{"files":{"App.slnx":"100644","Unit/Unit.csproj":"100644","Lib/Lib.csproj":"100644","Web/Web.csproj":"100644","Web/Dockerfile":"100644"},"settings":{"solution":"App.slnx","packages":["Lib"],"apps":["Web"],"images":["Web"],"backendTests":["Unit"]}}
+[true,false,false,false,false,false,false,false,false,false,false]
+
+include "contract"; [valid_packages, (.[1] = "example.app" | valid_packages), (.[0] = "../Lib" | valid_packages), (.[0] = "-option" | valid_packages), (.[0] = "" | valid_packages), (.[0] = null | valid_packages), (.[0] = ("a"*101) | valid_packages), ([range(65) | tostring] | valid_packages), (.[0] = "Example..App" | valid_packages)]
+["Example.App","Example.Api"]
+[true,false,false,false,false,false,false,false,false]
+
+include "contract"; . as $public | (.provider = "private-immutable" | .rootSha256 = ("a" * 64)) as $private | [$public, $private, ($public + {modules:{}}), ($public + {rootSha256:$private.rootSha256}), ($private | del(.rootSha256)), ($private + {rootSha256:"abcd"}), ($public + {tagPrefix:"../"}), ($public + {provider:"nuget.org\n"})] | map(valid_nuget_destination)
+{"provider":"nuget.org","tagPrefix":"release/v"}
+[true,true,false,false,false,false,false,false]
+
+include "contract"; def accepted: try (image_targets | true) catch false; [accepted, (.images += ["Web"] | accepted), (.images = ["Other"] | accepted), (.images = "Web" | accepted), (.images = ["web"] | accepted), (.images = [null] | accepted)]
+{"apps":["Web"],"images":["Web"]}
+[true,false,false,false,false,false]
+
+include "contract"; map(valid_backend_tests)
+[["Example.Unit","Example.Integration"],[],["Unit","unit"],["../Unit"],["-option"],["Unit.csproj"],["A..B"],["Web-"],["web--2"],[{"name":"unit","project":"Unit.csproj"}]]
+[true,false,false,false,false,false,false,false,true,false]
+
+# Candidate manifests can add checks in app order. All frontends share the same host.
+include "contract"; .base as $base | .candidate as $candidate | del(.base,.candidate) | resolve_settings($base; $candidate) | .frontends
+{"base":{"App.slnx":"100644","Unit/Unit.csproj":"100644","Host/Host.csproj":"100644","Sample.Hosted/Sample.Hosted.csproj":"100644","Sample.Hosted/package.json":"100644","Api/Api.csproj":"100644"},"candidate":{"Api/package.json":"100644","Untrusted/package.json":"100644","Other.slnx":"100644"},"solution":"App.slnx","browserHost":"Host","packages":[],"images":[],"apps":["Sample.Hosted","Api"],"backendTests":["Unit"]}
+[{"name":"Sample.Hosted","project":"Sample.Hosted","frontend":"Sample.Hosted","artifact":"sample-frontend","browserHost":"Host/Host.csproj"},{"name":"Api","project":"Api","frontend":"Api","artifact":"api-frontend","browserHost":"Host/Host.csproj"}]
+
+# Opted-out apps retain their project requirement. A separate client uses the shared host.
+include "contract"; .files as $files | del(.files) | resolve_settings($files; {}) | [.frontends,[required_paths]]
+{"files":{"App.slnx":"100644","Unit/Unit.csproj":"100644","Host/Host.csproj":"100644","Web/Web.csproj":"100644","Client/package.json":"100644","Api/Api.csproj":"100644","Api/package.json":"100644"},"solution":"App.slnx","browserHost":"Host","packages":[],"images":[],"apps":["Web","Api"],"frontendOverrides":{"Web":{"frontend":"Client","artifact":"site"},"Api":{"frontend":false}},"backendTests":["Unit"]}
+[[{"name":"Web","project":"Web","frontend":"Client","artifact":"site","browserHost":"Host/Host.csproj"}],["App.slnx","Web/Web.csproj","Api/Api.csproj","Unit/Unit.csproj","Client/package.json","Host/Host.csproj"]]
+
+# Never infer a host from the integration suite or accept per-app hosts.
+include "contract"; def accepted: .files as $files | try (del(.files) | resolve_settings($files; {}) | true) catch false; [accepted, (del(.browserHost) | accepted), (.browserHost = ["Host"] | accepted), (.browserHost = "Tests" | accepted), (.browserHost = "Web" | accepted), (.frontendOverrides.Web.browserHost = "Host" | accepted), (.files["Host/Host.csproj"] = "120000" | accepted), (.browserHost = "../Host" | accepted), (.frontendOverrides.Unknown = {} | accepted)]
+{"files":{"App.slnx":"100644","Tests/Tests.csproj":"100644","Host/Host.csproj":"100644","Web/Web.csproj":"100644","Web/package.json":"100644"},"solution":"App.slnx","browserHost":"Host","packages":[],"images":[],"apps":["Web"],"backendTests":["Tests"]}
+[true,false,false,false,false,false,false,false,false]
+
+# Reject legacy settings, unsafe discovery and custom directories supplied only by a PR.
+include "contract"; def accepted: try (resolve_settings({"App.slnx":"100644","Unit/Unit.csproj":"100644","Web/Web.csproj":"100644","Host/Host.csproj":"100644"}; {"Other/package.json":"100644","Web/package.json":"120000"}) | true) catch false; [accepted, (del(.solution) | accepted), (.stable = "main" | accepted), (.suites = ["Unit"] | accepted), (del(.backendTests) | accepted), (.apps = {"web":{"project":"Web/Web.csproj"}} | accepted), (del(.packages) | accepted), (del(.images) | accepted), (.["$comment"] = false | accepted), (del(.frontendOverrides) | accepted), (.frontendOverrides.Web.frontend = "Other" | accepted)]
+{"solution":"App.slnx","browserHost":"Host","packages":[],"images":[],"apps":["Web"],"frontendOverrides":{"Web":{"frontend":false}},"backendTests":["Unit"]}
+[true,false,false,false,false,false,false,false,false,false,false]
+
+include "contract"; map(try (valid_frontends) catch false)
+[[{"frontend":"Web","browserHost":"Host.csproj","artifact":"bad\nweb"}],[{"frontend":"../Web","browserHost":"Host.csproj","artifact":"web"}],[{"frontend":"A","browserHost":"Host.csproj","artifact":"web"},{"frontend":"B","browserHost":"Host.csproj","artifact":"web-unit"}],[{"frontend":"A","browserHost":"Host.csproj","artifact":"one"},{"frontend":"A","browserHost":"Host.csproj","artifact":"two"}]]
+[false,false,false,false]
+
+include "contract"; map(independent_apps)
+[[{"name":"a","project":"A"},{"name":"b","project":"A"}],[{"name":"a","project":"A"},{"name":"b","project":"A/wwwroot/B"}],[{"name":"a","project":"A"},{"name":"b","project":"B","frontend":"A"}]]
+[false,false,false]
+
+# Check both web roots, including equality, same-app nesting and unrelated prefix matches.
+include "contract"; . as $app | [[$app], [$app,{name:"b",project:"Client/wwwroot"}], [$app,{name:"b",project:"B",frontend:"Client/wwwroot/sub"}], [$app,{name:"b",project:"B",frontend:"Server/wwwroot"}], [$app | .project = "Client/wwwroot/Server"], [$app | .frontend = "Server/wwwroot/sub"], [$app,{name:"b",project:"Client/wwwroot-old"}]] | map(independent_apps)
+{"name":"a","project":"Server","frontend":"Client"}
+[true,false,false,false,false,false,true]
+
+include "contract"; map(project_list)
+[null,{},[],["Example.Web"],["Example.Web","example.web"],["Web/Web.csproj"],["Web\n"],[null],["Example Web"]]
+[false,false,true,true,false,false,false,false,false]

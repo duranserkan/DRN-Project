@@ -1,0 +1,4 @@
+{
+  "provider": "nuget.org",
+  "tagPrefix": "release/v"
+}
