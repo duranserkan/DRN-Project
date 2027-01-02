@@ -11,6 +11,130 @@ permissions:
   contents: read
 
 jobs:
+  lint-ci:
+    name: Check workflows and CI scripts
+    runs-on: ubuntu-26.04
+    cache-mode: none
+    timeout-minutes: 5
+    steps:
+      - name: Verify PSScriptAnalyzer before extraction
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          mkdir ci-lint
+          cd ci-lint
+          # PowerShell/PSScriptAnalyzer release 1.25.0 at f05704df81b2aca17dc027ee39b3fce106d418fc.
+          package=PSScriptAnalyzer.1.25.0.nupkg
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 30 \
+            -o "$package" "https://github.com/PowerShell/PSScriptAnalyzer/releases/download/1.25.0/$package"
+          printf '%s  %s\n' 14e634c828eb98efb9f40b2918ba90f139ed5eccdf663a2a747736d996995d60 "$package" |
+            sha256sum --check --strict -
+          unzip -q "$package" -d PSScriptAnalyzer
+
+      - name: Checkout CI files as analysis inputs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: Check workflows, composite actions and Bash syntax
+        id: lint
+        working-directory: src
+        shell: bash
+        env:
+          ALLOWED_ACTIONS: |
+            actions/attest
+            actions/checkout
+            actions/dependency-review-action
+            actions/download-artifact
+            actions/setup-dotnet
+            actions/setup-java
+            actions/setup-node
+            actions/upload-artifact
+            docker/build-push-action
+            docker/login-action
+            docker/metadata-action
+            docker/setup-buildx-action
+            github/codeql-action/analyze
+            github/codeql-action/init
+            github/codeql-action/upload-sarif
+            NuGet/login
+          LINT_RULES: |
+            def approved_local($paths; $file):
+              . as $ref |
+              if startswith("./.github/") or startswith("$/.github/") then
+                ($paths | index($ref[2:])) != null
+              else
+                # Release jobs generate these two actions and check out Scout at a pinned commit.
+                ($file == ".github/actions/docker-stage-scan-all/action.yml" and . == "./.ci-images/stage") or
+                ($file == ".github/actions/publish-release/action.yml" and . == "./.ci-images/attest") or
+                ($file == ".github/actions/docker-stage-scan/action.yml" and . == "./artifacts/docker-scout-action")
+              end;
+            def minimum_days:
+              all(to_entries[] | select(.key | endswith("-days"));
+                .value | type == "number" and floor == . and . >= 3);
+            def actions_updates:
+              .directory == "/" and (.schedule.interval | type == "string" and length > 0) and
+              ((has("open-pull-requests-limit") | not) or
+                (.["open-pull-requests-limit"] | type == "number" and floor == . and . > 0)) and
+              (has("allow") or has("ignore") or has("exclude-paths") | not) and
+              (.cooldown | type == "object" and has("default-days") and
+                (has("include") or has("exclude") | not) and minimum_days);
+            def valid_dependabot:
+              .version == 2 and (.updates | type == "array" and
+                all(.[]; (.cooldown // {}) | minimum_days) and
+                (map(select(.["package-ecosystem"] == "github-actions")) |
+                  length > 0 and all(.[]; actions_updates)));
+        run: |
+          set -euo pipefail
+          linked="$(find .github -type l -print -quit)"
+          [[ -z "$linked" && -d .github/workflows && -d .github/actions ]] ||
+            { echo "::error::Expected regular CI files without symbolic links"; exit 1; }
+          shopt -s globstar nullglob dotglob
+          definitions=(.github/workflows/*.{yml,yaml} .github/actions/**/action.{yml,yaml})
+          (( ${#definitions[@]} > 0 ))
+          paths="$(jq -cn --args '$ARGS.positional |
+            map(if startswith(".github/actions/") then sub("/action[.]ya?ml$"; "") else . end)' "${definitions[@]}")"
+          # Expand aliases before inspecting each uses value and its inline version comment.
+          yq -o=json -I=0 '
+            filename as $source | explode(.) | .. | select(kind == "map") | to_entries[] |
+            select((.key | downcase) == "uses") |
+            [.value, (.value | line_comment), $source, (.value | line)] | select(length > 0)
+          ' "${definitions[@]}" | jq -se --argjson paths "$paths" "$LINT_RULES"'
+            (env.ALLOWED_ACTIONS | split("\n") | map(select(length > 0))) as $allowed |
+            length > 0 and all(.[];
+              . as [$ref, $comment, $file, $line] |
+              ($ref | approved_local($paths; $file)) or
+              (($ref | test("^[^@]+@[0-9a-f]{40}\\z")) and
+               ($allowed | index($ref | split("@")[0]) != null) and
+               ($comment | test("^v[0-9]+[.][0-9]+[.][0-9]+\\z"))) or
+              error("\($file):\($line) expected an inspected local reference or an approved action with full SHA and version comment"))
+          ' >/dev/null
+          yq -o=json '.' .github/dependabot.yml | jq -se "$LINT_RULES"'
+            length == 1 and (.[0] | valid_dependabot)
+          ' >/dev/null || { echo "::error::Expected Dependabot Actions updates with at least a three-day cooldown"; exit 1; }
+
+          scripts=(.github/**/*.sh)
+          (( ${#scripts[@]} > 0 ))
+          for script in "${scripts[@]}"; do
+            bash -n -- "$script"
+          done
+
+      - name: Check PowerShell scripts
+        working-directory: src
+        shell: pwsh
+        run: |
+          Import-Module "$env:RUNNER_TEMP/ci-lint/PSScriptAnalyzer/PSScriptAnalyzer.psd1" -ErrorAction Stop
+          $issues = @(Invoke-ScriptAnalyzer -Path .github -Recurse -ErrorAction Stop -Settings @{
+            IncludeDefaultRules = $true
+          } -Severity ParseError,Error,Warning)
+          $issues | Format-Table Severity, ScriptName, Line, RuleName -AutoSize
+          if ($issues | Where-Object { [string]$_.Severity -ne 'Warning' }) {
+            throw 'PowerShell analysis failed'
+          }
+
   review:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -73,7 +197,7 @@ jobs:
 
       - name: Label trusted runtime review
         if: &trusted-review steps.trusted.outcome == 'success'
-        run: echo '## Runtime dependencies · Trusted policy' >> "$GITHUB_STEP_SUMMARY"
+        run: echo '# Runtime dependencies · Trusted policy' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Review runtime vulnerabilities and trusted licenses
         if: *trusted-review
@@ -88,7 +212,7 @@ jobs:
 
       - name: Label trusted development and unknown review
         if: *trusted-review
-        run: echo '## Development and unknown dependencies · Trusted policy' >> "$GITHUB_STEP_SUMMARY"
+        run: echo '# Development and unknown dependencies · Trusted policy' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Review development and unknown vulnerabilities and trusted licenses
         if: *trusted-review

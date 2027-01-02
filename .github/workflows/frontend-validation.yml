@@ -45,7 +45,8 @@ jobs:
           RESULT: ${{ needs.apps.result }}
         run: |
           jq -se 'length == 1 and (.[0] | type == "array" and
-            if length == 0 then env.RESULT == "skipped" else env.RESULT == "success" end)' <<< "$EXPECTED" >/dev/null
+            if length == 0 then env.RESULT == "skipped" else env.RESULT == "success" end)' <<< "$EXPECTED" >/dev/null ||
+            { echo "::error::Frontend matrix result was $RESULT. Only an empty inventory may skip frontend checks."; exit 1; }
       - name: Download this attempt's verified app records
         if: inputs.frontends != '[]'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -65,7 +66,8 @@ jobs:
             .[] | "frontend-receipt_\(env.GITHUB_RUN_ATTEMPT)_\(.artifact)/receipt.json" end' <<< "$EXPECTED")"
           mapfile -t files <<< "$paths"
           for file in "${files[@]}"; do
-            [[ -f "$file" && "$(realpath -e -- "$file")" == "$PWD/$file" ]]
+            [[ -f "$file" && "$(realpath -e -- "$file")" == "$PWD/$file" ]] ||
+              { echo "::error::A required frontend receipt is missing or linked. Check the app jobs for this attempt."; exit 1; }
           done
           result="$(jq -cse --argjson apps "$EXPECTED" '
             def id: type == "string" and test("^[1-9][0-9]*\\z");
@@ -74,5 +76,6 @@ jobs:
               .attempt == env.GITHUB_RUN_ATTEMPT and (.assetsId | id) and (.coverageId | id) and
               (.assetsDigest | test("^[0-9a-f]{64}\\z")) and
               (if env.GITHUB_REF_TYPE == "tag" then (.sbomId | id) else .sbomId == "" end))) |
-            [range(length) as $i | $apps[$i] + .[$i]]' "${files[@]}")"
+            [range(length) as $i | $apps[$i] + .[$i]]' "${files[@]}")" ||
+            { echo "::error::Frontend receipts must match the inventory, run attempt, artifact IDs and digest format."; exit 1; }
           echo "frontends=$result" >> "$GITHUB_OUTPUT"

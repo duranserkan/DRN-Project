@@ -26,7 +26,7 @@ internal static class RazorApplication
 
     internal static async Task<WebApplicationFactory<TProgram>> StartAsync<TProgram>(DrnTestContext context,
         string environment, CancellationToken token, string? connectionString = null, MailpitInbox? inbox = null,
-        MfaTestClock? clock = null, string? initialAdmin = null)
+        MfaTestClock? clock = null, string? initialAdmin = null, bool laxApplicationCookie = false)
         where TProgram : DrnProgramBase<TProgram>, IDrnProgram, new()
     {
         var nexus = typeof(TProgram) == typeof(NexusProgram);
@@ -42,6 +42,8 @@ internal static class RazorApplication
             {
                 // Non-development SMTP disallows a local plaintext inbox. Discovery sends no messages.
                 if (inbox == null) PageTestHelper.AddStubEmailTransport(services);
+                if (laxApplicationCookie)
+                    services.ConfigureApplicationCookie(options => options.Cookie.SameSite = Microsoft.AspNetCore.Http.SameSiteMode.Lax);
                 // Protect the disposable Nexus key ring without installing a machine certificate.
                 if (nexus)
                     services.AddOptions<KeyManagementOptions>().Configure<IServiceProvider>((keys, provider) =>

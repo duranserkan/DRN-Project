@@ -35,7 +35,7 @@ runs:
         PRIVATE_WRITE: ${{ inputs.nuget-publish-key != '' }}
       run: |
         . "$env:GITHUB_WORKSPACE/.github/actions/publish-release/Reconcile-NuGet.ps1"
-        Assert-NuGetCredentials $policy.provider ($env:PUBLIC_USER -eq 'true') ($env:PRIVATE_READ -eq 'true') ($env:PRIVATE_WRITE -eq 'true')
+        Assert-NuGetCredentialSet $policy.provider ($env:PUBLIC_USER -eq 'true') ($env:PRIVATE_READ -eq 'true') ($env:PRIVATE_WRITE -eq 'true')
         $null = Get-NuGetUploadPlan $env:PENDING
 
     - name: NuGet login (OIDC trusted publishing)
@@ -58,4 +58,4 @@ runs:
         NUGET_PRIVATE_PUBLISH_KEY: ${{ inputs.nuget-publish-key }}
       run: |
         . "$env:GITHUB_WORKSPACE/.github/actions/publish-release/Reconcile-NuGet.ps1"
-        Publish-NuGetPackages $env:PENDING $nugetApiKey
+        Publish-NuGetRelease $env:PENDING $nugetApiKey

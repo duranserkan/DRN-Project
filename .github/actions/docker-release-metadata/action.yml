@@ -44,9 +44,11 @@ runs:
         select_image "$TARGET"
         echo "provider=$IMAGE_PROVIDER" >> "$GITHUB_OUTPUT"
         if [[ "$IMAGE_PROVIDER" == docker-hub ]]; then
-          echo "image=$DOCKER_REGISTRY/$IMAGE_REPOSITORY_PREFIX/$IMAGE_REPOSITORY_NAME" >> "$GITHUB_OUTPUT"
-          echo "project=$IMAGE_PROJECT" >> "$GITHUB_OUTPUT"
-          echo "name=$IMAGE_REPOSITORY_NAME" >> "$GITHUB_OUTPUT"
+          {
+            echo "image=$DOCKER_REGISTRY/$IMAGE_REPOSITORY_PREFIX/$IMAGE_REPOSITORY_NAME"
+            echo "project=$IMAGE_PROJECT"
+            echo "name=$IMAGE_REPOSITORY_NAME"
+          } >> "$GITHUB_OUTPUT"
         else
           echo "name=$TARGET" >> "$GITHUB_OUTPUT"
         fi

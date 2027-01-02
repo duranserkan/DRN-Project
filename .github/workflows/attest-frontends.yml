@@ -31,7 +31,8 @@ jobs:
     runs-on: ${{ vars.CI_PUBLISH_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out the release tag for frontend attestation
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Verify the archive digest and SBOM identity from this tag run
@@ -76,7 +77,8 @@ jobs:
           jq -se 'length == 1 and (.[0] | .spdxVersion == "SPDX-2.3" and
             .SPDXID == "SPDXRef-DOCUMENT" and (.packages | type == "array" and length > 1))' "$sbom" >/dev/null
           printf 'Frontend SBOM verified (artifact %s)\n' "$SBOM_ID" >> "$GITHUB_STEP_SUMMARY"
-      - uses: $/.github/actions/verify-release-tag-head
+      - name: Verify the tag still matches the protected branch before attestation
+        uses: $/.github/actions/verify-release-tag-head
         with:
           source-branch: ${{ inputs.source-branch }}
       - name: Attest the frontend SBOM against the tested web root archive

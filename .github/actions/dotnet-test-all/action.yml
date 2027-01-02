@@ -23,26 +23,7 @@ runs:
         COVERAGE: ${{ inputs.coverage }}
       run: |
         set -euo pipefail
-        [[ "$COVERAGE" == true || "$COVERAGE" == false ]]
-
-        # The build has already run. Verify the validator in the trusted checkout before loading it.
-        contract=.github/actions/ci-settings/contract.jq
-        [[ -f "$GITHUB_WORKSPACE/$contract" && "$(realpath -e -- "$GITHUB_WORKSPACE/$contract")" == "$GITHUB_WORKSPACE/$contract" ]]
-        git -C "$GITHUB_WORKSPACE" cat-file blob "$TRUSTED_REVISION:$contract" | cmp -s - "$GITHUB_WORKSPACE/$contract"
-
-        # Validate the whole list before starting a suite. The collector takes a single command string.
-        rows="$(jq -L "$GITHUB_WORKSPACE/${contract%/*}" -ser 'include "contract";
-          select(length == 1) | .[0] | select(valid_backend_tests) | .[] | [., project_file] | @tsv' <<< "$BACKEND_TESTS")" ||
-          { echo "::error::Invalid backend suite inventory"; exit 1; }
-
-        while IFS=$'\t' read -r suite project; do
-          echo "Running $suite tests"
-          [[ -f "$project" && "$(realpath -e -- "$project")" == "$PWD/$project" ]] ||
-            { echo "::error::Missing or linked project for $suite"; exit 1; }
-          args=(dotnet run --project "$project" --no-build --verbosity minimal --configuration Release -- --report-gh)
-          if [[ "$COVERAGE" == true ]]; then
-            dotnet tool run dotnet-coverage collect "${args[*]}" -f xml -o "coverage-$suite.xml" </dev/null
-          else
-            "${args[@]}" </dev/null
-          fi
-        done <<< "$rows"
+        # Build steps have already run. Load the dispatcher from the trusted commit.
+        dispatch="$(git --no-replace-objects -C "$GITHUB_WORKSPACE" cat-file blob "$TRUSTED_REVISION:.github/actions/dotnet-test-all/run.sh")"
+        [[ -n "$dispatch" ]]
+        bash -c "$dispatch"

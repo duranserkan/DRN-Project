@@ -57,13 +57,12 @@ function Test-NuGetInventory {
 }
 
 function Test-PrivateGateway {
-    . "$PSScriptRoot/NuGetRegistry.ps1"
     function curl { throw 'Unexpected public registry access' }
     function dotnet { throw 'Unexpected public publisher' }
-    function Invoke-RestMethod { throw 'Unexpected signing request' }
-    function Start-Sleep { throw 'Unexpected retry of a private read' }
+    function Wait-NuGetIndex { throw 'Unexpected retry of a private read' }
 
     $version = '1.2.3-preview001'
+    $nugetReadToken = 'offline-read'
     $privateRoot = 'https://packages.example.test/release'
     $policy = @{
         provider = 'private-immutable'
@@ -72,51 +71,48 @@ function Test-PrivateGateway {
         modules = [ordered]@{ slot1 = 'ExampleApp.Base' }
     }
     Assert-NuGetPolicy $policy $privateRoot
-    Assert-NuGetCredentials $policy.provider $false $true $true
+    Assert-NuGetCredentialSet $policy.provider $false ([bool]$nugetReadToken) $true
     foreach ($invalid in '', 'https://other.example.test/release', "$privateRoot/other", "${privateRoot}?query",
         'http://packages.example.test/release', 'https://user@packages.example.test/release', 'https://api.nuget.org') {
         Assert-Conflict { Assert-NuGetPolicy $policy $invalid } 'Unapproved'
     }
     Assert-Conflict { Assert-NuGetPolicy @{} '' } 'Missing'
-    Assert-Conflict { Assert-NuGetCredentials $policy.provider $true $true $true } 'conflicting'
-    Assert-Conflict { Assert-NuGetCredentials $policy.provider $false $false $true } 'Missing'
-    Assert-Conflict { Assert-NuGetCredentials $policy.provider $false $true $false } 'Missing'
+    Assert-Conflict { Assert-NuGetCredentialSet $policy.provider $true $true $true } 'conflicting'
+    Assert-Conflict { Assert-NuGetCredentialSet $policy.provider $false $false $true } 'Missing'
+    Assert-Conflict { Assert-NuGetCredentialSet $policy.provider $false $true $false } 'Missing'
     $public = @{ provider = 'nuget.org'; tagPrefix = 'release/v'; modules = @{ Core = 'ExampleApp.Base' } }
     Assert-NuGetPolicy $public ''
-    Assert-NuGetCredentials $public.provider $true $false $false
+    Assert-NuGetCredentialSet $public.provider $true $false $false
     Assert-Conflict { Assert-NuGetPolicy $public $privateRoot } 'Unexpected private'
-    Assert-Conflict { Assert-NuGetCredentials $public.provider $true $true $false } 'conflicting'
+    Assert-Conflict { Assert-NuGetCredentialSet $public.provider $true $true $false } 'conflicting'
     $public.provider = 'packages-only'
     Assert-Conflict { Assert-NuGetPolicy $public '' } 'Unsupported'
     $public.modules.Other = 'exampleapp.base'
     Assert-Conflict { Assert-NuGetPolicy $public '' } 'duplicate'
 
-    $nugetReadToken = 'offline-read'
-    $temporary = [IO.Directory]::CreateTempSubdirectory()
+    . "$PSScriptRoot/NuGetRegistry.ps1"
     $root = $temporary.FullName
     $uploads = [Collections.Generic.List[string]]::new()
     $states = @{ package = 200; symbolpackage = 404 }
-    function Invoke-WebRequest {
-        [CmdletBinding()]
-        param([string]$Method, [string]$Uri, [hashtable]$Headers, [int]$MaximumRedirection = -1,
-            [int]$ConnectionTimeoutSeconds, [int]$OperationTimeoutSeconds, [switch]$SkipHttpErrorCheck,
-            [string]$OutFile, [switch]$PassThru, [hashtable]$Form)
-        if ($MaximumRedirection -ne 0 -or !$SkipHttpErrorCheck -or !$ConnectionTimeoutSeconds -or !$OperationTimeoutSeconds) {
+    function Invoke-NuGetCertificateRequest { throw 'Unexpected signing request' }
+    function Invoke-NuGetGatewayRequest([hashtable]$Options) {
+        if ($Options.MaximumRedirection -ne 0 -or !$Options.SkipHttpErrorCheck -or
+            $Options.ConnectionTimeoutSeconds -ne 10 -or $Options.OperationTimeoutSeconds -ne 30) {
             throw 'Missing private request limits'
         }
         foreach ($resource in 'package', 'symbolpackage') {
             $endpoint = "$privateRoot/api/v2/$resource"
             $extension = if ($resource -eq 'package') { 'nupkg' } else { 'snupkg' }
             $file = Join-Path $root "ExampleApp.Base.$version.$extension"
-            if ($Method -ceq 'GET' -and $Uri -ceq "$endpoint/exampleapp.base/$version") {
-                if ($Headers.Authorization -cne 'Bearer offline-read' -or $Headers['X-NuGet-ApiKey'] -or !$PassThru -or
-                    $OutFile -cne (Join-Path $root "slot1.$version.$extension")) { throw 'Invalid read' }
-                if ($states[$resource] -eq 200) { [IO.File]::Copy($file, $OutFile, $true) }
+            if ($Options.Method -ceq 'GET' -and $Options.Uri -ceq "$endpoint/exampleapp.base/$version") {
+                if ($Options.Headers.Authorization -cne 'Bearer offline-read' -or $Options.Headers['X-NuGet-ApiKey'] -or
+                    !$Options.PassThru -or $Options.OutFile -cne (Join-Path $root "slot1.$version.$extension")) { throw 'Invalid read' }
+                if ($states[$resource] -eq 200) { [IO.File]::Copy($file, $Options.OutFile, $true) }
                 return @{ StatusCode = $states[$resource] }
             }
-            if ($Method -ceq 'PUT' -and $Uri -ceq $endpoint) {
-                if ($Headers['X-NuGet-ApiKey'] -cne 'offline-write' -or $Headers.Authorization -or
-                    $Form.package.FullName -cne $file) { throw 'Invalid upload' }
+            if ($Options.Method -ceq 'PUT' -and $Options.Uri -ceq $endpoint) {
+                if ($Options.Headers['X-NuGet-ApiKey'] -cne 'offline-write' -or $Options.Headers.Authorization -or
+                    $Options.Form.package.FullName -cne $file) { throw 'Invalid upload' }
                 if ($submitStatus -eq 201) {
                     $uploads.Add($resource)
                     $states[$resource] = 200
@@ -133,7 +129,7 @@ function Test-PrivateGateway {
             Set-Content -LiteralPath $file -Value $extension
             $expected["slot1.$version.$extension"] = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
         }
-        $pending = @(Get-PendingPackages $expected $true)
+        $pending = @(Get-PendingPackageFile $expected $true)
         if ($pending.Count -ne 1 -or $pending[0] -cne "slot1.$version.snupkg") { throw 'Incorrect private recovery' }
         foreach ($submitStatus in 302, 307, 409, 500) {
             Assert-Conflict { Publish-RegistryFile $pending[0] 'offline-write' } 'submission failed'
@@ -147,11 +143,11 @@ function Test-PrivateGateway {
         Assert-Conflict { Get-PublishedHash "slot2.$version.nupkg" } 'Invalid private'
         foreach ($readStatus in 301, 307, 403, 503) {
             $states.package = $readStatus
-            Assert-Conflict { Get-PendingPackages $expected $true } 'readback failed'
+            Assert-Conflict { Get-PendingPackageFile $expected $true } 'readback failed'
         }
         $states.package = 200
         $expected["slot1.$version.snupkg"] = 'different'
-        Assert-Conflict { Get-PendingPackages $expected $true } 'content differs'
+        Assert-Conflict { Get-PendingPackageFile $expected $true } 'content differs'
     } finally { $temporary.Delete($true) }
 }
 
@@ -163,7 +159,7 @@ $files = [ordered]@{ 'A.nupkg' = 'primary'; 'A.snupkg' = 'symbols' }
 $registry = @{ 'A.nupkg' = 'absent'; 'A.snupkg' = 'absent' }
 function Get-PublishedHash([string]$Name) { return $registry[$Name] }
 
-if (((Get-PendingPackages $files $false) -join ',') -cne 'A.nupkg,A.snupkg') { throw 'Initial publication order' }
+if (((Get-PendingPackageFile $files $false) -join ',') -cne 'A.nupkg,A.snupkg') { throw 'Initial publication order' }
 if (((Get-UploadOrder $files '["A.snupkg","A.nupkg"]') -join ',') -cne 'A.nupkg,A.snupkg') { throw 'Order changed' }
 Assert-Conflict { Get-UploadOrder $files '["A.nupkg","A.nupkg"]' } 'repeated'
 Assert-Conflict { Get-UploadOrder $files '["B.nupkg"]' } 'Unknown'
@@ -172,22 +168,22 @@ Assert-Conflict { Get-UploadOrder $files '[]' } 'Expected pending'
 Assert-Conflict { Get-UploadOrder $files '[["A.nupkg"]]' } 'Unknown'
 
 $registry['A.nupkg'] = 'primary'
-if (((Get-PendingPackages $files $true) -join ',') -cne 'A.snupkg') { throw 'Missing symbol recovery' }
+if (((Get-PendingPackageFile $files $true) -join ',') -cne 'A.snupkg') { throw 'Missing symbol recovery' }
 $registry['A.snupkg'] = 'symbols'
-if (@(Get-PendingPackages $files $true).Count) { throw 'Identical files must be left intact' }
-Assert-Conflict { Get-PendingPackages $files $false } 'original release inventory'
+if (@(Get-PendingPackageFile $files $true).Count) { throw 'Identical files must be left intact' }
+Assert-Conflict { Get-PendingPackageFile $files $false } 'original release inventory'
 $registry['A.snupkg'] = 'different'
 Assert-Conflict { Wait-PackagePublication $files } 'content differs'
 $registry['A.snupkg'] = $null
-Assert-Conflict { Get-PendingPackages $files $true } 'No registry result'
+Assert-Conflict { Get-PendingPackageFile $files $true } 'No registry result'
 $registry['A.nupkg'] = 'different'
-Assert-Conflict { Get-PendingPackages $files $true } 'content differs'
+Assert-Conflict { Get-PendingPackageFile $files $true } 'content differs'
 
 $registry['A.nupkg'] = 'primary'
 $registry['A.snupkg'] = 'absent'
 $afterWait = @{ 'A.snupkg' = 'symbols' }
-function Start-Sleep([int]$Seconds) {
-    if ($Seconds -le 0) { throw 'Missing indexing backoff' }
+function Wait-NuGetIndex([int]$Seconds) {
+    if ($Seconds -ne 15) { throw 'Incorrect indexing backoff' }
     if (!$afterWait.Count) { throw 'Wait interrupted' }
     foreach ($name in $afterWait.Keys) { $registry[$name] = $afterWait[$name] }
     $afterWait.Clear()

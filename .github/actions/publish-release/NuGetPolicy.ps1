@@ -7,7 +7,7 @@ function Test-PackageMissing([string]$Name, [string]$Expected) {
     return $false
 }
 
-function Get-PendingPackages([Collections.IDictionary]$Expected, [bool]$Recovery) {
+function Get-PendingPackageFile([Collections.IDictionary]$Expected, [bool]$Recovery) {
     foreach ($name in $Expected.Keys) {
         if (Test-PackageMissing $name $Expected[$name]) {
             $name
@@ -28,6 +28,10 @@ function Get-UploadOrder([Collections.IDictionary]$Expected, [string]$PendingJso
     return $ordered
 }
 
+function Wait-NuGetIndex([int]$Seconds) {
+    Start-Sleep -Seconds $Seconds
+}
+
 function Wait-PackagePublication([Collections.IDictionary]$Expected) {
     # The caller caps this entire process at 15 minutes. Never retry an upload here.
     $remaining = @($Expected.Keys)
@@ -38,8 +42,8 @@ function Wait-PackagePublication([Collections.IDictionary]$Expected) {
         })
         if ($remaining.Count) {
             $waited = $true
-            Write-Host "Awaiting registry confirmation for $($remaining.Count) files."
-            Start-Sleep -Seconds 15
+            Write-Information "Awaiting registry confirmation for $($remaining.Count) files." -InformationAction Continue
+            Wait-NuGetIndex -Seconds 15
         }
     }
     # A symbol verified early can be replaced while another file is indexing.
@@ -50,7 +54,7 @@ function Wait-PackagePublication([Collections.IDictionary]$Expected) {
             }
         }
     }
-    Write-Host "Verified all $($Expected.Count) published files against the release inventory."
+    Write-Information "Verified all $($Expected.Count) published files against the release inventory." -InformationAction Continue
 }
 
 # Preserve the inventory order for package pairs, retries and the dependency-ordered upload plan.
@@ -108,7 +112,7 @@ function Assert-NuGetPolicy([Collections.IDictionary]$Policy, [string]$PrivateRo
     }
 }
 
-function Assert-NuGetCredentials([string]$Provider, [bool]$PublicUser, [bool]$PrivateRead, [bool]$PrivateWrite) {
+function Assert-NuGetCredentialSet([string]$Provider, [bool]$PublicUser, [bool]$PrivateRead, [bool]$PrivateWrite) {
     if ($Provider -ceq 'nuget.org' -and $PublicUser -and !$PrivateRead -and !$PrivateWrite) { return }
     if ($Provider -ceq 'private-immutable' -and !$PublicUser -and $PrivateRead -and $PrivateWrite) { return }
     throw 'Missing or conflicting NuGet credentials'

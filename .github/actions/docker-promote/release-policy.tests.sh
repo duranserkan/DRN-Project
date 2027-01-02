@@ -64,7 +64,7 @@ for settings in "$IMAGE_MANIFEST" "$private"; do
 done
 
 (
-  IMAGE_PROVIDER=private-oci
+  IMAGE_PROVIDER='private-oci'
   RUNNER_TEMP=/example
   DOCKER_CONFIG=/example/runner
   BUILDX_CONFIG="$PWD"
@@ -126,7 +126,7 @@ OPERATION=exact IMAGE_REPOSITORY_NAME=backend valid_release_target
 IMAGE_MANIFEST="$private" DOCKER_REGISTRY=registry.example.test:5443 IMAGE_REPOSITORY_PREFIX=example/app valid_release_target
 IMAGE_MANIFEST="$private" expect_rejection valid_release_target
 IMAGE_MANIFEST="$private" DOCKER_REGISTRY=other.example.test IMAGE_REPOSITORY_PREFIX=example/app expect_rejection valid_release_target
-OPERATION=alias valid_release_target
+OPERATION='alias' valid_release_target
 OPERATION=latest expect_rejection valid_release_target
 GITHUB_EVENT_NAME=pull_request expect_rejection valid_release_target
 RELEASE_VERSION=1.2.11 expect_rejection valid_release_target
@@ -136,8 +136,8 @@ IMAGE_REPOSITORY_PREFIX=../example expect_rejection valid_release_target
 IMAGE_REPOSITORY_NAME=other expect_rejection valid_release_target
 valid_exact_tag '' absent
 valid_exact_tag "$IMAGE_DIGEST" "$RELEASE_VERSION"
-OPERATION=alias valid_exact_tag "$IMAGE_DIGEST" "$RELEASE_VERSION"
-OPERATION=alias expect_rejection valid_exact_tag '' absent
+OPERATION='alias' valid_exact_tag "$IMAGE_DIGEST" "$RELEASE_VERSION"
+OPERATION='alias' expect_rejection valid_exact_tag '' absent
 expect_rejection valid_exact_tag "${IMAGE_DIGEST%?}0" "$RELEASE_VERSION"
 expect_rejection valid_exact_tag "$IMAGE_DIGEST" 1.2.9
 
@@ -239,7 +239,7 @@ release_images alias "$scanned"
 RELEASE_VERSION=1.2.10-preview007
 GITHUB_REF="refs/tags/release/v$RELEASE_VERSION"
 OPERATION=exact valid_release_target
-OPERATION=alias expect_rejection valid_release_target
+OPERATION='alias' expect_rejection valid_release_target
 GITHUB_REF=refs/tags/release/v1.2.10-preview7 RELEASE_VERSION=1.2.10-preview7 expect_rejection valid_release_target
 
 # The stable index is available, but its version cannot satisfy preview preflight.

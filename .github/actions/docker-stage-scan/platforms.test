@@ -1,0 +1,7 @@
+include "platforms"; def accepted: try (platform_digests | true) catch false; [(platform_digests | .amd64 == ("sha256:" + "a"*64) and .arm64 == ("sha256:" + "b"*64)), (.manifests |= reverse | accepted), (del(.manifests[0]) | accepted), (.manifests += [.manifests[1]] | accepted), (.manifests[0].digest = .manifests[1].digest | accepted), (.manifests[0].digest = "invalid" | accepted), (.manifests[1].platform.os = "windows" | accepted)]
+{"manifests":[{"platform":{"os":"linux","architecture":"amd64"},"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},{"platform":{"os":"linux","architecture":"arm64"},"digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]}
+[true,true,false,false,false,false,false]
+
+include "platforms"; [platform_sbom("amd64"), platform_sbom("arm64"), (.["linux/amd64"].SPDX.spdxVersion = "SPDX-2.2" | platform_sbom("amd64")), (del(.["linux/amd64"].SPDX.SPDXID) | platform_sbom("amd64"))]
+{"linux/amd64":{"SPDX":{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT"}}}
+[{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT"}]

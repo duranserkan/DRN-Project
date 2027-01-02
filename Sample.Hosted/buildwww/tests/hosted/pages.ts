@@ -10,6 +10,7 @@ export const requiredRenders = {
     'password-recovery': ['GET /User/ForgotPassword', 'GET /User/ResetPassword'],
     resend: ['GET /User/ResendConfirmationEmail'],
     'strict-navigation': ['GET /User/Login', 'GET /User/LoginWith2Fa'],
+    'lax-navigation': ['GET /User/LoginWith2Fa', 'GET /User/Profile/Details'],
     logout: ['GET /User/Logout'],
     'profile-edit': ['GET /User/Profile/Details', 'GET /User/Profile/Edit'],
     picture: ['GET /User/Profile/Picture'],

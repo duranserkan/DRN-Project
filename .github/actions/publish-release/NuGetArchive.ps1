@@ -1,7 +1,14 @@
 function Assert-ReleaseCommitInfo([IO.Compression.ZipArchive]$Archive, [Xml.XmlElement]$Metadata) {
     $description = $Metadata.SelectSingleNode('*[local-name()="description"]').InnerText
-    $footer = [regex]::Match([string]$description, '(?m)^## Commit Info *\nAuthor: [^\n]+\nDate: [^\n]+\nHash: ([0-9a-f]{40})\s*\z')
-    if (!$footer.Success -or $footer.Groups[1].Value -cne $env:GITHUB_SHA) {
+    if ($env:GITHUB_SHA -cnotmatch '\A[0-9a-f]{40}\z' -or
+        !$description -or !$description.TrimEnd().EndsWith("Hash: $env:GITHUB_SHA", [StringComparison]::Ordinal)) {
+        throw 'Missing or incorrect release commit in package description'
+    }
+    # The release checkout is the working directory even when the registry fixture redirects GITHUB_WORKSPACE.
+    $lines = git --no-replace-objects log -1 --format='## Commit Info  %nAuthor: %an  %nDate: %ai  %nHash: %H' $env:GITHUB_SHA --
+    $footer = "`n" + ($lines -join "`n")
+    if ($LASTEXITCODE -ne 0 -or $lines.Count -ne 4 -or
+        !$description.TrimEnd().EndsWith($footer, [StringComparison]::Ordinal)) {
         throw 'Missing or incorrect release commit in package description'
     }
     foreach ($name in 'README.md', 'RELEASE-NOTES.md') {
@@ -9,7 +16,7 @@ function Assert-ReleaseCommitInfo([IO.Compression.ZipArchive]$Archive, [Xml.XmlE
         if (!$entry) { throw "Missing release document $name" }
         $reader = [IO.StreamReader]::new($entry.Open())
         try {
-            if (!$reader.ReadToEnd().TrimEnd().EndsWith($footer.Value.TrimEnd(), [StringComparison]::Ordinal)) {
+            if (!$reader.ReadToEnd().TrimEnd().EndsWith($footer, [StringComparison]::Ordinal)) {
                 throw "Incorrect release commit in $name"
             }
         } finally { $reader.Dispose() }
@@ -62,7 +69,7 @@ function Assert-PackageManifest([IO.Compression.ZipArchive]$Archive, [string]$Id
 }
 
 # PEReader and MetadataReaderProvider require seekable streams.
-function Read-PackageBytes([IO.Compression.ZipArchiveEntry]$Entry) {
+function Read-PackageEntry([IO.Compression.ZipArchiveEntry]$Entry) {
     $bytes = [byte[]]::new($Entry.Length)
     $stream = $Entry.Open()
     try { $stream.ReadExactly($bytes, 0, $bytes.Length) }
@@ -73,8 +80,8 @@ function Read-PackageBytes([IO.Compression.ZipArchiveEntry]$Entry) {
 function Assert-PortablePdb([IO.Compression.ZipArchiveEntry]$Library, [IO.Compression.ZipArchiveEntry]$Symbols) {
     $pe = $provider = $null
     try {
-        $pe = [Reflection.PortableExecutable.PEReader]::new([IO.MemoryStream]::new((Read-PackageBytes $Library)))
-        $bytes = Read-PackageBytes $Symbols
+        $pe = [Reflection.PortableExecutable.PEReader]::new([IO.MemoryStream]::new((Read-PackageEntry $Library)))
+        $bytes = Read-PackageEntry $Symbols
         $provider = [Reflection.Metadata.MetadataReaderProvider]::FromPortablePdbStream([IO.MemoryStream]::new($bytes))
         $header = $provider.GetMetadataReader().DebugMetadataHeader
         $directory = $pe.ReadDebugDirectory()

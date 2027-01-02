@@ -15,7 +15,7 @@ runs:
       uses: ./.github/actions/nuget-dependency-policy
       with:
         working-directory: ${{ inputs.working-directory }}
-    - name: Scan vulnerabilities
+    - name: Check direct and transitive NuGet packages for vulnerabilities
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:

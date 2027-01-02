@@ -1,12 +1,10 @@
 import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import type { FullConfig, Suite, TestCase, TestResult, TestStep } from '@playwright/test/reporter';
-import HostedReporter from '../hosted/hostedReporter.ts';
+import type { FullConfig, Suite } from '@playwright/test/reporter';
 import PlaywrightSummary from './playwright.ts';
 import VitestSummary from './vitest.ts';
 import { testSummary } from './summary.ts';
@@ -40,107 +38,31 @@ test('a clean run fits on one terminal line', () => {
     assert.equal(summary.trim(), '✅ Frontend browser tests (Playwright) | 50/50 passed in 11.30s');
 });
 
-test('Playwright --list discovers tests without reading coverage or publishing a run summary', () => {
+test('the hosted command lists journeys without host setup or a run summary', () => {
     using directory = mkdtempDisposableSync(join(tmpdir(), 'frontend-discovery-'));
     const jobSummary = join(directory.path, 'summary.md');
     writeFileSync(jobSummary, '');
-    const cli = fileURLToPath(import.meta.resolve('@playwright/test/cli'));
-    const output = execFileSync(
-        process.execPath,
-        [cli, 'test', '--list', '--config', 'buildwww/tests/hosted/playwright.config.ts'],
-        {
-            cwd: new URL('../../../', import.meta.url),
-            env: {
-                ...process.env,
-                GITHUB_STEP_SUMMARY: jobSummary,
-                PLAYWRIGHT_LCOV_REPORT: join(directory.path, 'missing.info'),
-            },
-            encoding: 'utf8',
-        },
-    );
+    const output = execFileSync(process.execPath, ['--run', 'test:browser:hosted', '--', '--list'], {
+        cwd: new URL('../../../', import.meta.url),
+        env: { ...process.env, SAMPLE_HOSTED_URL: 'https://example.test', GITHUB_STEP_SUMMARY: jobSummary },
+        encoding: 'utf8',
+    });
     assert.match(output, /home\.spec\.ts/);
+    assert.match(output, /administration\.spec\.ts/);
+    assert.match(output, /external profile entry with Strict authentication/);
+    assert.match(output, /external profile entry with Lax authentication/);
     assert.doesNotMatch(output, /Test Run Summary|Frontend coverage failed/);
     assert.equal(readFileSync(jobSummary, 'utf8'), '');
 });
 
-test.each(['omitted', 'valid', 'missing', 'empty'])('manual hosted runs handle %s LCOV privately', async (input) => {
-    using directory = mkdtempDisposableSync(join(process.cwd(), '.frontend-reporter-'));
-    const report = join(directory.path, 'private@example.test.info');
-    const jobSummary = join(directory.path, 'summary.md');
-    if (input === 'valid') writeFileSync(report, 'SF:app.ts\nDA:1,1\nend_of_record\n');
-    if (input === 'empty') writeFileSync(report, '');
-    vi.stubEnv('PLAYWRIGHT_LCOV_REPORT', input === 'omitted' ? undefined : report);
-    vi.stubEnv('GITHUB_STEP_SUMMARY', jobSummary);
-    vi.stubEnv('FRONTEND_ACTION_SUMMARIZES_COVERAGE', undefined);
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const reporter = new HostedReporter();
-    const testCase = {
-        id: 'home',
-        title: 'Home',
-        location: { file: 'home.spec.ts', line: 1, column: 1 },
-        expectedStatus: 'passed',
-    } as TestCase;
-    const passed: Partial<TestResult> = { status: 'passed', retry: 0, duration: 10, annotations: [] };
-    reporter.onBegin({ workers: 1 } as FullConfig, { allTests: () => [testCase] } as Suite);
-    reporter.onTestEnd(testCase, passed as TestResult);
-    const outcome = await reporter.onEnd({ status: 'passed', startTime: new Date(), duration: 10 });
-    const failed = input === 'missing' || input === 'empty';
-    assert.deepEqual(outcome, failed ? { status: 'failed' } : undefined);
-    const summary = readFileSync(jobSummary, 'utf8');
-    assert.equal(summary.includes('All frontend sources | 1 | 1 | 100.0%'), input === 'valid');
-    assert.equal(summary.includes('Frontend coverage failed'), failed);
-    assert.doesNotMatch(summary, /private@example|ENOENT/);
-    assert.doesNotMatch(log.mock.calls.flat().join('\n'), /private@example|ENOENT/);
-});
-
-test.each([false, true])('manual hosted failures keep one safe label and step with retry=%s', async (retry) => {
-    using directory = mkdtempDisposableSync(join(tmpdir(), 'hosted-summary-'));
-    const summary = join(directory.path, 'summary.md');
-    vi.stubEnv('GITHUB_STEP_SUMMARY', summary);
-    vi.stubEnv('PLAYWRIGHT_LCOV_REPORT', undefined);
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const marker = 'private@example.test';
-    const reporter = new HostedReporter();
-    const profile = {
-        id: 'profile',
-        title: 'Picture history',
-        location: { file: 'profile.spec.ts', line: 4, column: 7 },
-        expectedStatus: 'passed',
-    } as TestCase;
-    reporter.onBegin({ workers: 1 } as FullConfig, { allTests: () => [profile] } as Suite);
-    profile.title = marker;
-    const error = { message: marker };
-    const inner: Partial<TestStep> = { title: 'pending undo', category: 'test.step', error };
-    const outer: Partial<TestStep> = {
-        title: 'account switch',
-        category: 'test.step',
-        steps: [inner as TestStep],
-        error,
-    };
-    const failure: Partial<TestResult> = {
-        status: 'failed',
-        retry: 0,
-        duration: 42,
-        annotations: [],
-        steps: [outer as TestStep],
-        error,
-    };
-    reporter.onTestEnd(profile, failure as TestResult);
-    if (retry) {
-        const passed: Partial<TestResult> = { status: 'passed', retry: 1, duration: 8, annotations: [] };
-        reporter.onTestEnd(profile, passed as TestResult);
-    }
-    const result = await reporter.onEnd({ status: retry ? 'passed' : 'failed', startTime: new Date(), duration: 50 });
-    assert.deepEqual(result, { status: 'failed' });
-    const markdown = readFileSync(summary, 'utf8');
-    const terminal = [...log.mock.calls, ...errors.mock.calls].flat().join('\n');
-    for (const text of [markdown, terminal]) {
-        assert.equal(text.split('profile.spec.ts:4:7 › Picture history').length, 2);
-        assert.ok(text.includes('failed during pending undo') && text.includes('42ms'));
-        assert.ok(!text.includes(marker));
-        assert.doesNotMatch(text, /Missing browser proof|Hosted browser coverage|runner failed/);
-    }
+test('the hosted command rejects unsupported arguments before host setup', () => {
+    const result = spawnSync(process.execPath, ['--run', 'test:browser:hosted', '--', '--list', '--debug'], {
+        cwd: new URL('../../../', import.meta.url),
+        env: { ...process.env, SAMPLE_HOSTED_URL: 'https://example.test' },
+        encoding: 'utf8',
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /only --list or no arguments/);
 });
 
 test('Vitest reports aggregate counts and escapes failure details in the GitHub summary', () => {

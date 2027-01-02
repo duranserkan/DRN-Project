@@ -17,7 +17,7 @@ inputs:
   languages:
     description: "Comma-separated CodeQL languages."
     required: false
-    default: "csharp,javascript"
+    default: "csharp,javascript-typescript,actions"
   version:
     description: "Optional package/application version to pass to MSBuild."
     required: false
@@ -25,7 +25,7 @@ inputs:
 runs:
   using: "composite"
   steps:
-    - name: Setup SDK
+    - name: Validate NuGet policy and set up the pinned .NET SDK
       uses: ./.github/actions/setup-sdk-and-tools
       with:
         working-directory: ${{ inputs.working-directory }}

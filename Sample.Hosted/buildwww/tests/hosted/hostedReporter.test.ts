@@ -8,8 +8,6 @@ import { ManagedHostedOutput } from './hostedOutput.ts';
 import HostedReporter from './hostedReporter.ts';
 import { requiredScenarios } from './pages.ts';
 
-vi.mock('./control.ts', () => ({ managed: true }));
-
 const marker = 'private@example.test';
 const annotations = requiredScenarios.map((description) => ({ type: 'rendered', description }));
 const passed: TestResult = {
@@ -67,8 +65,7 @@ test.each(['complete', 'missing', 'skipped', 'unknown', 'runner'])('managed repo
     vi.stubEnv('DRN_PRIVACY_PROBE', undefined);
     const first = journey();
     const other = journey('home');
-    const proofs = [...annotations];
-    if (scenario === 'missing') proofs.pop();
+    const proofs = annotations.filter(({ description }) => scenario !== 'missing' || description !== 'lax-navigation');
     if (scenario === 'unknown') proofs.push({ type: 'rendered', description: marker });
     const { result, log, errors, progress, output } = capture([first, other], (reporter) => {
         first.title = 'Changed after discovery';
@@ -86,7 +83,8 @@ test.each(['complete', 'missing', 'skipped', 'unknown', 'runner'])('managed repo
     assert.doesNotMatch(markdown, /Failures \(|<details>|Public title/);
     assert.equal(markdown.includes('Hosted Playwright runner failed'), scenario === 'runner');
     assert.equal(markdown.includes('Missing browser proof'), scenario === 'missing');
-    if (complete) assert.match(markdown, /Browser scenarios \| 21 \| 21 \| 100.0%/);
+    if (scenario === 'missing') assert.match(markdown, /Missing browser proof lax-navigation/);
+    if (complete) assert.match(markdown, /Browser scenarios \| 22 \| 22 \| 100.0%/);
     if (scenario === 'unknown') assert.match(markdown, /Unexpected or duplicate scenario unknown/);
     assert.ok(!JSON.stringify([markdown, log.mock.calls, errors.mock.calls, progress.mock.calls]).includes(marker));
 });
@@ -117,7 +115,9 @@ test('the two hosted failures show their discovery labels once and list missing 
             profile.title = marker;
             profile.location.file = 'changed.spec.ts';
             const failure = { ...passed, status: 'failed' as const, errors: [{ message: marker, stack: marker }] };
-            reporter.onTestEnd(profile, { ...failure, duration: 123, steps: [failedStep('warm cache')] });
+            const accountSwitch = failedStep('account switch', [failedStep('pending undo')]);
+            reporter.onTestEnd(profile, { ...failure, duration: 123, steps: [accountSwitch] });
+            reporter.onTestEnd(profile, { ...passed, retry: 1 });
             reporter.onTestEnd(tools, { ...failure, duration: 456, steps: [failedStep('browser report')] });
         },
         'failed',
@@ -132,9 +132,10 @@ test('the two hosted failures show their discovery labels once and list missing 
     for (const text of [markdown, terminal]) {
         assert.equal(text.split('profile.spec.ts:211:1 › ' + profileTitle).length, 2);
         assert.equal(text.split('tools.spec.ts:148:1 › ' + toolsTitle).length, 2);
-        assert.ok(text.includes('failed during warm cache') && text.includes('123ms'));
+        assert.ok(text.includes('failed during pending undo') && text.includes('123ms'));
+        assert.doesNotMatch(text, /failed during account switch/);
         assert.ok(text.includes('failed during browser report') && text.includes('456ms'));
-        assert.match(text, /Browser scenarios \| 19 \| 21 \| 90.5%/);
+        assert.match(text, /Browser scenarios \| 20 \| 22 \| 90.9%/);
         assert.match(text, /Missing browser proof picture/);
         assert.match(text, /Missing browser proof feedback-account-switch/);
         assert.doesNotMatch(text, /changed\.spec|runner failed/);

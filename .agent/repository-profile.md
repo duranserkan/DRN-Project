@@ -86,10 +86,10 @@ Sample/Nexus require unique confirmed email (phone opt-in). `AddDrnEntityFramewo
 - API errors: Sample/Nexus set `/Api` for unmatched API routes. Sample enables `DrnApiErrorOptions.HandleHtmxRequests`. Preserve browser account isolation and separate `requestId`/`clientErrorId`.
 - Git: GitFlow (`develop` squash merge, `master` merge commit). Tags: `release/v*.*.*` or `release/v*.*.*-previewNNN`.
 - Security: require CSP nonces, CSRF, input validation, SHA-pinned third-party Actions (with version comments and tag alignment), and digest-pinned container bases. Align SDK/runtime distros and `DOTNET_RUNTIME_VERSION` with `RuntimeFrameworkVersion`.
-- CI (`overview-github-actions`) requires [dependency checks](../CONTRIBUTING.md#dependency-licenses), `pr-gatekeeper` and CodeQL on `develop`/`master`. Secretless PRs use trusted `base.sha` at root, PR source in `src` and timeouts. CODEOWNERS protects itself, workflows, actions and policy.
+- CI (`overview-github-actions`) requires [dependency checks](../CONTRIBUTING.md#dependency-licenses), [lint and CodeQL](../docs/portable-ci.md#ci-analysis) and `pr-gatekeeper` on `develop`/`master`. Secretless PRs use `base.sha` at root, source in `src` and timeouts. CODEOWNERS protects itself, workflows, actions and policy.
 - Releases require live tag commit == protected HEAD, CodeQL packages by ID, consumer checks, provenance, NuGet, frontend and Docker SBOM attestations, digest scans, immutable promotion and cleanup. Follow [signed recovery](../docs/verify-published-nuget-packages.md#recover-a-partial-publication).
 - CodeRabbit applies `AGENTS.md` and DiSCOS repository-wide.
-- [CI allowlists](../.github/actions/ci-settings/repository.json) alone select and order packages, images and suites. See [porting and frontend discovery](../docs/portable-ci.md). [Handoffs](workflows/_shared/status-lifecycle.md) stay in `.agent/temp/`.
+- [CI allowlists](../.github/actions/ci-settings/repository.json) select and order packages, images and suites. See [porting](../docs/portable-ci.md). [Handoffs](workflows/_shared/status-lifecycle.md) stay in `.agent/temp/`.
 
 ## Frontend Test Scope
 

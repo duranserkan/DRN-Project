@@ -1,4 +1,5 @@
 name: release-preview
+cache-mode: none
 
 on:
   push:
@@ -8,6 +9,9 @@ on:
 concurrency:
   group: release-preview-${{ github.ref }}
   cancel-in-progress: false
+
+env:
+  CI_NUGET_ISOLATION: ${{ vars.CI_NUGET_ISOLATION }}
 
 jobs:
   validate:
@@ -53,11 +57,13 @@ jobs:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out the validated preview tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: $/.github/actions/publish-release
+      - name: Publish verified preview artifacts
+        uses: $/.github/actions/publish-release
         with:
           source-branch: develop
           version: ${{ needs.validate.outputs.version }}

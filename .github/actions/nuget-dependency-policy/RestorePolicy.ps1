@@ -1,12 +1,13 @@
 # These are the only supported restore topologies. The isolated alias is resolved inside the
 # build network. The gateway owns authentication, upstream allowlists and redirect rejection.
-function Assert-RestorePolicy([Collections.IDictionary]$Policy, [string]$Config, [bool]$Isolated,
+function Assert-RestorePolicy([Collections.IDictionary]$Policy, [string]$Config, [string]$MirrorRunner,
                               [string]$Consumers, [string[]]$ReleaseIds, [bool]$Private = $false) {
     $provider = $Policy.provider
     if ($provider -isnot [string]) { throw 'Missing NuGet restore provider' }
     if ($provider -ceq 'nuget.org' -and !$Private) {
         $source = 'https://api.nuget.org/v3/index.json'
-    } elseif ($provider -ceq 'mirror' -and $Isolated) {
+    } elseif ($provider -ceq 'mirror' -and ![string]::IsNullOrWhiteSpace($MirrorRunner) -and
+              $Policy.isolatedRunners -is [array] -and $Policy.isolatedRunners.Contains($MirrorRunner)) {
         $source = 'https://packages.ci.test/v3/index.json'
     } else {
         throw 'No approved secretless restore and audit path on this runner'

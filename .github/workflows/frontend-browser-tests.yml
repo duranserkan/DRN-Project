@@ -37,6 +37,9 @@ on:
         type: string
         required: true
 
+env:
+  CI_NUGET_ISOLATION: ${{ vars.CI_NUGET_ISOLATION }}
+
 jobs:
   browser:
     permissions:
@@ -220,7 +223,7 @@ jobs:
       - name: Run required hosted browser journeys
         id: hosted
         env:
-          HOSTED_LCOV: coverage-frontend.info
+          DRN_HOSTED_LCOV: coverage-frontend.info
           DRN_BROWSER_HOST_PROJECT: ${{ inputs.browser-host }}
         working-directory: ${{ env.SOURCE }}/${{ inputs.frontend }}
         shell: bash
@@ -237,7 +240,7 @@ jobs:
             --volume "$PWD/buildwww/tests/hosted/browserServer.ts:/client/browserServer.ts:ro" \
             --volume "$transport:/transport" "$PLAYWRIGHT_IMAGE" /opt/ci-node/bin/node browserServer.ts)"
           trap 'docker stop --timeout 5 "$browser" >/dev/null || true' EXIT
-          export HOSTED_BROWSER_TRANSPORT="$transport"
+          export DRN_BROWSER_TRANSPORT="$transport"
           summary="$(mktemp)"
           node buildwww/tests/hosted/runHosted.ts | tee "$summary"
           grep -Fx 'Hosted JavaScript coverage merged' "$summary" >/dev/null

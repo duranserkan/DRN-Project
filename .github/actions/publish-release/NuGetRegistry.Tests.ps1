@@ -39,35 +39,6 @@ function curl {
     return '200'
 }
 
-function Invoke-RestMethod([string]$Uri, [int]$MaximumRedirection = -1) {
-    if ($Uri -cne 'https://api.nuget.org/v3-index/repository-signatures/5.0.0/index.json' -or $MaximumRedirection -ne 0) {
-        throw 'Unexpected certificate endpoint'
-    }
-    return @{ signingCertificates = $certificatesFixture }
-}
-
-function Invoke-WebRequest {
-    [CmdletBinding()]
-    param([string]$Method, [string]$Uri, [hashtable]$Headers, [int]$MaximumRedirection = -1,
-        [int]$ConnectionTimeoutSeconds, [int]$OperationTimeoutSeconds, [switch]$SkipHttpErrorCheck,
-        [string]$OutFile, [switch]$PassThru, [hashtable]$Form)
-    if ($policy.provider -cne 'private-immutable' -or !$Uri.StartsWith('https://packages.example.test/api/v2/') -or
-        $MaximumRedirection -ne 0) { throw 'Unapproved private registry call' }
-    if ($Method -ceq 'PUT' -and $Headers['X-NuGet-ApiKey'] -ceq 'offline-key') {
-        $calls.Uploads.Add($Form.package.Name)
-        return @{ StatusCode = 201 }
-    }
-    if ($Method -cne 'GET' -or $Headers.Authorization -cne 'Bearer offline-read') { throw 'Invalid private operation' }
-    $item = [IO.Path]::GetFileName($OutFile)
-    $file = "$($policy.modules[$item.Split('.')[0]]).$version$([IO.Path]::GetExtension($item))"
-    if ($registryStatus -eq '404' -or ($file -ceq $symbolName -and $symbolState -eq 'missing')) {
-        return @{ StatusCode = 404 }
-    }
-    [IO.File]::Copy((Join-Path $feed $file), $OutFile, $true)
-    if ($file -ceq $symbolName -and $symbolState -eq 'changed') { Add-Content -LiteralPath $OutFile -Value 'changed' }
-    return @{ StatusCode = 200 }
-}
-
 function dotnet {
     if ($env:NUGET_API_KEY -or $args[0] -cne 'nuget') { throw 'Unexpected command or key exposure' }
     $file = [IO.Path]::GetFileName($args[2])
@@ -106,8 +77,6 @@ function Assert-RegistryFailure([string]$Reason, [scriptblock]$Case = { Get-Publ
     throw "Accepted invalid registry result: $Reason"
 }
 
-function Start-Sleep { throw 'Unexpected retry of an offline read' }
-
 $saved = @{}
 foreach ($name in 'GITHUB_WORKSPACE', 'RUNNER_TEMP', 'TMPDIR', 'PRIVATE_REPOSITORY') {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
@@ -132,6 +101,38 @@ try {
     $configuration.Remove('modules')
     $configuration | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $directory.FullName 'release.json')
     . "$PSScriptRoot/Reconcile-NuGet.ps1"
+    function Wait-NuGetIndex { throw 'Unexpected retry of an offline read' }
+
+    function Invoke-NuGetCertificateRequest([hashtable]$Options) {
+        if ($Options.Uri -cne 'https://api.nuget.org/v3-index/repository-signatures/5.0.0/index.json' -or
+            $Options.MaximumRedirection -ne 0 -or $Options.ConnectionTimeoutSeconds -ne 10 -or
+            $Options.OperationTimeoutSeconds -ne 30) { throw 'Unexpected certificate request' }
+        return @{ signingCertificates = $certificatesFixture }
+    }
+
+    function Invoke-NuGetGatewayRequest([hashtable]$Options) {
+        if ($policy.provider -cne 'private-immutable' -or !$Options.Uri.StartsWith('https://packages.example.test/api/v2/') -or
+            $Options.MaximumRedirection -ne 0 -or !$Options.SkipHttpErrorCheck -or
+            $Options.ConnectionTimeoutSeconds -ne 10 -or $Options.OperationTimeoutSeconds -ne 30) {
+            throw 'Unapproved private registry call'
+        }
+        if ($Options.Method -ceq 'PUT' -and $Options.Headers['X-NuGet-ApiKey'] -ceq 'offline-key' -and
+            !$Options.PassThru -and !$Options.Headers.Authorization) {
+            $calls.Uploads.Add($Options.Form.package.Name)
+            return @{ StatusCode = 201 }
+        }
+        if ($Options.Method -cne 'GET' -or !$Options.PassThru -or $Options.Headers.Authorization -cne 'Bearer offline-read' -or
+            $Options.Headers['X-NuGet-ApiKey']) { throw 'Invalid private operation' }
+        $item = [IO.Path]::GetFileName($Options.OutFile)
+        $file = "$($policy.modules[$item.Split('.')[0]]).$version$([IO.Path]::GetExtension($item))"
+        if ($registryStatus -eq '404' -or ($file -ceq $symbolName -and $symbolState -eq 'missing')) {
+            return @{ StatusCode = 404 }
+        }
+        [IO.File]::Copy((Join-Path $feed $file), $Options.OutFile, $true)
+        if ($file -ceq $symbolName -and $symbolState -eq 'changed') { Add-Content -LiteralPath $Options.OutFile -Value 'changed' }
+        return @{ StatusCode = 200 }
+    }
+
     if ($env:NUGET_API_KEY -or $env:NUGET_PRIVATE_PUBLISH_KEY -or $env:NUGET_READ_TOKEN) {
         throw 'Key still available to child processes'
     }
@@ -212,7 +213,7 @@ try {
     $steps = yq -o=json '.runs.steps' "$PSScriptRoot/../nuget-push-all/action.yml" | ConvertFrom-Json
     if (($steps.id -join ',') -cne 'plan,nuget-login,publish' -or $steps[1].if -cne "inputs.nuget-user != ''" -or
         !$steps[0].run.Contains('Get-NuGetUploadPlan $env:PENDING') -or
-        !$steps[2].run.Contains('Publish-NuGetPackages $env:PENDING $nugetApiKey')) { throw 'Invalid upload sequence' }
+        !$steps[2].run.Contains('Publish-NuGetRelease $env:PENDING $nugetApiKey')) { throw 'Invalid upload sequence' }
     foreach ($step in $steps[0], $steps[2]) {
         if ($null -ne $step.if -or $step.env.RELEASE_VERSION -cne '${{ inputs.version }}' -or
             $step.env.PRIVATE_REPOSITORY -cne '${{ github.event.repository.private }}' -or
@@ -228,9 +229,9 @@ try {
     $reversed = ConvertFrom-Json -InputObject $pending -NoEnumerate
     [array]::Reverse($reversed)
     $invalid = ConvertTo-Json -InputObject @($reversed[0], '../module') -Compress
-    Assert-RegistryFailure 'Unknown or repeated' { Publish-NuGetPackages $invalid $nugetApiKey }
+    Assert-RegistryFailure 'Unknown or repeated' { Publish-NuGetRelease $invalid $nugetApiKey }
     if ($calls.Uploads.Count) { throw 'Invalid plan caused a partial write' }
-    Publish-NuGetPackages (ConvertTo-Json -InputObject $reversed -Compress) $nugetApiKey
+    Publish-NuGetRelease (ConvertTo-Json -InputObject $reversed -Compress) $nugetApiKey
     $declared = Get-Content -Raw -LiteralPath "$PSScriptRoot/../ci-settings/repository.json" | ConvertFrom-Json
     $expectedUploads = foreach ($package in $declared.packages) {
         "$package.$version.nupkg"
@@ -253,7 +254,7 @@ try {
         $other = Get-InventoryBase $second
         $retry = ConvertTo-Json -InputObject @("$other.snupkg", $symbolKey, "$other.nupkg") -Compress
         $registryStatus = '404'
-        Publish-NuGetPackages $retry $nugetApiKey
+        Publish-NuGetRelease $retry $nugetApiKey
         $secondName = "$($policy.modules[$second]).$version"
         if (($calls.Uploads -join ',') -cne "$symbolName,$secondName.nupkg,$secondName.snupkg") {
             throw 'Incorrect mixed retry sequence'
@@ -264,30 +265,30 @@ try {
 
     $plan = Get-NuGetUploadPlan $pending
     if ($plan.Count -ne 1 -or $plan[$first].Count -ne 1 -or $plan[$first][0] -cne $symbolKey) { throw 'Expected only the missing symbol' }
-    Assert-RegistryFailure 'Missing NuGet publishing key' { Publish-NuGetPackages $pending }
-    Publish-NuGetPackages $pending $nugetApiKey
+    Assert-RegistryFailure 'Missing NuGet publishing key' { Publish-NuGetRelease $pending }
+    Publish-NuGetRelease $pending $nugetApiKey
     if ($calls.Uploads.Count -ne 1 -or $calls.Uploads[0] -cne $symbolName) { throw 'Expected only the missing symbol upload' }
 
     $symbolState = 'published'
-    Publish-NuGetPackages $pending $nugetApiKey
-    Wait-PackagePublication (Get-VerifiedPackageHashes)
+    Publish-NuGetRelease $pending $nugetApiKey
+    Wait-PackagePublication (Get-VerifiedPackageHashMap)
     $symbolState = 'changed'
-    Assert-RegistryFailure 'content differs' { Publish-NuGetPackages $pending $nugetApiKey }
-    Assert-RegistryFailure 'content differs' { Wait-PackagePublication (Get-VerifiedPackageHashes) }
+    Assert-RegistryFailure 'content differs' { Publish-NuGetRelease $pending $nugetApiKey }
+    Assert-RegistryFailure 'content differs' { Wait-PackagePublication (Get-VerifiedPackageHashMap) }
     $symbolState = 'published'
     $inventory.commit = 'other'
     $inventory | ConvertTo-Json | Set-Content -LiteralPath $manifest
-    Assert-RegistryFailure 'does not belong' { Publish-NuGetPackages $pending $nugetApiKey }
+    Assert-RegistryFailure 'does not belong' { Publish-NuGetRelease $pending $nugetApiKey }
     $inventory.commit = $env:GITHUB_SHA
 
     # Even a module with no pending files must match before login.
     $inventory.files["$last.nupkg"] = 'different'
     $inventory | ConvertTo-Json | Set-Content -LiteralPath $manifest
     Assert-RegistryFailure "Local package differs from inventory: $last.nupkg" { Get-NuGetUploadPlan $pending }
-    Assert-RegistryFailure "Local package differs from inventory: $last.nupkg" { Publish-NuGetPackages $pending $nugetApiKey }
+    Assert-RegistryFailure "Local package differs from inventory: $last.nupkg" { Publish-NuGetRelease $pending $nugetApiKey }
     $inventory.files[$symbolKey] = 'different'
     $inventory | ConvertTo-Json | Set-Content -LiteralPath $manifest
-    Assert-RegistryFailure 'Local package differs' { Publish-NuGetPackages $pending $nugetApiKey }
+    Assert-RegistryFailure 'Local package differs' { Publish-NuGetRelease $pending $nugetApiKey }
     if ($calls.Uploads.Count -ne 1) { throw 'A matching or conflicting file was overwritten' }
     if ((Get-FileHash -LiteralPath $original -Algorithm SHA256).Hash -cne $originalHash) {
         throw 'Original release package changed'

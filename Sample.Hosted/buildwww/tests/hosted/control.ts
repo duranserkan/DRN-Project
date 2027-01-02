@@ -1,13 +1,11 @@
 import { createConnection } from 'node:net';
 import { join } from 'node:path';
 
-export const suites = ['shell', 'identity', 'admin', 'profile'] as const;
+export const suites = ['shell', 'lax', 'identity', 'admin', 'profile'] as const;
 export type Suite = (typeof suites)[number];
 export type Account = { email: string; password: string; recoveryCode: string };
 type Proof = 'confirm' | 'reset' | 'replacement' | 'totp';
 type Operation = Proof | 'account' | 'compilation' | 'origins' | 'stop';
-
-export const managed = !!process.env.DRN_BROWSER_DIRECTORY;
 
 // Only the test runner and the disposable integration process share this socket.
 async function request<T>(operation: Operation, suite: Suite = 'shell', slot = '', value = ''): Promise<T> {
@@ -43,7 +41,6 @@ export const origins = () => request<Record<Suite, string>>('origins');
 export const stopHost = () => request<boolean>('stop');
 
 export function origin(suite: Suite) {
-    if (!managed) return process.env.SAMPLE_HOSTED_URL ?? 'http://localhost:5998/';
     const url = process.env[`DRN_URL_${suite}`];
     if (!url || !/^http:\/\/127\.0\.0\.1:\d+\/$/.test(url)) throw new Error('Expected a private browser origin');
     return url;
